@@ -22,6 +22,7 @@ from django.db.models import (
 )
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, ExtractHour
+from django.db.models.lookups import Exact
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
@@ -76,7 +77,7 @@ _AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
 # The earlier of two days supplied by the same initialisation has separate point coverage.
 FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
 # Primary arrivals exclude WeatherNext's earlier-day renewals except 06 UTC, whose only day is that.
-PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(starts_at__hour=6))
+PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(Exact(ExtractHour("starts_at", tzinfo=UTC), 6)))
 # The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
 SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
 

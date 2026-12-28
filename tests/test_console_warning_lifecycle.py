@@ -59,6 +59,7 @@ from pyracast.weather_centres.runs import (
     bid_run,
     icon_run,
     ifs_runs,
+    later_runs,
     weathernext_runs,
 )
 from pyracast.weather_centres.state import (
@@ -265,6 +266,67 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     )
     assert (ifs_state.silent, ifs_state.last_starts_at) == (False, ifs_00.starts_at)
     assert "Silent" not in refusal_settings.content.decode()
+
+
+def test_weathernext_06z_arrival_clears_console_in_istanbul_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _store_wn(starts_at: datetime, day: date, published_at: datetime) -> None:
+        CentreRun.objects.create(
+            source=Source.WEATHERNEXT,
+            starts_at=starts_at,
+            day=day,
+            part=0,
+            road="google",
+            gap="",
+            published_at=published_at,
+            first_seen_at=published_at + MINUTE,
+            read_at=published_at + 2 * MINUTE,
+            layout={"points": [[39.0, 32.0]]},
+            sha256="0" * 64,
+            content=b"x",
+        )
+
+    prev_18 = weathernext_runs(TOMORROW)[0]
+    _store_wn(prev_18.starts_at, prev_18.day, prev_18.starts_at + timedelta(hours=5))
+    target_06 = later_runs(TOMORROW)[1]
+    at = target_06.starts_at + timedelta(hours=10)
+    answering_broker(monkeypatch)
+    _dispatched(at)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    client, _ = verified_admin()
+
+    # An earlier-day WeatherNext renewal (FOR_TODAY, not 06 UTC) must not clear silence.
+    renewal_00 = bid_run(TOMORROW)
+    _store_wn(renewal_00.starts_at, TOMORROW - DAY, renewal_00.starts_at + timedelta(hours=5))
+    assert silent_sources(at, (Source.WEATHERNEXT,)) == [Source.WEATHERNEXT]
+    for url in ("/admin/", "/admin/operations/"):
+        checks = {c.key: c for c in client.get(url).context["health_summary"].checks}
+        assert "Google WeatherNext 3 mean" in checks["weather_centre_silent"].detail
+    wn_before = next(
+        row["state"]
+        for row in client.get("/admin/settings/").context["collected_sources"]
+        if row["state"].source == Source.WEATHERNEXT
+    )
+    assert (wn_before.silent, wn_before.last_starts_at) == (True, prev_18.starts_at)
+
+    # A qualifying 06:00 UTC arrival clears both UTC watchdog and Istanbul-localized console pages.
+    pub_06 = target_06.starts_at + timedelta(hours=5)
+    _store_wn(target_06.starts_at, target_06.day - DAY, pub_06)
+    assert silent_sources(at, (Source.WEATHERNEXT,)) == []
+    assert delivery_health(at).counts["weather_centre_silent"] == 0
+    for url in ("/admin/", "/admin/operations/"):
+        assert client.get(url).context["health_summary"].checks == ()
+    wn_after = next(
+        row["state"]
+        for row in client.get("/admin/settings/").context["collected_sources"]
+        if row["state"].source == Source.WEATHERNEXT
+    )
+    assert (wn_after.silent, wn_after.last_starts_at, wn_after.last_arrived_at) == (
+        False,
+        target_06.starts_at,
+        pub_06,
+    )
 
 
 def test_history_and_claimable_lease_churn_leave_blocker_tone_and_onset_alone_until_recovery(
