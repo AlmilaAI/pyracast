@@ -11,7 +11,7 @@ under `web/`; operators use the Django console. Customers see only the method of
 
 ## Names
 
-New code calls these things as below, never by a second word; stored names stay. Trade words:
+New code uses these names only; stored names stay. Trade words:
 [PLANTS.md](PLANTS.md#words).
 
 | On screen | In code |
@@ -31,7 +31,7 @@ New code calls these things as below, never by a second word; stored names stay.
   can restart without losing work. Mail has its own worker, so provider work never delays a sign-in code.
 - Settings and shared credentials come from environment variables; the ignored `.env` never overrides a set
   one.
-- Logs except the security log go to standard error: standard output belongs to what a command prints.
+- Logs except the security log go to stderr; stdout belongs to command output.
 - API views, console views, commands and job actors call the same operations, so a rule is enforced once.
   Views check access, validate and serialize; serializers do not write; no model signal holds business logic.
 - Packages form layers, and a new upward import fails `tests/test_import_contract.py`. The lowest layer,
@@ -85,19 +85,19 @@ New code calls these things as below, never by a second word; stored names stay.
 
 ## Shared meter collection
 
-A public period has one feed identity and no workspace owner. Its checks, transmission history and
-incidents survive plant removal. A private subscription binds an eligible plant to this evidence.
-Only the projection writes plant readings. Public transactions finish before private fanout so a
-plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-collection.md).
+A public period has one feed identity and no workspace owner; its checks, transmission history and
+incidents survive plant removal. Private subscriptions bind eligible plants to it, and only the
+projection writes plant readings. Public transactions commit before private fanout so plant locks cannot
+stall shared purchases ([meter collection](flows/epias-collection.md)).
 
 ## External providers
 
 - No transaction stays open across a provider or mail call, so no row lock waits on the network.
 - Provider calls use the limits of `src/pyracast/outbound.py`, follow no redirect and make one attempt; a
   retry is a later job attempt.
-- Every weather exchange reserves capacity before sending. The HTTP adapter carries
-  the exchange shape and reported cost. [Weather accounting](flows/hosted-weather.md) owns the
-  durable receipts, shared operational reserve and evidence for resolving refusals.
+- Every weather exchange reserves capacity first; the HTTP adapter carries exchange shape and reported cost,
+  while [weather accounting](flows/hosted-weather.md) owns durable receipts, shared operational reserve and
+  refusal evidence.
 - The free files of the [weather centres](flows/weather-centres.md) are the exception: they reserve nothing,
   have no job row and ask a busy store again within their time.
 - A runtime secret key needs a prefix `deploy/host_contract.py` allows; the host silently drops other keys.
@@ -107,8 +107,9 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 
 - Django migrations alone own the schema. Their history starts at one `0001_initial` per app and is
   forward-only from there: a fix is a new migration, and an applied one never changes.
-- A migration that must refuse stored rows opens with `pyracast.db.Precondition`: `migrate --plan` asks it too,
-  so a release stops before maintenance.
+- A migration that must refuse stored rows opens with `pyracast.db.Precondition`, enforced when it runs.
+  `migrate --plan` checks it early only where every parent migration has already run, and cannot see rows
+  written after planning.
 - The database enforces what must never break; objects a model cannot declare are listed in
   `src/pyracast/schema_objects.py`, and the migration that creates or changes one holds its SQL in full.
   This is no row-level security: direct SQL never creates business records.
@@ -121,14 +122,13 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
   published contract.
 - A model change regenerates the catalog (`scripts/write_schema_catalog.py`) and API types; a new reference to a
   purged row needs a step in `src/pyracast/trash.py`.
-- On a large table, build each concurrent index in its own non-atomic migration and expand, backfill, switch,
-  then contract. Recovery is a forward repair ([DEPLOYMENT.md](DEPLOYMENT.md#operations-and-recovery)).
-- Slowness is read from three places. `slow_statement` lines of an application container give each statement
-  of a second or more without its values, its `backend` and, from five seconds, the outline of its plan.
-  `still waiting for` lines of `postgres` name the `backend` holding the lock. `pg_stat_statements` sums time
-  and temporary files; the application role reads its own statements' text. The server's error, lock wait
-  and temporary file lines carry no statement text, which holds values; a broken constraint or a deadlock
-  report can still name values.
+- On large tables, build each concurrent index in its own non-atomic migration and expand, backfill, switch,
+  then contract; recovery is forward repair ([DEPLOYMENT.md](DEPLOYMENT.md#operations-and-recovery)).
+- Read slowness from three places: application `slow_statement` lines (≥1 s without values, `backend`, and
+  plan outline from 5 s), `postgres` `still waiting for` lines (lock-holding `backend`), and
+  `pg_stat_statements` (time and temp files; the application role reads its own SQL). Server error,
+  lock-wait and temp-file logs omit SQL text (which holds values), though broken constraints or deadlocks
+  can still name values.
 
 ## API contract
 

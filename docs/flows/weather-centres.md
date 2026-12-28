@@ -29,26 +29,25 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
 - A forecast reads the runs in hand and pins them for replay (`src/pyracast/method_forecasts/centre_weather.py`).
   An issue without pins uses its original cutoff. A slow reading leaves a live day to the base. Damaged rows
   affect only the versions that read their source.
-- WeatherNext uses the open copy of Google's files first. The reader checks embedded `init_time`,
-  units and sunlight. Publication follows the latest value file generation. Only live runs
-  can use read time when generation is unknown. Archives skip backfills and leave gaps
-  for runs written after the forecast day began. Public retention varies.
-  The Türkiye box supplies new points even after the last look. Unreachable
-  points without reserve access leave public parts usable. An on-time evening run suffices
-  for history. Live forecasts still seek dawn and use evening where dawn refuses a point.
-- After Istanbul midnight, yesterday's 18 UTC WeatherNext run commits today's hours before
-  starting tomorrow's work, so desks can trade sooner.
+- WeatherNext tries Google's public files first. Check units and embedded `init_time` before
+  bulk reads, sunlight afterwards. The timestamp detects unchanged copies. Rewriting it can hide
+  stale values. Publication follows the latest value file generation. Only live runs can substitute
+  read time. Archives skip known backfills. Runs written after their forecast day began leave gaps.
+  Public retention varies. The Türkiye box supplies late points even after the last look.
+  Unreachable points leave public parts usable. An on-time evening run suffices for history.
+  Live forecasts prefer dawn and use evening where dawn refuses a point.
+- After Istanbul midnight, yesterday's 18 UTC run commits today's hours before tomorrow's.
   At 00 UTC, read tomorrow first and renew today only at points those public files supplied.
-  Each day retries independently. A throttle pauses the same road for both days.
+  Days retry independently. Throttles pause the same road for both.
 - Until the last daylight plan deadline, cut new points from today's unrounded Türkiye slice.
-  Recheck refused points against the source, downloading only hours whose strong object tag
-  changed. Three refusals of a point for that day settle a gap. Only committed parts supply a
-  forecast. These renewals leave arrival history and silence unchanged.
+  Recheck refusals, downloading only hours whose strong object tag changed. Three source refusals
+  per point and day persist across restarts and settle a gap. Only committed parts supply forecasts.
+  Renewals leave arrival history and silence unchanged.
 - Both 06 and 12 UTC renew tomorrow across midnight. Only 12 UTC reads the following day
   first for correction history.
-- The hosted WeatherNext note must name the wanted run before and after the answer. Values
-  at shared points must differ from other runs of that day. Receipts limit hosted readings and leave
-  the public road open. The midnight run stays out of correction history.
+- The hosted reserve lacks an embedded start. Its metadata must name the wanted run before
+  and after the answer. Shared points must differ from other runs that day. Receipts limit hosted
+  reads and leave public access open. Midnight stays outside correction history.
 - Every 12 UTC cloud layer needs hourly values through +57 h.
   The public cloud store has a rolling archive. Older named cloud runs are read in one request for
   missing active points (paid first, free host when paid is closed) under its history allowance. A

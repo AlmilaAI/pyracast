@@ -14,6 +14,11 @@ and `src/pyracast/plants/`.
   and cloud are instants at T.
 - An EPİAŞ label `10:00+03:00` is the hour [10:00, 11:00) Istanbul time, established from data: the published
   schema says only "hour". Real-time generation is provisional; settlement injection (UEVM) is the benchmark.
+  A whole run of provisional zeros can turn positive in later revisions while staying distinct from missing
+  gaps; replays must use the readings available at the decision rather than later revisions.
+- On solar-only meters, compare both provisional generation and settlement injection with local daylight:
+  daily MWh can agree despite an hourly shift, and settlement itself can carry misaligned dark-hour energy.
+  Hold the scoring series fixed when testing training changes.
 - Incoming solar energy (kWh/m²) is never electrical generation (MWh).
 
 ## Plant power limit
