@@ -21,7 +21,12 @@ from pyracast.orchestration.models import HealthFault
 from pyracast.orchestration.standing_faults import State, acknowledge, record
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import newest_arrived_runs, silent_condition, source_states
+from pyracast.weather_centres.reads import (
+    habits_by_cycle,
+    newest_arrived_runs,
+    silent_condition,
+    source_states,
+)
 from pyracast.weather_centres.runs import (
     Run,
     Source,
@@ -308,3 +313,20 @@ def test_the_console_leads_from_a_silent_source_to_the_last_run_of_each(
 
     assert (checks[KEY].count, checks[KEY].category) == (1, "action")
     assert f'id="{anchor}"' in console.get(page).content.decode()
+
+
+def test_backfilled_archive_row_inside_last_14_never_shrinks_habit_or_silence_sample() -> None:
+    # 14 normal cloud arrivals at +4 h plus 1 backfilled paid-archive row with delay >= 2 days
+    # inside the last 14 starts must still yield count=14 and second-latest=+4 h (threshold +5 h).
+    normal = timedelta(hours=4)
+    for back in range(1, 16):
+        delay = timedelta(days=3) if back == 2 else normal
+        _keep_at_delay(cloud_run(TOMORROW - back * DAY), delay)
+
+    habit = habits_by_cycle([Source.CLOUD_LAYERS])[(Source.CLOUD_LAYERS, 12)]
+    assert (habit.count, habit.earliest, habit.second_latest) == (14, normal, normal)
+
+    target = cloud_run(TOMORROW)
+    threshold = target.starts_at + normal + HOUR
+    assert KEY not in delivery_health(threshold - timedelta(seconds=1)).alarms
+    assert delivery_health(threshold).alarms[KEY] == 1

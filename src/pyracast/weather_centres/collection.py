@@ -572,12 +572,8 @@ def _finish_attempt(
         (row.first_seen_at for row in attempt.stored_rows if not row.gap and row.first_seen_at),
         default=None,
     )
-    if not attempt.remaining or (
-        attempt.stored_rows
-        and not attempt.had_broken
-        and not attempt.had_not_ready
-        and not attempt.had_explicit_wait
-    ):
+    has_values = any(not row.gap for row in attempt.stored_rows)
+    if not attempt.remaining:
         record_outcome(
             run,
             now=now,
@@ -585,18 +581,30 @@ def _finish_attempt(
             broken_answers=0,
             last_error="",
             first_seen_at=first_seen,
-            held_at=None if attempt.remaining or attempt.renewal_deferred else now,
+            held_at=now if has_values and not attempt.renewal_deferred else None,
             road_waits=attempt.road_waits,
             point_refusals=attempt.point_refusals,
         )
         return
     open_roads = [road for road in eligible_roads if attempt.road_waits.get(road, now) <= now]
-    if not open_roads and eligible_roads:
-        next_ask = min(attempt.road_waits[road] for road in eligible_roads)
-        if paid_opens_at is not None and now < paid_opens_at < next_ask:
-            next_ask = paid_opens_at
-        broken = attempt.broken_answers if attempt.had_broken else 0
+    waits = [attempt.road_waits[road] for road in eligible_roads if road in attempt.road_waits]
+    if paid_opens_at is not None and now < paid_opens_at:
+        waits.append(paid_opens_at)
+    if not open_roads and waits:
+        next_ask: datetime | None = min(waits)
+        broken = (
+            attempt.broken_answers if attempt.had_broken else max(attempt.broken_answers - 1, 0)
+        )
         last_error = attempt.last_error
+    elif (
+        attempt.stored_rows
+        and not attempt.had_broken
+        and not attempt.had_not_ready
+        and not attempt.had_explicit_wait
+    ):
+        next_ask = None
+        broken = 0
+        last_error = ""
     elif attempt.had_broken and not attempt.had_not_ready:
         wait = broken_wait(attempt.broken_answers)
         if now >= run.starts_at + OLD_AFTER:
@@ -607,7 +615,12 @@ def _finish_attempt(
     else:
         resolved = habit if habit is not None else _habit_for(run)
         next_ask = next_ask_at(run, now, resolved)
-        broken = attempt.broken_answers if attempt.had_broken else 0
+        has_paused_road = len(open_roads) < len(eligible_roads)
+        broken = (
+            attempt.broken_answers
+            if attempt.had_broken
+            else (max(attempt.broken_answers - 1, 0) if has_paused_road else 0)
+        )
         last_error = attempt.last_error or NOT_READY
     record_outcome(
         run,
@@ -746,7 +759,11 @@ def _run_live_or_single(
             run, work, paid_meter, attempt, now=now, seconds=seconds
         )
     if renewal_possible:
+        primary_done = not attempt.remaining
         _deliver_renewal(run, timezone.now(), attempt)
+        if primary_done and attempt.remaining:
+            eligible_roads = (Road.GOOGLE,)
+            paid_opens_at = None
     _finish_attempt(
         run,
         attempt,
@@ -1147,8 +1164,8 @@ def _read_weathernext(  # noqa: C901
         or not paid_at <= now < last_use(run)
         or _in_morning_protection(now, most_seconds(run.source))
     ):
-        return rows, stored, (Road.GOOGLE,), paid_at
-    eligible: tuple[Road, ...] = (Road.GOOGLE, Road.PAID)
+        return rows, stored, () if box is not None else (Road.GOOGLE,), paid_at
+    eligible: tuple[Road, ...] = (Road.PAID,) if box is not None else (Road.GOOGLE, Road.PAID)
     if attempt.road_waits.get(Road.PAID, now) > now:
         return rows, stored, eligible, None
     try:

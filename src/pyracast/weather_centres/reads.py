@@ -158,16 +158,16 @@ def habits_by_cycle(sources: Collection[Source] = tuple(Source)) -> dict[Cycle, 
                     delay,
                     ROW_NUMBER() OVER (PARTITION BY source, cycle ORDER BY starts_at DESC) AS rn
                 FROM runs
+                WHERE delay >= INTERVAL '0' AND delay < make_interval(secs => %s)
             )
             SELECT source, cycle, delay
             FROM ranked
             WHERE rn <= %s
             """,
-            [source_ids, int(Source.WEATHERNEXT), HABIT_RUNS],
+            [source_ids, int(Source.WEATHERNEXT), int(GAP_AFTER.total_seconds()), HABIT_RUNS],
         )
         for source_id, cycle, delay in cursor.fetchall():
-            if timedelta(0) <= delay < GAP_AFTER:
-                delays.setdefault((Source(source_id), cycle), []).append(delay)
+            delays.setdefault((Source(source_id), cycle), []).append(delay)
     return {key: habit_of(key[0], values) for key, values in delays.items()}
 
 
@@ -273,15 +273,14 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                         delay,
                         ROW_NUMBER() OVER (PARTITION BY source, cycle ORDER BY starts_at DESC) AS rn
                     FROM runs
+                    WHERE delay >= INTERVAL '0' AND delay < %s
                 ),
                 cycle_stats AS (
                     SELECT
                         source,
                         cycle,
-                        COUNT(*) FILTER (WHERE delay >= INTERVAL '0' AND delay < %s) AS valid_cnt,
-                        ARRAY_AGG(delay ORDER BY delay DESC) FILTER (
-                            WHERE delay >= INTERVAL '0' AND delay < %s
-                        ) AS desc_delays
+                        COUNT(*) AS valid_cnt,
+                        ARRAY_AGG(delay ORDER BY delay DESC) AS desc_delays
                     FROM ranked
                     WHERE rn <= %s
                     GROUP BY source, cycle
@@ -315,7 +314,6 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                 fb_col,
                 source_ids,
                 int(Source.WEATHERNEXT),
-                GAP_AFTER,
                 GAP_AFTER,
                 HABIT_RUNS,
             ],

@@ -820,9 +820,12 @@ def test_failing_azure_road_never_suppresses_healthy_aws_in_morning_window(
         if collection.next_run(now) == run:
             deliver(run)
 
-    # AWS was asked throughout the 05:46-05:48 UTC (08:46-08:48 Istanbul) morning window.
+    # AWS was asked throughout the 05:46-05:48 UTC (08:46-08:48 Istanbul) morning window, while
+    # failing Azure backed off 1, 2, 4, 8 min (asked at 37, 38, 40, 44 only, never oscillating).
     aws_minutes = [at.minute for at, road in seen_roads if road == Road.AWS]
+    azure_minutes = [at.minute for at, road in seen_roads if road == Road.AZURE]
     assert {46, 47, 48}.issubset(aws_minutes)
+    assert azure_minutes == [37, 38, 40, 44]
 
 
 def test_road_wait_survives_crash_on_subsequent_road(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1105,3 +1108,120 @@ def test_held_at_waits_for_deferred_morning_protection_renewal(
     deliver(run)
     state.refresh_from_db()
     assert state.held_at == now
+
+
+def test_gap_only_run_never_marks_held_at_and_partial_box_or_renewal_waits_properly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Recording a Gap.MISSING (e.g. ICON past last_look) must leave state.held_at as None.
+    past_look = datetime(2026, 12, 24, 6, 30, tzinfo=UTC)
+    now = past_look
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - ONE_DAY)
+    icon = icon_run(DAY)
+    deliver(icon)
+    assert CentreRun.objects.filter(
+        source=icon.source, starts_at=icon.starts_at, gap="missing"
+    ).exists()
+    icon_state = CentreRunState.objects.get(source=icon.source, starts_at=icon.starts_at)
+    assert icon_state.held_at is None
+
+    # 2. WeatherNext with cached box covering point A and outside-box point B before paid reserve
+    #    opens must jump next_ask_at directly to paid_opens_at (not None and not +1 min), and once
+    #    paid opens, a 429 Retry-After on Road.PAID pauses the run for that duration.
+    wn = weathernext_runs(DAY)[0]
+    paid_opens = schedule.reserve_from(wn, schedule.habit_of(Source.WEATHERNEXT, ()))
+    now = paid_opens - timedelta(minutes=30)
+    point_a = (38.81, 29.94)
+    point_b = (50.0, 10.0)
+    open_point_feed(*point_b, "Europe/Istanbul", now - ONE_DAY)
+    pub = wn.starts_at + timedelta(hours=6, minutes=40)
+    WeatherNextBox.objects.create(
+        starts_at=wn.starts_at,
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        downloaded_bytes=16,
+        content=b"box",
+    )
+
+    def cut_only_inside(_box: WeatherNextBox, pts: list[tuple[float, float]]) -> ReadRun | None:
+        inside = [p for p in pts if p == point_a]
+        if not inside:
+            return None
+        return ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in inside]},
+            content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+        )
+
+    monkeypatch.setattr(collection, "cut_box", cut_only_inside)
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        lambda _r, _rd, pts, **_kw: ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in pts]},
+            content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+        ),
+    )
+    deliver(wn)
+    wn_state = CentreRunState.objects.get(source=wn.source, starts_at=wn.starts_at)
+    assert wn_state.held_at is None
+    assert wn_state.next_ask_at == paid_opens
+
+    now = paid_opens
+    monkeypatch.setattr(
+        collection,
+        "_from_the_paid_service",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            OpenMeteoError(
+                "provider_request_failed",
+                retryable=True,
+                status_code=429,
+                retry_after_seconds=300,
+            )
+        ),
+    )
+    deliver(wn)
+    wn_state.refresh_from_db()
+    assert wn_state.next_ask_at == paid_opens + timedelta(seconds=300)
+
+    # 3. Renewal-only WeatherNext attempt hitting 429 Retry-After on Road.GOOGLE must pause until
+    #    Google's Retry-After (never treating unused Road.PAID as an open road).
+    wn_evening = weathernext_runs(DAY)[1]
+    now = datetime(2026, 12, 24, 2, 0, tzinfo=UTC)
+    CentreRun.objects.create(
+        source=wn_evening.source,
+        starts_at=wn_evening.starts_at,
+        day=wn_evening.day,
+        part=0,
+        road=Road.GOOGLE.value,
+        gap="",
+        published_at=wn_evening.starts_at + timedelta(hours=7),
+        first_seen_at=wn_evening.starts_at + timedelta(hours=7, minutes=1),
+        read_at=wn_evening.starts_at + timedelta(hours=7, minutes=2),
+        layout={"points": [list(point_a), list(point_b)]},
+        sha256="0" * 64,
+        content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+    )
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            OpenMeteoError(
+                "provider_request_failed",
+                retryable=True,
+                status_code=429,
+                retry_after_seconds=600,
+            )
+        ),
+    )
+    deliver(wn_evening)
+    evening_state = CentreRunState.objects.get(
+        source=wn_evening.source, starts_at=wn_evening.starts_at
+    )
+    assert evening_state.next_ask_at == now + timedelta(seconds=600)
