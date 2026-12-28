@@ -184,7 +184,7 @@ def test_verification_asks_nothing_when_no_past_was_used(morning: Morning) -> No
     trial = kept_past.Trial({TOMORROW: candidate})
     with pytest.raises(kept_past.PastChangedError):
         trial.verify()
-    kept_past.approve(morning.plant.pk)
+    kept_past.approve(kept_past.begin_judge(morning.plant.pk))
     trial = kept_past.Trial({TOMORROW: candidate})
     with locked(KeptPast._meta.db_table), pytest.raises(kept_past.PastChangedError):
         trial.verify()

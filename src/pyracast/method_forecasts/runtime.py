@@ -796,7 +796,7 @@ def _compute(
     # Before the readings: one stored in between is then new to the state, never hidden by it.
     meter = _meter(lease, check.site)
     shared.follow_meter(meter.values)
-    prepare_inputs = prepare_evidence if lease.trial.may_serve() else prepare
+    prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
     prepared = prepare_inputs(
         check.site,
         check.as_of,
@@ -1297,7 +1297,7 @@ def _compute_refresh(
 ) -> RefreshResult:
     claim_now = lease.started_at
     _compute_start(elapsed)
-    prepare_inputs = prepare_evidence if lease.trial.may_serve() else prepare
+    prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
     prepared = prepare_inputs(
         site, claim_now, {}, target_days=(day,), meter_known_by=claim_now, shared=shared
     )

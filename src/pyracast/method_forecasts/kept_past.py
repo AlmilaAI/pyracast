@@ -8,13 +8,12 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
-from time import sleep
 from typing import Any, cast, overload
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from django.db import DatabaseError, connection, transaction
-from django.db.models import Case, QuerySet, When
+from django.db import connection, transaction
+from django.db.models import Case, Q, QuerySet, When
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
@@ -62,12 +61,12 @@ logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
 PAST_DIFFERENCE = "past_difference"
 PAST_JUDGING = "past_judging"
-PAST_JUDGING_ALARM = timedelta(hours=1)
+# Lane scopes carry plant IDs so workspace erasure cannot delete the judgement.
+_OPEN = f"past:{BUILD.hex()[:32]}:j:"
+_DIFFERED = f"past:{BUILD.hex()[:32]}:d:"
 ZONE = ZoneInfo("Europe/Istanbul")
 FULL_LOOKS = (5, 8)
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
-_DIFFERENCE_RETRIES = 3
-_DIFFERENCE_RETRY_DELAY = 0.05
 
 
 def _reason(error: Exception) -> str:
@@ -231,96 +230,69 @@ def _lock_judged() -> None:
     list(ServiceCursor.objects.select_for_update().filter(scope=_JUDGED, workspace_id=0))
 
 
-def _approval_state(*, lock: bool = False) -> str:
+def _difference_since(now: datetime) -> datetime:
+    return local_day_bounds(now.astimezone(ZONE).date(), ZONE.key)[0]
+
+
+def difference_alarm(now: datetime) -> Q:
+    return Q(workspace_id=0) & (
+        Q(scope=PAST_DIFFERENCE)
+        | Q(scope__startswith=_DIFFERED, updated_at__gte=_difference_since(now))
+        | Q(scope__startswith=_OPEN, updated_at__lte=now - timedelta(hours=1))
+    )
+
+
+def _approval_state(plant: int, *, lock: bool = False) -> str:
     if lock:
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT last_item_id FROM accounts_servicecursor"
+                "SELECT 1 FROM accounts_servicecursor"
                 " WHERE scope = %s AND workspace_id = 0 FOR SHARE",
                 [_JUDGED],
             )
-            judged = cursor.fetchone()
-        if judged is None or judged[0] <= 0:
-            return "not_approved"
-    rows = dict(
+            if cursor.fetchone() is None:
+                return "not_approved"
+    pending, differed = f"{_OPEN}{plant}", f"{_DIFFERED}{plant}"
+    scopes = set(
         ServiceCursor.objects.filter(
-            scope__in=(_JUDGED, PAST_DIFFERENCE, PAST_JUDGING), workspace_id=0
-        ).values_list("scope", "last_item_id")
+            Q(scope__in=(PAST_DIFFERENCE, pending))
+            | Q(scope=_JUDGED, last_item_id__gt=0)
+            | Q(scope=differed, updated_at__gte=_difference_since(timezone.now())),
+            workspace_id=0,
+        ).values_list("scope", flat=True)
     )
-    if PAST_DIFFERENCE in rows:
+    if PAST_DIFFERENCE in scopes or differed in scopes:
         return PAST_DIFFERENCE
-    if PAST_JUDGING in rows:
+    if pending in scopes:
         return PAST_JUDGING
-    return "ready" if rows.get(_JUDGED, 0) > 0 else "not_approved"
+    return "ready" if _JUDGED in scopes else "not_approved"
 
 
-def approved() -> bool:
-    return _approval_state() == "ready"
+def approved(plant: int) -> bool:
+    return _approval_state(plant) == "ready"
 
 
-def begin_judge(plant: int) -> bool:
+def _record_difference(judgement: ServiceCursor, now: datetime) -> None:
+    if ServiceCursor.objects.filter(pk=judgement.pk).delete()[0]:
+        plant = judgement.last_item_id
+        advance_discovery_cursor(f"{_DIFFERED}{plant}", plant, now)
+
+
+def begin_judge(plant: int) -> ServiceCursor:
     now = timezone.now()
+    scope = f"{_OPEN}{plant}"
     with transaction.atomic():
-        _lock_judged()
-        ServiceCursor.objects.bulk_create(
-            [
-                ServiceCursor(
-                    scope=PAST_JUDGING,
-                    workspace_id=0,
-                    last_item_id=plant,
-                    updated_at=now,
-                )
-            ],
-            ignore_conflicts=True,
+        ServiceCursor.objects.get_or_create(
+            scope=_JUDGED, workspace_id=0, defaults={"updated_at": now}
         )
-        named, started = (
-            ServiceCursor.objects.select_for_update()
-            .filter(scope=PAST_JUDGING, workspace_id=0)
-            .values_list("last_item_id", "updated_at")
-            .get()
-        )
-        if named == plant:
-            return True
-        if _can_take_over(named, started, now):
-            ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).update(
-                last_item_id=plant,
-                updated_at=now,
-            )
-            return True
-        return False
-
-
-def _write_difference(plant: int) -> None:
-    with transaction.atomic():
         _lock_judged()
-        advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
-        ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).delete()
-
-
-def _record_difference(plant: int) -> None:
-    for _ in range(_DIFFERENCE_RETRIES - 1):
-        try:
-            _write_difference(plant)
-            return
-        except DatabaseError:
-            sleep(_DIFFERENCE_RETRY_DELAY)
-    _write_difference(plant)
-
-
-def judging_plant() -> int | None:
-    return (
-        ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
-        .values_list("last_item_id", flat=True)
-        .first()
-    )
-
-
-def _can_take_over(named: int, started: datetime, now: datetime) -> bool:
-    return started <= now - LEASE and not Plant.objects.filter(issuable_plant(), pk=named).exists()
+        if previous := ServiceCursor.objects.filter(scope=scope, workspace_id=0).first():
+            _record_difference(previous, now)
+        return ServiceCursor.objects.create(scope=scope, last_item_id=plant, updated_at=now)
 
 
 def compare(
-    plant: int,
+    judgement: ServiceCursor,
     full: DayForecast,
     applied: DayForecast,
     *,
@@ -331,11 +303,15 @@ def compare(
         logger.critical(
             "past_difference morning=%s plant=%s day=%s field=%s",
             morning or full.day,
-            plant,
+            judgement.last_item_id,
             full.day,
             difference,
         )
-        _record_difference(plant)
+        with transaction.atomic():
+            _lock_judged()
+            _record_difference(judgement, timezone.now())
+    else:
+        approve(judgement)
     return difference
 
 
@@ -348,19 +324,19 @@ def _samples(now: datetime) -> dict[str, int]:
     )
 
 
-def _current_judgement() -> tuple[int, datetime] | None:
-    return (
-        ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
-        .values_list("last_item_id", "updated_at")
-        .first()
-    )
-
-
 def judge_due(plant: int, now: datetime) -> bool:
-    judging = _current_judgement()
-    if judging is not None:
-        named, started = judging
-        return named == plant or _can_take_over(named, started, now)
+    unfinished = list(
+        ServiceCursor.objects.filter(
+            Q(last_item_id=plant) | Q(updated_at__lte=now - LEASE),
+            scope__startswith=_OPEN,
+            workspace_id=0,
+        )
+    )
+    if unfinished:
+        with transaction.atomic():
+            _lock_judged()
+            for judgement in unfinished:
+                _record_difference(judgement, now)
     last = read_discovery_cursor(_JUDGED)
     if not last:
         return True
@@ -385,17 +361,15 @@ def last_judged() -> int:
     return read_discovery_cursor("past_rotation")
 
 
-def approve(plant: int) -> None:
+def approve(judgement: ServiceCursor) -> None:
     now = timezone.now()
     with transaction.atomic():
         _lock_judged()
+        if not ServiceCursor.objects.filter(pk=judgement.pk).delete()[0]:
+            return
+        plant = judgement.last_item_id
         advance_discovery_cursor(_JUDGED, plant, now)
         advance_discovery_cursor("past_rotation", plant, now)
-        judging = _current_judgement()
-        if judging is not None:
-            named, started = judging
-            if named == plant or _can_take_over(named, started, now):
-                ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).delete()
         checked = _samples(now)
         if plant not in checked.values():
             for scope in _SAMPLES:
@@ -535,7 +509,7 @@ class Candidate:
             if self.fingerprint != self.source.fingerprint():
                 self.reason = "inputs"
                 return False
-            if self.used is None or _approval_state(lock=True) != "ready":
+            if self.used is None or _approval_state(self.plant, lock=True) != "ready":
                 self.reason = "not_approved"
                 return False
             current = self.rows().filter(pk=self.used.pk, prepared_at=self.ready).first()
@@ -560,13 +534,13 @@ class Trial:
     changed: bool = False
     _state: str | None = field(default=None, init=False, repr=False)
 
-    def may_serve(self) -> bool:
+    def may_serve(self, plant: int) -> bool:
         """Whether a kept past may serve this call, caching non-ready states for `begin`."""
         if not enabled() or self.changed or issue.SERVED[0].version != OPEN_BLEND_V7:
             return False
         try:
             with storage():
-                state = _approval_state()
+                state = _approval_state(plant)
         except Exception:
             self._state = None
             return False
@@ -576,14 +550,14 @@ class Trial:
         self._state = state
         return False
 
-    def _resolve_state(self) -> str:
+    def _resolve_state(self, plant: int) -> str:
         if self.changed:
             return "changed"
         if self._state is not None:
             state, self._state = self._state, None
             return state
         with storage():
-            return _approval_state()
+            return _approval_state(plant)
 
     def _apply_group(
         self,
@@ -595,7 +569,7 @@ class Trial:
         work = DayCalculations()
         group: dict[date, Candidate] = {}
         known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
-        state = self._resolve_state()
+        state = self._resolve_state(site.facts.plant_id)
         for day in asked:
             candidate = Candidate.of(PastInputs(site, day, known, cutoff), prepared)
             group[day] = candidate

@@ -238,7 +238,7 @@ def test_a_change_to_the_calculation_alone_changes_the_build(
     assert (calculation_build() == BUILD) == same
 
 
-def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
+def test_one_changed_bit_stops_its_plant_and_the_operator_can_stop_all(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
     from dataclasses import replace
@@ -250,13 +250,13 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
 
     first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
     other = replace(first, diagnostics=replace(first.diagnostics, blend_mwh=-0.0))
-    assert not kept_past.approved()
-    kept_past.approve(morning.plant.pk)
-    assert kept_past.approved()
-    assert kept_past.compare(morning.plant.pk, first, first) == ""
+    assert not kept_past.approved(morning.plant.pk)
+    kept_past.approve(kept_past.begin_judge(morning.plant.pk))
+    assert kept_past.approved(morning.plant.pk)
+    assert kept_past.compare(kept_past.begin_judge(morning.plant.pk), first, first) == ""
     caplog.set_level("CRITICAL")
     assert (
-        kept_past.compare(morning.plant.pk, first, other, morning=TODAY)
+        kept_past.compare(kept_past.begin_judge(morning.plant.pk), first, other, morning=TODAY)
         == "day.diagnostics.blend_mwh"
     )
     assert any(
@@ -272,16 +272,16 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
     assert kept_past.first_difference(based[0], based[2]) == "day.uncapped_mw"
     KeptPast.objects.all().delete()
     connection.close()
-    kept_past.approve(morning.plant.pk + 1)
-    assert not kept_past.approved()
-    assert health_count("past_difference", REFERENCE) == 1
+    kept_past.approve(kept_past.begin_judge(morning.plant.pk + 1))
+    assert not kept_past.approved(morning.plant.pk)
+    assert health_count("past_difference", timezone.now()) == 1
     # A manually inserted cursor with model defaults (last_item_id=0) also stops reuse.
-    ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).delete()
-    assert kept_past.approved()
+    other_plant = morning.plant.pk + 1
+    assert kept_past.approved(other_plant)
     ServiceCursor.objects.create(scope=kept_past.PAST_DIFFERENCE, updated_at=REFERENCE)
-    assert not kept_past.approved()
-    assert kept_past._approval_state(lock=True) == kept_past.PAST_DIFFERENCE
-    assert health_count("past_difference", REFERENCE) == 1
+    assert not kept_past.approved(other_plant)
+    assert kept_past._approval_state(other_plant, lock=True) == kept_past.PAST_DIFFERENCE
+    assert health_count("past_difference", timezone.now()) == 2
 
 
 def test_a_replacement_under_the_same_identity_is_refused_before_publication(
@@ -305,7 +305,7 @@ def test_a_replacement_under_the_same_identity_is_refused_before_publication(
     candidate = kept_past.Candidate(
         source, fingerprint, bytes(row.selection), plant.region.tenant_id, ready=REFERENCE, used=row
     )
-    kept_past.approve(plant.pk)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
     assert candidate.current()
     KeptPast.objects.filter(pk=row.pk).update(body=b"changed")
     assert not candidate.current()
@@ -348,6 +348,6 @@ def test_trial_may_serve_falls_back_when_approval_table_is_locked() -> None:
     from pyracast.accounts.models import ServiceCursor
     from tests.support.refused_tables import locked
 
-    kept_past.approve(1)
+    kept_past.approve(kept_past.begin_judge(1))
     with locked(ServiceCursor._meta.db_table):
-        assert not kept_past.Trial().may_serve()
+        assert not kept_past.Trial().may_serve(1)

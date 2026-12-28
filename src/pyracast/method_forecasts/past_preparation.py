@@ -52,7 +52,6 @@ from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_lo
 logger = logging.getLogger(__name__)
 # A preparation that fails or is cut off leaves the place to the other plants meanwhile.
 _RETRY_AFTER = timedelta(minutes=30)
-_JUDGE_RETRY = timedelta(minutes=1)
 
 
 def _without(absent: Member, members: DayMembers) -> DayMembers:
@@ -95,12 +94,13 @@ def _site(plant_id: int, now: datetime) -> WeatherSite | None:
     return WeatherSite(base, facts, capacity, slot, Mode.PAID, configuration.measurement_basis)
 
 
-def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
+def _judge(candidate: Candidate, prepared: Prepared) -> bool:
     day = candidate.source.day
     started = monotonic()
     answer = candidate.applied(prepared)
-    if answer is None or not kept_past.begin_judge(candidate.plant):
-        return None
+    if answer is None:
+        return False
+    judgement = kept_past.begin_judge(candidate.plant)
     applied = issue.forecast(
         answer[0], replace(prepared, days=DayCalculations(applied={day: answer})), (day,)
     ).days[0]
@@ -110,7 +110,7 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
     full = issue.forecast(calculation, prepared, (day,)).days[0]
     seconds = monotonic() - start
     morning = candidate.source.site.slot.date()
-    difference = kept_past.compare(candidate.plant, full, applied, morning=morning)
+    difference = kept_past.compare(judgement, full, applied, morning=morning)
     logger.info(
         "past_judge morning=%s plant=%s day=%s comparison=%s apply_s=%.4f full_s=%.4f",
         morning,
@@ -120,7 +120,7 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
         apply_seconds,
         seconds,
     )
-    return not difference
+    return True
 
 
 def _existing(candidate: Candidate, members: DayMembers) -> tuple[KeptPast, StoredPast] | None:
@@ -168,12 +168,11 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
 
 def _day_maker(
     prepared: Prepared, day: date
-) -> tuple[Callable[[DayMembers], DayPast], date | None, KeptWeather]:
+) -> tuple[Callable[[DayMembers], DayPast], date | None]:
     record = prepared.record_for(day)
     if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
         raise WithheldError("short_record")
     last = last_reading(record, day, prepared.unlearnt_hours)
-    weather = kept_weather_for(prepared, day)
     make = past_maker(
         OPEN_BLEND_V7,
         record,
@@ -181,21 +180,7 @@ def _day_maker(
         day,
         last_read=last,
     )
-    return make, last, weather
-
-
-def _refresh_weather(
-    candidate: Candidate,
-    prepared: Prepared,
-    existing: tuple[KeptPast, StoredPast],
-    selection_digest: str,
-    weather: KeptWeather | None,
-) -> KeptWeather | None:
-    row, stored = existing
-    if stored.weather.history_sha256(selection_digest, prepared.first_weather_day) is None:
-        weather = weather or kept_weather_for(prepared, candidate.source.day)
-        candidate.keep(stored.past, row.last_read, weather)
-    return weather
+    return make, last
 
 
 def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMembers, ...]) -> bool:
@@ -210,13 +195,17 @@ def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMem
             return False
         existing = _existing(candidate, variant)
         if existing is not None:
-            weather = _refresh_weather(candidate, prepared, existing, selection_digest, weather)
+            row, stored = existing
+            if stored.weather.history_sha256(selection_digest, prepared.first_weather_day) is None:
+                weather = weather or kept_weather_for(prepared, day)
+                candidate.keep(stored.past, row.last_read, weather)
             continue
-        if make is None or weather is None:
-            make, last, weather = _day_maker(prepared, day)
+        if make is None:
+            make, last = _day_maker(prepared, day)
         past = make(variant)
         if past.latest.with_centres is None:
             raise WithheldError("short_record")
+        weather = weather or kept_weather_for(prepared, day)
         candidate.keep(past, last, weather)
     return True
 
@@ -230,12 +219,8 @@ def prepare_plant(plant_id: int, now: datetime) -> bool:
             continue
         if not may_prepare_past(timezone.now()):
             return False
-        matched = _judge(candidate, prepared)
-        if matched is None:
-            continue
-        if matched:
-            kept_past.approve(plant_id)
-        judge = False
+        if _judge(candidate, prepared):
+            judge = False
     return True
 
 
@@ -288,22 +273,11 @@ def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
             KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)
 
 
-def _retry_judgement(claimed: KeptPast) -> None:
-    with storage():
-        KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(
-            due_at=timezone.now() + _JUDGE_RETRY
-        )
-
-
 def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
     try:
         done = prepare_plant(claimed.plant_id, now)
     except WithheldError:
         done = True
-    except Exception:
-        if kept_past.judging_plant() == claimed.plant_id:
-            _retry_judgement(claimed)
-        raise
     _settle(claimed, now, done=done)
 
 

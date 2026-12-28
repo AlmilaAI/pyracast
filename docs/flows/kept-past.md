@@ -17,13 +17,11 @@ the weather, the power in service and the age of the readings.
   calculation's own.
 - Missing, damaged, locked or different: the full calculation runs, without an error or a spent attempt.
 - Each release prepares every plant anew, one plant judged first. Five plants a day are compared to the
-  bit. While a judgement is open, reuse waits (`past_judging`) and only its owner compares: if cut off or
-  blocked on a lock, an active issuable owner retries promptly and settles its own judgement, while another
-  plant may take over and settle `past_judging` only after the lease if the named owner is no longer an
-  issuable plant; a judgement still open after an hour raises the `past_difference` alarm.
-  One difference — or a row named `past_difference` written to `accounts_servicecursor` — stops reuse for
-  all plants at once, without a release, until that row is deleted; the log names the first field that
-  differs.
+  bit. An open comparison blocks its plant's reuse. Only that comparison can clear its record by matching.
+  A difference or an interrupted comparison sends that plant to the full calculation until the next
+  morning or calculation build. Check the server log for the plant and the first differing field.
+- To stop reuse for all plants, write a lane row named `past_difference` to `accounts_servicecursor`.
+  Delete the row to lift the stop.
 - Preparation starts once a plant's yesterday is complete, looks at all plants at 05:00 and 08:00, and gives
   way to live forecasts, outage updates, the morning and the closing of the bids. It comes before the past
   days to calculate again; between the two looks a plant has its turn once an hour from when its last turn

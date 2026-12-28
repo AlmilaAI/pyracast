@@ -1212,16 +1212,18 @@ def test_stale_reconcile_holding_lock_retries_after_evicting_newer_wake(
         a_observe_calls += 1
         if a_observe_calls == 1:
             a_observed.set()
-            assert b_observed.wait(timeout=10)
+            if not b_observed.wait(timeout=10):
+                raise TimeoutError("Second edit did not observe the committed revisions")
         elif a_observe_calls == 2:
             # Thread A holds the plant row lock with stale `seen_A`; let Thread B hit nowait.
             a_locked.set()
-            assert b_done.wait(timeout=10)
+            if not b_done.wait(timeout=10):
+                raise TimeoutError("Second edit did not release its wake")
         return result
 
     def sequenced_lock(*args: object, **kwargs: object) -> Plant | None:
-        if threading.get_ident() != a_thread_id:
-            assert a_locked.wait(timeout=10)
+        if threading.get_ident() != a_thread_id and not a_locked.wait(timeout=10):
+            raise TimeoutError("First edit did not obtain the plant lock")
         return original_lock(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(reconcile_mod, "observe", sequenced_observe)
@@ -1232,8 +1234,8 @@ def test_stale_reconcile_holding_lock_retries_after_evicting_newer_wake(
         if as_a:
             a_thread_id = threading.get_ident()
         try:
-            if not as_a:
-                assert a_observed.wait(timeout=10)
+            if not as_a and not a_observed.wait(timeout=10):
+                raise TimeoutError("First edit did not observe the original revision")
             save_incident(
                 WorkspaceMember(rp.system.member),
                 rp.system.tenant.pk,
@@ -1265,6 +1267,8 @@ def test_stale_reconcile_holding_lock_retries_after_evicting_newer_wake(
     t_b.start()
     t_a.join(timeout=15)
     t_b.join(timeout=15)
+    assert not t_a.is_alive()
+    assert not t_b.is_alive()
     assert errors == []
 
     sent = _pop_method_state_ids(server)

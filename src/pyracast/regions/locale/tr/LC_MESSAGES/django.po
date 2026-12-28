@@ -655,13 +655,6 @@ msgstr "Bütün santraller okundu."
 msgid "All plants in review"
 msgstr "İncelemedeki tüm santraller"
 
-msgid ""
-"All plants use full calculations. Check the first difference in the server "
-"log before allowing reuse."
-msgstr ""
-"Tüm santraller için tam hesap yapılıyor. Yeniden kullanıma izin vermeden "
-"önce sunucu kaydındaki ilk farkı inceleyin."
-
 msgid "All records"
 msgstr "Tüm kayıtlar"
 
@@ -1156,6 +1149,12 @@ msgstr "Santral kodunu kontrol edin"
 
 msgid "Check the reset and processing limits."
 msgstr "Sıfırlama ve işleme sınırlarını kontrol edin."
+
+msgid ""
+"Check the server log for forecast differences or interrupted comparisons."
+msgstr ""
+"Tahmin farkları veya yarıda kalan karşılaştırmalar için sunucu kaydını "
+"inceleyin."
 
 msgid "Check the value and messages below."
 msgstr "Değeri ve aşağıdaki mesajları denetleyin."
@@ -4841,8 +4840,8 @@ msgstr "Hazırlık"
 msgid "Prepare the reminder"
 msgstr "Hatırlatmayı hazırla"
 
-msgid "Prepared forecast differs"
-msgstr "Hazırlanan tahmin farklı çıktı"
+msgid "Prepared forecast reuse suspended"
+msgstr "Hazır tahmin geçmişinin kullanımı askıya alındı"
 
 msgid "Preparing"
 msgstr "Hazırlanıyor"
