@@ -80,9 +80,19 @@ from tests.support.public_store import (
     served,
 )
 from tests.support.weather_centres import deliver
+from tests.support.weather_loads import (
+    ENTRY_START,
+    WeatherKey,
+    WeatherScenario,
+    midnight,
+    missing_keys,
+    new_load,
+    weather_answer,
+)
+from tests.support.weather_loads import weather as scenario
 from tests.support.weather_roads import STORE, asked, centre_keeps, weather_roads
 
-__all__ = ["morning"]
+__all__ = ["morning", "scenario"]
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -811,3 +821,442 @@ def test_hosted_edge_cases_partial_upgrade_dedup_road_wait_and_two_workers(
         store_named_run(HistoryItem(Model.ECMWF_IFS025, "fixed_24h", None, window), series, POINT)
     with pytest.raises(SeriesMismatchError):
         store_named_run(item, series, Point(40.0, 36.0))
+
+
+def test_met_office_dispatch_never_touches_locked_hosted_table_at_0846(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 1: at 08:46 Istanbul (05:46 UTC), an ACCESS EXCLUSIVE lock on
+    hosted_weather_hostedrunavailability cannot block Met Office dispatch."""
+    from time import monotonic
+
+    from pyracast.weather_centres.runs import morning_run
+    from tests.support.refused_tables import locked
+
+    at = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
+    day = date(2026, 12, 25)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", at - DAY)
+
+    actor = MagicMock()
+    with locked("hosted_weather_hostedrunavailability"):
+        started = monotonic()
+        sent = collection.dispatch_centre_run(actor, now=at)
+        elapsed_ms = (monotonic() - started) * 1000
+
+    assert sent == 1
+    assert Run.of_job(actor.send.call_args.args[0]) == morning_run(day)
+    assert elapsed_ms < 500.0
+
+
+def test_collector_shares_active_item_claims_and_enforces_competing_answer_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 2: an armed history/morning claim prevents concurrent collector reads and storage;
+    a late expired attempt cannot overwrite a collector-stored v1 with conflicting values."""
+    from django.db import transaction
+
+    from pyracast.hosted_weather.models import AttemptStatus
+    from pyracast.hosted_weather.store import store_named_run
+
+    run_at = datetime(2026, 12, 3, 0, tzinfo=UTC)
+    ifs_00 = Run(Source.IFS, run_at)
+    now = datetime(2026, 12, 3, 7, 30, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", now - DAY)
+
+    window = HourWindow(run_at, run_at + 3 * DAY)
+    item = HistoryItem(Model.ECMWF_IFS025, "single_run", run_at, window)
+    payload_a = _store_payload_for(Model.ECMWF_IFS025, POINT, run_at, scale=1.0)
+    payload_b = _store_payload_for(Model.ECMWF_IFS025, POINT, run_at, scale=0.92)
+    access = Access(key="", production=True).by(OpenMeteoRoad.STORE)
+
+    with transaction.atomic():
+        recheck = lock_item(POINT, Mode.PAID, item)
+        attempt = reserve_attempt(
+            recheck,
+            1,
+            now,
+            purpose=AttemptPurpose.INITIAL,
+            opportunity=now,
+            month=date(2026, 12, 1),
+        )
+        attempt.status = AttemptStatus.ARMED
+        attempt.armed_at = now
+        attempt.claim_expires_at = now + timedelta(minutes=2)
+        attempt.save(update_fields=("status", "armed_at", "claim_expires_at"))
+        recheck.active_claim_expires_at = attempt.claim_expires_at
+        recheck.save(update_fields=("active_claim_expires_at",))
+
+    # 1. Collector skips the busy point without touching the store and defers until claim expiry.
+    store_calls = 0
+
+    def _read(*_a: object) -> list[dict[str, object]]:
+        nonlocal store_calls
+        store_calls += 1
+        return [deepcopy(payload_a)]
+
+    monkeypatch.setattr(collection, "read_runs_apart", _read)
+    deliver(ifs_00)
+    assert store_calls == 0
+    assert not HostedRun.objects.exists()
+    state = CentreRunState.objects.get(source=Source.IFS, starts_at=run_at)
+    assert state.next_ask_at == attempt.claim_expires_at
+
+    # 2. Direct store_named_run under an active claim also returns "busy".
+    series_a = fetch_from_files(
+        lambda *_a: deepcopy(payload_a), access, item.model, POINT, run_at, window, now=lambda: now
+    )
+    assert store_named_run(item, series_a, POINT, clock=lambda: now) == "busy"
+
+    # 3. Once the history claim expires in flight, collector stores v1; the late conflicting
+    #    history answer is withheld instead of overwriting as v2.
+    expired_at = attempt.claim_expires_at + MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: expired_at)
+    attempt.status = AttemptStatus.EXPIRED_IN_FLIGHT
+    attempt.save(update_fields=("status",))
+    CentreRunState.objects.filter(pk=state.pk).update(next_ask_at=expired_at - MINUTE)
+    deliver(ifs_00)
+    assert store_calls == 1
+    v1 = HostedRun.objects.get(model=Model.ECMWF_IFS025.value, first_hour=run_at)
+    assert v1.version == 1
+
+    series_b = fetch_from_files(
+        lambda *_a: deepcopy(payload_b),
+        access,
+        item.model,
+        POINT,
+        run_at,
+        window,
+        now=lambda: expired_at,
+    )
+    with transaction.atomic():
+        admitted = admit_answer(attempt, series_b, lambda: expired_at)
+    assert admitted is None
+    assert attempt.quality_decision == QualityDecision.WITHHELD_CONFLICT
+    assert HostedRun.objects.filter(model=Model.ECMWF_IFS025.value, first_hour=run_at).count() == 1
+
+    # 4. Direct store_named_run with conflicting values over complete v1 returns "conflict".
+    assert store_named_run(item, series_b, POINT, clock=lambda: expired_at) == "conflict"
+    assert HostedRun.objects.filter(model=Model.ECMWF_IFS025.value, first_hour=run_at).count() == 1
+
+
+def test_failed_availability_publication_backs_off_and_retries_locally_without_s3(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 3: failed availability publication never loops tightly or sets held_at; subsequent
+    attempts back off and publish locally without re-reading S3."""
+    from django.db import DatabaseError
+
+    from pyracast.hosted_weather import store as hosted_store
+    from pyracast.hosted_weather.models import HostedRunAvailability
+
+    run_at = datetime(2026, 12, 2, 18, tzinfo=UTC)
+    ifs_18 = Run(Source.IFS, run_at)
+    clock = [run_at + timedelta(hours=7)]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", clock[0] - DAY)
+
+    payload = _store_payload_for(Model.ECMWF_IFS025, POINT, run_at)
+    s3_calls = 0
+
+    def _read(*_a: object) -> list[dict[str, object]]:
+        nonlocal s3_calls
+        s3_calls += 1
+        return [deepcopy(payload)]
+
+    real_publish = hosted_store.publish_availability
+    fail_publish = True
+
+    def _flaky_publish(run_id: int, *, clock: object = None) -> bool:
+        if fail_publish:
+            raise DatabaseError("availability table locked")
+        return real_publish(run_id, clock=clock)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(collection, "read_runs_apart", _read)
+    monkeypatch.setattr(hosted_store, "publish_availability", _flaky_publish)
+    monkeypatch.setattr(collection, "publish_availability", _flaky_publish)
+
+    # Delivery 1: stores HostedRun + Evidence, availability fails -> backed off, NOT held.
+    deliver(ifs_18)
+    assert s3_calls == 1
+    assert HostedRun.objects.filter(model=Model.ECMWF_IFS025.value, first_hour=run_at).exists()
+    assert not HostedRunAvailability.objects.exists()
+    state = CentreRunState.objects.get(source=Source.IFS, starts_at=run_at)
+    assert (state.broken_answers, state.held_at, state.last_error) == (
+        1,
+        None,
+        "availability_not_published",
+    )
+    assert state.next_ask_at == clock[0] + MINUTE
+    # Immediate re-dispatch never re-queues ifs_18 (no tight loop).
+    actor = MagicMock()
+    for _ in range(10):
+        if collection.dispatch_centre_run(actor, now=clock[0]) == 0:
+            break
+    assert all(Run.of_job(call.args[0]) != ifs_18 for call in actor.send.call_args_list)
+
+    # Delivery 2 at +1m (still locked): retries publication locally with ZERO S3 calls.
+    clock[0] = state.next_ask_at
+    deliver(ifs_18)
+    assert s3_calls == 1
+    state.refresh_from_db()
+    assert (state.broken_answers, state.held_at) == (2, None)
+    assert state.next_ask_at == clock[0] + 2 * MINUTE
+
+    # Lock clears -> Delivery 3 publishes locally with ZERO S3 calls and marks held!
+    fail_publish = False
+    clock[0] = state.next_ask_at
+    deliver(ifs_18)
+    assert s3_calls == 1
+    assert HostedRunAvailability.objects.count() == 1
+    state.refresh_from_db()
+    assert (state.broken_answers, state.held_at, state.last_error) == (0, clock[0], "")
+
+
+def test_refused_or_withdrawn_point_never_blocks_healthy_points_in_same_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 4: one bad light or withdrawn_repeat point does not block healthy plants."""
+    run_at = datetime(2026, 12, 2, 18, tzinfo=UTC)
+    ifs_18 = Run(Source.IFS, run_at)
+    now = run_at + timedelta(hours=7)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    point_a = Point(38.0, 34.0)
+    point_b = Point(39.0, 35.0)
+    open_point_feed(point_a.latitude, point_a.longitude, "Europe/Istanbul", now - DAY)
+    open_point_feed(point_b.latitude, point_b.longitude, "Europe/Istanbul", now - DAY)
+
+    good_a = _store_payload_for(Model.ECMWF_IFS025, point_a, run_at)
+    bad_b = _store_payload_for(Model.ECMWF_IFS025, point_b, run_at)
+    bad_b_hourly = bad_b["hourly"]
+    assert isinstance(bad_b_hourly, dict)
+    bad_b_hourly["shortwave_radiation"] = [5000.0] * len(bad_b_hourly["shortwave_radiation"])
+
+    # 1. Valid point A followed by impossible-light point B -> A is stored, B is not.
+    monkeypatch.setattr(
+        collection, "read_runs_apart", lambda *_a: [deepcopy(good_a), deepcopy(bad_b)]
+    )
+    deliver(ifs_18)
+    row_a = HostedRun.objects.get(
+        latitude=38, longitude=34, model=Model.ECMWF_IFS025.value, first_hour=run_at
+    )
+    assert not HostedRun.objects.filter(
+        latitude=39, longitude=35, model=Model.ECMWF_IFS025.value, first_hour=run_at
+    ).exists()
+
+    # 2. Withdraw point A so point A hits withdrawn_repeat; point B now returns valid weather ->
+    #    point B is stored cleanly on the very first attempt despite point A's withdrawn_repeat!
+    actor = User.objects.create_user(username="ops_f4")
+    HostedRunWithdrawal.objects.create(
+        run=row_a,
+        actor=actor,
+        withdrawn_at=now,
+        reason="bad",
+        replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
+    )
+    good_b = _store_payload_for(Model.ECMWF_IFS025, point_b, run_at)
+    CentreRunState.objects.filter(source=Source.IFS, starts_at=run_at).update(
+        next_ask_at=now - MINUTE
+    )
+    monkeypatch.setattr(
+        collection, "read_runs_apart", lambda *_a: [deepcopy(good_a), deepcopy(good_b)]
+    )
+    deliver(ifs_18)
+    assert HostedRun.objects.filter(
+        latitude=39, longitude=35, model=Model.ECMWF_IFS025.value, first_hour=run_at
+    ).exists()
+    assert (
+        HostedRun.objects.filter(
+            latitude=38, longitude=34, model=Model.ECMWF_IFS025.value, first_hour=run_at
+        ).count()
+        == 1
+    )
+
+
+def test_store_503_scopes_wait_to_store_and_allows_free_history_fallback(
+    scenario: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 5: a store HTTP 503 with Retry-After pauses Road.STORE without setting
+    item.retry_after_until, so history falls back to Road.FREE immediately."""
+    from pyracast.hosted_weather.models import HostedRunRecheck
+    from pyracast.openmeteo import fetch as om_fetch
+    from pyracast.openmeteo.client import OpenMeteoError
+
+    run_at = midnight(ENTRY_START)
+    load = new_load(scenario, missing_keys(scenario, {WeatherKey(Model.ECMWF_IFS025, run_at)}))
+    WeatherService.objects.filter(mode=OpenMeteoRoad.PAID.value).update(in_use=False)
+    store_calls = 0
+
+    def _fail_503(*_a: object) -> dict[str, Any]:
+        nonlocal store_calls
+        store_calls += 1
+        raise OpenMeteoError(
+            "provider_request_failed",
+            retryable=True,
+            status_code=503,
+            retry_after_seconds=600,
+        )
+
+    monkeypatch.setattr(om_fetch, "read_run_apart", _fail_503)
+    scenario.answer = weather_answer
+    scenario.slice(load.pk)
+    load.refresh_from_db()
+
+    assert store_calls == 1
+    assert len(scenario.requests) == 1
+    assert not scenario.requests[0][1].url.host.startswith("customer-")
+    recheck = HostedRunRecheck.objects.get(model=Model.ECMWF_IFS025.value, first_hour=run_at)
+    assert recheck.retry_after_until is None
+    store_service = WeatherService.objects.get(mode=OpenMeteoRoad.STORE.value)
+    assert store_service.rate_limited_until == scenario.clock.now + timedelta(seconds=600)
+    free_service = WeatherService.objects.get(mode=OpenMeteoRoad.FREE.value)
+    assert free_service.rate_limited_until is None
+    assert HostedRun.objects.filter(model=Model.ECMWF_IFS025.value, first_hour=run_at).exists()
+
+
+def test_store_429_wait_survives_handoff_to_morning_and_wins_across_batch(
+    morning: Morning,
+) -> None:
+    """Finding 6: a 429 wait at 08:35 survives the handoff to 08:40 morning (allowing free road),
+    and a failed point 1 never hides point 2's 20-minute 429 wait."""
+    morning_version(morning)
+    WeatherService.objects.filter(mode=OpenMeteoRoad.PAID.value).update(in_use=False)
+    weather_roads(morning, weather, free=weather)
+
+    # 1. Collector hits 429 Retry-After=1200 at 08:35 Istanbul (05:35 UTC) on IFS 18 ->
+    #    sets store rate_limited_until = 05:55 UTC. At 08:40 morning skips store and uses free!
+    at_0835 = REFERENCE - timedelta(minutes=5)
+    morning.now = at_0835
+    morning.monkeypatch.setattr(
+        collection,
+        "read_runs_apart",
+        lambda *_a: [
+            {
+                "failure": "provider_request_failed",
+                "status_code": 429,
+                "retry_after_seconds": 1200,
+            }
+        ],
+    )
+    deliver(Run(Source.IFS, GATE_IFS))
+    assert WeatherService.objects.get(mode=OpenMeteoRoad.STORE.value).rate_limited_until == (
+        at_0835 + timedelta(seconds=1200)
+    )
+
+    morning.received.clear()
+    morning.cycle(REFERENCE + TICK)
+    assert morning.job().status == "succeeded"
+    assert all(road != "store" for road, _ in asked(morning))
+    assert any(road == "free" for road, _ in asked(morning))
+
+    # 2. Failed point 1 followed by 20-minute 429 on point 2 preserves the full 20-minute wait.
+    point_2 = Point(38.0, 34.0)
+    open_point_feed(point_2.latitude, point_2.longitude, "Europe/Istanbul", at_0835 - DAY)
+    WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(rate_limited_until=None)
+    run_00 = Run(Source.IFS, datetime(2026, 12, 3, 0, tzinfo=UTC))
+    at_1000 = datetime(2026, 12, 3, 7, 0, tzinfo=UTC)
+    morning.now = at_1000
+    morning.monkeypatch.setattr(
+        collection,
+        "read_runs_apart",
+        lambda *_a: [
+            {"failure": "provider_request_failed"},
+            {
+                "failure": "provider_request_failed",
+                "status_code": 429,
+                "retry_after_seconds": 1200,
+            },
+        ],
+    )
+    deliver(run_00)
+    state = CentreRunState.objects.get(source=Source.IFS, starts_at=run_00.starts_at)
+    assert state.next_ask_at == at_1000 + timedelta(seconds=1200)
+
+
+def test_morning_store_batch_skips_points_already_covered_overnight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 9: when two points wait at 08:40 and one already holds IFS 18 overnight,
+    read_waiting_run asks the store only for the missing point."""
+    from pyracast.method_forecasts import morning_store
+    from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+
+    point_missing = Point(39.0, 35.0)
+    point_held = Point(38.0, 34.0)
+    open_point_feed(
+        point_missing.latitude, point_missing.longitude, "Europe/Istanbul", REFERENCE - DAY
+    )
+    open_point_feed(point_held.latitude, point_held.longitude, "Europe/Istanbul", REFERENCE - DAY)
+
+    # Pre-store IFS 18 for point_held ONLY.
+    payload_held = _store_payload_for(Model.ECMWF_IFS025, point_held, GATE_IFS)
+    monkeypatch.setattr(timezone, "now", lambda: GATE_IFS + timedelta(hours=7))
+    monkeypatch.setattr(collection, "read_runs_apart", lambda *_a: [deepcopy(payload_held)])
+    monkeypatch.setattr(
+        collection, "_points", lambda *_a: [(point_held.latitude, point_held.longitude)]
+    )
+    deliver(Run(Source.IFS, GATE_IFS))
+
+    # Open pending MorningOpportunities for both points at REFERENCE.
+    at_morning = REFERENCE + TICK
+    monkeypatch.setattr(timezone, "now", lambda: at_morning)
+    schedule_morning_opportunities(at_morning)
+
+    requested_points: list[tuple[Point, ...]] = []
+    payload_missing = _store_payload_for(Model.ECMWF_IFS025, point_missing, GATE_IFS)
+
+    def _capture_batch(
+        _model: Model, pts: tuple[Point, ...], _run: datetime, _hours: int, _secs: float
+    ) -> list[dict[str, object]]:
+        requested_points.append(tuple(pts))
+        return [deepcopy(payload_missing) for _ in pts]
+
+    monkeypatch.setattr(morning_store, "read_runs_apart", _capture_batch)
+    morning_store.read_waiting_run(
+        Model.ECMWF_IFS025,
+        point_missing,
+        GATE_IFS,
+        73,
+        lambda: 60.0,
+        reference=REFERENCE,
+        check=REFERENCE,
+        now=lambda: at_morning,
+    )
+    assert requested_points == [(point_missing,)]
+
+
+def test_hosted_00_utc_cutoff_follows_daylight_plan_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 10: missing IFS 00 follows the existing daylight plan deadline (16:30 Istanbul on
+    3 Dec at 39N, 35E) instead of a fixed 20:00 Istanbul cutoff."""
+    day = date(2026, 12, 3)
+    ifs_00 = ifs_runs(day + DAY)[1]
+    open_point_feed(39.0, 35.0, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    # On 3 Dec at (39.0, 35.0), _last_plan_gate is 13:30 UTC (16:30 Istanbul).
+    gate_at = collection._last_plan_gate((39.0, 35.0), day)
+    assert gate_at == datetime(2026, 12, 3, 13, 30, tzinfo=UTC)
+
+    # 16:29 Istanbul (13:29 UTC): IFS 00 is still eligible.
+    before_gate = gate_at - MINUTE
+    found_before: list[Run] = []
+    while r := collection.next_run(before_gate, without=tuple(x.job for x in found_before)):
+        found_before.append(r)
+    assert ifs_00 in found_before
+
+    # 16:30 Istanbul (13:30 UTC) and 19:45 Istanbul (16:45 UTC): IFS 00 is no longer eligible.
+    for after_gate in (gate_at, datetime(2026, 12, 3, 16, 45, tzinfo=UTC)):
+        found_after: list[Run] = []
+        while r := collection.next_run(after_gate, without=tuple(x.job for x in found_after)):
+            found_after.append(r)
+        assert ifs_00 not in found_after
+        assert collection._prepare_primary_work(ifs_00, after_gate) is None

@@ -29,7 +29,10 @@ from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
 from pyracast.db import limited_transaction
+from pyracast.hosted_weather.completeness import LEADING_GAP
+from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
 from pyracast.hosted_weather.points import rounded_point
+from pyracast.hosted_weather.selection import MAX_ELEVATION_M, MIN_ELEVATION_M
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
@@ -303,6 +306,108 @@ def _expected_columns(now: datetime, sources: Collection[Source]) -> _ExpectedCo
     return src_col, starts_col, cycle_col, lim_col, dec_col, first_col, fb_col
 
 
+_HOSTED_SILENCE_MODELS: Mapping[Source, Model] = {
+    Source.ICON: Model.ICON_GLOBAL,
+    **HOSTED_MODELS,
+}
+
+
+def _required_mask(model: Model) -> str:
+    leading_hours = int(LEADING_GAP[model] // HOUR)
+    bits = ((1 << 72) - 1) ^ ((1 << leading_hours) - 1)
+    return f"{bits:018x}"
+
+
+def _hosted_latest_sql(
+    now: datetime, sources: Collection[Source]
+) -> tuple[sql.Composable, list[Any]] | None:
+    """Pure-SQL newest eligible complete HostedRun per watched source."""
+    watched = [s for s in sources if s in _HOSTED_SILENCE_MODELS]
+    if not watched:
+        return None
+    models = [_HOSTED_SILENCE_MODELS[s].value for s in watched]
+    source_ids = [int(s) for s in watched]
+    contracts = [
+        contract_sha256(Mode.PAID, _HOSTED_SILENCE_MODELS[s], "single_run") for s in watched
+    ]
+    req_masks = [_required_mask(_HOSTED_SILENCE_MODELS[s]) for s in watched]
+    query = sql.SQL(
+        """
+        SELECT m.source, MAX(h.first_hour) AS latest_at
+        FROM (
+            WITH RECURSIVE pts(latitude, longitude) AS (
+                (
+                    SELECT latitude, longitude
+                    FROM hosted_weather_hostedrun
+                    ORDER BY latitude, longitude
+                    LIMIT 1
+                )
+                UNION ALL
+                SELECT next_pt.latitude, next_pt.longitude
+                FROM pts
+                CROSS JOIN LATERAL (
+                    SELECT r.latitude, r.longitude
+                    FROM hosted_weather_hostedrun r
+                    WHERE (r.latitude, r.longitude) > (pts.latitude, pts.longitude)
+                    ORDER BY r.latitude, r.longitude
+                    LIMIT 1
+                ) next_pt
+            )
+            SELECT latitude, longitude FROM pts
+        ) pts
+        CROSS JOIN UNNEST(%s::text[], %s::smallint[], %s::text[], %s::text[])
+            AS m(model, source, sha, req_mask)
+        CROSS JOIN LATERAL (
+            SELECT r.first_hour
+            FROM hosted_weather_hostedrun r
+            JOIN hosted_weather_hostedrunevidence e
+              ON e.run_id = r.id
+             AND e.contract_version = %s
+             AND e.contract_sha256 = m.sha
+            JOIN hosted_weather_hostedrunavailability a
+              ON a.run_id = r.id
+             AND a.available_at <= %s
+            LEFT JOIN hosted_weather_hostedrunwithdrawal w
+              ON w.run_id = r.id
+            WHERE r.latitude = pts.latitude
+              AND r.longitude = pts.longitude
+              AND r.model = m.model
+              AND r.kind = 'single_run'
+              AND r.mode = %s
+              AND r.hour_count = 72
+              AND (e.legacy
+                   OR (r.cell_latitude BETWEEN -90 AND 90
+                       AND r.cell_longitude BETWEEN -180 AND 180
+                       AND r.elevation_m >= %s
+                       AND r.elevation_m < %s))
+              AND (w.run_id IS NULL OR w.withdrawn_at > %s)
+              AND ((('x' || e.ghi_mask)::bit(72)
+                    & ('x' || e.dni_mask)::bit(72)
+                    & ('x' || e.dhi_mask)::bit(72)
+                    & ('x' || e.temperature_2m_mask)::bit(72))
+                   & ('x' || m.req_mask)::bit(72))
+                  = ('x' || m.req_mask)::bit(72)
+            ORDER BY r.first_hour DESC, r.version DESC
+            LIMIT 1
+        ) h
+        GROUP BY m.source
+        """
+    )
+    params: list[Any] = [
+        models,
+        source_ids,
+        contracts,
+        req_masks,
+        CONTRACT_VERSION,
+        now,
+        Mode.PAID.value,
+        MIN_ELEVATION_M,
+        MAX_ELEVATION_M,
+        now,
+    ]
+    return query, params
+
+
 def silent_sources_sql(
     now: datetime, sources: Collection[Source] = tuple(Source)
 ) -> tuple[sql.Composable, list[Any]] | None:
@@ -311,52 +416,15 @@ def silent_sources_sql(
     if not expected[0]:
         return None
     runs_sql, runs_params = _arrival_runs_sql(sources)
-    hosted = [s for s in sources if s in HOSTED_SOURCES]
+    hosted = _hosted_latest_sql(now, sources)
     latest_parts: list[sql.Composable] = [
         sql.SQL("SELECT source, MAX(starts_at) AS latest_at FROM runs GROUP BY source")
     ]
     latest_params: list[Any] = []
-    if hosted:
-        latest_parts.append(
-            sql.SQL(
-                """
-                SELECT m.source, MAX(h.first_hour) AS latest_at
-                FROM (
-                    SELECT DISTINCT latitude, longitude
-                    FROM hosted_weather_hostedrun
-                    WHERE mode = %s
-                ) pts
-                CROSS JOIN UNNEST(%s::text[], %s::smallint[]) AS m(model, source)
-                CROSS JOIN LATERAL (
-                    SELECT r.first_hour
-                    FROM hosted_weather_hostedrun r
-                    JOIN hosted_weather_hostedrunavailability a
-                      ON a.run_id = r.id AND a.available_at <= %s
-                    LEFT JOIN hosted_weather_hostedrunwithdrawal w
-                      ON w.run_id = r.id
-                    WHERE r.latitude = pts.latitude
-                      AND r.longitude = pts.longitude
-                      AND r.model = m.model
-                      AND r.kind = 'single_run'
-                      AND r.mode = %s
-                      AND (w.run_id IS NULL OR w.withdrawn_at > %s)
-                    ORDER BY r.first_hour DESC
-                    LIMIT 1
-                ) h
-                GROUP BY m.source
-                """
-            )
-        )
-        latest_params.extend(
-            [
-                Mode.PAID.value,
-                [HOSTED_MODELS[s].value for s in hosted],
-                [int(s) for s in hosted],
-                now,
-                Mode.PAID.value,
-                now,
-            ]
-        )
+    if hosted is not None:
+        hosted_sql, hosted_params = hosted
+        latest_parts.append(hosted_sql)
+        latest_params.extend(hosted_params)
     latest_union = sql.SQL(" UNION ALL ").join(latest_parts)
     statement = sql.SQL(
         """

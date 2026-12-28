@@ -11,13 +11,15 @@ from django.utils import timezone
 from pyracast.db import violated_constraint
 from pyracast.openmeteo.series import ModelSeries, Point
 
-from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256, evidence_values
+from .contracts import CONTRACT_VERSION, contract_sha256, evidence_values
+from .coordination import lock_item
 from .grid_changes import lock_grid_series, record_grid_changes_for_run
 from .light import check_light
 from .models import RUN_UNIQUE, HostedRun, HostedRunAvailability, HostedRunEvidence
 from .plan import HistoryItem
 from .rows import SeriesMismatchError as SeriesMismatch
 from .rows import row_sha256, row_values
+from .selection import metadata_valid, same_grid, strict_coverage_gain
 
 __all__ = ["SeriesMismatch", "store_named_run", "store_series"]
 
@@ -157,14 +159,19 @@ def store_series(
             return "stored"
 
 
+type NamedStoreOutcome = Literal[
+    "stored", "held", "withdrawn_repeat", "busy", "conflict", "unpublished"
+]
+
+
 def store_named_run(
     item: HistoryItem,
     series: ModelSeries,
     point: Point,
     *,
     clock: Clock | None = None,
-) -> Literal["stored", "held", "withdrawn_repeat"]:
-    """Stores a named run under the series lock, versioning past withdrawn or partial rows."""
+) -> NamedStoreOutcome:
+    """Stores a named run under item and series locks, sharing active claims and conflict rules."""
     if item.run_time is None:
         raise SeriesMismatch("A named run requires an initialisation time.")
     values = row_values(item, series)
@@ -173,10 +180,19 @@ def store_named_run(
     check_light(series)
     digest = row_sha256(values)
     contract = contract_sha256(series.mode, item.model, item.kind)
+    sample = clock or timezone.now
     retries = 3
     while True:
+        outcome: NamedStoreOutcome = "stored"
+        row_id: int | None = None
         try:
             with transaction.atomic():
+                recheck = lock_item(point, series.mode, item)
+                now = sample()
+                if recheck.active_claim_token and (
+                    recheck.active_claim_expires_at is None or recheck.active_claim_expires_at > now
+                ):
+                    return "busy"
                 lock_grid_series(
                     values["latitude"],
                     values["longitude"],
@@ -197,7 +213,7 @@ def store_named_run(
                         first_hour=item.window.start,
                     )
                     .select_related("evidence", "withdrawal")
-                    .defer("request", *VALUE_ARRAYS)
+                    .defer("request")
                     .order_by("-version")
                 )
                 version = existing[0].version + 1 if existing else 1
@@ -205,35 +221,44 @@ def store_named_run(
                 candidate_evidence = HostedRunEvidence(
                     **evidence_values(run, received_at=series.requests[0].received_at)
                 )
-                for row in existing:
-                    evidence = getattr(row, "evidence", None)
-                    if (
-                        evidence is None
-                        or evidence.contract_version != CONTRACT_VERSION
-                        or evidence.contract_sha256 != contract
-                    ):
-                        continue
-                    if row.sha256 == digest and (
-                        row.cell_latitude,
-                        row.cell_longitude,
-                        row.elevation_m,
-                        evidence.domain_evidence,
-                    ) == (
-                        run.cell_latitude,
-                        run.cell_longitude,
-                        run.elevation_m,
-                        candidate_evidence.domain_evidence,
-                    ):
+                run.evidence = candidate_evidence
+                matching = [
+                    row
+                    for row in existing
+                    if (ev := getattr(row, "evidence", None)) is not None
+                    and ev.contract_version == CONTRACT_VERSION
+                    and ev.contract_sha256 == contract
+                ]
+                for row in matching:
+                    if row.sha256 == digest and same_grid(run, row):
                         if hasattr(row, "withdrawal"):
                             return "withdrawn_repeat"
                         transaction.on_commit(
                             partial(publish_availability, row.pk, clock=clock), robust=True
                         )
-                        return "held"
-                insert_run(run, candidate_evidence, clock)
+                        outcome = "held"
+                        row_id = row.pk
+                        break
+                else:
+                    incumbents = [
+                        row
+                        for row in matching
+                        if not hasattr(row, "withdrawal")
+                        and metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m)
+                    ]
+                    if any(not strict_coverage_gain(run, inc) for inc in incumbents):
+                        return "conflict"
+                    insert_run(run, candidate_evidence, clock)
+                    row_id = run.pk
         except IntegrityError as error:
             if violated_constraint(error) != RUN_UNIQUE or retries == 0:
                 raise
             retries -= 1
         else:
-            return "stored"
+            if (
+                row_id is not None
+                and transaction.get_autocommit()
+                and not HostedRunAvailability.objects.filter(run_id=row_id).exists()
+            ):
+                return "unpublished"
+            return outcome

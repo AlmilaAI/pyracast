@@ -14,7 +14,7 @@ from functools import lru_cache, partial
 from time import monotonic
 from typing import Protocol
 
-from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.db import DatabaseError, IntegrityError, close_old_connections, connection, transaction
 from django.db.models import Case, Q, TextField, When
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
@@ -31,14 +31,16 @@ from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.hosted_weather.light import check_light
 from pyracast.hosted_weather.models import (
     AttemptStatus,
+    HostedRunAvailability,
     WeatherFeed,
     WeatherFeedStatus,
     WeatherReceipt,
+    WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.roads import ROAD_CLOSED, ask_open_road, roads_in_use
 from pyracast.hosted_weather.selection import complete_store_response
-from pyracast.hosted_weather.store import SeriesMismatch, store_named_run
+from pyracast.hosted_weather.store import SeriesMismatch, publish_availability, store_named_run
 from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeMeter, OpenMeteoError
@@ -49,7 +51,7 @@ from pyracast.openmeteo.public_store.child import (
     point_answer,
     read_runs_apart,
 )
-from pyracast.openmeteo.series import HOUR, HourWindow, ModelSeries, Point
+from pyracast.openmeteo.series import HOUR, HourWindow, Point
 from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
@@ -117,9 +119,12 @@ from .state import (
     claim_dispatch,
     claim_try,
     clear_dispatch,
+    load_active_hosted_claims,
     load_boxes_and_states,
     load_hosted_coverage,
+    load_unpublished_hosted,
     record_outcome,
+    record_store_wait,
     refusal_key,
     save_box_refusals,
     save_road_wait,
@@ -174,6 +179,7 @@ class _Attempt:
     last_error: str = ""
     remaining: bool = False
     renewal_deferred: bool = False
+    busy_until: datetime | None = None
 
 
 def _waited_for(run: Run, now: datetime) -> bool:
@@ -260,10 +266,22 @@ def _wanted(now: datetime, in_time: Collection[Run]) -> Iterator[Run]:
 
 def _past(run: Run, now: datetime) -> bool:
     if run.source in HOSTED_SOURCES:
+        if run.starts_at.hour == 0:
+            return now >= datetime.combine(run.day, time(), UTC)
         return now >= last_use(run)
     if run.source == Source.WEATHERNEXT:
         return run != bid_run(run.day) and now >= last_use(run)
     return run.day <= now.astimezone(UTC).date()
+
+
+def _hosted_open_points(
+    run: Run, points: Collection[WeatherPoint], now: datetime
+) -> set[WeatherPoint]:
+    """Points still open for `run`: 18 UTC until 08:40, 00 UTC until each point's last plan gate."""
+    if run.starts_at.hour == 0:
+        day = run.day - DAY
+        return {point for point in points if now < _last_plan_gate(point, day)}
+    return set(points) if now < last_use(run) else set()
 
 
 @lru_cache(maxsize=4096)
@@ -391,15 +409,53 @@ def _hosted_wanted(
     hosted_covered: Mapping[Run, set[WeatherPoint]],
     now: datetime,
     *,
-    store_in_use: bool,
+    store_open: bool,
 ) -> bool:
-    if not store_in_use or _past(run, now):
+    if not store_open:
+        return False
+    open_points = _hosted_open_points(run, active_points, now)
+    if not open_points:
         return False
     covered = hosted_covered.get(run, set())
     if run.source == Source.GFS:
         gfs_morning = Run(Source.GFS, datetime.combine(run.day - DAY, time(0), UTC))
         covered = covered | hosted_covered.get(gfs_morning, set())
-    return bool(active_points - covered)
+    return bool(open_points - covered)
+
+
+def _hosted_query_hours(
+    tomorrow: date,
+    active_points: set[WeatherPoint],
+    now: datetime,
+    *,
+    without: Collection[int],
+    past_only: bool,
+    morning_held: bool,
+) -> tuple[datetime, ...]:
+    """Hosted initialisation hours eligible to start now; empty skips hosted-table reads."""
+    if past_only:
+        return ()
+    candidates = (
+        ifs_runs(tomorrow)[0],
+        aifs_runs(tomorrow)[0],
+        gfs_evening_run(tomorrow),
+        ifs_runs(tomorrow)[1],
+        aifs_runs(tomorrow)[1],
+        ifs_runs(tomorrow + DAY)[0],
+        aifs_runs(tomorrow + DAY)[0],
+        gfs_evening_run(tomorrow + DAY),
+    )
+    hours: list[datetime] = []
+    for run in candidates:
+        if (
+            run.job not in without
+            and _hosted_open_points(run, active_points, now)
+            and _seconds_for(run, now, morning_held=morning_held)
+        ):
+            hours.append(run.starts_at)
+            if run.source == Source.GFS:
+                hours.append(datetime.combine(run.day - DAY, time(0), UTC))
+    return tuple(dict.fromkeys(hours))
 
 
 def _bid_wanted(
@@ -442,21 +498,28 @@ def _due_runs_with_mode(
     in_time = {run for run, came in on_record.items() if came}
     evening, afternoon = later_runs(morning_of(now).date() + DAY)
     since = datetime.combine(first - 2 * DAY, time(), UTC)
-    hosted_hours = (
-        datetime.combine(today - DAY, time(18), UTC),
-        datetime.combine(today, time(0), UTC),
-        datetime.combine(today, time(18), UTC),
-    )
-    boxes, states, hosted_covered, store_in_use = load_boxes_and_states(
-        since, now=now, hosted_hours=hosted_hours, points=active_points
-    )
     tomorrow = today + DAY
     morning_held = morning_run(tomorrow) in in_time
+    hosted_hours = _hosted_query_hours(
+        tomorrow,
+        active_points,
+        now,
+        without=without,
+        past_only=past_only,
+        morning_held=morning_held,
+    )
+    boxes, states, hosted_covered, store_open = load_boxes_and_states(
+        since, now=now, hosted_hours=hosted_hours, points=active_points
+    )
 
     def wanted(run: Run) -> bool:
         if run.source in HOSTED_SOURCES:
             return _hosted_wanted(
-                run, active_points, hosted_covered, now, store_in_use=store_in_use
+                run,
+                active_points,
+                hosted_covered,
+                now,
+                store_open=store_open and bool(hosted_hours),
             )
         if run == bid_run(run.day):
             return _bid_wanted(run, active_points, point_rows, earlier, boxes, now)
@@ -632,6 +695,11 @@ def _record_road_error(
         until = now + wait
         attempt.road_waits[road] = max(attempt.road_waits.get(road, until), until)
         save_road_wait(run, road, attempt.road_waits[road])
+        if run.source in HOSTED_SOURCES and (
+            error.status_code == 429
+            or (error.status_code == 503 and error.retry_after_seconds is not None)
+        ):
+            record_store_wait(attempt.road_waits[road])
         attempt.last_error = f"http_{error.status_code}" if error.status_code else error.code
         return
     attempt.had_broken = True
@@ -681,6 +749,15 @@ def _finish_attempt(
             attempt.broken_answers if attempt.had_broken else max(attempt.broken_answers - 1, 0)
         )
         last_error = attempt.last_error
+    elif (
+        attempt.busy_until is not None
+        and not attempt.had_broken
+        and not attempt.had_not_ready
+        and not attempt.had_explicit_wait
+    ):
+        next_ask = attempt.busy_until
+        broken = max(attempt.broken_answers - 1, 0)
+        last_error = ""
     elif (
         (attempt.stored_rows or attempt.hosted_stored > 0)
         and not attempt.had_broken
@@ -761,9 +838,9 @@ class _PrimaryWork:
 
 def _prepare_primary_work(run: Run, now: datetime) -> _PrimaryWork | None:
     if run.source in HOSTED_SOURCES:
-        if _past(run, now) or OpenMeteoRoad.STORE not in roads_in_use(Mode.PAID):
+        if OpenMeteoRoad.STORE not in roads_in_use(Mode.PAID):
             return None
-        points = _points(run)
+        points = sorted(_hosted_open_points(run, _points(run), now))
         if not points:
             return None
         checked: tuple[Run, ...] = (
@@ -1062,17 +1139,16 @@ def _identity_payload(payload: Mapping[str, object], *_args: object) -> Mapping[
     return payload
 
 
-def _decode_hosted_batch(
+def _store_hosted_point(
     run: Run,
     item: HistoryItem,
     access: Access,
-    batch: Sequence[Point],
-    answers: Sequence[dict[str, object]],
-) -> list[tuple[Point, ModelSeries]]:
-    if len(answers) != len(batch):
-        raise OpenMeteoError("invalid_provider_schema", retryable=False)
-    decoded: list[tuple[Point, ModelSeries]] = []
-    for point, raw in zip(batch, answers, strict=True):
+    point: Point,
+    raw: dict[str, object],
+    attempt: _Attempt,
+) -> tuple[bool, bool]:
+    """Decodes, validates and stores one point independently. Returns (handled, stored)."""
+    try:
         validated = point_answer(raw)
         series = fetch_from_files(
             partial(_identity_payload, validated),
@@ -1086,66 +1162,121 @@ def _decode_hosted_batch(
         if not complete_store_response(point, item, series):
             raise OpenMeteoError(NOT_READY, retryable=True)
         check_light(series)
-        decoded.append((point, series))
-    return decoded
+        outcome = store_named_run(item, series, point, clock=timezone.now)
+    except (OpenMeteoError, SeriesMismatch) as error:
+        err = (
+            error
+            if isinstance(error, OpenMeteoError)
+            else OpenMeteoError("invalid_provider_schema", retryable=False)
+        )
+        _record_road_error(attempt, run, Road.AWS, err, timezone.now())
+        return False, False
+    if outcome == "busy":
+        until = timezone.now() + timedelta(seconds=15)
+        attempt.busy_until = until if attempt.busy_until is None else min(attempt.busy_until, until)
+        return False, False
+    if outcome in ("withdrawn_repeat", "conflict"):
+        _record_road_error(
+            attempt, run, Road.AWS, OpenMeteoError(outcome, retryable=False), timezone.now()
+        )
+        return False, False
+    if outcome == "unpublished":
+        _record_road_error(
+            attempt,
+            run,
+            Road.AWS,
+            OpenMeteoError("availability_not_published", retryable=True),
+            timezone.now(),
+        )
+        return False, False
+    return True, outcome == "stored"
+
+
+def _retry_unpublished_hosted(
+    run: Run, points: Points, now: datetime, attempt: _Attempt
+) -> tuple[Points, int]:
+    """Retries availability publication locally without S3 reads for stored complete rows."""
+    unpublished = load_unpublished_hosted(run, points, now)
+    handled = 0
+    for row_id in unpublished.values():
+        try:
+            publish_availability(row_id, clock=timezone.now)
+            if HostedRunAvailability.objects.filter(run_id=row_id).exists():
+                handled += 1
+                continue
+        except DatabaseError:
+            pass
+        _record_road_error(
+            attempt,
+            run,
+            Road.AWS,
+            OpenMeteoError("availability_not_published", retryable=True),
+            timezone.now(),
+        )
+    return [point for point in points if point not in unpublished], handled
+
+
+def _store_wait_until(now: datetime) -> datetime | None:
+    wait = (
+        WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value)
+        .values_list("rate_limited_until", flat=True)
+        .first()
+    )
+    return wait if wait is not None and wait > now else None
 
 
 def _read_hosted(
     run: Run, points: Points, now: datetime, seconds: float, attempt: _Attempt
 ) -> bool:
     """Reads a wanted hosted run from the public store for all missing plant points."""
-    if attempt.road_waits.get(Road.AWS, now) > now:
-        attempt.remaining = True
-        return False
     started = monotonic()
     until = started + seconds
+    to_fetch, handled = _retry_unpublished_hosted(run, points, now, attempt)
+    stored = 0
+    if to_fetch:
+        store_wait = _store_wait_until(now)
+        if store_wait is not None:
+            attempt.road_waits[Road.AWS] = max(
+                attempt.road_waits.get(Road.AWS, store_wait), store_wait
+            )
+        if attempt.road_waits.get(Road.AWS, now) > now:
+            attempt.remaining = True
+            return handled > 0
+        busy_claims = load_active_hosted_claims(run, to_fetch, timezone.now())
+        if busy_claims:
+            earliest = min(busy_claims.values())
+            attempt.busy_until = (
+                earliest if attempt.busy_until is None else min(attempt.busy_until, earliest)
+            )
+            to_fetch = [point for point in to_fetch if point not in busy_claims]
     item = _hosted_item(run)
     hours = (item.window.end - item.window.start) // HOUR + 1
     access = Access(key="", production=True).by(OpenMeteoRoad.STORE)
-    handled = 0
-    stored = 0
-    for offset in range(0, len(points), MAX_BATCH_POINTS):
+    for offset in range(0, len(to_fetch), MAX_BATCH_POINTS):
         left = until - monotonic()
         if left < LEAST_SECONDS:
             break
-        batch = [Point(lat, lon) for lat, lon in points[offset : offset + MAX_BATCH_POINTS]]
+        batch = [Point(lat, lon) for lat, lon in to_fetch[offset : offset + MAX_BATCH_POINTS]]
         try:
             answers = read_runs_apart(item.model, batch, run.starts_at, hours, left)
-            decoded = _decode_hosted_batch(run, item, access, batch, answers)
-        except (OpenMeteoError, SeriesMismatch) as error:
-            err = (
-                error
-                if isinstance(error, OpenMeteoError)
-                else OpenMeteoError("invalid_provider_schema", retryable=False)
-            )
-            _record_road_error(attempt, run, Road.AWS, err, timezone.now())
+        except OpenMeteoError as error:
+            _record_road_error(attempt, run, Road.AWS, error, timezone.now())
             attempt.remaining = True
-            return stored > 0
-        for point, series in decoded:
-            try:
-                outcome = store_named_run(item, series, point, clock=timezone.now)
-            except (OpenMeteoError, SeriesMismatch) as error:
-                err = (
-                    error
-                    if isinstance(error, OpenMeteoError)
-                    else OpenMeteoError("invalid_provider_schema", retryable=False)
-                )
-                _record_road_error(attempt, run, Road.AWS, err, timezone.now())
-                attempt.remaining = True
-                return stored > 0
-            if outcome == "withdrawn_repeat":
-                _record_road_error(
-                    attempt,
-                    run,
-                    Road.AWS,
-                    OpenMeteoError("withdrawn_repeat", retryable=False),
-                    timezone.now(),
-                )
-                attempt.remaining = True
-                return stored > 0
-            handled += 1
-            if outcome == "stored":
-                stored += 1
+            break
+        if len(answers) != len(batch):
+            _record_road_error(
+                attempt,
+                run,
+                Road.AWS,
+                OpenMeteoError("invalid_provider_schema", retryable=False),
+                timezone.now(),
+            )
+            attempt.remaining = True
+            break
+        for point, raw in zip(batch, answers, strict=True):
+            pt_handled, pt_stored = _store_hosted_point(run, item, access, point, raw, attempt)
+            handled += int(pt_handled)
+            stored += int(pt_stored)
     attempt.hosted_stored += stored
     if handled < len(points):
         attempt.remaining = True
@@ -1159,7 +1290,7 @@ def _read_hosted(
         stored,
         round(monotonic() - started, 1),
     )
-    return stored > 0
+    return stored > 0 or handled > 0
 
 
 def _read(

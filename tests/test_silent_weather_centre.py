@@ -574,3 +574,122 @@ def test_hosted_00_utc_missing_past_pre_bid_deadline_alarms_independently_and_cl
     # AIFS 00 arrives -> silence clears completely.
     _keep_hosted_state(aifs_runs(TOMORROW)[1], timedelta(hours=9, minutes=20))
     assert KEY not in delivery_health(pre_bid + 25 * MINUTE).alarms
+
+
+def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete() -> None:
+    """Finding 7: a stored_unusable row (all temperatures missing) or partial daylight HostedRun
+    must never clear silence; only an eligible complete run clears it."""
+    delay = timedelta(hours=5)
+    for back in range(1, 15):
+        _keep_hosted_state(ifs_runs(TOMORROW - back * DAY)[0], delay)
+        _keep_hosted_state(ifs_runs(TOMORROW - back * DAY)[1], delay)
+    check_at = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
+    assert delivery_health(check_at).alarms[KEY] == 1
+
+    target = ifs_runs(TOMORROW)[0]
+    model = HOSTED_MODELS[Source.IFS]
+    zeros = [0.0] * 72
+    full_mask = "f" * 18
+
+    def _insert_version(version: int, temp_mask: str, ghi_mask: str = full_mask) -> None:
+        hosted = HostedRun.objects.create(
+            latitude=coordinate_decimal(SITE.latitude),
+            longitude=coordinate_decimal(SITE.longitude),
+            mode=Mode.PAID.value,
+            model=model.value,
+            kind="single_run",
+            first_hour=target.starts_at,
+            hour_count=72,
+            version=version,
+            cell_latitude=SITE.latitude,
+            cell_longitude=SITE.longitude,
+            elevation_m=SITE.altitude_m,
+            run_time=target.starts_at,
+            ghi=zeros,
+            dni=zeros,
+            dhi=zeros,
+            temperature_2m=zeros,
+            wind_speed_10m=zeros,
+            request={},
+            fetched_at=check_at + MINUTE,
+            sha256=f"{version:064x}",
+        )
+        HostedRunEvidence.objects.create(
+            run=hosted,
+            contract_version=CONTRACT_VERSION,
+            contract_sha256=contract_sha256(Mode.PAID, model, "single_run"),
+            contract={},
+            domain_evidence={},
+            provenance_sha256=f"{version:064x}",
+            received_at=check_at + MINUTE,
+            ghi_mask=ghi_mask,
+            dni_mask=full_mask,
+            dhi_mask=full_mask,
+            temperature_2m_mask=temp_mask,
+            wind_speed_10m_mask=full_mask,
+        )
+        HostedRunAvailability.objects.create(run=hosted, available_at=check_at + MINUTE)
+
+    # 1. stored_unusable (all temperatures missing): silence stays open.
+    _insert_version(1, temp_mask="0" * 18)
+    assert delivery_health(check_at + 2 * MINUTE).alarms[KEY] == 1
+
+    # 2. Partial daylight row (missing midday hour): silence stays open.
+    partial_bits = ((1 << 72) - 1) ^ (1 << 16)
+    _insert_version(2, temp_mask=full_mask, ghi_mask=f"{partial_bits:018x}")
+    assert delivery_health(check_at + 3 * MINUTE).alarms[KEY] == 1
+
+    # 3. Complete eligible row: silence clears immediately.
+    _insert_version(3, temp_mask=full_mask, ghi_mask=full_mask)
+    assert KEY not in delivery_health(check_at + 4 * MINUTE).alarms
+
+
+def test_complete_hosted_icon_arrival_clears_icon_silence() -> None:
+    """Finding 8: complete HostedRun for ICON_GLOBAL clears ICON silence when DWD missed."""
+    from pyracast.openmeteo.series import Model
+
+    _keep_at_delay(icon_run(TOMORROW - DAY), timedelta(hours=4))
+    check_at = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
+    assert delivery_health(check_at).alarms[KEY] == 1
+
+    target = icon_run(TOMORROW)
+    zeros = [0.0] * 72
+    full_mask = "f" * 18
+    hosted = HostedRun.objects.create(
+        latitude=coordinate_decimal(SITE.latitude),
+        longitude=coordinate_decimal(SITE.longitude),
+        mode=Mode.PAID.value,
+        model=Model.ICON_GLOBAL.value,
+        kind="single_run",
+        first_hour=target.starts_at,
+        hour_count=72,
+        version=1,
+        cell_latitude=SITE.latitude,
+        cell_longitude=SITE.longitude,
+        elevation_m=SITE.altitude_m,
+        run_time=target.starts_at,
+        ghi=zeros,
+        dni=zeros,
+        dhi=zeros,
+        temperature_2m=zeros,
+        wind_speed_10m=zeros,
+        request={},
+        fetched_at=check_at + MINUTE,
+        sha256="1" * 64,
+    )
+    HostedRunEvidence.objects.create(
+        run=hosted,
+        contract_version=CONTRACT_VERSION,
+        contract_sha256=contract_sha256(Mode.PAID, Model.ICON_GLOBAL, "single_run"),
+        contract={},
+        domain_evidence={},
+        provenance_sha256="1" * 64,
+        received_at=check_at + MINUTE,
+        ghi_mask=full_mask,
+        dni_mask=full_mask,
+        dhi_mask=full_mask,
+        temperature_2m_mask=full_mask,
+        wind_speed_10m_mask=full_mask,
+    )
+    HostedRunAvailability.objects.create(run=hosted, available_at=check_at + MINUTE)
+    assert KEY not in delivery_health(check_at + 2 * MINUTE).alarms

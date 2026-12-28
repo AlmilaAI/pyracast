@@ -1,10 +1,11 @@
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from functools import reduce
+from functools import lru_cache, reduce
 from operator import and_
 
+from django.db import connection
 from django.db.models import Max, Q, QuerySet
 
 from pyracast.forecast_method.contract import Member, Site
@@ -15,7 +16,7 @@ from pyracast.forecast_method.weather_selection import (
     newest_complete,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import REQUIRED_VARIABLES, Model, ModelSeries, Point
+from pyracast.openmeteo.series import HOUR, REQUIRED_VARIABLES, Model, ModelSeries, Point
 
 from .completeness import LEADING_GAP, can_complete
 from .contracts import CONTRACT_VERSION, STORED_COLUMNS, VALUE_ARRAYS, contract_sha256
@@ -353,3 +354,141 @@ def complete_store_response(point: Point, item: HistoryItem, series: ModelSeries
     return bool(expected) and all(
         all(hour.values[name] is not None for name in REQUIRED_VARIABLES) for hour in expected
     )
+
+
+@lru_cache(maxsize=4096)
+def _expected_daylight_mask(
+    point: tuple[float, float],
+    model: Model,
+    first_hour: datetime,
+    hour_count: int,
+    elevation_m: float,
+) -> int:
+    hours = tuple(first_hour + index * HOUR for index in range(hour_count))
+    daylight = daylight_starts(Site(point[0], point[1], elevation_m), hours)
+    first = first_hour + LEADING_GAP[model]
+    return sum(1 << index for index, at in enumerate(hours) if at in daylight and at >= first)
+
+
+def hosted_mask_complete(
+    point: tuple[float, float],
+    model: Model,
+    first_hour: datetime,
+    hour_count: int,
+    elevation_m: float,
+    masks: Iterable[str],
+) -> bool:
+    needed = _expected_daylight_mask(point, model, first_hour, hour_count, elevation_m)
+    return bool(needed) and (usable_hours(masks) & needed) == needed
+
+
+def row_daylight_mask(row: HostedRun) -> int:
+    if not metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m):
+        return 0
+    site = Site(float(row.latitude), float(row.longitude), row.elevation_m)
+    hours = tuple(row.first_hour + i * HOUR for i in range(row.hour_count))
+    daylight = daylight_starts(site, hours)
+    evidence = row.evidence
+    return (
+        sum(1 << i for i, t in enumerate(hours) if t in daylight)
+        & int(evidence.ghi_mask, 16)
+        & int(evidence.dni_mask, 16)
+        & int(evidence.dhi_mask, 16)
+        & int(evidence.temperature_2m_mask, 16)
+    )
+
+
+def same_grid(a: HostedRun, b: HostedRun) -> bool:
+    return (a.cell_latitude, a.cell_longitude, a.elevation_m, a.evidence.domain_evidence) == (
+        b.cell_latitude,
+        b.cell_longitude,
+        b.elevation_m,
+        b.evidence.domain_evidence,
+    )
+
+
+def strict_coverage_gain(candidate: HostedRun, incumbent: HostedRun) -> bool:
+    if not same_grid(candidate, incumbent):
+        return False
+    old, new = row_daylight_mask(incumbent), row_daylight_mask(candidate)
+    return (
+        old != new
+        and old & new == old
+        and all(
+            was is None or value == was
+            for field in VALUE_ARRAYS
+            for was, value in zip(getattr(incumbent, field), getattr(candidate, field), strict=True)
+        )
+    )
+
+
+def covered_points(
+    model: Model,
+    first_hour: datetime,
+    points: Collection[Point],
+    now: datetime,
+    *,
+    mode: Mode = Mode.PAID,
+) -> set[Point]:
+    """Points among `points` that already hold an eligible, complete named run at `now`."""
+    if not points:
+        return set()
+    lats = [coordinate_decimal(p.latitude) for p in points]
+    lons = [coordinate_decimal(p.longitude) for p in points]
+    contract = contract_sha256(mode, model, "single_run")
+    covered: set[Point] = set()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT r.latitude, r.longitude, r.hour_count, r.elevation_m,
+                   e.ghi_mask, e.dni_mask, e.dhi_mask, e.temperature_2m_mask
+            FROM UNNEST(%s::numeric[], %s::numeric[]) AS p(lat, lon)
+            JOIN hosted_weather_hostedrun r
+              ON r.latitude = p.lat
+             AND r.longitude = p.lon
+             AND r.mode = %s
+             AND r.model = %s
+             AND r.kind = 'single_run'
+             AND r.first_hour = %s
+            JOIN hosted_weather_hostedrunevidence e
+              ON e.run_id = r.id
+             AND e.contract_version = %s
+             AND e.contract_sha256 = %s
+            JOIN hosted_weather_hostedrunavailability a
+              ON a.run_id = r.id
+             AND a.available_at <= %s
+            LEFT JOIN hosted_weather_hostedrunwithdrawal w
+              ON w.run_id = r.id
+            WHERE (e.legacy
+                   OR (r.cell_latitude BETWEEN -90 AND 90
+                       AND r.cell_longitude BETWEEN -180 AND 180
+                       AND r.elevation_m >= %s
+                       AND r.elevation_m < %s))
+              AND (w.run_id IS NULL OR w.withdrawn_at > %s)
+            """,
+            [
+                lats,
+                lons,
+                mode.value,
+                model.value,
+                first_hour,
+                CONTRACT_VERSION,
+                contract,
+                now,
+                MIN_ELEVATION_M,
+                MAX_ELEVATION_M,
+                now,
+            ],
+        )
+        for lat, lon, hour_count, elev, g_mask, n_mask, d_mask, t_mask in cursor.fetchall():
+            pair = (float(lat), float(lon))
+            if hosted_mask_complete(
+                pair,
+                model,
+                first_hour,
+                int(hour_count),
+                float(elev),
+                (g_mask, n_mask, d_mask, t_mask),
+            ):
+                covered.add(Point(*pair))
+    return covered

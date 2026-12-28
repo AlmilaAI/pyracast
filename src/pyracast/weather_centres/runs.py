@@ -18,8 +18,6 @@ LAST_LOOK_UTC = time(5, 50)
 LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)
 # Later a run no longer helps the plan of the day ahead, which is handed in until 15:30 in Istanbul.
 LAST_USE_FOR_THE_BID_UTC = time(11, 40)
-# After 20:00 Istanbul (17:00 UTC) today is dark year-round; 00 UTC hosted runs stop being asked.
-LAST_USE_HOSTED_00_UTC = time(17, 0)
 # One constant for which WeatherNext run the pre-bid round reads (24 -> 00 UTC of the day before).
 BID_RUN_HOURS_BEFORE_DAY = 24
 
@@ -160,10 +158,8 @@ def gfs_evening_run(day: date) -> Run:
 
 def last_use(run: Run) -> datetime:
     """Until when a run is asked for that its source does not keep."""
-    if run == bid_run(run.day):
+    if run == bid_run(run.day) or (run.source in HOSTED_SOURCES and run.starts_at.hour == 0):
         return datetime.combine(run.day - DAY, LAST_USE_FOR_THE_BID_UTC, UTC)
     if run.source in HOSTED_SOURCES:
-        if run.starts_at.hour == 0:
-            return datetime.combine(run.day - DAY, LAST_USE_HOSTED_00_UTC, UTC)
         return datetime.combine(run.day - DAY, MORNING_UTC)
     return last_look(run.day)
