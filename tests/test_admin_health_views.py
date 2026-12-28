@@ -115,20 +115,21 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     assert summary.tone == "review"
     assert {check.key for check in summary.checks} == {
         "failed_metering",
-        "partial_forecasts",
         "plants_not_forecast_yet",
     }
     assert overview.context["health"].healthy is False
     text = overview.content.decode()
     assert "Outcomes need review" in text
     assert "Failed production collection" in text
-    assert "Forecast emails with missing hours" in text
-    assert "Scheduled in the last 7 days" in text
+    assert "Scheduled in the last 7 days" not in text
     for check in summary.checks:
         assert check.action_url in text
         response = client.get(check.action_url)
         assert response.status_code == 200
         assert response.context["health_filter"].key == check.key
+    ops = client.get("/admin/operations/")
+    assert [check.key for check in ops.context["history_checks"]] == ["partial_forecasts"]
+    assert "Forecast emails with missing hours" in ops.content.decode()
     filtered = client.get("/admin/operations/?issue=failed_metering")
     assert [row["id"] for row in filtered.context["metering"]] == [failed.pk]
     assert filtered.context["show_metering"] is True
@@ -302,9 +303,12 @@ def test_a_morning_update_check_links_to_its_plant_and_says_why_it_is_listed(
     overview = client.get("/admin/", headers={"Accept-Language": language})
     assert overview.context["health"].counts[key] == 1
     page = overview.content.decode()
-    assert escape(label) in page
-    assert escape(help_text) in page
-    assert url in page
+    if key == "interrupted_method_jobs":
+        assert escape(label) not in page
+    else:
+        assert escape(label) in page
+        assert escape(help_text) in page
+        assert url in page
     filtered = client.get(url, headers={"Accept-Language": language})
     assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
     assert escape(reason) in filtered.content.decode()
@@ -748,7 +752,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
             check = next(
                 item for item in response.context["health_summary"].checks if item.key == key
             )
-            assert (check.category, check.recent, check.count) == ("action", False, 1)
+            assert (check.category, check.count) == ("action", 1)
         filtered = weather.client.get(url, headers=headers)
         assert heading in filtered.content.decode()
         assert filtered.context["health_filter"].help == help_text

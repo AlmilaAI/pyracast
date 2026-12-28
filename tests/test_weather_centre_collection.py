@@ -848,7 +848,8 @@ def test_database_refuses_a_run_that_is_neither_whole_nor_a_gap(fields: dict[str
         CentreRun.objects.update(**fields)
 
 
-def test_settings_tell_the_state_of_each_source() -> None:
+def test_settings_tell_the_state_of_each_source(at: Callable[[datetime], None]) -> None:
+    at(MORNING)
     client, _ = verified_admin()
     before, gone = DAY - timedelta(days=1), DAY - timedelta(days=2)
     keep(morning_run(DAY))
@@ -862,15 +863,19 @@ def test_settings_tell_the_state_of_each_source() -> None:
     page = client.get(reverse("admin:workspace_settings"))
 
     text = " ".join(page.content.decode().split())
+    assert "days held:" not in text
     for source, state in (
-        ("ECMWF ensemble", "No run yet · days held: 0 · late: 0 · missing: 2"),
+        ("ECMWF ensemble", "No run yet"),
         (
             "Met Office global model",
-            "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC"
-            " · days held: 2 · late: 1 · missing: 1",
+            "Last run 24 Dec 00:00 UTC · arrived 24 Dec 05:45 UTC",
         ),
-        ("ECMWF cloud layers", "No run yet · days held: 0 · late: 0 · missing: 0"),
-        ("Google WeatherNext 3 mean", "No run yet · days held: 0 · late: 0 · missing: 0"),
+        ("ECMWF cloud layers", "No run yet"),
+        ("Google WeatherNext 3 mean", "No run yet"),
+        ("German ICON model", "No run yet"),
+        ("ECMWF IFS", "No run yet"),
+        ("ECMWF AIFS", "No run yet"),
+        ("NOAA GFS", "No run yet"),
     ):
         assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text
 

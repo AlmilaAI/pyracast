@@ -45,8 +45,10 @@ from pyracast.plants.models import (
 )
 from pyracast.platform_admin.forecast_renewal import all_plants_panel
 from pyracast.platform_admin.health import (
+    internal_checks,
+    operations_diagnostics,
+    operations_history,
     own_check,
-    presented,
     presented_with_silent,
     summarize_health,
 )
@@ -389,9 +391,9 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         "renewal": None if section else all_plants_panel(now),
         "health": health,
         "health_summary": summary,
-        "internal_checks": [
-            presented(key, count) for key, count in health.internal_counts.items() if count
-        ],
+        "diagnostic_checks": operations_diagnostics(health),
+        "history_checks": operations_history(health),
+        "internal_checks": internal_checks(health),
         "health_filter": (
             presented_with_silent(issue, health.counts[issue], health.silent_counts.get(issue, 0))
             if selected

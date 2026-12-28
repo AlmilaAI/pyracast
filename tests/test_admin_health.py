@@ -12,57 +12,68 @@ from pyracast.orchestration.delivery_health import (
     PhaseState,
 )
 from pyracast.orchestration.models import DispatcherPhase
-from pyracast.platform_admin.health import HealthCategory, summarize_health
+from pyracast.platform_admin.health import (
+    MACHINERY,
+    PRESENTATION,
+    ConsolePlacement,
+    HealthCategory,
+    internal_checks,
+    operations_diagnostics,
+    operations_history,
+    placement_of,
+    presented,
+    summarize_health,
+)
 from tests.support.delivery_health import NOW
 
-COUNTERS = [
-    ("meter_identity_contradictions", "action", "plants"),
-    ("invalid_reminder_recipients", "action", "plants"),
-    ("tomorrow_missing", "action", "plants"),
-    ("forecasts_stopped", "action", "plants"),
-    ("forecast_version_failed", "action", "plants"),
-    ("past_difference", "action", "all_plants"),
-    ("forecast_version_broken", "action", "plants"),
-    ("regular_mail_not_planned", "action", "plants"),
-    ("full_stops_not_checked", "action", "plants"),
-    ("meter_days_missing", "action", "plants"),
-    ("production_above_power", "review", "plants"),
-    ("morning_weather_late", "review", "plants"),
-    ("weather_unreadable", "review", "plants"),
-    ("weather_model_silent", "action", "plants"),
-    ("weather_grid_cell_changed", "review", "grid"),
-    ("market_response_changed", "action", "plants"),
-    ("open_market_incidents", "action", "market"),
-    ("paused_market_incidents", "review", "market"),
-    ("overdue_market_acquisitions", "delay", "market"),
-    ("interrupted_market_acquisitions", "action", "market"),
-    ("missing_market_prices", "action", "market"),
-    ("official_schedule_incidents", "action", "official_schedules"),
-    ("stopped_official_schedule_incidents", "review", "official_schedules"),
-    ("official_schedule_capacity_refused", "action", "plants"),
-    ("overdue_method_jobs", "action", "plants"),
-    ("interrupted_method_jobs", "action", "plants"),
-    ("failed_method_jobs", "action", "plants"),
-    ("overdue_notifications", "action", "deliveries"),
-    ("failed_notifications", "review", "deliveries"),
-    ("missed_notifications", "review", "deliveries"),
-    ("mail_authentication_failures", "review", "deliveries"),
-    ("paused_notifications", "review", "deliveries"),
-    ("unavailable_forecasts", "review", "deliveries"),
-    ("partial_forecasts", "review", "deliveries"),
-    ("unchecked_outage_notifications", "action", "deliveries"),
-    ("overdue_outbound_mail", "action", "mail"),
-    ("failed_outbound_mail", "review", "mail"),
-    ("uncertain_outbound_mail", "review", "uncertain_mail"),
-    ("overdue_metering", "action", "metering"),
-    ("interrupted_metering", "action", "metering"),
-    ("failed_metering", "review", "metering"),
-    ("overdue_production_imports", "action", "production_imports"),
-    ("interrupted_production_imports", "action", "production_imports"),
-    ("failed_production_imports", "review", "production_imports"),
-    ("weather_centre_silent", "action", "weather_sources"),
-    ("overdue_forecast_updates", "action", "plants"),
-    ("failed_forecast_updates", "action", "plants"),
+COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
+    ("meter_identity_contradictions", "action", "warning", "plants"),
+    ("invalid_reminder_recipients", "action", "warning", "plants"),
+    ("tomorrow_missing", "action", "warning", "plants"),
+    ("forecasts_stopped", "action", "warning", "plants"),
+    ("forecast_version_failed", "action", "warning", "plants"),
+    ("past_difference", "action", "warning", "all_plants"),
+    ("forecast_version_broken", "action", "warning", "plants"),
+    ("regular_mail_not_planned", "action", "warning", "plants"),
+    ("full_stops_not_checked", "action", "warning", "plants"),
+    ("meter_days_missing", "action", "warning", "plants"),
+    ("production_above_power", "review", "warning", "plants"),
+    ("morning_weather_late", "review", "history", "plants"),
+    ("weather_unreadable", "review", "history", "plants"),
+    ("weather_model_silent", "review", "diagnostic", "plants"),
+    ("weather_grid_cell_changed", "review", "warning", "grid"),
+    ("market_response_changed", "action", "warning", "plants"),
+    ("open_market_incidents", "action", "warning", "market"),
+    ("paused_market_incidents", "review", "passive", "market"),
+    ("overdue_market_acquisitions", "delay", "diagnostic", "market"),
+    ("interrupted_market_acquisitions", "action", "detail", "market"),
+    ("missing_market_prices", "action", "warning", "market"),
+    ("official_schedule_incidents", "action", "warning", "official_schedules"),
+    ("stopped_official_schedule_incidents", "review", "passive", "official_schedules"),
+    ("official_schedule_capacity_refused", "action", "warning", "plants"),
+    ("overdue_method_jobs", "action", "warning", "plants"),
+    ("interrupted_method_jobs", "action", "detail", "plants"),
+    ("failed_method_jobs", "action", "warning", "plants"),
+    ("overdue_notifications", "action", "warning", "deliveries"),
+    ("failed_notifications", "review", "history", "deliveries"),
+    ("missed_notifications", "review", "history", "deliveries"),
+    ("mail_authentication_failures", "review", "diagnostic", "deliveries"),
+    ("paused_notifications", "review", "history", "deliveries"),
+    ("unavailable_forecasts", "review", "history", "deliveries"),
+    ("partial_forecasts", "review", "history", "deliveries"),
+    ("unchecked_outage_notifications", "action", "warning", "deliveries"),
+    ("overdue_outbound_mail", "action", "warning", "mail"),
+    ("failed_outbound_mail", "review", "history", "mail"),
+    ("uncertain_outbound_mail", "review", "history", "uncertain_mail"),
+    ("overdue_metering", "delay", "diagnostic", "metering"),
+    ("interrupted_metering", "action", "detail", "metering"),
+    ("failed_metering", "review", "warning", "metering"),
+    ("overdue_production_imports", "delay", "diagnostic", "production_imports"),
+    ("interrupted_production_imports", "action", "detail", "production_imports"),
+    ("failed_production_imports", "review", "history", "production_imports"),
+    ("weather_centre_silent", "action", "warning", "weather_sources"),
+    ("overdue_forecast_updates", "action", "warning", "plants"),
+    ("failed_forecast_updates", "action", "warning", "plants"),
 ]
 
 
@@ -80,14 +91,33 @@ def healthy_report(**counts: int) -> HealthReport:
     )
 
 
-@pytest.mark.parametrize(("key", "category", "target"), COUNTERS)
+@pytest.mark.parametrize(("key", "category", "placement", "target"), COUNTERS)
 def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
-    key: str, category: HealthCategory, target: str
+    key: str, category: HealthCategory, placement: ConsolePlacement, target: str
 ) -> None:
+    report = healthy_report(**{key: 3})
+    assert placement_of(key) == placement
     with override("en"):
-        summary = summarize_health(healthy_report(**{key: 3}))
-    assert len(summary.checks) == 1
-    check = summary.checks[0]
+        summary = summarize_health(report)
+        diagnostics = operations_diagnostics(report)
+        history = operations_history(report)
+        if placement == "warning":
+            assert len(summary.checks) == 1
+            check = summary.checks[0]
+            assert summary.tone == ("attention" if category == "action" else category)
+        else:
+            assert summary.checks == ()
+            assert summary.tone == "healthy"
+            if placement == "diagnostic":
+                assert len(diagnostics) == 1
+                check = diagnostics[0]
+            elif placement == "history":
+                assert len(history) == 1
+                check = history[0]
+            else:
+                assert diagnostics == ()
+                assert history == ()
+                check = presented(key, 3)
     assert (check.key, check.count, check.category) == (key, 3, category)
     assert check.label
     assert check.help
@@ -101,7 +131,7 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
     elif target == "grid":
         assert check.action_url == reverse("admin:workspace_weather_grid")
     elif target == "weather_sources":
-        assert check.action_url == f"{reverse('admin:workspace_settings')}#weather-history"
+        assert check.action_url == f"{reverse('admin:workspace_settings')}#weather-sources"
     elif target == "mail":
         assert check.action_url == reverse("admin:notifications_outboundmail_changelist")
     elif target == "uncertain_mail":
@@ -112,7 +142,6 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
         assert check.action_url == (
             f"{reverse('admin:workspace_operations')}?issue={key}#{target}-title"
         )
-    assert summary.tone == ("attention" if category == "action" else category)
 
 
 @pytest.mark.parametrize(
@@ -174,34 +203,44 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
 
 
 @pytest.mark.parametrize(
-    ("raised", "tone", "title"),
+    ("raised", "shown", "tone", "title"),
     [
-        (("failed_metering", "partial_forecasts"), "review", "Outcomes need review"),
-        (("failed_metering", "overdue_market_acquisitions"), "delay", "Work is late"),
-        (("overdue_market_acquisitions",), "delay", "Work is late"),
         (
-            ("overdue_market_acquisitions", "overdue_notifications", "partial_forecasts"),
+            ("failed_metering", "partial_forecasts"),
+            ("failed_metering",),
+            "review",
+            "Outcomes need review",
+        ),
+        (
+            ("failed_metering", "steps_waiting_for_platform_admin"),
+            ("failed_metering", "steps_waiting_for_platform_admin"),
+            "waiting",
+            "Work is waiting for you",
+        ),
+        (
+            ("failed_metering", "overdue_notifications", "partial_forecasts"),
+            ("failed_metering", "overdue_notifications"),
             "attention",
             "Action needed",
         ),
     ],
 )
 def test_summary_prioritizes_current_action_without_hiding_other_reasons(
-    raised: tuple[str, ...], tone: str, title: str
+    raised: tuple[str, ...], shown: tuple[str, ...], tone: str, title: str
 ) -> None:
     report = healthy_report(**dict.fromkeys(raised, 1))
     with override("en"):
         summary = summarize_health(report)
     assert summary.tone == tone
     assert summary.title == title
-    assert {check.key for check in summary.checks} == set(raised)
+    assert {check.key for check in summary.checks} == set(shown)
     assert all(check.count == 1 for check in summary.checks)
     assert report.healthy is False
 
 
 def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> None:
     with override("en"):
-        check = summarize_health(healthy_report(partial_forecasts=1)).checks[0]
+        check = operations_history(healthy_report(partial_forecasts=1))[0]
     assert check.label == "Forecast emails with missing hours"
 
 
@@ -210,34 +249,26 @@ def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> N
     [
         (
             "en",
-            {"weather_unreadable": 1, "steps_waiting_for_platform_admin": 2},
+            {"weather_grid_cell_changed": 1, "steps_waiting_for_platform_admin": 2},
             ["waiting", "review"],
             "waiting",
             "Work is waiting for you",
         ),
         (
             "tr",
-            {"weather_unreadable": 1, "steps_waiting_for_platform_admin": 2},
+            {"weather_grid_cell_changed": 1, "steps_waiting_for_platform_admin": 2},
             ["waiting", "review"],
             "waiting",
             "Sizi bekleyen i\u015f var",
         ),
         (
             "en",
-            {"steps_waiting_for_platform_admin": 1, "overdue_market_acquisitions": 1},
-            ["delay", "waiting"],
-            "delay",
-            "Work is late",
-        ),
-        (
-            "en",
             {
-                "weather_unreadable": 1,
+                "weather_grid_cell_changed": 1,
                 "steps_waiting_for_platform_admin": 1,
-                "overdue_market_acquisitions": 1,
                 "failed_method_jobs": 1,
             },
-            ["action", "delay", "waiting", "review"],
+            ["action", "waiting", "review"],
             "attention",
             "Action needed",
         ),
@@ -250,7 +281,7 @@ def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> N
         ),
     ],
 )
-def test_waiting_work_ranks_between_a_delay_and_a_review(
+def test_waiting_work_ranks_between_an_action_and_a_review(
     language: str, counts: dict[str, int], categories: list[str], tone: str, title: str
 ) -> None:
     with override(language):
@@ -260,7 +291,7 @@ def test_waiting_work_ranks_between_a_delay_and_a_review(
     assert (summary.tone, summary.title) == (tone, title)
 
 
-def test_summary_orders_action_then_delay_then_review_in_presentation_order() -> None:
+def test_summary_orders_action_then_waiting_then_review_in_presentation_order() -> None:
     summary = summarize_health(
         healthy_report(
             tomorrow_missing=1,
@@ -269,15 +300,14 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
             weather_grid_cell_changed=1,
             overdue_market_acquisitions=1,
             overdue_notifications=1,
+            plants_not_forecast_yet=1,
         )
     )
 
     assert [check.key for check in summary.checks] == [
         "tomorrow_missing",
         "overdue_notifications",
-        "overdue_market_acquisitions",
-        "morning_weather_late",
-        "weather_unreadable",
+        "plants_not_forecast_yet",
         "weather_grid_cell_changed",
     ]
 
@@ -314,9 +344,11 @@ def test_queues_holding_messages_without_a_consumer_raise_one_row(
     )
     with override(language):
         summary = summarize_health(report)
+        history = operations_history(report)
 
     assert report.healthy is False
-    check, dead = summary.checks
+    (check,) = summary.checks
+    (dead,) = history
     assert (dead.key, dead.count, dead.category) == ("dead_letters", 3, "review")
     assert (check.key, check.count, check.category) == ("unconsumed_queues", 2, "action")
     assert (check.label, check.help) == (label, help_text)
@@ -334,3 +366,20 @@ def test_a_customers_refused_epias_answer_is_not_told_as_our_own_plants_fault() 
     assert (shown.key, shown.category) == ("open_market_incidents", "action")
     assert "nobody outside Pyracast" not in shown.help
     assert shown.action_url.endswith("?issue=market_response_changed")
+
+
+def test_every_presentation_and_machinery_item_has_an_explicit_console_placement() -> None:
+    for key in (*PRESENTATION, *MACHINERY):
+        assert placement_of(key) in {"warning", "diagnostic", "history", "passive", "detail"}
+    report = replace(
+        healthy_report(),
+        internal_counts={
+            "overdue_method_jobs": 2,
+            "saved_forecast_notifications": 4,
+        },
+    )
+    assert [(item.key, item.count) for item in internal_checks(report)] == [
+        ("overdue_method_jobs", 2)
+    ]
+    assert operations_diagnostics(report) == ()
+    assert operations_history(report) == ()
