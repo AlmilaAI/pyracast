@@ -1,7 +1,7 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Download, type Locator } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { accessibilityViolations } from "../tests/support/accessibility";
-import { downloadedRecords } from "../tests/support/workbook";
+import { downloadedRows } from "../tests/support/workbook";
 
 const WEEKDAYS =
     "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ");
@@ -40,6 +40,27 @@ function plantClock(instant: string): string {
         dateStyle: "short",
         timeStyle: "short",
     }).format(new Date(instant));
+}
+
+async function forecastHourlyRecords(download: Download) {
+    const rows = await downloadedRows(download);
+    const section = rows.findIndex((row) => row[0] === "Hourly values");
+    expect(section).toBeGreaterThan(-1);
+    const headerIndex = rows.findIndex(
+        (row, index) => index > section && row[0] === "From" && row[1] === "To",
+    );
+    expect(headerIndex).toBeGreaterThan(section);
+    const header = rows[headerIndex]!;
+    const records: Record<string, string | number | null>[] = [];
+    for (const row of rows.slice(headerIndex + 1)) {
+        if (row[0] === null || row[1] === null) break;
+        const entry: Record<string, string | number | null> = {};
+        for (const [col, title] of header.entries()) {
+            if (typeof title === "string") entry[title] = row[col] ?? null;
+        }
+        records.push(entry);
+    }
+    return records;
 }
 
 test("a customer manages one plant site through the real API", async ({
@@ -213,7 +234,7 @@ test("a customer manages one plant site through the real API", async ({
             .getByRole("button", { name: "Download Excel", exact: true })
             .first()
             .click();
-        const rows = await downloadedRecords(await download);
+        const rows = await forecastHourlyRecords(await download);
         const daylightHours = hourlyForecast.intervals.filter((row) =>
             hourlyDaylight.windows.some(
                 (window) =>
@@ -221,19 +242,29 @@ test("a customer manages one plant site through the real API", async ({
                     Date.parse(row.end) > Date.parse(window.start),
             ),
         );
-        expect(daylightHours.length).toBeGreaterThan(0);
-        expect(daylightHours.length).toBeLessThan(
+        const firstNonZero = daylightHours.findIndex(
+            (row) => Math.round(row.energy_mwh * 100) !== 0,
+        );
+        const lastNonZero = daylightHours.findLastIndex(
+            (row) => Math.round(row.energy_mwh * 100) !== 0,
+        );
+        const listedHours =
+            firstNonZero >= 0
+                ? daylightHours.slice(firstNonZero, lastNonZero + 1)
+                : daylightHours;
+        expect(listedHours.length).toBeGreaterThan(0);
+        expect(listedHours.length).toBeLessThan(
             hourlyForecast.intervals.length,
         );
         expect(
-            rows.map((row) => [`${row.Date} ${row.Start}`, row.End]),
+            rows.map((row) => [String(row.From), String(row.To).slice(-5)]),
         ).toEqual(
-            daylightHours.map((row) => [
+            listedHours.map((row) => [
                 plantClock(row.start),
                 plantClock(row.end).slice(-5),
             ]),
         );
-        for (const [index, row] of daylightHours.entries())
+        for (const [index, row] of listedHours.entries())
             expect(rows[index]?.["Forecast (MWh)"]).toBeCloseTo(
                 row.energy_mwh,
                 2,
@@ -307,7 +338,7 @@ test("a customer manages one plant site through the real API", async ({
         .getByRole("button", { name: "Download Excel", exact: true })
         .first()
         .click();
-    const outageRows = await downloadedRecords(await outageDownload);
+    const outageRows = await forecastHourlyRecords(await outageDownload);
     expect(outageRows).toHaveLength(fileHours);
     expect(
         outageRows.some((row) => Number(row["If the outage ends (MWh)"]) > 0),

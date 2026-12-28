@@ -167,6 +167,28 @@ class CapacityTimeline:
             raise ValueError(f"The capacity list starts after {moment.isoformat()}.")
         return self.periods[index - 1]
 
+    def slices(
+        self, start: datetime, end: datetime
+    ) -> tuple[tuple[datetime, datetime, CapacityInService], ...]:
+        """Sub-intervals of `[start, end)` with constant capacity in service."""
+        start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+        if end_utc <= start_utc:
+            raise ValueError("Slice end must follow start.")
+        index = bisect_right(self.periods, start_utc, key=lambda period: period.starts_at) - 1
+        if index < 0:
+            raise ValueError(f"The capacity list starts after {start.isoformat()}.")
+        spans: list[tuple[datetime, datetime, CapacityInService]] = []
+        while index < len(self.periods) and self.periods[index].starts_at < end_utc:
+            piece_start = max(start_utc, self.periods[index].starts_at.astimezone(UTC))
+            piece_end = (
+                min(end_utc, self.periods[index + 1].starts_at.astimezone(UTC))
+                if index + 1 < len(self.periods)
+                else end_utc
+            )
+            spans.append((piece_start, piece_end, self.periods[index].capacity))
+            index += 1
+        return tuple(spans)
+
     def on(self, day: date) -> CapacityInService:
         """What the plant keeps for a reader of whole days: a loss counts on the days it covers
         whole."""

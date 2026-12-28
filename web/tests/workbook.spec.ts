@@ -4,7 +4,6 @@ import { strFromU8, unzipSync } from "fflate";
 import type { Language } from "../src/i18n/language";
 import { readable, type ExportFile, type Sheet } from "../src/lib/export-file";
 import {
-    forecastExport,
     outagesExport,
     plantExport,
     plantsForecastExport,
@@ -154,37 +153,6 @@ const hourlyForecastRows: ForecastRow[] = hourlyCurve.map(
 );
 
 for (const language of ["tr", "en"] as const) {
-    test(`the hourly forecast sample has Date, Start, End and an About sheet in ${language}`, async () => {
-        const file = forecastExport(plant, "2026-08-06", hourlyForecastRows, {
-            other: null,
-            file: language === "tr" ? "uretim" : "generation",
-            madeAt: "2026-08-05T09:00:00Z",
-            resolutionMinutes: 60,
-        });
-        const rows = await expectSample(file, language, "forecast-hourly");
-        expect(rows[0]).toEqual(
-            language === "tr"
-                ? ["Tarih", "Başlangıç", "Bitiş", "Tahmin (MWh)"]
-                : ["Date", "Start", "End", "Forecast (MWh)"],
-        );
-        expect(rows[1]).toEqual(["2026-08-06", "08:00", "09:00", 0.425]);
-        const about = await expectSample(file, language, "forecast-hourly", 2);
-        expect(about[1]).toEqual([
-            language === "tr" ? "Santral" : "Plant",
-            "Doğu",
-        ]);
-        expect(about[3]).toEqual([
-            language === "tr" ? "Günlük toplam (MWh)" : "Daily total (MWh)",
-            78.5,
-        ]);
-        expect(about[4]).toEqual([
-            language === "tr" ? "Saat dilimi" : "Time zone",
-            language === "tr"
-                ? "Türkiye saati (UTC+3)"
-                : "Türkiye time (UTC+3)",
-        ]);
-    });
-
     test(`the past-weather forecast sample records its model forecast and note in ${language}`, async () => {
         const file = retrospectiveExport(
             plant,
@@ -369,73 +337,6 @@ for (const language of ["tr", "en"] as const) {
     });
 }
 
-test("a quarter-hour forecast file keeps its numbers, leaves a missing one empty and omits the day total", async () => {
-    const file = forecastExport(
-        plant,
-        "2026-11-11",
-        [
-            {
-                start: "2026-11-11T08:00:00Z",
-                end: "2026-11-11T08:15:00Z",
-                energy_mwh: 632.125,
-                mean_power_mw: 2528.5,
-            },
-            {
-                start: "2026-11-11T08:15:00Z",
-                end: "2026-11-11T08:30:00Z",
-                energy_mwh: null,
-                mean_power_mw: null,
-            },
-        ],
-        { other: null, file: "uretim", resolutionMinutes: 15 },
-    );
-    const rows = await expectSample(file, "tr", "forecast-quarter");
-    expect(rows).toEqual([
-        ["Tarih", "Başlangıç", "Bitiş", "Tahmin (MWh)", "Ortalama güç (MW)"],
-        ["2026-11-11", "11:00", "11:15", 632.125, 2528.5],
-        ["2026-11-11", "11:15", "11:30", null, null],
-    ]);
-    const about = await expectSample(file, "tr", "forecast-quarter", 2);
-    expect(about.map((row) => row[0])).toEqual([
-        "Bilgi",
-        "Santral",
-        "Tarih",
-        "Saat dilimi",
-    ]);
-});
-
-test("a forecast on a repeated clock-change hour keeps its UTC offset visible", async () => {
-    const file = forecastExport(
-        { ...plant, timezone: "Europe/Berlin" },
-        "2026-10-25",
-        [
-            {
-                start: "2026-10-25T00:00:00Z",
-                end: "2026-10-25T01:00:00Z",
-                energy_mwh: 1.25,
-            },
-            {
-                start: "2026-10-25T01:00:00Z",
-                end: "2026-10-25T02:00:00Z",
-                energy_mwh: 1.5,
-            },
-            {
-                start: "2026-10-25T02:00:00Z",
-                end: "2026-10-25T03:00:00Z",
-                energy_mwh: 2,
-            },
-        ],
-        { other: null, file: "generation", resolutionMinutes: 60 },
-    );
-    const rows = await expectSample(file, "en", "forecast-clock-change");
-    expect(rows).toEqual([
-        ["Date", "Start", "End", "Forecast (MWh)"],
-        ["2026-10-25", "02:00", "02:00", 1.25],
-        ["2026-10-25", "02:00", "03:00", 1.5],
-        ["2026-10-25", "03:00", "04:00", 2],
-    ]);
-});
-
 test("a column is wide enough for a whole coordinate and a grouped number, within 8 to 40", async () => {
     const blob = await workbookBlob({
         name: "Check",
@@ -561,9 +462,7 @@ for (const [label, broken] of [
 test("the writer handles an empty day, a 200-char plant name and 300 outages", async () => {
     const empty = await workbookBlob(
         readable(
-            forecastExport(plant, "2026-12-21", [], {
-                other: null,
-                file: "generation",
+            retrospectiveExport(plant, "2026-12-21", [], "model-forecast", 60, {
                 complete: true,
                 dayTotalMwh: 0,
             }),
@@ -571,7 +470,7 @@ test("the writer handles an empty day, a 200-char plant name and 300 outages", a
         ),
     );
     expect(await sheetRows(Buffer.from(await empty.arrayBuffer()))).toEqual([
-        ["Date", "Start", "End", "Forecast (MWh)"],
+        ["Date", "Start", "End", "Model forecast (MWh)"],
     ]);
 
     const longName = "A".repeat(200);

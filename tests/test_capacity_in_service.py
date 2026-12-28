@@ -258,12 +258,17 @@ def test_stations_out_scale_the_panels_of_the_past_and_the_result_of_the_forecas
         assert inputs.meter == tuple(MeterHour(hour, METERED_MWH) for hour in sorted(metered)), (
             "a partial outage keeps every meter hour as read"
         )
+    scaled_history = (
+        DatedFacts(FIRST_ROW, DC, EXPORT),
+        DatedFacts(TODAY - 20 * DAY, DC * 26 / STATIONS, EXPORT * 26 / STATIONS),
+        DatedFacts(TODAY - 10 * DAY, DC * 25 / STATIONS, EXPORT * 25 / STATIONS),
+    )
     whole_from_the_first_day = [
         replace(
             inputs,
             plant=replace(
                 inputs.plant,
-                facts_by_date=(*facts, DatedFacts(min(inputs.target_days), DC, EXPORT)),
+                facts_by_date=(*scaled_history, DatedFacts(min(inputs.target_days), DC, EXPORT)),
             ),
         )
         for inputs in calls
@@ -697,3 +702,13 @@ def test_concurrent_stations_records_never_leave_every_station_out(
         codes = sorted(executor.map(record, [list(range(1, 15)), list(range(15, 29))]))
     assert codes == [201, 400]
     assert PlantIncident.objects.filter(plant=site.plant).count() == 1
+
+
+def test_capacity_timeline_slices_rejects_invalid_or_early_bounds() -> None:
+    row = Row(1, DAY_ONE, EXPORT, DC, STATIONS)
+    timeline = capacity_timeline((row,), (), ZONE)
+    start = midnight(DAY_ONE)
+    with pytest.raises(ValueError, match="follow start"):
+        timeline.slices(start, start)
+    with pytest.raises(ValueError, match="starts after"):
+        timeline.slices(start - timedelta(hours=1), start)

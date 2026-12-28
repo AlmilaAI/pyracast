@@ -582,7 +582,7 @@ def _read_before_locks(
         else known.contradictions
     )
     production = replace(
-        precompute_production(delivery, now, known),
+        precompute_production(delivery, now, replace(known, contradictions=contradictions)),
         last_mail=limited_last_mail(delivery, known.last_mail),
         contradictions=contradictions,
     )

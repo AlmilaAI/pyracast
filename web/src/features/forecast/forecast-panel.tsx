@@ -35,6 +35,7 @@ export function ForecastPanel({
     afterTotal,
     comparison,
     onToggleAsIssued,
+    onRefresh,
 }: {
     forecast: Forecast;
     retrying?: boolean;
@@ -44,6 +45,7 @@ export function ForecastPanel({
     afterTotal?: ReactNode;
     comparison?: Loaded<Performance>;
     onToggleAsIssued?: () => void;
+    onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
@@ -129,9 +131,9 @@ export function ForecastPanel({
                     productionFromFiles={productionFromFiles}
                     result={forecastResult(forecast) ?? day.result}
                     otherName={otherName}
-                    rows={daylightIntervals(allRows, day.result.daylight)}
                     pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
+                    onRefresh={onRefresh}
                 />
             ) : (
                 <RetrospectiveSummary

@@ -384,6 +384,7 @@
     },
     "ExportDownload": {
         "download": "Excel indir",
+        "changed": "Tahmin değişti. Sayfa güncellendi — tekrar indirin.",
         "failed": "Excel dosyası indirilemedi. Sayfayı yenileyip tekrar deneyin."
     },
     "ErrorCost": {

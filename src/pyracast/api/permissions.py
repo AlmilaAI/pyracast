@@ -136,6 +136,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "forecast/": {
         "GET": Policy(Access.MEMBER, Throttle.FORECAST),
     },
+    PLANT + "forecast/export/": {"GET": Policy(Access.MEMBER, Throttle.FORECAST)},
     PLANT + "outage-candidates/": {"GET": MEMBER},
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": ADMIN},
     PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": ADMIN},

@@ -100,6 +100,7 @@ def _selection(prepared: Prepared, day: date) -> bytes:
     # selection as well, including the hours read but excluded from learning.
     data = prepared.inputs
     plant, inverter_ac = prepared.plant_for(day)
+    panel_dc = prepared.panel_dc_for(day)
     last = day - timedelta(days=METER_LAG_DAYS)
     _, end = local_day_bounds(last, data.plant.timezone)
     history = data.history
@@ -115,6 +116,7 @@ def _selection(prepared: Prepared, day: date) -> bytes:
         tuple(f for f in plant.facts_by_date if f.first_day <= last),
         tuple(f for f in plant.layouts_by_date if f.first_day <= last),
         tuple(ac for ac in inverter_ac if ac.starts_at < end),
+        tuple(dc for dc in panel_dc if dc.starts_at < end),
         sorted(hour for hour in prepared.unlearnt_hours if hour < end),
         meter,
         weather,

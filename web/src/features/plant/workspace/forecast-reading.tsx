@@ -39,6 +39,7 @@ export function PlantForecast({
                                 afterTotal={afterTotal}
                                 comparison={comparison}
                                 onToggleAsIssued={onToggleAsIssued}
+                                onRefresh={resource.retry}
                             />
                         </>
                     )}

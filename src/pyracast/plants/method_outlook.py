@@ -84,6 +84,19 @@ class OtherFigureReader(Protocol):
         """The figure beside the forecast `shown`; None where there is none."""
 
 
+class ReturnHoursReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        shown: Mapping[str, Any],
+        known: KnownOutages,
+        now: datetime,
+        *,
+        over_result: Mapping[str, Any] | None = None,
+    ) -> dict[str, object] | None: ...
+
+
 def issue_figure_source(
     issue: MethodIssue,
     version: MethodIssueVersion | None = None,
@@ -295,10 +308,17 @@ def issued_day(
 def result_to_act_on(
     result: Mapping[str, Any], scenario: Mapping[str, Any] | None
 ) -> Mapping[str, Any]:
-    """With the full stops of the day; an outage of unknown effect changes nothing."""
+    """With the full stops of the day; an outage of unknown effect or an incomplete scenario
+    over a complete forecast changes nothing."""
     if scenario is None or scenario["status"] == "unknown_impact":
         return result
-    return cast(Mapping[str, Any], scenario["result"])
+    affected = cast(Mapping[str, Any], scenario["result"])
+    if (
+        result.get("daylight", {}).get("energy_mwh") is not None
+        and affected.get("daylight", {}).get("energy_mwh") is None
+    ):
+        return result
+    return affected
 
 
 def stops_laid_on(
@@ -308,14 +328,19 @@ def stops_laid_on(
     hourly_steps: tuple[PowerInterval, ...],
     stops: tuple[IncidentEvidence, ...],
     now: datetime,
+    *,
+    steps_override: tuple[PowerInterval, ...] | None = None,
 ) -> dict[str, Any] | None:
     configuration = cast(PlantConfiguration, issue.configuration)
     daylight = daylight_window(
         issue.target_date, configuration.timezone, configuration.latitude, configuration.longitude
     )
     minutes = result["resolution_minutes"]
-    with decoding("method_issue", 0 if issue.pk is None else issue.pk):
-        steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
+    if steps_override is not None:
+        steps = steps_override
+    else:
+        with decoding("method_issue", 0 if issue.pk is None else issue.pk):
+            steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
     power = MethodDayPower(
         steps,
         daylight,

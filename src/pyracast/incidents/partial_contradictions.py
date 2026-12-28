@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import isclose, isfinite
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from pyracast.incidents.capacity_timeline import (
@@ -17,6 +18,7 @@ from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_fo
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import slot_value
+from pyracast.shared_correction.part_out import PartInService
 
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
@@ -61,7 +63,10 @@ def remaining_capacity_mw(
         and isfinite(installed.export_limit_mw)
         and installed.export_limit_mw > 0
     ):
-        bounds.append(installed.export_limit_mw)
+        export_limit = installed.export_limit_mw
+        if capacity.stations_out and inverter_ac is None:
+            export_limit = cast(PartInService, capacity.part_in_service(export_limit)).limit_mw
+        bounds.append(export_limit)
     return min(bounds)
 
 

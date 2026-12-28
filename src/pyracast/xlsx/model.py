@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from enum import Enum
 from math import isfinite
+from typing import Literal
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -51,6 +52,24 @@ class NumberCell:
 
 
 @dataclass(frozen=True, slots=True)
+class LookupCell:
+    """Numeric cell whose formula reads a DocumentSheet's return-hour table, with stored result."""
+
+    kind: Literal["total", "hourly", "quarter"]
+    index: int
+    value: float
+    decimals: int = 0
+
+    def __post_init__(self) -> None:
+        if self.index < 0:
+            raise ValueError(f"index must be >= 0, got {self.index}")
+        if not 0 <= self.decimals <= 5:
+            raise ValueError(f"decimals must be in 0..5, got {self.decimals}")
+        if not isfinite(self.value):
+            raise ValueError("LookupCell requires a finite number")
+
+
+@dataclass(frozen=True, slots=True)
 class DayCell:
     value: date
 
@@ -75,7 +94,7 @@ class MomentCell:
             raise ValueError(f"Invalid UTC offset label: {self.utc_offset!r}")
 
 
-type CellValue = TextCell | NumberCell | DayCell | TimeCell | MomentCell | EmptyCell
+type CellValue = TextCell | NumberCell | LookupCell | DayCell | TimeCell | MomentCell | EmptyCell
 
 
 def sanitize_text(value: str) -> str:
@@ -256,11 +275,63 @@ class DocumentSection:
 
 
 @dataclass(frozen=True, slots=True)
+class ChoiceControl:
+    label: str
+    default: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentControls:
+    """Return-hour pickers above a DocumentSheet and the precomputed state table behind them.
+
+    `hourly_states[h]` holds 2^k unrounded values in display units for daylight hour `h`
+    (bit j = 1 while control j's outage is still running). `quarter_states[q]` holds
+    `(hour_index, values)` for each listed quarter-hour.
+    """
+
+    label_heading: str
+    choice_heading: str
+    notice: str
+    error_title: str
+    error_message: str
+    table_sheet_name: str
+    controls: tuple[ChoiceControl, ...]
+    choices: tuple[tuple[str, int, float | None], ...]
+    hourly_states: tuple[tuple[float, ...], ...]
+    quarter_states: tuple[tuple[int, tuple[float, ...]], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not 1 <= len(self.controls) <= 3:
+            raise ValueError("DocumentControls requires 1..3 controls")
+        if not self.choices:
+            raise ValueError("DocumentControls requires at least one choice")
+        for _, threshold, serial in self.choices:
+            if threshold < 0:
+                raise ValueError("DocumentControls choice threshold must be >= 0")
+            if serial is not None and (not isfinite(serial) or not 0.0 < serial < 1.0):
+                raise ValueError("DocumentControls choice serial must be in (0, 1)")
+        if not self.hourly_states:
+            raise ValueError("DocumentControls requires at least one hourly state row")
+        expected = 1 << len(self.controls)
+        for row in self.hourly_states:
+            if len(row) != expected or not all(isfinite(v) for v in row):
+                raise ValueError("Invalid hourly_states row")
+        for hour_index, row in self.quarter_states:
+            if (
+                not 0 <= hour_index < len(self.hourly_states)
+                or len(row) != expected
+                or not all(isfinite(v) for v in row)
+            ):
+                raise ValueError("Invalid quarter_states row")
+
+
+@dataclass(frozen=True, slots=True)
 class DocumentSheet:
     name: str
     title: str
     subtitles: tuple[str, ...]
     sections: tuple[DocumentSection, ...]
+    controls: DocumentControls | None = None
 
     def __post_init__(self) -> None:
         counts = {block.column_count for section in self.sections for block in section.blocks}

@@ -196,6 +196,12 @@ msgstr "Santral bilgilerini kontrol et"
 msgid "Check the technical details; the forecast is waiting for them."
 msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
 
+msgid "Choose from the list"
+msgstr "Listeden seçin"
+
+msgid "Choose one of the hours in the list."
+msgstr "Listedeki saatlerden birini seçin."
+
 msgid "Choose who receives the forecast email."
 msgstr "Tahmin e-postasının alıcılarını belirleyin."
 
@@ -249,6 +255,9 @@ msgstr "Kalıcı olarak silineceği zaman"
 msgid "Do not send again"
 msgstr "Tekrar gönderilmesin"
 
+msgid "End time"
+msgstr "Bitiş saati"
+
 msgid "Enter the grid export limit"
 msgstr "Şebekeye veriş sınırını gir"
 
@@ -294,6 +303,9 @@ msgstr ""
 
 msgid "From"
 msgstr "Başlangıç"
+
+msgid "Full outage"
+msgstr "Tam kesinti"
 
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
@@ -431,6 +443,13 @@ msgstr "Santrali Pyracast'te aç"
 msgid "Open technical details"
 msgstr "Teknik bilgileri aç"
 
+msgid ""
+"Open the file in Excel to change the time. Your choice applies only in this "
+"file."
+msgstr ""
+"Saati değiştirmek için dosyayı Excel'de açın. Seçiminiz yalnızca bu dosyada "
+"geçerlidir."
+
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
 
@@ -438,6 +457,9 @@ msgstr "Çalışma alanını aç"
 msgid "Outages entered or changed after %(time)s could not be checked."
 msgstr ""
 "%(time)s sonrasında girilen veya değiştirilen kesintiler kontrol edilemedi."
+
+msgid "Partial outage"
+msgstr "Kısmi kesinti"
 
 msgid "Prior email evidence incomplete"
 msgstr "Önceki e-posta kanıtı eksik"
@@ -490,11 +512,18 @@ msgstr "Tahmin e-postasını ayarla"
 msgid "Someone stopped the forecast emails for %(plant)s."
 msgstr "%(plant)s santralinin tahmin e-postaları bir adres için durduruldu."
 
+msgid "Start of day"
+msgstr "Gün başında"
+
 msgid "Stop these emails"
 msgstr "Bu e-postaları durdur"
 
 msgid "Suppressed after database recovery"
 msgstr "Veritabanı kurtarması sonrası bastırıldı"
+
+msgctxt "workbook sheet"
+msgid "Table"
+msgstr "Tablo"
 
 msgid "The Forecast column includes the planned full outage."
 msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
@@ -778,6 +807,9 @@ msgid ""
 "market meter."
 msgstr ""
 "EIC kodunuz bulundu. Onaylayın; üretiminizi piyasa sayacınızdan biz alırız."
+
+msgid "forecast"
+msgstr "tahmin"
 
 msgid "forecast email settings"
 msgstr "tahmin e-postası ayarları"

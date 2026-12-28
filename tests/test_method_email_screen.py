@@ -83,8 +83,9 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     assert later.payloads is not None
     assert row["normal"] == later.payloads["60"]
     sheet = attached_sheet(build_message(second))
-    assert sheet["C7"].value == 0
-    assert sheet["D7"].value == 184
+    # Open-ended full stop adds the 4-row dated return-hour picker block above Daily totals.
+    assert sheet["C11"].value == 0
+    assert sheet["D11"].value == 184
     block = max(
         index
         for index, cell in enumerate(sheet["A"], 1)

@@ -121,7 +121,11 @@ export async function routeHourlyForecast(
 ) {
     const requests: URLSearchParams[] = [];
     await page.route("**/plants/21/forecast/**", (route) => {
-        const query = new URL(route.request().url()).searchParams;
+        const parsedUrl = new URL(route.request().url());
+        if (parsedUrl.pathname.endsWith("/forecast/export/")) {
+            return route.fallback();
+        }
+        const query = parsedUrl.searchParams;
         requests.push(query);
         return query.get("resolution_minutes") === null
             ? route.fulfill({ json: respond(query) })
