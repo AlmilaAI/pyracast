@@ -13,6 +13,8 @@
         "PendingPlantSummary": 7854,
         "Outages": 41615,
         "OpenLossCheck": 29606,
+        "DayOutages": 4607,
+        "ReturnHourTrialBody": 4017,
         "submitOutageChange": 1595,
         "ProductionSection": 53892,
         "ProductionImport": 13271,

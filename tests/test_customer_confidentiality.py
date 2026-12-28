@@ -134,8 +134,15 @@ CUSTOMER_FIELDS = {
     "duplicates",
     "eic_registered_name",
     "example_producing_row",
+    "day_outages",
     "expected_stamp",
     "figure_stamp",
+    "hourly_states",
+    "outage_unknown",
+    "outages",
+    "quarter_states",
+    "return_hours",
+    "return_hours_available",
     "file_basis",
     "findings",
     "first_days",
@@ -914,7 +921,11 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
 
 
 def _route_queries(route: str) -> Iterator[dict[str, str]]:
-    if route == FORECAST_EXPORT_ROUTE or route.endswith("/forecast/"):
+    if (
+        route == FORECAST_EXPORT_ROUTE
+        or route.endswith("/forecast/")
+        or route.endswith("/forecast/return-hours/")
+    ):
         for offset in (-1, 1):
             yield {"date": local_day(offset).isoformat()}
     elif route.endswith("/production/"):
@@ -1056,7 +1067,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 28
+    assert len(routes) == 29
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:

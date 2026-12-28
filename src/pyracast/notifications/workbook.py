@@ -188,7 +188,13 @@ def _build_interactive(
     units = report.display_units
     scale = float(units.scale)
     zone = ZoneInfo(report.timezone)
-    all_hours = item.intervals
+    if states.hours:
+        by_start = {slot.start.astimezone(UTC).isoformat(): slot for slot in item.intervals}
+        if any(hour not in by_start for hour in states.hours):
+            return None
+        all_hours = tuple(by_start[hour] for hour in states.hours)
+    else:
+        all_hours = item.intervals
     hourly_indices: dict[datetime, int] = {}
     hourly_rows: list[tuple[float, ...]] = []
     mask0_mwh: list[float] = []

@@ -119,6 +119,7 @@ class WorkspaceScreens:
             PLANT + "export/": (plant + "export/",),
             PLANT + "forecast/": (paths["forecast"],),
             PLANT + "forecast/export/": (plant + "forecast/export/?date=2026-11-09",),
+            PLANT + "forecast/return-hours/": (plant + "forecast/return-hours/?date=2026-11-09",),
             PLANT + "outage-candidates/": (paths["candidates"],),
             PLANT + "outages/": (paths["outages"],),
             PLANT + "performance/": (paths["comparison"],),

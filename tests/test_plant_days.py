@@ -104,6 +104,7 @@ FORECAST_DAY = {
     "total_mwh",
     "partial",
     "affected",
+    "outage_unknown",
     "rows",
     "updated_at",
 }
@@ -161,13 +162,18 @@ def screen_energy(result: dict[str, Any]) -> tuple[float | None, bool]:
 
 
 def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
-    result, scenario = read["result"], read["outage_scenario"]
+    result, scenario, other = read["result"], read["outage_scenario"], read["other_figure"]
     issue = read["issue"]
     windows = ((result or {}).get("daylight") or {}).get("windows")
-    total, partial = screen_energy(result) if result else (None, False)
+    acted = (
+        scenario["result"]
+        if scenario is not None and scenario["status"] != "unknown_impact"
+        else result
+    )
+    total, partial = screen_energy(acted) if acted else (None, False)
+    other_result = other["result"] if other is not None else None
     affected_rows = {
-        row["start"]: row["energy_mwh"]
-        for row in (scenario or {}).get("result", {}).get("intervals", [])
+        row["start"]: row["energy_mwh"] for row in (other_result or {}).get("intervals", [])
     }
     rows = [
         {
@@ -176,8 +182,26 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
             "mwh": row["energy_mwh"],
             "affected_mwh": affected_rows.get(row["start"]),
         }
-        for row in (result or {}).get("intervals", [])
+        for row in (acted or {}).get("intervals", [])
     ]
+    outage_unknown = bool(
+        scenario is not None
+        and (
+            scenario["status"] == "unknown_impact"
+            or "unknown_outage_impact" in (scenario["result"].get("quality_flags") or ())
+        )
+    )
+    if other is not None:
+        other_total, other_partial = screen_energy(other["result"])
+        affected = {
+            "status": other["assumption"],
+            "total_mwh": other_total,
+            "partial": other_partial,
+        }
+    elif outage_unknown:
+        affected = {"status": "unknown_impact", "total_mwh": None, "partial": False}
+    else:
+        affected = None
     return {
         "date": read["date"],
         "provisional_record_days": read["provisional_record_days"],
@@ -197,12 +221,8 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "rule": read["selection"]["rule"] if issue is not None else None,
         "total_mwh": total,
         "partial": partial,
-        "affected": None
-        if scenario is None
-        else dict(
-            zip(("total_mwh", "partial"), screen_energy(scenario["result"]), strict=True),
-            status=scenario["status"],
-        ),
+        "affected": affected,
+        "outage_unknown": outage_unknown,
         "rows": rows
         if any(row["mwh"] is not None or row["affected_mwh"] is not None for row in rows)
         else [],
@@ -439,12 +459,18 @@ def test_a_plant_without_a_configuration_answers_each_day_as_its_reads(
 
 
 @pytest.mark.parametrize(
-    ("caps", "status"),
-    [({"effect": "plant_stopped"}, "estimated"), ({"effect": "unknown"}, "unknown_impact")],
-    ids=["estimated", "unknown-impact"],
+    ("caps", "scenario_status", "affected_status"),
+    [
+        ({"effect": "plant_stopped"}, "estimated", "outage_over"),
+        ({"effect": "unknown"}, "unknown_impact", "unknown_impact"),
+    ],
+    ids=["outage-over", "unknown-impact"],
 )
 def test_an_outage_day_carries_its_affected_figures(
-    series_reads: SeriesReads, caps: dict[str, Any], status: str
+    series_reads: SeriesReads,
+    caps: dict[str, Any],
+    scenario_status: str,
+    affected_status: str,
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     start, _ = local_day_bounds(TODAY, system.region.timezone)
@@ -454,15 +480,18 @@ def test_an_outage_day_carries_its_affected_figures(
     days = by_date(days_of(system, plant)["forecast"])
     outage = days[TODAY]
     read = forecast_read(client_for(system.member), system, plant, TODAY)
-    assert read["outage_scenario"]["status"] == status
+    assert read["outage_scenario"]["status"] == scenario_status
     assert same_instants(outage) == same_instants(reduced_forecast(read))
-    assert outage["affected"]["status"] == status
+    assert outage["affected"]["status"] == affected_status
     affected = [row["affected_mwh"] for row in outage["rows"]]
-    assert outage["affected"]["partial"] is (status == "unknown_impact")
-    assert outage["affected"]["total_mwh"] < outage["total_mwh"]
-    if status == "estimated":
-        assert affected[9] < outage["rows"][9]["mwh"]
+    assert outage["affected"]["partial"] is False
+    if affected_status == "outage_over":
+        assert outage["affected"]["total_mwh"] > outage["total_mwh"]
+        assert affected[9] > outage["rows"][9]["mwh"]
+        assert outage["outage_unknown"] is False
     else:
+        assert outage["affected"]["total_mwh"] is None
+        assert outage["outage_unknown"] is True
         assert affected[10] is None
     assert days[TODAY - timedelta(days=2)]["affected"] is None
     assert {row["affected_mwh"] for row in days[TODAY - timedelta(days=2)]["rows"]} == {None}
@@ -498,6 +527,7 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "total_mwh": None,
         "partial": False,
         "affected": None,
+        "outage_unknown": False,
         "rows": [],
         "updated_at": None,
     }
@@ -583,7 +613,8 @@ def test_an_unknown_outage_over_all_daylight_has_no_affected_total(
     day = by_date(series_reads.read("days")["forecast"])[TODAY]
 
     assert day["total_mwh"] > 0
-    assert day["affected"] == {"status": "unknown_impact", "total_mwh": None, "partial": True}
+    assert day["outage_unknown"] is True
+    assert day["affected"] == {"status": "unknown_impact", "total_mwh": None, "partial": False}
     assert {row["affected_mwh"] for row in day["rows"]} == {None}
 
 

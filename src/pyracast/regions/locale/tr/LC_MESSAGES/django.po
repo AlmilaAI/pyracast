@@ -2456,6 +2456,9 @@ msgstr "Tahmin kayıtları"
 msgid "Forecast or email work is not picked up."
 msgstr "Tahmin veya e-posta işleri alınmıyor."
 
+msgid "Forecast return hours"
+msgstr "Tahmin dönüş saatleri"
+
 msgid "Forecast spreadsheet"
 msgstr "Tahmin tablosu"
 

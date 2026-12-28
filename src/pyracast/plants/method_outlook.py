@@ -97,6 +97,33 @@ class ReturnHoursReader(Protocol):
     ) -> dict[str, object] | None: ...
 
 
+class ReturnHoursAvailableReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        shown: Mapping[str, Any],
+        known: KnownOutages,
+        other: Mapping[str, Any] | None,
+        now: datetime,
+        *,
+        as_issued: bool = False,
+    ) -> bool: ...
+
+
+class DayOutagesReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        known: KnownOutages,
+        day_start: datetime,
+        day_end: datetime,
+        *,
+        scenario: Mapping[str, Any] | None,
+    ) -> list[dict[str, object]]: ...
+
+
 def issue_figure_source(
     issue: MethodIssue,
     version: MethodIssueVersion | None = None,

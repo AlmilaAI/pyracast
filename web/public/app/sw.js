@@ -25,6 +25,23 @@ const DATE_TIME = {
     hourCycle: "h23",
 };
 
+function scenarioTexts(baseTotal, total, language) {
+    return {
+        baseTotal,
+        baseColumn: (unit) => `${baseTotal} (${unit})`,
+        total,
+        curve:
+            language === "tr"
+                ? `${baseTotal} ve ${total}`
+                : `${baseTotal} and ${total}`,
+        legend:
+            language === "tr"
+                ? `Soldaki çubuk: ${baseTotal}. Sağdaki çubuk: ${total}.`
+                : `Left bar: ${baseTotal}. Right bar: ${total}.`,
+        column: (unit) => `${total} (${unit})`,
+    };
+}
+
 const TEXTS = {
     en: {
         title: "Pyracast cannot be reached",
@@ -104,35 +121,22 @@ const TEXTS = {
         },
         total: "Day total",
         partial: "partial estimate",
-        impacts: { unknown_impact: "Outage impact is unknown." },
+        impacts: {
+            unknown_impact:
+                "An outage of unknown effect is not included in the forecast.",
+        },
         curve: (plant, day, scenario) =>
             `Energy per interval of ${plant} on ${day}${scenario ? `, ${scenario.curve}` : ""}. See the interval values for details.`,
-        // An estimated scenario holds only a declared full outage; the issued figure already carries partial ones.
+        // Kept in sync with web/messages/en/forecast.json (tested by saved-forecast-texts.spec.ts).
         scenarios: {
-            estimated: {
-                baseTotal: "Without full outage",
-                baseColumn: (unit) => `Without full outage (${unit})`,
-                total: "With full outage",
-                curve: "without and with the full outage",
-                legend: "Left bar: without full outage. Right bar: with full outage.",
-                column: (unit) => `With full outage (${unit})`,
-            },
-            planned: {
-                baseTotal: "Without full outage",
-                baseColumn: (unit) => `Without full outage (${unit})`,
-                total: "With planned full outage",
-                curve: "without and with the planned full outage",
-                legend: "Left bar: without full outage. Right bar: with planned full outage.",
-                column: (unit) => `With planned full outage (${unit})`,
-            },
-            other: {
-                baseTotal: "Without outages",
-                baseColumn: (unit) => `Without outages (${unit})`,
-                total: "With outages",
-                curve: "without and with outages",
-                legend: "Left bar: without outages. Right bar: with outages.",
-                column: (unit) => `With outages (${unit})`,
-            },
+            outage_over: scenarioTexts("Forecast", "If the outage ends", "en"),
+            outage_goes_on: scenarioTexts(
+                "Forecast",
+                "If the outage goes on",
+                "en",
+            ),
+            no_outage: scenarioTexts("Forecast", "Without an outage", "en"),
+            other: scenarioTexts("Forecast", "Without an outage", "en"),
         },
         intervals: "Energy per interval",
         interval: "Time interval",
@@ -243,34 +247,17 @@ const TEXTS = {
         },
         total: "Gün toplamı",
         partial: "kısmi tahmin",
-        impacts: { unknown_impact: "Kesintinin etkisi bilinmiyor." },
+        impacts: {
+            unknown_impact: "Etkisi bilinmeyen kesinti tahmine dahil değil.",
+        },
         curve: (plant, day, scenario) =>
             `${plant} santralinin ${day} günü aralık başına enerjisi${scenario ? `, ${scenario.curve}` : ""}. Ayrıntılar aralık değerlerinde yer alır.`,
+        // Kept in sync with web/messages/tr/forecast.json (tested by saved-forecast-texts.spec.ts).
         scenarios: {
-            estimated: {
-                baseTotal: "Tam kesinti olmadan",
-                baseColumn: (unit) => `Tam kesinti olmadan (${unit})`,
-                total: "Tam kesinti dahil",
-                curve: "tam kesinti olmadan ve dahil",
-                legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
-                column: (unit) => `Tam kesinti dahil (${unit})`,
-            },
-            planned: {
-                baseTotal: "Tam kesinti olmadan",
-                baseColumn: (unit) => `Tam kesinti olmadan (${unit})`,
-                total: "Planlı tam kesinti dahil",
-                curve: "tam kesinti olmadan ve planlı tam kesinti dahil",
-                legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: planlı tam kesinti dahil.",
-                column: (unit) => `Planlı tam kesinti dahil (${unit})`,
-            },
-            other: {
-                baseTotal: "Kesinti olmadan",
-                baseColumn: (unit) => `Kesinti olmadan (${unit})`,
-                total: "Kesintiler dahil",
-                curve: "kesinti olmadan ve kesintiler dahil",
-                legend: "Soldaki çubuk: kesinti olmadan. Sağdaki çubuk: kesintiler dahil.",
-                column: (unit) => `Kesintiler dahil (${unit})`,
-            },
+            outage_over: scenarioTexts("Tahmin", "Kesinti biterse", "tr"),
+            outage_goes_on: scenarioTexts("Tahmin", "Kesinti sürerse", "tr"),
+            no_outage: scenarioTexts("Tahmin", "Kesintisiz", "tr"),
+            other: scenarioTexts("Tahmin", "Kesintisiz", "tr"),
         },
         intervals: "Aralık başına enerji",
         interval: "Zaman aralığı",
@@ -1038,6 +1025,7 @@ const FORECAST_DAY = {
     updated_at: (value) =>
         value === undefined || value === null || isInstant(value),
     calculated_afterwards: (value) => value === undefined || isFlag(value),
+    outage_unknown: (value) => value === undefined || isFlag(value),
     total_mwh: isFigure,
     partial: isFlag,
     affected: orNull((affected) =>
@@ -1392,8 +1380,35 @@ function label(labels, code) {
     return Object.hasOwn(labels, code) ? labels[code] : code;
 }
 
-function isFullOutage({ status }) {
-    return status === "estimated" || status === "planned";
+const OTHER_ASSUMPTIONS = new Set([
+    "outage_over",
+    "outage_goes_on",
+    "no_outage",
+]);
+const LEGACY_FULL_OUTAGE = new Set(["estimated", "planned"]);
+
+function isOtherFigure({ status }) {
+    return OTHER_ASSUMPTIONS.has(status) || LEGACY_FULL_OUTAGE.has(status);
+}
+
+function normalizeSavedDay(day) {
+    if (!day.affected || !LEGACY_FULL_OUTAGE.has(day.affected.status))
+        return day;
+    return {
+        ...day,
+        total_mwh: day.affected.total_mwh,
+        partial: day.affected.partial,
+        affected: {
+            status: "no_outage",
+            total_mwh: day.total_mwh,
+            partial: day.partial,
+        },
+        rows: day.rows.map((row) => ({
+            ...row,
+            mwh: row.affected_mwh,
+            affected_mwh: row.mwh,
+        })),
+    };
 }
 
 function sourceLabel(sources, code) {
@@ -1477,7 +1492,9 @@ function forecastNotes(text, day, format, language, units) {
         state.panels_mwp >= 0 &&
         isFlag(state.whole_plant);
     if (showState) {
-        const stopped = day.affected !== null && isFullOutage(day.affected);
+        const stopped =
+            day.affected !== null &&
+            LEGACY_FULL_OUTAGE.has(day.affected.status);
         const panels = power(state.panels_mwp, units.dc_power);
         const count =
             Number.isInteger(state.station_count) &&
@@ -1564,7 +1581,50 @@ function isLatestProductionStale(forecastDate, latestDay) {
     return diff > LATEST_PRODUCTION_WARNING_DAYS;
 }
 
-function forecastDay(text, plant, day, format, language) {
+function forecastDayNotes(text, day, zone, format) {
+    const latestDay = isDate(day.forecast_basis?.latest_usable_production_day)
+        ? day.forecast_basis.latest_usable_production_day
+        : null;
+    const latestStale =
+        latestDay !== null && isLatestProductionStale(day.date, latestDay);
+    const hasUnknownNote =
+        day.outage_unknown === true ||
+        day.affected?.status === "unknown_impact";
+    const unknownStatusNote =
+        day.affected &&
+        !isOtherFigure(day.affected) &&
+        day.affected.status !== "unknown_impact"
+            ? label(text.impacts, day.affected.status)
+            : "";
+    return [
+        Number.isSafeInteger(day.provisional_record_days)
+            ? `${text.provisionalForecast(day.provisional_record_days)}${day.date === plantDay(zone, 1, format.now) ? ` ${text.forecastEmailLater}` : ""}`
+            : "",
+        day.stale_reason !== null ? text.forecastOverdue : "",
+        latestStale
+            ? `${text.latestUsableProduction(format.day(latestDay))} ${text.latestUsableProductionStale}`
+            : "",
+        hasUnknownNote ? text.impacts.unknown_impact : "",
+        unknownStatusNote,
+    ].filter(Boolean);
+}
+
+function resolveSecondFigure(text, day) {
+    const hasSecond =
+        day.affected !== null &&
+        (OTHER_ASSUMPTIONS.has(day.affected.status) ||
+            day.affected.total_mwh !== null ||
+            day.rows.some((row) => row.affected_mwh !== null));
+    if (!hasSecond) return { affected: null, scenario: null };
+    const affected = day.affected;
+    const key = OTHER_ASSUMPTIONS.has(affected.status)
+        ? affected.status
+        : "other";
+    return { affected, scenario: text.scenarios[key] };
+}
+
+function forecastDay(text, plant, rawDay, format, language) {
+    const day = normalizeSavedDay(rawDay);
     const zone = plant.timezone ?? day.timezone;
     const today = localDate(zone)(format.now);
     const past = day.date < today;
@@ -1589,26 +1649,10 @@ function forecastDay(text, plant, day, format, language) {
                   formatUpdateWhen(language, zone, day.updated_at, today),
               )
             : "";
-    const latestDay = isDate(day.forecast_basis?.latest_usable_production_day)
-        ? day.forecast_basis.latest_usable_production_day
-        : null;
-    const latestStale =
-        latestDay !== null && isLatestProductionStale(day.date, latestDay);
-    const notes = [
-        Number.isSafeInteger(day.provisional_record_days)
-            ? `${text.provisionalForecast(day.provisional_record_days)}${day.date === plantDay(zone, 1, format.now) ? ` ${text.forecastEmailLater}` : ""}`
-            : "",
-        day.stale_reason !== null ? text.forecastOverdue : "",
-        latestStale
-            ? `${text.latestUsableProduction(format.day(latestDay))} ${text.latestUsableProductionStale}`
-            : "",
-        day.affected && !isFullOutage(day.affected)
-            ? label(text.impacts, day.affected.status)
-            : "",
-    ].filter(Boolean);
+    const notes = forecastDayNotes(text, day, zone, format);
     const basis = forecastNotes(
         text,
-        day,
+        rawDay,
         format,
         language,
         plant.displayUnits,
@@ -1618,10 +1662,7 @@ function forecastDay(text, plant, day, format, language) {
         : text.forecastData(time);
     const provenance = `<div class="meta"><p>${escape(made)}</p>${updatedLine ? `<p>${escape(updatedLine)}</p>` : ""}${basis ? `<p>${escape(basis)}</p>` : ""}</div>
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
-    const affected = day.affected;
-    const scenario = affected
-        ? text.scenarios[isFullOutage(affected) ? affected.status : "other"]
-        : null;
+    const { affected, scenario } = resolveSecondFigure(text, day);
     const totals = `<div class="totals">
 ${total(text, scenario ? scenario.baseTotal : text.total, day.total_mwh, day.partial, unitFormat)}
 ${affected ? total(text, scenario.total, affected.total_mwh, affected.partial, unitFormat) : ""}

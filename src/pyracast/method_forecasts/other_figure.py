@@ -84,15 +84,37 @@ class ReturnHourStates:
     outages: tuple[OpenOutageItem, ...]
     hourly_states: tuple[dict[str, float], ...]
     quarter_states: tuple[dict[str, float], ...] = ()
+    hours: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         data: dict[str, object] = {
             "outages": [item.as_dict() for item in self.outages],
+            "hours": list(self.hours),
             "hourly_states": list(self.hourly_states),
         }
         if self.quarter_states:
             data["quarter_states"] = list(self.quarter_states)
         return data
+
+
+@dataclass(frozen=True, slots=True)
+class DayOutage:
+    """One outage that counts in the forecast shown for a day."""
+
+    effect: str
+    starts_at: datetime
+    ends_at: datetime | None
+    stations_out: tuple[int, ...] = ()
+    available_dc_mw: float | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "effect": self.effect,
+            "starts_at": self.starts_at.astimezone(UTC).isoformat(),
+            "ends_at": None if self.ends_at is None else self.ends_at.astimezone(UTC).isoformat(),
+            "stations_out": list(self.stations_out),
+            "available_dc_mw": self.available_dc_mw,
+        }
 
 
 def _covers(outage: Outage, start: datetime, end: datetime) -> bool:
@@ -498,6 +520,225 @@ def _matching_precomputed(
     return precomputed.states
 
 
+def daylight_hour_starts(result: Mapping[str, Any], hourly_keys: Iterable[str]) -> tuple[str, ...]:
+    """Ordered UTC ISO hour starts overlapping the day's daylight windows; empty if incomplete."""
+    daylight = result.get("daylight")
+    if not isinstance(daylight, Mapping) or daylight.get("complete") is not True:
+        return ()
+    raw_windows = daylight.get("windows")
+    if not isinstance(raw_windows, list) or not raw_windows:
+        return ()
+    windows = tuple(
+        (
+            datetime.fromisoformat(w["start"]).astimezone(UTC),
+            datetime.fromisoformat(w["end"]).astimezone(UTC),
+        )
+        for w in raw_windows
+    )
+    lit: list[str] = []
+    for key in hourly_keys:
+        begin = datetime.fromisoformat(key).astimezone(UTC)
+        end = begin + timedelta(hours=1)
+        if any(begin < w_end and end > w_start for w_start, w_end in windows):
+            lit.append(key)
+    return tuple(lit)
+
+
+def _can_reuse_shown(resolved: _DayOpenOutages) -> bool:
+    active_partials = frozenset(
+        _as_partial(row)
+        for row in resolved.raw_losses
+        if _covers(row, resolved.start, resolved.end)
+    )
+    counted_partials = frozenset(
+        row for row in resolved.counted if _covers(row, resolved.start, resolved.end)
+    )
+    day_stops = tuple(
+        row for row in resolved.full_stops if _covers(row, resolved.start, resolved.end)
+    )
+    return active_partials == counted_partials and not (
+        day_stops and _has_subhour_edge(counted_partials, resolved.start, resolved.end)
+    )
+
+
+def _mask_result(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    resolved: _DayOpenOutages,
+    fixed: tuple[Outage, ...],
+    mask: int,
+    res_minutes: int,
+    now: datetime,
+    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]],
+) -> dict[str, Any]:
+    active = [
+        *fixed,
+        *(outage for bit, outage in enumerate(resolved.open_outages) if (mask >> bit) & 1),
+    ]
+    mask_stops = tuple(
+        row for row in active if isinstance(row, IncidentEvidence) and row.stops_plant
+    )
+    mask_losses = tuple(
+        _as_partial(row) for row in active if isinstance(row, PartialOutage) or not row.stops_plant
+    )
+    return forecast_under_outages(
+        issue,
+        version,
+        losses=mask_losses,
+        stops=mask_stops,
+        resolution_minutes=res_minutes,
+        now=now,
+        day=resolved.day,
+        stored=stored,
+    )
+
+
+def return_hours_available(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    shown: Mapping[str, Any],
+    known: KnownOutages,
+    other: Mapping[str, Any] | None,
+    now: datetime,
+    *,
+    as_issued: bool = False,
+) -> bool:
+    """Single server rule for whether page and file offer return-hour choices for this day."""
+    if (
+        as_issued
+        or not isinstance(other, Mapping)
+        or other.get("assumption") != Assumption.OUTAGE_OVER
+    ):
+        return False
+    resolved = _day_open_outages(issue, version, known, now)
+    if resolved is None:
+        return False
+    shown_h, _ = _hourly_energy_map(shown, resolved.start)
+    if shown_h is None:
+        return False
+    shown_daylight = shown.get("daylight")
+    if not isinstance(shown_daylight, Mapping) or shown_daylight.get("complete") is not True:
+        return False
+    res_minutes = int(shown["resolution_minutes"])
+    base_result, _, base_steps = issued_day(issue, version, res_minutes)
+    if not daylight_hour_starts(base_result, shown_h):
+        return False
+    over_result = cast(Mapping[str, Any], other["result"])
+    if _hourly_energy_map(over_result, resolved.start)[0] is None or _reads_the_same(
+        over_result, shown
+    ):
+        return False
+    if _can_reuse_shown(resolved):
+        return True
+    open_set = set(resolved.open_outages)
+    fixed = tuple(row for row in resolved.all_outages if row not in open_set)
+    full_mask = (1 << len(resolved.open_outages)) - 1
+    all_active = _mask_result(
+        issue, version, resolved, fixed, full_mask, res_minutes, now, (base_result, base_steps)
+    )
+    return _reads_the_same(all_active, shown)
+
+
+def safe_return_hours_available(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    shown: Mapping[str, Any],
+    known: KnownOutages,
+    other: Mapping[str, Any] | None,
+    now: datetime,
+    *,
+    as_issued: bool = False,
+) -> bool:
+    try:
+        return return_hours_available(issue, version, shown, known, other, now, as_issued=as_issued)
+    except Exception as error:
+        log_failure(
+            logger,
+            "return_hours_available_failed",
+            error,
+            plant_id=issue.plant_id,
+            issue_id=issue.pk,
+        )
+        return False
+
+
+def day_outages(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    known: KnownOutages,
+    day_start: datetime,
+    day_end: datetime,
+    *,
+    scenario: Mapping[str, Any] | None,
+) -> tuple[DayOutage, ...]:
+    """Distinct outages that count in the shown forecast for `[day_start, day_end)`."""
+    items: list[DayOutage] = []
+    if scenario is not None and scenario.get("status") != "unknown_impact":
+        for stop in known.stops:
+            if stop.stops_plant and _covers(stop, day_start, day_end):
+                items.append(
+                    DayOutage(
+                        effect=OutageEffect.PLANT_STOPPED.value,
+                        starts_at=stop.starts_at,
+                        ends_at=stop.ends_at,
+                    )
+                )
+    with decoding("method_issue", issue.pk):
+        day = DayWithoutLosses.recorded((version or issue).stages)
+    if day is not None:
+        for loss in day.losses:
+            end = loss.back_at
+            if loss.starts_at < day_end and (end is None or end > day_start):
+                effect = (
+                    OutageEffect.STATIONS_OUT.value
+                    if loss.stations
+                    else OutageEffect.REDUCED_CAPACITY.value
+                )
+                items.append(
+                    DayOutage(
+                        effect=effect,
+                        starts_at=loss.starts_at,
+                        ends_at=end,
+                        stations_out=tuple(sorted(loss.stations)),
+                        available_dc_mw=loss.panels_mw,
+                    )
+                )
+    far_future = datetime.max.replace(tzinfo=UTC)
+    unique = dict.fromkeys(
+        sorted(
+            items,
+            key=lambda item: (
+                item.starts_at.astimezone(UTC),
+                item.ends_at is None,
+                far_future if item.ends_at is None else item.ends_at.astimezone(UTC),
+                item.effect,
+                item.stations_out,
+                item.available_dc_mw or 0.0,
+            ),
+        )
+    )
+    return tuple(unique)
+
+
+def safe_day_outages(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    known: KnownOutages,
+    day_start: datetime,
+    day_end: datetime,
+    *,
+    scenario: Mapping[str, Any] | None,
+) -> list[dict[str, object]]:
+    try:
+        return [
+            item.as_dict()
+            for item in day_outages(issue, version, known, day_start, day_end, scenario=scenario)
+        ]
+    except Exception as error:
+        log_failure(logger, "day_outages_failed", error, plant_id=issue.plant_id, issue_id=issue.pk)
+        return []
+
+
 def return_hour_states(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
@@ -512,9 +753,19 @@ def return_hour_states(
     resolved = _day_open_outages(issue, version, known, now)
     if resolved is None:
         return None
+    shown_h, _ = _hourly_energy_map(shown, resolved.start)
+    if shown_h is None:
+        return None
+    shown_daylight = shown.get("daylight")
+    if not isinstance(shown_daylight, Mapping) or shown_daylight.get("complete") is not True:
+        return None
+    res_minutes = int(shown["resolution_minutes"])
+    base_result, _, base_steps = issued_day(issue, version, res_minutes)
+    hours = daylight_hour_starts(base_result, shown_h)
+    if not hours:
+        return None
 
     version_id = None if version is None else version.pk
-    res_minutes = int(shown["resolution_minutes"])
     all_key = tuple(
         sorted(
             _outage_key(row)
@@ -536,22 +787,9 @@ def return_hour_states(
     open_set = set(resolved.open_outages)
     fixed = tuple(row for row in resolved.all_outages if row not in open_set)
     full_mask = (1 << len(resolved.open_outages)) - 1
-    active_partials = frozenset(
-        _as_partial(row)
-        for row in resolved.raw_losses
-        if _covers(row, resolved.start, resolved.end)
-    )
-    counted_partials = frozenset(
-        row for row in resolved.counted if _covers(row, resolved.start, resolved.end)
-    )
-    day_stops = tuple(
-        row for row in resolved.full_stops if _covers(row, resolved.start, resolved.end)
-    )
-    can_reuse_shown = active_partials == counted_partials and not (
-        day_stops and _has_subhour_edge(counted_partials, resolved.start, resolved.end)
-    )
+    can_reuse_shown = _can_reuse_shown(resolved)
 
-    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None
+    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] = (base_result, base_steps)
     hourly_states: list[dict[str, float]] = []
     quarter_states: list[dict[str, float]] = []
     mask_zero_result: Mapping[str, Any] | None = None
@@ -562,31 +800,7 @@ def return_hour_states(
         elif mask == full_mask and can_reuse_shown:
             result = shown
         else:
-            if stored is None:
-                base_result, _, base_steps = issued_day(issue, version, res_minutes)
-                stored = (base_result, base_steps)
-            active = [
-                *fixed,
-                *(outage for bit, outage in enumerate(resolved.open_outages) if (mask >> bit) & 1),
-            ]
-            mask_stops = tuple(
-                row for row in active if isinstance(row, IncidentEvidence) and row.stops_plant
-            )
-            mask_losses = tuple(
-                _as_partial(row)
-                for row in active
-                if isinstance(row, PartialOutage) or not row.stops_plant
-            )
-            result = forecast_under_outages(
-                issue,
-                version,
-                losses=mask_losses,
-                stops=mask_stops,
-                resolution_minutes=res_minutes,
-                now=now,
-                day=resolved.day,
-                stored=stored,
-            )
+            result = _mask_result(issue, version, resolved, fixed, mask, res_minutes, now, stored)
         if mask == 0:
             mask_zero_result = result
         if mask == full_mask:
@@ -608,6 +822,7 @@ def return_hour_states(
         outages=tuple(_open_item(row) for row in resolved.open_outages),
         hourly_states=tuple(hourly_states),
         quarter_states=tuple(quarter_states),
+        hours=hours,
     )
 
 

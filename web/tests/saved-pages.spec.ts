@@ -470,7 +470,7 @@ test("a past day shows only a forecast checked after the plant's midnight", asyn
                     issue: issue(at),
                     freshness,
                     affected: {
-                        status: "estimated",
+                        status: "outage_over",
                         total_mwh: 1,
                         partial: false,
                     },
@@ -660,12 +660,12 @@ const LABELS: Record<Language, Record<string, string>> = {
         day: "Plant local time · UTC",
         data: "Forecast data: Nov 10, 2026, 06:00",
         stale: "Newer forecast data was not available.",
-        total: totalText("Without full outage", "1.73", "partial estimate"),
-        affected: totalText("With full outage", "1.20"),
-        curve: ", without and with the full outage. See the interval values",
-        legend: "Left bar: without full outage. Right bar: with full outage.",
-        baseColumn: '<th scope="col">Without full outage (MWh)</th>',
-        column: '<th scope="col">With full outage (MWh)</th>',
+        total: totalText("Forecast", "1.73", "partial estimate"),
+        affected: totalText("If the outage ends", "1.20"),
+        curve: ", Forecast and If the outage ends. See the interval values",
+        legend: "Left bar: Forecast. Right bar: If the outage ends.",
+        baseColumn: '<th scope="col">Forecast (MWh)</th>',
+        column: '<th scope="col">If the outage ends (MWh)</th>',
         heading: "<h1><bdi>North field</bdi></h1>",
         caption: "<caption>Energy per interval</caption>",
     },
@@ -675,12 +675,12 @@ const LABELS: Record<Language, Record<string, string>> = {
         day: "Santral saati · UTC",
         data: "Tahmin verisi: 10 Kas 2026 06:00",
         stale: "Daha yeni tahmin verisi alınamadı.",
-        total: totalText("Tam kesinti olmadan", "1,73", "kısmi tahmin"),
-        affected: totalText("Tam kesinti dahil", "1,20"),
-        curve: ", tam kesinti olmadan ve dahil. Ayrıntılar",
-        legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
-        baseColumn: '<th scope="col">Tam kesinti olmadan (MWh)</th>',
-        column: '<th scope="col">Tam kesinti dahil (MWh)</th>',
+        total: totalText("Tahmin", "1,73", "kısmi tahmin"),
+        affected: totalText("Kesinti biterse", "1,20"),
+        curve: ", Tahmin ve Kesinti biterse. Ayrıntılar",
+        legend: "Soldaki çubuk: Tahmin. Sağdaki çubuk: Kesinti biterse.",
+        baseColumn: '<th scope="col">Tahmin (MWh)</th>',
+        column: '<th scope="col">Kesinti biterse (MWh)</th>',
         heading: "<h1><bdi>North field</bdi></h1>",
         caption: "<caption>Aralık başına enerji</caption>",
     },
@@ -916,7 +916,7 @@ if (workerState === "figures")
                                     stale_reason: "collection_overdue",
                                     partial: true,
                                     affected: {
-                                        status: "estimated",
+                                        status: "outage_over",
                                         total_mwh: 1.2,
                                         partial: false,
                                     },
@@ -977,7 +977,7 @@ if (workerState === "figures")
                             forecastDay("2026-11-11", {
                                 rows,
                                 affected: {
-                                    status: "estimated",
+                                    status: "outage_over",
                                     total_mwh: 4.5,
                                     partial: false,
                                 },
@@ -1103,13 +1103,12 @@ if (workerState === "figures")
                         ],
                     }),
                 );
-                expect(body).toContain("Outage impact is unknown.");
-                expect(body).toContain(totalText("Without outages", "1.73"));
-                expect(body).toContain(totalText("With outages", "—"));
                 expect(body).toContain(
-                    '<th scope="col">Without outages (MWh)</th>',
+                    "An outage of unknown effect is not included in the forecast.",
                 );
-                expect(body).not.toMatch(/Day total|Energy \(MWh\)/);
+                expect(body).toContain(totalText("Day total", "1.73"));
+                expect(body).toContain('<th scope="col">Energy (MWh)</th>');
+                expect(body).not.toContain("Without an outage");
             });
 
             const REASONS: [string, string, string][] = [
@@ -1151,11 +1150,15 @@ if (workerState === "figures")
                     }
                 });
 
-            for (const [language, without, planned] of [
-                ["en", "Without full outage", "With planned full outage"],
-                ["tr", "Tam kesinti olmadan", "Planlı tam kesinti dahil"],
+            for (const [language, status, primary, second] of [
+                ["en", "outage_over", "Forecast", "If the outage ends"],
+                ["en", "outage_goes_on", "Forecast", "If the outage goes on"],
+                ["en", "no_outage", "Forecast", "Without an outage"],
+                ["tr", "outage_over", "Tahmin", "Kesinti biterse"],
+                ["tr", "outage_goes_on", "Tahmin", "Kesinti sürerse"],
+                ["tr", "no_outage", "Tahmin", "Kesintisiz"],
             ] as const)
-                test(`names a planned full outage as the live screen does in ${language}`, async () => {
+                test(`names ${status} as the live screen does in ${language}`, async () => {
                     const body = await savedPage(
                         plantAddress("forecast", "2026-11-11"),
                         copy({
@@ -1163,7 +1166,7 @@ if (workerState === "figures")
                             days: [
                                 forecastDay("2026-11-11", {
                                     affected: {
-                                        status: "planned",
+                                        status,
                                         total_mwh: 1,
                                         partial: false,
                                     },
@@ -1171,10 +1174,31 @@ if (workerState === "figures")
                             ],
                         }),
                     );
-                    expect.soft(body).not.toContain(">planned<");
-                    expect(body).toContain(without);
-                    expect(body).toContain(planned);
+                    expect.soft(body).not.toContain(`>${status}<`);
+                    expect(body).toContain(primary);
+                    expect(body).toContain(second);
                 });
+
+            test("normalizes legacy estimated/planned cached rows to Forecast and Without an outage", async () => {
+                const body = await savedPage(
+                    plantAddress("forecast", "2026-11-11"),
+                    copy({
+                        holder: holder({ language: "tr" }),
+                        days: [
+                            forecastDay("2026-11-11", {
+                                total_mwh: 3.4,
+                                affected: {
+                                    status: "planned",
+                                    total_mwh: 1.2,
+                                    partial: false,
+                                },
+                            }),
+                        ],
+                    }),
+                );
+                expect(body).toContain(totalText("Tahmin", "1,20"));
+                expect(body).toContain(totalText("Kesintisiz", "3,40"));
+            });
 
             test("keeps an unknown outage status and the general stale notice", async () => {
                 const body = await savedPage(
@@ -1197,7 +1221,7 @@ if (workerState === "figures")
                 );
                 expect(body).toContain('<p class="mark">assumed</p>');
                 expect(body).toContain(
-                    totalText("With outages", "1.00", "partial estimate"),
+                    totalText("Without an outage", "1.00", "partial estimate"),
                 );
             });
 
@@ -2767,16 +2791,16 @@ if (workerState === "figures")
             for (const language of ["en", "tr"] as const) {
                 const tr = language === "tr";
                 const fDay = forecastDay("2026-11-11", {
-                    total_mwh: 3.4567,
+                    total_mwh: 2.1234,
                     affected: {
-                        status: "estimated",
-                        total_mwh: 2.1234,
+                        status: "outage_over",
+                        total_mwh: 3.4567,
                         partial: false,
                     },
                     rows: hours("2026-11-11", 3).map((interval, index) => ({
                         ...interval,
-                        mwh: [0.6424, 0.5, null][index],
-                        affected_mwh: [0.3212, 0.25, null][index],
+                        mwh: [0.3212, 0.25, null][index],
+                        affected_mwh: [0.6424, 0.5, null][index],
                     })),
                 });
                 const pDay = productionDay("2026-11-10", {
@@ -2805,12 +2829,10 @@ if (workerState === "figures")
                     tr ? "2.123 <span>kWh</span>" : "2,123 <span>kWh</span>",
                 );
                 expect(forecastHtml).toContain(
-                    tr
-                        ? "Tam kesinti olmadan (kWh)"
-                        : "Without full outage (kWh)",
+                    tr ? "Tahmin (kWh)" : "Forecast (kWh)",
                 );
                 expect(forecastHtml).toContain(
-                    tr ? "Tam kesinti dahil (kWh)" : "With full outage (kWh)",
+                    tr ? "Kesinti biterse (kWh)" : "If the outage ends (kWh)",
                 );
                 expect(forecastHtml).toContain(
                     tr
@@ -3278,18 +3300,18 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, clos
         [
             "en",
             "Interval values",
-            "Without full outage",
-            "With full outage",
-            "Without full outage (MWh)",
-            "With full outage (MWh)",
+            "Forecast",
+            "If the outage ends",
+            "Forecast (MWh)",
+            "If the outage ends (MWh)",
         ],
         [
             "tr",
             "Aralık değerleri",
-            "Tam kesinti olmadan",
-            "Tam kesinti dahil",
-            "Tam kesinti olmadan (MWh)",
-            "Tam kesinti dahil (MWh)",
+            "Tahmin",
+            "Kesinti biterse",
+            "Tahmin (MWh)",
+            "Kesinti biterse (MWh)",
         ],
     ] as const) {
         const body = await savedPage(
@@ -3305,10 +3327,10 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, clos
                                 ends_at: "2026-11-11T11:00:00Z",
                             },
                         ],
-                        total_mwh: 3.2,
+                        total_mwh: 1.6,
                         affected: {
-                            status: "estimated",
-                            total_mwh: 1.6,
+                            status: "outage_over",
+                            total_mwh: 3.2,
                             partial: false,
                         },
                         rows: makeForecastQuarters("2026-11-11T00:00:00Z", 96, {

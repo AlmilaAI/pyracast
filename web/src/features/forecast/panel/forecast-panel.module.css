@@ -1,0 +1,8 @@
+.trial {
+    margin: var(--space-2) 0 var(--space-3);
+}
+.trialToggle {
+    font-size: 14px;
+    font-weight: 600;
+    min-height: 36px;
+}

@@ -4259,6 +4259,178 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/return-hours/": {
+            "get": {
+                "operationId": "tenants_regions_plants_forecast_return_hours_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "as_issued",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "expected_stamp",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{16}$",
+                            "minLength": 1
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "forecast_id",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "resolution_minutes",
+                        "schema": {
+                            "enum": [15, 60],
+                            "type": "integer"
+                        },
+                        "description": "* `15` - 15\n* `60` - 60"
+                    },
+                    {
+                        "in": "query",
+                        "name": "selection_mode",
+                        "schema": {
+                            "enum": ["auto", "best"],
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "description": "* `auto` - auto\n* `best` - best"
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReturnHoursEnvelopeOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/": {
             "get": {
                 "operationId": "tenants_regions_plants_outage_candidates_list",
@@ -8937,7 +9109,7 @@
                 "type": "object",
                 "properties": {
                     "status": {
-                        "$ref": "#/components/schemas/OutageScenarioStatusEnum"
+                        "$ref": "#/components/schemas/AffectedDayStatusEnum"
                     },
                     "total_mwh": {
                         "type": "number",
@@ -8949,6 +9121,16 @@
                     }
                 },
                 "required": ["partial", "status", "total_mwh"]
+            },
+            "AffectedDayStatusEnum": {
+                "enum": [
+                    "outage_over",
+                    "outage_goes_on",
+                    "no_outage",
+                    "unknown_impact"
+                ],
+                "type": "string",
+                "description": "* `outage_over` - outage_over\n* `outage_goes_on` - outage_goes_on\n* `no_outage` - no_outage\n* `unknown_impact` - unknown_impact"
             },
             "ApprovalInput": {
                 "type": "object",
@@ -9926,6 +10108,11 @@
                 },
                 "required": ["code", "message"]
             },
+            "CountedOutageEffectEnum": {
+                "enum": ["plant_stopped", "stations_out", "reduced_capacity"],
+                "type": "string",
+                "description": "* `plant_stopped` - plant_stopped\n* `stations_out` - stations_out\n* `reduced_capacity` - reduced_capacity"
+            },
             "DatedRowOperationEnum": {
                 "enum": ["add", "correct", "delete"],
                 "type": "string",
@@ -10035,6 +10222,42 @@
                     "outage_hours",
                     "outage_plan",
                     "provisional_production"
+                ]
+            },
+            "DayOutageOutput": {
+                "type": "object",
+                "properties": {
+                    "effect": {
+                        "$ref": "#/components/schemas/CountedOutageEffectEnum"
+                    },
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "available_dc_mw",
+                    "effect",
+                    "ends_at",
+                    "starts_at",
+                    "stations_out"
                 ]
             },
             "DayUnavailableReasonEnum": {
@@ -10788,6 +11011,10 @@
                     },
                     "calculated_afterwards": {
                         "type": "boolean"
+                    },
+                    "outage_unknown": {
+                        "type": "boolean",
+                        "default": false
                     },
                     "daylight_windows": {
                         "type": "array",
@@ -13040,6 +13267,27 @@
                 "type": "string",
                 "description": "* `still_so` - Still so\n* `ran_over` - Ran over\n* `reopened` - Reopened by the meter\n* `meter_contradiction` - Meter contradicts outage"
             },
+            "OpenOutageItemOutput": {
+                "type": "object",
+                "properties": {
+                    "effect": {
+                        "$ref": "#/components/schemas/CountedOutageEffectEnum"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": ["available_dc_mw", "effect", "stations_out"]
+            },
             "OtherFigureOutput": {
                 "type": "object",
                 "properties": {
@@ -14373,6 +14621,16 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "return_hours_available": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "day_outages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DayOutageOutput"
+                        }
                     },
                     "retrospective": {
                         "allOf": [
@@ -17389,6 +17647,63 @@
                     }
                 },
                 "required": ["assumed_state", "forecast_basis"]
+            },
+            "ReturnHourStatesOutput": {
+                "type": "object",
+                "properties": {
+                    "outages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OpenOutageItemOutput"
+                        }
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    "hourly_states": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "number",
+                                "format": "double"
+                            }
+                        }
+                    },
+                    "quarter_states": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "number",
+                                "format": "double"
+                            }
+                        }
+                    }
+                },
+                "required": ["hourly_states", "hours", "outages"]
+            },
+            "ReturnHoursEnvelopeOutput": {
+                "type": "object",
+                "properties": {
+                    "figure_stamp": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "return_hours": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ReturnHourStatesOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": ["figure_stamp", "return_hours"]
             },
             "RevertIntervalOutput": {
                 "type": "object",

@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
@@ -33,6 +34,11 @@ import {
     unknownScenarioIncident,
     type ForecastResult,
 } from "./model";
+
+const DayOutages = dynamic(
+    () => import("./day-outages").then((module) => module.DayOutages),
+    { loading: () => null },
+);
 
 const forecastExportPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/";
@@ -170,6 +176,12 @@ export function ForecastHeading({
     );
 }
 
+export type ActiveTrialSummary = {
+    totalMwh: number;
+    planText: string | null;
+    choiceSummary: string;
+};
+
 export function ForecastSummary({
     forecast,
     retrying = false,
@@ -178,6 +190,7 @@ export function ForecastSummary({
     productionFromFiles = false,
     result,
     otherName,
+    trial = null,
     pastDay,
     onToggleAsIssued,
     onRefresh,
@@ -189,6 +202,7 @@ export function ForecastSummary({
     productionFromFiles?: boolean;
     result: ForecastResult;
     otherName: string | null;
+    trial?: ActiveTrialSummary | null;
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
     onRefresh?: () => void;
@@ -205,15 +219,19 @@ export function ForecastSummary({
     const state =
         stopped && figure.energy === 0 ? null : forecast.assumed_state;
     const other = forecast.other_figure ?? null;
-    const otherFigure = dayFigure(other?.result);
+    const otherFigure = trial
+        ? { noDaylight: false, partial: false, energy: trial.totalMwh }
+        : dayFigure(other?.result);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
     const showCopyPlan =
         forecast.date > today && plant.displayUnits.regime !== "unlicensed";
     const plan = showCopyPlan
-        ? planColumn(forecast, plant.displayUnits, locale)
+        ? trial
+            ? trial.planText
+            : planColumn(forecast, plant.displayUnits, locale)
         : null;
-    const copyKey = `${forecast.plant_id}|${forecast.date}|${locale}|${plan ?? ""}`;
+    const copyKey = `${forecast.plant_id}|${forecast.date}|${locale}|${trial ? `trial:${trial.choiceSummary}` : "forecast"}|${plan ?? ""}`;
     const [copyFeedback, setCopyFeedback] = useState<{
         key: string;
         kind: "copied" | "missing" | "failed";
@@ -289,6 +307,12 @@ export function ForecastSummary({
     const unknown = unknownScenarioIncident(scenario);
     const unknownId = unknown?.id;
     const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
+    const dayOutages = forecast.day_outages ?? [];
+    const hasPartialDayOutage = dayOutages.some(
+        (item) =>
+            item.effect === "stations_out" ||
+            item.effect === "reduced_capacity",
+    );
     return (
         <>
             <ForecastHeading
@@ -302,7 +326,7 @@ export function ForecastSummary({
                                 disabled={exportsWaiting}
                                 onClick={() => void copyPlan()}
                             >
-                                {t("copyPlan")}
+                                {t(trial ? "copyTrialPlan" : "copyPlan")}
                             </button>
                         )}
                         <ForecastExport
@@ -317,7 +341,14 @@ export function ForecastSummary({
             {feedback &&
                 (feedback.kind === "copied" ? (
                     <Notice>
-                        {t("planCopied", { day: format.day(forecast.date) })}
+                        {trial
+                            ? t("trialPlanCopied", {
+                                  day: format.day(forecast.date),
+                                  choice: trial.choiceSummary,
+                              })
+                            : t("planCopied", {
+                                  day: format.day(forecast.date),
+                              })}
                     </Notice>
                 ) : (
                     <Notice key={feedback.at} error focus>
@@ -397,7 +428,15 @@ export function ForecastSummary({
                     </button>
                 </p>
             )}
-            {state && (
+            {dayOutages.length > 0 && (
+                <DayOutages
+                    outages={dayOutages}
+                    date={forecast.date}
+                    timezone={forecast.timezone}
+                    asOf={forecast.as_of}
+                />
+            )}
+            {state && !hasPartialDayOutage && (
                 <AssumedPlantState
                     state={state}
                     stopped={stopped}
