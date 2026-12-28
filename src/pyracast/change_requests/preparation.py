@@ -143,6 +143,7 @@ def prepare_incident_change(
         ends_at=ends_at,
         cancel=action == IncidentChangeAction.CANCEL,
         lock=lock,
+        proposed_at=stated_at,
     )
 
 

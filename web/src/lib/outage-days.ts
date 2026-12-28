@@ -1,4 +1,4 @@
-import { fromPlantInput, toPlantInput } from "./format/time";
+import { fromPlantDay, fromPlantInput, toPlantInput } from "./format/time";
 import type { components } from "./schema";
 
 type Outage = components["schemas"]["IncidentOutput"];
@@ -6,10 +6,39 @@ type Outage = components["schemas"]["IncidentOutput"];
 export const MS_PER_HOUR = 3_600_000;
 const MS_PER_DAY = 24 * MS_PER_HOUR;
 
-export function dayAfter(day: string): string {
-    return new Date(Date.parse(`${day}T00:00:00Z`) + MS_PER_DAY)
+export function addDays(day: string, days: number): string {
+    return new Date(Date.parse(`${day}T00:00:00Z`) + days * MS_PER_DAY)
         .toISOString()
         .slice(0, 10);
+}
+
+export function dayAfter(day: string): string {
+    return addDays(day, 1);
+}
+
+export function wholeDayCount(
+    startsAt: string,
+    endsAt: string,
+    timezone: string,
+): number | undefined {
+    if (!startsAt || !endsAt) return undefined;
+    const startDay = toPlantInput(startsAt, timezone).slice(0, 10);
+    const endDay = toPlantInput(endsAt, timezone).slice(0, 10);
+    if (!startDay || !endDay || endDay <= startDay) return undefined;
+    const dayStart = fromPlantDay(startDay, timezone);
+    const dayEnd = fromPlantDay(endDay, timezone);
+    if (
+        !dayStart ||
+        !dayEnd ||
+        Date.parse(startsAt) !== Date.parse(dayStart) ||
+        Date.parse(endsAt) !== Date.parse(dayEnd)
+    )
+        return undefined;
+    return Math.round(
+        (Date.parse(`${endDay}T00:00:00Z`) -
+            Date.parse(`${startDay}T00:00:00Z`)) /
+            MS_PER_DAY,
+    );
 }
 
 export const isAhead = (moment: string) => Date.parse(moment) > Date.now();

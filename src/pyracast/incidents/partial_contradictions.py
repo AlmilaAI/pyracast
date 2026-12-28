@@ -28,14 +28,6 @@ MIN_CONSECUTIVE_HOURS = 2
 
 
 @dataclass(frozen=True, slots=True)
-class ContradictionRun:
-    starts_at: datetime
-    ends_at: datetime
-    peak_mw: float
-    remaining_cap_mw: float
-
-
-@dataclass(frozen=True, slots=True)
 class DetectedContradiction:
     starts_at: datetime
     ends_at: datetime
@@ -67,48 +59,6 @@ def remaining_capacity_mw(
             export_limit = cast(PartInService, capacity.part_in_service(export_limit)).limit_mw
         bounds.append(export_limit)
     return min(bounds)
-
-
-def find_contradicting_run(
-    hours: Sequence[tuple[datetime, float | None]],
-    remaining_cap_mw: float,
-) -> ContradictionRun | None:
-    """Longest-peak run of >= 2 consecutive daylight hours exceeding 1.05 * remaining_cap_mw."""
-    if not isfinite(remaining_cap_mw) or remaining_cap_mw <= 0:
-        return None
-    threshold = CONTRADICTION_MULTIPLIER * remaining_cap_mw
-    best: ContradictionRun | None = None
-    run: list[tuple[datetime, float]] = []
-
-    def commit() -> None:
-        nonlocal best
-        if len(run) < MIN_CONSECUTIVE_HOURS:
-            return
-        candidate = ContradictionRun(
-            starts_at=run[0][0],
-            ends_at=run[-1][0] + _HOUR,
-            peak_mw=max(energy for _, energy in run),
-            remaining_cap_mw=remaining_cap_mw,
-        )
-        if best is None or (candidate.peak_mw, candidate.ends_at) > (best.peak_mw, best.ends_at):
-            best = candidate
-
-    for starts_at, energy in hours:
-        if (
-            energy is not None
-            and isfinite(energy)
-            and energy > threshold
-            and not isclose(energy, threshold)
-        ):
-            if run and starts_at - run[-1][0] != _HOUR:
-                commit()
-                run = []
-            run.append((starts_at, energy))
-        else:
-            commit()
-            run = []
-    commit()
-    return best
 
 
 def _hourly_daylight_energy(

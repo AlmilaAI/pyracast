@@ -587,6 +587,177 @@ test("whole day button sets midnight to next midnight in one press and stays ide
     });
 });
 
+test("whole day at 23:30 selects one day even when suggested end lies on tomorrow", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T20:30:00Z")); // 23:30 Istanbul
+    await signIn(page, { language: "en" });
+    await countStations(page);
+    const server = await serveOutageWrites(page, answers());
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await effectChoice(page, "stations_out").check();
+    await endChoice(page, "given").check();
+    await expect(moment(page, "End day and time")).toHaveValue(
+        "2026-11-11T01:00",
+    );
+    await page.getByRole("button", { name: "Whole day", exact: true }).click();
+    await expect(moment(page, "Start")).toHaveValue("2026-11-10T00:00");
+    await expect(moment(page, "End day and time")).toHaveValue(
+        "2026-11-11T00:00",
+    );
+    await page
+        .getByRole("checkbox", { name: "Station 3", exact: true })
+        .check();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(1);
+    expect(server.writes[0]!.body).toMatchObject({
+        starts_at: "2026-11-09T21:00:00.000Z",
+        ends_at: "2026-11-10T21:00:00.000Z",
+    });
+});
+
+test("whole day keeps its end when moving a future start back to midnight today", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T08:00:00Z")); // 11:00 Istanbul
+    await signIn(page, { language: "en" });
+    await countStations(page);
+    const openLoss: typeof activeOutage = {
+        ...stationJob,
+        status: "active",
+        starts_at: "2026-11-10T06:00:00Z", // 09:00 Istanbul
+        ends_at: null,
+    };
+    const server = await serveOutageWrites(page, answers(), [openLoss]);
+    await openPlant(page, "Outages");
+
+    // 1. New record: enter today 15:00 (ahead) then press Whole day -> selects Given + tomorrow 00:00.
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await effectChoice(page, "stations_out").check();
+    await moment(page, "Start").fill("2026-11-10T15:00");
+    await page.getByRole("button", { name: "Whole day", exact: true }).click();
+    await expect(endChoice(page, "given")).toBeChecked();
+    await expect(moment(page, "Start")).toHaveValue("2026-11-10T00:00");
+    await expect(moment(page, "End day and time")).toHaveValue(
+        "2026-11-11T00:00",
+    );
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
+    // 2. Existing open record (choice "unknown"): move start to 15:00 then press Whole day -> saves with end.
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await moment(page, "Start").fill("2026-11-10T15:00");
+    await page.getByRole("button", { name: "Whole day", exact: true }).click();
+    await expect(endChoice(page, "given")).toBeChecked();
+    await expect(moment(page, "End day and time")).toHaveValue(
+        "2026-11-11T00:00",
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(1);
+    expect(server.writes[0]!.body).toMatchObject({
+        starts_at: "2026-11-09T21:00:00.000Z",
+        ends_at: "2026-11-10T21:00:00.000Z",
+    });
+});
+
+test("moving a whole-day job across spring-forward and fall-back DST preserves calendar days", async ({
+    page,
+}) => {
+    await signIn(page, { language: "en" });
+    const counted = {
+        ...plant,
+        capacity: {
+            ...plant.capacity,
+            rows: [{ ...plant.capacity.rows[0], inverter_station_count: 28 }],
+        },
+    } as unknown as typeof plant;
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: answer(
+                "PaginatedSiteOutputList",
+                paged([
+                    { ...region, timezone: "Europe/Sofia", plant: counted },
+                ]),
+            ),
+        }),
+    );
+    await page.route("**/regions/11/plants/", (route) =>
+        route.fulfill({ json: paged([counted]) }),
+    );
+    await page.clock.setFixedTime(new Date("2026-03-27T10:00:00Z"));
+    const sofiaJob: typeof activeOutage = {
+        ...stationJob,
+        starts_at: "2026-03-27T22:00:00Z", // 2026-03-28 00:00 Sofia
+        ends_at: "2026-03-28T22:00:00Z", // 2026-03-29 00:00 Sofia
+    };
+    const server = await serveOutageWrites(page, answers(), [sofiaJob]);
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    // Spring forward (23h day): 29 Mar 00:00 -> 30 Mar 00:00 (not 01:00).
+    await moment(page, "Start").fill("2026-03-29T00:00");
+    await expect(moment(page, "End day and time")).toHaveValue(
+        "2026-03-30T00:00",
+    );
+    // Fall back (25h day): 25 Oct 00:00 -> 26 Oct 00:00 (not 23:00).
+    await moment(page, "Start").fill("2026-10-25T00:00");
+    await expect(moment(page, "End day and time")).toHaveValue(
+        "2026-10-26T00:00",
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(1);
+    expect(server.writes[0]!.body).toMatchObject({
+        starts_at: "2026-10-24T21:00:00.000Z",
+        ends_at: "2026-10-25T22:00:00.000Z",
+    });
+});
+
+test("an edited partial return in the second repeated hour lets the user pick UTC+2", async ({
+    page,
+}) => {
+    await signIn(page, { language: "en" });
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: answer(
+                "PaginatedSiteOutputList",
+                paged([{ ...region, timezone: "Europe/Sofia", plant }]),
+            ),
+        }),
+    );
+    await page.clock.setFixedTime(new Date("2026-10-25T03:00:00Z")); // 05:00 EET Sofia
+    const openLoss: typeof activeOutage = {
+        ...stationJob,
+        status: "active",
+        starts_at: "2026-10-24T12:00:00Z",
+        ends_at: null,
+        open_loss_question: null,
+    };
+    const server = await serveOutageWrites(page, answers(), [openLoss]);
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
+    await page
+        .getByLabel("Day and time back in service", { exact: true })
+        .fill("2026-10-25T03:15");
+    const occurrence = page.getByLabel("Repeated hour", { exact: true });
+    await expect(occurrence).toBeVisible();
+    await occurrence.selectOption({ label: "03:15 (UTC+2)" });
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(1);
+    expect(server.writes[0]!.body).toMatchObject({
+        ends_at: "2026-10-25T01:15:00.000Z",
+    });
+});
+
 test("a planned job keeps its stations through a change of what stops", async ({
     page,
 }) => {

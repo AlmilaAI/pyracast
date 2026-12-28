@@ -10,6 +10,7 @@ from pyracast.background.failures import limited_read
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import (
     DAY,
+    CapacityInService,
     CapacityTimeline,
     PartialOutage,
     capacity_timeline,
@@ -179,9 +180,25 @@ def _partial(
     return partial_outages(outages)
 
 
-def _uninterrupted_state(timeline: CapacityTimeline, start: date, target: date) -> AssumedState:
-    def on(day: date) -> AssumedState:
-        capacity = timeline.on(day)
+def _constant_on(timeline: CapacityTimeline, day: date, zone: str) -> CapacityInService | None:
+    day_start, day_end = local_day_bounds(day, zone)
+    slices = timeline.slices(day_start, day_end)
+    first = slices[0][2]
+    if any(
+        (cap.stations_out, cap.dc_mw) != (first.stations_out, first.dc_mw)
+        for _, _, cap in slices[1:]
+    ):
+        return None
+    return first
+
+
+def _uninterrupted_state(
+    timeline: CapacityTimeline, start: date, target: date, zone: str
+) -> AssumedState | None:
+    def on(day: date) -> AssumedState | None:
+        capacity = _constant_on(timeline, day, zone)
+        if capacity is None:
+            return None
         row, out = capacity.row, capacity.stations_out
         count = row.inverter_station_count
         return AssumedState(
@@ -192,6 +209,8 @@ def _uninterrupted_state(timeline: CapacityTimeline, start: date, target: date) 
         )
 
     state = on(target)
+    if state is None:
+        return None
     since = target
     for day in reversed(timeline.change_days()):
         if not start < day <= target:
@@ -215,12 +234,15 @@ class _RecordedCapacity:
     start: date
     zone: str
 
-    def state_on(self, day: date) -> AssumedState:
+    def state_on(self, day: date) -> AssumedState | None:
         if self.start > day:
             raise ValueError("No capacity coverage for the forecast day.")
+        base = _uninterrupted_state(self.timeline, self.start, day, self.zone)
+        if base is None:
+            return None
         in_force = self.timeline.on(day).losses
         state = replace(
-            _uninterrupted_state(self.timeline, self.start, day),
+            base,
             losses=tuple(CountedLoss.from_outage(loss, self.zone) for loss in in_force),
             stations_back=self._stations_back_on(day),
         )
@@ -356,5 +378,6 @@ def reduced_states(
         for issue_id, (day, basis) in bases.items()
         if (capacity := recorded.get(basis)) is not None
         and capacity.start <= day
-        and not (state := capacity.state_on(day)).whole_plant
+        and (state := capacity.state_on(day)) is not None
+        and not state.whole_plant
     }

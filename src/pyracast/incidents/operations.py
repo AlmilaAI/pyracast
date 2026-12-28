@@ -67,7 +67,7 @@ class StaleIncidentError(ConflictError):
         self.current = current
 
 
-def _snapshot(row: PlantIncident) -> dict[str, object]:
+def _snapshot(row: PlantIncident, *, stated_at: datetime | None = None) -> dict[str, object]:
     return {
         "kind": row.kind,
         "title": row.title,
@@ -81,6 +81,7 @@ def _snapshot(row: PlantIncident) -> dict[str, object]:
         "available_dc_mw": row.available_dc_mw,
         "declared_configuration_id": row.declared_configuration_id,
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
+        **({"stated_at": stated_at.isoformat()} if stated_at is not None else {}),
     }
 
 
@@ -193,10 +194,25 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
             )
 
 
-def _refuse_later_return(end: datetime, now: datetime) -> None:
-    """A return has already happened."""
-    if end > now:
-        raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
+def _refuse_later_return(
+    end: datetime,
+    now: datetime,
+    *,
+    effect: str = "",
+    zone: ZoneInfo | None = None,
+    proposed_at: datetime | None = None,
+) -> None:
+    """A return has already happened, except a legacy partial return for coming midnight."""
+    if end <= now:
+        return
+    if (
+        proposed_at is not None
+        and zone is not None
+        and effect in PARTIAL_EFFECTS
+        and end == local_day_bounds(proposed_at.astimezone(zone).date(), zone.key)[1]
+    ):
+        return
+    raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
 
 
 def _refuse_start_before_production(
@@ -274,7 +290,13 @@ FORECAST_AFFECTING_INCIDENT_FIELDS = (
 )
 
 
-def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantIncident:
+def _write(
+    plant: Plant,
+    row: PlantIncident,
+    actor: User | None,
+    *,
+    stated_at: datetime | None = None,
+) -> PlantIncident:
     previous = (
         PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
             pk=row.pk, plant_id=row.plant_id
@@ -286,7 +308,10 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
     forecast_changed = previous is None or previous != current_fields
     row.save()
     revision = IncidentRevision.objects.create(
-        incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
+        incident=row,
+        revision=row.revision,
+        snapshot=_snapshot(row, stated_at=stated_at),
+        actor=actor,
     )
     now = timezone.now()
     starts, effects = {row.starts_at}, {row.effect}
@@ -460,7 +485,7 @@ def save_incident(
         )
         if check_impact is not None:
             check_impact(plant, row)
-        return _write(plant, row, actor)
+        return _write(plant, row, actor, stated_at=stated_at)
 
 
 def _create(
@@ -536,6 +561,7 @@ def prepare_incident_finish(
     ends_at: datetime | None = None,
     cancel: bool = False,
     lock: bool = True,
+    proposed_at: datetime | None = None,
 ) -> PlantIncident:
     rows = PlantIncident.objects.all()
     if lock:
@@ -557,7 +583,13 @@ def prepare_incident_finish(
         )
     else:
         _validate_end(row.starts_at, ends_at)
-        _refuse_later_return(ends_at, now)
+        _refuse_later_return(
+            ends_at,
+            now,
+            effect=row.effect,
+            zone=ZoneInfo(plant.region.timezone),
+            proposed_at=proposed_at,
+        )
         row.ends_at = ends_at
         row.ended_from_production = False
         _refuse_overlap(plant, row, field="ends_at")
@@ -578,6 +610,7 @@ def finish_incident(
     ends_at: datetime | None = None,
     cancel: bool = False,
     check_impact: ImpactCheck | None = None,
+    proposed_at: datetime | None = None,
 ) -> PlantIncident:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
@@ -593,6 +626,7 @@ def finish_incident(
             expected_revision=expected_revision,
             ends_at=ends_at,
             cancel=cancel,
+            proposed_at=proposed_at,
         )
         if check_impact is not None:
             check_impact(plant, row)

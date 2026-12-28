@@ -4,7 +4,14 @@ import { useState } from "react";
 import { DisplayError } from "@/lib/api/errors";
 import { fromPlantDay, plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { dayAfter, firstEnd, isAhead, MS_PER_HOUR } from "@/lib/outage-days";
+import {
+    addDays,
+    dayAfter,
+    firstEnd,
+    isAhead,
+    MS_PER_HOUR,
+    wholeDayCount,
+} from "@/lib/outage-days";
 import { clockPeriods } from "@/lib/outages";
 import type { Period } from "./model";
 import { EndFields, statedEnd, toInstant, type EndChoice } from "./outage-end";
@@ -21,8 +28,8 @@ const MOST_PERIODS = 12;
 // Instants; the end is empty while nobody has given one.
 export type KnownPeriod = { starts_at: string; ends_at: string };
 // What was typed; a field left as it was follows what is known, so renewed evidence reaches it.
-// `length`, in milliseconds, is what a move of the start ahead keeps.
-type Draft = { starts?: string; ends?: string; length?: number };
+// `length`, in milliseconds, is what a move of the start ahead keeps; `days` keeps calendar days across DST.
+type Draft = { starts?: string; ends?: string; length?: number; days?: number };
 type Entry = { known: KnownPeriod; draft: Draft };
 
 export type PeriodState = {
@@ -103,14 +110,25 @@ export function currentPeriod(
 
 function movedStart(entry: Entry, starts: string, timezone: string): Draft {
     const { known, draft } = entry;
+    const days =
+        draft.days ??
+        (draft.ends === undefined && known.ends_at
+            ? wholeDayCount(known.starts_at, known.ends_at, timezone)
+            : undefined);
     const length =
         draft.length ??
         (draft.ends === undefined && known.ends_at
             ? lengthOf(known)
             : undefined);
     const at = toInstant(starts, timezone);
-    if (length === undefined || !at || !isAhead(at))
+    if ((days === undefined && length === undefined) || !at || !isAhead(at))
         return { ...draft, starts };
+    const startDay = starts.slice(0, 10);
+    if (days !== undefined && starts === dayStartInput(startDay, timezone)) {
+        const ends = dayStartInput(addDays(startDay, days), timezone);
+        if (ends) return { starts, days, length, ends };
+    }
+    if (length === undefined) return { ...draft, starts };
     return {
         starts,
         length,
@@ -153,8 +171,9 @@ function PeriodFields({
         const startDay = startText.slice(0, 10) || plantDay(timezone);
         const startAt = dayStartInput(startDay, timezone);
         if (!startAt) return;
+        const hasExplicitEnd = draft.ends !== undefined || !!known.ends_at;
         const endDay =
-            (ahead || state.choice === "given") && endText
+            hasExplicitEnd && (ahead || state.choice === "given") && endText
                 ? endText.slice(0, 10)
                 : "";
         const alreadyDayStart =
@@ -168,13 +187,16 @@ function PeriodFields({
                   timezone,
               );
         if (!endAt) return;
-        if (!ahead) state.choose("given");
+        state.choose("given");
+        const startsInstant = toInstant(startAt, timezone);
+        const endsInstant = toInstant(endAt, timezone);
         state.change(index, {
             starts: startAt,
             ends: endAt,
+            days: wholeDayCount(startsInstant, endsInstant, timezone),
             length: lengthOf({
-                starts_at: toInstant(startAt, timezone),
-                ends_at: toInstant(endAt, timezone),
+                starts_at: startsInstant,
+                ends_at: endsInstant,
             }),
         });
     };
@@ -204,20 +226,29 @@ function PeriodFields({
                 original={known.ends_at}
                 choice={state.choice}
                 onChoice={state.choose}
-                onEdit={(ends) =>
+                onEdit={(ends) => {
+                    const endsInstant = toInstant(ends, timezone);
+                    const hasStart =
+                        draft.starts !== undefined || !!known.ends_at;
                     state.change(index, {
                         ...draft,
                         ends,
+                        days: hasStart
+                            ? wholeDayCount(
+                                  current.starts_at,
+                                  endsInstant,
+                                  timezone,
+                              )
+                            : undefined,
                         // An end typed before its start was set belongs to no length yet.
-                        length:
-                            draft.starts === undefined && !known.ends_at
-                                ? undefined
-                                : lengthOf({
-                                      starts_at: current.starts_at,
-                                      ends_at: toInstant(ends, timezone),
-                                  }),
-                    })
-                }
+                        length: hasStart
+                            ? lengthOf({
+                                  starts_at: current.starts_at,
+                                  ends_at: endsInstant,
+                              })
+                            : undefined,
+                    });
+                }}
             />
             {index === 0 && !several && (
                 <div className={`button-group ${styles.periods}`}>

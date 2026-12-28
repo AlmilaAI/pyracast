@@ -410,11 +410,15 @@ function instantsAt(shown: string, timeZone: string): number[] {
     return [...new Set(candidates)].sort((a, b) => a - b);
 }
 
+// Every instant at which the plant's clock shows this wall-clock input: none in a skipped hour, two in a repeated one.
+export function plantInstants(value: string, timeZone: string): string[] {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return [];
+    return instantsAt(value, timeZone).map((ms) => new Date(ms).toISOString());
+}
+
 // The instant of a plant wall-clock input: null for a time the zone skips; a repeated hour gives its first occurrence.
 export function fromPlantInput(value: string, timeZone: string): string | null {
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
-    const [first] = instantsAt(value, timeZone);
-    return first === undefined ? null : new Date(first).toISOString();
+    return plantInstants(value, timeZone)[0] ?? null;
 }
 
 export function plantMoment(value: Instant, timeZone: string) {

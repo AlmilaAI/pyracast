@@ -31,7 +31,8 @@ from pyracast.incidents.open_losses import (
 )
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
 from pyracast.incidents.partial_contradictions import (
-    find_contradicting_run,
+    DetectedContradiction,
+    _detect_by_hour,
     remaining_capacity_mw,
 )
 from pyracast.local_time import local_day_bounds
@@ -229,25 +230,41 @@ def test_remaining_capacity_and_peak_rule_boundaries() -> None:
     ) == pytest.approx(6.78)
 
     # Exactly 1.05 * cap does not trigger; strictly above for 2 consecutive hours triggers.
-    threshold = 1.05 * cap
-    assert (
-        find_contradicting_run(
-            [(_at(YESTERDAY, 12), threshold), (_at(YESTERDAY, 13), threshold)], cap
+    outage_stub = PlantIncident(
+        id=1,
+        effect=OutageEffect.STATIONS_OUT,
+        starts_at=_midnight(START_DAY),
+        ends_at=None,
+        stations_out=[1, 2, 3, 4],
+        available_dc_mw=None,
+    )
+    whole_cap = remaining_capacity_mw(
+        row, CapacityInService(YESTERDAY, row, ()), MeasurementBasis.NET_EXPORT
+    )
+
+    def detect(hours: list[tuple[datetime, float | None]]) -> DetectedContradiction | None:
+        return _detect_by_hour(
+            YESTERDAY,
+            row,
+            outage_stub,
+            [outage_stub],
+            _midnight(START_DAY),
+            hours,
+            MeasurementBasis.NET_EXPORT,
+            whole_cap,
+            {},
         )
-        is None
-    )
+
+    threshold = 1.05 * cap
+    assert detect([(_at(YESTERDAY, 12), threshold), (_at(YESTERDAY, 13), threshold)]) is None
     # 1 hour alone does not trigger.
-    assert (
-        find_contradicting_run([(_at(YESTERDAY, 12), 9.8), (_at(YESTERDAY, 13), 6.5)], cap) is None
-    )
+    assert detect([(_at(YESTERDAY, 12), 9.8), (_at(YESTERDAY, 13), 6.5)]) is None
     # 2 hours apart do not trigger.
     assert (
-        find_contradicting_run(
-            [(_at(YESTERDAY, 11), 9.8), (_at(YESTERDAY, 12), None), (_at(YESTERDAY, 13), 9.8)], cap
-        )
+        detect([(_at(YESTERDAY, 11), 9.8), (_at(YESTERDAY, 12), None), (_at(YESTERDAY, 13), 9.8)])
         is None
     )
-    run = find_contradicting_run([(_at(YESTERDAY, 12), 9.2), (_at(YESTERDAY, 13), 9.8)], cap)
+    run = detect([(_at(YESTERDAY, 12), 9.2), (_at(YESTERDAY, 13), 9.8)])
     assert run is not None
     assert (run.starts_at, run.ends_at, run.peak_mw) == (
         _at(YESTERDAY, 12),
@@ -900,19 +917,6 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
         ),
         MeasurementBasis.AC_GENERATION,
     ) == pytest.approx(5.4)
-    assert find_contradicting_run([(_at(YESTERDAY, 12), 10.0)], 0.0) is None
-    assert find_contradicting_run([(_at(YESTERDAY, 12), 10.0)], float("nan")) is None
-    best = find_contradicting_run(
-        [
-            (_at(YESTERDAY, 10), 10.5),
-            (_at(YESTERDAY, 11), 10.2),
-            (_at(YESTERDAY, 14), 8.0),
-            (_at(YESTERDAY, 15), 8.1),
-        ],
-        6.0,
-    )
-    assert best is not None
-    assert best.peak_mw == pytest.approx(10.5)
 
     # No open partial loss.
     system, plant, _ = _make_site(monkeypatch)

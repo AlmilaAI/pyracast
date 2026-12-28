@@ -587,6 +587,7 @@
         "chooseEnd": "Bitişin belli olup olmadığını seçin.",
         "endMoment": "Bitiş günü ve saati",
         "wholeDay": "Tüm gün",
+        "repeatedHour": "Tekrarlanan saat",
         "addTitleOrNotes": "Başlık veya not ekle"
     },
     "OutageCandidates": {

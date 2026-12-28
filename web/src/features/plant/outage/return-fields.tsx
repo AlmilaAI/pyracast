@@ -80,6 +80,7 @@ export function PartialReturnFields({
                 label={t("backInServiceAt")}
                 timezone={timezone}
                 filledFrom={filledFrom}
+                after={outage.starts_at}
             />
         </>
     );

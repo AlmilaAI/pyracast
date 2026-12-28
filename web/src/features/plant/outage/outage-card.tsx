@@ -308,6 +308,7 @@ function ResolveOutageForm({
                     label={t("resolvedAt")}
                     timezone={timezone}
                     filledFrom={openedAt}
+                    after={outage.starts_at}
                 />
             )}
         </OutageWorkflowForm>

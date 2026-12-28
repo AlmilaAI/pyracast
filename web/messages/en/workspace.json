@@ -587,6 +587,7 @@
         "chooseEnd": "Choose whether the end is known.",
         "endMoment": "End day and time",
         "wholeDay": "Whole day",
+        "repeatedHour": "Repeated hour",
         "addTitleOrNotes": "Add a title or notes"
     },
     "OutageCandidates": {

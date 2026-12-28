@@ -273,6 +273,7 @@ function LossForm({
                         label={t("productionResumedAt")}
                         timezone={timezone}
                         filledFrom={openedAt}
+                        after={row.starts_at}
                     />
                 )}
             </ActionForm>

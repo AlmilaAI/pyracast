@@ -249,13 +249,11 @@ def test_running_since_0730_ending_tomorrow_1100_and_returning_at_now(
     assert (_mw(partial)[:11] <= _mw(whole)[:11]).all()
     assert (_mw(partial)[:11] < _mw(whole)[:11]).any()
 
-    # Assumed state does NOT claim stations are back from midnight tomorrow.
+    # Assumed state is suppressed on a day whose capacity changes mid-day.
     offset = (TOMORROW - NOW.date()).days
     issue = read.issue(offset, issued_at=ELEVEN)
     pinned(issue, outage)
-    state = assumed_state_for_issue(issue)
-    assert state is not None
-    assert state.stations_back == 0
+    assert assumed_state_for_issue(issue) is None
 
     # Once tomorrow 11:00 passes, RAN_OVER mail prompt names 11:00 in TR and EN.
     after_end = _at(TOMORROW, 12, 0)
@@ -628,3 +626,293 @@ def test_stated_stations_covers_non_midnight_end_day_and_change_ahead_respects_h
     assert _partial_change_span(
         later_only, later_only, (), (), ZONE, "net_export", span_start, span_end
     ) == (span_start, span_end)
+
+
+def test_assumed_state_suppressed_when_capacity_varies_during_day(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = _plant_10(series_reads, monkeypatch, ac=AC_MW, dc=DC_MW)
+    all_day = create_incident(
+        *scope(read),
+        kind="fault",
+        title="",
+        notes="",
+        starts_at=_at(TODAY, 0),
+        ends_at=None,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1],
+        available_dc_mw=None,
+    )
+    midday = create_incident(
+        *scope(read),
+        kind="maintenance",
+        title="",
+        notes="",
+        starts_at=_at(TOMORROW, 10),
+        ends_at=_at(TOMORROW, 13),
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[2, 3, 4],
+        available_dc_mw=None,
+    )
+    offset = (TOMORROW - NOW.date()).days
+    issue = read.issue(offset, issued_at=ELEVEN)
+    pinned(issue, all_day, midday)
+    assert assumed_state_for_issue(issue) is None
+
+    # Mail and Excel carry no constant "9/10" capacity line when tomorrow varies mid-day.
+    schedule, _ = ReminderSchedule.objects.get_or_create(
+        region=read.system.region, defaults={"effective_from": ELEVEN - DAY}
+    )
+    delivery = NotificationDelivery(
+        schedule=schedule,
+        scheduled_for=ELEVEN,
+        preparation_deadline=ELEVEN + timedelta(minutes=1),
+        language="en",
+    )
+    pre = precompute_production(delivery, ELEVEN)
+    composed = compose(delivery, ELEVEN, plant=read.plant, production=pre)
+    assert composed.context.get("assumed_state") is None
+    msg = render_message(delivery, composed.context, prepared_at=ELEVEN, stale=False)
+    assert "In service: 9/10" not in str(msg.body)
+
+    # On the day after tomorrow (constant 9/10 all day), assumed_state reports 9/10.
+    after_tomorrow = TOMORROW + DAY
+    issue2 = read.issue((after_tomorrow - NOW.date()).days, issued_at=ELEVEN)
+    pinned(issue2, all_day, midday)
+    state2 = assumed_state_for_issue(issue2)
+    assert state2 is not None
+    assert state2.stations_in_service == 9
+    assert state2.since is None
+
+
+def test_repeated_station_and_panel_outages_ask_latest_return_hour(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.incidents.open_losses import (
+        OpenLossQuestionKind,
+        open_loss_states_for_incidents,
+    )
+
+    read = _plant_10(series_reads, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 9))
+    first = create_incident(
+        *scope(read),
+        kind="maintenance",
+        title="",
+        notes="",
+        starts_at=_at(TODAY, 12),
+        ends_at=_at(TODAY, 13),
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3],
+        available_dc_mw=None,
+    )
+    second = create_incident(
+        *scope(read),
+        kind="maintenance",
+        title="",
+        notes="",
+        starts_at=_at(TODAY, 15),
+        ends_at=_at(TODAY, 16),
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3],
+        available_dc_mw=None,
+    )
+
+    # At 15:30 station 3 is currently out under `second`: no "back since 13:00" question.
+    at_1530 = _at(TODAY, 15, 30)
+    states_1530 = open_loss_states_for_incidents(read.plant, [first, second], at_1530)
+    assert first.pk not in states_1530
+    assert open_loss_prompts_known_at(read.plant.pk, at_1530, ZONE) == ()
+
+    # Next morning at 09:00: only 16:00 is asked (13:00 is superseded).
+    next_morning = _at(TOMORROW, 9)
+    states_next = open_loss_states_for_incidents(read.plant, [first, second], next_morning)
+    assert first.pk not in states_next
+    assert states_next[second.pk].kind == OpenLossQuestionKind.RAN_OVER
+    prompts = open_loss_prompts_known_at(read.plant.pk, next_morning, ZONE)
+    assert len(prompts) == 1
+    assert prompts[0].stated_end == _at(TODAY, 16)
+
+    # Same for two sequential REDUCED_CAPACITY outages.
+    panel1 = create_incident(
+        *scope(read),
+        kind="panels",
+        title="",
+        notes="",
+        starts_at=_at(TODAY, 12),
+        ends_at=_at(TODAY, 13),
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=8.0,
+    )
+    panel2 = create_incident(
+        *scope(read),
+        kind="panels",
+        title="",
+        notes="",
+        starts_at=_at(TODAY, 15),
+        ends_at=_at(TODAY, 16),
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=8.0,
+    )
+    p_states_1530 = open_loss_states_for_incidents(read.plant, [panel1, panel2], at_1530)
+    assert panel1.pk not in p_states_1530
+    p_states_next = open_loss_states_for_incidents(read.plant, [panel1, panel2], next_morning)
+    assert panel1.pk not in p_states_next
+    assert p_states_next[panel2.pk].kind == OpenLossQuestionKind.RAN_OVER
+    p_prompts = [
+        p
+        for p in open_loss_prompts_known_at(read.plant.pk, next_morning, ZONE)
+        if p.effect == OutageEffect.REDUCED_CAPACITY
+    ]
+    assert len(p_prompts) == 1
+    assert p_prompts[0].stated_end == _at(TODAY, 16)
+
+
+def test_legacy_pending_midnight_return_approvable_while_new_future_return_refused(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    django_user_model: type[User],
+) -> None:
+    from pyracast.change_requests.models import (
+        ChangeRequest,
+        ChangeRequestKind,
+        IncidentChange,
+        IncidentChangeAction,
+    )
+    from pyracast.errors import DomainError, ErrorCode
+
+    read = _plant_10(series_reads, monkeypatch)
+    viewer = django_user_model.objects.create_user("legacy-viewer")
+    membership = Membership.objects.create(
+        user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER
+    )
+    outage = create_incident(
+        *scope(read),
+        kind="inverter",
+        title="",
+        notes="",
+        starts_at=_at(TODAY - DAY, 0),
+        ends_at=None,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1, 2],
+        available_dc_mw=None,
+    )
+    coming_midnight = local_day_bounds(TODAY, ZONE)[1]
+
+    # New submission for coming midnight is refused.
+    with pytest.raises(DomainError) as exc:
+        submit_incident(
+            *scope(read, viewer),
+            action="resolve",
+            idempotency_key=uuid4(),
+            incident_id=outage.pk,
+            expected_revision=outage.revision,
+            ends_at=coming_midnight,
+        )
+    assert exc.value.code == ErrorCode.INCIDENT_ENDS_IN_FUTURE
+
+    # A legacy pending request persisted before upgrade for coming midnight remains approvable.
+    assert read.plant.current_configuration is not None
+    legacy_req = ChangeRequest.objects.create(
+        plant=read.plant,
+        configuration=read.plant.current_configuration,
+        kind=ChangeRequestKind.INCIDENT,
+        proposed_by=viewer,
+        proposer_membership_id=membership.pk,
+        idempotency_key=uuid4(),
+        payload_sha256="a" * 64,
+        reason="Legacy midnight return",
+    )
+    ChangeRequest.objects.filter(pk=legacy_req.pk).update(created_at=ELEVEN)
+    IncidentChange.objects.create(
+        request=legacy_req,
+        action=IncidentChangeAction.RESOLVE,
+        incident=outage,
+        expected_revision=outage.revision,
+        ends_at=coming_midnight,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 12))
+    admin = Member(read.system.member)
+    detail = request_detail(admin, read.system.tenant.pk, legacy_req.pk)
+    assert detail["conflict"] is None
+    approve_request(
+        admin,
+        read.system.tenant.pk,
+        legacy_req.pk,
+        review_fingerprint=detail["review_fingerprint"],
+    )
+    outage.refresh_from_db()
+    assert outage.ends_at == coming_midnight
+
+
+def test_change_request_approved_after_estimated_end_keeps_ran_over_question(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    django_user_model: type[User],
+) -> None:
+    from pyracast.incidents.open_losses import (
+        OpenLossQuestionKind,
+        open_loss_states_for_incidents,
+    )
+
+    read = _plant_10(series_reads, monkeypatch)
+    viewer = django_user_model.objects.create_user("foretold-viewer")
+    Membership.objects.create(user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
+    admin = Member(read.system.member)
+    tenant = read.system.tenant.pk
+
+    # Member proposes at 11:00 a partial loss ending at 12:00; admin approves at 12:05.
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 11))
+    req = submit_incident(
+        *scope(read, viewer),
+        action="create",
+        idempotency_key=uuid4(),
+        values={
+            "kind": "inverter",
+            "title": "",
+            "notes": "",
+            "starts_at": _at(TODAY, 10),
+            "ends_at": _at(TODAY, 12),
+            "effect": "stations_out",
+            "stations_out": [1, 2],
+            "available_dc_mw": None,
+        },
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 12, 5))
+    detail = request_detail(admin, tenant, req.pk)
+    approve_request(admin, tenant, req.pk, review_fingerprint=detail["review_fingerprint"])
+    approved = PlantIncident.objects.get(plant=read.plant)
+
+    states = open_loss_states_for_incidents(read.plant, [approved], _at(TODAY, 12, 5))
+    assert states[approved.pk].kind == OpenLossQuestionKind.RAN_OVER
+    prompts = open_loss_prompts_known_at(read.plant.pk, _at(TODAY, 12, 5), ZONE)
+    assert len(prompts) == 1
+    assert prompts[0].question == OpenLossQuestionKind.RAN_OVER
+    assert prompts[0].stated_end == _at(TODAY, 12)
+
+    # Contrast: proposed AFTER the end (at 12:05 for 10:00-12:00) -> NOT foretold, no RAN_OVER.
+    req_past = submit_incident(
+        *scope(read, viewer),
+        action="create",
+        idempotency_key=uuid4(),
+        values={
+            "kind": "inverter",
+            "title": "",
+            "notes": "",
+            "starts_at": _at(TODAY, 10),
+            "ends_at": _at(TODAY, 12),
+            "effect": "stations_out",
+            "stations_out": [5, 6],
+            "available_dc_mw": None,
+        },
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 12, 10))
+    detail_past = request_detail(admin, tenant, req_past.pk)
+    approve_request(
+        admin, tenant, req_past.pk, review_fingerprint=detail_past["review_fingerprint"]
+    )
+    past_outage = PlantIncident.objects.exclude(pk=approved.pk).get(plant=read.plant)
+    past_states = open_loss_states_for_incidents(read.plant, [past_outage], _at(TODAY, 12, 10))
+    assert past_outage.pk not in past_states
