@@ -32,16 +32,19 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
 
 ## Watching for changed rules
 
-- `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` twice daily on GitHub
-  Actions (`ubuntu-slim`, `issues: write`, no secrets). It reads Resmî Gazete (`/fihrist` over a 7-day
-  sliding window including Mükerrer issues) with a plain client name. `epdk.gov.tr` refuses plain HTTP
-  clients with HTTP 418 and is left alone; binding EPDK regulations and Board decisions appear in Resmî
-  Gazete. To watch another public source, add a watcher function returning `Finding` records to
-  `run_watch` in `scripts/watch_market_rules.py`.
-- Each matching publication opens one deduplicated GitHub issue (`market-rules` label, via `gh`) with
-  title, date, link, the changed clause (or a scanned-PDF notice), and the register
-  rows it may touch (or `not placed`). Any fetch error or 7-day Gazette silence exits non-zero so GitHub
-  notifies of the failed run. Scheduled GitHub workflows auto-disable after 60 days without a commit.
+- `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` at 09:15 and 18:15
+  Istanbul time. It reads seven calendar days of dated Resmî Gazete indexes and advertised Mükerrer
+  editions. Check the log for the date, edition (M0 is the base), endpoint and elapsed time.
+- A title match opens a `market-rules` issue even without an excerpt. An omnibus law needs a readable
+  body. Open and closed issues count. A date needs a complete pass after that day and publication
+  of every finding. A new edition or required link reopens it. Timeouts get one retry.
+- Warnings retry on the next run. Investigate an open date at 18:15 six days later, older gaps,
+  a total Gazette outage, or a register, publication or checkpoint failure. Missed dates catch up
+  in batches of seven. A failed register read defers issue creation.
+- Serialized runs use `actions: read` to restore the last dated snapshot from this workflow on main,
+  including failed runs. Keep artifacts for 30 days. If evidence is lost or invalid, inspect the last
+  intact snapshot and issues. Dispatch with `recover_from` set to the earliest unverified date
+  (YYYY-MM-DD) to rebuild by scanning. Preview with `dry_run` first. A preview writes nothing.
 - The script also warns 30 days before any register row's last `validUntil` without a successor, or before
   `balancing.quarterHour` enters force, so a new row is prepared before tests turn red.
 - Compare each finding with the primary text. Record rates in the console and other rules on the content

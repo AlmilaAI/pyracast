@@ -1,5 +1,6 @@
 # ruff: noqa: RUF001 -- Turkish regulatory terms contain dotless i and en-dashes.
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -8,14 +9,22 @@ import shutil
 import ssl
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
+
+if TYPE_CHECKING or __package__:
+    from scripts import gazette_checkpoint as cp
+else:
+    import gazette_checkpoint as cp
 
 USER_AGENT = "pyracast-market-rule-watch/1.0 (+https://pyracast.app)"
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -29,7 +38,6 @@ MONTHS_TR = re.findall(
 FOLD_TR = str.maketrans(
     {"İ": "i", "I": "ı", "Â": "a", "â": "a", "Î": "i", "î": "i", "Û": "u", "û": "u"}
 )
-# epdk.gov.tr refuses plain HTTP clients (HTTP 418); binding EPDK acts appear in Resmi Gazete.
 RG_EXCLUDE = re.compile(r"kamulaştır|idari para cezaları|üniversitesi")
 RG_INCLUDE = re.compile(
     r"dengeleme ve uzlaştırma|lisanssız elektrik|elektrik piyasas[ıa]|yenilenebilir enerji"
@@ -69,13 +77,24 @@ def fold_tr(text: str) -> str:
 def http_get(url: str) -> tuple[bytes, dict[str, str]]:
     if not url.startswith("https://"):
         raise ValueError(f"Refusing non-HTTPS URL: {url}")
+    if url.startswith(GAZETTE):
+        time.sleep(0.25)
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     req = urllib.request.Request(  # noqa: S310 -- scheme restricted to https above
         url, headers={"User-Agent": USER_AGENT, "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.5"}
     )
-    with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:  # noqa: S310
-        return resp.read(), {k.lower(): v for k, v in resp.headers.items()}
+    started = time.monotonic()
+    phase = "open (DNS through response headers)"
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:  # noqa: S310
+            phase = "read"
+            print(f"{url} headers after {time.monotonic() - started:.2f}s")
+            return resp.read(), {k.lower(): v for k, v in resp.headers.items()}
+    except (urllib.error.URLError, TimeoutError) as exc:
+        if isinstance(getattr(exc, "reason", exc), TimeoutError):
+            raise TimeoutError(f"{phase}: {exc}") from exc
+        raise
 
 
 def decode_html(raw: bytes, headers: dict[str, str]) -> str:
@@ -88,16 +107,16 @@ def decode_html(raw: bytes, headers: dict[str, str]) -> str:
         return raw.decode("cp1254", errors="replace")
 
 
-def plain_text(fragment: str, limit: int = 350) -> str:
+def plain_text(fragment: str, limit: int | None = 350) -> str:
     cleaned = re.sub(r"<(script|style|head)\b[^>]*>.*?</\1>", " ", fragment, flags=re.I | re.S)
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", cleaned))).strip()
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    return text if limit is None or len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def _run(exe: str, args: list[str], cwd: Path | None = None) -> str:
     if not (path := shutil.which(exe)):
         raise FileNotFoundError(f"{exe} not found on PATH")
-    return subprocess.check_output([path, *args], cwd=cwd, text=True)  # noqa: S603
+    return subprocess.check_output([path, *args], cwd=cwd, text=True, timeout=25)  # noqa: S603
 
 
 def load_register(root: Path = ROOT, fetch: FetchFn = http_get) -> dict[str, list[dict[str, Any]]]:
@@ -109,7 +128,12 @@ def load_register(root: Path = ROOT, fetch: FetchFn = http_get) -> dict[str, lis
     data: dict[str, list[dict[str, Any]]] = json.loads(out)
     raw, _ = fetch("https://pyracast.app/market-rules.json")
     rates: dict[str, dict[date, dict[str, Any] | None]] = {}
-    for row in json.loads(raw)["decisions"]:
+    snapshot = json.loads(raw)
+    decisions = snapshot["decisions"]
+    payload = json.dumps(decisions, ensure_ascii=False, separators=(",", ":"))
+    if not data or hashlib.sha256(payload.encode()).hexdigest() != snapshot["checksum"]:
+        raise ValueError("Missing guide rules or damaged market export")
+    for row in decisions:
         for code, (value, _unit) in row["values"].items():
             start = date.fromisoformat(row["firstDay"])
             rates.setdefault(code, {})[start] = (
@@ -168,27 +192,55 @@ def expiring_rules(
     return out
 
 
-def parse_fihrist(body: str, day: date) -> tuple[bool, list[int], list[tuple[str, str, str, str]]]:
-    unesc = html.unescape(body)
-    expected = f"{day.day} {MONTHS_TR[day.month - 1]} {day.year}"
-    muks = sorted(
-        {int(n) for n in re.findall(rf"tarih={day}(?:&amp;|&)mukerrer=(\d+)", body, re.I)}
-    )
-    if expected not in unesc[:15000]:
-        return False, muks, []
-    sec, sub, items = "", "", []
+def day_label(day: date) -> str:
+    return f"{day.day} {MONTHS_TR[day.month - 1]} {day.year}"
+
+
+def parse_fihrist(
+    body: str, day: date, edition: int
+) -> tuple[set[int], list[tuple[str, str, str, str]]]:
+    page = html.unescape(body)
+    supplements = {int(n) for n in re.findall(rf"tarih={day}&mukerrer=(\d+)", page)}
+    if "</html>" not in page.lower() or "\ufffd" in page:
+        raise ValueError("incomplete index")
+    if (
+        not edition
+        and "fihrist-item" not in page
+        and re.search(rf"""defaultDate:\s*['"]{day}['"]""", page)
+        and "bugün Resmî Gazete yayımlanmamaktadır." in page
+        and "Kararname Numarası:10" in page
+    ):
+        return supplements, []
+    suffix = f" {edition}. Mükerrer" if edition else ""
+    heading = rf"{day_label(day)} Tarihli ve \d+ Sayılı Resmî Gazete{re.escape(suffix)}"
+    if not re.search(rf">\s*{heading}\s*<", page):
+        raise ValueError("wrong date or edition")
+    items = []
+    stem = f"{GAZETTE}/eskiler/{day:%Y/%m/%Y%m%d}" + (f"M{edition}" if edition else "")
+    sec = sub = ""
     for part in body.split("<div")[1:]:
         attributes, _, rest = part.partition(">")
-        inner = rest.partition("</div>")[0]
-        txt = plain_text(inner, limit=1000)
+        inner, end, _ = rest.partition("</div>")
+        txt = plain_text(inner, limit=None)
         if "html-title" in attributes:
             sec, sub = txt, ""
         elif "html-subtitle" in attributes:
             sub = txt
-        elif "fihrist-item" in attributes and (href := re.search(r'href="([^"]+)"', inner, re.I)):
+        elif "fihrist-item" in attributes:
+            href = re.search(r"""href=["']([^"']+)["']""", inner, re.I)
+            if not (sec and txt and href and end and "</a>" in inner):
+                raise ValueError("malformed index entry")
             url = urllib.parse.urljoin(GAZETTE, html.unescape(href.group(1)))
+            if url.startswith(f"{GAZETTE}/fihrist?tarih={day}&mukerrer="):
+                continue
+            if not url.startswith(stem + "-") and not (
+                "ilan bölümü" in fold_tr(sec) and url.startswith(f"{GAZETTE}/ilan")
+            ):
+                raise ValueError(f"unexpected item URL {url}")
             items.append((sec, sub, re.sub(r"^[\s–-]+", "", txt).strip(), url))
-    return True, muks, items
+    if not items:
+        raise ValueError("empty index")
+    return supplements, items
 
 
 def classify_rg(section: str, subsection: str, title: str, url: str) -> str | None:
@@ -197,58 +249,133 @@ def classify_rg(section: str, subsection: str, title: str, url: str) -> str | No
     tf, sf = fold_tr(title), fold_tr(subsection)
     if "enerji piyasası düzenleme kurulu" in tf and "kurul karar" in sf:
         return "epdk"
-    if RG_EXCLUDE.search(tf):
+    if "elektrik, su ve gaz sayaçları muayene" in tf or (
+        "6446 sayılı elektrik piyasası" in tf and "idari para cezaları" in tf
+    ):
+        return "rule"
+    if sf not in ("kanun", "kanunlar") and RG_EXCLUDE.search(tf):
         return None
     if RG_INCLUDE.search(tf):
         return "rule"
-    return "omnibus" if sf in ("kanun", "kanunlar") and url.lower().endswith(".htm") else None
+    if sf in ("kanun", "kanunlar"):
+        return "omnibus" if url.lower().endswith((".htm", ".html")) else "rule"
+    return None
+
+
+@dataclass(frozen=True)
+class Request:
+    day: date
+    edition: int
+    url: str
+    kind: str = "index"
+    title: str = ""
+
+
+@dataclass
+class Scan:
+    receipt: cp.Receipt
+    editions: set[int] = field(default_factory=set)
+    links: set[str] = field(default_factory=set)
+    findings: dict[str, Finding] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+
+    def finding(self, request: Request, excerpt: str, context: str, ids: tuple[str, ...]) -> None:
+        key = f"rg:{request.url}"
+        self.findings[key] = Finding(
+            key, request.title, str(request.day), request.url, excerpt, rows_touched(context, ids)
+        )
+
+
+def index_request(day: date, edition: int = 0) -> Request:
+    suffix = f"&mukerrer={edition}" if edition else ""
+    return Request(day, edition, f"{GAZETTE}/fihrist?tarih={day}{suffix}")
+
+
+def read_index(scan: Scan, req: Request, body: str, queue: deque[Request]) -> None:
+    supplements, items = parse_fihrist(body, req.day, req.edition)
+    scan.editions.add(req.edition)
+    for num in sorted(supplements - scan.receipt.editions):
+        queue.append(index_request(req.day, num))
+    scan.receipt.observe(supplements, set())
+    for sec, sub, title, url in items:
+        kind = classify_rg(sec, sub, title, url)
+        if not kind or url in scan.links:
+            continue
+        scan.links.add(url)
+        scan.receipt.observe(set(), {url})
+        item = Request(req.day, req.edition, url, kind, title)
+        if url.lower().endswith((".htm", ".html")):
+            queue.append(item)
+        else:
+            scan.finding(item, PDF_NOTE, "", ())
+
+
+def read_item(scan: Scan, req: Request, body: str, ids: tuple[str, ...]) -> None:
+    text = plain_text(body, limit=None)
+    if req.kind == "omnibus":
+        number = re.match(r"(\d+)\b", req.title)
+        law = re.search(r"Kanun No\.?\s*(\d+)", text, re.I)
+        supplement = re.search(r"\((?:(\d+)\. )?Mükerrer\)", text[:120])
+        edition = int(supplement.group(1) or 1) if supplement else 0
+        if (
+            not text.startswith(day_label(req.day) + " ")
+            or not re.search(r"Resmî Gazete Sayı\s*:\s*\d+", text[:120])
+            or edition != req.edition
+            or not law
+            or (number and law.group(1) != number.group(1))
+            or not re.search(r"MADDE\s+1\s*[-–—:]", text, re.I)
+            or "</body>" not in body.lower()
+            or "\ufffd" in text
+        ):
+            raise ValueError("invalid law body")
+        if not OMNIBUS_RE.search(fold_tr(text)):
+            return
+    match = re.search(r"(MADDE\s+1\s*[-–—:].+?)(?:\s+MADDE\s+2\s*[-–—:]|$)", text)
+    scan.finding(req, plain_text(match.group(1) if match else text), f"{req.title} {text}", ids)
 
 
 def watch_gazette(
-    today: date, rule_ids: tuple[str, ...], fetch: FetchFn, days: int = 7
-) -> tuple[list[Finding], list[str]]:
-    findings: list[Finding] = []
-    errors: list[str] = []
-    seen: set[str] = set()
-    total = 0
-    for offset in range(days):
-        day = today - timedelta(days=offset)
-        base = f"{GAZETTE}/fihrist?tarih={day}"
+    today: date, rule_ids: tuple[str, ...], fetch: FetchFn, history: dict[date, cp.Receipt]
+) -> dict[date, Scan]:
+    queue: deque[Request] = deque()
+    scans = {}
+    for day in cp.scan_dates(today, history):
+        entry = history[day]
+        entry.attempted = today
+        scans[day] = Scan(entry)
+        queue.append(index_request(day))
+        queue.extend(index_request(day, n) for n in sorted(entry.editions))
+    deadline = time.monotonic() + 300
+    retried: set[str] = set()
+    position = 0
+    while queue:
+        position += 1
+        req = queue.popleft()
+        scan = scans[req.day]
+        started = time.monotonic()
+        outcome = "OK"
         try:
-            ok, muks, items = parse_fihrist(decode_html(*fetch(base)), day)
+            if started >= deadline:
+                raise ValueError("scan budget exhausted")
+            body = decode_html(*fetch(req.url))
+            if req.kind == "index":
+                read_index(scan, req, body, queue)
+            else:
+                read_item(scan, req, body, rule_ids)
         except Exception as exc:
-            errors.append(f"Resmî Gazete {day}: {exc}")
-            continue
-        for num in muks if ok else []:
-            try:
-                items.extend(parse_fihrist(decode_html(*fetch(f"{base}&mukerrer={num}")), day)[2])
-            except Exception as exc:
-                errors.append(f"Resmî Gazete {day} M{num}: {exc}")
-        total += len(items)
-        for sec, sub, title, url in items:
-            kind = None if url in seen else classify_rg(sec, sub, title, url)
-            if kind is None:
-                continue
-            excerpt, ctx, is_htm = PDF_NOTE, title, url.lower().endswith(".htm")
-            if is_htm:
-                try:
-                    text = plain_text(decode_html(*fetch(url)), limit=50000)
-                    if kind == "omnibus" and not OMNIBUS_RE.search(fold_tr(text)):
-                        continue
-                    m = re.search(r"(MADDE\s+1\s*[-–—:].+?)(?:\s+MADDE\s+2\s*[-–—:]|$)", text)
-                    excerpt = plain_text(m.group(1) if m else text)
-                    ctx = f"{title} {excerpt}"
-                except Exception as exc:
-                    errors.append(f"Resmî Gazete item {url}: {exc}")
-                    if kind == "omnibus":
-                        continue
-                    excerpt = f"Could not fetch HTML ({exc}); open the link."
-            seen.add(url)
-            rows = () if kind == "epdk" and not is_htm else rows_touched(ctx, rule_ids)
-            findings.append(Finding(f"rg:{url}", title, str(day), url, excerpt, rows))
-    if total == 0 and not errors:
-        errors.append(f"Resmî Gazete returned 0 items across {days} days ending {today}.")
-    return findings, errors
+            if isinstance(exc, TimeoutError) and req.url not in retried:
+                outcome = f"timeout, retry once ({exc})"
+                retried.add(req.url)
+                queue.append(req)
+            elif req.kind not in ("index", "omnibus"):
+                outcome = f"WARNING: optional excerpt unavailable ({exc})"
+                scan.finding(req, "Open the primary text at the link above.", req.title, rule_ids)
+            else:
+                outcome = f"WARNING: {exc}"
+                scan.errors.append(f"{req.kind} M{req.edition} {req.url}: {exc}")
+        elapsed = time.monotonic() - started
+        print(f"{position} {req.day} M{req.edition} {req.url} {outcome} {elapsed:.2f}s")
+    return scans
 
 
 def format_body(f: Finding) -> str:
@@ -263,58 +390,119 @@ def format_body(f: Finding) -> str:
 
 
 def publish_issues(
-    findings: list[Finding], repo: str, gh: RunGhFn = lambda a: _run("gh", a)
-) -> list[str]:
+    findings: list[Finding], repo: str, confirmed: set[str], gh: RunGhFn = lambda a: _run("gh", a)
+) -> None:
     base = ["-R", repo, "-l", LABEL]
-    listed = gh(["issue", "list", *base, "-s", "all", "-L", "1000", "--json", "body"])
-    seen = {
-        k for item in json.loads(listed) for k in MARKER_RE.findall(str(item.get("body") or ""))
-    }
-    pending = [f for f in findings if f.key not in seen]
-    if pending:
-        gh(["label", "create", LABEL, "--force", "-R", repo])
-    for f in pending:
+    path = f"repos/{repo}/issues?labels={LABEL}&state=all&per_page=100"
+    listed = gh(["api", "--paginate", "--jq", ".[].body", path])
+    confirmed.update(MARKER_RE.findall(listed))
+    deadline = time.monotonic() + 120
+    label_ready = False
+    for f in findings:
+        if f.key in confirmed:
+            continue
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"publication budget exhausted at {f.key}")
+        if not label_ready:
+            gh(["label", "create", LABEL, "--force", "-R", repo])
+            label_ready = True
         title = f"[Market rule] {f.day}: {f.title}"
         title = title if len(title) <= 180 else title[:179].rstrip() + "…"
-        gh(["issue", "create", *base, "-t", title, "-b", format_body(f)])
-    return [f.key for f in pending]
+        try:
+            gh(["issue", "create", *base, "-t", title, "-b", format_body(f)])
+        except Exception as exc:
+            raise RuntimeError(f"{f.day} {f.key}: {exc}") from exc
+        confirmed.add(f.key)
 
 
-def run_watch(
-    today: date, fetch: FetchFn = http_get, root: Path = ROOT
-) -> tuple[list[Finding], list[str]]:
-    expiries: list[Finding] = []
+def assess(
+    now: datetime, history: dict[date, cp.Receipt], scans: dict[date, Scan], confirmed: set[str]
+) -> list[str]:
+    errors = []
+    today = now.date()
+    last_day = cp.window(today)[-1]
+    if not any(scan.editions for scan in scans.values()):
+        errors.append(f"{today}: no valid Gazette index or no-issue notice")
+    for day, scan in scans.items():
+        receipt = scan.receipt
+        problems = scan.errors.copy()
+        for url in receipt.links - scan.links:
+            problems.append(f"missing item {url}")
+        for key in scan.findings.keys() - confirmed:
+            problems.append(f"unpublished {key}")
+        if problems:
+            print(f"WARNING: {day} {'; '.join(problems)}", file=sys.stderr)
+        elif day < today:
+            receipt.checked = today
+            if day < last_day:
+                print(f"Recovered {day} on {today}")
+    evening = (now.hour, now.minute) >= (18, 15)
+    for day, receipt in sorted(history.items()):
+        if not receipt.checked and (day < last_day or (day == last_day and evening)):
+            reason = "waiting for catch-up"
+            if day in scans:
+                scan = scans[day]
+                reason = next(iter(scan.errors), "missing or unpublished item")
+            errors.append(f"{day}: Gazette coverage overdue ({reason})")
+    return errors
+
+
+def run_watch(now: datetime, history: dict[date, cp.Receipt], *, dry_run: bool) -> list[str]:
+    today = now.date()
     errors: list[str] = []
-    rule_ids: tuple[str, ...] = ()
+    findings: list[Finding] = []
+    ids: tuple[str, ...] = ()
     try:
-        rules = load_register(root, fetch)
-        rule_ids = tuple(sorted(rules))
-        expiries = expiring_rules(rules, today)
+        rules = load_register(ROOT, http_get)
+        ids = tuple(sorted(rules))
+        findings = expiring_rules(rules, today)
     except Exception as exc:
-        errors.append(f"Register load failed: {exc}")
-    rg_findings, rg_errors = watch_gazette(today, rule_ids, fetch)
-    return expiries + rg_findings, errors + rg_errors
+        errors.append(f"{today} register load failed: {exc}")
+    scans = watch_gazette(today, ids, http_get, history)
+    findings.extend(f for scan in scans.values() for f in scan.findings.values())
+    confirmed: set[str] = set()
+    if dry_run:
+        for f in findings:
+            print(f"{f.day} {f.key} {f.title}")
+            confirmed.add(f.key)
+    elif not errors and findings:
+        try:
+            publish_issues(findings, os.environ["GITHUB_REPOSITORY"], confirmed)
+        except Exception as exc:
+            errors.append(f"{today} publication failed: {exc}")
+    errors.extend(assess(now, history, scans, confirmed))
+    if not dry_run:
+        cp.save(today, history)
+    print(f"{today}: {len(findings)} findings, {len(errors)} errors.")
+    return errors
 
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Watch Turkish power market rules.")
-    parser.add_argument("--today", help="Override Istanbul date (YYYY-MM-DD).")
-    parser.add_argument("--dry-run", action="store_true", help="Print findings without gh writes.")
+    parser.add_argument("--today", help="Preview the final pass on an Istanbul date (YYYY-MM-DD).")
+    parser.add_argument("--dry-run", action="store_true", help="Print findings without writes.")
     args = parser.parse_args(arguments)
-    today = date.fromisoformat(args.today) if args.today else datetime.now(ISTANBUL).date()
-    findings, errors = run_watch(today)
-    if args.dry_run:
-        for f in findings:
-            print(f"{f.day} {f.title} -> {f.url}")
-    else:
-        if not (repo := os.environ.get("GITHUB_REPOSITORY", "").strip()):
-            print("GITHUB_REPOSITORY is required unless --dry-run.", file=sys.stderr)
-            return 1
-        created = publish_issues(findings, repo)
-        print(f"{today}: {len(findings)} findings, {len(created)} created, {len(errors)} errors.")
+    now = datetime.now(ISTANBUL)
+    if args.today:
+        if not args.dry_run:
+            parser.error("--today requires --dry-run")
+        now = datetime.fromisoformat(f"{args.today}T18:15").replace(tzinfo=ISTANBUL)
+    print(f"{now.isoformat()} schedule={os.getenv('SCHEDULE')} client={USER_AGENT}")
+    try:
+        history: dict[date, cp.Receipt] = {}
+        if start := os.getenv("RECOVER_FROM"):
+            first = date.fromisoformat(start)
+            if first > now.date():
+                raise ValueError("recovery date is in the future")
+            history[first] = cp.Receipt()
+        elif not args.dry_run or (os.getenv("GITHUB_RUN_ID") and not args.today):
+            history = cp.restore()
+        errors = run_watch(now, history, dry_run=args.dry_run)
+    except Exception as exc:
+        errors = [f"{now.date()} checkpoint failed: {exc}"]
     for err in errors:
-        print(f"ERROR: {err}", file=sys.stderr)
-    return 1 if errors else 0
+        print(f"::error::{err}", file=sys.stderr)
+    return int(bool(errors))
 
 
 if __name__ == "__main__":

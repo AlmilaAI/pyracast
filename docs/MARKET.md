@@ -1,6 +1,6 @@
 # Turkish solar market deadlines and error costs
 
-Reviewed 27 December 2026. D means delivery day and H the hour's start, every day in Turkish local time.
+Reviewed 28 December 2026. D = delivery day, H = hour start, Turkish time.
 [PLANTS.md](PLANTS.md) covers earnings, users and terminology.
 
 ## The day of each kind of plant
@@ -13,7 +13,7 @@ Reviewed 27 December 2026. D means delivery day and H the hour's start, every da
 | Unlicensed transmission | Same ten-year rules | Owner, D-1 15:30 | Unclear, updates specify licence holders | Owner beyond deviation band |
 
 YEKDEM and YEKA follow their row [DUY] 69, [AGG] 2, 5, 8, 9, [LÜY] 24(5).
-Aggregator forecast deadlines are unpublished. Confirm them before promising a time.
+Confirm unpublished aggregator deadlines before promising delivery.
 
 ## Clock
 | Time | Event | Source |
@@ -21,9 +21,9 @@ Aggregator forecast deadlines are unpublished. Confirm them before promising a t
 | D-1 11:00 / 17:00 | Collateral checks; without it no trade | [EP] |
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
 | 13:30 / 14:00 | Prices: first / final | [EP] |
-| 14:30 | Plan and capacity of a plant without system access, to the regional dispatch centre | [DUY] 69 |
+| 14:30 | Without system access, file plan and capacity with regional dispatch | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
-| **17:00** | Bilateral notices, confirmed by both sides, or void. One EPİAŞ page says "last working day": have Monday's confirmed on Friday | [2016] [EP] |
+| **17:00** | Bilateral notices void unless both confirm. Confirm Monday’s on Friday (EPİAŞ also says “last working day”) | [2016] [EP] |
 | **18:00** | Intraday market opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
 | **H − 30 min** | Last KGÜP update, with or without a trade; earlier frozen by an instruction or a place on the constraint list | [DUY] 69(1), 71(3) |
@@ -42,9 +42,7 @@ Percentage control can refer to power then available ([Grid annex E.18.3](https:
 Neither a reduction, a percentage, a public notice nor a meter reading establishes that maximum.
 The limit alone establishes neither instructed energy nor a revised EAK.
 
-For fault and maintenance notices count the lower of otherwise available AC and the technical
-ceiling. Leave dispatch instructions out of this calculation even during a fault. The filer still
-checks whether the news itself calls for disclosure, including changes and cancellations
+Fault and maintenance notices use the lesser of available AC and the technical ceiling. Exclude dispatch instructions. Assess disclosure separately, including changes and cancellations
 ([DBP] §§3–4 and annex 1, [EPDK guide, example 20](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
 
 ## When capacity is lost
@@ -66,9 +64,12 @@ checks whether the news itself calls for disclosure, including changes and cance
 | Short planned outage, in writing to TEİAŞ | Plants on transmission | 24 h ahead under 8 h; 7 days ahead for 8 to 48 h | [GRID] 53-57 |
 | Maintenance calendar | Generation licensees | Yearly | [LIC] 30 |
 | YEKDEM choice | Licensed plant | 30 November for the next year | [YEK] 5 |
+| Progress (also auxiliary units pending acceptance) | Generators awaiting full commissioning | End of January and July for the preceding half-year | [FIL] |
+| Electricity prices | Aggregators and suppliers | Same | [FIL] |
+| Independent audit | Generation licensees with any facility above 100 mechanical MW | 15 May for previous year | [FIL] |
 | Hourly gross output (YTBS), where TEİAŞ has no meter | Licensed plant | 02:00 on D+1, by a secondary source | [YTBS] |
 
-No duty to send forecasts or weather was found. Balance is one: systematic breaches [DUY] 6(4)-(5) and untrue KGÜP or capacity [DUY] 69/A(3) go to EPDK. Never lean figures toward the cheaper side.
+No known forecast or weather filing duty. Systematic balance breaches [DUY] 6(4)-(5) and untrue KGÜP or capacity [DUY] 69/A(3) go to EPDK. Never lean figures toward the cheaper side.
 
 ## What software can read and file
 | Data | Route | Delay | Limits |
@@ -80,7 +81,7 @@ No duty to send forecasts or weather was found. Balance is one: systematic breac
 | Fault and maintenance notices | `market-message-system` | As filed | Not on the 2027 list |
 | Unlicensed plant's hourly injection and use | Owner asks network operator | 5 working days | No interface found [NET] |
 
-The 2027 publication list [LIST] names output per plant for D, and KGÜP and EAK without "per plant". No published interface files anything on TPYS or DBP; TPYS sign-in has an SMS step.
+The 2027 [LIST] specifies “per plant” for D output only, leaving KGÜP and EAK granularity open. No published TPYS or DBP filing API. TPYS requires SMS.
 
 ## What an error costs
 Per hour. A = injection less offtake since 1 November 2026; before, and for unlicensed plants always, injection alone. B = final plan corrected for operator instructions and reserves.
@@ -95,7 +96,7 @@ Per hour. A = injection less offtake since 1 November 2026; before, and for unli
 | Unlicensed, transmission; [LÜY] 5(1)(ç)-(e) sites there pay none | 0.20 | 0.02 |
 | Unlicensed, distribution, pooled | 0.25 | 0.01 |
 
-Distribution pooling and exemptions began 1 November 2026, other rows 1 January. Group membership gives no discount. Record rates, first day and article in [Piyasa oranları](flows/publishing.md#market-rates).
+Distribution pooling and exemptions began 1 November 2026, other rows 1 January. Group membership gives no discount. Enter rates, start and article in [Piyasa oranları](flows/publishing.md#market-rates).
 
 **Imbalance**, output against what was **sold**:
 
@@ -104,11 +105,11 @@ Distribution pooling and exemptions began 1 November 2026, other rows 1 January.
 | Short pays | max(V, PTF, SMF) × (1+k); at the price cap, cap × 1.05 × (1+k) | max(PTF, SMF) × (1+k) |
 | Surplus earns | min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l) | min(PTF, SMF) × (1−l) |
 
-For 2027 use EPDK’s consolidated stepped formula provisionally. Mark it “kesinleşmedi” until confirmed. The printed alternative and 2025 use the plain formula. Hourly calculations stop at quarter-hour settlement. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh since 4 April 2026, 3,400 before [CAP].
+For 2027 keep the steps provisionally (“kesinleşmedi”). [DUY] 110(1)–(2), footnote 22 and [IMB27] print the plain formula. [EPİAŞ’s English text](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=102) retains the steps. [DEC5] 5 postpones balancing only. Verify against January settlement at low or ceiling prices. Hourly calculations stop at quarter-hour settlement. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh since 4 April 2026, 3,400 before [CAP].
 
-In a balance group a member's imbalance enters up to 5 % of its hour's volume, 4.9 % from 2027 [GRP]; volume is the larger of output and sale when nothing is bought or drawn. Only opposite errors of the hour cancel; the rest is priced alone and billed to the group's responsible party [DUY] 111(3)-(5). Aggregators cannot join one.
+Balance groups net up to 5% of each member’s hourly volume, 4.9% from 2027 [GRP]; volume is the larger of output and sale when nothing is bought or drawn. Only opposite hourly errors cancel. The group’s responsible party settles the rest individually [DUY] 111(3)-(5). Aggregators cannot join one.
 
-**YEKDEM and YEKA**, since 19 October 2026: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan, corrected for instructions and reserves, loses its support when PTF is below the YEK price plus any domestic-part price. A plan not filed counts as zero [YEK] 23(6)-(7). Never say that an update saves support: the definition points to the 15:30 plan.
+**YEKDEM and YEKA**, since 19 October 2026: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan, corrected for instructions and reserves, loses its support when PTF is below the YEK price plus any domestic-part price. Missing plan = zero [YEK] 23(6)-(7). Recheck this reference to V if the plain formula applies. The definition uses the 15:30 plan. Updates may not save support.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.
@@ -117,4 +118,5 @@ RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by numbe
 - [DEV] RG 2026/10/20261019-9.pdf, also V; until 31 October 2026: 2025/12/20251229-18.pdf. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm, also the slip
 - [CAP] RG 2026/04/20260403-12.pdf. [GRP] RG 2026/12/20261205-12.pdf. [DEC5] RG 2026/12/20261205-10.htm. [NET] RG 2026/05/20260505-6.pdf
 - [EP] epias.com.tr, gun-oncesi-piyasasi/surecler, gun-ici-piyasasi/surecler, uzlastirma/ikili-anlasmalar. [2016] its notice of 30 Oct 2016, under [DUY] prov. 36. [2018] its notice on 60 minutes from 1 Oct 2018, under [DUY] 66/A(1)(f)
+- [FIL] RG 2026/12/20261227-4.pdf, 15182 annex 1 pp. 27–28
 - [API] seffaflik.epias.com.tr/electricity-service/technical/tr. [YTBS] ytbsbilgi.teias.gov.tr FAQ; hour from EPİAŞ notice, 23 Oct 2018
