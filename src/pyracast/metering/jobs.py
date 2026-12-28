@@ -263,6 +263,14 @@ def claim_epias_job(
     classify: ProjectionClassifier | None = None,
 ) -> EpiasLease | None:
     clock = Clock(now)
+    classifier = classify or default_projection_priorities
+    admitted = admit_background is None
+    if admit_background is not None:
+        candidate = _projection_rows(
+            open_meter_jobs(now).filter(pk=job_id, available_at__lte=now)
+        ).first()
+        if candidate and not classifier((candidate,), now)[candidate.pk].foreground:
+            admitted = admit_background(job_id, clock.now())
     with transaction.atomic():
         job = _locked_job(job_id)
         now = clock.now()
@@ -299,13 +307,7 @@ def claim_epias_job(
             job.attempt_ended_at = now
             _end_unclaimed(job, EpiasJobStatus.FAILED)
             return None
-        classifier = classify or default_projection_priorities
-        priority = classifier((job,), now)[job.pk]
-        if (
-            not priority.foreground
-            and admit_background is not None
-            and not admit_background(job.pk, now)
-        ):
+        if not admitted and not classifier((job,), now)[job.pk].foreground:
             if job.dispatched_at is not None:
                 job.dispatched_at = None
                 job.save(update_fields=("dispatched_at",))

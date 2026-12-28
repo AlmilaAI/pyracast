@@ -1,6 +1,7 @@
 """Collection, outage scope and settlement evidence follow contiguous revisions of one
 connection with the same code and realtime ID and an unchanged or newly learned settlement ID."""
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -115,12 +116,29 @@ def meter_identity_at(
     evidence_id_cutoff: int | None = None,
     through_hold: bool = False,
 ) -> MeterIdentity | None:
+    return meter_identities_at(
+        [plant_id],
+        effective_at=effective_at,
+        known_at=known_at,
+        evidence_id_cutoff=evidence_id_cutoff,
+        through_hold=through_hold,
+    ).get(plant_id)
+
+
+def meter_identities_at(
+    plant_ids: Collection[int],
+    *,
+    effective_at: datetime,
+    known_at: datetime,
+    evidence_id_cutoff: int | None = None,
+    through_hold: bool = False,
+) -> dict[int, MeterIdentity]:
     events = PlantEvent.objects.filter(
-        plant_id=plant_id,
+        plant_id=OuterRef("plant_id"),
         action__in=(PlantEventAction.EPIAS_CONNECTED, PlantEventAction.EPIAS_DISCONNECTED),
     )
     activations = EpiasConnection.objects.filter(
-        plant_id=plant_id,
+        plant_id__in=plant_ids,
         epiasconnectionrevision__connected_at__lte=effective_at,
     ).annotate(
         activation_id=F("epiasconnectionrevision__id"),
@@ -138,7 +156,7 @@ def meter_identity_at(
         facts = facts.filter(pk__lte=evidence_id_cutoff)
         activations = activations.filter(Exists(facts.filter(entry_kind="opening")))
     last_event = events.filter(created_at__lte=effective_at).order_by("-created_at", "-pk")
-    latest = (
+    rows = (
         activations.annotate(
             last_event=Subquery(last_event.values("action")[:1]),
             last_cause=Subquery(last_event.values(cause=KT("details__cause"))[:1]),
@@ -150,9 +168,11 @@ def meter_identity_at(
             outcome=Subquery(facts.values("outcome")[:1]),
             settlement=Subquery(facts.values("settlement_plant_id")[:1]),
         )
-        .order_by("-epiasconnectionrevision__connected_at", "-number", "-activation_id")
+        .order_by("plant_id", "-epiasconnectionrevision__connected_at", "-number", "-activation_id")
+        .distinct("plant_id")
         .values(
             "pk",
+            "plant_id",
             "revision",
             "eic",
             "provider_plant_id",
@@ -168,26 +188,26 @@ def meter_identity_at(
             "outcome",
             "settlement",
         )
-        .first()
     )
-    if latest is None:
-        return None
-    disconnected = latest["last_event"] == PlantEventAction.EPIAS_DISCONNECTED
-    if disconnected and not (through_hold and latest["last_cause"] in HOLD_CAUSES):
-        return None
-    if latest["number"] == latest["revision"]:
-        if (latest["eic"], latest["provider_plant_id"]) != (latest["code"], latest["realtime"]):
-            return None
-        held = disconnected and latest["reconnect_required"]
-        if not latest["enabled"] and not latest["later_disconnect"] and not held:
-            return None
-    return MeterIdentity(
-        latest["pk"],
-        latest["number"],
-        latest["period"],
-        latest["code"],
-        latest["realtime"],
-        latest["settlement"],
-        latest["outcome"] in (None, SettlementEvidenceOutcome.UNKNOWN),
-        latest["outcome"] == SettlementEvidenceOutcome.ESTABLISHED,
-    )
+    identities = {}
+    for latest in rows:
+        disconnected = latest["last_event"] == PlantEventAction.EPIAS_DISCONNECTED
+        if disconnected and not (through_hold and latest["last_cause"] in HOLD_CAUSES):
+            continue
+        if latest["number"] == latest["revision"]:
+            if (latest["eic"], latest["provider_plant_id"]) != (latest["code"], latest["realtime"]):
+                continue
+            held = disconnected and latest["reconnect_required"]
+            if not latest["enabled"] and not latest["later_disconnect"] and not held:
+                continue
+        identities[latest["plant_id"]] = MeterIdentity(
+            latest["pk"],
+            latest["number"],
+            latest["period"],
+            latest["code"],
+            latest["realtime"],
+            latest["settlement"],
+            latest["outcome"] in (None, SettlementEvidenceOutcome.UNKNOWN),
+            latest["outcome"] == SettlementEvidenceOutcome.ESTABLISHED,
+        )
+    return identities

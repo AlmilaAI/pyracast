@@ -218,11 +218,11 @@ def _history_jobs(
 def _requeue_outdated_days(first: date, now: datetime) -> None:
     mappings = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
     outdated = outdated_receipts().filter(
-        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
+        target_date__gte=first, mapping__collection_jobs__target_date=F("target_date")
     )
     OfficialScheduleJob.objects.filter(
         Exists(mappings.filter(pk=OuterRef("mapping_id"))),
-        Exists(outdated),
+        pk__in=outdated.values("mapping__collection_jobs__pk"),
         target_date__gte=first,
         status=EpiasJobStatus.SUCCEEDED,
     ).update(

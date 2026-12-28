@@ -3,9 +3,10 @@ from datetime import datetime
 
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from psycopg.errors import LockNotAvailable
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import (
@@ -65,6 +66,7 @@ __all__ = [
     "EvidenceUpdateWrite",
     "NewRevisionWrite",
     "NoConnectionWrite",
+    "RegionBusyError",
     "VerifiedMeter",
     "_apply_connection_write",
     "code_held_continuously",
@@ -92,14 +94,29 @@ RECHECK_BLOCKED_BY_PROPOSAL = _(
 )
 
 
-def locked_metering_plant(plant_id: int, *, region_id: int | None = None) -> Plant | None:
+class RegionBusyError(Exception):
+    pass
+
+
+def locked_metering_plant(
+    plant_id: int, *, region_id: int | None = None, nowait: bool = False
+) -> Plant | None:
     if region_id is None:
         region_id = Plant.objects.filter(pk=plant_id).values_list("region_id", flat=True).first()
-    if (
-        region_id is None
-        or not Region.objects.active().select_for_update().filter(pk=region_id).exists()
-    ):
+    if region_id is None:
         return None
+    try:
+        if (
+            not Region.objects.active()
+            .select_for_update(nowait=nowait)
+            .filter(pk=region_id)
+            .exists()
+        ):
+            return None
+    except DatabaseError as error:
+        if nowait and isinstance(error.__cause__, LockNotAvailable):
+            raise RegionBusyError from error
+        raise
     return (
         Plant.objects.select_for_update(of=("self",))
         .select_related("region", "current_configuration", "submission")

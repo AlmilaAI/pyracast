@@ -38,6 +38,7 @@ from pyracast.metering.models import (
 from pyracast.metering.operations import locked_metering_plant
 from pyracast.metering.requirements import (
     admitted_requirement,
+    fully_withdrawn_editions,
     fully_withdrawn_editions_for_feed,
     reopen_collection,
     seed_collection,
@@ -501,6 +502,43 @@ def project_held(
     if not link or not sub or not matches(sub, link):
         return []
     return _queue(sub, link, config, now, requirement_id)
+
+
+def feeds_missing_projections(feed_ids: set[int], now: datetime) -> set[int]:
+    """Only rule out subscriptions whose entire delivery is already queued."""
+    subscriptions = MeterSubscription.objects.filter(
+        collection_id__in=feed_ids,
+        active=True,
+        connection__enabled=True,
+        plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    queued = EpiasCollectionJob.objects.filter(
+        subscription_id=OuterRef(OuterRef("pk")),
+        configuration_id=OuterRef(OuterRef("plant__current_configuration_id")),
+        connection_revision=OuterRef(OuterRef("connection__revision")),
+    ).exclude(status=EpiasJobStatus.SUPERSEDED)
+    checks = MeterRequirement.objects.filter(
+        Q(status__in=OPEN) | admitted_requirement(),
+        period__collection_id=OuterRef("collection_id"),
+        period__period_end__gte=OuterRef("entry_floor_day"),
+    ).exclude(Exists(queued.filter(requirement_id=OuterRef("pk"))))
+    # A withdrawal can uncover a held receipt or an earlier generation.
+    admitted = MeterRequirement.objects.filter(admitted_requirement()).exclude(
+        receipt__edition_id__in=fully_withdrawn_editions(now)
+    )
+    answered = admitted.filter(period_id=OuterRef("pk"))
+    held = MeterPeriod.objects.filter(
+        collection_id=OuterRef("collection_id"),
+        period_end__gte=OuterRef("entry_floor_day"),
+        latest_receipt__outcome=MeterReceiptOutcome.ADMITTED,
+        latest_receipt__edition__publication__isnull=False,
+    ).exclude(
+        Exists(queued.filter(requirement__isnull=True, receipt_id=OuterRef("latest_receipt_id")))
+    )
+    newer = admitted.filter(period_id=OuterRef("period_id"), generation__gt=OuterRef("generation"))
+    checks = checks.filter(Q(status__in=OPEN) | ~Exists(newer))
+    missing = subscriptions.filter(Exists(checks) | Exists(held.exclude(Exists(answered))))
+    return set(missing.values_list("collection_id", flat=True))
 
 
 def reconcile_projections(

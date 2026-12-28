@@ -2416,7 +2416,11 @@ def test_projection_priority_matches_reader_provider_selection_across_code_runs(
     st2_job_c3 = EpiasCollectionJob.objects.select_related(
         "subscription__collection", "connection", "configuration", "plant__region", "requirement"
     ).get(connection=link2, configuration=c3, requirement=st2_req)
-    assert projection_priorities([st2_job_c3], at_0837)[st2_job_c3.pk].foreground
+    current = projection_priorities([st2_job_c3], at_0837)
+    previous = projection_priorities([st2_job_c2], at_0837)
+    assert current[st2_job_c3.pk].foreground
+    for pair in ([st2_job_c2, st2_job_c3], [st2_job_c3, st2_job_c2]):
+        assert projection_priorities(pair, at_0837) == current | previous
     assert select_configuration_provider_hours([], d_start, d_end, at_0837) == []
 
 
@@ -3002,3 +3006,31 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_and_complet
     assert not result[st_same.pk].foreground
     assert not result[st_empty_over_rt.pk].foreground
     assert not result[st_unrecorded.pk].foreground
+
+
+def test_projection_admission_leaves_the_region_free_for_forecast_writers(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.metering.jobs import claim_epias_job
+    from pyracast.regions.models import Region
+
+    at = datetime(2026, 11, 10, 5, 20, tzinfo=UTC)
+    cycle.now = at
+    plant, linked, _, _ = _seed_held_history_and_missing_yesterday(monkeypatch, now=at, held_days=1)
+    job = EpiasCollectionJob.objects.get(connection=linked, requirement=None)
+    acquired = []
+
+    def admit(pk: int, now: datetime) -> bool:
+        acquired.append(
+            committed_elsewhere(
+                lambda: (
+                    Region.objects.select_for_update(skip_locked=True)
+                    .filter(pk=plant.region_id)
+                    .exists()
+                )
+            )
+        )
+        return False
+
+    assert claim_epias_job(job.pk, at, admit_background=admit) is None
+    assert acquired == [True]

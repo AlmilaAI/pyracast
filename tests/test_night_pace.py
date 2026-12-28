@@ -1744,3 +1744,14 @@ def test_missing_allowance_headers_fall_back_to_single_piece_and_pagination_stop
     repair.refresh_from_db()
     assert repair.status == "completed"
     assert repair.attempts == 1
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_recovery_sweep_does_not_probe_each_empty_feed() -> None:
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+
+    _seed_night_fleet(plants=100, history_count=0)
+    enqueue_due_epias_jobs(now=MIDNIGHT)
+    with captured_statements() as queries:
+        assert enqueue_due_epias_jobs(now=MIDNIGHT + timedelta(minutes=1)) == []
+    assert len(queries) <= 12

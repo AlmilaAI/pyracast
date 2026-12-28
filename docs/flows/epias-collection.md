@@ -4,10 +4,11 @@
 
 ## Connecting a plant
 - Plants sharing codes retain separate connections, approval, consent, restrictions and history.
-- One shared directory per source serves workspaces: positives last six hours from retrieval;
-  absence needs retrieval since request; misses share five-minute rechecks; new codes check
-  settlement. Incomplete replies decide nothing, including directories that lost over 20 keyed
-  plants and more than half. Blank codes and names are accepted.
+- Shared source directories confirm matches for six hours. Absence requires retrieval since
+  request. Misses share five-minute rechecks. New codes check settlement. Ignore incomplete
+  replies, including losses exceeding both 20 keyed plants and half. Accept blank codes/names.
+- Busy regions yield. Two blocked full directory passes per request or connection revision
+  flag metering until applied or superseded. Interim retries never count.
 - Activation needs approval and fresh matches each 30s cycle (Settings polls), rechecking identity
   and consent under both edition locks; unverifiable receipts need reconfirmation
   ([plant-onboarding-and-approval](plant-onboarding-and-approval.md),
@@ -53,7 +54,7 @@
   Missing/ambiguous settlement pauses reads, keeps history and rechecks daily; changed established
   settlement IDs hold settlement pending [operator verification](platform-console.md) of both IDs;
   real-time changes trigger private review.
-- Editions keep negative hours; within 0.5% of the ceiling they read as zero, larger ones as missing.
+- Stored negatives within 0.5% of ceiling read as zero, larger negatives as missing.
 - Schema failures, including a different plant ID under either spelling, store no edition and open
   shared incidents; values over 10x ceiling (`src/pyracast/metering/plausibility.py`) fail only that
   projection. Both raise
@@ -69,11 +70,9 @@
 - Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
   empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open until a validated receipt arrives.
-- Before the first complete plan, only catalogues read after the delivery day ends in Istanbul
-  settle omissions.
-- A past month comes in one answer (`src/pyracast/metering/plan_months.py`), each day keeping its
-  own identity proof and edition. The month counts only while it repeats every held day; days it
-  lacks and retries are asked alone.
+- Until first completion, only catalogues retrieved after Istanbul delivery day settle omissions.
+- Past months (`src/pyracast/metering/plan_months.py`) preserve daily identity proofs and editions.
+  Monthly replies must repeat every held day. Request missing days and retries individually.
 - EPİAŞ names no revision, so several
   units or pages give no KGÜP total; withheld
   receipts allow rechecks. A stored day takes a newer

@@ -20,6 +20,7 @@ from pyracast.metering.collection_models import (
     RequirementState,
 )
 from pyracast.metering.directory_models import (
+    DirectoryConflict,
     DirectoryEdition,
     DirectoryEntry,
     DirectoryHead,
@@ -38,6 +39,7 @@ from pyracast.metering.market_directory import (
 )
 from pyracast.metering.models import EpiasConnection, MeterEvidenceSource
 from pyracast.metering.operations import (
+    RegionBusyError,
     VerifiedMeter,
     _apply_connection_write,
     _retire_proposal,
@@ -449,7 +451,7 @@ def enqueue_directory_refreshes(now: datetime, heads: Heads) -> None:
             )
             .exclude(epias_name__regex=r"^\s*$")
         )
-        if eligible.filter(accepted_at__isnull=False).exists() or eligible.needs_review().exists():
+        if (eligible.filter(accepted_at__isnull=False) | eligible.needs_review()).exists():
             demand.update(set(DirectoryScope) - fresh.keys())
         zones = _connections().values_list("plant__region__timezone", flat=True).distinct()
         for zone in zones:
@@ -609,7 +611,7 @@ def _record_match(
 def _apply_proposal(request: PlantCodeProposal) -> None:
     assigned = getattr(request, "verification", None)
     operator = lock_platform_operator(assigned.operator_id) if assigned else None
-    plant = locked_metering_plant(request.plant_id)
+    plant = locked_metering_plant(request.plant_id, nowait=True)
     if plant is None:
         return
     connection = locked_connection(plant)
@@ -758,7 +760,7 @@ def reconcile_established_identity(
 
 @transaction.atomic
 def _apply_connection(request: EpiasConnection) -> None:
-    plant = locked_metering_plant(request.plant_id, region_id=request.plant.region_id)
+    plant = locked_metering_plant(request.plant_id, region_id=request.plant.region_id, nowait=True)
     if plant is None:
         return
     connection = locked_connection(plant)
@@ -808,6 +810,95 @@ def _batch[M: models.Model](
     return 0
 
 
+type Target = EpiasConnection | PlantCodeProposal
+
+
+def _version(row: Target) -> list[int | str | None]:
+    applied = [row.realtime_edition_id, row.settlement_edition_id]
+    if isinstance(row, EpiasConnection):
+        return [row.revision, row.plant.current_configuration_id, *applied]
+    intent = getattr(row, "verification", None)
+    return [row.requested_at.isoformat(), intent.pk if intent else None, row.outcome, *applied]
+
+
+def _obsolete_conflicts(conflicts: Sequence[DirectoryConflict]) -> list[int]:
+    if not conflicts:
+        return []
+    proposals = (
+        PlantCodeProposal.objects.open()
+        .filter(pk__in=[c.target_id for c in conflicts if not c.is_connection])
+        .select_related("verification")
+    )
+    connections = EpiasConnection.objects.filter(
+        pk__in=[c.target_id for c in conflicts if c.is_connection], enabled=True
+    ).select_related("plant")
+    current = {(False, row.pk): _version(row) for row in proposals}
+    current.update({(True, row.pk): _version(row) for row in connections})
+    # Compare the version actually applied by the writer, even when no directory is fresh.
+    return [c.pk for c in conflicts if c.version != current.get((c.is_connection, c.target_id))]
+
+
+def _discard_obsolete_conflicts() -> None:
+    if obsolete := _obsolete_conflicts(list(DirectoryConflict.objects.all())):
+        DirectoryConflict.objects.filter(pk__in=obsolete).delete()
+
+
+@transaction.atomic
+def _record_conflict(row: Target, *, full_pass: bool) -> None:
+    conflict, created = DirectoryConflict.objects.select_for_update().get_or_create(
+        is_connection=isinstance(row, EpiasConnection),
+        target_id=row.pk,
+        version=_version(row),
+        defaults={"passes": int(full_pass)},
+    )
+    if _obsolete_conflicts([conflict]):
+        conflict.delete()
+        return
+    if full_pass and not created and conflict.passes < 2:
+        conflict.passes += 1
+        conflict.save(update_fields=("passes",))
+    logger.info(
+        "market_directory_region_busy target=%s item=%s passes=%s",
+        row._meta.model_name,
+        row.pk,
+        conflict.passes,
+    )
+
+
+def _apply_fair[M: Target](
+    rows: QuerySet[M],
+    limit: int,
+    order: str,
+    apply: Callable[[M], None],
+    errors: Deferrals,
+    now: datetime,
+    *,
+    full_pass: bool = True,
+) -> int:
+    attempted: set[int] = set()
+    failed = 0
+
+    def attempt(row: M) -> None:
+        nonlocal limit
+        try:
+            apply(row)
+        except RegionBusyError:
+            limit += 1
+            _record_conflict(row, full_pass=full_pass)
+
+    while limit:
+        batch = _fair(rows.exclude(pk__in=attempted), limit, order)
+        if not batch:
+            break
+        filled = len(batch) == limit
+        attempted.update(row.pk for row in batch)
+        limit -= len(batch)
+        failed += _batch(batch, attempt, errors, now)
+        if not filled:
+            break
+    return failed
+
+
 def _current_heads() -> Heads:
     return {
         DirectoryScope(row.scope): row.current_edition
@@ -838,12 +929,16 @@ def reconcile_pending_proposals(now: datetime) -> None:
             )
             .exclude(pk__in=_proposal_errors.active(now))
         )
-        failed += _batch(
-            _fair(rows, LOCAL_PROPOSAL_BATCH, "requested_at"),
+        failed += _apply_fair(
+            rows.select_related("verification"),
+            LOCAL_PROPOSAL_BATCH,
+            "requested_at",
             _apply_proposal,
             _proposal_errors,
             now,
+            full_pass=False,
         )
+        _discard_obsolete_conflicts()
     enqueue_directory_refreshes(now, heads)
     if failed:
         raise ItemsFailedError(failed)
@@ -893,20 +988,24 @@ def reconcile_market_directory(now: datetime) -> None:
         _proposals().filter(verification__isnull=False).exclude(pk__in=_proposal_errors.active(now))
     )
     ready = Q(pk__in=available.values("pk")) if RT in fresh else Q(pk__in=[])
-    intents = _fair(
+    failed += _apply_fair(
         manual.filter(invalid | ready).select_related("verification"),
         LOCAL_VERIFICATION_BATCH,
         "verification__requested_at",
+        _apply_proposal,
+        _proposal_errors,
+        now,
     )
-    failed += _batch(intents, _apply_proposal, _proposal_errors, now)
     if RT in fresh:
         automatic = (
             available.filter(verification__isnull=True)
             .exclude(pk__in=_proposal_errors.active(now))
             .filter(Q(outcome=LookupOutcome.PENDING, manual_only=False) | _needs_recheck(fresh))
         )
-        failed += _batch(
-            _fair(automatic, LOCAL_PROPOSAL_BATCH, "requested_at"),
+        failed += _apply_fair(
+            automatic.select_related("verification"),
+            LOCAL_PROPOSAL_BATCH,
+            "requested_at",
             _apply_proposal,
             _proposal_errors,
             now,
@@ -918,9 +1017,10 @@ def reconcile_market_directory(now: datetime) -> None:
             .exclude(pk__in=_connection_errors.active(now))
             .select_related("plant")
         )
-        failed += _batch(
-            _fair(rows, LOCAL_CONNECTION_BATCH, "pk"), _apply_connection, _connection_errors, now
+        failed += _apply_fair(
+            rows, LOCAL_CONNECTION_BATCH, "pk", _apply_connection, _connection_errors, now
         )
+    _discard_obsolete_conflicts()
     enqueue_directory_refreshes(now, heads)
     if failed:
         raise ItemsFailedError(failed)

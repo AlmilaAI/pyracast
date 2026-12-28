@@ -149,9 +149,8 @@ def _current_meter_identity() -> Q:
     )
 
 
-def published_meter_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
+def meter_snapshot_candidates(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
     return EpiasSnapshot.objects.filter(
-        carries_reading(),
         available_at__lte=cutoff,
         collected_at__lte=cutoff,
         normalization_policy="hour-start-istanbul-v1",
@@ -159,6 +158,10 @@ def published_meter_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
         job__configuration_id=F("configuration_id"),
         job__connection_id=F("connection_id"),
     )
+
+
+def published_meter_snapshots(cutoff: datetime) -> QuerySet[EpiasSnapshot]:
+    return meter_snapshot_candidates(cutoff).filter(carries_reading())
 
 
 def current_meter_publications(cutoff: datetime) -> QuerySet[EpiasSnapshot]:

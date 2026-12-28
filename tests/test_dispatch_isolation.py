@@ -460,7 +460,9 @@ def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
     assert len(lists) == 2
 
 
-@pytest.mark.parametrize("change", ["feed_removed", "save_failed"])
+@pytest.mark.parametrize(
+    "change", ["feed_removed", "save_failed", "region_busy", "connection_busy"]
+)
 def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
     monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
@@ -519,7 +521,23 @@ def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
             reconcile_market_directory(now)
             for scope in DirectoryScope:
                 assert publish(scope, provider, now).status == "succeeded"
-            if change == "save_failed":
+            if change in ("region_busy", "connection_busy"):
+                from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+
+                target = Region if change == "region_busy" else EpiasConnection
+                key = plant.region_id if change == "region_busy" else first.pk
+                with row_locked_elsewhere(target, key), short_lock_timeout():
+                    if change == "region_busy":
+                        reconcile_market_directory(now)
+                    else:
+                        with pytest.raises(ItemsFailedError):
+                            reconcile_market_directory(now)
+                    first.refresh_from_db()
+                    assert first.settlement_checked_at is None
+                    second.refresh_from_db()
+                    assert second.settlement_checked_at == now
+                reconcile_market_directory(now)
+            elif change == "save_failed":
                 with pytest.raises(ItemsFailedError) as caught:
                     reconcile_market_directory(now)
                 assert caught.value.count == 1
@@ -530,7 +548,13 @@ def test_one_unwritable_feed_cannot_discard_the_shared_directory_result(
     assert requests == [AUTH_URL, LIST_URL.replace("injection-quantity-", ""), LIST_URL]
     second.refresh_from_db()
     assert second.settlement_checked_at == now
-    if change == "save_failed":
+    if change in ("region_busy", "connection_busy"):
+        first.refresh_from_db()
+        assert (first.settlement_checked_at == now) is (change == "region_busy")
+        assert ("market_directory_application_failed" in pyracast_logs.text) is (
+            change == "connection_busy"
+        )
+    elif change == "save_failed":
         first.refresh_from_db()
         assert first.settlement_checked_at is None
         assert "market_directory_application_failed" in pyracast_logs.text
