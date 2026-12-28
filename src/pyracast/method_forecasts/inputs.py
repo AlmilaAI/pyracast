@@ -917,6 +917,10 @@ def _learning(
     return _Learning(left, learnt, unlearnt, ordinary if learnt != ordinary else (), masks)
 
 
+def _age_digest(unlearnt: frozenset[datetime]) -> str:
+    return sha256(canonical_json(sorted(unlearnt)).encode()).hexdigest()
+
+
 def _meter_history(
     site: WeatherSite,
     work: SharedWork,
@@ -994,13 +998,12 @@ def _meter_history(
         pins["meter_policy"] = meter_policy.value
     if left_out.clock:
         pins["provisional_clock"] = left_out.clock.applied(selection.ordinary or selection.learnt)
-    if pinned_clock or (
-        site.measurement_basis == MeasurementBasis.NET_EXPORT
+    if left_out.clock or (
+        selection.unlearnt
+        and site.measurement_basis == MeasurementBasis.NET_EXPORT
         and measurement_selection_policy == MEASUREMENT_POLICY
     ):
-        pins["age_hours_sha256"] = sha256(
-            canonical_json(sorted(selection.unlearnt)).encode()
-        ).hexdigest()
+        pins["age_hours_sha256"] = _age_digest(selection.unlearnt)
     return _MeterHistory(
         selection.learnt,
         selection.unlearnt,
@@ -1307,7 +1310,12 @@ def _with_meter[T: PreparedCall](
     ordinary: tuple[Measurement, ...],
 ) -> T:
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
-    manifest = {**prepared.manifest, "provisional_clock": pin, "meter_sha256": meter_digest(meter)}
+    manifest = {
+        **prepared.manifest,
+        "provisional_clock": pin,
+        "meter_sha256": meter_digest(meter),
+        "age_hours_sha256": _age_digest(prepared.unlearnt_hours),
+    }
     if isinstance(prepared, Prepared):
         return replace(
             prepared,

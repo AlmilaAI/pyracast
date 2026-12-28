@@ -1098,6 +1098,8 @@ def test_first_shifted_day_only_affects_a_target_that_can_read_it(
     clean = for_target(mixed, today)
     assert "provisional_clock" not in clean.manifest
     assert not clean.clock_by_day
+    assert "age_hours_sha256" not in clean.manifest
+    assert "age_hours_sha256" in for_target(mixed, tomorrow).manifest
     assert clean.meter == prepare(site, SLOT, {}, target_days=(today,)).meter
     assert len(clean.meter) - len(for_target(mixed, tomorrow).meter) == 24
 
@@ -1105,6 +1107,35 @@ def test_first_shifted_day_only_affects_a_target_that_can_read_it(
     dark = prepare(polar, SLOT, {}, target_days=(tomorrow,))
     assert "provisional_clock" not in dark.manifest
     assert dark.meter == clean.meter
+
+
+def test_a_stop_keeps_its_age_digest_on_replay_without_a_clock_exclusion(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    from pyracast.method_forecasts.inputs import recorded_call
+    from pyracast.method_forecasts.standing_hours import LeftOut
+
+    _, configuration, site = method_meter
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
+    interval(configuration, PAIR_START, 0, duration=HOUR)
+    stopped = LeftOut(((PAIR_START, PAIR_START + HOUR),))
+    prepared = prepare(site, SLOT, {}, recorded_left_out=stopped)
+    assert prepared.unlearnt_hours == {PAIR_START}
+    assert "provisional_clock" not in prepared.manifest
+    row = held_issue(
+        site.facts,
+        day=prepared.target_days[-1],
+        slot=SLOT,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=SLOT,
+        inputs=prepared.manifest,
+    )
+    call = recorded_call(row)
+    replay = call.prepare_evidence()
+    assert replay.unlearnt_hours == prepared.unlearnt_hours
+    assert replay.manifest["age_hours_sha256"] == prepared.manifest["age_hours_sha256"]
+    assert "age_hours_sha256" not in call.prepare_evidence(stops_known_at=SLOT).manifest
 
 
 def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_history(
@@ -1146,7 +1177,9 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
         inputs=original.manifest,
     )
     revised = recorded_call(clean_issue).prepare_evidence(stops_known_at=SLOT)
-    assert revised.manifest["age_hours_sha256"] == original.manifest["age_hours_sha256"]
+    assert revised.unlearnt_hours == original.unlearnt_hours == frozenset()
+    assert "age_hours_sha256" not in original.manifest
+    assert "age_hours_sha256" not in revised.manifest
     site = _solar_only(site)
     yesterday = DAY - timedelta(days=1)
     supplied = hourly_readings(early, yesterday)
@@ -1185,6 +1218,7 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
     replay = recorded_call(held).prepare(stops_known_at=SLOT)
     assert replay.meter == chosen.meter
     assert replay.manifest["provisional_clock"] == held.inputs["provisional_clock"]
+    assert replay.manifest["age_hours_sha256"] == chosen.manifest["age_hours_sha256"]
     assert recorded_inputs_match(held, replay)
     altered = {**held.inputs["provisional_clock"], "through": DAY.isoformat()}
     assert not recorded_inputs_match(

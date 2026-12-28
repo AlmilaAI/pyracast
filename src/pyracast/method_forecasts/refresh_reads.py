@@ -202,11 +202,19 @@ def _meters(
     rows = EpiasConnection.objects.filter(plant__in=ids, enabled=True).values_list(
         "plant_id",
         db.Subquery(solar.values("first")[:1]),
-        "plant__current_configuration_id",
+        "plant__current_configuration__revision",
         "plant__region__latitude",
         "plant__region__longitude",
-        db.Subquery(facts.values("pk")[:1]),
-        db.Subquery(capacity.values("pk")[:1]),
+        db.Subquery(
+            facts.values(
+                identity=JSONObject(
+                    revision="connection_revision__revision",
+                    outcome="outcome",
+                    settlement="settlement_plant_id",
+                )
+            )[:1]
+        ),
+        db.Subquery(capacity.values("revision")[:1]),
         "eic",
         "provider_plant_id",
         "settlement_plant_id",
@@ -244,7 +252,10 @@ def _clock_state(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT f.plant_id, bit_xor(hashtextextended(s.content_sha256, s.id)),
+            SELECT f.plant_id, count(*),
+                   bit_xor(hash_record_extended(
+                       ROW(s.target_date, s.source_kind, s.content_sha256, s.complete,
+                           s.available_at, s.collected_at), f.revision)),
                    max(greatest(s.available_at, s.collected_at))
             FROM metering_epiassnapshot s
             JOIN plants_plantconfiguration f ON f.id = s.configuration_id
@@ -256,9 +267,9 @@ def _clock_state(
             """,
             (list(starts), list(starts.values()), recent, MeasurementBasis.NET_EXPORT, now, now),
         )
-        for plant, value, arrival in cursor.fetchall():
+        for plant, count, value, arrival in cursor.fetchall():
             meter = result[plant]
-            meter.values[CLOCK_KEY] ^= value
+            meter.values[CLOCK_KEY] ^= _digest((count, value))
             meter.arrivals[CLOCK_KEY] = arrival
 
 
@@ -270,7 +281,6 @@ def meter_states(
     recent = today - MARKET_READINGS_KEPT_CURRENT
     net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
     before_yesterday = (today - 2 * DAY).isoformat()
-    result = _meters(net, history, recent, now, before_yesterday)
     # Qualified sites share Istanbul's day boundary. Today learns one day less than tomorrow.
     start, end = local_day_bounds(today - DAY, "Europe/Istanbul")
     scopes: dict[tuple[date, str | None], list[int]] = defaultdict(list)
@@ -300,6 +310,12 @@ def meter_states(
     groups = observations.values("plant_id", recent=Q(starts_at__gte=start)).annotate(
         value=BitXor(signature), arrival=db.Max("created_at")
     )
+    # A manual-only plant needs neither connection details nor market snapshots.
+    connected = EpiasConnection.objects.filter(plant_id=OuterRef("plant_id"), enabled=True)
+    groups = groups.annotate(connected=db.Exists(connected))
+    offline = {group["plant_id"] for group in groups if not group["connected"]}
+    net = [pk for pk in net if pk not in offline]
+    result = _meters(net, history, recent, now, before_yesterday)
     for group in groups:
         meter = result[group["plant_id"]]
         key = (today - DAY).isoformat() if group["recent"] else before_yesterday
@@ -316,6 +332,7 @@ def meter_states(
         .select_related("configuration")
         .only(
             "configuration__plant_id",
+            "configuration__revision",
             "meter_publication_id",
             "target_date",
             "source_kind",
@@ -337,7 +354,7 @@ def meter_states(
             meter = result[pk]
             key = day.isoformat()
             token = (
-                (kind, digest, row.pk, row.configuration_id)
+                (kind, digest, row.configuration.revision, row.collected_at, row.available_at)
                 if CLOCK_KEY in meter.values
                 else (kind, digest)
             )
