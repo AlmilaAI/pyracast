@@ -32,8 +32,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Background loads yield to mornings and live forecasts/weather looks and run side by side on two
   resources (`src/pyracast/method_forecasts/background_admission.py`): weather points up to
   `WEATHER_POINTS` and the account's processing slots, and one computation (imports, past-day
-  updates, past estimates). Neither waits for market reads or meter projections. Freed places and
-  market turns refill every two seconds between cycles.
+  updates, past estimates, [kept pasts](kept-past.md) last). Neither waits for market reads or
+  meter projections. Freed places and market turns refill every two seconds between cycles.
 - Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
   `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `customer_work_held`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded

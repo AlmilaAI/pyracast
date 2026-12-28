@@ -91,6 +91,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     meter_actor = MagicMock()
     epias_actor, send_epias = MagicMock(), MagicMock()
     monkeypatch.setattr(command, "dispatch_epias", send_epias)
+    past_actor = MagicMock()
     morning_actor = MagicMock()
     method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
@@ -118,6 +119,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         collect_morning_weather=lambda _: morning_actor,
         issue_method_forecast=lambda _: method_actor,
         compute_retrospective_unit=lambda _: retrospective_actor,
+        prepare_forecast_past=lambda _: past_actor,
         import_production_history=lambda _: import_actor,
         deliver_weather_feed=lambda _: weather_actor,
         update_forecast_forward=lambda _: forward_update_actor,
@@ -147,6 +149,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
             BackgroundKind.WEATHER: weather_actor,
             BackgroundKind.FORECAST_UPDATE: background_update_actor,
             BackgroundKind.PAST_DAY: retrospective_actor,
+            BackgroundKind.KEPT_PAST: past_actor,
         },
         admission=admission,
     )

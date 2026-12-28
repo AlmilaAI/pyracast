@@ -43,6 +43,7 @@ from pyracast.metering.official_schedule_scheduler import enqueue_official_sched
 from pyracast.metering.official_schedules import set_unseen_plan_bases
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
+from pyracast.method_forecasts import past_schedule
 from pyracast.method_forecasts.access_probe import dispatch_access_probe
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
@@ -66,6 +67,7 @@ from pyracast.orchestration.kinds import (
     CENTRE_RUN,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
+    KEPT_PAST,
     MARKET_KINDS,
     METERING,
     METHOD_ISSUE,
@@ -262,6 +264,7 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
         BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
         BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
+        BackgroundKind.KEPT_PAST: actors[KEPT_PAST.actor],
     }
 
 
@@ -269,6 +272,11 @@ def phases(
     actors: Mapping[str, Actor[[int], None]], now: datetime, *, sweep_turn: int | None = None
 ) -> tuple[Phase, ...]:
     admission = CycleAdmission(now)
+
+    def background() -> int:
+        past_schedule.wake(now)
+        return dispatch_background(_background_actors(actors), admission=admission)
+
     return (
         ("method", partial(_method, actors, now)),
         (
@@ -307,7 +315,7 @@ def phases(
                             actors[FORECAST_UPDATE_FORWARD.actor], now=now
                         )
                     )
-                    + dispatch_background(_background_actors(actors), admission=admission)
+                    + background()
                     + dispatch_centre_run(actors[CENTRE_RUN.actor], now=now)
                 )
             ),

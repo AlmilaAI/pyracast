@@ -5,6 +5,7 @@ from functools import partial
 from itertools import islice
 from typing import cast
 
+from django.db import DatabaseError
 from django.db.models import (
     Case,
     CharField,
@@ -43,6 +44,7 @@ from pyracast.regions.customer_order import CustomerRank, plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window
 
+from . import kept_past, past_schedule
 from .background_admission import (
     RESOURCES,
     BackgroundKind,
@@ -276,6 +278,22 @@ def _computation_candidates(now: datetime, *, internal: bool) -> list[Candidate]
     )
 
 
+def _next_past(now: datetime) -> int | None:
+    if not past_schedule.available(now):
+        return None
+    try:
+        with kept_past.storage():
+            last = kept_past.last_judged()
+            return (
+                past_schedule.waiting(now)
+                .order_by("due_at", Case(When(plant_id__gt=last, then=0), default=1), "plant_id")
+                .values_list("pk", flat=True)
+                .first()
+            )
+    except DatabaseError:
+        return None
+
+
 def ranked_background_candidates(
     now: datetime, resource: Resource, *, admission: CycleAdmission | None = None
 ) -> Iterator[Candidate]:
@@ -285,6 +303,8 @@ def ranked_background_candidates(
     else:
         yield from _computation_candidates(now, internal=False)
         yield from _computation_candidates(now, internal=True)
+        if (pk := _next_past(now)) is not None:
+            yield Candidate(BackgroundKind.KEPT_PAST, pk, 13)
 
 
 def reserve_background_candidate(
@@ -293,6 +313,16 @@ def reserve_background_candidate(
     *,
     admission: CycleAdmission | None = None,
 ) -> bool:
+    if candidate.kind == BackgroundKind.KEPT_PAST:
+        if not past_schedule.available(now):
+            return False
+        try:
+            with kept_past.storage():
+                return bool(
+                    past_schedule.waiting(now).filter(pk=candidate.job_id).update(dispatched_at=now)
+                )
+        except DatabaseError:
+            return False
     if candidate.tier >= 10 and ordinary_background_due(now):
         return False
     due: dict[
@@ -390,7 +420,7 @@ def has_background_candidates(
             all=True,
         ).values_list("kind", flat=True)
     )
-    if "background" in kinds:
+    if "background" in kinds or _next_past(moment) is not None:
         return True
     return "weather" in kinds and (
         next(_weather_candidates(moment), None) is not None

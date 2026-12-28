@@ -655,6 +655,13 @@ msgstr "Bütün santraller okundu."
 msgid "All plants in review"
 msgstr "İncelemedeki tüm santraller"
 
+msgid ""
+"All plants use full calculations. Check the first difference in the server "
+"log before allowing reuse."
+msgstr ""
+"Tüm santraller için tam hesap yapılıyor. Yeniden kullanıma izin vermeden "
+"önce sunucu kaydındaki ilk farkı inceleyin."
+
 msgid "All records"
 msgstr "Tüm kayıtlar"
 
@@ -4834,6 +4841,9 @@ msgstr "Hazırlık"
 
 msgid "Prepare the reminder"
 msgstr "Hatırlatmayı hazırla"
+
+msgid "Prepared forecast differs"
+msgstr "Hazırlanan tahmin farklı çıktı"
 
 msgid "Preparing"
 msgstr "Hazırlanıyor"
