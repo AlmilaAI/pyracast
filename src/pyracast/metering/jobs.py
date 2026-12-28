@@ -63,6 +63,7 @@ from pyracast.metering.subscriptions import matches, private_start
 from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
+from pyracast.update_clock import in_update_window
 
 logger = logging.getLogger(__name__)
 LEASE_DURATION = ACTORS["collect_epias"].lease
@@ -307,7 +308,13 @@ def claim_epias_job(
             job.attempt_ended_at = now
             _end_unclaimed(job, EpiasJobStatus.FAILED)
             return None
-        if not admitted and not classifier((job,), now)[job.pk].foreground:
+        # A region lock wait can cross the start of morning protection.
+        now = clock.now()
+        if (
+            admit_background is not None
+            and (not admitted or in_update_window(now))
+            and not classifier((job,), now)[job.pk].foreground
+        ):
             if job.dispatched_at is not None:
                 job.dispatched_at = None
                 job.save(update_fields=("dispatched_at",))

@@ -52,7 +52,7 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
-from tests.support.concurrency import committed_elsewhere
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
@@ -3046,3 +3046,74 @@ def test_projection_admission_leaves_the_region_free_for_forecast_writers(
 
     assert claim_epias_job(job.pk, at, admit_background=admit) is None
     assert acquired == [True]
+
+
+def test_a_projection_waiting_for_its_region_yields_when_morning_protection_starts(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.jobs import EpiasLease, claim_epias_job
+    from pyracast.method_forecasts.background_admission import admit_background_projection
+    from pyracast.method_forecasts.projection_priority import projection_priorities
+    from pyracast.regions.models import Region
+
+    at = datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)
+    cycle.now = at
+    plant, linked, feed, _ = _seed_held_history_and_missing_yesterday(
+        monkeypatch, now=at, held_days=1
+    )
+    MeterRequirement.objects.filter(period__collection=feed).update(available_at=at + DAY)
+    job = EpiasCollectionJob.objects.get(connection=linked, requirement=None)
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(dispatched_at=at)
+
+    def claim() -> EpiasLease | None:
+        return claim_epias_job(
+            job.pk, at, admit_background=admit_background_projection, classify=projection_priorities
+        )
+
+    with transaction.atomic():
+        assert claim() is not None
+        transaction.set_rollback(True)
+
+    def cross_boundary() -> None:
+        cycle.now += 2 * STEP
+
+    _, lease = behind_open_transaction(
+        lambda: Region.objects.select_for_update().get(pk=plant.region_id),
+        claim,
+        expect_waiter="blocks",
+        before_release=cross_boundary,
+    )
+    assert lease is None
+    job.refresh_from_db()
+    assert (job.status, job.dispatched_at, job.attempts, job.lease_token) == (
+        "pending",
+        None,
+        0,
+        None,
+    )
+
+
+def test_recovery_revives_superseded_jobs_and_inserts_the_missing_held_day(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.metering.subscriptions import reconcile_projections
+
+    at = datetime(2026, 11, 10, 5, 20, tzinfo=UTC)
+    cycle.now = at
+    _, linked, feed, yesterday = _seed_held_history_and_missing_yesterday(
+        monkeypatch, now=at, held_days=2
+    )
+    jobs = EpiasCollectionJob.objects.filter(connection=linked)
+    held = jobs.filter(requirement=None)
+    earlier, later = held.order_by("target_date")
+    waiting = jobs.get(requirement=yesterday)
+    earlier.delete()
+    EpiasCollectionJob.supersede_configuration(later.configuration_id)
+    reconcile_projections(feed.pk, at + STEP)
+
+    revived = jobs.filter(status="pending", available_at=at + STEP)
+    assert revived.filter(pk__in=[waiting.pk, later.pk]).count() == 2
+    assert revived.filter(requirement=None, receipt_id=earlier.receipt_id).count() == 1
+    assert held.count() == 2

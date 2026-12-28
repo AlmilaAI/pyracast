@@ -627,10 +627,9 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
     jobs = MeterRequirement.objects.filter(period__in=periods)
     checks = _night_checks(jobs, window, jobs.select_for_update())
     superseded, pending = _night_plan(feed, periods, checks, window, now)
-    for existing in superseded:
-        existing.status = RequirementState.SUPERSEDED
-        existing.dispatched_at = None
-        existing.save(update_fields=("status", "dispatched_at"))
+    MeterRequirement.objects.filter(pk__in=[check.pk for check in superseded]).update(
+        status=RequirementState.SUPERSEDED, dispatched_at=None
+    )
     MeterRequirement.objects.bulk_create(pending)
     tonight = _tonight(jobs, window).order_by("-period__period_start")
     return list(tonight.values_list("pk", flat=True))

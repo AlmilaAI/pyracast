@@ -108,6 +108,7 @@ def behind_open_transaction[T, U](
     waiter: Callable[[], U],
     *,
     expect_waiter: Literal["blocks", "returns"] | None = None,
+    before_release: Callable[[], None] | None = None,
 ) -> tuple[T, U]:
     # The holder commits only once the waiter blocks on one of its locks (or has finished), so
     # whatever the waiter reads before it blocks comes from the state before the holder's change.
@@ -145,6 +146,8 @@ def behind_open_transaction[T, U](
                 assert blocked == (expect_waiter == "blocks"), (
                     f"Expected the waiter to {expected} the open holder."
                 )
+            if before_release is not None:
+                before_release()
         finally:
             release.set()
         return holding.result(timeout=20), waiting.result(timeout=20)

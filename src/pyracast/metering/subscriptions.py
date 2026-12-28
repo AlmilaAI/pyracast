@@ -151,7 +151,12 @@ def matches(subscription: MeterSubscription, link: EpiasConnection) -> bool:
         and subscription.plant_id == link.plant_id
         and feed.eic == link.eic
         and feed.source_kind == subscription.source_kind
-        and feed.provider_plant_id == _products(link).get(feed.source_kind)
+        and feed.provider_plant_id
+        == (
+            link.provider_plant_id
+            if feed.source_kind == REALTIME
+            else _products(link).get(feed.source_kind)
+        )
         and subscription.meter_period_start == meter_period_start(link)
     )
 
@@ -241,15 +246,17 @@ def ensure_subscriptions(
     return result
 
 
-def _needed(
+def _missing_deliveries(
     sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration, now: datetime
-) -> QuerySet[MeterRequirement]:
+) -> tuple[QuerySet[MeterRequirement], QuerySet[MeterPeriod]]:
     if config.measurement_basis != MeasurementBasis.NET_EXPORT:
-        return MeterRequirement.objects.none()
+        return MeterRequirement.objects.none(), MeterPeriod.objects.none()
     start = private_start(sub, config).astimezone(TIMEZONE).date()
     feed = sub.collection
-    existing = EpiasCollectionJob.objects.filter(
-        subscription=sub, configuration=config, connection_revision=link.revision
+    jobs = EpiasCollectionJob.objects.filter(subscription=sub, configuration=config)
+    existing = jobs.filter(connection_revision=link.revision).exclude(status="superseded")
+    delivered = jobs.filter(
+        provider_plant__id=feed.provider_plant_id, provider_plant__eic=feed.eic, status="succeeded"
     )
     candidates = MeterRequirement.objects.filter(
         Q(status__in=OPEN) | admitted_requirement(),
@@ -264,48 +271,23 @@ def _needed(
         generation__gt=OuterRef("generation"),
     )
     candidates = candidates.filter(Q(status__in=OPEN) | ~Exists(latest))
-    delivered = EpiasCollectionJob.objects.filter(
+    checked = delivered.filter(
         target_date=OuterRef("period__period_start"),
-        provider_plant__id=feed.provider_plant_id,
-        provider_plant__eic=feed.eic,
         period_end_day=OuterRef("period__period_end") if sub.source_kind == SETTLEMENT else None,
-        subscription=sub,
-        configuration=config,
         requirement_id=OuterRef("pk"),
-        status="succeeded",
     )
-    covered = existing.filter(requirement_id=OuterRef("pk")).exclude(status="superseded")
-    return candidates.exclude(Exists(covered)).exclude(Exists(delivered))
+    checks = candidates.exclude(Exists(existing.filter(requirement_id=OuterRef("pk")))).exclude(
+        Exists(checked)
+    )
 
-
-def _needed_held_periods(
-    sub: MeterSubscription, link: EpiasConnection, config: PlantConfiguration, now: datetime
-) -> QuerySet[MeterPeriod]:
-    if config.measurement_basis != MeasurementBasis.NET_EXPORT:
-        return MeterPeriod.objects.none()
-    start = private_start(sub, config).astimezone(TIMEZONE).date()
-    feed = sub.collection
-    excluded = fully_withdrawn_editions_for_feed(feed, now)
     answered = MeterRequirement.objects.filter(admitted_requirement(), period_id=OuterRef("pk"))
     if excluded:
         answered = answered.exclude(receipt__edition_id__in=excluded)
-    existing = EpiasCollectionJob.objects.filter(
-        subscription=sub,
-        configuration=config,
-        connection_revision=link.revision,
-        requirement__isnull=True,
-        receipt_id=OuterRef("latest_receipt_id"),
-    ).exclude(status="superseded")
-    delivered = EpiasCollectionJob.objects.filter(
+    held = Q(requirement__isnull=True, receipt_id=OuterRef("latest_receipt_id"))
+    copied = delivered.filter(
+        held,
         target_date=OuterRef("period_start"),
-        provider_plant__id=feed.provider_plant_id,
-        provider_plant__eic=feed.eic,
         period_end_day=OuterRef("period_end") if sub.source_kind == SETTLEMENT else None,
-        subscription=sub,
-        configuration=config,
-        requirement__isnull=True,
-        receipt_id=OuterRef("latest_receipt_id"),
-        status="succeeded",
     )
     rows = (
         MeterPeriod.objects.filter(
@@ -315,12 +297,12 @@ def _needed_held_periods(
             latest_receipt__edition__publication__isnull=False,
         )
         .exclude(Exists(answered))
-        .exclude(Exists(existing))
-        .exclude(Exists(delivered))
+        .exclude(Exists(existing.filter(held)))
+        .exclude(Exists(copied))
     )
     if excluded:
         rows = rows.exclude(latest_receipt__edition_id__in=excluded)
-    return rows
+    return checks, rows
 
 
 def readings_are_returning(
@@ -368,14 +350,13 @@ def _periods_to_copy(
     }
     if sub.collection.status == CollectionState.ACTIVE:
         # It queues a limited number at a time; a paused feed queues no more.
+        checks, held = _missing_deliveries(sub, link, config, now)
         periods |= set(
-            _needed(sub, link, config, now)
-            .filter(admitted_requirement())
-            .values_list("period__period_start", "period__period_end")
+            checks.filter(admitted_requirement()).values_list(
+                "period__period_start", "period__period_end"
+            )
         )
-        periods |= set(
-            _needed_held_periods(sub, link, config, now).values_list("period_start", "period_end")
-        )
+        periods |= set(held.values_list("period_start", "period_end"))
     tried = set(
         jobs.filter(attempts__gt=0)
         .exclude(status=EpiasJobStatus.RUNNING)
@@ -395,15 +376,17 @@ def _queue(
     existing = EpiasCollectionJob.objects.filter(
         subscription=sub, configuration=config, connection_revision=link.revision
     )
-    candidates = _needed(sub, link, config, now)
+    candidates, held = _missing_deliveries(sub, link, config, now)
     if requirement_id is not None:
         candidates = candidates.filter(pk=requirement_id)
         existing.filter(
             requirement_id=requirement_id, status="pending", attempts=0, available_at__lt=now
         ).update(available_at=now, dispatched_at=None)
-    existing.filter(status="superseded", requirement__in=candidates).update(
-        status="pending", available_at=now, dispatched_at=None
-    )
+    superseded = existing.filter(status=EpiasJobStatus.SUPERSEDED)
+    if superseded.filter(requirement__isnull=False).exists():
+        superseded.filter(requirement__in=candidates).update(
+            status="pending", available_at=now, dispatched_at=None
+        )
     provider = {
         "id": feed.provider_plant_id,
         "eic": feed.eic,
@@ -436,16 +419,18 @@ def _queue(
             )
         )
     if requirement_id is None and len(jobs) < 128:
-        held = _needed_held_periods(sub, link, config, now)
-        existing.filter(
-            requirement__isnull=True,
-            status="superseded",
-            receipt_id__in=held.values("latest_receipt_id"),
-        ).update(status="pending", available_at=now, dispatched_at=None)
         window = istanbul_nightly_window(now)
         yesterday = now.astimezone(TIMEZONE).date() - DAY
         remaining = 128 - len(jobs)
-        for period in held.select_related("latest_receipt").order_by("-period_start")[:remaining]:
+        to_copy = held.select_related("latest_receipt").order_by("-period_start")[:remaining]
+        # Old superseded receipts are common but a missing held period is rare.
+        # Reactivation fills its own jobs, leaving all the insertion slots free.
+        if to_copy and superseded.filter(
+            requirement__isnull=True,
+            receipt_id__in=held.values("latest_receipt_id"),
+        ).update(status="pending", available_at=now, dispatched_at=None):
+            to_copy = to_copy.all()
+        for period in to_copy:
             receipt = cast(MeterReceipt, period.latest_receipt)
             urgent_held = (
                 window is not None
@@ -476,12 +461,19 @@ def _queue(
 
 @transaction.atomic
 def project_held(
-    subscription_id: int, now: datetime, requirement_id: int | None = None
+    subscription: int | MeterSubscription, now: datetime, requirement_id: int | None = None
 ) -> list[int]:
-    hint = MeterSubscription.objects.filter(pk=subscription_id, active=True).first()
-    if not hint:
-        return []
-    plant = locked_metering_plant(hint.plant_id)
+    if isinstance(subscription, int):
+        hint = (
+            MeterSubscription.objects.select_related("plant")
+            .filter(pk=subscription, active=True)
+            .first()
+        )
+        if not hint:
+            return []
+    else:
+        hint = subscription
+    plant = locked_metering_plant(hint.plant_id, region_id=hint.plant.region_id)
     if (
         not plant
         or not (config := plant.current_configuration)
@@ -496,7 +488,7 @@ def project_held(
     sub = (
         MeterSubscription.objects.select_for_update(of=("self",))
         .select_related("collection")
-        .filter(pk=subscription_id)
+        .filter(pk=hint.pk)
         .first()
     )
     if not link or not sub or not matches(sub, link):
@@ -575,19 +567,30 @@ def reconcile_projections(
         subs = subs.filter(entry_floor_day__lte=requirement.period.period_end).exclude(
             Exists(queued)
         )
-    for sub in subs.iterator(chunk_size=100):
-        config = cast(PlantConfiguration, sub.plant.current_configuration)
-        if requirement:
+        for sub in subs.iterator(chunk_size=100):
+            config = cast(PlantConfiguration, sub.plant.current_configuration)
             if (
                 private_start(sub, config).astimezone(TIMEZONE).date()
                 <= requirement.period.period_end
             ):
-                project_held(sub.pk, now, requirement.pk)
-        elif (
-            _needed(sub, sub.connection, config, now).exists()
-            or _needed_held_periods(sub, sub.connection, config, now).exists()
+                project_held(sub, now, requirement.pk)
+        return
+
+    # A new night normally has work for every subscriber. Go straight to the
+    # locked decision, which also recovers gaps outside tonight's checks.
+    due = MeterRequirement.objects.filter(
+        period__collection_id=feed_id,
+        period__period_end__gte=OuterRef("entry_floor_day"),
+        status__in=OPEN,
+        available_at=now,
+    )
+    for candidate in subs.annotate(due_now=Exists(due)).iterator(chunk_size=100):
+        config = cast(PlantConfiguration, candidate.plant.current_configuration)
+        if candidate.due_now or any(
+            rows.exists()
+            for rows in _missing_deliveries(candidate, candidate.connection, config, now)
         ):
-            project_held(sub.pk, now)
+            project_held(candidate, now)
 
 
 def reconcile_collection_projections(requirement_id: int, now: datetime) -> None:

@@ -26,7 +26,7 @@ from pyracast.metering.official_schedule_scheduler import enqueue_official_sched
 from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.metering.requirements import schedule_night
 from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
-from tests.support.budgets import assert_scale_invariant, count_queries
+from tests.support.budgets import assert_scale_invariant, captured_statements, count_queries
 from tests.support.domain import NOW
 from tests.support.market_directory import hold_directory
 from tests.support.metering import NEXT_NIGHT, connected, day_data, run_admitted_epias_job
@@ -204,3 +204,34 @@ def test_a_fault_left_open_on_a_reopened_feed_is_resolved_by_a_newer_edition(
 
     fault.refresh_from_db()
     assert fault.resolved_at == NEXT_NIGHT
+
+
+def test_midnight_queues_every_connected_feed_without_repeating_projection_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.meter_periods import Meter
+    from tests.support.metering import connect
+    from tests.support.trash_operations import sibling_plant
+
+    system, _, first = connected(monkeypatch)
+    links = [first]
+    for index in range(1, 10):
+        provider = Meter(realtime=700 + index, code=f"40X{index:013}")
+        links.append(
+            connect(sibling_plant(system), system.admin, provider, identity=provider.identity)
+        )
+    midnight = NEXT_NIGHT - timedelta(hours=3)
+    older = EpiasCollectionJob.objects.filter(connection=first).earliest("target_date")
+    missing = older.requirement_id
+    older.delete()
+    turn = (first.metersubscription_set.get().collection_id + 1) % SWEEP_TURNS
+    with captured_statements() as statements:
+        ids = enqueue_due_epias_jobs(now=midnight, turn=turn)
+    jobs = EpiasCollectionJob.objects.filter(pk__in=ids)
+    assert len(ids) == 7 * len(links)
+    assert list(jobs.order_by("-target_date", "pk").values_list("pk", flat=True)) == ids
+    assert list(jobs.order_by("pk").values_list("connection_id", flat=True)) == [
+        link.pk for link in links for _ in range(7)
+    ]
+    assert EpiasCollectionJob.objects.filter(connection=first, requirement_id=missing).exists()
+    assert len(statements) <= 32 * len(links)
