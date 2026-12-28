@@ -2422,7 +2422,8 @@ export interface components {
             available_dc_mw?: number | null;
         };
         /**
-         * @description * `inverter` - Inverter
+         * @description * `fault` - Fault
+         *     * `inverter` - Inverter
          *     * `panels` - Panels
          *     * `maintenance` - Maintenance
          *     * `grid` - Grid
@@ -2432,6 +2433,7 @@ export interface components {
          * @enum {string}
          */
         IncidentKindEnum:
+            | "fault"
             | "inverter"
             | "panels"
             | "maintenance"

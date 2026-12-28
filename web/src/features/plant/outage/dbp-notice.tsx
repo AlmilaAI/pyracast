@@ -24,7 +24,7 @@ const ISTANBUL = new Intl.DateTimeFormat("en-GB", {
     second: "2-digit",
     hour12: false,
 });
-const FAULT_KINDS = new Set(["inverter", "panels", "multiple"]);
+const FAULT_KINDS = new Set(["fault", "inverter", "panels", "multiple"]);
 
 // The platform form's fields, in its order.
 type Field =

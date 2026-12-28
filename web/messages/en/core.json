@@ -467,6 +467,7 @@
             "withdrawn": "Withdrawn"
         },
         "IncidentKind": {
+            "fault": "Fault",
             "inverter": "Inverter",
             "panels": "Panels",
             "grid": "Grid",

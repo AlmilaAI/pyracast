@@ -11441,6 +11441,7 @@
             },
             "IncidentKindEnum": {
                 "enum": [
+                    "fault",
                     "inverter",
                     "panels",
                     "maintenance",
@@ -11450,7 +11451,7 @@
                     "multiple"
                 ],
                 "type": "string",
-                "description": "* `inverter` - Inverter\n* `panels` - Panels\n* `maintenance` - Maintenance\n* `grid` - Grid\n* `price` - Price\n* `other` - Other\n* `multiple` - Multiple"
+                "description": "* `fault` - Fault\n* `inverter` - Inverter\n* `panels` - Panels\n* `maintenance` - Maintenance\n* `grid` - Grid\n* `price` - Price\n* `other` - Other\n* `multiple` - Multiple"
             },
             "IncidentListOutput": {
                 "type": "object",

@@ -178,6 +178,7 @@ def _daily_rows(
 
 def _outage_kind_label(kind: str) -> str:
     return {
+        "fault": _("Fault"),
         "inverter": _("Inverter"),
         "panels": _("Panels"),
         "maintenance": _("Maintenance"),

@@ -9,6 +9,7 @@ from pyracast.plants.models import TsTzRange
 
 
 class IncidentKind(models.TextChoices):
+    FAULT = "fault", "Fault"
     INVERTER = "inverter", "Inverter"
     PANELS = "panels", "Panels"
     MAINTENANCE = "maintenance", "Maintenance"
