@@ -4,9 +4,10 @@ Each hour is one compressed array of the whole globe, row by row from the South 
 be read from its front, and says neither its hour nor its place.
 """
 
+import re
 from collections.abc import Sequence
 from compression.zstd import ZstdDecompressor, ZstdError, get_frame_info
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 
 import numpy as np
 import numpy.typing as npt
@@ -16,7 +17,7 @@ from pyracast.forecast_method.sun import hour_mid_elevation
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import WEST, nearest
 from pyracast.openmeteo.public_store.hours import rounded
-from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
+from pyracast.openmeteo.public_store.objects import ObjectMissingError, StoreObjects, unreadable
 
 from ..runs import HOUR, Run, last_use
 from .content import Content, axis
@@ -45,6 +46,33 @@ _MEANING = {
     # No number, as a double.
     "_FillValue": "AAAAAAAA+H8=",
 }
+_INIT_NOTE = {
+    "shape": [],
+    "data_type": "int64",
+    "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": []}},
+    "codecs": _ENCODED,
+}
+_INIT_CALENDARS = frozenset({"proleptic_gregorian", "standard", "gregorian"})
+_UNIT_NANOSECONDS: dict[str, int] = {
+    "day": 86_400_000_000_000,
+    "days": 86_400_000_000_000,
+    "hour": 3_600_000_000_000,
+    "hours": 3_600_000_000_000,
+    "minute": 60_000_000_000,
+    "minutes": 60_000_000_000,
+    "second": 1_000_000_000,
+    "seconds": 1_000_000_000,
+    "millisecond": 1_000_000,
+    "milliseconds": 1_000_000,
+    "microsecond": 1_000,
+    "microseconds": 1_000,
+    "nanosecond": 1,
+    "nanoseconds": 1,
+}
+_CF_UNITS = re.compile(
+    r"^(days?|hours?|minutes?|seconds?|milliseconds?|microseconds?|nanoseconds?) since "
+    r"(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?(?:Z|\+00:00)?)$"
+)
 # With one of these a stored number would no longer be the light itself.
 _RECODED = {"missing_value", "scale_factor", "add_offset"}
 _HEAD_BYTES = 64
@@ -55,10 +83,91 @@ _CLEAR_OF_THE_HORIZON_DEGREES = 10
 # The model leaves one or two W/m² in the night.
 _MOST_NIGHT_LIGHT = 10
 WRITTEN_LATE = "weathernext_written_late"
+BAD_INIT_TIME = "weathernext_bad_init_time"
 _now = datetime.now
 
 
-def _check_note(objects: StoreObjects, folder: str) -> None:
+def _bad_init_time() -> OpenMeteoError:
+    return OpenMeteoError(BAD_INIT_TIME, retryable=True)
+
+
+def _parse_cf_time_units(raw: object) -> tuple[datetime, int]:
+    if not isinstance(raw, str):
+        raise _bad_init_time()
+    match = _CF_UNITS.fullmatch(raw)
+    if match is None:
+        raise _bad_init_time()
+    unit, stamp = match.groups()
+    try:
+        origin = (
+            datetime.fromisoformat(stamp)
+            if len(stamp) > 10
+            else datetime.combine(date.fromisoformat(stamp), time(), UTC)
+        )
+    except ValueError as error:
+        raise _bad_init_time() from error
+    if origin.tzinfo is None:
+        origin = origin.replace(tzinfo=UTC)
+    return origin.astimezone(UTC), _UNIT_NANOSECONDS[unit]
+
+
+def _init_scalar(objects: StoreObjects, path: str) -> int:
+    try:
+        body = objects.whole(path, _HEAD_BYTES)
+    except ObjectMissingError as error:
+        raise _bad_init_time() from error
+    except OpenMeteoError as error:
+        if error.code == "invalid_provider_schema":
+            raise _bad_init_time() from error
+        raise
+    try:
+        if get_frame_info(body).decompressed_size != 8:
+            raise _bad_init_time()
+        reader = ZstdDecompressor()
+        raw = reader.decompress(body, 8)
+    except ZstdError as error:
+        raise _bad_init_time() from error
+    if len(raw) != 8 or not reader.eof or reader.unused_data:
+        raise _bad_init_time()
+    return int(np.frombuffer(raw, "<i8").item())
+
+
+def _check_init_time(objects: StoreObjects, folder: str, run: Run) -> None:
+    try:
+        root = objects.document(f"{folder}/zarr.json")
+    except ObjectMissingError as error:
+        raise _bad_init_time() from error
+    except OpenMeteoError as error:
+        if error.code == "invalid_provider_schema":
+            raise _bad_init_time() from error
+        raise
+    consolidated = root.get("consolidated_metadata") if isinstance(root, dict) else None
+    metadata = consolidated.get("metadata") if isinstance(consolidated, dict) else None
+    init_note = metadata.get("init_time") if isinstance(metadata, dict) else None
+    if not isinstance(init_note, dict) or not isinstance(init_note.get("attributes"), dict):
+        raise _bad_init_time()
+    attributes = init_note["attributes"]
+    if (
+        any(init_note.get(name) != value for name, value in _INIT_NOTE.items())
+        or attributes.get("standard_name") != "forecast_reference_time"
+        or attributes.get("calendar") not in _INIT_CALENDARS
+        or _RECODED & attributes.keys()
+    ):
+        raise _bad_init_time()
+    origin, unit_ns = _parse_cf_time_units(attributes.get("units"))
+    scalar = _init_scalar(objects, f"{folder}/init_time/c")
+    offset_ns = scalar * unit_ns
+    if offset_ns % 1_000 != 0:
+        raise _bad_init_time()
+    try:
+        embedded = origin + timedelta(microseconds=offset_ns // 1_000)
+    except OverflowError as error:
+        raise _bad_init_time() from error
+    if embedded != run.starts_at:
+        raise _bad_init_time()
+
+
+def _check_note(objects: StoreObjects, folder: str, run: Run) -> None:
     note = objects.document(f"{folder}/{_FIELD}/zarr.json")
     if not isinstance(note, dict) or not isinstance(note.get("attributes"), dict):
         raise unreadable()
@@ -73,6 +182,7 @@ def _check_note(objects: StoreObjects, folder: str) -> None:
     leads = _front(objects, path, _packed_bytes(objects, path, count), count)
     if not np.array_equal(np.frombuffer(leads, "<i8"), np.arange(1, _LEADS + 1)):
         raise unreadable()
+    _check_init_time(objects, folder, run)
 
 
 def _packed_bytes(objects: StoreObjects, path: str, count: int) -> int:
@@ -165,7 +275,7 @@ def read_weathernext_files(
         sizes.append(_packed_bytes(objects, path, size))
         written.append(_publication(run, objects.generation(path), _now(UTC), day=day))
         if hour == 0:
-            _check_note(objects, folder)
+            _check_note(objects, folder, run)
     published = (
         max(value for value in written if value is not None) if None not in written else None
     )
