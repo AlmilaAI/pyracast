@@ -27,8 +27,7 @@ readings. [Forecast issuance](flows/forecast-issuance.md) covers timing and inpu
   return to ordinary history to preserve issuance.
 - `pyracast.plants.layout.method_cap_mw` caps all arrays together each day. Net export uses
   the lower known export or inverter limit. AC generation uses inverter capacity.
-  Changing the undated `measurement_basis` recaps all history. Individual inverter clipping
-  (around 1%) is unmodelled.
+  Changing the undated `measurement_basis` recaps all history. Individual inverter clipping is unmodelled.
 - Night power is zero. Missing daylight estimates stay missing. Insufficient members or history
   yield a status without hours (`src/pyracast/forecast_method/open_blend.py`).
   Issuance requires `pyracast.forecast_method.levels.MIN_METER_DAYS` and `MIN_METER_HOURS`
@@ -37,8 +36,10 @@ readings. [Forecast issuance](flows/forecast-issuance.md) covers timing and inpu
   censoring and inversion use each day's own cap.
 
 ## Levels and blend
-- Each weather model gets its own level fitted against meter energy; their mean has equal weights. An
-  hour needs at least `pyracast.forecast_method.blend.MIN_MEMBERS` models.
+- Each weather model gets its own level fitted against meter energy; their mean has equal weights. On earlier
+  fleet bases, weights tuned by region, sky or part of day barely moved hourly error even with hindsight
+  (uncertain near zero), and rolling weights gave only a small gain. An hour needs at least
+  `pyracast.forecast_method.blend.MIN_MEMBERS` models.
 - A target day D uses only meter readings up to D minus `pyracast.forecast_method.levels.METER_LAG_DAYS` and
   the level fitted on them.
 - Meter readings near the export limit (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped.
@@ -96,6 +97,9 @@ then the uncorrected base of the present version. A past day withheld has the ba
 - `open-blend-v7` adds WeatherNext 3 to that base. Half comes from trees that also read what that base missed
   here by hour over the last 28 days, a quarter each from trees that do not and from the net. Without a
   known miss in the 16 days before, the last two answer alone, half each.
+- Fleet replays motivate keeping distinct fixed and tracking geometry with one shared correction: splitting
+  the tree components by mounting while sharing the net raised hourly error. On earlier bases, adding
+  two-day-old shower and instability fields gave no clear warm-season gain (intervals crossed zero).
 - From 180 counted days on it leans by 1 - 2^(-K/30) to its own forecast at the median level of the year before
   the last reading, also one left out for an outage, which is K days older than the newest it could know
   (`src/pyracast/shared_correction/old_readings.py`).
