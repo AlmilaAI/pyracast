@@ -119,14 +119,14 @@ def test_watch_gazette_mukerrer_cp1254_omnibus_and_silence() -> None:
         "KANUN Kanun No. 7599 MADDE 1- 6446 sayılı Kanun değişti.</body>"
     ).encode()
     day_html = FIHRIST.format(
-        hdr="5 Aralık 2026 Tarihli ve 33451 Sayılı Resmî Gazete",
+        hdr="05 Aralık 2026 Tarihli ve 33451 Sayılı Resmî Gazete",
         muk='<a href="/fihrist?tarih=2026-12-05&amp;mukerrer=1">M1</a>',
         sub="YÖNETMELİKLER",
         href="https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-10.htm",
         title="Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği",
     )
     muk_html = FIHRIST.format(
-        hdr="5 Aralık 2026 Tarihli ve 33451 Sayılı Resmî Gazete 1. Mükerrer",
+        hdr="05 Aralık 2026 Tarihli ve 33451 Sayılı Resmî Gazete 1. Mükerrer",
         muk="",
         sub="KANUN",
         href="https://www.resmigazete.gov.tr/eskiler/2026/12/20261205M1-1.htm",
@@ -198,8 +198,9 @@ def index(
     )
     d = date.fromisoformat(day)
     prefix = f"M{edition}" if edition else ""
+    label = f"{d:%d} {w.MONTHS_TR[d.month - 1]} {d.year}"
     return FIHRIST.format(
-        hdr=f"{w.day_label(d)} Tarihli ve 33474 Sayılı Resmî Gazete{suffix}",
+        hdr=f"{label} Tarihli ve 33474 Sayılı Resmî Gazete{suffix}",
         muk=links,
         sub=sub,
         title=title,
@@ -214,7 +215,8 @@ class Runner:
         self.runs: list[dict[str, Any]] = [
             {"id": 1, "updated_at": "01", "display_title": "Market rules watch"}
         ]
-        self.zip = b""
+        self.snapshots: dict[int, bytes] = {}
+        self.expired: set[int] = set()
         self.issues: list[str] = []
         self.fail_at = -1
         self.urls: list[str] = []
@@ -248,28 +250,27 @@ class Runner:
     def api(self, path: str) -> bytes:
         if path.startswith("workflows/market-rules-watch.yml/runs?branch=main&status=completed"):
             return json.dumps({"workflow_runs": self.runs}).encode()
-        if path.startswith(("runs/2/artifacts", "runs/4/artifacts")):
-            run = path.split("/")[1]
-            return json.dumps(
-                {
-                    "artifacts": [
-                        {
-                            "id": 12,
-                            "name": f"gazette-{run}-1",
-                            "expired": False,
-                            "digest": "sha256:" + hashlib.sha256(self.zip).hexdigest(),
-                        }
-                    ]
-                }
-            ).encode()
-        assert path == "artifacts/12/zip"
-        return self.zip
+        run = int(path.split("/")[1])
+        if path.startswith("artifacts/"):
+            return self.snapshots[run]
+        assert path == f"runs/{run}/artifacts?per_page=100"
+        if run not in self.snapshots:
+            return b'{"artifacts":[]}'
+        artifact = {
+            "id": run,
+            "name": f"gazette-{run}-1",
+            "created_at": f"{run:02}",
+            "expired": run in self.expired,
+            "digest": "sha256:" + hashlib.sha256(self.snapshots[run]).hexdigest(),
+        }
+        return json.dumps({"artifacts": [artifact]}).encode()
 
     def store_snapshot(self) -> None:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as z:
             z.writestr("gazette.json", self.file.read_bytes())
-        self.zip = buffer.getvalue()
+        name = json.loads(self.file.read_bytes())["name"]
+        self.snapshots[int(name.split("-")[1])] = buffer.getvalue()
         self.file.unlink()
 
     def advance(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -460,7 +461,7 @@ def test_damaged_artifact_blocks_replacement(
 ) -> None:
     assert run_at(monkeypatch, "2026-12-28T09:15") == 0
     runner.advance(monkeypatch)
-    runner.zip = b"damaged"
+    runner.snapshots[2] = b"damaged"
     assert run_at(monkeypatch, "2026-12-29T09:15") == 1
     assert not runner.file.exists()
 
@@ -516,14 +517,70 @@ def test_missing_snapshots_require_explicit_recovery(
     assert run_at(monkeypatch, "2026-12-28T09:15") == 0
     runner.advance(monkeypatch)
 
-    def missing(path: str) -> bytes:
-        if path.startswith("runs/2/"):
-            return b'{"artifacts":[]}'
-        return runner.api(path)
-
-    monkeypatch.setattr(cp, "api", missing)
+    runner.snapshots.clear()
     assert run_at(monkeypatch, "2026-12-29T09:15") == 1
     assert not runner.file.exists()
     monkeypatch.setenv("RECOVER_FROM", "2026-12-21")
     assert run_at(monkeypatch, "2026-12-29T09:15") == 0
     assert any(url.endswith("2026-12-21") for url in runner.urls)
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "timed_out"])
+def test_failure_before_upload_preserves_last_receipts(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch, conclusion: str
+) -> None:
+    assert run_at(monkeypatch, "2026-12-28T09:15") == 0
+    runner.advance(monkeypatch)
+    runner.runs[-1].update(run_attempt=1, conclusion=conclusion)
+    monkeypatch.setenv("GITHUB_RUN_ID", "6")
+    runner.pages["2026-12-23"] = b""
+    assert run_at(monkeypatch, "2026-12-29T18:15") == 0
+    assert runner.receipt("2026-12-23")["checked"] == "2026-12-28"
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "failure"])
+def test_interrupted_rerun_does_not_rewind_newer_evidence(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch, conclusion: str
+) -> None:
+    assert run_at(monkeypatch, "2026-12-28T09:15") == 0
+    runner.advance(monkeypatch)
+    assert run_at(monkeypatch, "2026-12-29T09:15") == 0
+    runner.store_snapshot()
+    runner.runs[-1].update(run_attempt=1, conclusion="success")
+    runner.runs[1].update(run_attempt=2, updated_at="05", conclusion=conclusion)
+    monkeypatch.setenv("GITHUB_RUN_ID", "6")
+    runner.pages["2026-12-28"] = b""
+    assert run_at(monkeypatch, "2026-12-30T09:15") == 0
+    assert runner.receipt("2026-12-28")["checked"] == "2026-12-29"
+
+
+def test_pdf_issue_places_register_rows_from_the_decision_title(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = "2026-12-28"
+    runner.pages[day] = index(
+        day,
+        "Enerji Piyasası Düzenleme Kurulunun Lisanssız Mahsuplaşma Kararı",
+        sub="KURUL KARARLARI",
+    )
+    assert run_at(monkeypatch, "2026-12-28T09:15") == 0
+    assert "kupst.tolerance.unlicensedDistribution" in runner.issues[0]
+    assert "kupst.coefficient.unlicensedTransmission" in runner.issues[0]
+
+
+@pytest.mark.parametrize("lost", ["expired", "missing"])
+def test_lost_successful_checkpoint_blocks_fallback_to_an_older_upload(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    assert run_at(monkeypatch, "2026-12-28T09:15") == 0
+    runner.advance(monkeypatch)
+    assert run_at(monkeypatch, "2026-12-29T09:15") == 0
+    runner.store_snapshot()
+    runner.runs[-1].update(run_attempt=1, conclusion="success")
+    monkeypatch.setenv("GITHUB_RUN_ID", "6")
+    if lost == "expired":
+        runner.expired.add(4)
+    else:
+        del runner.snapshots[4]
+    assert run_at(monkeypatch, "2026-12-30T09:15") == 1
+    assert not runner.file.exists()

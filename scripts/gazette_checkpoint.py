@@ -120,25 +120,48 @@ def download(artifact: dict[str, Any]) -> dict[date, Receipt]:
         return decode(archive.read(CHECKPOINT.name), name)
 
 
+def run_checkpoint(run: dict[str, Any]) -> dict[str, Any] | None:
+    run_id = run["id"]
+    artifacts = json.loads(api(f"runs/{run_id}/artifacts?per_page=100"))["artifacts"]
+    by_name: dict[str, dict[str, Any]] = {artifact["name"]: artifact for artifact in artifacts}
+    for attempt in range(run["run_attempt"], 0, -1):
+        name = f"gazette-{run_id}-{attempt}"
+        if name in by_name:
+            return by_name[name]
+        if run["conclusion"] == "success":
+            raise ValueError(f"missing checkpoint {name}")
+    return None
+
+
 def restore() -> dict[date, Receipt]:
     path = "workflows/market-rules-watch.yml/runs?branch=main&status=completed&per_page=100"
     runs = json.loads(api(path))["workflow_runs"]
     deadline = time.monotonic() + 45
-    # A rerun keeps the original creation time and run ID.
+    latest = None
+    missing = None
     for run in sorted(runs, key=lambda r: r["updated_at"], reverse=True):
         run_id = str(run["id"])
         if run_id == os.environ["GITHUB_RUN_ID"] or run["display_title"] != WRITE_TITLE:
             continue
+        # A rerun can update the run long after its last upload.
+        if latest and run["updated_at"] < latest["created_at"]:
+            break
         if time.monotonic() >= deadline:
             raise TimeoutError(f"checkpoint lookup at run {run_id}")
-        artifacts = json.loads(api(f"runs/{run_id}/artifacts?per_page=100"))["artifacts"]
-        for attempt in range(run["run_attempt"], 0, -1):
-            name = f"gazette-{run_id}-{attempt}"
-            for artifact in artifacts:
-                if artifact["name"] == name:
-                    return download(artifact)
-        if run["conclusion"] not in {"cancelled", "skipped"}:
-            raise ValueError(f"missing checkpoint from run {run_id}")
+        artifact = run_checkpoint(run)
+        if artifact is None:
+            if run["conclusion"] not in {"cancelled", "skipped"}:
+                missing = run_id
+                print(f"WARNING: no checkpoint from run {run_id}")
+        elif not latest or (artifact["created_at"], artifact["id"]) > (
+            latest["created_at"],
+            latest["id"],
+        ):
+            latest = artifact
+    if latest:
+        return download(latest)
+    if missing:
+        raise ValueError(f"missing checkpoint from run {missing}")
     if len(runs) >= 100 or not any(r["display_title"] == "Market rules watch" for r in runs):
         raise ValueError("no checkpoint in available run history")
     return {}

@@ -42,7 +42,8 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
   a total Gazette outage, or a register, publication or checkpoint failure. Missed dates catch up
   in batches of seven. A failed register read defers issue creation.
 - Serialized runs use `actions: read` to restore the last dated snapshot from this workflow on main,
-  including failed runs. Keep artifacts for 30 days. If evidence is lost or invalid, inspect the last
+  including failed runs. A failed or cancelled attempt without an upload leaves the newest upload
+  in place. Keep artifacts for 30 days. If evidence is lost or invalid, inspect the last
   intact snapshot and issues. Dispatch with `recover_from` set to the earliest unverified date
   (YYYY-MM-DD) to rebuild by scanning. Preview with `dry_run` first. A preview writes nothing.
 - The script also warns 30 days before any register row's last `validUntil` without a successor, or before

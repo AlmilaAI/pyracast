@@ -192,8 +192,9 @@ def expiring_rules(
     return out
 
 
-def day_label(day: date) -> str:
-    return f"{day.day} {MONTHS_TR[day.month - 1]} {day.year}"
+def day_label(day: date, *, padded: bool = False) -> str:
+    number = day.strftime("%d") if padded else str(day.day)
+    return f"{number} {MONTHS_TR[day.month - 1]} {day.year}"
 
 
 def parse_fihrist(
@@ -212,7 +213,9 @@ def parse_fihrist(
     ):
         return supplements, []
     suffix = f" {edition}. Mükerrer" if edition else ""
-    heading = rf"{day_label(day)} Tarihli ve \d+ Sayılı Resmî Gazete{re.escape(suffix)}"
+    heading = (
+        rf"{day_label(day, padded=True)} Tarihli ve \d+ Sayılı Resmî Gazete{re.escape(suffix)}"
+    )
     if not re.search(rf">\s*{heading}\s*<", page):
         raise ValueError("wrong date or edition")
     items = []
@@ -291,7 +294,9 @@ def index_request(day: date, edition: int = 0) -> Request:
     return Request(day, edition, f"{GAZETTE}/fihrist?tarih={day}{suffix}")
 
 
-def read_index(scan: Scan, req: Request, body: str, queue: deque[Request]) -> None:
+def read_index(
+    scan: Scan, req: Request, body: str, queue: deque[Request], rule_ids: tuple[str, ...]
+) -> None:
     supplements, items = parse_fihrist(body, req.day, req.edition)
     scan.editions.add(req.edition)
     for num in sorted(supplements - scan.receipt.editions):
@@ -307,7 +312,7 @@ def read_index(scan: Scan, req: Request, body: str, queue: deque[Request]) -> No
         if url.lower().endswith((".htm", ".html")):
             queue.append(item)
         else:
-            scan.finding(item, PDF_NOTE, "", ())
+            scan.finding(item, PDF_NOTE, title, rule_ids)
 
 
 def read_item(scan: Scan, req: Request, body: str, ids: tuple[str, ...]) -> None:
@@ -359,7 +364,7 @@ def watch_gazette(
                 raise ValueError("scan budget exhausted")
             body = decode_html(*fetch(req.url))
             if req.kind == "index":
-                read_index(scan, req, body, queue)
+                read_index(scan, req, body, queue, rule_ids)
             else:
                 read_item(scan, req, body, rule_ids)
         except Exception as exc:
