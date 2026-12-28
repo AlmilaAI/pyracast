@@ -13,11 +13,11 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   the watchdog restarts the dispatcher during outages.
 - `morning_opportunity_open` protects live work across background selection, market reservations and
   claims. Outside live priority, reconciliation prunes old sealed or superseded checks.
-- Market dispatch runs live work (plans, yesterday, then newest nightly checks by customer rank),
-  then outside mornings directory updates, past plans and past readings through the same market
-  road (`reserve`, `deliver_meter_period`); real-time days that every plant on the feed holds in a
-  complete settled month come last, and a past plan waits only for the other readings of its
-  customer rank or better. Local checks continue during cooldowns and full queues.
+- Market dispatch (`reserve`, `deliver_meter_period`) runs plans, yesterday’s readings, then
+  the newest nightly checks by customer rank. Outside mornings, directory updates, past
+  plans and past readings follow. Past plans wait only for readings of equal or higher rank.
+  Real-time readings come last when all subscribers have complete settlement for the month.
+  Local checks continue during cooldowns and full queues.
   `refresh_market_directory` fetches one list per source, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
   original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
@@ -59,16 +59,17 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   before purchase.
 
 ## Shared meter work
-- The market account admits one public period at a time, even without a current plant. Each claim owns
-  a new generation; sign-in and each page arm before send, and retained receipts finish interrupted
-  claims without repurchasing.
-- Projections recheck plant, configuration, connection revision and active
-  subscription without a market permit. Yesterday and actionable
-  corrections inside the forecast window run foreground; other held days run as guarded background
-  work, marked per send and cleared on send failure, missed claim, supersede or expiry.
-  Workers check live work before locking the region and recheck morning protection at claim time.
-  Receipts and new nightly checks project at once. Dispatch sweeps a feed for missed deliveries
-  for five minutes after an answer and every tenth cycle.
+
+- The market account admits one public period at a time, even without a current plant.
+  Each claim gets a new generation. Sign-in and each page arm before sending.
+  Retained receipts prevent repurchases after interruptions.
+- Projections recheck plant, configuration, connection revision and active subscription without
+  a market permit. Yesterday’s readings and actionable corrections within the forecast window
+  take priority over background readings. Dispatch reserves each job before sending.
+  Send failure, missed claim, supersession or expiry releases the reservation.
+- Workers check live work before locking the region and recheck morning protection at claim time.
+  Receipts and new nightly checks project immediately. Dispatch checks for missed deliveries
+  every tenth cycle and every cycle for five minutes after an answer.
 
 ## Clock ladder
 
