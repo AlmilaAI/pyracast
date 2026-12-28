@@ -114,7 +114,9 @@ def newer_for_day(
     if calculated is not None:
         shared = old.keys() & weather.keys()
         older = {k for k in shared if weather[k].start < old[k].start} - taken_back
-        if calculated.get("meter_sha256") == shown.inputs.get("meter_sha256"):
+        if all(
+            calculated.get(k) == shown.inputs.get(k) for k in ("meter_sha256", "age_hours_sha256")
+        ):
             different.clear()
         # A renewal that brings a change of the plant's record is shown whatever weather it had.
         record_changed = morning is None and bool(

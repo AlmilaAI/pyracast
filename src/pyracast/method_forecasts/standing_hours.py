@@ -11,11 +11,17 @@ from pyracast.plants.capacity import Row, in_force, local_day
 from pyracast.plants.false_zeros import ExplainedZeros, producing_hours, without_whole_hours
 from pyracast.plants.measurements import Measurement
 
+from .clock_evidence import ClockMask
+
 
 @dataclass(frozen=True, slots=True)
 class LeftOut:
     stood: tuple[Span, ...] = ()
     false_zeros: tuple[ExplainedZeros, ...] = ()
+    clock: ClockMask | None = None
+
+    def learning(self, rows: Sequence[Measurement]) -> tuple[Measurement, ...]:
+        return tuple(row for row in rows if not self.clock or not self.clock.excludes(row))
 
     @property
     def spans(self) -> tuple[Span, ...]:

@@ -18,7 +18,11 @@ from pyracast.db import JsonPathExists
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.meter_periods import current_meter_period_start, meter_identity_at
+from pyracast.metering.meter_periods import (
+    MeterIdentity,
+    current_meter_period_start,
+    meter_identity_at,
+)
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -75,12 +79,22 @@ def _source_kinds(policy: str) -> list[str]:
 
 
 @dataclass
+class PairedReadings:
+    configurations: frozenset[int]
+    identity: MeterIdentity | None = None
+    # Effective MWh and snapshot by source and UTC hour, before source precedence.
+    hours: dict[str, dict[datetime, tuple[float, int]]] = field(default_factory=dict)
+    invalid: set[tuple[str, date]] = field(default_factory=set)
+
+
+@dataclass
 class MeterEvidence:
     unpublished_ids: set[int] = field(default_factory=set)
     snapshot_ids: set[int] = field(default_factory=set)
     withdrawal_ids: set[int] = field(default_factory=set)
     # Of the readings left out for an outage, by the start of their hour.
     outage_hours: set[datetime] = field(default_factory=set)
+    paired: PairedReadings | None = None
 
 
 @dataclass(frozen=True)
@@ -165,6 +179,7 @@ def _current_meter_snapshots(
     evidence_id_cutoff: int | None = None,
     *,
     through_hold: bool = False,
+    paired: PairedReadings | None = None,
 ) -> QuerySet[EpiasSnapshot]:
     net_export = [
         row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
@@ -181,6 +196,8 @@ def _current_meter_snapshots(
     )
     if identity is None:
         return EpiasSnapshot.objects.none()
+    if paired is not None and identity.established and identity.settlement_id:
+        paired.identity = identity
     valid = Q(source_kind="realtime_generation", provider_plant__id=identity.realtime_id)
     if identity.settlement_id is not None:
         valid |= Q(source_kind="settlement_injection", provider_plant__id=identity.settlement_id)
@@ -970,10 +987,13 @@ def _provider_selection(
         policy=policy,
         through_hold=through_hold,
     )
-    return {
-        pk: _provider_rows(rows, _readings_by_kind(rows, start, end, cutoff), kinds)
-        for pk, rows in snapshots.items()
-    }
+    result = {}
+    paired = evidence.paired if evidence is not None else None
+    for pk, rows in snapshots.items():
+        capture = paired if paired and pk in paired.configurations else None
+        readings = _readings_by_kind(rows, start, end, cutoff, capture)
+        result[pk] = _provider_rows(rows, readings, kinds)
+    return result
 
 
 def _latest_meter_snapshots(
@@ -993,7 +1013,12 @@ def _latest_meter_snapshots(
     grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     if production_snapshot_ids is None:
         snapshots = _current_meter_snapshots(
-            configurations, cutoff, policy, evidence_id_cutoff, through_hold=through_hold
+            configurations,
+            cutoff,
+            policy,
+            evidence_id_cutoff,
+            through_hold=through_hold,
+            paired=evidence.paired if evidence is not None else None,
         )
     else:
         eligible = (
@@ -1243,12 +1268,23 @@ def _readings_by_kind(
     start: datetime,
     end: datetime,
     cutoff: datetime,
+    paired: PairedReadings | None = None,
 ) -> dict[str, dict[datetime, Measurement]]:
     readings: defaultdict[str, dict[datetime, Measurement]] = defaultdict(dict)
     for snapshot in snapshots:
         hours = readings[snapshot.source_kind]
-        for row in _provider_measurements(snapshot, start, end, cutoff):
+        rows = _provider_measurements(snapshot, start, end, cutoff)
+        if paired is not None and len({r.starts_at for r in rows}) != len(rows):
+            paired.invalid.add((snapshot.source_kind, snapshot.target_date))
+        for row in rows:
             hours.setdefault(row.starts_at, row)
+    if paired is not None and paired.identity is not None:
+        for kind, hours in readings.items():
+            paired.hours.setdefault(kind, {}).update(
+                (start.astimezone(UTC), (row.energy_mwh, row.snapshot.pk))
+                for start, row in hours.items()
+                if row.snapshot is not None
+            )
     return dict(readings)
 
 

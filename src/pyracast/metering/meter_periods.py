@@ -104,6 +104,7 @@ class MeterIdentity:
     realtime_id: int
     settlement_id: int | None
     legacy_unknown: bool
+    established: bool
 
 
 def meter_identity_at(
@@ -188,4 +189,5 @@ def meter_identity_at(
         latest["realtime"],
         latest["settlement"],
         latest["outcome"] in (None, SettlementEvidenceOutcome.UNKNOWN),
+        latest["outcome"] == SettlementEvidenceOutcome.ESTABLISHED,
     )

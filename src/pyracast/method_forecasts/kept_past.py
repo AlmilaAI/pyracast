@@ -50,6 +50,7 @@ from .inputs import (
     PreparedCall,
     PreparedEvidence,
     WeatherSite,
+    for_target,
     load_weather_history,
 )
 from .models import KeptPast
@@ -585,11 +586,12 @@ class Trial:
         known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
         state = self._resolve_state(site.facts.plant_id)
         for day in asked:
-            candidate = Candidate.of(PastInputs(site, day, known, cutoff), prepared)
+            selected = for_target(prepared, day)
+            candidate = Candidate.of(PastInputs(site, day, known, cutoff), selected)
             group[day] = candidate
             if state != "ready":
                 work.source[day] = state
-            elif answer := candidate.applied(prepared):
+            elif answer := candidate.applied(selected):
                 work.applied[day] = answer
                 work.source[day] = "kept"
             else:
@@ -669,8 +671,9 @@ class Trial:
             if candidate is None or past.fit != issue.SERVED[0].fit_on(day):
                 continue
             with suppress(Exception):
-                last = last_reading(prepared.record_for(day), day, prepared.unlearnt_hours)
-                candidate.keep(past, last, kept_weather_for(prepared, day))
+                selected = for_target(prepared, day)
+                last = last_reading(selected.record_for(day), day, selected.unlearnt_hours)
+                candidate.keep(past, last, kept_weather_for(selected, day))
 
     def verify(self) -> None:
         valid = True

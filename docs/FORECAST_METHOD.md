@@ -21,6 +21,10 @@ readings. [Forecast issuance](flows/forecast-issuance.md) covers timing and inpu
   dim hours unless storage or another source feeds the meter
   (`src/pyracast/method_forecasts/standing_hours.py`). A confirmed running plant's false zeros
   are excluded immediately and trigger recomputation. Corrections to positive production count.
+- A clock exclusion needs independent settled evidence of better day-ahead forecasts.
+  No offset is enabled. Only provisional hours remaining after the other exclusions can be
+  withheld. They age the readings. Replay follows the recorded decision, including any
+  return to ordinary history to preserve issuance.
 - `pyracast.plants.layout.method_cap_mw` caps all arrays together each day. Net export uses
   the lower known export or inverter limit. AC generation uses inverter capacity.
   Changing the undated `measurement_basis` recaps all history. Individual inverter clipping

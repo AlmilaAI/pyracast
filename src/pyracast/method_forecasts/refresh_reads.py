@@ -17,7 +17,13 @@ from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, MeterWithdrawal
+from pyracast.metering.models import (
+    EpiasConnection,
+    EpiasConnectionRevision,
+    EpiasMeterEvidence,
+    EpiasSnapshot,
+    MeterWithdrawal,
+)
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import usable_history_start
@@ -53,6 +59,7 @@ from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import SAME_DAY_ONLY, covers
 from pyracast.weather_centres.runs import Source, bid_run
 
+from . import provisional_clock
 from .assemble import CoverageIndex, canonical_json
 from .centre_weather import sources_of
 from .gate import target_candidates
@@ -80,6 +87,11 @@ def _weather_pins() -> JSONObject:
         calculation="inputs__calculation",
         incident_revision_ids="inputs__incident_revision_ids",
         capacity_id="capacity_id",
+        **(
+            {"meter_sha256": "inputs__meter_sha256", "age_hours_sha256": "inputs__age_hours_sha256"}
+            if provisional_clock.PROVEN_OFFSETS
+            else {}
+        ),
     )
 
 
@@ -186,6 +198,59 @@ def _meters(ids: Collection[int], before: date, now: datetime) -> dict[int, list
     return {pk: meter for pk, *meter in rows}
 
 
+def _clock_state(
+    result: Mapping[int, Meter],
+    history: Mapping[int, date],
+    plants: list[int],
+    recent: date,
+    now: datetime,
+    key: str,
+) -> None:
+    # A late edition can replace a pair anywhere in learning history. Invalidate on
+    # arrival, leaving identity checks and the hourly arrays to preparation.
+    scopes: dict[date, list[int]] = defaultdict(list)
+    for pk in plants:
+        scopes[history[pk]].append(pk)
+    included = Q()
+    for start, ids in scopes.items():
+        included |= Q(configuration__plant_id__in=ids, target_date__gte=start)
+    signature = db.Func(
+        "content_sha256", "pk", function="hashtextextended", output_field=db.BigIntegerField()
+    )
+    older = (
+        EpiasSnapshot.objects.filter(
+            included,
+            target_date__lt=recent,
+            available_at__lte=now,
+            collected_at__lte=now,
+            configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+        .values("configuration__plant_id")
+        .annotate(value=BitXor(signature), arrival=db.Max("available_at"))
+    )
+    for group in older:
+        meter = result[group["configuration__plant_id"]]
+        meter.values[key] ^= group["value"]
+        meter.arrivals[key] = max(meter.arrivals.get(key, group["arrival"]), group["arrival"])
+    facts = EpiasMeterEvidence.objects.filter(
+        connection__plant_id=OuterRef("pk"), effective_at__lte=now, known_at__lte=now
+    ).order_by("-effective_at", "-known_at", "-pk")
+    capacity = PlantCapacity.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now).order_by(
+        "-revision"
+    )
+    for pk, *identity in Plant.objects.filter(pk__in=plants).values_list(
+        "pk",
+        "current_configuration_id",
+        "region__latitude",
+        "region__longitude",
+        db.Subquery(facts.values("pk")[:1]),
+        db.Subquery(capacity.values("pk")[:1]),
+    ):
+        result[pk].values[key] ^= _digest(
+            (provisional_clock.RULE, sorted(provisional_clock.PROVEN_OFFSETS), identity)
+        )
+
+
 def meter_states(
     history: Mapping[int, date], today: date, now: datetime, basis: Mapping[int, str | None]
 ) -> dict[int, Meter]:
@@ -237,6 +302,8 @@ def meter_states(
         configuration__plant_id__in=net,
         configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
     )
+    if provisional_clock.PROVEN_OFFSETS and net:
+        _clock_state(result, history, net, recent, now, before_yesterday)
     # Only partitions affected by withdrawals need their individual hours.
     ranked = (
         rank_meter_snapshots(published, max(recent, min(history.values())), today - DAY)
@@ -264,7 +331,12 @@ def meter_states(
             arrival = max(row.available_at, row.collected_at)
             meter = result[pk]
             key = day.isoformat()
-            meter.values[key] = meter.values.get(key, 0) ^ _digest((kind, digest))
+            token = (
+                (kind, digest, row.pk, row.configuration_id)
+                if provisional_clock.PROVEN_OFFSETS
+                else (kind, digest)
+            )
+            meter.values[key] = meter.values.get(key, 0) ^ _digest(token)
             meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
     return result
 
