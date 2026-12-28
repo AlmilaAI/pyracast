@@ -189,11 +189,16 @@ async function setupPage(
         ) =>
             | { status: number; json: unknown }
             | Promise<{ status: number; json: unknown }>;
-        exportHandler?: () => { status: number; json: unknown };
+        exportHandler?: (
+            url: string,
+        ) =>
+            | { status: number; json: unknown }
+            | Promise<{ status: number; json: unknown }>;
         date?: string;
     },
 ) {
     const returnHoursCalls: string[] = [];
+    const forecastCalls: string[] = [];
     await page.clock.setFixedTime(new Date(NOW_ISO));
     await page.addInitScript(() => {
         const log: string[] = [];
@@ -224,12 +229,13 @@ async function setupPage(
         return route.fulfill({ status: answer.status, json: answer.json });
     });
     if (exportHandler) {
-        await page.route("**/plants/21/forecast/export/**", (route) => {
-            const answer = exportHandler();
+        await page.route("**/plants/21/forecast/export/**", async (route) => {
+            const answer = await exportHandler(route.request().url());
             return route.fulfill({ status: answer.status, json: answer.json });
         });
     }
     await page.route("**/plants/21/forecast/?*", (r) => {
+        forecastCalls.push(r.request().url());
         const res = forecastBody(r.request().url());
         return r.fulfill({ status: res.status ?? 200, json: res.json });
     });
@@ -238,7 +244,7 @@ async function setupPage(
     await expect(
         page.getByRole("heading", { name: title, exact: true }),
     ).toBeVisible();
-    return { returnHoursCalls };
+    return { returnHoursCalls, forecastCalls };
 }
 
 browserTest(
@@ -642,6 +648,219 @@ browserTest(
         expect(lines[11]).toBe("2.000"); // 11:00: Station 2 back
         expect(lines[12]).toBe("2.000"); // 12:00: Station 2 only (NOT 5.000!)
         expect(lines[13]).toBe("5.000"); // 13:00: both back
+    },
+);
+
+browserTest(
+    "holding Copy trial across a forecast poll (pointer or Space) writes nothing until a fresh press",
+    async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        let stamp = "aaaaaaaaaaaaaaaa";
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({
+                json: dayForecast(DAY, {
+                    normalAt: () => 5,
+                    stoppedAt: () => 0,
+                    otherAt: () => 5,
+                    otherAssumption: "outage_over",
+                    returnHoursAvailable: true,
+                    figureStamp: stamp,
+                }),
+            }),
+            returnHoursHandler: (url) => {
+                const choice = Number(
+                    new URL(url).searchParams.get("return_at") ?? "0",
+                );
+                return {
+                    status: 200,
+                    json: {
+                        figure_stamp: stamp,
+                        trial: trialPayload(DAY, choice, "en"),
+                    },
+                };
+            },
+        });
+
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        // 1. Pointer down on Copy trial (11:00, 25.00 MWh) -> poll changes stamp -> pointer up writes nothing.
+        await toggle.click();
+        await page
+            .getByRole("combobox", { name: "Return hour" })
+            .selectOption({ label: "11:00" });
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        const trialCopy = page.getByRole("button", {
+            name: "Copy trial (24 hours, MWh)",
+        });
+        const box = await trialCopy.boundingBox();
+        expect(box).not.toBeNull();
+        await page.mouse.move(
+            box!.x + box!.width / 2,
+            box!.y + box!.height / 2,
+        );
+        await page.mouse.down();
+        stamp = "bbbbbbbbbbbbbbbb";
+        await page.clock.fastForward(125_000);
+        const recordedCopy = page.getByRole("button", {
+            name: "Copy 24 hours (MWh)",
+        });
+        await expect(recordedCopy).toBeVisible();
+        await page.mouse.up();
+        expect(await copied(page)).toEqual([]);
+
+        // A fresh click on the newly labelled button copies the recorded forecast.
+        await recordedCopy.click();
+        expect(await copied(page)).toHaveLength(1);
+        expect((await copied(page))[0]!.split("\n")[12]).toBe("0.000");
+
+        // 2. Space down on Copy trial -> poll changes stamp -> Space up writes nothing.
+        await toggle.click();
+        await page
+            .getByRole("combobox", { name: "Return hour" })
+            .selectOption({ label: "11:00" });
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        await trialCopy.focus();
+        await page.keyboard.down("Space");
+        stamp = "cccccccccccccccc";
+        await page.clock.fastForward(125_000);
+        await expect(recordedCopy).toBeVisible();
+        await page.keyboard.up("Space");
+        expect(await copied(page)).toHaveLength(1);
+
+        // A fresh Space press on the newly labelled button copies cleanly.
+        await recordedCopy.focus();
+        await page.keyboard.press("Space");
+        expect(await copied(page)).toHaveLength(2);
+    },
+);
+
+browserTest(
+    "delayed 409 from a previous forecast stamp (return-hours or Excel) leaves the newer trial intact",
+    async ({ page }) => {
+        let stamp = "aaaaaaaaaaaaaaaa";
+        let releaseTrialA: (() => void) | null = null;
+        let releaseExcelB: (() => void) | null = null;
+        const { forecastCalls } = await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({
+                json: dayForecast(DAY, {
+                    normalAt: () => 5,
+                    stoppedAt: () => 0,
+                    otherAt: () => 5,
+                    otherAssumption: "outage_over",
+                    returnHoursAvailable: true,
+                    figureStamp: stamp,
+                }),
+            }),
+            returnHoursHandler: async (url) => {
+                const parsed = new URL(url);
+                const expected = parsed.searchParams.get("expected_stamp");
+                const choice = Number(
+                    parsed.searchParams.get("return_at") ?? "0",
+                );
+                if (expected === "aaaaaaaaaaaaaaaa" && choice === 6) {
+                    await new Promise<void>((resolve) => {
+                        releaseTrialA = resolve;
+                    });
+                    return { status: 409, json: { code: "conflict" } };
+                }
+                return {
+                    status: 200,
+                    json: {
+                        figure_stamp: stamp,
+                        trial: trialPayload(DAY, choice, "en"),
+                    },
+                };
+            },
+            exportHandler: async (url) => {
+                const expected = new URL(url).searchParams.get(
+                    "expected_stamp",
+                );
+                if (expected === "bbbbbbbbbbbbbbbb") {
+                    await new Promise<void>((resolve) => {
+                        releaseExcelB = resolve;
+                    });
+                    return { status: 409, json: { code: "conflict" } };
+                }
+                return { status: 409, json: { code: "conflict" } };
+            },
+        });
+
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        // Part 1: Hold stamp A's 13:00 return-hours request -> poll installs B -> open B & pick 11:00.
+        await toggle.click();
+        await page
+            .getByRole("combobox", { name: "Return hour" })
+            .selectOption({ label: "13:00" });
+        await expect.poll(() => releaseTrialA !== null).toBe(true);
+
+        stamp = "bbbbbbbbbbbbbbbb";
+        await page.clock.fastForward(125_000);
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await toggle.click();
+        const select = page.getByRole("combobox", { name: "Return hour" });
+        await select.selectOption({ label: "11:00" });
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        const callsBeforeTrial409 = forecastCalls.length;
+
+        // Release stamp A's 409 -> B stays open at 11:00 with 25.00 MWh, zero extra forecast reads, copy intact.
+        releaseTrialA!();
+        await page.waitForTimeout(150);
+        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        await expect(select).toHaveValue("4");
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                "The forecast changed. Refresh to try return hours.",
+            ),
+        ).toHaveCount(0);
+        expect(forecastCalls.length).toBe(callsBeforeTrial409);
+        await page
+            .getByRole("button", { name: "Copy trial (24 hours, MWh)" })
+            .click();
+        expect((await copied(page)).at(-1)!.split("\n")[11]).toBe("5.000");
+
+        // Part 2: Hold stamp B's Excel download -> poll installs C (25s later, before 60s timeout) -> open C & pick 11:00.
+        await page.clock.fastForward(100_000);
+        await page.getByRole("button", { name: "Download Excel" }).click();
+        await expect.poll(() => releaseExcelB !== null).toBe(true);
+
+        stamp = "cccccccccccccccc";
+        await page.clock.fastForward(25_000);
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await toggle.click();
+        await page
+            .getByRole("combobox", { name: "Return hour" })
+            .selectOption({ label: "11:00" });
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        const callsBeforeExcel409 = forecastCalls.length;
+
+        // Release stamp B's Excel 409 -> C stays open at 11:00 with 25.00 MWh, no conflict notice, no extra read.
+        releaseExcelB!();
+        await page.waitForTimeout(150);
+        await expect(toggle).toHaveAttribute("aria-expanded", "true");
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toHaveValue("4");
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+        expect(forecastCalls.length).toBe(callsBeforeExcel409);
+        await page
+            .getByRole("button", { name: "Copy trial (24 hours, MWh)" })
+            .click();
+        expect((await copied(page)).at(-1)!.split("\n")[11]).toBe("5.000");
     },
 );
 

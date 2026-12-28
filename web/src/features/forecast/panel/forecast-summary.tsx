@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
@@ -19,6 +19,7 @@ import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
 import { needsLongerFile, planColumn } from "../day-forecast";
 import { DayOutages } from "./day-outages";
+import { forecastQuery } from "./return-hour-trial";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
@@ -56,50 +57,44 @@ function ForecastExport({
     const locale = useLocale();
     const plant = useExportPlant();
     const scopeKey = `${forecast.plant_id ?? plant.id}|${forecast.date}`;
+    const stampKey = `${scopeKey}|${forecast.figure_stamp ?? ""}`;
     const [status, setStatus] = useState<{
         scopeKey: string;
+        stampKey: string;
         kind: "idle" | "preparing" | "changed" | "failed";
-    }>({ scopeKey, kind: "idle" });
-    const state = status.scopeKey === scopeKey ? status.kind : "idle";
-    const running = useRef(false);
+    }>({ scopeKey, stampKey, kind: "idle" });
+    const state =
+        status.scopeKey !== scopeKey ||
+        (status.kind !== "changed" && status.stampKey !== stampKey)
+            ? "idle"
+            : status.kind;
+    const currentKey = useRef(stampKey);
+    useEffect(() => {
+        currentKey.current = stampKey;
+    }, [stampKey]);
+    const runningKey = useRef<string | null>(null);
 
     async function download() {
-        if (disabled || running.current) return;
-        running.current = true;
-        setStatus({ scopeKey, kind: "preparing" });
+        if (disabled || runningKey.current === stampKey) return;
+        const requestKey = stampKey;
+        const mark = (kind: "idle" | "preparing" | "changed" | "failed") =>
+            setStatus({ scopeKey, stampKey: requestKey, kind });
+        runningKey.current = requestKey;
+        mark("preparing");
         try {
-            const selection = forecast.selection;
-            const manualId =
-                selection?.mode === "manual" && selection.forecast_id != null
-                    ? selection.forecast_id
-                    : undefined;
-            const selectionMode =
-                manualId === undefined && selection?.mode === "best"
-                    ? "best"
-                    : undefined;
             const url = apiUrl(forecastExportPath, {
                 path: {
                     tenant_id: plant.tenantId,
                     region_id: plant.regionId,
                     plant_id: forecast.plant_id ?? plant.id,
                 },
-                query: {
-                    date: forecast.date,
-                    resolution_minutes:
-                        result.resolution_minutes === 15 ? 15 : 60,
-                    ...(forecast.forecast_update?.showing_as_issued
+                query: forecastQuery(
+                    forecast,
+                    result.resolution_minutes === 15 ? 15 : 60,
+                    forecast.forecast_update?.showing_as_issued
                         ? { as_issued: true }
-                        : {}),
-                    ...(manualId !== undefined
-                        ? { forecast_id: manualId }
-                        : {}),
-                    ...(selectionMode !== undefined
-                        ? { selection_mode: selectionMode }
-                        : {}),
-                    ...(forecast.figure_stamp
-                        ? { expected_stamp: forecast.figure_stamp }
-                        : {}),
-                },
+                        : undefined,
+                ),
             });
             const fallback = forecastExportFilename(
                 plant,
@@ -108,17 +103,18 @@ function ForecastExport({
                 shownUpdateTime(forecast) ?? shownForecastTime(forecast),
             );
             await downloadServerWorkbook(url, locale, fallback);
-            setStatus({ scopeKey, kind: "idle" });
+            if (currentKey.current === requestKey) mark("idle");
         } catch (error) {
+            if (currentKey.current !== requestKey) return;
             if (error instanceof ApiError && error.status === 409) {
-                setStatus({ scopeKey, kind: "changed" });
+                mark("changed");
                 onConflict?.();
                 onRefresh?.();
             } else {
-                setStatus({ scopeKey, kind: "failed" });
+                mark("failed");
             }
         } finally {
-            running.current = false;
+            if (runningKey.current === requestKey) runningKey.current = null;
         }
     }
 
@@ -230,7 +226,7 @@ export function ForecastSummary({
             ? trial.planText
             : planColumn(forecast, plant.displayUnits, locale)
         : null;
-    const copyKey = `${forecast.plant_id}|${forecast.date}|${locale}|${trial ? `trial:${trial.choiceSummary}` : "forecast"}|${plan ?? ""}`;
+    const copyKey = `${forecast.plant_id}|${forecast.date}|${forecast.figure_stamp ?? ""}|${locale}|${trial ? `trial:${trial.choiceSummary}` : "forecast"}|${plan ?? ""}`;
     const [copyFeedback, setCopyFeedback] = useState<{
         key: string;
         kind: "copied" | "missing" | "failed";
@@ -320,6 +316,7 @@ export function ForecastSummary({
                     <div className="button-group">
                         {showCopyPlan && (
                             <button
+                                key={copyKey}
                                 type="button"
                                 className="button secondary"
                                 disabled={exportsWaiting || trialPending}

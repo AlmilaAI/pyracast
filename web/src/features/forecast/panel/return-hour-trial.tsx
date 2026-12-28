@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -18,11 +18,10 @@ const returnHoursPath =
 export type ReturnHourTrialData =
     components["schemas"]["ReturnHourTrialOutput"];
 
-function returnHoursQuery(
+export function forecastQuery(
     forecast: Forecast,
     resolutionMinutes: 15 | 60,
-    stamp: string,
-    returnAt?: string,
+    extra?: { return_at?: string; as_issued?: true },
 ) {
     const selection = forecast.selection;
     const manualId =
@@ -36,12 +35,15 @@ function returnHoursQuery(
     return {
         date: forecast.date,
         resolution_minutes: resolutionMinutes,
+        ...(extra?.as_issued ? { as_issued: true } : {}),
         ...(manualId !== undefined ? { forecast_id: manualId } : {}),
         ...(selectionMode !== undefined
             ? { selection_mode: selectionMode }
             : {}),
-        ...(stamp ? { expected_stamp: stamp } : {}),
-        ...(returnAt ? { return_at: returnAt } : {}),
+        ...(forecast.figure_stamp
+            ? { expected_stamp: forecast.figure_stamp }
+            : {}),
+        ...(extra?.return_at ? { return_at: extra.return_at } : {}),
     };
 }
 
@@ -130,19 +132,25 @@ export function useReturnHourTrial({
     const returnAt = activeChoices?.length
         ? activeChoices.join(",")
         : undefined;
-    const params = returnHoursQuery(
+    const params = forecastQuery(
         forecast,
         resolutionMinutes,
-        stamp,
-        returnAt,
+        returnAt ? { return_at: returnAt } : undefined,
     );
 
-    const retire = () => {
+    const currentScope = useRef(scopeKey);
+    useEffect(() => {
+        currentScope.current = scopeKey;
+    }, [scopeKey]);
+
+    const retire = (forScope = scopeKey, forStamp = stamp) => {
         queryClient.removeQueries({
-            queryKey: ["return-hours", owner, plantId, forecast.date, stamp],
+            queryKey: ["return-hours", owner, plantId, forecast.date, forStamp],
         });
-        setRetiredScope(scopeKey);
-        setPicked(null);
+        if (currentScope.current !== forScope) return false;
+        setRetiredScope(forScope);
+        setPicked((prev) => (prev?.key === forScope ? null : prev));
+        return true;
     };
 
     const query = useQuery({
@@ -172,15 +180,11 @@ export function useReturnHourTrial({
                     },
                     query: params,
                 });
-                if (!answer.trial) {
-                    retire();
-                    onRefresh?.();
-                }
+                if (!answer.trial && retire(scopeKey, stamp)) onRefresh?.();
                 return answer.trial ?? null;
             } catch (error) {
                 if (error instanceof ApiError && error.status === 409) {
-                    retire();
-                    onRefresh?.();
+                    if (retire(scopeKey, stamp)) onRefresh?.();
                     return null;
                 }
                 throw error;
@@ -207,7 +211,9 @@ export function useReturnHourTrial({
             });
         },
         retry: () => void query.refetch(),
-        retire,
+        retire: () => {
+            retire();
+        },
     };
 }
 
@@ -286,8 +292,9 @@ export function ReturnHourTrial({
             {!open && staleNotice}
             {open && (
                 <div id={panelId} className={styles.body}>
-                    {staleNotice}
-                    {!retired && failed && (
+                    {retired ? (
+                        staleNotice
+                    ) : failed ? (
                         <p className="fine" role="alert">
                             {t("trialFailed")}{" "}
                             <button
@@ -298,60 +305,67 @@ export function ReturnHourTrial({
                                 {t("trialRetry")}
                             </button>
                         </p>
-                    )}
-                    {!retired &&
-                        !failed &&
-                        shell &&
-                        shell.choices.length > 0 && (
-                            <div className={styles.controls}>
-                                {shell.outages.map((outage, index) => {
-                                    const selectId = `${baseId}-hour-${index}`;
-                                    const label = multi
-                                        ? `${outage.label} · ${t("returnHour")}`
-                                        : t("returnHour");
-                                    return (
-                                        <label
-                                            key={index}
-                                            htmlFor={selectId}
-                                            className={styles.field}
-                                        >
-                                            <span>{label}</span>
-                                            <select
-                                                id={selectId}
-                                                value={
-                                                    choices[index] ??
-                                                    outage.choice
-                                                }
-                                                onChange={(event) =>
-                                                    onSelect(
-                                                        index,
-                                                        event.target.value,
-                                                    )
-                                                }
+                    ) : (
+                        <>
+                            {shell && shell.choices.length > 0 && (
+                                <div className={styles.controls}>
+                                    {shell.outages.map((outage, index) => {
+                                        const selectId = `${baseId}-hour-${index}`;
+                                        return (
+                                            <label
+                                                key={index}
+                                                htmlFor={selectId}
+                                                className={styles.field}
                                             >
-                                                {shell.choices.map((choice) => (
-                                                    <option
-                                                        key={choice.value}
-                                                        value={choice.value}
-                                                    >
-                                                        {choice.label}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    {!retired && pending && (
-                        <p className="fine" role="status">
-                            {t("trialLoading")}
-                        </p>
-                    )}
-                    {!retired && !failed && totalText && (
-                        <p className={`fine ${styles.note}`}>
-                            {t("trialSummary", { total: totalText })}
-                        </p>
+                                                <span>
+                                                    {multi
+                                                        ? `${outage.label} · ${t("returnHour")}`
+                                                        : t("returnHour")}
+                                                </span>
+                                                <select
+                                                    id={selectId}
+                                                    value={
+                                                        choices[index] ??
+                                                        outage.choice
+                                                    }
+                                                    onChange={(event) =>
+                                                        onSelect(
+                                                            index,
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                >
+                                                    {shell.choices.map(
+                                                        (choice) => (
+                                                            <option
+                                                                key={
+                                                                    choice.value
+                                                                }
+                                                                value={
+                                                                    choice.value
+                                                                }
+                                                            >
+                                                                {choice.label}
+                                                            </option>
+                                                        ),
+                                                    )}
+                                                </select>
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                            {pending && (
+                                <p className="fine" role="status">
+                                    {t("trialLoading")}
+                                </p>
+                            )}
+                            {totalText && (
+                                <p className={`fine ${styles.note}`}>
+                                    {t("trialSummary", { total: totalText })}
+                                </p>
+                            )}
+                        </>
                     )}
                 </div>
             )}
