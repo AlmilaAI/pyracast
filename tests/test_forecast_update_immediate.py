@@ -1,19 +1,27 @@
 import json
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import connections, transaction
+from django.db import connection, connections, transaction
+from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
+from dramatiq import Actor
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.background.admission import try_forward_update_lock
 from pyracast.change_requests.models import IncidentChangeAction
 from pyracast.change_requests.operations import approve_request, submit_incident
 from pyracast.change_requests.preparation import decision_context, digest
@@ -26,24 +34,34 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
 )
 from pyracast.incidents.candidates import RejectCandidate, review_candidate
-from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
+from pyracast.incidents.models import (
+    IncidentRevision,
+    OutageCandidate,
+    OutageCandidateKind,
+    OutageReviewStatus,
+)
 from pyracast.incidents.operations import (
     finish_incident,
+    lock_incident_plant,
     move_end_from_production,
     save_incident,
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
 from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
-from pyracast.method_forecasts import morning_turns
+from pyracast.method_forecasts import morning_turns, open_stop_runtime
 from pyracast.method_forecasts.background_admission import (
     Resource,
+    forecast_updates_in_flight,
     forward_update_active,
     may_prepare_past,
     may_start,
 )
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.forecast_update_observation import Observation, observe
 from pyracast.method_forecasts.forecast_update_reconcile import (
+    RECONCILE_LOCK_MILLISECONDS,
+    RECONCILE_SECONDS,
     reconcile_forecast_updates,
     reconcile_forward_plant,
 )
@@ -51,9 +69,10 @@ from pyracast.method_forecasts.forecast_update_runtime import (
     _claim_state,
     deliver_forecast_update,
 )
+from pyracast.method_forecasts.forecast_update_scope import CallKey, PlantAssessment
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.retrospective_throttle import customer_work_held
-from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.runtime import deliver_method_issue, lock_plant_for_forecast
 from pyracast.notifications.models import (
     DEFAULT_SEND_TIME,
     ForecastUpdates,
@@ -79,6 +98,7 @@ from pyracast.plants.models import (
     Plant,
 )
 from pyracast.regions.customer_order import CustomerRank
+from tests.support.concurrency import _backend_pid, _waits_for, committed_elsewhere
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.forecast_replay import (
     DAY,
@@ -95,6 +115,7 @@ from tests.support.method_issues import (
     sample_stages,
 )
 from tests.support.rabbitmq import FakeRabbitmq, install_fake_rabbitmq
+from tests.support.trash_operations import sibling_plant
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
@@ -557,6 +578,8 @@ def test_two_people_concurrently_never_lose_last_edit(
     t_b.start()
     t_a.join(timeout=15)
     t_b.join(timeout=15)
+    assert not t_a.is_alive()
+    assert not t_b.is_alive()
     assert errors == []
 
     # Drain any dispatched forward updates; the committed version must reflect BOTH outages.
@@ -666,6 +689,12 @@ def test_ten_plants_entered_in_a_row_chain_without_waiting_for_round(
             effect="reduced_capacity",
             panels_mw=50.0,
         )
+
+    with CaptureQueriesContext(connection) as queries:
+        assert reconcile_forward_plant(plants[0].plant.pk, now)
+    assert len(queries) <= 21
+    locks = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"]]
+    assert ["NOWAIT" in sql for sql in locks] == [False, False, False, True]
 
     # Single-flight lock: only ONE forward update was published initially.
     queue = _pop_method_state_ids(server)
@@ -915,10 +944,6 @@ def test_reconcile_forward_plant_edge_branches_and_deploy_recovery(
         )
         == 1
     )
-    # Forward claim skips quietly when FORWARD_UPDATE_LOCK is busy.
-    with patch.object(runtime_mod, "try_forward_update_lock", return_value=False):
-        assert _claim_state(state.pk, ForecastUpdateLane.FORWARD) is None
-
     deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
     assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
 
@@ -938,64 +963,35 @@ def test_reconcile_forward_plant_edge_branches_and_deploy_recovery(
 def test_consumed_message_during_second_edit_lock_never_stalls_forward_dispatch(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    import psycopg
-    from django.db import connection
-
     server = install_fake_rabbitmq(monkeypatch)
     rp = _seed_plant(monkeypatch, settings, label="imm_lock_consume")
-    t0 = LIVE_SLOT + timedelta(hours=1)
+    now = LIVE_SLOT + HOUR
     start, end = local_day_bounds(FIRST, ZONE)
+    inc = rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=75.0)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
 
-    # Edit #1 commits and dispatches message M1.
-    inc = rp.outage(start, end, recorded_at=t0, effect="reduced_capacity", panels_mw=75.0)
-    first_sent = _pop_method_state_ids(server)
-    assert len(first_sent) == 1
-    state_id = first_sent[0]
-
-    # Edit #2 updates the row; simulate M1 arriving at the worker while Edit #2 holds the row lock
-    # (worker hits skip_locked and drops M1). Edit #2 must clear dispatched_at and send M2 at once.
-    t1 = t0 + timedelta(seconds=5)
-    rp.at(t1)
-    original_apply = reconcile_mod._apply_page
-    worker_skipped = False
-
-    def apply_while_worker_races(*args: object, **kwargs: object) -> None:
-        nonlocal worker_skipped
-        original_apply(*args, **kwargs)  # type: ignore[arg-type]
-        if not worker_skipped:
-            worker_skipped = True
-            params = connection.get_connection_params()
-            with psycopg.connect(**params, autocommit=False) as other, other.cursor() as cur:
-                cur.execute(
-                    "SELECT id FROM plants_forecastupdatestate "
-                    "WHERE id = %s FOR UPDATE SKIP LOCKED",
-                    (state_id,),
-                )
-                assert cur.fetchone() is None
-
-    monkeypatch.setattr(reconcile_mod, "_apply_page", apply_while_worker_races)
+    rp.at(now + timedelta(seconds=5))
     inc.refresh_from_db()
-    save_incident(
-        WorkspaceMember(rp.system.member),
-        rp.system.tenant.pk,
-        rp.system.region.pk,
-        rp.plant.pk,
-        incident_id=inc.pk,
-        expected_revision=inc.revision,
-        kind="grid",
-        title="Export restricted",
-        notes="",
-        starts_at=start,
-        ends_at=end,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=55.0,
-    )
-    assert worker_skipped is True
-    # Must have published a fresh message immediately rather than stalling 300 s!
-    second_sent = _pop_method_state_ids(server)
-    assert second_sent == [state_id]
-    deliver_forecast_update(second_sent[0], lane=ForecastUpdateLane.FORWARD)
+    with _consume_during_apply(server) as consumed:
+        save_incident(
+            WorkspaceMember(rp.system.member),
+            rp.system.tenant.pk,
+            rp.system.region.pk,
+            rp.plant.pk,
+            incident_id=inc.pk,
+            expected_revision=inc.revision,
+            kind="grid",
+            title="Export restricted",
+            notes="",
+            starts_at=start,
+            ends_at=end,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=55.0,
+        )
+    assert consumed == [state.pk]
+    assert _pop_method_state_ids(server) == [state.pk]
+    deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
     assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
 
 
@@ -1003,7 +999,6 @@ def test_table_lock_during_publish_never_fails_committed_edit(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     import psycopg
-    from django.db import connection
 
     install_fake_rabbitmq(monkeypatch)
     rp = _seed_plant(monkeypatch, settings, label="imm_table_lock")
@@ -1180,3 +1175,389 @@ def test_multi_period_submission_and_partial_return_wake_once(
         ends_at=t1,
     )
     assert reconcile_calls == 1
+
+
+def _lock_limit() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT setting::int FROM pg_settings WHERE name = 'lock_timeout'")
+        return int(cursor.fetchone()[0])
+
+
+@pytest.mark.usefixtures("real_lock_budget")
+@pytest.mark.parametrize(("assessment", "retry_limits"), [(0.0, [187, 125]), (1.8125, [125, 62])])
+def test_reconcile_forward_plant_stops_retrying_after_two_stale_observations(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    assessment: float,
+    retry_limits: list[int],
+) -> None:
+    install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_stale_cap")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=t0)
+    elapsed = 0.0
+    limits: list[int] = []
+    observations: list[int] = []
+
+    def always_changing(plant: Plant, now: datetime) -> Observation:
+        nonlocal elapsed
+        observations.append(_lock_limit())
+        if len(observations) == 3:
+            elapsed += assessment
+        return replace(observe(plant, now), dirty=t0 + timedelta(seconds=len(observations)))
+
+    def lock(tenant_id: int, region_id: int, plant_id: int) -> Plant | None:
+        nonlocal elapsed
+        limits.append(_lock_limit())
+        # One sixteenth of a second is exact and tests rounding down to whole milliseconds.
+        elapsed += 0.0625
+        limits.append(_lock_limit())
+        return lock_plant_for_forecast(tenant_id, region_id, plant_id)
+
+    monkeypatch.setattr(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(reconcile_mod, "observe", always_changing)
+    monkeypatch.setattr(reconcile_mod, "lock_plant_for_forecast", lock)
+    assert reconcile_forward_plant(rp.plant.pk, t0) is False
+    assert observations == [1, 1, 1, 1]
+    assert limits == [250, 187, *retry_limits]
+
+
+@pytest.fixture
+def real_lock_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reconcile_mod, "time", time)
+    monkeypatch.setattr(reconcile_mod, "RECONCILE_LOCK_MILLISECONDS", RECONCILE_LOCK_MILLISECONDS)
+    monkeypatch.setattr(reconcile_mod, "RECONCILE_SECONDS", RECONCILE_SECONDS)
+
+
+def _blocked_by_this_transaction(waiter: int, task: Future[None]) -> bool:
+    holder = _backend_pid()
+    limit = time.monotonic() + 10
+    while not task.done():
+        if _waits_for(holder, waiter):
+            return True
+        assert time.monotonic() < limit
+    return False
+
+
+@contextmanager
+def _committed_edit(rp: ReplayPlant, now: datetime) -> Iterator[Callable[[], None]]:
+    committed, resume = threading.Event(), threading.Event()
+    writer_pid = 0
+    blocked = False
+    check = open_stop_runtime.check_changed_plant
+
+    def pause(plant_id: int) -> None:
+        nonlocal writer_pid
+        writer_pid = _backend_pid()
+        committed.set()
+        assert resume.wait(timeout=10)
+        check(plant_id)
+
+    def write() -> None:
+        try:
+            start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+            rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=40.0)
+        finally:
+            connections.close_all()
+
+    def resume_writer() -> None:
+        nonlocal blocked
+        resume.set()
+        blocked = _blocked_by_this_transaction(writer_pid, writer)
+
+    with ThreadPoolExecutor(1) as pool:
+        with patch.object(open_stop_runtime, "check_changed_plant", pause):
+            writer = pool.submit(write)
+            ready = committed.wait(timeout=10)
+        try:
+            assert ready
+            yield resume_writer
+        finally:
+            resume.set()
+            writer.result(timeout=10)
+    assert blocked
+
+
+def _drain_forward_updates(rp: ReplayPlant, server: FakeRabbitmq) -> None:
+    states = list(ForecastUpdateState.objects.filter(plant=rp.plant).order_by("call_scope"))
+    assert [(s.call_scope, s.attempts) for s in states] == [("ahead", 0), ("today", 0)]
+    with _one_calculation_per_target(rp):
+        for state in states:
+            assert _pop_method_state_ids(server) == [state.pk]
+            deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+            deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+    assert _pop_method_state_ids(server) == []
+
+
+@contextmanager
+def _one_calculation_per_target(rp: ReplayPlant) -> Iterator[None]:
+    with patch.object(runtime_mod, "_recalculate", wraps=runtime_mod._recalculate) as calculate:
+        yield
+    assert [call.args[1].focus_date for call in calculate.call_args_list] == [
+        FIRST,
+        LIVE_SLOT.date(),
+    ]
+    revisions = sorted(
+        IncidentRevision.objects.filter(incident__plant=rp.plant)
+        .order_by("incident_id", "-revision")
+        .distinct("incident_id")
+        .values_list("pk", flat=True)
+    )
+    for day in (FIRST, LIVE_SLOT.date()):
+        version = MethodIssueVersion.objects.get(issue=rp.issue_on(day))
+        assert version.incident_revision_ids == revisions
+
+
+@pytest.mark.usefixtures("real_lock_budget")
+def test_committed_outage_wakes_behind_stop_worker(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_stop_lock")
+    now = LIVE_SLOT + HOUR
+    with _committed_edit(rp, now) as resume_writer, transaction.atomic():
+        open_stop_runtime.check_open_stops(now)
+        resume_writer()
+    _drain_forward_updates(rp, server)
+
+
+@contextmanager
+def _consume_while_locked(server: FakeRabbitmq) -> Iterator[int]:
+    worker_pid: Future[int] = Future()
+    (state_id,) = _pop_method_state_ids(server)
+
+    def deliver() -> None:
+        try:
+            worker_pid.set_result(_backend_pid())
+            deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool:
+        delivery = pool.submit(deliver)
+        blocked = _blocked_by_this_transaction(worker_pid.result(timeout=10), delivery)
+        yield state_id
+        delivery.result(timeout=10)
+        assert blocked
+
+
+@pytest.mark.parametrize("priority", ["morning", "running"])
+def test_reserved_delivery_yields_to_work_committed_while_waiting(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, priority: str
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_yield")
+    now = LIVE_SLOT + HOUR
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60.0)
+    with ExitStack() as stack, transaction.atomic():
+        assert try_forward_update_lock()
+        if priority == "morning":
+            pending_slot(rp.plant, now)
+        else:
+            today = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="today")
+            assert _claim_state(today.pk, ForecastUpdateLane.FORWARD) is not None
+        consumed = stack.enter_context(_consume_while_locked(server))
+    row = ForecastUpdateState.objects.get(pk=consumed)
+    assert row.dispatched_at is None
+    assert row.attempts == 0
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    assert _pop_method_state_ids(server) == []
+
+
+@pytest.mark.parametrize(("elapsed", "limits"), [(0.125, [125]), (0.250, [])])
+def test_consumed_reservation_is_released_when_the_lane_wait_runs_out(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, elapsed: float, limits: list[int]
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_lane_limit")
+    now = LIVE_SLOT + HOUR
+    start, end = local_day_bounds(FIRST, ZONE)
+    rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=60.0)
+    (state_id,) = _pop_method_state_ids(server)
+    clock = SimpleNamespace(monotonic=lambda: 0.0)
+
+    lock_lane = runtime_mod._lock_forward_lane
+    observed: list[int] = []
+
+    def try_lane() -> bool:
+        clock.monotonic = lambda: elapsed
+        return try_forward_update_lock()
+
+    def wait_for_lane() -> bool:
+        observed.append(_lock_limit())
+        return lock_lane()
+
+    with (
+        transaction.atomic(),
+        patch.object(runtime_mod, "try_forward_update_lock", try_lane),
+        patch.object(runtime_mod, "_lock_forward_lane", wait_for_lane),
+        patch.object(runtime_mod, "time", clock),
+    ):
+        assert try_forward_update_lock()
+        committed_elsewhere(
+            lambda: deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
+        )
+    assert observed == limits
+    row = ForecastUpdateState.objects.get(pk=state_id)
+    assert row.dispatched_at is None
+    assert row.attempts == 0
+    assert publish_forward_forecast_updates(now) == 1
+    assert _pop_method_state_ids(server) == [state_id]
+
+
+@contextmanager
+def _consume_during_apply(server: FakeRabbitmq) -> Iterator[list[int]]:
+    holder = threading.get_ident()
+    apply = reconcile_mod._apply_page
+    sent: list[int] = []
+
+    def apply_and_consume(
+        plant: Plant, now: datetime, keys: Sequence[CallKey], result: PlantAssessment
+    ) -> None:
+        apply(plant, now, keys, result)
+        if threading.get_ident() == holder:
+            sent.append(stack.enter_context(_consume_while_locked(server)))
+
+    with ExitStack() as stack, patch.object(reconcile_mod, "_apply_page", apply_and_consume):
+        yield sent
+    assert len(sent) == 1
+
+
+@contextmanager
+def _consume_during_dispatch(server: FakeRabbitmq) -> Iterator[list[int]]:
+    holder = threading.get_ident()
+    both_ready = threading.Barrier(2)
+    published = threading.Event()
+    sent: list[int] = []
+    counts: list[int] = []
+
+    def consume(now: datetime, lane: ForecastUpdateLane) -> QuerySet[ForecastUpdateState]:
+        if threading.get_ident() == holder:
+            sent.append(stack.enter_context(_consume_while_locked(server)))
+        return forecast_updates_in_flight(now, lane)
+
+    def ordered(actor: Actor[[int], None], *, now: datetime | None = None) -> int:
+        if published.is_set():
+            return dispatch_forward_forecast_updates(actor, now=now)
+        both_ready.wait(timeout=10)
+        if threading.get_ident() != holder:
+            count = dispatch_forward_forecast_updates(actor, now=now)
+            counts.append(count)
+            published.set()
+            return count
+        if not published.wait(timeout=10):
+            raise TimeoutError("The newer edit did not finish dispatching")
+        with patch.object(bg_mod, "forecast_updates_in_flight", consume):
+            count = dispatch_forward_forecast_updates(actor, now=now)
+        counts.append(count)
+        return count
+
+    with ExitStack() as stack, patch.object(bg_mod, "dispatch_forward_forecast_updates", ordered):
+        yield sent
+    assert counts == [1, 0]
+    assert len(sent) == 1
+
+
+@pytest.mark.usefixtures("real_lock_budget")
+@pytest.mark.parametrize("scenario", ["earlier-edit", "sweep", "delivery", "publishers"])
+def test_stale_reconcile_releases_the_waiting_edit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, scenario: str
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_stale_lock")
+    now = LIVE_SLOT + HOUR
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    sweep = scenario == "sweep"
+    holder = threading.get_ident()
+    observations: list[Observation] = []
+    resume_writer: Callable[[], None]
+
+    def overlap(plant: Plant, moment: datetime) -> Observation:
+        nonlocal resume_writer
+        seen = observe(plant, moment)
+        if threading.get_ident() == holder:
+            observations.append(seen)
+            if len(observations) == 1:
+                resume_writer = stack.enter_context(_committed_edit(rp, now))
+            elif len(observations) == 2:
+                resume_writer()
+            elif len(observations) == 3 and scenario == "delivery":
+                # Finish the newer edit's publish before the older edit takes its second lock.
+                stack.close()
+        return seen
+
+    def first_edit() -> None:
+        rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60.0)
+
+    with ExitStack() as stack, patch.object(reconcile_mod, "observe", overlap):
+        if sweep:
+            with patch.object(bg_mod, "reconcile_forward_plant", return_value=False):
+                first_edit()
+            assert not reconcile_forecast_updates(now)
+        elif scenario in ("delivery", "publishers"):
+            consume = _consume_during_apply if scenario == "delivery" else _consume_during_dispatch
+            with _one_calculation_per_target(rp):
+                with consume(server) as consumed:
+                    first_edit()
+                assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+                today = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="today")
+                assert _pop_method_state_ids(server) == [today.pk]
+                for state_id in (consumed[0], today.pk, today.pk):
+                    deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
+                assert _pop_method_state_ids(server) == []
+        else:
+            first_edit()
+    assert observations[0] != observations[1]
+    assert observations[2:] == ([] if sweep else [observations[1]] * 2)
+    assert IncidentRevision.objects.filter(incident__plant=rp.plant).count() == 2
+    if scenario in ("earlier-edit", "sweep"):
+        _drain_forward_updates(rp, server)
+
+
+@pytest.mark.usefixtures("real_lock_budget")
+@pytest.mark.parametrize("rollback", [False, True], ids=["commit", "rollback"])
+def test_meter_changes_the_end_while_the_committed_edit_waits(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, rollback: bool
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_meter_lock", with_morning=False)
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    stop = rp.outage(start, None, recorded_at=LIVE_SLOT - HOUR)
+    rp.morning()
+    now = LIVE_SLOT + 4 * HOUR
+    with _committed_edit(rp, now) as resume_writer, transaction.atomic():
+        plant = lock_incident_plant(rp.system.tenant.pk, rp.system.region.pk, rp.plant.pk)
+        move_end_from_production(plant, stop, start + 10 * HOUR)
+        resume_writer()
+        transaction.set_rollback(rollback)
+    assert stop.revisions.count() == (1 if rollback else 2)
+    _drain_forward_updates(rp, server)
+
+
+@pytest.mark.usefixtures("real_lock_budget")
+def test_held_region_releases_the_workspace_and_leaves_the_update_for_the_round(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_held")
+    other = sibling_plant(rp.system)
+    tenant_id = rp.system.tenant.pk
+    now = LIVE_SLOT + HOUR
+
+    def lock_sibling() -> Plant | None:
+        return lock_plant_for_forecast(tenant_id, other.region_id, other.pk)
+
+    with transaction.atomic(), _committed_edit(rp, now) as resume_writer:
+        lock_incident_plant(tenant_id, rp.system.region.pk, rp.plant.pk)
+        resume_writer()
+        assert committed_elsewhere(lock_sibling) == other
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert _pop_method_state_ids(server) == []
+    later = now + timedelta(seconds=30)
+    rp.at(later)
+    assert reconcile_forecast_updates(later)
+    assert publish_forward_forecast_updates(later) == 1
+    _drain_forward_updates(rp, server)
