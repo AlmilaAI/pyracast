@@ -154,10 +154,7 @@ export function SettingsSection({
                             />
                         )}
                         {canManage && (
-                            <SnowClearing
-                                scope={scope}
-                                editable={intervalEditable}
-                            />
+                            <SnowClearing scope={scope} editable={editable} />
                         )}
                         {editable && (
                             <PlantCode
