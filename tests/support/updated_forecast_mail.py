@@ -19,6 +19,7 @@ from pyracast.notifications.operations import AddressChoice
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row, Values
 from pyracast.plants.models import (
+    ForecastUpdateState,
     IssueVersionReason,
     LicenceKind,
     MethodIssue,
@@ -312,6 +313,7 @@ def worked_into(row: MethodIssue, outage: PlantIncident) -> MethodIssue:
     """The forecast as calculated with the outage's latest record, with nothing left to do."""
     pinned = [outage.revisions.latest("revision").pk]
     Plant.objects.filter(pk=row.plant_id).update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant_id=row.plant_id).delete()
     return stored_again(row, inputs={**row.inputs, "incident_revision_ids": pinned})
 
 

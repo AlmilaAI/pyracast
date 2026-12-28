@@ -34,20 +34,22 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   `WEATHER_POINTS` and the account's processing slots, and one computation (imports, past-day
   updates, [kept pasts](kept-past.md), past estimates). Neither waits for market reads or meter
   projections. Freed places and market turns refill every two seconds between cycles.
-- Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
-  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `customer_work_held`) runs
-  band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
-  post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
-  day-ahead issues, direct before training-only, newest first). Replays commit
-  under `lock_plant_for_forecast`, dropping stale work without spending attempts.
-- [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority
-  before the locks of claim, reservation and send, keeping a "no" for five seconds from the question and
-  at least one from its answer; new priority cancels unsent calls.
-- `PRODUCTION_IMPORT` leads all computations, but for an unapproved plant follows them for up to an
-  hour; an internal workspace's waits for all ordinary work.
-- Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
-  confirmed, 30 days after where it waits for its plant's approval, until which no worker takes it;
-  terminal jobs clear uploads and keep refused rows.
+- Forecast updates use three bands (`src/pyracast/accounts/fairness.py`):
+  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `customer_work_held`,
+  ordered by customer rank then band; internal workspaces yield to customer refreshes) publishes
+  on commit, finish/supersede and between cycles — clearing its reservation on send failure or
+  morning hold — running band 0 (newest today/tomorrow, tomorrow first) then band 1 while holding
+  background computations; `update_forecast_background` runs band 2 (past days and superseded
+  issues, direct first, newest first). Replays commit under `lock_plant_for_forecast`, dropping
+  stale work without spending attempts.
+- [Earlier weather](weather-extensions.md) follows ordinary weather. Workers recheck priority before
+  claim, reservation and send locks, keeping "no" for five seconds from the question and one from its
+  answer; new priority cancels unsent calls.
+- `PRODUCTION_IMPORT` leads computations, following them up to an hour for unapproved plants; an
+  internal workspace's waits for all ordinary work.
+- Cancelling a claim fences its worker until lease end. Uploads expire 24 hours after arrival or
+  confirmation (30 days while awaiting plant approval, until which no worker claims them); terminal
+  jobs clear uploads and keep refused rows.
 - Job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Lock loss ends quietly and escaped
   exceptions dead-letter. Time limits activate after `process_boot` (`worker`).

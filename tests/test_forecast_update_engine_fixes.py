@@ -882,6 +882,7 @@ def test_later_invalid_station_does_not_change_an_earlier_call_target(
     IncidentRevision.objects.filter(pk=rev.pk).update(
         snapshot={**rev.snapshot, "effect": "stations_out", "stations_out": [11]}
     )
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
     rp.plant.refresh_from_db()
     key = call_key_for_issue(rp.issue_on(FIRST), ZONE)
     early = assess_single_call(rp.plant, key, now)
@@ -1179,7 +1180,8 @@ def test_worker_refunds_an_obsolete_target_before_fitting_and_survives_a_write_f
     reconcile_forecast_updates(now)
     row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
     changed = now + timedelta(seconds=1)
-    rp.outage(start, None, recorded_at=changed, effect="reduced_capacity", panels_mw=45)
+    with patch("pyracast.orchestration.background.wake_forward_forecast_updates"):
+        rp.outage(start, None, recorded_at=changed, effect="reduced_capacity", panels_mw=45)
     with patch("pyracast.method_forecasts.issue.forecast") as fit:
         deliver_forecast_update(row.pk, bypass_admission=True)
         fit.assert_not_called()

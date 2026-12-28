@@ -14,6 +14,7 @@ import {
     useForecastRead,
     type ForecastQuery,
 } from "@/features/forecast/forecast-read";
+import { useForecastUpdatePoll } from "@/features/forecast/update-poll";
 import { ForecastTimeControl } from "@/features/forecast/forecast-time";
 import type { Performance } from "@/features/forecast/comparison-figures";
 import { usePastDayComparison } from "@/features/forecast/past-day-comparison";
@@ -26,8 +27,6 @@ import { StopNotice } from "../stop-notice";
 import styles from "./forecast-section.module.css";
 
 type ChosenUpdate = { date: string; id: number; at: string };
-
-const UPDATING_POLL_MS = 10_000;
 
 function optionTime(option: components["schemas"]["ForecastOptionOutput"]) {
     return option.slot_at ?? option.fetched_at;
@@ -70,21 +69,20 @@ export function ForecastSection({
     const chosen = isPast ? forecast : undefined;
     // Yesterday's meter still arrives, and the forecast shown beside it follows.
     const followsArrivals = date >= plantDay(timezone, -1);
+    const forecastId = typeof chosen === "number" ? chosen : undefined;
+    const best = chosen === "best";
+    const viewKey = `${date}|${chosen ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
+    const { poll, resetWait } = useForecastUpdatePoll(viewKey, followsArrivals);
     const read: ForecastQuery = {
         scope,
         date,
         forecastInterval,
-        poll: followsArrivals
-            ? (data) =>
-                  data?.forecast_update?.state === "updating" ||
-                  data?.refresh_state === "calculating"
-                      ? UPDATING_POLL_MS
-                      : cadence.background
-            : false,
+        poll,
     };
-    const forecastId = typeof chosen === "number" ? chosen : undefined;
-    const best = chosen === "best";
-    const viewKey = `${date}|${chosen ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
+    const handleChanged = () => {
+        resetWait();
+        return onChanged();
+    };
     const [asIssuedTarget, setAsIssuedTarget] = useState<{
         viewKey: string;
         issueKey: string;
@@ -102,7 +100,12 @@ export function ForecastSection({
     const query: ForecastQuery = { ...read, forecastId, best };
     const current = useForecastRead(query, inRange && !asIssued);
     const issued = useForecastRead(
-        { ...query, asIssued: true, issueKey: asIssuedTarget?.issueKey },
+        {
+            ...query,
+            poll: false,
+            asIssued: true,
+            issueKey: asIssuedTarget?.issueKey,
+        },
         inRange && asIssued,
     );
     const shown = !asIssued
@@ -266,7 +269,7 @@ export function ForecastSection({
                     scope={scope}
                     timezone={timezone}
                     productionFromFiles={productionFromFiles}
-                    onChanged={onChanged}
+                    onChanged={handleChanged}
                     onToggleAsIssued={toggleAsIssued}
                     comparison={comparison}
                     key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}

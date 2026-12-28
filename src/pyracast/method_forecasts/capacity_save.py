@@ -46,6 +46,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.events import record_plant_event
+from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CapacityOrigin,
@@ -750,6 +751,7 @@ def record_capacity_change(
     )
     if plant.forecast_updates_dirty_since is None:
         plant.forecast_updates_dirty_since = now
+    request_forward_forecast_update(plant.pk)
     metered_differently = first_difference(before, after, key=_shown_by_the_meter)
     if metered_differently is not None:
         since = local_day_bounds(metered_differently, plant.region.timezone)[0]

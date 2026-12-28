@@ -56,20 +56,21 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
 - Buyers share leases and rate limits; [account refusals](hosted-weather.md#point-feeds) stop history
   work, not morning fallbacks.
-- Live issues (`origin='live'`) stay immutable for mail and as-issued readers; later outage or
-  capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
-  each live call's recorded weather and pre-exclusion meter inputs without provider calls, bounding
-  same-day replay meters before local midnight. [Past-day estimates](retrospective-values.md)
-  (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
-  weather, layout, meter withdrawals and outage revisions known at cutoff.
-  Claims and outage/capacity writers share `lock_incident_plant`.
-- The dispatcher rotates through marked plants in bounded pages, newest calls first, and resumes only
-  against unchanged evidence. The mark survives interruptions and suspension; the last verified page
-  clears it. Approval, configuration activation and restoration wake existing history
+- Live issues (`origin='live'`) stay immutable for mail and as-issued views; later outage or
+  capacity edits append `MethodIssueVersion` (or `MethodIssueRefusal`) from recorded weather and
+  pre-exclusion meters without provider calls (same-day meters bounded before local midnight).
+  [Past-day estimates](retrospective-values.md) (`origin='retrospective'`) replace atomically. Both
+  pin facts, capacity, weather, layout, withdrawals and outage revisions at cutoff; claims and
+  writers share `lock_incident_plant`.
+- Person outage, stop-refusal or capacity commits (and morning issues behind them) assess today and
+  tomorrow and dispatch forward at once; older days and fault/lock/retry recovery stay on the
+  dispatcher round.
+- The dispatcher rotates marked plants in bounded pages, newest first, clearing the mark on the
+  last verified page. Approval, activation and restoration wake history
   (`src/pyracast/method_forecasts/forecast_update_reconcile.py`).
-- Replay assesses each call over its own evidence window outside write locks, computes days issued at
-  different checks apart, and checks target, eligibility and withdrawals before writing. A moved target
-  costs no attempt; a timeout on the final one excludes only that target.
+- Replay assesses outside write locks, splits days from different checks, and rechecks target,
+  eligibility and withdrawals before writing. Moved targets cost no attempt; final timeouts exclude
+  only that target.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios. `"15"` is left out when
   building it fails (`method_quarter_payload_failed`).
 - `forecast_method_status` inspects slots read-only.

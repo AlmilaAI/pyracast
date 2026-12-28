@@ -25,7 +25,7 @@ from pyracast.method_forecasts.readiness import (
 from pyracast.notifications import event_messages, preparation
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.plants.models import Plant
+from pyracast.plants.models import ForecastUpdateState, Plant
 from tests.support.method_email import HOUR, TODAY, issue
 from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import local_mail as local_mail
@@ -57,6 +57,7 @@ def due(morning: Morning) -> NotificationDelivery:
     issue(morning.facts, TODAY, SLOT - DAY, 50)
     morning.outage(SLOT - 12 * HOUR, effect="reduced_capacity", since=TODAY - 2 * DAY)
     Plant.objects.update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant_id=morning.facts.plant_id).delete()
     morning.patch.setattr(event_messages, "plant_forecast_reasons", _file_wanted)
     return morning.regular()
 
