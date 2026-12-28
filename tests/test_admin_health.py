@@ -12,7 +12,16 @@ from pyracast.orchestration.delivery_health import (
     PhaseState,
 )
 from pyracast.orchestration.models import DispatcherPhase
-from pyracast.platform_admin.health import HealthCategory, summarize_health
+from pyracast.platform_admin.health import (
+    MACHINERY,
+    PRESENTATION,
+    HealthCategory,
+    internal_checks,
+    operations_diagnostics,
+    operations_history,
+    placement_of,
+    summarize_health,
+)
 from tests.support.delivery_health import NOW
 
 COUNTERS = [
@@ -334,3 +343,20 @@ def test_a_customers_refused_epias_answer_is_not_told_as_our_own_plants_fault() 
     assert (shown.key, shown.category) == ("open_market_incidents", "action")
     assert "nobody outside Pyracast" not in shown.help
     assert shown.action_url.endswith("?issue=market_response_changed")
+
+
+def test_every_presentation_and_machinery_item_has_an_explicit_console_placement() -> None:
+    for key in (*PRESENTATION, *MACHINERY):
+        assert placement_of(key) in {"warning", "diagnostic", "history", "passive", "detail"}
+    report = replace(
+        healthy_report(),
+        internal_counts={
+            "overdue_method_jobs": 2,
+            "saved_forecast_notifications": 4,
+        },
+    )
+    assert [(item.key, item.count) for item in internal_checks(report)] == [
+        ("overdue_method_jobs", 2)
+    ]
+    assert operations_diagnostics(report) == ()
+    assert operations_history(report) == ()
