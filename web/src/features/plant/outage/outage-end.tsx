@@ -16,6 +16,7 @@ export type EndChoice = "given" | "unknown";
 const END_CHOICE = "end_choice";
 
 export function EndFields({
+    grid,
     name = "ends_at",
     required,
     timezone,
@@ -26,6 +27,7 @@ export function EndFields({
     onChoice,
     onEdit,
 }: {
+    grid?: boolean;
     name?: PeriodFieldName;
     // Whether nobody is asked if the end is known.
     required: boolean;
@@ -56,7 +58,7 @@ export function EndFields({
                     value={choice ?? ""}
                     options={[
                         ["given", t("endByTime")],
-                        ["unknown", t("endUnknown")],
+                        ["unknown", t(grid ? "untilLifted" : "endUnknown")],
                     ]}
                     hint={estimated ? t("endEstimateHelp") : undefined}
                     required

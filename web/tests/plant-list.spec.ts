@@ -187,6 +187,13 @@ for (const locale of ["en", "tr"] as const) {
                         siteNamed(14, "Panels Reduced GES", {
                             open_question: null,
                         }),
+                        siteNamed(15, "Limited Plant", {
+                            open_question: {
+                                kind: "ran_over",
+                                id: 72,
+                                effect: "grid_limit",
+                            },
+                        }),
                     ]),
                 ),
             }),
@@ -256,7 +263,7 @@ for (const locale of ["en", "tr"] as const) {
         });
         await page.goto("/app/w/1/");
         const rows = page.locator(".plant-row");
-        await expect(rows).toHaveCount(4);
+        await expect(rows).toHaveCount(5);
         const healthyRow = rows.filter({ hasText: "Healthy Plant" });
         const impairedRow = rows.filter({ hasText: "Boztepe 2 GES" });
         const stoppedRow = rows.filter({ hasText: "Stopped Plant" });
@@ -280,6 +287,17 @@ for (const locale of ["en", "tr"] as const) {
         await expect(question).toHaveAttribute(
             "href",
             "/app/w/1/plants/12/outages/#question-71-still_so",
+        );
+        await expect(
+            page.getByRole("link", {
+                name:
+                    locale === "tr"
+                        ? "Şebeke sınırı kalktı mı? Limited Plant"
+                        : "Has the grid limit been lifted? Limited Plant",
+            }),
+        ).toHaveAttribute(
+            "href",
+            "/app/w/1/plants/15/outages/#question-72-ran_over",
         );
         await impairedRow.focus();
         await page.keyboard.press("Tab");

@@ -119,6 +119,7 @@ class ExportOutage:
     stations_out: tuple[int, ...]
     available_dc_mw: float | None
     notes: str
+    grid_limit_mw: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +348,7 @@ def _build_export_day(
     is_past: bool,
     is_today: bool,
     include_quarter: bool,
+    limits: Overlays = (),
 ) -> ExportDay:
     windows = tuple(
         (w_s.astimezone(UTC), w_e.astimezone(UTC)) for w_s, w_e in production.daylight_windows
@@ -360,7 +362,7 @@ def _build_export_day(
         for slot in production.slots
     )
     day_start, day_end = local_day_bounds(production.date, zone.key)
-    curtailed_spans = curtailed_hours(norm_slots, day_start)
+    curtailed_spans = curtailed_hours(norm_slots, day_start, limits)
     hourly_intervals, daylight_count, measured_daylight, has_outage = _build_intervals(
         plant_id,
         production,
@@ -621,6 +623,7 @@ def build_plant_export(
                         figure,
                         past_row.overlays,
                         past_row.plan_hours,
+                        limits=past_row.limits,
                         zone=zone,
                         is_past=True,
                         is_today=False,

@@ -5,6 +5,7 @@ from decimal import Decimal
 from functools import cached_property
 from math import fsum
 from typing import Any, Literal, cast
+from zoneinfo import ZoneInfo
 
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours
 from pyracast.incidents.evidence import decode_moment
@@ -81,6 +82,7 @@ class ReportDay:
     daylight: tuple[tuple[datetime, datetime], ...] = ()
     limit_mw: float | None = None
     other: OtherDay | None = None
+    grid_limits: tuple[tuple[datetime, datetime | None, float], ...] = ()
     return_hours: ReturnHourStates | None = None
 
     @property
@@ -448,6 +450,7 @@ def _return_hour_states(raw: object) -> ReturnHourStates | None:
         OpenOutageItem(
             effect=str(item["effect"]),
             stations_out=tuple(int(s) for s in item.get("stations_out") or ()),
+            grid_limit_mw=item.get("grid_limit_mw"),
             available_dc_mw=(
                 None if item.get("available_dc_mw") is None else float(item["available_dc_mw"])
             ),
@@ -485,6 +488,7 @@ def _day(
     update_status: str = "",
     update_as_of: str | None = None,
     other: Mapping[str, Any] | None = None,
+    grid_limits: Sequence[Mapping[str, Any]] = (),
     return_hours: Mapping[str, Any] | None = None,
 ) -> ReportDay:
     return replace(
@@ -509,6 +513,16 @@ def _day(
         )
         if other
         else None,
+        grid_limits=tuple(
+            (
+                datetime.fromisoformat(item["starts_at"]).astimezone(ZoneInfo(timezone)),
+                datetime.fromisoformat(item["ends_at"]).astimezone(ZoneInfo(timezone))
+                if item["ends_at"]
+                else None,
+                float(item["grid_limit_mw"]),
+            )
+            for item in grid_limits
+        ),
         return_hours=_return_hour_states(return_hours),
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         update_status=update_status,
@@ -546,6 +560,7 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
         since=date.fromisoformat(cast(str, row["since"])),
         since_clock=cast(str | None, row.get("since_clock")),
         question=questions(question),
+        grid_limit_mw=row.get("grid_limit_mw"),
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),
         stations_out=stations_out,
@@ -583,6 +598,7 @@ def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
             update_as_of=row.get("update_as_of"),
             other=row.get("other"),
             return_hours=row.get("return_hours"),
+            grid_limits=row.get("grid_limits", ()),
         )
         for row in context["days"]
     )

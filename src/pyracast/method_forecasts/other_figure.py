@@ -15,7 +15,9 @@ from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timelin
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS, OutageEffect
 from pyracast.local_time import local_day_bounds
+from pyracast.plants.capacity import Row
 from pyracast.plants.incident_forecasts import KnownOutages, issue_power_intervals
+from pyracast.plants.incident_policy import for_meter
 from pyracast.plants.issued_forecasts import capacity_for_source
 from pyracast.plants.layout import dated_layouts, method_cap_mw
 from pyracast.plants.method_outlook import issued_day, result_to_act_on, stops_laid_on
@@ -26,10 +28,9 @@ from pyracast.stored_data import decoding
 
 from .part_out import (
     DayWithoutLosses,
+    forecast_parts,
     has_split_hours,
     limits_mw,
-    parts_in_service,
-    quarter_part_profile,
     sliced_power_steps,
     sliced_quarter_steps,
 )
@@ -39,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 # A full stop as its record says it, and a loss of a part of the plant as the forecast counted it.
 type Outage = IncidentEvidence | PartialOutage
-type OutageKey = tuple[str, datetime, datetime | None, tuple[int, ...], float | None]
+type OutageKey = tuple[str, datetime, datetime | None, tuple[int, ...], float | None, float | None]
 
 _KEPT_KEYS = ("factor", "model_version", "configuration", "provenance")
 MAX_RETURN_HOUR_OUTAGES = 3
@@ -67,12 +68,14 @@ class OpenOutageItem:
     effect: str
     stations_out: tuple[int, ...] = ()
     available_dc_mw: float | None = None
+    grid_limit_mw: float | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
             "effect": self.effect,
             "stations_out": list(self.stations_out),
             "available_dc_mw": self.available_dc_mw,
+            **({"grid_limit_mw": self.grid_limit_mw} if self.grid_limit_mw is not None else {}),
         }
 
 
@@ -106,6 +109,7 @@ class DayOutage:
     ends_at: datetime | None
     stations_out: tuple[int, ...] = ()
     available_dc_mw: float | None = None
+    grid_limit_mw: float | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -114,6 +118,7 @@ class DayOutage:
             "ends_at": None if self.ends_at is None else self.ends_at.astimezone(UTC).isoformat(),
             "stations_out": list(self.stations_out),
             "available_dc_mw": self.available_dc_mw,
+            **({"grid_limit_mw": self.grid_limit_mw} if self.grid_limit_mw is not None else {}),
         }
 
 
@@ -140,6 +145,31 @@ def assumed_instead(
         yield Assumption.NO_OUTAGE, ()
 
 
+def _trial_parts(
+    issue: MethodIssue,
+    row: Row,
+    day: DayWithoutLosses,
+    losses: tuple[PartialOutage, ...],
+    stored_steps: tuple[PowerInterval, ...],
+) -> tuple[PlantFacts, tuple[HourPart, ...]]:
+    configuration = cast(PlantConfiguration, issue.configuration)
+    zone, target, cap_mw = configuration.timezone, issue.target_date, day.whole.cap_mw
+    plant = PlantFacts(
+        Site(configuration.latitude, configuration.longitude, day.altitude_m),
+        zone,
+        (DatedFacts(row.first_day, row.dc_capacity_mw, cap_mw),),
+        dated_layouts((row,)),
+    )
+    parts = forecast_parts(
+        capacity_timeline((row,), losses, zone),
+        [step.start for step in stored_steps],
+        day.whole,
+        plant,
+        target,
+    )
+    return plant, parts
+
+
 def _with_losses(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
@@ -151,27 +181,16 @@ def _with_losses(
     """The stored figures with other losses than the forecast counted."""
     configuration = cast(PlantConfiguration, issue.configuration)
     row = capacity_for_source(issue, version)
-    zone, target, cap_mw = configuration.timezone, issue.target_date, day.whole.cap_mw
-    parts = parts_in_service(
-        capacity_timeline((row,), losses, zone), [step.start for step in stored_steps], cap_mw
-    )
+    target, cap_mw = issue.target_date, day.whole.cap_mw
+    plant, parts = _trial_parts(issue, row, day, losses, stored_steps)
     steps = tuple(
         replace(step, power_mw=power)
         for step, power in zip(stored_steps, day.whole.left_by(parts), strict=True)
-    )
-    plant = PlantFacts(
-        Site(configuration.latitude, configuration.longitude, day.altitude_m),
-        zone,
-        (DatedFacts(row.first_day, row.dc_capacity_mw, cap_mw),),
-        dated_layouts((row,)),
     )
     result = power_payload(steps, target, plant, row, 60, configuration.measurement_basis)
     result |= {key: stored[key] for key in _KEPT_KEYS if key in stored}
     if stored["resolution_minutes"] == 15:
         limit_mw = method_cap_mw(row, configuration.measurement_basis)
-        q_caps, q_weights = (
-            quarter_part_profile(day.whole, parts) if has_split_hours(parts) else (None, None)
-        )
         result = quarter_figures(
             result,
             steps,
@@ -179,8 +198,8 @@ def _with_losses(
             plant,
             limit_mw,
             limits_mw(parts, cap_mw),
-            quarter_caps_mw=q_caps,
-            quarter_weights=q_weights,
+            whole=day.whole,
+            parts=parts,
         )
     return result, steps, parts
 
@@ -220,6 +239,7 @@ def forecast_under_outages(
     else:
         result, steps = stored
     counted = day.losses if day else ()
+    losses = for_meter(losses, configuration.measurement_basis)
     parts: tuple[HourPart, ...] | None = None
     if day is not None and losses != counted:
         result, steps, parts = _with_losses(issue, version, day, losses, result, steps)
@@ -230,11 +250,7 @@ def forecast_under_outages(
         if day is not None and losses:
             if parts is None:
                 row = capacity_for_source(issue, version)
-                parts = parts_in_service(
-                    capacity_timeline((row,), losses, configuration.timezone),
-                    [step.start for step in steps],
-                    day.whole.cap_mw,
-                )
+                _, parts = _trial_parts(issue, row, day, losses, steps)
             if has_split_hours(parts):
                 hour_starts = [step.start for step in steps]
                 hourly_for_stops = sliced_power_steps(day.whole, parts, hour_starts)
@@ -254,6 +270,7 @@ def forecast_under_outages(
                 day_stops,
                 now,
                 steps_override=steps_override,
+                recorded=False,
             ),
         )
         result = scenario["result"]
@@ -274,7 +291,10 @@ def other_figure(
     with decoding("method_issue", issue.pk):
         day = DayWithoutLosses.recorded((version or issue).stages)
     counted = day.losses if day else ()
-    losses = counted if known.losses is None else partial_outages(known.losses)
+    losses = for_meter(
+        counted if known.losses is None else partial_outages(known.losses),
+        configuration.measurement_basis,
+    )
     start, end = local_day_bounds(issue.target_date, configuration.timezone)
     if day is None and any(_covers(row, start, end) for row in losses):
         return None
@@ -317,18 +337,26 @@ def safe_other_figure(
     return None if figure is None else figure.as_dict()
 
 
+def _partial_effect(loss: PartialOutage) -> OutageEffect:
+    if loss.grid_limit_mw is not None:
+        return OutageEffect.GRID_LIMIT
+    return OutageEffect.STATIONS_OUT if loss.stations else OutageEffect.REDUCED_CAPACITY
+
+
 def _open_item(outage: Outage) -> OpenOutageItem:
     if isinstance(outage, IncidentEvidence):
         return OpenOutageItem(
             effect=outage.effect.value,
             stations_out=outage.stations_out,
             available_dc_mw=outage.available_dc_mw,
+            grid_limit_mw=outage.grid_limit_mw,
         )
-    effect = OutageEffect.STATIONS_OUT if outage.stations else OutageEffect.REDUCED_CAPACITY
+    effect = _partial_effect(outage)
     return OpenOutageItem(
         effect=effect.value,
         stations_out=tuple(sorted(outage.stations)),
         available_dc_mw=outage.panels_mw,
+        grid_limit_mw=outage.grid_limit_mw,
     )
 
 
@@ -386,14 +414,16 @@ def _outage_key(row: Outage) -> OutageKey:
             None if row.ends_at is None else row.ends_at.astimezone(UTC),
             row.stations_out,
             row.available_dc_mw,
+            row.grid_limit_mw,
         )
-    effect = OutageEffect.STATIONS_OUT if row.stations else OutageEffect.REDUCED_CAPACITY
+    effect = _partial_effect(row)
     return (
         effect.value,
         row.starts_at.astimezone(UTC),
         None if row.back_at is None else row.back_at.astimezone(UTC),
         tuple(sorted(row.stations)),
         row.panels_mw,
+        row.grid_limit_mw,
     )
 
 
@@ -407,7 +437,11 @@ def _as_partial(row: Outage) -> PartialOutage:
     if isinstance(row, PartialOutage):
         return row
     return PartialOutage(
-        row.starts_at, row.ends_at, frozenset(row.stations_out), row.available_dc_mw
+        row.starts_at,
+        row.ends_at,
+        frozenset(row.stations_out),
+        row.available_dc_mw,
+        grid_limit_mw=row.grid_limit_mw,
     )
 
 
@@ -434,6 +468,12 @@ class _DayOpenOutages:
     all_outages: tuple[Outage, ...]
     open_outages: tuple[Outage, ...]
 
+    def identity(self) -> tuple[tuple[OutageKey, ...], tuple[OutageKey, ...]]:
+        keys = (_outage_key(row) for row in self.all_outages if _covers(row, self.start, self.end))
+        # Dated ends sort before open ends. The open choices keep their mask bit positions.
+        all_keys = tuple(sorted(keys, key=lambda key: (key[2] is None, key)))
+        return all_keys, tuple(_outage_key(row) for row in self.open_outages)
+
 
 def _day_open_outages(
     issue: MethodIssue,
@@ -457,6 +497,7 @@ def _day_open_outages(
             if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS
         )
     )
+    raw_losses = for_meter(raw_losses, configuration.measurement_basis)
     if day is None and any(_covers(row, start, end) for row in raw_losses):
         return None
     full_stops = tuple(row for row in known.stops if row.stops_plant)
@@ -695,13 +736,12 @@ def day_outages(
     if day is not None:
         items.extend(
             DayOutage(
-                OutageEffect.STATIONS_OUT.value
-                if loss.stations
-                else OutageEffect.REDUCED_CAPACITY.value,
+                _partial_effect(loss).value,
                 loss.starts_at,
                 loss.back_at,
                 tuple(sorted(loss.stations)),
                 loss.panels_mw,
+                loss.grid_limit_mw,
             )
             for loss in day.losses
             if loss.starts_at < day_end and (loss.back_at is None or loss.back_at > day_start)
@@ -718,6 +758,7 @@ def day_outages(
                     o.effect,
                     o.stations_out,
                     o.available_dc_mw or 0.0,
+                    o.grid_limit_mw,
                 ),
             )
         )
@@ -763,14 +804,7 @@ def return_hour_states(
     res_minutes, base_result, base_steps, hours = base
 
     version_id = None if version is None else version.pk
-    all_key = tuple(
-        sorted(
-            _outage_key(row)
-            for row in resolved.all_outages
-            if _covers(row, resolved.start, resolved.end)
-        )
-    )
-    open_key = tuple(_outage_key(row) for row in resolved.open_outages)
+    all_key, open_key = resolved.identity()
     reused = _matching_precomputed(
         precomputed,
         identity=(issue.pk, version_id, res_minutes, all_key, open_key),
@@ -841,18 +875,13 @@ def prepare_return_hour_states(
     states = return_hour_states(issue, version, shown, known, now)
     if states is None:
         return None
+    all_key, open_key = resolved.identity()
     return PrecomputedReturnHours(
         issue_id=issue.pk,
         version_id=None if version is None else version.pk,
         resolution_minutes=int(shown["resolution_minutes"]),
-        all_outages=tuple(
-            sorted(
-                _outage_key(row)
-                for row in resolved.all_outages
-                if _covers(row, resolved.start, resolved.end)
-            )
-        ),
-        open_outages=tuple(_outage_key(row) for row in resolved.open_outages),
+        all_outages=all_key,
+        open_outages=open_key,
         states=states,
     )
 

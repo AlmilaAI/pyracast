@@ -24,6 +24,7 @@ from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.quarter_forecast import quarter_payload
+from pyracast.shared_correction.part_out import GridHour, HourPart, WholePlantDay
 from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
 
 from .computed_day import ComputedDay, hourly_power
@@ -66,7 +67,7 @@ def power_payload(
 
 
 def recorded_steps(steps: tuple[PowerInterval, ...], day: DayForecast) -> list[dict[str, object]]:
-    return [
+    records: list[dict[str, object]] = [
         {
             **asdict(step),
             "start": step.start.isoformat(),
@@ -75,6 +76,23 @@ def recorded_steps(steps: tuple[PowerInterval, ...], day: DayForecast) -> list[d
         }
         for step, hour in zip(steps, day.hours, strict=True)
     ]
+    if isinstance(day, PartOutDay):
+        for row, step, part in zip(records, steps, day.parts, strict=True):
+            if isinstance(part, GridHour):
+                cursor = step.start
+                slices = []
+                for duration, power in part.pieces:
+                    end = cursor + duration
+                    slices.append(
+                        {
+                            "start": cursor.isoformat(),
+                            "end": end.isoformat(),
+                            "power_mw": power,
+                        }
+                    )
+                    cursor = end
+                row["grid_slices"] = slices
+    return records
 
 
 def _daylight(day: date, plant: PlantFacts) -> Daylight:
@@ -89,8 +107,8 @@ def quarter_figures(
     limit_mw: float,
     hourly_cap_mw: FloatArray | None,
     *,
-    quarter_caps_mw: FloatArray | None = None,
-    quarter_weights: FloatArray | None = None,
+    whole: WholePlantDay | None = None,
+    parts: tuple[HourPart, ...] = (),
 ) -> dict[str, object]:
     facts_index = in_force_on([item.first_day for item in plant.facts_by_date], day)
     layout_index = in_force_on([item.first_day for item in plant.layouts_by_date], day)
@@ -101,6 +119,11 @@ def quarter_figures(
         raise ValueError("Dated facts export limit does not match capacity cap")
     start, end = local_day_bounds(day, plant.timezone)
     daylight = _daylight(day, plant)
+    caps, weights = (
+        quarter_part_profile(whole, parts)
+        if whole is not None and has_split_hours(parts)
+        else (None, None)
+    )
     return quarter_payload(
         hourly_payload,
         site=plant.site,
@@ -115,8 +138,9 @@ def quarter_figures(
         limit_mw=limit_mw,
         factor=1.0,
         hourly_cap_mw=hourly_cap_mw,
-        quarter_caps_mw=quarter_caps_mw,
-        quarter_weights=quarter_weights,
+        quarter_caps_mw=caps,
+        quarter_weights=weights,
+        delivered={i: p.quarters_mwh for i, p in enumerate(parts) if isinstance(p, GridHour)},
     )
 
 
@@ -173,12 +197,8 @@ def figures(
     )
     payloads: dict[str, dict[str, object]] = {"60": hourly_payload}
     scenarios: dict[str, dict[str, object] | None] = {"60": hourly_scenario}
+    quarter_slices: tuple[PowerInterval, ...] = ()
     try:
-        q_caps, q_weights = (
-            quarter_part_profile(day.without_losses.whole, day.parts)
-            if isinstance(day, PartOutDay) and part_split
-            else (None, None)
-        )
         quarter_result = quarter_figures(
             hourly_payload,
             steps,
@@ -186,8 +206,8 @@ def figures(
             plant,
             limit_mw,
             day.limits_mw if isinstance(day, PartOutDay) else None,
-            quarter_caps_mw=q_caps,
-            quarter_weights=q_weights,
+            whole=day.without_losses.whole if isinstance(day, PartOutDay) else None,
+            parts=day.parts if isinstance(day, PartOutDay) else (),
         )
         quarter_steps = issue_power_intervals(quarter_result, 15)
         quarter_slices = (
@@ -215,10 +235,28 @@ def figures(
     else:
         payloads["15"] = quarter_result
         scenarios["15"] = quarter_scenario
+    stages = recorded_stages(day)
+    if isinstance(day, PartOutDay) and stages is not None:
+        # Equipment-only hours have different hourly and quarter profiles for stops.
+        split = {
+            str(i): {
+                str(minutes): [
+                    {"start": p.start.isoformat(), "end": p.end.isoformat(), "power_mw": p.power_mw}
+                    for p in intervals
+                    if steps[i].start <= p.start < steps[i].end
+                ]
+                for minutes, intervals in ((60, hourly_slices), (15, quarter_slices))
+                if intervals
+            }
+            for i, part in enumerate(day.parts)
+            if isinstance(part, tuple)
+        }
+        if split:
+            stages["equipment_slices"] = split
     return {
         "payloads": payloads,
         "outage_scenarios": _json(scenarios),
-        "stages": _json(recorded_stages(day)),
+        "stages": _json(stages),
         "steps": recorded_steps(steps, day),
     }
 

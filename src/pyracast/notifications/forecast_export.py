@@ -94,6 +94,11 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
         update_as_of=update_as_of,
         other=cast(dict[str, Any] | None, outlook.get("other_figure")),
     )
+    row["grid_limits"] = [
+        item
+        for item in cast(list[dict[str, object]], outlook.get("day_outages") or [])
+        if item.get("grid_limit_mw") is not None
+    ]
     if (return_hours := outlook.get("return_hours")) is not None:
         row["return_hours"] = cast(dict[str, object], return_hours)
 
@@ -162,6 +167,7 @@ def forecast_return_hour_trial(
         OpenOutageItem(
             effect=str(row["effect"]),
             stations_out=tuple(int(n) for n in row.get("stations_out") or ()),
+            grid_limit_mw=row.get("grid_limit_mw"),
             available_dc_mw=(
                 None if row.get("available_dc_mw") is None else float(row["available_dc_mw"])
             ),

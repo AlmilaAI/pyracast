@@ -10,6 +10,9 @@ Build a file where its data already lives:
 - **Server** (`src/pyracast/xlsx/`): everything without a browser, shared between mail and screen, or not wholly on the page (daily mail and forecast page download via `src/pyracast/notifications/workbook.py`, multi-day ranges, comparisons, error cost, refused rows, outreach tables, mail test probe). Builders construct a typed `Workbook` (`TableSheet`, `FactsSheet`, `DocumentSheet`, closed cell values) and call `render` or `render_to` on `xlsxwriter` (`constant_memory=True` for multi-day exports). Ruff `TID251` bans direct `xlsxwriter` and `openpyxl` writer imports outside `src/pyracast/xlsx/`; `openpyxl` stays only for reading uploads and tests.
 
 ## Non-obvious rules
+- Outage rows keep the temporary AC maximum separate from panel MWp. Forecast files show its
+  period and distinguish zero export from a blank. Lifting one limit in a return trial leaves
+  every other limit and scheduled loss in place.
 
 - **Only hours with sun** appear in every forecast table, list and file. The one exception is the twenty-four hourly values copied to the clipboard for the market plan form (`Copy plan` / `Planı kopyala`), which requires all hours of the delivery day.
 - **Production day** stays a single sheet (`Start`, `End`, `Actual`, `Status`, `Source`) with stored precision and UTC offsets in the cell format on clock changes so `tests/test_browser_exports.py` uploads it back unchanged.

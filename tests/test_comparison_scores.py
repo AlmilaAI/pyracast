@@ -692,12 +692,32 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
         assert day_row.compared_intervals == 0
 
 
+@pytest.mark.parametrize("grid", [False, True])
 def test_one_curtailed_quarter_leaves_out_its_whole_hour_at_either_resolution(
     series_reads: SeriesReads,
+    grid: bool,
 ) -> None:
+    from pyracast.incidents.operations import save_incident
+
     read = series_reads
     noon = plan_day_start(read, -1) + 12 * HOUR
-    _quarter_meter(read, -1, by_quarter={49: 0.1}, curtailed_quarters={49})
+    _quarter_meter(read, -1, by_quarter={49: 0.1}, curtailed_quarters=set() if grid else {49})
+    if grid:
+        save_incident(
+            Member(read.system.member),
+            read.system.tenant.pk,
+            read.system.region.pk,
+            read.plant.pk,
+            kind="grid",
+            title="",
+            notes="",
+            starts_at=noon + timedelta(minutes=20),
+            ends_at=noon + timedelta(minutes=25),
+            effect="grid_limit",
+            stations_out=[],
+            available_dc_mw=None,
+            grid_limit_mw=25,
+        )
     issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
     _attach_quarter_payload(issue, plan_day_start(read, -1), default_quarter_mwh=1.25)
 

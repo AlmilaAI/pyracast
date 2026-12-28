@@ -148,6 +148,7 @@ class OutageRecord:
     effect: str
     stations_out: tuple[int, ...]
     available_dc_mw: float | None
+    grid_limit_mw: float | None = None
 
 
 class OutageHistory(Protocol):
@@ -316,8 +317,10 @@ def _eligible_on(
 
 def _outage_signature(
     records: Sequence[OutageRecord],
-) -> Counter[tuple[str, tuple[int, ...], float | None]]:
-    return Counter((row.effect, row.stations_out, row.available_dc_mw) for row in records)
+) -> Counter[tuple[str, tuple[int, ...], float | None, float | None]]:
+    return Counter(
+        (row.effect, row.stations_out, row.available_dc_mw, row.grid_limit_mw) for row in records
+    )
 
 
 def _outage_gate_cutoff(market_day: date) -> datetime:
@@ -459,7 +462,7 @@ def _classify_hour(
     if interval.curtailed:
         return not_calculated("curtailed")
     now_incidents = outage_history.active_in(start_utc, end_utc, now)
-    if any(inc.kind == "grid" for inc in now_incidents):
+    if any(inc.kind == "grid" or inc.effect == "grid_limit" for inc in now_incidents):
         return not_calculated("grid_outage")
     if interval.actual_energy_mwh is None:
         return not_calculated("missing_output")

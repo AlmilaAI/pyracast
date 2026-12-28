@@ -16,7 +16,7 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.failures import BACK_OFF, ItemsFailedError, isolate
 from pyracast.incidents.evidence import incident_evidence
 from pyracast.incidents.models import (
-    PARTIAL_EFFECTS,
+    EQUIPMENT_EFFECTS,
     ContradictionResolution,
     IncidentRevision,
     OpenLossAnswer,
@@ -247,7 +247,7 @@ def _unended_partials(plant: Plant, now: datetime) -> QuerySet[PlantIncident]:
     return PlantIncident.objects.filter(
         Q(ends_at__isnull=True) | Q(ends_at__gt=now),
         plant=plant,
-        effect__in=PARTIAL_EFFECTS,
+        effect__in=EQUIPMENT_EFFECTS,
         cancelled_at__isnull=True,
     )
 
@@ -383,10 +383,20 @@ def _check_end(
 ) -> _EndCheck | None:
     """None where another record of the whole plant tells what followed."""
     others = whole_plant_outages_from(row)
+    if configuration.measurement_basis == "net_export":
+        others |= PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=ends_at),
+            plant_id=plant.pk,
+            starts_at__lt=now,
+            cancelled_at__isnull=True,
+            grid_limit_mw=0,
+        )
     # Opened again, this one would run into every stop that was recorded as seen.
-    if others.filter(planned=False).exists():
+    if others.filter(planned=False, grid_limit_mw__isnull=True).exists():
         return None
-    next_plan = others.filter(ends_at__gt=ends_at).aggregate(first=Min("starts_at"))["first"]
+    next_plan = others.filter(Q(ends_at__gt=ends_at) | Q(grid_limit_mw=0)).aggregate(
+        first=Min("starts_at")
+    )["first"]
     until = min(now, next_plan or now)
     if until <= ends_at:
         return None

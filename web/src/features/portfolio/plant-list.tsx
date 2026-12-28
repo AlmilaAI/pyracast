@@ -61,20 +61,19 @@ function PlantQuestion({ tenant, site }: { tenant: number; site: Site }) {
     const losses = useTranslations("OpenLosses");
     const question = site.open_question;
     if (!question) return null;
-    const text =
-        question.kind === "candidate"
-            ? t("wasOutage")
-            : question.effect === "stations_out"
-              ? t("stationsBack")
-              : question.effect === "reduced_capacity"
-                ? t("panelsBack")
-                : losses("resumedQuestion");
+    const text = () => {
+        if (question.kind === "candidate") return t("wasOutage");
+        if (question.effect === "grid_limit") return t("gridLimitLifted");
+        if (question.effect === "stations_out") return t("stationsBack");
+        if (question.effect === "reduced_capacity") return t("panelsBack");
+        return losses("resumedQuestion");
+    };
     return (
         <AppLink
             className="plant-question"
             href={questionLink(tenant, site.id, question)}
         >
-            {text} <span className="sr-only">{siteName(site)}</span>
+            {text()} <span className="sr-only">{siteName(site)}</span>
         </AppLink>
     );
 }

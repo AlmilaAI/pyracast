@@ -43,7 +43,8 @@ export function isAskedAbout(row: OutageRow): boolean {
 
 export function returnActionKey(
     effect: OutageRow["effect"],
-): "productionResumed" | "backInService" {
+): "productionResumed" | "backInService" | "limitLifted" {
+    if (effect === "grid_limit") return "limitLifted";
     return effect === "plant_stopped" ? "productionResumed" : "backInService";
 }
 

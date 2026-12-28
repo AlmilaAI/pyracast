@@ -22,7 +22,7 @@ from pyracast.change_requests.queries import (
     own_pending_outages,
 )
 from pyracast.change_requests.zero_price_hours import zero_price_hours
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents import operations
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.dbp_notice import DbpNotice, dbp_notices_for_list
@@ -126,6 +126,7 @@ class IncidentInput(InputSerializer):
         max_length=MOST_INVERTER_STATIONS,
         default=list,
     )
+    grid_limit_mw = FiniteFloat(min_value=0, allow_null=True, default=None)
     available_dc_mw = FiniteFloat(min_value=0, allow_null=True, default=None)
 
     def validate_stations_out(self, value: list[int]) -> list[int]:
@@ -153,6 +154,8 @@ def stated_stations(values: dict[str, Any]) -> StatedStations | None:
     stated = values.pop("stations", None)
     if stated is None:
         return None
+    if values["effect"] == OutageEffect.GRID_LIMIT:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations")
     return StatedStations(stated["inverter_station_count"], stated["inverter_capacity_mw"])
 
 
@@ -256,6 +259,7 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "effect",
             "stations_out",
             "available_dc_mw",
+            "grid_limit_mw",
             "declared_configuration_id",
             "status",
             "created_at",

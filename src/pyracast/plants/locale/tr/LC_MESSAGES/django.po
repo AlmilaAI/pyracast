@@ -448,6 +448,13 @@ msgstr ""
 msgid "Grid level updated."
 msgstr "Şebeke seviyesi güncellendi."
 
+msgid "Grid limit"
+msgstr "Şebeke sınırı"
+
+#, python-format
+msgid "Grid limit (%(unit)s)"
+msgstr "Şebeke sınırı (%(unit)s)"
+
 msgid "Grid outage"
 msgstr "Şebeke kesintisi"
 

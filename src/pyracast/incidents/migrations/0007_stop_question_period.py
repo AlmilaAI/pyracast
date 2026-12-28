@@ -6,7 +6,7 @@ from django.db.migrations.operations.base import Operation
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("incidents", "0005_fault_reason"),
+        ("incidents", "0006_grid_limit"),
     ]
 
     operations: ClassVar[list[Operation]] = [

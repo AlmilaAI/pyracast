@@ -1117,6 +1117,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             effect: "reduced_capacity",
             stations_out: [],
             available_dc_mw: 4,
+            grid_limit_mw: null,
             declared_configuration_id: 31,
             status: "active",
             open_loss_question: "still_so",

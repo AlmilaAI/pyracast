@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from typing import Any, Protocol, cast
 
 from django.db.models import F, OuterRef, Subquery
@@ -34,6 +35,7 @@ from pyracast.plants.intervals import (
 from pyracast.plants.issued_forecasts import (
     _eligible_issues,
     capacity_for_source,
+    equipment_slices_for_source,
     issue_is_stale,
 )
 from pyracast.plants.models import (
@@ -348,6 +350,38 @@ def result_to_act_on(
     return affected
 
 
+def _with_stop_slices(
+    steps: tuple[PowerInterval, ...],
+    rows: list[dict[str, Any]],
+    minutes: int,
+    equipment: object = None,
+) -> tuple[PowerInterval, ...]:
+    if equipment is not None and not isinstance(equipment, Mapping):
+        raise TypeError("Stored equipment slices must be grouped by hour.")
+    if not equipment and not any("grid_slices" in row for row in rows):
+        return steps
+    expanded: list[PowerInterval] = []
+    count = 60 // minutes
+    for index, row in enumerate(rows):
+        ordinary = steps[index * count : (index + 1) * count]
+        split = equipment.get(str(index)) if equipment else None
+        if split is not None:
+            pieces = _issue_steps(split[str(minutes)])
+        elif "grid_slices" in row:
+            pieces = _issue_steps(row["grid_slices"])
+        else:
+            expanded.extend(ordinary)
+            continue
+        if (
+            pieces[0].start != ordinary[0].start
+            or pieces[-1].end != ordinary[-1].end
+            or any(a.end != b.start for a, b in pairwise(pieces))
+        ):
+            raise ValueError("Stored power slices must cover their hour.")
+        expanded.extend(pieces)
+    return tuple(expanded)
+
+
 def stops_laid_on(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
@@ -357,6 +391,7 @@ def stops_laid_on(
     now: datetime,
     *,
     steps_override: tuple[PowerInterval, ...] | None = None,
+    recorded: bool = True,
 ) -> dict[str, Any] | None:
     configuration = cast(PlantConfiguration, issue.configuration)
     daylight = daylight_window(
@@ -368,6 +403,14 @@ def stops_laid_on(
     else:
         with decoding("method_issue", 0 if issue.pk is None else issue.pk):
             steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
+            if recorded and stops:
+                # issued_day has already validated the hourly steps on this source.
+                source = version or issue
+                rows = cast(list[dict[str, Any]], source.steps)
+                equipment = equipment_slices_for_source(source)
+                steps = _with_stop_slices(steps, rows, minutes, equipment)
+                if minutes == 15:
+                    hourly_steps = _with_stop_slices(hourly_steps, rows, 60, equipment)
     power = MethodDayPower(
         steps,
         daylight,

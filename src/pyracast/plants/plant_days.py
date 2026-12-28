@@ -20,6 +20,7 @@ from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG, KnownOutages
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import (
+    DayOutagesReader,
     Issue,
     OtherFigureReader,
     display_changed,
@@ -88,6 +89,7 @@ class ForecastDay:
     calculated_afterwards: bool = False
     outage_unknown: bool = False
     full_stop: bool = False
+    day_outages: tuple[dict[str, object], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,7 @@ def plant_days(
     resolution_minutes: int | None = None,
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
+    day_outages: DayOutagesReader | None = None,
     other_figure: OtherFigureReader | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
@@ -205,6 +208,7 @@ def plant_days(
                     assumed_state,
                     forecast_basis,
                     other_figure=other_figure,
+                    day_outages=day_outages,
                     resolution_minutes=requested,
                     units=units,
                     overlays=overlays.get(day, ()),
@@ -246,6 +250,7 @@ def _forecast_day(
     assumed_state: Explanation | None,
     forecast_basis: Explanation | None,
     *,
+    day_outages: DayOutagesReader | None = None,
     other_figure: OtherFigureReader | None = None,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     units: DisplayUnits | None = None,
@@ -294,6 +299,17 @@ def _forecast_day(
         assumed_state(chosen) if assumed_state else None,
         forecast_basis(chosen) if forecast_basis else None,
         other=other,
+        counted=tuple(
+            day_outages(
+                chosen.issue,
+                chosen.version,
+                known or KnownOutages(),
+                *local_day_bounds(day, plant.region.timezone),
+                scenario=cast(Mapping[str, Any] | None, outlook["outage_scenario"]),
+            )
+        )
+        if day_outages and chosen.issue is not None and outlook["result"] is not None
+        else (),
         updated_at=updated_at,
         calculated_afterwards=chosen.issue is not None
         and chosen.issue.origin == MethodIssueOrigin.RETROSPECTIVE,
@@ -306,6 +322,7 @@ def _projected(
     assumed_state: dict[str, object] | None,
     forecast_basis: dict[str, object] | None,
     *,
+    counted: tuple[dict[str, object], ...] = (),
     other: dict[str, Any] | None = None,
     updated_at: datetime | None = None,
     calculated_afterwards: bool = False,
@@ -350,6 +367,7 @@ def _projected(
         calculated_afterwards=calculated_afterwards,
         outage_unknown=outage_unknown,
         full_stop=full_stop,
+        day_outages=counted,
     )
 
 

@@ -86,6 +86,9 @@ const TEXTS = {
         previous: "Previous saved day",
         next: "Next saved day",
         capacity: "Panel capacity",
+        gridLimit: "Grid limit",
+        noExport: "No export",
+        untilLifted: "Until lifted",
         exportLimit: "Grid export limit",
         inverter: "Inverter capacity",
         meterPoint: "Meter point",
@@ -212,6 +215,9 @@ const TEXTS = {
         previous: "Önceki kayıtlı gün",
         next: "Sonraki kayıtlı gün",
         capacity: "Panel gücü",
+        gridLimit: "Şebeke sınırı",
+        noExport: "Veriş yok",
+        untilLifted: "Kaldırılana kadar",
         exportLimit: "Şebekeye veriş sınırı",
         inverter: "İnverter gücü",
         meterPoint: "Ölçüm noktası",
@@ -1026,6 +1032,18 @@ const FORECAST_DAY = {
         value === undefined || value === null || isInstant(value),
     calculated_afterwards: (value) => value === undefined || isFlag(value),
     outage_unknown: (value) => value === undefined || isFlag(value),
+    day_outages: (value) =>
+        value === undefined ||
+        (Array.isArray(value) &&
+            value.every(
+                (row) =>
+                    isRecord(row) &&
+                    (row.effect !== "grid_limit" ||
+                        (Number.isFinite(row.grid_limit_mw) &&
+                            row.grid_limit_mw >= 0 &&
+                            isInstant(row.starts_at) &&
+                            orNull(isInstant)(row.ends_at))),
+            )),
     full_stop: (value) => value === undefined || isFlag(value),
     total_mwh: isFigure,
     partial: isFlag,
@@ -1483,6 +1501,31 @@ function isFullStop(day) {
     );
 }
 
+function gridNotes(text, day, language, units) {
+    const number = new Intl.NumberFormat(language, {
+        maximumSignificantDigits: 17,
+    });
+    const parts = [];
+    for (const row of day.day_outages ?? []) {
+        if (row.effect !== "grid_limit") continue;
+        const time = new Intl.DateTimeFormat(language, {
+            ...DATE_TIME,
+            timeZone: day.timezone,
+        });
+        const value =
+            row.grid_limit_mw === 0
+                ? text.noExport
+                : `${text.gridLimit} ${number.format(scaleDecimalText(row.grid_limit_mw, units.scale))} ${units.power} AC`;
+        const end = row.ends_at
+            ? time.format(new Date(row.ends_at))
+            : text.untilLifted;
+        parts.push(
+            `${value} · ${time.format(new Date(row.starts_at))} – ${end}`,
+        );
+    }
+    return parts;
+}
+
 function forecastNotes(text, day, format, language, units) {
     const number = new Intl.NumberFormat(language, {
         maximumFractionDigits: Math.max(units.summary_decimals, 2),
@@ -1520,6 +1563,7 @@ function forecastNotes(text, day, format, language, units) {
             `${stopped ? text.stopped : text.assumed}: ${isDate(state.since) ? text.since(detail, format.day(state.since)) : detail}`,
         );
     }
+    parts.push(...gridNotes(text, day, language, units));
     if (!basis) return parts;
     if (
         !(showState && state.whole_plant) &&

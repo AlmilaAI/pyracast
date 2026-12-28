@@ -9,7 +9,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.change_requests.models import ChangeRequest, ChangeRequestStatus, IncidentChange
 from pyracast.change_requests.operations import reject_request
 from pyracast.db import violated_constraint
-from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.models import IncidentKind, OutageEffect
 from tests.support.change_request_boundaries import (
     incident_request,
     make_request_case,
@@ -68,8 +68,11 @@ def test_the_database_keeps_an_outage_proposal_with_and_without_a_title(
 ) -> None:
     case = make_request_case(monkeypatch)
     rows = IncidentChange.objects.filter(request=incident_request(case))
+    grid = effect == OutageEffect.GRID_LIMIT
     rows.update(
         effect=effect,
+        kind=IncidentKind.GRID if grid else IncidentKind.INVERTER,
+        grid_limit_mw=0 if grid else None,
         stations_out=[1] if effect == OutageEffect.STATIONS_OUT else [],
         available_dc_mw=5 if effect == OutageEffect.REDUCED_CAPACITY else None,
         ends_at=F("starts_at") + timedelta(hours=1) if ended else None,
@@ -78,7 +81,13 @@ def test_the_database_keeps_an_outage_proposal_with_and_without_a_title(
 
     assert rows.get().title == title
     assert refusal(lambda: rows.update(starts_at=None)) == "incidentchange_values_chk"
-    assert refusal(lambda: rows.update(kind="")) == "incidentchange_values_chk"
+    if grid:
+        assert refusal(lambda: rows.update(kind="")) == "incidentchange_effect_shape_chk"
+        assert refusal(lambda: rows.update(grid_limit_mw=None)) == "incidentchange_effect_shape_chk"
+        assert refusal(lambda: rows.update(kind="inverter")) == "incidentchange_effect_shape_chk"
+    else:
+        assert refusal(lambda: rows.update(kind="")) == "incidentchange_values_chk"
+        assert refusal(lambda: rows.update(grid_limit_mw=0)) == "incidentchange_effect_shape_chk"
 
 
 def test_database_check_constraints_reject_negative_and_overflow_change_item_energy(

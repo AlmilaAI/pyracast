@@ -49,6 +49,12 @@ The person who enters an outage is often not the one who files the plan: name wh
 - An outage names its cause from a choice and counts stations. It has an expected end, which the fault notice needs.
 
 ## Limits and units
+- The site engineer confirms the maximum left at the connection and the lifting time, and informs
+  the aggregator immediately where one files. Zero export can leave generation for own use.
+  The licensed desk or aggregator uses deliverable MWh for the D−1 12:30 offer and 15:30 KGÜP
+  and EAK filings. It checks TPYS for a freeze and assesses disclosure under
+  [the market rules](MARKET.md#a-temporary-export-limit). Sales and the adjusted plan carry
+  separate imbalance and KÜPST risks.
 - A licensed plant may not feed more than the AC power of its accepted units [LIC] 30(3); an unlicensed one may not run above its agreement power [LÜY] 22(1). No forecast stands above that.
 - Energy per hour is MWh, kWh for small plants, never mixed with MW.
 - A plant of panels alone produces nothing at night: a night reading of either sign is read as zero, until the plant has storage or another source.

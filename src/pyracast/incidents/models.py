@@ -23,19 +23,29 @@ class OutageEffect(models.TextChoices):
     PLANT_STOPPED = "plant_stopped", "Plant stopped"
     STATIONS_OUT = "stations_out", "Inverter stations out"
     REDUCED_CAPACITY = "reduced_capacity", "Less panel capacity in service"
+    GRID_LIMIT = "grid_limit", "Grid limit"
     UNKNOWN = "unknown", "Effect unknown"
 
 
-PARTIAL_EFFECTS = (OutageEffect.STATIONS_OUT, OutageEffect.REDUCED_CAPACITY)
+EQUIPMENT_EFFECTS = (OutageEffect.STATIONS_OUT, OutageEffect.REDUCED_CAPACITY)
+PARTIAL_EFFECTS = (*EQUIPMENT_EFFECTS, OutageEffect.GRID_LIMIT)
+GRID_LIMIT_KINDS = (IncidentKind.GRID, IncidentKind.FAULT, IncidentKind.MAINTENANCE)
 WHOLE_PLANT_EFFECTS = (OutageEffect.PLANT_STOPPED, OutageEffect.UNKNOWN)
 # Open records of these effects change the forecast until somebody ends them.
 OPEN_LOSS_EFFECTS = (*PARTIAL_EFFECTS, OutageEffect.PLANT_STOPPED)
 
 
 def effect_shape() -> Q:
-    """Stations only on a stations record and a panel figure only on a panel record."""
     no_stations, no_panels = Q(stations_out=[]), Q(available_dc_mw__isnull=True)
-    return (
+    return Q(
+        no_stations,
+        no_panels,
+        effect=OutageEffect.GRID_LIMIT,
+        kind__in=GRID_LIMIT_KINDS,
+        grid_limit_mw__isnull=False,
+        grid_limit_mw__gte=0,
+        grid_limit_mw__lt=float("inf"),
+    ) | Q(grid_limit_mw__isnull=True) & (
         (Q(effect=OutageEffect.STATIONS_OUT) & ~no_stations & no_panels)
         | Q(
             no_stations,
@@ -76,6 +86,7 @@ class PlantIncident(models.Model):
     stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
     # MWp of panels still in service over the whole record, whatever the capacity rows say later.
     available_dc_mw = models.FloatField(null=True)
+    grid_limit_mw = models.FloatField(null=True)
     cancelled_at = models.DateTimeField(null=True)
     revision = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -1324,3 +1324,56 @@ def test_an_end_a_person_plans_while_the_readings_are_compared_stays(
     site.check()
     row.refresh_from_db()
     assert (row.planned, row.ends_at, row.revision) == (True, planned_end, 2)
+
+
+@pytest.mark.parametrize(("mw", "ongoing"), [(0, False), (25, True)])
+def test_only_zero_export_explains_zeros_after_a_repair(site: Site, mw: int, ongoing: bool) -> None:
+    site.clock(site.at(MONDAY, 9))
+    first = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    second = site.plan(site.at(MONDAY, 12), site.at(MONDAY, 14))
+    limit = site.edit(second, kind="grid", effect="grid_limit", grid_limit_mw=mw)
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+    first.refresh_from_db()
+    assert (first.ends_at is None) == ongoing
+    limit.refresh_from_db()
+    assert limit.ends_at == site.at(MONDAY, 14)
+
+
+def test_zero_export_keeps_production_quality(site: Site) -> None:
+    from pyracast.plants.production import production_history
+
+    site.clock(site.at(MONDAY, 9))
+    limit = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.edit(limit, kind="grid", effect="grid_limit", grid_limit_mw=0)
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 12, IDLE_MWH))
+    data = production_history(site.plant, start_date=MONDAY, end_date=MONDAY)
+    assert data["intervals"][10]["effective"]["quality"] == "valid"
+
+
+def test_zero_export_cannot_explain_missing_generation_after_a_repair(site: Site) -> None:
+    from pyracast.incidents.stop_decisions import _recorded_spans
+    from pyracast.plants.operations import revise_plant
+
+    site.clock(site.at(MONDAY, 9))
+    first = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    second = site.plan(site.at(MONDAY, 12), site.at(MONDAY, 14))
+    site.edit(second, kind="grid", effect="grid_limit", grid_limit_mw=0)
+    start, end = site.at(MONDAY, 12), site.at(MONDAY, 14)
+    assert _recorded_spans(site.plant.pk, start, end, end) == [(start, end)]
+    revise_plant(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        PlantParameters(
+            production_start=date(2026, 10, 1), name="Plant", measurement_basis="ac_generation"
+        ),
+    )
+    site.plant.refresh_from_db()
+    assert _recorded_spans(site.plant.pk, start, end, end) == []
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+    first.refresh_from_db()
+    assert first.ends_at is None

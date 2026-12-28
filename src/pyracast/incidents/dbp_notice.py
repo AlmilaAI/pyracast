@@ -113,7 +113,7 @@ def _power_out_mw(
         return 0.0, has_unknown
     try:
         service = CapacityInService(day, capacity, partials)
-        limits: list[float] = []
+        limits = [loss.grid_limit_mw for loss in partials if loss.grid_limit_mw is not None]
         if (inverter_left := service.inverter_ac_mw) is not None:
             limits.append(inverter_left)
         elif service.stations_out:
@@ -268,6 +268,7 @@ def _records_beside(plant: Plant, listed: Sequence[PlantIncident]) -> list[Plant
             cancelled_at__isnull=True,
         )
         .exclude(kind=IncidentKind.PRICE)
+        .exclude(effect=OutageEffect.GRID_LIMIT, kind=IncidentKind.GRID)
         .select_related("declared_configuration")
     )
 
@@ -291,6 +292,7 @@ def dbp_notices_for_list(
         for item in incidents
         if not item.cancelled_at
         and item.kind != IncidentKind.PRICE
+        and not (item.effect == OutageEffect.GRID_LIMIT and item.kind == IncidentKind.GRID)
         and (not item.ends_at or item.ends_at > now)
     ]
     if not open_outages or plant.region.timezone != MARKET_ZONE.key:

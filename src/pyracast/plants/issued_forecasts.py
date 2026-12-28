@@ -268,6 +268,21 @@ def _intervals(minutes: int) -> KeyTransform:
     return KeyTransform("intervals", KeyTransform(str(minutes), "payloads"))
 
 
+def _overlay_annotations() -> dict[str, Any]:
+    return {
+        "pinned_rows": capacity_rows_subquery(OuterRef("capacity_id")),
+        "equipment_slices": KeyTransform("equipment_slices", "stages"),
+    }
+
+
+def equipment_slices_for_source(source: MethodIssue | MethodIssueVersion) -> object:
+    # A projected null is a complete answer for issues without split equipment.
+    if hasattr(source, "equipment_slices"):
+        return source.equipment_slices
+    stages = source.stages
+    return stages.get("equipment_slices") if isinstance(stages, dict) else None
+
+
 def _version_rows(
     plant_id: int,
     issue_ids: Collection[int],
@@ -296,7 +311,7 @@ def _version_rows(
             "payloads",
             "steps",
             "diagnostics",
-        ).annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
+        ).annotate(**_overlay_annotations())
     else:
         annotations = _hourly_summary()
         if include_intervals:
@@ -817,7 +832,7 @@ def comparison_issues_by_id(
         return cast(
             dict[int, MethodIssue],
             qs.select_related("configuration", "capacity")
-            .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
+            .annotate(**_overlay_annotations())
             .only(
                 *_COMPARISON_FIGURE_FIELDS,
                 "steps",

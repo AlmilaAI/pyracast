@@ -187,9 +187,13 @@ export function CandidateReview({
         let change: Change;
         switch (decision) {
             case "confirm": {
-                if (data.get("effect") === "reduced_capacity") {
+                const grid = data.get("effect") === "grid_limit";
+                if (grid || data.get("effect") === "reduced_capacity") {
                     const dot = ambiguousThousandsDot(
-                        formText(data, "available_dc_mw"),
+                        formText(
+                            data,
+                            grid ? "grid_limit_mw" : "available_dc_mw",
+                        ),
                         inputUnits.scale,
                         "",
                         confirmedDecimal,
@@ -200,7 +204,9 @@ export function CandidateReview({
                         throw new DisplayError(
                             thousandsDotText(
                                 dot,
-                                inputUnits.dc_power,
+                                grid
+                                    ? inputUnits.ac_power
+                                    : inputUnits.dc_power,
                                 format,
                                 configText,
                             ),

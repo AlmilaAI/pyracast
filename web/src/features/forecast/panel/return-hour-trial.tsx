@@ -10,6 +10,7 @@ import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { useExportPlant } from "@/ui/export-plant";
 import { usePlantUnits } from "@/ui/plant-units";
+import { selectedFigureQuery } from "./model";
 import styles from "./return-hour-trial.module.css";
 
 const returnHoursPath =
@@ -17,35 +18,6 @@ const returnHoursPath =
 
 export type ReturnHourTrialData =
     components["schemas"]["ReturnHourTrialOutput"];
-
-export function forecastQuery(
-    forecast: Forecast,
-    resolutionMinutes: 15 | 60,
-    extra?: { return_at?: string; as_issued?: true },
-) {
-    const selection = forecast.selection;
-    const manualId =
-        selection?.mode === "manual" && selection.forecast_id != null
-            ? selection.forecast_id
-            : undefined;
-    const selectionMode =
-        manualId === undefined && selection?.mode === "best"
-            ? ("best" as const)
-            : undefined;
-    return {
-        date: forecast.date,
-        resolution_minutes: resolutionMinutes,
-        ...(extra?.as_issued ? { as_issued: true } : {}),
-        ...(manualId !== undefined ? { forecast_id: manualId } : {}),
-        ...(selectionMode !== undefined
-            ? { selection_mode: selectionMode }
-            : {}),
-        ...(forecast.figure_stamp
-            ? { expected_stamp: forecast.figure_stamp }
-            : {}),
-        ...(extra?.return_at ? { return_at: extra.return_at } : {}),
-    };
-}
 
 function choicesMatch(
     trial: ReturnHourTrialData | null,
@@ -132,36 +104,27 @@ export function useReturnHourTrial({
     const returnAt = activeChoices?.length
         ? activeChoices.join(",")
         : undefined;
-    const params = forecastQuery(
-        forecast,
-        resolutionMinutes,
-        returnAt ? { return_at: returnAt } : undefined,
-    );
+    const params = {
+        ...selectedFigureQuery(forecast, resolutionMinutes),
+        ...(returnAt ? { return_at: returnAt } : {}),
+    };
 
     const currentScope = useRef(scopeKey);
     useEffect(() => {
         currentScope.current = scopeKey;
     }, [scopeKey]);
 
-    const retire = (forScope = scopeKey, forStamp = stamp) => {
-        queryClient.removeQueries({
-            queryKey: ["return-hours", owner, plantId, forecast.date, forStamp],
-        });
-        if (currentScope.current !== forScope) return false;
-        setRetiredScope(forScope);
-        setPicked((prev) => (prev?.key === forScope ? null : prev));
+    const queryKey = ["return-hours", owner, plantId, forecast.date, stamp];
+    const retire = () => {
+        queryClient.removeQueries({ queryKey });
+        if (currentScope.current !== scopeKey) return false;
+        setRetiredScope(scopeKey);
+        setPicked((prev) => (prev?.key === scopeKey ? null : prev));
         return true;
     };
 
     const query = useQuery({
-        queryKey: [
-            "return-hours",
-            owner,
-            plantId,
-            forecast.date,
-            stamp,
-            params,
-        ],
+        queryKey: [...queryKey, params],
         enabled: open && !retired,
         staleTime: 0,
         retry: false,
@@ -180,11 +143,11 @@ export function useReturnHourTrial({
                     },
                     query: params,
                 });
-                if (!answer.trial && retire(scopeKey, stamp)) onRefresh?.();
+                if (!answer.trial && retire()) onRefresh?.();
                 return answer.trial ?? null;
             } catch (error) {
                 if (error instanceof ApiError && error.status === 409) {
-                    if (retire(scopeKey, stamp)) onRefresh?.();
+                    if (retire()) onRefresh?.();
                     return null;
                 }
                 throw error;
@@ -211,9 +174,7 @@ export function useReturnHourTrial({
             });
         },
         retry: () => void query.refetch(),
-        retire: () => {
-            retire();
-        },
+        retire,
     };
 }
 
@@ -225,23 +186,13 @@ export function ReturnHourTrial({
     failed,
     shell,
     choices,
-    trial,
-    onToggle,
-    onSelect,
-    onRetry,
+    data: trial,
+    toggle: onToggle,
+    select: onSelect,
+    retry: onRetry,
     onRefresh,
-}: {
-    open: boolean;
-    retired: boolean;
+}: ReturnType<typeof useReturnHourTrial> & {
     refreshing?: boolean;
-    pending: boolean;
-    failed: boolean;
-    shell: ReturnHourTrialData | null;
-    choices: readonly string[];
-    trial: ReturnHourTrialData | null;
-    onToggle: () => void;
-    onSelect: (index: number, value: string) => void;
-    onRetry: () => void;
     onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");

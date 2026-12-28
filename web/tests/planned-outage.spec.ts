@@ -5,7 +5,13 @@ import {
     routeHourlyForecast,
 } from "./support/forecast-series";
 import { asksBeforeLeaving } from "./support/leave";
-import { answer, paged, plant, region } from "./support/workspace";
+import {
+    answer,
+    paged,
+    plant,
+    region,
+    unlicensed800KwUnits,
+} from "./support/workspace";
 import {
     activeOutage,
     answers,
@@ -929,3 +935,104 @@ for (const [language, section, question, still, tell] of [
             },
         ]);
     });
+
+for (const language of ["en", "tr"] as const) {
+    for (const width of [390, 1280]) {
+        test(`grid limit records the confirmed export by keyboard (${language}, ${width})`, async ({
+            page,
+        }) => {
+            const tr = language === "tr";
+            await signIn(page, { language });
+            const server = await serveOutageWrites(page, answers());
+            const small = tr && width === 390;
+            if (width === 390) {
+                const site = {
+                    ...plant,
+                    display_units: small
+                        ? unlicensed800KwUnits
+                        : plant.display_units,
+                    capacity: {
+                        ...plant.capacity,
+                        rows: plant.capacity.rows.map((row) => ({
+                            ...row,
+                            export_limit_mw: null,
+                        })),
+                    },
+                };
+                await page.route("**/api/tenants/1/sites/", (route) =>
+                    route.fulfill({
+                        json: answer(
+                            "PaginatedSiteOutputList",
+                            paged([{ ...region, plant: site }]),
+                        ),
+                    }),
+                );
+                await page.route("**/regions/11/plants/", (route) =>
+                    route.fulfill({ json: paged([site]) }),
+                );
+            }
+            await page.setViewportSize({ width, height: 844 });
+            await openPlant(page, tr ? "Kesintiler" : "Outages");
+            const name = tr ? "Kesinti bildir" : "Report outage";
+            await page
+                .getByRole("button", { name, exact: true })
+                .press("Enter");
+            const form = page.getByRole("region", { name });
+            await form
+                .getByRole("radio", {
+                    name: tr ? "Şebeke sınırı" : "Grid limit",
+                    exact: true,
+                })
+                .press("Space");
+            const field = form.getByRole("textbox", {
+                name: small
+                    ? /Şebekeye en fazla.*kW AC/
+                    : tr
+                      ? /Şebekeye en fazla.*MW AC/
+                      : /Maximum export.*MW AC/,
+            });
+            await expect(field).toHaveValue("");
+            const connection = tr
+                ? "Kayıtlı bağlantı sınırı"
+                : "Recorded connection limit";
+            if (width === 390) await expect(form).not.toContainText(connection);
+            else await expect(form).toContainText(connection);
+            await form
+                .getByRole("button", { name: tr ? "Veriş yok" : "No export" })
+                .press("Enter");
+            await expect(field).toHaveValue("0");
+            if (width === 390) await field.fill(tr ? "2,5" : "2.5");
+            await form
+                .getByLabel(tr ? "Başlangıç" : "Start", { exact: true })
+                .fill("2026-11-11T10:00");
+            await form
+                .getByLabel(tr ? "Bitiş günü ve saati" : "End day and time", {
+                    exact: true,
+                })
+                .fill("2026-11-11T13:00");
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        document.documentElement.clientWidth,
+                ),
+            ).toBe(true);
+            await form
+                .getByRole("button", {
+                    name: tr ? "Kaydet" : "Save",
+                    exact: true,
+                })
+                .press("Enter");
+            await expect.poll(() => server.writes.length).toBe(1);
+            expect(server.writes[0]?.body).toMatchObject({
+                kind: "grid",
+                effect: "grid_limit",
+                grid_limit_mw: small ? 0.0025 : width === 390 ? 2.5 : 0,
+                available_dc_mw: null,
+                stations_out: [],
+                starts_at: "2026-11-11T07:00:00.000Z",
+                ends_at: "2026-11-11T10:00:00.000Z",
+            });
+        });
+    }
+}

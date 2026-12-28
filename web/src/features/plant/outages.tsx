@@ -333,6 +333,7 @@ export function Outages({
     const ceilings: Ceilings | undefined = configuration
         ? {
               rows: capacity.rows,
+              netExport: configuration.measurement_basis === "net_export",
               direct,
           }
         : undefined;

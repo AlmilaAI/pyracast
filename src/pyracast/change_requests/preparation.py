@@ -55,6 +55,7 @@ INCIDENT_FIELDS = (
     "effect",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
 )
 
 

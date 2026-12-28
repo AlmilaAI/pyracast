@@ -68,6 +68,20 @@ function OutageEffect({ outage }: { outage: Outage }) {
                 })}
             </p>
         );
+    if (outage.effect === "grid_limit")
+        return (
+            <p>
+                {outage.grid_limit_mw === 0
+                    ? t("noExport")
+                    : t("gridValue", {
+                          power: format.recordedQuantityScaled(
+                              outage.grid_limit_mw,
+                              units.ac_power,
+                              units.scale,
+                          ),
+                      })}
+            </p>
+        );
     if (outage.effect === "reduced_capacity" && outage.available_dc_mw != null)
         return (
             <p>

@@ -181,6 +181,7 @@ export const activeOutage: Outage = {
     effect: "plant_stopped",
     stations_out: [],
     available_dc_mw: null,
+    grid_limit_mw: null,
     declared_configuration_id: 31,
     notes: "",
     created_at: "2026-11-09T08:00:00Z",
@@ -775,6 +776,7 @@ const VALUES = [
     "effect",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
 ] as const;
 
 function standing({
@@ -858,6 +860,9 @@ export async function serveOutageWrites(
                     revision: 1,
                     created_at: now.toISOString(),
                     ...standing({ ...first, ...period }),
+                    ...(first.effect === "grid_limit"
+                        ? { planned: false }
+                        : {}),
                 }),
             );
             const outage = recorded[0]!;

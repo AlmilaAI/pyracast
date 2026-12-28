@@ -202,6 +202,7 @@ def _outage_effect_label(effect: str) -> str:
     return {
         "plant_stopped": _("Plant stopped"),
         "stations_out": _("Inverter stations out"),
+        "grid_limit": _("Grid limit"),
         "reduced_capacity": _("Less panel capacity in service"),
         "unknown": _("Effect unknown"),
     }.get(effect, effect)
@@ -218,6 +219,11 @@ def _outage_columns(units: DisplayUnits) -> tuple[Column, ...]:
         Column(_("Stations out"), ColumnKind.TEXT),
         Column(
             _("Panels in service (%(unit)s)") % {"unit": units.dc_power},
+            ColumnKind.NUMBER,
+            decimals=units.summary_decimals,
+        ),
+        Column(
+            _("Grid limit (%(unit)s)") % {"unit": units.ac_power},
             ColumnKind.NUMBER,
             decimals=units.summary_decimals,
         ),
@@ -246,6 +252,7 @@ def _outage_rows(
             text(_outage_effect_label(outage.effect)),
             text(", ".join(str(station) for station in outage.stations_out) or None),
             _scaled_power(units, outage.available_dc_mw),
+            _scaled_power(units, outage.grid_limit_mw),
             text(outage.notes or None),
         )
 

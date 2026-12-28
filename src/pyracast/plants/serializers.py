@@ -1251,6 +1251,7 @@ SCENARIO_KEYS: Allowlist = {
             "effect",
             "stations_out",
             "available_dc_mw",
+            "grid_limit_mw",
             "available_inverter_mw",
             "available_export_mw",
             "declared_configuration_id",
@@ -1342,7 +1343,7 @@ class LastMailOutput(serializers.Serializer[dict[str, Any]]):
     day = serializers.DateField()
 
 
-COUNTED_OUTAGE_EFFECTS = ("plant_stopped", "stations_out", "reduced_capacity")
+COUNTED_OUTAGE_EFFECTS = ("plant_stopped", "stations_out", "reduced_capacity", "grid_limit")
 
 
 class DayOutageOutput(serializers.Serializer[dict[str, Any]]):
@@ -1351,6 +1352,7 @@ class DayOutageOutput(serializers.Serializer[dict[str, Any]]):
     ends_at = serializers.DateTimeField(allow_null=True)
     stations_out = serializers.ListField(child=serializers.IntegerField(min_value=1))
     available_dc_mw = serializers.FloatField(allow_null=True)
+    grid_limit_mw = serializers.FloatField(required=False)
 
 
 class ReturnHourChoiceOutput(serializers.Serializer[dict[str, Any]]):
@@ -1456,6 +1458,7 @@ class DayUnavailableReason(models.TextChoices):
 
 
 class ForecastDayOutput(ForecastEnvelope):
+    day_outages = DayOutageOutput(many=True, required=False)
     assumed_state = AssumedStateOutput(allow_null=True)
     forecast_basis = ForecastDayBasisOutput(allow_null=True)
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)

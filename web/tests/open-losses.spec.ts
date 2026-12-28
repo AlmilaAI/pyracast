@@ -40,6 +40,7 @@ const panel = {
     ends_at: null,
     declared_configuration_id: 31,
     available_dc_mw: 122,
+    grid_limit_mw: null,
     stations_out: [],
     pending_request_id: null,
     pending_return_request_id: null,

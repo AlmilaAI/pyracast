@@ -177,7 +177,7 @@ def _partial(
             row.effect == OutageEffect.REDUCED_CAPACITY
         ) != (row.available_dc_mw is not None):
             raise ValueError("Missing or inconsistent outage effect.")
-    return partial_outages(outages)
+    return tuple(loss for loss in partial_outages(outages) if loss.grid_limit_mw is None)
 
 
 def _constant_on(timeline: CapacityTimeline, day: date, zone: str) -> CapacityInService | None:

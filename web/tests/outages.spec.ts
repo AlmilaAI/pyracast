@@ -253,6 +253,7 @@ async function workspace(
                     createdUnder = idempotency_key;
                     incident = {
                         ...values,
+                        grid_limit_mw: values.grid_limit_mw ?? null,
                         id: 51,
                         revision: 1,
                         declared_configuration_id: configurationChanged
@@ -272,6 +273,10 @@ async function workspace(
                 incident = {
                     ...incident,
                     ...values,
+                    grid_limit_mw:
+                        method === "PUT"
+                            ? (values.grid_limit_mw ?? null)
+                            : incident?.grid_limit_mw,
                     revision: Number(incident?.revision) + 1,
                 };
                 const update = route.request().method() === "PUT";
@@ -476,7 +481,10 @@ test("a report asks what is out first and is named by its reason without a title
     const effect = form.getByRole("group", {
         name: "What is out of service?",
     });
-    await expect(effect.getByRole("radio")).toHaveCount(4);
+    await expect(effect.getByRole("radio")).toHaveCount(5);
+    await expect(
+        effect.getByRole("radio", { name: "Grid limit", exact: true }),
+    ).toBeVisible();
     await expect(effect.getByRole("radio", { checked: true })).toHaveCount(0);
     const save = form.getByRole("button", { name: "Save", exact: true });
     await save.click();
@@ -1414,6 +1422,7 @@ function listedOutage(
         effect: "unknown",
         stations_out: [],
         available_dc_mw: null,
+        grid_limit_mw: null,
         status: "active",
         declared_configuration_id: 31,
         created_at: "2026-11-09T08:10:00Z",

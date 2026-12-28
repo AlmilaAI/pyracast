@@ -3,9 +3,12 @@
 Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today and two days ahead.
 
 ## When a morning runs
-- Approved plants need a supported time zone, current facts and an eligible layout
-  (`layout_refusal`). Each day uses capacity already in service. Planned changes block only
-  the affected days. Layout refusals end without retry or [alarm](delivery-health-check.md).
+- Save the whole day, grid maxima and meter selection with the original issue. Recompose from
+  the current timeline on each limit edit, even when a lower ceiling hides the change.
+  Gross generation ignores temporary export limits.
+- Approved plants need supported time zones, current facts and eligible layouts (`layout_refusal`).
+  Use in-service capacity. Planned changes block affected days only. Layout refusals trigger
+  neither retry nor [alarm](delivery-health-check.md).
 - Outside live priority, reconciliation selects the first [eligible altitude](hosted-weather.md).
   History starts 365 days before approval or later creation, bounded by production and capacity.
   Moves keep that bound and need fresh altitude evidence. Administrators can correct both.
@@ -19,10 +22,10 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
   The 08:50 check uses available weather before [email](forecast-email.md#the-daily-email).
   Half-hourly catch-ups from 09:25 through 11:55 use current capacity unless an outage edit
   requires morning capacity. Missed checks collapse. Moves end the job and keep its issues.
-- Morning checks share one reference. Each minute `newer_for_day` compares shown runs and
-  usable production against stored inputs. What a person enters or withdraws counts at any age,
-  a market reading for seven days; an older one joins the next weather run or morning. The page
-  reports the latest used arrival and last production day. Each refresh gets its own reference.
+- Morning checks share a reference. Every minute `newer_for_day` compares displayed runs and usable
+  production with stored inputs. Manual entries and withdrawals always count. Market readings
+  older than seven days wait for weather or morning. Show latest used arrival and last production
+  day. Each refresh has its own reference.
 - Gather for 90 quiet seconds, three minutes maximum. Skip gathering at the last safe pre-bid start.
   Protect 08:30–09:20 and 12:10–12:25 plus a lease beforehand. Outages lead, then bids until
   15:10 (plan filers first until sale closes). Publish days independently.
@@ -30,11 +33,11 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
   including 18 UTC IFS, AIFS and GFS arrivals; by day 00 UTC IFS and AIFS renew today, and tomorrow
   only with nothing lost. Keep evening training days and weather gates. The last daylight plan
   deadline stops weather renewals; meter corrections still pass.
-- Recheck under the plant lock before publishing. New weather or changed production triggers
-  renewal. A replacement for a withdrawn run counts even at the same start time.
-- A renewal with older weather or a missing source or correction waits unless production,
-  capacity or outages changed. A withdrawal excuses only its source. A morning retry yields
-  to a newer issue if every shared run regresses.
+- Recheck under plant lock before publishing. Renew on changed production or new weather,
+  including same-start replacements for withdrawn runs.
+- Older weather, missing sources or missing corrections delay renewal unless production,
+  capacity or outages changed. Withdrawals excuse only their source. Morning retries yield to
+  newer issues when every shared run regresses.
 - Publish tomorrow before today. Terminal jobs remember refused and
   exhausted inputs including outage and capacity revisions in `check_retry.outcomes`.
 - `of_the_morning` (`src/pyracast/plants/present_version.py`) scores each day, clears the

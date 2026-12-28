@@ -258,6 +258,7 @@ CUSTOMER_FIELDS = {
     "attention",
     "automatic",
     "available_dc_mw",
+    "grid_limit_mw",
     "awaits_first_approval",
     "awaits_approval",
     "axis_azimuth",
