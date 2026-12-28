@@ -30,7 +30,7 @@ from pyracast.weather_centres.reads import (
     newest_arrived_runs,
     silent_condition,
     silent_sources,
-    source_states,
+    watched_source_states,
 )
 from pyracast.weather_centres.runs import (
     HOSTED_MODELS,
@@ -133,12 +133,11 @@ def test_only_a_kept_run_ends_the_silence() -> None:
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
 
 
-def test_late_arrival_and_pre_bid_arrival_end_silence_without_affecting_morning_table() -> None:
+def test_late_arrival_and_pre_bid_arrival_end_silence_and_update_last_usable_run() -> None:
     for back in range(1, 15):
         _keep_at_delay(weathernext_runs(TOMORROW - back * DAY)[0], timedelta(hours=7))
     _keep_at_delay(bid_run(TOMORROW - DAY), timedelta(hours=7))
     _keep_at_delay(weathernext_runs(TOMORROW)[1], timedelta(hours=7))
-    before = {state.source: state for state in source_states()}
 
     # At 03:00 UTC (18Z + 9h), WeatherNext 18Z is past its +8h threshold.
     late_check = datetime(2026, 12, 24, 3, 0, tzinfo=UTC)
@@ -149,12 +148,19 @@ def test_late_arrival_and_pre_bid_arrival_end_silence_without_affecting_morning_
     assert KEY not in delivery_health(datetime(2026, 12, 24, 6, 15, tzinfo=UTC)).alarms
 
     # If the next 18Z is lost but the newer 00Z pre-bid run arrives, silence ends with the arrival,
-    # while Console Settings' morning-run stats stay untouched by pre-bid runs.
+    # and Settings' last usable run advances to that pre-bid run.
     CentreRun.objects.filter(starts_at=weathernext_runs(TOMORROW)[0].starts_at).delete()
     assert delivery_health(late_check).alarms[KEY] == 1
     _keep_at_delay(bid_run(TOMORROW), timedelta(hours=7))
-    assert KEY not in delivery_health(datetime(2026, 12, 24, 7, 10, tzinfo=UTC)).alarms
-    assert {state.source: state for state in source_states()} == before
+    after_bid = datetime(2026, 12, 24, 7, 10, tzinfo=UTC)
+    assert KEY not in delivery_health(after_bid).alarms
+    wn = next(
+        state
+        for state in watched_source_states(after_bid, [Source.WEATHERNEXT])
+        if state.source == Source.WEATHERNEXT
+    )
+    assert wn.last_starts_at == bid_run(TOMORROW).starts_at
+    assert wn.silent is False
 
 
 def test_decision_deadlines_ring_even_when_habit_drifted_and_never_ring_twice() -> None:
