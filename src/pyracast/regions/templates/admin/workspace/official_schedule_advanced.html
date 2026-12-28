@@ -210,6 +210,7 @@
       <h2 id="history-result" tabindex="-1" data-page-focus>{% translate "Collection progress" %}</h2>
       <p class="row-meta">{{ backfill_form.cleaned_data.first|date:"j M Y" }}{% if backfill_form.cleaned_data.first != backfill_form.cleaned_data.last %} – {{ backfill_form.cleaned_data.last|date:"j M Y" }}{% endif %}</p>
       <div role="status">
+        {% if progress.requested %}
         <dl class="facts">
           <div><dt>{% translate "Archived days" %}</dt><dd>{{ progress.archived }} / {{ progress.requested }}</dd></div>
           {% if progress.withheld %}<div><dt>{% translate "Saved days without a usable total" %}</dt><dd>{{ progress.withheld }}</dd></div>{% endif %}
@@ -218,6 +219,9 @@
           {% if progress.failed %}<div><dt>{% translate "Failed" %}</dt><dd>{{ progress.failed }}</dd></div>{% endif %}
           {% if progress.unconfigured %}<div><dt>{% translate "Without a verified mapping" %}</dt><dd>{{ progress.unconfigured }}</dd></div>{% endif %}
         </dl>
+        {% else %}
+          <p>{% translate "No plan days in this range." %}</p>
+        {% endif %}
       </div>
       {% if progress.queued %}
         <p class="row-meta">{% translate "Collection continues in the background." %}</p>

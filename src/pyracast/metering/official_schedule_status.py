@@ -19,6 +19,7 @@ from pyracast.metering.models import (
     ScheduleReceipt,
 )
 from pyracast.metering.official_schedule_discovery import current_discoveries
+from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_knowledge import (
     latest_receipts,
     standing_basis_confirmations,
@@ -131,8 +132,12 @@ def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, Sched
     first = _first_collection_day(today)
     mappings = _collection_mappings(plant_ids, today)
     collections = _collections(mappings, today, current_discoveries(plant_ids, now=now))
+    history = PlanHistory.read(
+        {mapping.pk for rows in mappings.values() for mapping in rows}, first
+    )
     days_by_plant = {
-        plant_id: preferred_schedule_days(rows, first, today) for plant_id, rows in mappings.items()
+        plant_id: history.expected_days(preferred_schedule_days(rows, first, today))
+        for plant_id, rows in mappings.items()
     }
     used = {mapping for days in days_by_plant.values() for mapping in days.values()}
     held_days = {
@@ -336,7 +341,8 @@ def basis_periods(
 def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
     first = _first_collection_day(today)
     mappings = _collection_mappings((plant.pk,), today)[plant.pk]
-    days = preferred_schedule_days(mappings, first, today)
+    history = PlanHistory.read({mapping.pk for mapping in mappings}, first)
+    days = history.expected_days(preferred_schedule_days(mappings, first, today))
     expected = {(mapping.pk, day) for day, mapping in days.items()}
     received = _received(expected, first, today)
     settled = _settled_days(days.values(), first, today)
@@ -400,9 +406,10 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         .filter(plant=plant, starts_on__lte=last)
         .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=first))
     )
-    covered = {
-        (mapping.pk, day) for day, mapping in preferred_schedule_days(mappings, first, last).items()
-    }
+    preferred = preferred_schedule_days(mappings, first, last)
+    history = PlanHistory.read({mapping.pk for mapping in mappings}, first)
+    expected = history.expected_days(preferred)
+    covered = {(mapping.pk, day) for day, mapping in expected.items()}
     dates = (first, last)
     mapping_ids = [mapping.pk for mapping in mappings]
     saved = _received(covered, first, last)
@@ -422,7 +429,8 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         identity = (mapping_id, day)
         if status in states and identity in covered and identity not in saved:
             states[EpiasJobStatus(status)].add(identity)
-    requested = (last - first).days + 1
+    unconfigured = (last - first).days + 1 - len(preferred)
+    requested = len(covered) + unconfigured
     return OfficialScheduleProgress(
         requested=requested,
         archived=sum(outcome == "coherent" for outcome in saved.values()),
@@ -430,7 +438,7 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         queued=len(states[EpiasJobStatus.PENDING]) + len(states[EpiasJobStatus.RUNNING]),
         unavailable=len(states[EpiasJobStatus.AWAITING_PUBLICATION]),
         failed=len(states[EpiasJobStatus.FAILED]),
-        unconfigured=requested - len(covered),
+        unconfigured=unconfigured,
     )
 
 
