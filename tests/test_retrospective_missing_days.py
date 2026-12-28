@@ -50,7 +50,11 @@ from pyracast.trash import trash_region
 from pyracast.weather_centres.runs import cloud_run
 from tests.support.centre_weather import keep, keep_point_history_gaps
 from tests.support.incidents import incident
-from tests.support.job_states import fail_meter_requirements, seed_completed_meter_history
+from tests.support.job_states import (
+    background_meter_competing,
+    fail_meter_requirements,
+    seed_completed_meter_history,
+)
 from tests.support.meter_periods import Meter, collected
 from tests.support.metering import (
     PROVIDER_PLANT,
@@ -303,15 +307,19 @@ def test_a_file_reading_counts_while_the_market_still_owes_the_same_day(site: Mo
     production_arrives(site, first=LAST - 60 * STEP)
     shorten_meter_history(site.monkeypatch)
     connect(site.plant, site.system.admin, Meter())
-    fail_meter_requirements(
+    older_reqs = list(
         MeterRequirement.objects.filter(
             status="pending", period__period_start__lt=LAST - METER_LAG_DAYS * STEP + STEP
-        ),
+        )
+    )
+    bg_competing, bg_next = background_meter_competing(site.now, after=older_reqs)
+    fail_meter_requirements(
+        older_reqs,
         now=site.now,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     assert MeterRequirement.objects.filter(status="pending").exists()
     assert planned_days(site) == [LAST]

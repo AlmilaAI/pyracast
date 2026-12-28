@@ -7,6 +7,7 @@ from django.db.models import Q, Value
 from dramatiq import Actor, Broker
 
 from pyracast.background.actor import job_actor
+from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.metering.acquisition import deliver_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
@@ -34,6 +35,7 @@ from pyracast.method_forecasts.morning_turns import deliver_in_turn
 from pyracast.method_forecasts.past_preparation import deliver_past
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.retrospective_throttle import foreground_projection_ready
 from pyracast.method_forecasts.slots import open_method_slots
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
@@ -87,7 +89,9 @@ def _worker_turn_waiting(now: datetime) -> bool:
     stops = Plant.objects.filter(
         active_plant(),
         current_configuration__isnull=False,
-        stop_judgement_due_at__lte=now,
+    ).filter(
+        Q(stop_judgement_due_at__lte=now)
+        | Q(stop_judgement_dispatched_at__gt=now - DISPATCH_RESERVATION)
     )
     return (
         open_method_slots(now, now)
@@ -126,6 +130,7 @@ def _market_kinds(
                 deliver_meter_period,
                 extra_live_due=extra_live_due,
                 yield_turn=_worker_turn_waiting,
+                yield_history=foreground_projection_ready,
             ),
         ),
         market_kind(DIRECTORY, partial(deliver_market_directory, extra_live_due=extra_live_due)),

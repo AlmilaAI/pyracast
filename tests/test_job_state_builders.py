@@ -142,10 +142,8 @@ def _meter_req(
 def _probe_reserve(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     extra_live_due: object = None,
 ) -> tuple[str, int] | None:
-    del background_meter_id
     with transaction.atomic():
         chosen = reserve(
             now,
@@ -1012,10 +1010,8 @@ def test_seed_completed_meter_history_matches_real_completion_footprint(
 def _leading_eligible_set(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     allow_history: bool = True,
 ) -> set[MarketWork]:
-    del background_meter_id
     skipped: dict[str, list[int]] = {}
     seen: set[MarketWork] = set()
 
@@ -1036,19 +1032,10 @@ def _leading_eligible_set(
     return seen
 
 
-@pytest.mark.parametrize(
-    ("allow_history", "include_bg"),
-    [
-        (True, False),
-        (True, True),
-        (False, False),
-        (False, True),
-    ],
-)
+@pytest.mark.parametrize("allow_history", [True, False])
 def test_eligible_market_work_matches_leading_across_dispatch_contexts(
     monkeypatch: pytest.MonkeyPatch,
     allow_history: bool,
-    include_bg: bool,
 ) -> None:
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     monkeypatch.setattr(period_store, "store", PlatformMeterStore())
@@ -1137,13 +1124,11 @@ def test_eligible_market_work_matches_leading_across_dispatch_contexts(
         lease_expires_at=NOW + HOUR,
     )
 
-    bg_id = bg_meter.pk if include_bg else None
-
     def extra_live(*_args: object) -> bool:
         return not allow_history
 
-    observed = _eligible_market_work(NOW, background_meter_id=bg_id, extra_live_due=extra_live)
-    expected = _leading_eligible_set(NOW, background_meter_id=bg_id, allow_history=allow_history)
+    observed = _eligible_market_work(NOW, extra_live_due=extra_live)
+    expected = _leading_eligible_set(NOW, allow_history=allow_history)
     assert observed == expected
 
     # Sanity-check that the staged rows exercise every distinct gating branch.

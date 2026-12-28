@@ -189,10 +189,6 @@ def _publish_market(
         return 0
     live_due = morning_opportunity_open if extra_live_due is None else extra_live_due
     published = 0
-    if chosen := reserve(now, extra_live_due=live_due):
-        kind, work_id = chosen
-        actors[kind].send(work_id)
-        published += 1
     withdrawn_editions = (admission or CycleAdmission(now)).withdrawn_editions
 
     def allow_background() -> bool:
@@ -200,6 +196,7 @@ def _publish_market(
             return admission.background_projections_allowed(now, extra_live_due=live_due)
         return background_projections_allowed(now, extra_live_due=live_due)
 
+    # Ready projections enter the single-threaded epias queue ahead of any meter batch.
     for job_id in pending_epias_ids(
         now,
         limit=10,
@@ -214,6 +211,10 @@ def _publish_market(
         except Exception:
             release_epias_dispatch(job_id, now)
             raise
+        published += 1
+    if chosen := reserve(now, extra_live_due=live_due):
+        kind, work_id = chosen
+        actors[kind].send(work_id)
         published += 1
     return published
 
@@ -391,7 +392,23 @@ def _wait_publishing_mail(
 def _publish_market_turn(actors: Mapping[str, Actor[[int], None]]) -> None:
     if queue_full(actors[METERING.actor], logger):
         return
-    if chosen := reserve(timezone.now(), extra_live_due=morning_opportunity_open):
+    now = timezone.now()
+    admission = CycleAdmission(now)
+    for job_id in pending_epias_ids(
+        now,
+        limit=10,
+        include_background=False,
+        classify=admission.projection_priorities,
+        withdrawn_editions=admission.withdrawn_editions,
+    ):
+        if not reserve_epias_dispatch(job_id, now, admission.withdrawn_editions()):
+            continue
+        try:
+            actors[METERING.actor].send(job_id)
+        except Exception:
+            release_epias_dispatch(job_id, now)
+            raise
+    if chosen := reserve(now, extra_live_due=morning_opportunity_open):
         kind, work_id = chosen
         actors[kind].send(work_id)
 

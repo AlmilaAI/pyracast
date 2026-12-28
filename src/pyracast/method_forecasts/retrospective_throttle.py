@@ -199,6 +199,16 @@ def live_work_open(
     )
 
 
+def foreground_projection_ready(now: datetime) -> bool:
+    """Whether a ready foreground meter projection awaits the shared epias worker thread."""
+    return _foreground_projection_open(
+        _projection_candidates(now, now),
+        now,
+        withdrawn_editions=None,
+        classify=projection_priorities,
+    )
+
+
 def live_priority(now: datetime, *, market: bool = True) -> bool:
     return in_update_window(now) or live_work_open(now, market=market)
 

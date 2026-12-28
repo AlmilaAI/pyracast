@@ -22,6 +22,7 @@ from pyracast.epias import (
     CREDENTIALS_REJECTED,
     RESPONSE_CHANGED_CODES,
     TIMEZONE,
+    CallAllowance,
     EpiasCall,
     EpiasCredentialsError,
     EpiasDay,
@@ -277,9 +278,11 @@ def claim_requirement(
     clock: Clock,
     *,
     extra_live_due: ExtraLiveDue | None = None,
-    first_piece: bool = True,
 ) -> Claim | None:
     if not MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING).exists():
+        release_reservation(METER, identifier)
+        return None
+    if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
         release_reservation(METER, identifier)
         return None
     skipped = probe_reserved(METER, identifier, clock.now(), extra_live_due=extra_live_due)
@@ -288,9 +291,14 @@ def claim_requirement(
             pk=identifier, status=RequirementState.PENDING
         ).exists():
             return None
+        if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
+            return None
         if not may_claim(
             METER, identifier, clock.now(), extra_live_due=extra_live_due, skipped=skipped
         ):
+            MeterRequirement.objects.filter(pk=identifier, dispatched_at__isnull=False).update(
+                dispatched_at=None
+            )
             return None
         req = _locked(identifier)
         feed = req.period.collection
@@ -310,7 +318,9 @@ def claim_requirement(
             block_feed_for_directory(feed, fault, now)
             return None
         if req.background:
-            if (first_piece and in_update_window(clock.entered)) or in_update_window(now):
+            if in_update_window(now):
+                req.dispatched_at = None
+                req.save(update_fields=("dispatched_at",))
                 return None
             feed.last_served_at = now
             feed.save(update_fields=("last_served_at",))
@@ -439,11 +449,7 @@ def _retry_at(
     cancelled: bool,
     armed: bool,
 ) -> datetime:
-    if (
-        cancelled
-        and req.period.collection.status == CollectionState.BLOCKED_DIRECTORY
-        and not armed
-    ):
+    if cancelled and not armed:
         return now
     if free and pause:
         return pause
@@ -549,6 +555,7 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
         if tx and str(outcome) in RESPONSE_FAULTS:
             record_fault(req.period, Fault(outcome), now, tx)
         cancelled = stored.error_code == "market_request_cancelled"
+        unsent_deadline = not armed and stored.error_code == "epias_deadline_exceeded"
         at = _retry_at(
             req,
             now,
@@ -556,7 +563,7 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
             recorded_at=stored.recorded_at,
             pause=pause,
             free=free,
-            cancelled=cancelled,
+            cancelled=cancelled or unsent_deadline,
             armed=armed,
         )
         _retry(
@@ -565,12 +572,18 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
             at,
             terminal=not free
             and not cancelled
+            and not unsent_deadline
             and (str(outcome) in RESPONSE_FAULTS or not _may_retry(req, stored)),
         )
         return False
 
 
-def _acquire(claim: Claim, clock: Clock) -> EpiasDay:
+def _acquire(
+    claim: Claim,
+    clock: Clock,
+    *,
+    on_allowance: Callable[[CallAllowance | None], None] | None = None,
+) -> EpiasDay:
     period = claim.requirement.period
     feed = period.collection
     plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
@@ -603,7 +616,7 @@ def _acquire(claim: Claim, clock: Clock) -> EpiasDay:
         sequence += 1
         record_send(claim.request.pk, sequence, event, clock.now())
 
-    with request_scope(claim.token, clock, current, on_send=sent):
+    with request_scope(claim.token, clock, current, on_send=sent, on_allowance=on_allowance):
         client = get_epias_client()
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
             data = client.fetch_settlement(
@@ -685,7 +698,7 @@ def acquire_meter_period(
     now: datetime | None = None,
     clock: Clock | None = None,
     extra_live_due: ExtraLiveDue | None = None,
-    first_piece: bool = True,
+    on_allowance: Callable[[CallAllowance | None], None] | None = None,
 ) -> bool:
     store = period_store.store
     if store is None:
@@ -699,15 +712,13 @@ def acquire_meter_period(
     claim = claim_unless_contended(
         METER,
         identifier,
-        lambda: claim_requirement(
-            identifier, active_clock, extra_live_due=extra_live_due, first_piece=first_piece
-        ),
+        lambda: claim_requirement(identifier, active_clock, extra_live_due=extra_live_due),
     )
     if claim is None:
         return False
     answer: EpiasDay | Exception
     try:
-        answer = _acquire(claim, active_clock)
+        answer = _acquire(claim, active_clock, on_allowance=on_allowance)
     except Exception as error:
         if not isinstance(error, EpiasError):
             log_failure(
@@ -728,6 +739,7 @@ def _next_meter_period(
     *,
     extra_live_due: ExtraLiveDue | None,
     yield_turn: YieldTurn | None,
+    yield_history: YieldTurn | None,
 ) -> int | None:
     if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
         return None
@@ -739,6 +751,17 @@ def _next_meter_period(
     choice = leading_unpaused(now, extra_live_due=extra_live_due)
     if choice is None or choice.kind != METER:
         return None
+    if choice.priority >= 5 and yield_history is not None and yield_history(now):
+        return None
+    if (
+        MeterRequirement.objects.filter(
+            pk=choice.work_id,
+            period__collection__source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        )
+        .filter(Q(attempts__gt=0) | Q(reason__in=(CheckReason.REPAIR, CheckReason.INCIDENT)))
+        .exists()
+    ):
+        return None
     return choice.work_id
 
 
@@ -748,21 +771,35 @@ def deliver_meter_period(
     now: datetime | None = None,
     extra_live_due: ExtraLiveDue | None = None,
     yield_turn: YieldTurn | None = None,
+    yield_history: YieldTurn | None = None,
 ) -> None:
     """Acquire one meter period and keep taking the next leading meter period while the source
-    allowance, worker thread and actor deadline allow."""
+    states usable allowance headers and the worker thread and actor deadline allow."""
     if period_store.store is None:
         return
     clock = Clock(now or timezone.now())
     current: int | None = identifier
-    first_piece = True
     while current is not None:
-        if not acquire_meter_period(
-            current, clock=clock, extra_live_due=extra_live_due, first_piece=first_piece
-        ):
+        allowance_stated = False
+
+        def observe_allowance(allowance: CallAllowance | None) -> None:
+            nonlocal allowance_stated
+            allowance_stated = allowance is not None
+
+        completed = acquire_meter_period(
+            current,
+            clock=clock,
+            extra_live_due=extra_live_due,
+            on_allowance=observe_allowance,
+        )
+        if not completed or not allowance_stated:
             return
-        first_piece = False
-        current = _next_meter_period(clock, extra_live_due=extra_live_due, yield_turn=yield_turn)
+        current = _next_meter_period(
+            clock,
+            extra_live_due=extra_live_due,
+            yield_turn=yield_turn,
+            yield_history=yield_history,
+        )
 
 
 def expire_requirements(now: datetime) -> None:

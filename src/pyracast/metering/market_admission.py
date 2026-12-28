@@ -526,17 +526,29 @@ def request_scope(
     current: Callable[[], bool],
     *,
     on_send: Callable[[SendEvent], None] | None = None,
+    on_allowance: Callable[[CallAllowance | None], None] | None = None,
+    honor_allowance: bool = True,
 ) -> Iterator[None]:
     def check() -> None:
-        if not owns_permit(token, clock.now()) or not current():
+        now = clock.now()
+        if not owns_permit(token, now) or not current():
             raise EpiasError("market_request_cancelled", retryable=False)
-        if account_paused(clock.now()):
+        paused = (
+            Q(provider_pause_until__gt=now) | Q(history_paused_until__gt=now)
+            if honor_allowance
+            else Q(provider_pause_until__gt=now)
+        )
+        if MarketAccount.objects.filter(paused, pk=1).exists():
             raise EpiasError("market_account_unavailable")
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             raise EpiasError("epias_deadline_exceeded")
 
     with guard_requests(
-        check, on_send, partial(record_refusal, clock), partial(pause_history, clock)
+        check,
+        on_send,
+        partial(record_refusal, clock),
+        partial(pause_history, clock),
+        on_allowance,
     ):
         check()
         yield
@@ -617,7 +629,7 @@ def manual_request(
         return actor is not None and is_platform_admin(actor) and (current is None or current())
 
     try:
-        with request_scope(token, clock, authorized):
+        with request_scope(token, clock, authorized, honor_allowance=False):
             yield token, clock
     except Exception as error:
         finish_permit(token, clock.now(), error)

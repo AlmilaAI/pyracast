@@ -69,6 +69,7 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
+    background_meter_competing,
     cleanup_discovered_schedules,
     complete_meter_requirements,
     discovery_provider_for_revisions,
@@ -370,12 +371,23 @@ def test_one_settlement_directory_read_enriches_only_current_eligible_feeds(
     nightly_jobs = realtime_jobs.filter(retry_until__isnull=False)
     assert nightly_jobs.exists()
     nightly_jobs.update(status=EpiasJobStatus.SUCCEEDED)
+    fg_reqs = list(MeterRequirement.objects.filter(background=False, status="pending"))
+    bg_competing, bg_next = background_meter_competing(night, after=fg_reqs)
     complete_meter_requirements(
-        MeterRequirement.objects.filter(background=False, status="pending"),
+        fg_reqs,
         now=night,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
+    )
+    from pyracast.metering.market_price_models import MarketPrice, PriceSeries
+
+    MarketPrice.objects.create(
+        series=PriceSeries.DAY_AHEAD,
+        starts_at=night.replace(hour=0, minute=0, second=0, microsecond=0),
+        publication=1,
+        price=0,
+        first_seen_at=night - timedelta(hours=11),
     )
     broker = StubBroker()
     actors = register_actors(broker)
@@ -768,13 +780,15 @@ def test_repair_ignores_a_replaced_configuration_even_when_the_current_one_has_a
     system, connection = enabled_feed(monkeypatch, JUNE, settlement_id=None)
     enqueue_initial_backfill(connection, AFTERNOON)
     gap = date(2026, 11, 20)
+    gap_reqs = list(MeterRequirement.objects.filter(period__period_start=gap, status="pending"))
+    bg_competing, bg_next = background_meter_competing(AFTERNOON, after=gap_reqs)
     fail_meter_requirements(
-        MeterRequirement.objects.filter(period__period_start=gap, status="pending"),
+        gap_reqs,
         now=AFTERNOON,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     current = save_start(system, connection, NOVEMBER)
     night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE)
@@ -790,13 +804,15 @@ def test_a_start_date_edit_after_claim_supersedes_the_projection_and_releases_it
     system, connection = enabled_feed(monkeypatch, NOVEMBER, settlement_id=None)
     enqueue_initial_backfill(connection, AFTERNOON)
     job = EpiasCollectionJob.objects.get(connection=connection, target_date=NOVEMBER)
+    assert job.requirement is not None
+    bg_competing, bg_next = background_meter_competing(AFTERNOON, after=[job.requirement])
     ready_projection(
         install_store(monkeypatch),
         job,
         day_data(PROVIDER_PLANT, NOVEMBER),
         AFTERNOON,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     lease = metering_jobs.claim_epias_job(job.pk, AFTERNOON)
     assert lease is not None

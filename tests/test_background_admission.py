@@ -372,11 +372,11 @@ def test_production_rows_have_one_publisher_even_if_scheduling_failed(
     monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
     cycle.deliver(PRODUCTION_ACTOR, live.pk)
     live.refresh_from_db()
-    past.refresh_from_db()
-    assert (live.status, past.status) == ("completed", "completed")
-    from pyracast.metering.market_admission import reserve
-
-    assert reserve(cycle.now) is None
+    assert live.status == "completed"
+    with pytest.raises(ItemsFailedError) as next_failure:
+        take_phase(cycle, "metering")
+    assert (next_failure.value.published, next_failure.value.count) == (1, 1)
+    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, live.pk), (PRODUCTION_ACTOR, past.pk)]
 
 
 def test_initial_production_can_wait_without_a_delayed_collection_alarm(
@@ -418,7 +418,6 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
             return super().fetch_day(plant, day, deadline=deadline)
 
     monkeypatch.setattr(production_jobs, "get_epias_client", PausedMeter)
-    monkeypatch.setattr(production_jobs, "LAST_REQUEST_START", timedelta(0))
 
     def deliver() -> None:
         try:
@@ -548,8 +547,9 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
     first.refresh_from_db()
     second.refresh_from_db()
     assert (first.status, first.attempts) == ("completed", 1)
-    assert (second.status, second.attempts) == ("completed", 1)
-    assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
+    assert (second.status, second.attempts) == ("pending", 0)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+    assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, second.pk)
 
 
 @pytest.mark.parametrize(
@@ -637,9 +637,9 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
         assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
         assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, blocker.pk)
         cycle.deliver(PRODUCTION_ACTOR, blocker.pk)
-        assert seen == [blocker.period.period_start, background.period.period_start]
-        background.refresh_from_db()
-        assert background.status == "completed"
+        assert seen == [blocker.period.period_start]
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+        assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, background.pk)
     else:
         assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
         blocker.delete()

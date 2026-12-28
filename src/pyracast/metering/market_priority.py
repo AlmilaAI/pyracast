@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from django.db.models import Case, Exists, F, Min, Q, QuerySet, Value, When
+from django.db.models import Case, Exists, F, Max, Min, Q, QuerySet, Value, When
 from django.db.models.functions import JSONObject, TruncDate
 
 from pyracast.accounts.fairness import advance_turn, band, rotation
@@ -34,6 +34,7 @@ from pyracast.metering.models import (
     MarketAccount,
     MarketPrice,
     MarketPriceFeed,
+    MeterCollection,
     MeterRequirement,
     MeterSubscription,
     OfficialRequest,
@@ -645,6 +646,25 @@ def past_plan_turn(
     return turn
 
 
+def _next_history_work(
+    meters: QuerySet[MeterRequirement],
+    price: Candidate | None,
+    now: datetime,
+) -> Candidate | None:
+    reading = _first_history_meter(meters.filter(background=True), now)
+    if reading is None:
+        return price
+    if price is None:
+        return reading
+    meter_last_served = MeterCollection.objects.aggregate(last=Max("last_served_at"))["last"]
+    price_last_served = MarketPriceFeed.objects.aggregate(last=Max("answered_at"))["last"]
+    if meter_last_served is None or (
+        price_last_served is not None and meter_last_served <= price_last_served
+    ):
+        return reading
+    return price
+
+
 def _leading_band(
     now: datetime,
     plans: QuerySet[OfficialScheduleJob],
@@ -703,16 +723,8 @@ def _leading_band(
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
-    if allowed and not internal:
-        reading = _first_history_meter(meters.filter(background=True), now)
-        if reading and (
-            price is None
-            or reading.served_at is None
-            or (price.served_at is not None and reading.served_at <= price.served_at)
-        ):
-            return reading
-        if price:
-            return price
+    if allowed and not internal and (work := _next_history_work(meters, price, now)):
+        return work
     return discovery
 
 

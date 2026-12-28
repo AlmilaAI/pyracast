@@ -38,6 +38,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
+    background_meter_competing,
     complete_meter_requirement,
     fail_meter_requirement,
     fail_meter_requirements,
@@ -690,13 +691,14 @@ def test_missing_private_receipt_defers_delivery_without_market_access(
     assert job.requirement
     req = job.requirement
     store = install_store(monkeypatch)
+    bg_competing, bg_next = background_meter_competing(NOW, after=[req])
     req = complete_meter_requirement(
         req,
         now=NOW,
         fetch=lambda *_: day_data(PROVIDER_PLANT, TARGET),
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     baseline_tx_ids = set(MeterTransmission.objects.values_list("pk", flat=True))
     assert len(baseline_tx_ids) == 1
@@ -1603,6 +1605,7 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
     retracted_period = MeterPeriod.objects.get(collection=feed, period_start=retracted_req_day)
     prior_req = MeterRequirement.objects.get(period=retracted_period, status="pending")
+    prior_bg, prior_bg_next = background_meter_competing(NOW, after=[prior_req])
     prior_req = complete_meter_requirement(
         prior_req,
         now=NOW,
@@ -1624,8 +1627,8 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
             "realtime_generation",
         ),
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=prior_bg,
+        expect_next=prior_bg_next,
     )
     later_at = NOW + timedelta(seconds=1)
     withdrawn_req = MeterRequirement.objects.create(
@@ -1635,6 +1638,7 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         scheduled_for=later_at,
         available_at=later_at,
     )
+    bg_later, bg_later_next = background_meter_competing(later_at, after=[withdrawn_req])
     withdrawn_req = complete_meter_requirement(
         withdrawn_req,
         now=later_at,
@@ -1656,8 +1660,8 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
             "realtime_generation",
         ),
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_later,
+        expect_next=bg_later_next,
     )
     assert withdrawn_req.receipt is not None
     assert withdrawn_req.receipt.edition is not None

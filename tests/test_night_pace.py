@@ -88,6 +88,11 @@ NIGHT_DAY = date(2026, 12, 28)
 YESTERDAY = date(2026, 12, 27)
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
+STATED_ALLOWANCE = {
+    "RateLimit-Limit": "60;w=60",
+    "RateLimit-Remaining": "50",
+    "RateLimit-Reset": "50",
+}
 
 
 def _ist(day: date, clock: str) -> datetime:
@@ -587,6 +592,7 @@ def test_running_batch_yields_between_pieces_to_waiting_console_operator(
                 "items": rows,
                 "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
             },
+            headers=STATED_ALLOWANCE,
         )
 
     client = EpiasClient(
@@ -693,6 +699,7 @@ def test_half_published_yesterday_neither_blocks_while_waiting_nor_is_forgotten_
                 "items": rows,
                 "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
             },
+            headers=STATED_ALLOWANCE,
         )
 
     client = EpiasClient(
@@ -777,6 +784,7 @@ def test_two_workers_never_read_the_same_piece_twice(monkeypatch: pytest.MonkeyP
                     "items": rows,
                     "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
                 },
+                headers=STATED_ALLOWANCE,
             )
         finally:
             with lock:
@@ -872,6 +880,7 @@ def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
                 "items": rows,
                 "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
             },
+            headers=STATED_ALLOWANCE,
         )
 
     client = EpiasClient(
@@ -932,7 +941,7 @@ def test_balancing_prices_at_02_00_fill_two_months_ahead_of_thousand_meter_piece
     )
     EpiasCollectionJob.objects.all().delete()
     MeterRequirement.objects.all().delete()
-    _seed_night_fleet(plants=20, history_count=1000, at=at_0200)
+    _seed_night_fleet(plants=51, history_count=1000, at=at_0200)
     # Remove the night checks so 1,000 history pieces wait at 02:00.
     MeterRequirement.objects.filter(background=False).delete()
     assert MeterRequirement.objects.filter(background=True).count() == 1000
@@ -970,6 +979,7 @@ def test_balancing_prices_at_02_00_fill_two_months_ahead_of_thousand_meter_piece
                 "items": rows,
                 "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
             },
+            headers=STATED_ALLOWANCE,
         )
 
     client = EpiasClient(
@@ -1013,9 +1023,9 @@ def test_balancing_prices_at_02_00_fill_two_months_ahead_of_thousand_meter_piece
     assert len(system_directions(newest_bal)) == 24
     assert len(system_marginal_prices(two_month_start)) == 24
 
-    # Afterwards, older balancing months take turns with meter history (neither starves).
+    # Afterwards, older balancing months alternate 1-for-1 with meter history across 51 fresh feeds.
     seen_kinds: list[str] = []
-    for _ in range(30):
+    for _ in range(12):
         chosen = reserve(clock.now)
         assert chosen is not None
         seen_kinds.append(chosen[0])
@@ -1024,8 +1034,7 @@ def test_balancing_prices_at_02_00_fill_two_months_ahead_of_thousand_meter_piece
         else:
             assert acquisition.acquire_meter_period(chosen[1], now=clock.now) is True
         clock.advance(1.0)
-    assert METER in seen_kinds
-    assert PRICE in seen_kinds
+    assert seen_kinds[:10] == [METER, PRICE] * 5
 
     # Morning protection (08:30-09:20) still holds price reads.
     clock.now = _ist(NIGHT_DAY, "08:45")
@@ -1200,3 +1209,409 @@ def test_price_and_batch_edge_cases_never_spin_or_cross_morning_protection(
     next_turn = reserve(at_2030)
     assert next_turn is not None
     assert next_turn[0] == METER
+
+
+def test_paginated_settlement_gets_fresh_budget_and_unsent_deadline_releases_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_store(monkeypatch)
+    clock = _SimClock(MIDNIGHT)
+    _install_clock(monkeypatch, clock)
+
+    rt_feed = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        eic="40W000000000091A",
+        provider_plant_id=91,
+        opened_at=MIDNIGHT - 90 * DAY,
+    )
+    st_feed = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        eic="40W000000000091A",
+        provider_plant_id=10_091,
+        opened_at=MIDNIGHT - 90 * DAY,
+    )
+    first_piece = MeterRequirement.objects.create(
+        period=MeterPeriod.objects.create(
+            collection=rt_feed, period_start=YESTERDAY, period_end=YESTERDAY
+        ),
+        check_key=f"nightly:{NIGHT_DAY.isoformat()}",
+        reason=CheckReason.NIGHTLY,
+        background=False,
+        scheduled_for=MIDNIGHT,
+        available_at=MIDNIGHT,
+        retry_until=_ist(NIGHT_DAY, "08:55"),
+    )
+    repair = MeterRequirement.objects.create(
+        period=MeterPeriod.objects.create(
+            collection=st_feed,
+            period_start=date(2026, 10, 1),
+            period_end=date(2026, 10, 31),
+        ),
+        check_key="repair:2026-10",
+        reason=CheckReason.REPAIR,
+        background=False,
+        scheduled_for=MIDNIGHT,
+        available_at=MIDNIGHT,
+    )
+
+    page_calls: list[int] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        body = json.loads(request.content)
+        if "powerplantId" in body:
+            clock.advance(10.0)
+            number = body["page"]["number"]
+            size = body["page"]["size"]
+            page_calls.append(number)
+            rows = _meter_rows(body)
+            return httpx.Response(
+                200,
+                json={
+                    "items": rows[(number - 1) * size : number * size],
+                    "page": {"number": number, "size": size, "total": len(rows)},
+                },
+                headers=STATED_ALLOWANCE,
+            )
+        clock.advance(30.0)
+        rows = _meter_rows(body)
+        return httpx.Response(
+            200,
+            json={
+                "items": rows,
+                "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
+            },
+            headers=STATED_ALLOWANCE,
+        )
+
+    client = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(answer)),
+        username=USERNAME,
+        password=PASSWORD,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: client)
+
+    # Piece 1 uses 30 s; batch stops before claiming paginated repair so repair gets a fresh budget.
+    assert reserve(clock.now) == (METER, first_piece.pk)
+    acquisition.deliver_meter_period(first_piece.pk)
+    first_piece.refresh_from_db()
+    repair.refresh_from_db()
+    assert (first_piece.status, repair.status, repair.attempts) == ("completed", "pending", 0)
+    assert page_calls == []
+
+    # Fresh actor budget completes all 8 ten-second pages (80 s < 100 s) in 1 attempt!
+    assert reserve(clock.now) == (METER, repair.pk)
+    acquisition.deliver_meter_period(repair.pk)
+    repair.refresh_from_db()
+    assert (repair.status, repair.attempts, len(page_calls)) == ("completed", 1, 8)
+
+    # At 08:55:40 with retry_until 09:00:00, a batch deadline crossed between claim and arm
+    # releases unsent work immediately (pending, 0 attempts) instead of permanently failing it.
+    at_085540 = _ist(NIGHT_DAY, "08:55:40")
+    clock.now = at_085540
+    nightly = MeterRequirement.objects.create(
+        period=MeterPeriod.objects.create(
+            collection=rt_feed,
+            period_start=YESTERDAY - DAY,
+            period_end=YESTERDAY - DAY,
+        ),
+        check_key=f"nightly:{NIGHT_DAY.isoformat()}",
+        reason=CheckReason.NIGHTLY,
+        background=False,
+        scheduled_for=MIDNIGHT,
+        available_at=MIDNIGHT,
+        retry_until=_ist(NIGHT_DAY, "09:00:00"),
+    )
+    original_claim = acquisition.claim_requirement
+
+    def expire_after_claim(*args: object, **kwargs: object) -> acquisition.Claim | None:
+        claimed = original_claim(*args, **kwargs)  # type: ignore[arg-type]
+        if claimed is not None:
+            clock.advance(200.0)
+        return claimed
+
+    monkeypatch.setattr(acquisition, "claim_requirement", expire_after_claim)
+    assert reserve(clock.now) == (METER, nightly.pk)
+    assert acquisition.acquire_meter_period(nightly.pk, now=at_085540) is False
+    nightly.refresh_from_db()
+    assert (nightly.status, nightly.attempts) == ("pending", 0)
+    assert nightly.retry_until is not None
+    assert nightly.available_at < nightly.retry_until
+
+
+def test_foreground_projection_precedes_history_in_queue_and_mid_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramatiq import Message
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.metering.models import EpiasCollectionJob
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+    from pyracast.method_forecasts.retrospective_throttle import foreground_projection_ready
+    from pyracast.orchestration.dispatcher import _publish_market
+    from pyracast.orchestration.kinds import register_actors
+    from tests.support.domain import NOW as DOMAIN_NOW
+
+    install_store(monkeypatch)
+    _, _, linked = connected(monkeypatch)
+    next_night = datetime(2026, 11, 10, 0, 1, tzinfo=TIMEZONE)
+    assert next_night > DOMAIN_NOW
+    clock = _SimClock(next_night)
+    _install_clock(monkeypatch, clock)
+
+    enqueued = enqueue_due_epias_jobs(now=next_night)
+    yesterday_job = EpiasCollectionJob.objects.get(
+        pk__in=enqueued, connection=linked, target_date=date(2026, 11, 9)
+    )
+    assert yesterday_job.requirement_id is not None
+    yesterday_req = MeterRequirement.objects.get(pk=yesterday_job.requirement_id)
+    # Leave only yesterday's foreground requirement plus background history pending.
+    MeterRequirement.objects.filter(background=False).exclude(pk=yesterday_req.pk).update(
+        status="completed"
+    )
+    hist_1, hist_2 = list(
+        MeterRequirement.objects.filter(background=True, status="pending").order_by("pk")[:2]
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        body = json.loads(request.content)
+        rows = _meter_rows(body)
+        return httpx.Response(
+            200,
+            json={
+                "items": rows,
+                "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
+            },
+            headers=STATED_ALLOWANCE,
+        )
+
+    client = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(answer)),
+        username=USERNAME,
+        password=PASSWORD,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: client)
+
+    # Yesterday completes and publishes a ready foreground projection; batch yields before history!
+    assert reserve(clock.now) == (METER, yesterday_req.pk)
+    acquisition.deliver_meter_period(yesterday_req.pk, yield_history=foreground_projection_ready)
+    yesterday_req.refresh_from_db()
+    hist_1.refresh_from_db()
+    assert yesterday_req.status == "completed"
+    assert foreground_projection_ready(clock.now) is True
+    assert hist_1.status == "pending"
+    assert hist_2.status == "pending"
+
+    # _publish_market queues collect_epias before acquire_meter_period so totals update first.
+    broker = StubBroker()
+    actors = register_actors(broker)
+    assert _publish_market(actors, clock.now) >= 2
+    queued = [Message.decode(raw).actor_name for raw in broker.queues["epias"].queue]
+    assert queued[0] == "collect_epias"
+    assert METER in queued[1:]
+
+
+def test_dispatched_outage_judgement_yields_batch_until_delivered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.stop_judgement_runtime import (
+        _claim as claim_stop_judgement,
+    )
+    from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
+
+    install_store(monkeypatch)
+    at_0100 = _ist(NIGHT_DAY, "01:00")
+    _, plant = make_plant(monkeypatch)
+    clock = _SimClock(at_0100)
+    _install_clock(monkeypatch, clock)
+
+    feed = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        eic="40W000000000092A",
+        provider_plant_id=92,
+        opened_at=at_0100 - 90 * DAY,
+    )
+    pieces = [
+        MeterRequirement.objects.create(
+            period=MeterPeriod.objects.create(
+                collection=feed,
+                period_start=YESTERDAY - offset * DAY,
+                period_end=YESTERDAY - offset * DAY,
+            ),
+            check_key=f"nightly:{NIGHT_DAY.isoformat()}",
+            reason=CheckReason.NIGHTLY,
+            background=False,
+            scheduled_for=at_0100,
+            available_at=at_0100,
+        )
+        for offset in range(5)
+    ]
+
+    judge_actor = MagicMock()
+    judge_actor.queue_name = "outages"
+    judge_actor.broker.get_declared_queues.return_value = set()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        if plant.stop_judgement_dispatched_at is None:
+            Plant.objects.filter(pk=plant.pk).update(
+                stops_unjudged_since=at_0100 - DAY,
+                stop_judgement_due_at=at_0100,
+            )
+            monkeypatch.setattr(
+                "pyracast.method_forecasts.stop_judgement_runtime.queue_full", lambda *_: False
+            )
+            assert dispatch_stop_judgements(judge_actor, now=clock.now) == 1
+            plant.refresh_from_db()
+            # Dispatcher moved stop_judgement_due_at 5 min forward, yet batch must still see it!
+            assert plant.stop_judgement_due_at is not None
+            assert plant.stop_judgement_due_at > clock.now
+        clock.advance(5.0)
+        body = json.loads(request.content)
+        rows = _meter_rows(body)
+        return httpx.Response(
+            200,
+            json={
+                "items": rows,
+                "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
+            },
+            headers=STATED_ALLOWANCE,
+        )
+
+    client = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(answer)),
+        username=USERNAME,
+        password=PASSWORD,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: client)
+
+    assert reserve(clock.now) == (METER, pieces[0].pk)
+    acquisition.deliver_meter_period(pieces[0].pk, yield_turn=_worker_turn_waiting)
+    statuses = [MeterRequirement.objects.get(pk=p.pk).status for p in pieces]
+    assert statuses == ["completed", "pending", "pending", "pending", "pending"]
+    assert _worker_turn_waiting(clock.now) is True
+
+    # Once deliver_stop_judgement claims the plant, the dispatch mark clears and batch can resume.
+    assert claim_stop_judgement(plant.pk, clock.now) is not None
+    plant.refresh_from_db()
+    assert plant.stop_judgement_dispatched_at is None
+    assert _worker_turn_waiting(clock.now) is False
+
+
+def test_missing_allowance_headers_fall_back_to_single_piece_and_pagination_stops_at_remaining_nine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_store(monkeypatch)
+    clock = _SimClock(MIDNIGHT)
+    _install_clock(monkeypatch, clock)
+
+    rt_feed = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        eic="40W000000000093A",
+        provider_plant_id=93,
+        opened_at=MIDNIGHT - 90 * DAY,
+    )
+    st_feed = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        eic="40W000000000093A",
+        provider_plant_id=10_093,
+        opened_at=MIDNIGHT - 90 * DAY,
+    )
+    fast_pieces = [
+        MeterRequirement.objects.create(
+            period=MeterPeriod.objects.create(
+                collection=rt_feed,
+                period_start=YESTERDAY - offset * DAY,
+                period_end=YESTERDAY - offset * DAY,
+            ),
+            check_key=f"nightly:{NIGHT_DAY.isoformat()}",
+            reason=CheckReason.NIGHTLY,
+            background=False,
+            scheduled_for=MIDNIGHT,
+            available_at=MIDNIGHT,
+        )
+        for offset in range(5)
+    ]
+
+    # Without usable RateLimit-* headers, deliver_meter_period stops after 1 piece (bounded ticks).
+    def no_headers_answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        clock.advance(0.5)
+        body = json.loads(request.content)
+        rows = _meter_rows(body)
+        return httpx.Response(
+            200,
+            json={
+                "items": rows,
+                "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
+            },
+        )
+
+    client_no_hdr = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(no_headers_answer)),
+        username=USERNAME,
+        password=PASSWORD,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: client_no_hdr)
+    assert reserve(clock.now) == (METER, fast_pieces[0].pk)
+    acquisition.deliver_meter_period(fast_pieces[0].pk)
+    assert [MeterRequirement.objects.get(pk=p.pk).status for p in fast_pieces] == [
+        "completed",
+        "pending",
+        "pending",
+        "pending",
+        "pending",
+    ]
+
+    # Paginated settlement repair receiving remaining=9 on page 1 sends ZERO additional pages!
+    MeterRequirement.objects.filter(pk__in=[p.pk for p in fast_pieces[1:]]).delete()
+    repair = MeterRequirement.objects.create(
+        period=MeterPeriod.objects.create(
+            collection=st_feed,
+            period_start=date(2026, 10, 1),
+            period_end=date(2026, 10, 31),
+        ),
+        check_key="repair:2026-10",
+        reason=CheckReason.REPAIR,
+        background=False,
+        scheduled_for=clock.now,
+        available_at=clock.now,
+    )
+    pages_sent = 0
+
+    def low_allowance_page(request: httpx.Request) -> httpx.Response:
+        nonlocal pages_sent
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        pages_sent += 1
+        body = json.loads(request.content)
+        number = body["page"]["number"]
+        size = body["page"]["size"]
+        rows = _meter_rows(body)
+        return httpx.Response(
+            200,
+            json={
+                "items": rows[(number - 1) * size : number * size],
+                "page": {"number": number, "size": size, "total": len(rows)},
+            },
+            headers={
+                "RateLimit-Limit": "60;w=60",
+                "RateLimit-Remaining": "9",
+                "RateLimit-Reset": "45",
+            },
+        )
+
+    client_low = EpiasClient(
+        httpx.Client(transport=httpx.MockTransport(low_allowance_page)),
+        username=USERNAME,
+        password=PASSWORD,
+    )
+    monkeypatch.setattr(acquisition, "get_epias_client", lambda: client_low)
+    assert reserve(clock.now) == (METER, repair.pk)
+    assert acquisition.acquire_meter_period(repair.pk, now=clock.now) is False
+    assert pages_sent == 1

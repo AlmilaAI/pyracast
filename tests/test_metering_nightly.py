@@ -27,7 +27,7 @@ from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
 from pyracast.metering.subscriptions import reconcile_projections
 from pyracast.plants.production import native_production_days
 from tests.support.domain import NOW
-from tests.support.job_states import complete_meter_requirements
+from tests.support.job_states import background_meter_competing, complete_meter_requirements
 from tests.support.meter_acquisition import Fetcher
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
@@ -106,16 +106,19 @@ def nightly_job_alone(monkeypatch: pytest.MonkeyPatch) -> EpiasCollectionJob:
     t0 = istanbul("00:01")
     market_day = NEXT_NIGHT.astimezone(TIMEZONE).date()
     older_days = [market_day - timedelta(days=offset) for offset in range(2, 8)]
-    older_six = MeterRequirement.objects.filter(
-        period__period_start__in=older_days,
-        status="pending",
+    older_six = list(
+        MeterRequirement.objects.filter(
+            period__period_start__in=older_days,
+            status="pending",
+        )
     )
+    bg_competing, bg_next = background_meter_competing(t0, after=older_six)
     complete_meter_requirements(
         older_six,
         now=t0,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     identifiers = enqueue_due_epias_jobs(now=NEXT_NIGHT)
     job = EpiasCollectionJob.objects.get(

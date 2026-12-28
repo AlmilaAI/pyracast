@@ -193,9 +193,10 @@ class Plant(models.Model):
     last_background_served_at = models.DateTimeField(null=True)
     # When the plant's open full stop is next compared with its readings, null without one.
     next_stop_check_at = models.DateTimeField(null=True, blank=True)
-    # From which moment to look for stops, and when to look.
+    # From which moment to look for stops, when to look, and when a message is queued for it.
     stops_unjudged_since = models.DateTimeField(null=True, blank=True)
     stop_judgement_due_at = models.DateTimeField(null=True, blank=True)
+    stop_judgement_dispatched_at = models.DateTimeField(null=True, blank=True)
     # The first moment whose readings or capacity no judgement of stops has seen yet.
     stop_evidence_changed_since = models.DateTimeField(null=True, blank=True)
     forecast_interval_minutes = models.SmallIntegerField(
@@ -219,6 +220,11 @@ class Plant(models.Model):
                 fields=("stop_judgement_due_at",),
                 condition=Q(stop_judgement_due_at__isnull=False),
                 name="plant_stop_judgement_idx",
+            ),
+            models.Index(
+                fields=("stop_judgement_dispatched_at",),
+                condition=Q(stop_judgement_dispatched_at__isnull=False),
+                name="plant_stop_judgement_disp_idx",
             ),
         )
         constraints = (
