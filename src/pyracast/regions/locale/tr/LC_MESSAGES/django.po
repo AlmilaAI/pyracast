@@ -8194,9 +8194,6 @@ msgstr "Doğrulanmış eşlemesi olmayan"
 msgid "Without threshold or ceiling increase"
 msgstr "Eşik ve tavan artışı yok"
 
-msgid "Work is late"
-msgstr "İşler gecikti"
-
 msgid "Work is waiting for you"
 msgstr "Sizi bekleyen iş var"
 

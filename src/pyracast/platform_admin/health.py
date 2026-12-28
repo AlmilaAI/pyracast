@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
 type HealthCategory = Literal["action", "delay", "waiting", "review"]
-type HealthTone = Literal["attention", "delay", "waiting", "review", "healthy"]
+type HealthTone = Literal["attention", "waiting", "review", "healthy"]
 type ConsolePlacement = Literal["warning", "diagnostic", "history", "passive", "detail"]
 
 CATEGORY_ORDER: tuple[HealthCategory, ...] = ("action", "delay", "waiting", "review")
@@ -847,8 +847,6 @@ def titled(checks: list[HealthCheck], checked_at: datetime) -> HealthSummary:
     categories = {item.category for item in ordered}
     if "action" in categories:
         return HealthSummary(_("Action needed"), "attention", ordered, checked_at)
-    if "delay" in categories:
-        return HealthSummary(_("Work is late"), "delay", ordered, checked_at)
     if "waiting" in categories:
         return HealthSummary(_("Work is waiting for you"), "waiting", ordered, checked_at)
     if "review" in categories:
