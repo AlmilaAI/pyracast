@@ -6,8 +6,8 @@ description: "Sattığınızdan az ya da fazla üretirseniz o saat ne kaybedersi
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-27"
-checked: "2026-12-27"
+updated: "2026-12-28"
+checked: "2026-12-28"
 sources:
     - consolidatedDuy
     - amendmentDecember2025
@@ -117,9 +117,11 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 | Ucuz saatte fazlaya | Borç                                          | İki metin ayrışıyor                    |
 | Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | İki metin ayrışıyor                    |
 
-DSG sınırı kesinleşti (RG 33451). Diğer üç kural 2027 için yayımlanan metinde yok (RG 32789). EPDK'nın kendi derlediği yönetmelikte ise duruyor. 27 Aralık 2026'ya kadar çelişkiyi gideren bir metin çıkmadı. Fark yalnız uç fiyatlarda oluşur; hesaplayıcı 2027'yi bugünkü formülle hesaplar. Ocak'ta böyle bir saatiniz varsa uygulanan formülü uzlaştırma bildiriminizde görürsünüz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+DSG sınırı kesinleşti. 1 Ocak 2027 için yayımlanan formülde {rule:imbalance.lowPriceThreshold@2026-12-31} tabanı ve tavandaki {rule:imbalance.ceilingStep@2026-12-31} artışı yok. Ucuz saatteki fazla üretim borcu da yok. Üçü de 29 Aralık 2025'te yayımlanan değişiklikte var. **Ocakta bu üç kademenin uygulanıp uygulanmayacağı kesinleşmedi.** Hesaplayıcı şimdilik 2026'daki kademeleri kullanıyor. Şubatta yayımlanacak ocak ayı nihai uzlaştırma bildiriminde düşük ve tavan fiyatlı saatlerin borç ve alacaklarını kontrol edin. Toplayıcıyla çalışıyorsanız dökümü ondan isteyin. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
+{% source doc="consolidatedDuy" article="madde 110/1–2, dipnot 22 ve madde 132/A" /%}
 {% source doc="amendment2025" article="madde 13 ve 20/b (Yönetmelik 110/1–2)" /%}
+{% source doc="amendmentDecember2025" article="madde 17" /%}
 {% source doc="imbalanceThresholdDecision" article="14911 sayılı karar" /%}
