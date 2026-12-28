@@ -54,7 +54,7 @@ from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading import child, order, weathernext_files
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.weathernext_files import WRITTEN_LATE, _cell
-from pyracast.weather_centres.reads import newest_arrived_runs, source_states
+from pyracast.weather_centres.reads import newest_arrived_runs, watched_source_states
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -642,10 +642,13 @@ def test_today_run_never_teaches_or_clears_silence(
     old_day = TODAY - 5 * DAY
     keep(SITE, weathernext_runs(old_day)[0])
     assert {row.day for row in newest_arrived_runs([Source.WEATHERNEXT])} == {old_day}
-    wn_state = next(state for state in source_states() if state.source == Source.WEATHERNEXT)
-    assert wn_state.last is not None
-    assert wn_state.last.day == old_day
-    assert wn_state.days == 1
+    wn_state = next(
+        state
+        for state in watched_source_states(REFERENCE, [Source.WEATHERNEXT])
+        if state.source == Source.WEATHERNEXT
+    )
+    assert wn_state.last_starts_at == weathernext_runs(old_day)[0].starts_at
+    assert wn_state.silent is True
     assert delivery_health(REFERENCE).alarms["weather_centre_silent"] >= 1
 
     # Point history and new location's past ignore the same-day row.

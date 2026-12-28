@@ -25,10 +25,10 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   the morning forecasts raises it until they end) and `meter_days_missing` (a connected meter gave
   fewer than 12 hours for each of the last three due days).
 - Weather points without a plant alarm too. Each stopped point, open paid incident and paused or
-  mismatched credential adds one to `weather_history_stopped`, as do three refusals closed
-  within a day by themselves. `weather_without_access`: the free road is refused too.
+  mismatched credential adds one to `weather_history_stopped`, as do three self-closed refusals
+  in a day (omitted from console warnings). `weather_without_access`: the free road is refused too.
   Repeated empty replies raise `weather_history_no_data`; a [source](weather-centres.md) past its
-  learnt arrival habit or forecast deadline raises `weather_centre_silent`, three mornings without
+  habit or forecast deadline raises `weather_centre_silent`, three mornings without
   a hosted model `weather_model_silent`.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery skipped after a

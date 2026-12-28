@@ -70,5 +70,12 @@ def measure_statements(now: datetime) -> None:
     )
 
 
+def heavy_sample() -> tuple[float | None, datetime | None]:
+    row = StatementTotals.objects.values_list("heavy_share", "taken_at").first()
+    if row is None or row[0] is None:
+        return None, None
+    return row[0], row[1]
+
+
 def heavy_share() -> float | None:
-    return StatementTotals.objects.values_list("heavy_share", flat=True).first()
+    return heavy_sample()[0]

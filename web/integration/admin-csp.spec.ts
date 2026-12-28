@@ -37,6 +37,10 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     ).toBe(true);
     await checkPage(page, testInfo, "admin-overview-desktop");
 
+    await page.getByRole("link", { name: "Operations", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Operations", exact: true }),
+    ).toBeVisible();
     await page
         .getByRole("link", {
             name: "Review forecast emails · Forecast emails that failed or may not have arrived",
