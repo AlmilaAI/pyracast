@@ -10,7 +10,9 @@ from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
+from pyracast.background.broker import broker_url, make_broker
 from pyracast.background.claims import left_unclaimed
+from pyracast.background.deadlines import WAKE_BROKER_CALL_SECONDS, WAKE_BROKER_SOCKET_SECONDS
 from pyracast.background.failures import log_failure
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
@@ -27,13 +29,35 @@ from pyracast.method_forecasts.background_candidates import (
     reserve_background_candidate,
     waiting_files,
 )
+from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forward_plant
 from pyracast.method_forecasts.retrospective_throttle import customer_work_held
-from pyracast.plants.models import ForecastUpdateLane
+from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+)
 from pyracast.regions.customer_order import plant_rank
 
 logger = logging.getLogger(__name__)
 
 type BackgroundActors = Mapping[BackgroundKind, Actor[[int], None]]
+
+
+def _release_forward_dispatch(state_id: int, reserved_at: datetime) -> None:
+    ForecastUpdateState.objects.filter(
+        pk=state_id,
+        dispatched_at=reserved_at,
+        status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
+    ).update(dispatched_at=None)
+
+
+def _send_forward_update(actor: Actor[[int], None], state_id: int, reserved_at: datetime) -> None:
+    try:
+        actor.send(state_id)
+    except Exception:
+        _release_forward_dispatch(state_id, reserved_at)
+        raise
 
 
 def dispatch_forward_forecast_updates(
@@ -58,8 +82,8 @@ def dispatch_forward_forecast_updates(
             .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
             .annotate(customer_rank=plant_rank("plant"))
             .order_by(
-                "priority_band",
                 "customer_rank",
+                "priority_band",
                 "-focus_date",
                 F("workspace_wrap"),
                 "plant__region__tenant_id",
@@ -71,13 +95,47 @@ def dispatch_forward_forecast_updates(
             .select_for_update(of=("self",), skip_locked=True)
             .first()
         )
-        # A worker that refuses keeps this reservation, which holds every plant's forward update.
-        if row is None or customer_work_held(moment, row.customer_rank):
+        if row is None or customer_work_held(moment, row.customer_rank, include_refreshes=internal):
             return 0
         row.dispatched_at = moment
         row.save(update_fields=("dispatched_at",))
-        transaction.on_commit(partial(actor.send, row.pk))
+        transaction.on_commit(partial(_send_forward_update, actor, row.pk, moment))
         return 1
+
+
+def publish_forward_forecast_updates(now: datetime | None = None) -> int:
+    """Publish one ready forward update; on broker failure the dispatcher round catches up."""
+    moment = timezone.now() if now is None else now
+    if (
+        not broker_url()
+        or forecast_updates_in_flight(moment, ForecastUpdateLane.FORWARD).exists()
+        or not ready_forecast_updates(moment, ForecastUpdateLane.FORWARD).exists()
+    ):
+        return 0
+    try:
+        broker = make_broker(
+            socket_timeout=WAKE_BROKER_SOCKET_SECONDS,
+            call_timeout=WAKE_BROKER_CALL_SECONDS,
+        )
+        try:
+            actor = FORECAST_UPDATE_FORWARD.make_actor(broker)
+            return dispatch_forward_forecast_updates(actor, now=now)
+        finally:
+            broker.close()
+    except Exception as error:
+        log_failure(logger, "forward_forecast_update_publish_failed", error)
+        return 0
+
+
+def wake_forward_forecast_updates(plant_id: int) -> None:
+    """Assess today and tomorrow after a person's commit and send the forward update at once."""
+    try:
+        if not reconcile_forward_plant(plant_id):
+            return
+    except Exception as error:
+        log_failure(logger, "forward_forecast_update_wake_failed", error, plant_id=plant_id)
+        return
+    publish_forward_forecast_updates()
 
 
 def dispatch_background(

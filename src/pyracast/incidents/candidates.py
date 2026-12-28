@@ -21,6 +21,7 @@ from pyracast.incidents.models import (
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
 from pyracast.incidents.stop_decisions import stop_refused
+from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.models import Plant
 from pyracast.plants.stop_checks import on_seen_evidence, request_stop_judgement
 
@@ -172,3 +173,4 @@ def _learn_again(plant_id: int, now: datetime) -> None:
     Plant.objects.filter(pk=plant_id).update(
         forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now)
     )
+    request_forward_forecast_update(plant_id)

@@ -563,6 +563,7 @@ def test_a_year_of_forecasts_resumes_after_an_interruption_and_settles(
     now = LIVE_SLOT + 2 * HOUR
     changed.cancel(loss, now)
     Plant.objects.update(forecast_updates_dirty_since=now, forecast_update_progress=None)
+    ForecastUpdateState.objects.all().delete()
     assert not ForecastUpdateState.objects.exists()
 
     with without_reconcile_time_budget():
@@ -804,6 +805,7 @@ def test_selection_spends_the_same_budget_as_the_locked_page(
     start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     now = LIVE_SLOT + HOUR
     rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
     clock = iter((0.0, reconcile_mod.RECONCILE_SECONDS))
     with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
         assert not reconcile_forecast_updates(now)
@@ -841,6 +843,7 @@ def test_suspension_after_selection_does_not_clear_or_dispatch_work(
     start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     now = LIVE_SLOT + HOUR
     rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
     region = rp.system.region
     region.refresh_from_db()
     mark_location_error(

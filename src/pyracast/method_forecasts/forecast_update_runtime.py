@@ -23,6 +23,7 @@ from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start
+from pyracast.plants.forecast_update_wakes import wake_next_forward_forecast_update
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -147,7 +148,19 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if customer_work_held(now, row.customer_rank) or not try_forward_update_lock():
+                if customer_work_held(
+                    now,
+                    row.customer_rank,
+                    include_refreshes=row.plant.region.tenant.is_internal,
+                ):
+                    if row.dispatched_at is not None and row.status in (
+                        ForecastUpdateStatus.PENDING,
+                        ForecastUpdateStatus.RETRY,
+                    ):
+                        row.dispatched_at = None
+                        row.save(update_fields=("dispatched_at",))
+                    return None
+                if not try_forward_update_lock():
                     return None
                 if (
                     ForecastUpdateState.objects.filter(
@@ -899,3 +912,6 @@ def deliver_forecast_update(  # noqa: C901
         _record_transient_failure(
             plant, state_id, token, claimed_fp, error, expected=due, weather_ids=weather_ids
         )
+    finally:
+        if state.lane == ForecastUpdateLane.FORWARD and not bypass_admission:
+            wake_next_forward_forecast_update()

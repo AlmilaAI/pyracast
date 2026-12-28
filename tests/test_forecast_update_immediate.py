@@ -1,0 +1,908 @@
+import json
+import threading
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.db import connections, transaction
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.change_requests.models import IncidentChangeAction
+from pyracast.change_requests.operations import approve_request, submit_incident
+from pyracast.change_requests.preparation import decision_context, digest
+from pyracast.forecast_method.contract import (
+    DayDiagnostics,
+    DayForecast,
+    HourForecast,
+    Member,
+    MethodInput,
+    MethodOutput,
+)
+from pyracast.incidents.candidates import RejectCandidate, review_candidate
+from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
+from pyracast.incidents.operations import (
+    finish_incident,
+    move_end_from_production,
+    save_incident,
+)
+from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
+from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
+from pyracast.method_forecasts import morning_turns
+from pyracast.method_forecasts.background_admission import (
+    Resource,
+    forward_update_active,
+    may_prepare_past,
+    may_start,
+)
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.forecast_update_reconcile import (
+    reconcile_forecast_updates,
+    reconcile_forward_plant,
+)
+from pyracast.method_forecasts.forecast_update_runtime import (
+    _claim_state,
+    deliver_forecast_update,
+)
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.retrospective_throttle import customer_work_held
+from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.notifications.models import (
+    DEFAULT_SEND_TIME,
+    ForecastUpdates,
+    NotificationDelivery,
+)
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.send_window import QUIET_PERIOD, regular_slot
+from pyracast.orchestration import background as bg_mod
+from pyracast.orchestration import dispatcher as dispatcher_mod
+from pyracast.orchestration.background import (
+    BackgroundRefill,
+    dispatch_forward_forecast_updates,
+    publish_forward_forecast_updates,
+    wake_forward_forecast_updates,
+)
+from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD, register_actors
+from pyracast.plants.capacity import Correct, capacity_rows, latest_capacity
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    MethodIssueVersion,
+    Plant,
+)
+from pyracast.regions.customer_order import CustomerRank
+from tests.support.customer_ranks import mail_to, only_pyracast_looks
+from tests.support.forecast_replay import (
+    DAY,
+    FIRST,
+    HOUR,
+    ReplayPlant,
+    replay_plant,
+    without_reconcile_time_budget,
+)
+from tests.support.method_issues import (
+    LIVE_SLOT,
+    VERSION,
+    pending_slot,
+    sample_stages,
+)
+from tests.support.rabbitmq import FakeRabbitmq, install_fake_rabbitmq
+
+HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
+ZONE = "Europe/Istanbul"
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
+
+
+def _dc_scaled_method(inputs: MethodInput) -> MethodOutput:
+    days: list[DayForecast] = []
+    for day in inputs.target_days:
+        start, end = local_day_bounds(day, inputs.plant.timezone)
+        fact = next(f for f in reversed(inputs.plant.facts_by_date) if f.first_day <= day)
+        power = min(fact.dc_mw * 0.5, fact.export_limit_mw)
+        count = (end - start) // HOUR
+        used = (Member.ICON_GLOBAL, Member.GFS)
+        hours = tuple(
+            HourForecast(start + idx * HOUR, power if 9 <= idx < 15 else 0.0, "blend")
+            for idx in range(count)
+        )
+        diagnostics = DayDiagnostics(dict.fromkeys(used, 1.0), dict.fromkeys(used), 420, 400, 30)
+        days.append(
+            DayForecast(day, "issued", used, hours, diagnostics, stages=sample_stages(len(hours)))
+        )
+    return MethodOutput(VERSION, tuple(days))
+
+
+def _seed_plant(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    *,
+    label: str = "imm",
+    with_morning: bool = True,
+) -> ReplayPlant:
+    rp = replay_plant(monkeypatch, settings, label=label)
+    rp.issue_with(_dc_scaled_method)
+    for day in HISTORY_DAYS:
+        rp.meters(day, kind="realtime_generation", value="20")
+    if with_morning:
+        rp.morning(LIVE_SLOT)
+    return rp
+
+
+def _pop_method_state_ids(server: FakeRabbitmq) -> list[int]:
+    raw = server.queues.get("method", [])
+    ids: list[int] = []
+    for body in raw:
+        payload = json.loads(body.decode("utf-8"))
+        if payload["actor_name"] == FORECAST_UPDATE_FORWARD.actor:
+            ids.append(int(payload["args"][0]))
+    server.queues["method"] = []
+    return ids
+
+
+def test_person_outage_commit_assesses_today_and_tomorrow_at_once_while_older_days_wait_for_round(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_days", with_morning=False)
+    past_slot = LIVE_SLOT - timedelta(days=1)
+    rp.morning(past_slot)
+    rp.morning(LIVE_SLOT)
+
+    now = LIVE_SLOT + timedelta(hours=1)
+    past_start, _ = local_day_bounds(LIVE_SLOT.date() - timedelta(days=1), ZONE)
+    rp.outage(past_start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60.0)
+
+    # Without running reconcile_forecast_updates: today and tomorrow are already assessed and sent.
+    states = list(ForecastUpdateState.objects.filter(plant=rp.plant).order_by("call_scope"))
+    assert {(s.slot_at, s.call_scope, s.lane, s.priority_band) for s in states} == {
+        (LIVE_SLOT, "ahead", ForecastUpdateLane.FORWARD, 0),
+        (LIVE_SLOT, "today", ForecastUpdateLane.FORWARD, 0),
+    }
+    sent = _pop_method_state_ids(server)
+    assert len(sent) == 1
+    assert sent[0] == ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead").pk
+
+    # Older days remain untouched for the dispatcher round because dirty_since stays set.
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == now
+    assert not ForecastUpdateState.objects.filter(
+        plant=rp.plant, lane=ForecastUpdateLane.BACKGROUND
+    ).exists()
+
+    # Running the sent forward update immediately chains the second forward state (today) too.
+    deliver_forecast_update(sent[0], lane=ForecastUpdateLane.FORWARD)
+    chained = _pop_method_state_ids(server)
+    assert chained == [ForecastUpdateState.objects.get(plant=rp.plant, call_scope="today").pk]
+    deliver_forecast_update(chained[0], lane=ForecastUpdateLane.FORWARD)
+    assert _pop_method_state_ids(server) == []
+    assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 3
+
+    # Later the dispatcher round sweeps older days into the background lane and clears dirty_since.
+    reconcile_forecast_updates(now + timedelta(seconds=30))
+    assert (
+        Plant.objects.values_list("forecast_updates_dirty_since", flat=True).get(pk=rp.plant.pk)
+        is None
+    )
+    assert ForecastUpdateState.objects.filter(
+        plant=rp.plant, slot_at=past_slot, lane=ForecastUpdateLane.BACKGROUND
+    ).exists()
+
+
+def test_capacity_change_request_approval_cancel_and_stop_refusal_wake_immediately(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_entries")
+    now = LIVE_SLOT + timedelta(hours=1)
+    rp.at(now)
+
+    # 1. Capacity change wakes forward updates on commit.
+    cap = latest_capacity(rp.plant.pk)
+    assert cap is not None
+    rows = capacity_rows(cap)
+    updated_row = replace(
+        rows[0],
+        export_limit_mw=(rows[0].export_limit_mw or 70.0) - 5.0,
+    )
+    save_capacity(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        cap.revision,
+        Correct(updated_row),
+    )
+    cap_sent = _pop_method_state_ids(server)
+    assert len(cap_sent) == 1
+    deliver_forecast_update(cap_sent[0], lane=ForecastUpdateLane.FORWARD)
+    for follow_id in _pop_method_state_ids(server):
+        deliver_forecast_update(follow_id, lane=ForecastUpdateLane.FORWARD)
+    reconcile_forecast_updates(now + timedelta(seconds=5))
+
+    # 2. Submitting an outage change request (by a viewer) does NOT wake; admin approving it DOES.
+    viewer = User.objects.create_user(username="imm_viewer", email="viewer@example.com")
+    Membership.objects.create(tenant=rp.system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    t2 = now + timedelta(minutes=2)
+    rp.at(t2)
+    start, end = local_day_bounds(FIRST, ZONE)
+    req = submit_incident(
+        WorkspaceMember(viewer),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        action=IncidentChangeAction.CREATE,
+        idempotency_key=uuid4(),
+        values={
+            "kind": "grid",
+            "title": "Planned partial",
+            "notes": "",
+            "starts_at": start,
+            "ends_at": end,
+            "effect": "reduced_capacity",
+            "stations_out": [],
+            "available_dc_mw": 55.0,
+        },
+    )
+    assert _pop_method_state_ids(server) == []
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+
+    ctx = decision_context(req, rp.plant)
+    approved = approve_request(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        req.pk,
+        review_fingerprint="v1:" + digest(ctx["context"]),
+    )
+    approval_sent = _pop_method_state_ids(server)
+    assert len(approval_sent) == 1
+
+    # 3. Withdrawing (cancelling) the outage right back to baseline deletes the pending state.
+    applied = approved.incident_change.applied_revision
+    assert applied is not None
+    incident = applied.incident
+    t3 = t2 + timedelta(seconds=10)
+    rp.at(t3)
+    finish_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        cancel=True,
+    )
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert _pop_method_state_ids(server) == []
+
+    # 4. Rejecting a full-stop candidate wakes forward assessment on commit.
+    t4 = t3 + timedelta(minutes=1)
+    rp.at(t4)
+    cand_start, _cand_end = local_day_bounds(HISTORY_DAYS[-1], ZONE)
+    candidate = OutageCandidate.objects.create(
+        plant=rp.plant,
+        kind=OutageCandidateKind.FULL_STOP,
+        status="recovered",
+        priority="red",
+        starts_at=cand_start + 9 * HOUR,
+        ends_at=cand_start + 13 * HOUR,
+        observed_through=cand_start + 13 * HOUR,
+        actual_mwh=0.0,
+        expected_mwh=5.0,
+        severity=1.0,
+        evidence={},
+        evidence_start=cand_start + 9 * HOUR,
+        evidence_end=cand_start + 13 * HOUR,
+        evaluated_at=t4,
+        algorithm_version="v1",
+        tracked_from=cand_start + 9 * HOUR,
+        tracked_through=cand_start + 13 * HOUR,
+        review_status=OutageReviewStatus.PENDING,
+    )
+    with patch.object(bg_mod, "reconcile_forward_plant", return_value=False) as wake_spy:
+        review_candidate(
+            WorkspaceMember(rp.system.member),
+            rp.system.tenant.pk,
+            rp.system.region.pk,
+            rp.plant.pk,
+            candidate_id=candidate.pk,
+            expected_revision=candidate.revision,
+            decision=RejectCandidate(reason="Plant was running"),
+        )
+    wake_spy.assert_called_once_with(rp.plant.pk)
+
+
+def test_worker_meter_ended_stop_waits_for_round_and_unchanged_entry_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_worker")
+    now = LIVE_SLOT + timedelta(hours=1)
+    start, _ = local_day_bounds(LIVE_SLOT.date() - timedelta(days=1), ZONE)
+
+    # Create a whole-plant stop and clear its state to test meter-driven move_end_from_production.
+    stop = rp.outage(start, None, recorded_at=now, effect="plant_stopped")
+    _pop_method_state_ids(server)
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+
+    # Meter ends the stop (actor=None): marks dirty_since, does NOT immediately assess or send.
+    t2 = now + timedelta(minutes=5)
+    rp.at(t2)
+    rp.plant.refresh_from_db()
+    with transaction.atomic():
+        move_end_from_production(rp.plant, stop, start + 6 * HOUR)
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since == t2
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert _pop_method_state_ids(server) == []
+
+    # Clear dirty and test notes-only edit (forecast_changed=False): no dirty, no send.
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+    stop.refresh_from_db()
+    t3 = t2 + timedelta(minutes=1)
+    rp.at(t3)
+    save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        kind=stop.kind,
+        title=stop.title,
+        notes="Clarified operator note",
+        starts_at=stop.starts_at,
+        ends_at=stop.ends_at,
+        effect=stop.effect,
+        stations_out=list(stop.stations_out),
+        available_dc_mw=stop.available_dc_mw,
+    )
+    assert (
+        Plant.objects.values_list("forecast_updates_dirty_since", flat=True).get(pk=rp.plant.pk)
+        is None
+    )
+    assert _pop_method_state_ids(server) == []
+
+    # Outage strictly beyond tomorrow+2 changes no figure for today/tomorrow: sends nothing.
+    rp_clean = _seed_plant(monkeypatch, settings, label="imm_unchanged")
+    far_start, far_end = local_day_bounds(FIRST + timedelta(days=5), ZONE)
+    rp_clean.outage(far_start, far_end, recorded_at=t3, effect="reduced_capacity", panels_mw=40.0)
+    assert not ForecastUpdateState.objects.filter(plant=rp_clean.plant).exists()
+    assert _pop_method_state_ids(server) == []
+
+
+def test_burst_of_five_edits_runs_one_calculation_and_never_publishes_intermediate_state(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_burst")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    # Part A: 5 rapid edits before worker claims -> 1 message, 1 calculation, last edit wins.
+    inc = rp.outage(start, end, recorded_at=t0, effect="reduced_capacity", panels_mw=80.0)
+    for idx, mw in enumerate((75.0, 70.0, 65.0, 50.0), start=1):
+        rp.at(t0 + timedelta(seconds=idx * 5))
+        inc.refresh_from_db()
+        inc = save_incident(
+            WorkspaceMember(rp.system.member),
+            rp.system.tenant.pk,
+            rp.system.region.pk,
+            rp.plant.pk,
+            incident_id=inc.pk,
+            expected_revision=inc.revision,
+            kind="grid",
+            title="Export restricted",
+            notes="",
+            starts_at=start,
+            ends_at=end,
+            effect="reduced_capacity",
+            stations_out=[],
+            available_dc_mw=mw,
+        )
+
+    sent = _pop_method_state_ids(server)
+    assert len(sent) == 1
+    calc_calls = 0
+    original_recalc = runtime_mod._recalculate
+
+    def counting_recalc(*args: object, **kwargs: object) -> object:
+        nonlocal calc_calls
+        calc_calls += 1
+        return original_recalc(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runtime_mod, "_recalculate", counting_recalc)
+    deliver_forecast_update(sent[0], lane=ForecastUpdateLane.FORWARD)
+    assert calc_calls == 1
+    ver = (
+        MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST))
+        .order_by("-version_number")
+        .get()
+    )
+    assert ver.version_number == 1
+    # 50.0 MW DC * 0.5 = 25.0 MW peak in _dc_scaled_method.
+    assert ver.payloads["60"]["intervals"][10]["mean_power_mw"] == pytest.approx(25.0)
+
+    # Part B: 4 edits arrive while calculation is in flight -> intermediate figure is NOT published,
+    # and the single follow-up calculation publishes ONLY the final edit (30.0 MW DC -> 15.0 MW).
+    t1 = t0 + timedelta(minutes=2)
+    rp.at(t1)
+    inc.refresh_from_db()
+    inc = save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        incident_id=inc.pk,
+        expected_revision=inc.revision,
+        kind="grid",
+        title="Export restricted",
+        notes="",
+        starts_at=start,
+        ends_at=end,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=46.0,
+    )
+    in_flight_sent = _pop_method_state_ids(server)
+    assert len(in_flight_sent) == 1
+
+    injected = False
+    calc_calls = 0
+
+    def edit_during_recalc(*args: object, **kwargs: object) -> object:
+        nonlocal injected, calc_calls, inc
+        calc_calls += 1
+        result = original_recalc(*args, **kwargs)  # type: ignore[arg-type]
+        if not injected:
+            injected = True
+            for step, mw in enumerate((42.0, 38.0, 34.0, 30.0), start=1):
+                rp.at(t1 + timedelta(seconds=step * 2))
+                inc.refresh_from_db()
+                inc = save_incident(
+                    WorkspaceMember(rp.system.member),
+                    rp.system.tenant.pk,
+                    rp.system.region.pk,
+                    rp.plant.pk,
+                    incident_id=inc.pk,
+                    expected_revision=inc.revision,
+                    kind="grid",
+                    title="Export restricted",
+                    notes="",
+                    starts_at=start,
+                    ends_at=end,
+                    effect="reduced_capacity",
+                    stations_out=[],
+                    available_dc_mw=mw,
+                )
+            # Zero extra messages sent while calculation 1 was running.
+            assert _pop_method_state_ids(server) == []
+        return result
+
+    monkeypatch.setattr(runtime_mod, "_recalculate", edit_during_recalc)
+    deliver_forecast_update(in_flight_sent[0], lane=ForecastUpdateLane.FORWARD)
+    # Intermediate 46 MW version was discarded, NOT written!
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+    # Follow-up wake immediately sent ONE message for the final 30 MW edit.
+    follow_sent = _pop_method_state_ids(server)
+    assert follow_sent == in_flight_sent
+    deliver_forecast_update(follow_sent[0], lane=ForecastUpdateLane.FORWARD)
+    assert calc_calls == 2
+    latest = (
+        MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST))
+        .order_by("-version_number")
+        .first()
+    )
+    assert latest is not None
+    assert latest.version_number == 2
+    assert latest.payloads["60"]["intervals"][10]["mean_power_mw"] == pytest.approx(15.0)
+
+
+def test_two_people_concurrently_never_lose_last_edit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_two")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    start1, _end1 = local_day_bounds(FIRST, ZONE)
+    start2 = start1 + 10 * HOUR
+    end2 = start1 + 12 * HOUR
+    rp.at(t0)
+
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def writer(s: datetime, e: datetime, mw: float) -> None:
+        try:
+            barrier.wait(timeout=5)
+            save_incident(
+                WorkspaceMember(rp.system.member),
+                rp.system.tenant.pk,
+                rp.system.region.pk,
+                rp.plant.pk,
+                kind="grid",
+                title=f"Loss {mw}",
+                notes="",
+                starts_at=s,
+                ends_at=e,
+                effect="reduced_capacity",
+                stations_out=[],
+                available_dc_mw=mw,
+            )
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    t_a = threading.Thread(target=writer, args=(start1 + 8 * HOUR, start1 + 10 * HOUR, 60.0))
+    t_b = threading.Thread(target=writer, args=(start2, end2, 40.0))
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=15)
+    t_b.join(timeout=15)
+    assert errors == []
+
+    # Drain any dispatched forward updates; the committed version must reflect BOTH outages.
+    sent = _pop_method_state_ids(server)
+    assert len(sent) == 1
+    deliver_forecast_update(sent[0], lane=ForecastUpdateLane.FORWARD)
+    for follow_id in _pop_method_state_ids(server):
+        deliver_forecast_update(follow_id, lane=ForecastUpdateLane.FORWARD)
+
+    latest = (
+        MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST))
+        .order_by("-version_number")
+        .first()
+    )
+    assert latest is not None
+    assert len(latest.incident_revision_ids) == 2
+
+
+def test_entry_while_morning_issue_is_running_wakes_immediately_on_morning_commit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_morning_race", with_morning=False)
+    job = pending_slot(rp.plant, LIVE_SLOT)
+    start, end = local_day_bounds(FIRST, ZONE)
+    entered = False
+
+    def method_with_concurrent_entry(inputs: MethodInput) -> MethodOutput:
+        nonlocal entered
+        output = _dc_scaled_method(inputs)
+        if not entered:
+            entered = True
+            rp.outage(
+                start,
+                end,
+                recorded_at=LIVE_SLOT + timedelta(minutes=1),
+                effect="reduced_capacity",
+                panels_mw=44.0,
+            )
+        return output
+
+    rp.issue_with(method_with_concurrent_entry)
+    rp.at(LIVE_SLOT + timedelta(minutes=1))
+    deliver_method_issue(job.pk)
+
+    # Morning commit behind the concurrent outage immediately assessed and sent the forward update.
+    sent = _pop_method_state_ids(server)
+    assert len(sent) == 1
+    deliver_forecast_update(sent[0], lane=ForecastUpdateLane.FORWARD)
+    ver = MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).get()
+    assert ver.payloads["60"]["intervals"][10]["mean_power_mw"] == pytest.approx(22.0)
+
+
+def test_broker_unreachable_at_commit_preserves_write_releases_reservation_and_round_delivers(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    server.reachable = False
+    rp = _seed_plant(monkeypatch, settings, label="imm_broker_down")
+    now = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    # Outage save still succeeds even though RabbitMQ is unreachable.
+    rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=52.0)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    assert state.status == ForecastUpdateStatus.PENDING
+    # Reservation was released on send failure (not held for 5 minutes).
+    assert state.dispatched_at is None
+    assert _pop_method_state_ids(server) == []
+
+    # Broker recovers -> dispatcher round picks it up immediately.
+    server.reachable = True
+    broker = StubBroker()
+    actors = register_actors(broker)
+    assert dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=now) == 1
+    deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+
+    # Also prove _send_forward_update clears dispatched_at when actor.send itself raises.
+    t2 = now + timedelta(minutes=2)
+    rp.outage(start, end, recorded_at=t2, effect="reduced_capacity", panels_mw=48.0)
+    state2 = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    ForecastUpdateState.objects.filter(pk=state2.pk).update(dispatched_at=None)
+    broken_actor = actors[FORECAST_UPDATE_FORWARD.actor]
+    with (
+        patch.object(broken_actor, "send", side_effect=OSError("broker_gone")),
+        pytest.raises(OSError, match="broker_gone"),
+    ):
+        dispatch_forward_forecast_updates(broken_actor, now=t2)
+    state2.refresh_from_db()
+    assert state2.dispatched_at is None
+
+
+def test_ten_plants_entered_in_a_row_chain_without_waiting_for_round(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    plants = [_seed_plant(monkeypatch, settings, label=f"imm_ten_{i}") for i in range(10)]
+    now = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    for idx, rp in enumerate(plants):
+        rp.outage(
+            start,
+            end,
+            recorded_at=now + timedelta(seconds=idx),
+            effect="reduced_capacity",
+            panels_mw=50.0,
+        )
+
+    # Single-flight lock: only ONE forward update was published initially.
+    queue = _pop_method_state_ids(server)
+    assert len(queue) == 1
+
+    processed: list[int] = []
+    while queue:
+        state_id = queue.pop(0)
+        processed.append(state_id)
+        deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
+        queue.extend(_pop_method_state_ids(server))
+
+    assert len(processed) == 10
+    assert all(MethodIssueVersion.objects.filter(plant=rp.plant).exists() for rp in plants)
+
+
+def test_priority_yields_to_due_morning_and_internal_yields_to_refresh_and_holds_background(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    mailed = _seed_plant(monkeypatch, settings, label="imm_mailed")
+    mail_to(mailed.plant)
+    silent = _seed_plant(monkeypatch, settings, label="imm_silent")
+    only_pyracast_looks(silent.system)
+    internal = _seed_plant(monkeypatch, settings, label="imm_internal")
+    internal.system.tenant.is_internal = True
+    internal.system.tenant.save(update_fields=("is_internal",))
+
+    now = LIVE_SLOT + timedelta(minutes=20)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    # 1. A waiting SILENT morning job does NOT block or starve a MAILED plant's entry.
+    silent_morning = pending_slot(silent.plant, now)
+    mailed.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=55.0)
+    mailed_state = ForecastUpdateState.objects.get(plant=mailed.plant, call_scope="ahead")
+    assert _pop_method_state_ids(server) == [mailed_state.pk]
+    assert forward_update_active(now) is True
+    assert may_start(now, Resource.COMPUTATION) is False
+    assert may_prepare_past(now) is False
+
+    # Even when morning_turns runs a queued morning message, MAILED update leads SILENT morning.
+    turns = morning_turns.waiting_turns(now)
+    assert turns[0][2] == mailed_state.pk
+
+    # 2. A due MAILED morning job holds the MAILED forward update AND clears dispatched_at on claim.
+    mailed_morning = pending_slot(mailed.plant, now)
+    assert customer_work_held(now, CustomerRank.MAILED) is True
+    assert _claim_state(mailed_state.pk, ForecastUpdateLane.FORWARD) is None
+    mailed_state.refresh_from_db()
+    assert mailed_state.dispatched_at is None
+    mailed_morning.delete()
+
+    # 3. A blocked SILENT band-0 update does not starve an unblocked MAILED update.
+    silent.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=55.0)
+    _pop_method_state_ids(server)
+    ForecastUpdateState.objects.filter(plant=mailed.plant).update(dispatched_at=None)
+    ForecastUpdateState.objects.filter(plant=silent.plant).update(dispatched_at=None)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    assert dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=now) == 1
+    assert (
+        ForecastUpdateState.objects.values_list("dispatched_at", flat=True).get(pk=mailed_state.pk)
+        is not None
+    )
+
+    # Finish mailed & silent forward updates.
+    deliver_forecast_update(mailed_state.pk, lane=ForecastUpdateLane.FORWARD)
+    silent_morning.delete()
+    for state in ForecastUpdateState.objects.filter(
+        plant=silent.plant, lane=ForecastUpdateLane.FORWARD
+    ):
+        deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+    _pop_method_state_ids(server)
+
+    # 4. Internal plant's forward update yields to a customer's due pre-bid/ordinary refresh,
+    # whereas a customer's forward update leads refreshes (post ONE_REFERENCE_FROM).
+    refresh_slot = datetime(2026, 12, 10, 8, 40, tzinfo=UTC)
+    refresh_at = refresh_slot + timedelta(minutes=1)
+    MethodSlotJob.objects.create(plant=mailed.plant, slot_at=refresh_slot, available_at=refresh_at)
+    assert customer_work_held(refresh_at, CustomerRank.VISIBLE, include_refreshes=False) is False
+    assert customer_work_held(refresh_at, CustomerRank.SILENT, include_refreshes=True) is True
+    # Seed a forward state on the internal plant and prove dispatch and claim yield to the refresh.
+    internal_state = ForecastUpdateState.objects.create(
+        plant=internal.plant,
+        reference_at=LIVE_SLOT,
+        slot_at=LIVE_SLOT,
+        call_scope="ahead",
+        lane=ForecastUpdateLane.FORWARD,
+        priority_band=0,
+        focus_date=FIRST,
+        directly_covered=True,
+        automatic_candidate=True,
+        target_call_fingerprint="a" * 64,
+        target_issues=[[internal.issue_on(FIRST).pk, "b" * 64]],
+        due_since=refresh_at,
+        available_at=refresh_at,
+        status=ForecastUpdateStatus.PENDING,
+    )
+    assert (
+        dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=refresh_at)
+        == 0
+    )
+    assert _claim_state(internal_state.pk, ForecastUpdateLane.FORWARD) is None
+
+
+def test_between_cycles_dispatches_forward_update_once_morning_hold_ends(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_between")
+    now = LIVE_SLOT + timedelta(minutes=15)
+    morning_job = pending_slot(rp.plant, now)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    # Entry commits while same-rank morning job is due -> held, dispatched_at is None.
+    rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=55.0)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    assert state.dispatched_at is None
+
+    # Morning job finishes -> between-cycles tick immediately dispatches the forward update.
+    morning_job.delete()
+    broker = StubBroker()
+    actors = register_actors(broker)
+    monkeypatch.setattr(dispatcher_mod, "publish_outbound_mail", lambda _actor: 0)
+    monkeypatch.setattr(dispatcher_mod, "publish_outreach_mail", lambda _actor: 0)
+    monkeypatch.setattr(dispatcher_mod, "reconcile_pending_proposals", lambda _now: None)
+    monkeypatch.setattr(dispatcher_mod, "reconcile_production", lambda: None)
+    monkeypatch.setattr(dispatcher_mod, "_publish_market_turn", lambda _actors: None)
+    dispatcher_mod._publish_between_cycles(actors, BackgroundRefill({}))
+    state.refresh_from_db()
+    assert state.dispatched_at is not None
+
+
+def test_immediate_update_never_sends_update_mail_earlier_or_twice(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from django.core import mail
+
+    from pyracast.notifications.jobs import process_notification
+    from pyracast.notifications.operations import configure_reminders
+    from pyracast.regions.models import Region
+    from tests.support.notifications import member_set
+
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_mail")
+    Region.objects.filter(pk=rp.system.region.pk).update(approved_at=LIVE_SLOT - 2 * DAY)
+    rp.system.region.refresh_from_db()
+    schedule = configure_reminders(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        expected_member_set=member_set(rp.system.tenant.pk),
+        enabled=True,
+        language="en",
+        updates=ForecastUpdates.DAY,
+        recipients=["trader@example.com"],
+        now=LIVE_SLOT,
+    )
+
+    regular_at = regular_slot(LIVE_SLOT.date(), ZONE, DEFAULT_SEND_TIME)
+    rp.at(regular_at)
+    (regular_id,) = enqueue_due(regular_at)
+    assert process_notification(regular_id, regular_at)
+    assert len(mail.outbox) == 1
+
+    morning_issue = rp.issue_on(FIRST)
+    # Person enters a large partial outage; fast path commits MethodIssueVersion at once.
+    edit_at = regular_at + timedelta(minutes=20)
+    start, end = local_day_bounds(FIRST, ZONE)
+    rp.outage(start, end, recorded_at=edit_at, effect="reduced_capacity", panels_mw=40.0)
+    sent_ids = _pop_method_state_ids(server)
+    assert len(sent_ids) == 1
+    rp.at(edit_at + timedelta(seconds=10))
+    deliver_forecast_update(sent_ids[0], lane=ForecastUpdateLane.FORWARD)
+    assert MethodIssueVersion.objects.filter(issue=morning_issue).count() == 1
+
+    # 1 minute after edit (inside 15-min QUIET_PERIOD): update mail waits for edit_at + QUIET_PERIOD
+    # and must NOT send early.
+    early = edit_at + timedelta(minutes=1)
+    rp.at(early)
+    enqueue_due(early)
+    pending_update = NotificationDelivery.objects.filter(schedule=schedule, gate="sale").get()
+    assert pending_update.available_at == edit_at + QUIET_PERIOD
+    assert not process_notification(pending_update.pk, early)
+    assert len(mail.outbox) == 1
+
+    # Once QUIET_PERIOD elapses, exactly ONE update mail sends (30s round never triggers a second).
+    due_at = edit_at + QUIET_PERIOD
+    rp.at(due_at)
+    assert process_notification(pending_update.pk, due_at)
+    assert len(mail.outbox) == 2
+
+    reconcile_forecast_updates(due_at + timedelta(seconds=30))
+    rp.at(due_at + timedelta(minutes=1))
+    enqueue_due(due_at + timedelta(minutes=1))
+    assert list(
+        NotificationDelivery.objects.filter(schedule=schedule)
+        .order_by("pk")
+        .values_list("gate", "status")
+    ) == [("", "sent"), ("sale", "sent")]
+    assert len(mail.outbox) == 2
+
+
+def test_reconcile_forward_plant_edge_branches_and_deploy_recovery(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_edges")
+    now = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    # Ineligible plant / non-dirty plant / lock contention / unexpected error all degrade safely.
+    assert reconcile_forward_plant(999_999_999, now) is False
+    assert reconcile_forward_plant(rp.plant.pk, now) is False
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=now)
+    with patch.object(reconcile_mod, "lock_plant_for_forecast", return_value=None):
+        assert reconcile_forward_plant(rp.plant.pk, now) is False
+    with patch.object(reconcile_mod, "assess_plant_calls", side_effect=RuntimeError("boom")):
+        wake_forward_forecast_updates(rp.plant.pk)
+
+    # Empty broker URL skips broker without error.
+    settings.DEBUG = False
+    settings.PYRACAST_RABBITMQ_URL = ""
+    assert publish_forward_forecast_updates(now) == 0
+
+    # Deploy between commit and calculation: state survives in DB and round delivers after restart.
+    rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=50.0)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    # Simulate old worker gone and broker restarted with empty queue + expired reservation.
+    ForecastUpdateState.objects.filter(pk=state.pk).update(
+        dispatched_at=now - timedelta(minutes=10)
+    )
+    fresh_broker = StubBroker()
+    fresh_actors = register_actors(fresh_broker)
+    assert (
+        dispatch_forward_forecast_updates(
+            fresh_actors[FORECAST_UPDATE_FORWARD.actor], now=now + timedelta(minutes=1)
+        )
+        == 1
+    )
+    deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1

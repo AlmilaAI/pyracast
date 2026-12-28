@@ -1712,4 +1712,96 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(excelBtn).toBeEnabled();
         releasePast();
     });
+
+    test("pending update polls fast at first, slows down, stops after ten minutes, and resets on a new renewal", async ({
+        page,
+    }) => {
+        await setupPlantApp(page, { role: "admin", language: "tr" });
+        let forecastCalls = 0;
+        let phase: "updating" | "late" | "updated" = "updating";
+        await page.route("**/api/**/plants/*/forecast/**", (route) => {
+            forecastCalls += 1;
+            const date =
+                new URL(route.request().url()).searchParams.get("date") ??
+                "2026-11-12";
+            const state = phase === "updated" ? "updated" : "updating";
+            return route.fulfill({
+                json: fullDayForecast(
+                    date,
+                    phase === "updated" ? 40 : 50,
+                    state,
+                    phase === "updated" ? "2026-11-11T12:01:00Z" : null,
+                    phase === "late",
+                ),
+            });
+        });
+
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        await expect(
+            page.getByText(
+                "Yeni tahmin hesaplanıyor; hazır olunca kopyalama ve Excel açılır.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        const afterLoad = forecastCalls;
+
+        // First 6 s: fast 2 s cadence produces 3 polls.
+        for (let step = 1; step <= 3; step += 1) {
+            await page.clock.fastForward(2_000);
+            await expect.poll(() => forecastCalls - afterLoad).toBe(step);
+        }
+
+        // Hidden tab makes zero requests while waiting.
+        await page.evaluate(() => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                get: () => "hidden",
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        const beforeHidden = forecastCalls;
+        await page.clock.fastForward(10_000);
+        expect(forecastCalls).toBe(beforeHidden);
+
+        // Return to visible tab and advance past 30 s into the 10 s medium step.
+        await page.evaluate(() => {
+            Object.defineProperty(document, "visibilityState", {
+                configurable: true,
+                get: () => "visible",
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect.poll(() => forecastCalls).toBeGreaterThan(beforeHidden);
+        await page.clock.fastForward(20_000);
+        await expect
+            .poll(() => forecastCalls)
+            .toBeGreaterThan(beforeHidden + 1);
+        const at36s = forecastCalls;
+        await page.clock.fastForward(2_000);
+        expect(forecastCalls).toBe(at36s);
+        await page.clock.fastForward(8_000);
+        await expect.poll(() => forecastCalls - at36s).toBe(1);
+
+        // Advance past 2 min into the 30 s slow step.
+        phase = "late";
+        await page.clock.fastForward(90_000);
+        await expect.poll(() => forecastCalls).toBeGreaterThan(at36s + 1);
+        const after2m = forecastCalls;
+        await page.clock.fastForward(10_000);
+        expect(forecastCalls).toBe(after2m);
+        await page.clock.fastForward(20_000);
+        await expect.poll(() => forecastCalls - after2m).toBe(1);
+
+        // Past 10 min total wait: polling stops completely (never asks forever).
+        await page.clock.fastForward(480_000);
+        await expect.poll(() => forecastCalls).toBeGreaterThan(after2m + 1);
+        const after10m = forecastCalls;
+        await page.clock.fastForward(180_000);
+        expect(forecastCalls).toBe(after10m);
+
+        // Switching to a fresh day / new renewal resets the fast cadence and picks up the new figure.
+        phase = "updated";
+        await page.getByRole("button", { name: "Bugün" }).click();
+        await expect(page.getByText("Güncellendi 15:01")).toBeVisible();
+    });
 });

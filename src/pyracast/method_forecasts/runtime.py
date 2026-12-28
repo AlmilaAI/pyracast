@@ -33,6 +33,7 @@ from pyracast.incidents.models import (
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start, latest_capacity
+from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     FAILED_VERSIONS,
@@ -666,6 +667,7 @@ def _wake_forecast_updates_if_behind(
         Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(
             forecast_updates_dirty_since=now
         )
+        request_forward_forecast_update(plant_id)
 
 
 def _publish(

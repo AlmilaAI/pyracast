@@ -421,6 +421,10 @@ def _publish_between_cycles(
     publish_outbound_mail(actors[OUTBOUND_MAIL.actor])
     for event, step in (
         (
+            "forward_forecast_update_between_cycles_failed",
+            partial(dispatch_forward_forecast_updates, actors[FORECAST_UPDATE_FORWARD.actor]),
+        ),
+        (
             "proposal_reconcile_between_cycles_failed",
             lambda: reconcile_pending_proposals(timezone.now()),
         ),

@@ -239,15 +239,17 @@ def live_priority_beside_requests(now: datetime) -> bool:
     return False
 
 
-def customer_work_held(now: datetime, rank: int) -> bool:
+def customer_work_held(now: datetime, rank: int, *, include_refreshes: bool = False) -> bool:
     """For a forward update or a customer's file: only forecasts and weather looks that are due for
     plants of this rank or before it go first. An update recalculates from the weather and readings
-    its forecast recorded, so nothing collected later changes it."""
+    its forecast recorded, so nothing collected later changes it. Internal workspaces also wait for
+    any customer's due refresh."""
     if in_pre_morning_quiet(now):
         return True
-    forecasts = (
-        open_method_slots(now, now).exclude(at_a_refresh_slot()).alias(rank=plant_rank("plant"))
-    )
+    slots = open_method_slots(now, now)
+    if not include_refreshes:
+        slots = slots.exclude(at_a_refresh_slot())
+    forecasts = slots.alias(rank=plant_rank("plant"))
     looks = open_morning_opportunities(now, now).alias(
         rank=point_rank(MorningOpportunity.objects.all())
     )

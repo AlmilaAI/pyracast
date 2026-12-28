@@ -54,6 +54,7 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.display_units import plant_display_units
+from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -336,6 +337,8 @@ def _write(
         plant.forecast_incident_revision_id = revision.pk
         if plant.forecast_updates_dirty_since is None:
             plant.forecast_updates_dirty_since = now
+        if actor is not None:
+            request_forward_forecast_update(plant.pk)
     if forecast_changed and effects.intersection(WHOLE_PLANT_EFFECTS):
         whole_plant_record_changed(plant.pk, min(starts), now)
     return row

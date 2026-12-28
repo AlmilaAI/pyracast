@@ -10,9 +10,11 @@ from zoneinfo import ZoneInfo
 from django.db import OperationalError, connection, transaction
 from django.db.models import Case, Exists, F, Max, OuterRef, Q, QuerySet, Value, When, Window
 from django.db.models.functions import RowNumber, TruncDate
+from django.utils import timezone
 from psycopg import sql
 
 from pyracast.accounts.fairness import advance_turn, rotation
+from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -63,6 +65,7 @@ _SETTLED_STATUSES = (
 # One plant's search takes about a second beside a forecast on the server's two processors, and a
 # search that is cut off starts again: a tight limit keeps an outage out of the morning's email.
 RECONCILE_SECONDS = 5.0
+FAST_RECONCILE_SECONDS = 2.0
 RECONCILE_LOCK_MILLISECONDS = 1
 CALLS_PER_VISIT = 32
 PLANTS_PER_CYCLE = 8
@@ -113,6 +116,30 @@ def _stalled(now: datetime) -> Q:
     return claimable(ForecastUpdateStatus.RUNNING, now) | _reopening(now)
 
 
+def _scoped_eligible_issues(plant: Plant, observation: Observation) -> QuerySet[Any]:
+    return eligible_live_issues(plant, today=observation.today).annotate(
+        call_scope=Case(
+            When(
+                target_date=TruncDate("reference_at", tzinfo=ZoneInfo(observation.zone)),
+                then=Value("today"),
+            ),
+            default=Value("ahead"),
+        )
+    )
+
+
+def _forward_keys(plant: Plant, observation: Observation) -> list[CallKey]:
+    tomorrow = observation.today + timedelta(days=1)
+    rows = (
+        _scoped_eligible_issues(plant, observation)
+        .filter(is_newest_forward=True, target_date__in=(observation.today, tomorrow))
+        .order_by()
+        .values_list("reference_at", "slot_at", "call_scope")
+        .distinct()
+    )
+    return [CallKey(*key) for key in rows]
+
+
 def _page(
     plant: Plant, now: datetime, progress: dict[str, Any], observation: Observation
 ) -> tuple[list[CallKey], list[str] | None]:
@@ -124,15 +151,7 @@ def _page(
             .values_list("reference_at", "slot_at", "call_scope")
         )
         return [CallKey(*key) for key in stalled_keys[:CALLS_PER_VISIT]], None
-    issues = eligible_live_issues(plant, today=observation.today).annotate(
-        call_scope=Case(
-            When(
-                target_date=TruncDate("reference_at", tzinfo=ZoneInfo(observation.zone)),
-                then=Value("today"),
-            ),
-            default=Value("ahead"),
-        )
-    )
+    issues = _scoped_eligible_issues(plant, observation)
     fields = ("reference_at", "slot_at", "call_scope")
     # Keep a single position per recorded call even if its old state has a different focus.
     missing = states.exclude(Exists(issues.filter(**{field: OuterRef(field) for field in fields})))
@@ -218,9 +237,16 @@ def _apply_target(
         row.last_error = ""
         row.settled_at = None
         if row.status != ForecastUpdateStatus.RUNNING:
+            already_queued = (
+                row.status == ForecastUpdateStatus.PENDING
+                and row.lane == item.lane
+                and row.dispatched_at is not None
+                and row.dispatched_at > now - DISPATCH_RESERVATION
+            )
             row.status = ForecastUpdateStatus.PENDING
             row.available_at = now
-            row.dispatched_at = None
+            if not already_queued:
+                row.dispatched_at = None
         if isinstance(item, RefusedCall):
             row.status = ForecastUpdateStatus.REFUSED
             row.lease_token = row.lease_expires_at = row.dispatched_at = None
@@ -377,6 +403,54 @@ def _reconcile_one_plant(plant: Plant, now: datetime, *, deadline: float | None 
                 locked.forecast_updates_dirty_since = None
             locked.save(update_fields=("forecast_updates_dirty_since", "forecast_update_progress"))
             return True
+    except OperationalError, _BudgetSpentError:
+        return False
+
+
+def reconcile_forward_plant(
+    plant_id: int,
+    now: datetime | None = None,
+    *,
+    deadline: float | None = None,
+) -> bool:
+    """Assess only today and tomorrow after a person's commit; older days wait for the round."""
+    moment = timezone.now() if now is None else now
+    if deadline is None:
+        deadline = time.monotonic() + FAST_RECONCILE_SECONDS
+    try:
+        with _bounded(deadline):
+            plant = (
+                Plant.objects.filter(eligible_update_plant(), pk=plant_id)
+                .select_related("region__tenant", "current_configuration")
+                .first()
+            )
+            if plant is None:
+                return False
+            seen = observe(plant, moment)
+            if seen.dirty is None:
+                return False
+            keys = _forward_keys(plant, seen)
+            if not keys:
+                return False
+            result = assess_plant_calls(
+                plant,
+                seen.cutoff(moment),
+                today_date=seen.today,
+                call_keys=keys,
+                checkpoint=partial(_remaining, deadline),
+            )
+            _remaining(deadline)
+            locked = lock_plant_for_forecast(
+                plant.region.tenant_id, plant.region_id, plant.pk, nowait=True
+            )
+            if (
+                locked is None
+                or not plant_is_update_eligible(locked)
+                or observe(locked, moment) != seen
+            ):
+                return False
+            _apply_page(locked, moment, keys, result)
+            return bool(result.due)
     except OperationalError, _BudgetSpentError:
         return False
 
