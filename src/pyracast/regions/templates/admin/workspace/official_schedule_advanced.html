@@ -109,9 +109,9 @@
       </div>
     {% endif %}
     <ul>
-      {% for mapping, periods in mappings %}
+      {% for mapping, first_expected, periods in mappings %}
         <li>
-          {{ mapping.starts_on|date:"j M Y" }}
+          {{ first_expected|date:"j M Y" }}
           {% if mapping.ends_before %}— {% blocktranslate with end=mapping.ends_before|date:"j M Y" %}before {{ end }}{% endblocktranslate %}{% endif %}
           {% if mapping.revoked_at %}· {% translate "Revoked" %}{% endif %}
           {% if mapping.connection_revision_id %}
@@ -128,8 +128,8 @@
           </ul>
           {% if mapping.measurement_basis %}<p>{{ mapping.get_measurement_basis_display }}</p>{% endif %}
           {% if mapping.connection_revision_id and not mapping.revoked_at %}
-            {% for period, last in periods %}
-              <p>{% if last %}{{ period.first|date:"j M Y" }} – {{ last|date:"j M Y" }} · {{ period.basis.label }}{% else %}{% blocktranslate with first=period.first|date:"j M Y" basis=period.basis.label %}From {{ first }} · {{ basis }}{% endblocktranslate %}{% endif %}</p>
+            {% for first, last, basis in periods %}
+              <p>{% if last %}{{ first|date:"j M Y" }} – {{ last|date:"j M Y" }} · {{ basis.label }}{% else %}{% blocktranslate with first=first|date:"j M Y" basis=basis.label %}From {{ first }} · {{ basis }}{% endblocktranslate %}{% endif %}</p>
             {% endfor %}
             {% with mapping_id=mapping.pk|stringformat:"d" %}
             <details{% if basis_form.mapping.value == mapping_id %} open{% endif %}>

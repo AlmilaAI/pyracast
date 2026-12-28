@@ -68,8 +68,9 @@
 - Complete unit-days commit separately. Identical answers add receipts. Empty replies stay
   unpublished. Invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open until a validated receipt arrives.
-- Automatic history stops at the first complete plan if dated catalogues omit all linked units
-  the previous day and no earlier plan attempt verified one. Known faults and manual links still count.
+- Before the first verified plan attempt or complete receipt, a day drops from automatic coverage
+  when its own dated catalogues show every linked unit absent. Earlier unknown days remain collectable.
+  Explicit backfill can check corrected catalogues.
 - A month read (`src/pyracast/metering/plan_months.py`) must repeat every held day. Each day keeps
   its identity proof and edition. Missing days and retries are read alone.
 - EPİAŞ names no revision, so several units or pages give no KGÜP total. Withheld receipts allow

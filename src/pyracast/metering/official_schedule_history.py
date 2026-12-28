@@ -1,16 +1,15 @@
-from collections.abc import Collection, Mapping
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
-from functools import reduce
-from operator import or_
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.core.cache.backends.locmem import LocMemCache
+from django.db.models import OuterRef, Subquery
+from django.db.models.functions import Least
 
-from pyracast.epias import SCHEDULE_ORG_BATCH
+from pyracast.epias import SCHEDULE_ORG_BATCH, publication_digest
 from pyracast.metering.models import (
-    EpiasJobError,
-    EpiasJobStatus,
     OfficialScheduleJob,
     OfficialScheduleMapping,
     OfficialScheduleSource,
@@ -26,21 +25,23 @@ if TYPE_CHECKING:
 
     from django_stubs_ext import WithAnnotations
 
-    class _FirstPlan(TypedDict):
-        first_plan: date
+    class _Activity(TypedDict):
+        first_activity: date | None
 
 
-_SKIPPABLE_JOBS = Q(recheck_requested_at__isnull=True) & (
-    Q(last_error=EpiasJobError.UNPUBLISHED_DATA)
-    | Q(
-        status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING, EpiasJobStatus.SUPERSEDED),
-        last_error="",
-        repair_requested=False,
-    )
-)
+_ABSENCE_CACHE = LocMemCache("plan_catalogue_absence", {"OPTIONS": {"MAX_ENTRIES": 8192}})
 
 
-def _unit_absent_before_first_plan(
+def _unit_check_keys(day: date, organizations: list[int]) -> Iterable[str]:
+    for i in range(0, len(organizations), SCHEDULE_ORG_BATCH):
+        yield Scope(
+            "unit_check",
+            day,
+            {"organization_ids": sorted(organizations[i : i + SCHEDULE_ORG_BATCH])},
+        ).key
+
+
+def _unit_absent(
     mapping: OfficialScheduleMapping, day: date, catalogues: Mapping[str, list[Any]]
 ) -> bool:
     def catalogue(product: str, **params: Any) -> list[Any]:
@@ -69,15 +70,7 @@ def _unit_absent_before_first_plan(
     elif any(row["id"] == mapping.pms_plant_id for row in plants):
         return False
 
-    groups = (
-        Scope(
-            "unit_check",
-            day,
-            {"organization_ids": sorted(organizations[i : i + SCHEDULE_ORG_BATCH])},
-        )
-        for i in range(0, len(organizations), SCHEDULE_ORG_BATCH)
-    )
-    batches = [catalogues.get(group.key) for group in groups]
+    batches = [catalogues.get(key) for key in _unit_check_keys(day, organizations)]
     return (
         all(batch is not None for batch in batches)
         and any(batches)
@@ -87,86 +80,150 @@ def _unit_absent_before_first_plan(
     )
 
 
-def plan_history_starts(mapping_ids: Collection[int], first: date) -> dict[int, date]:
-    receipts = (
-        complete_receipts()
-        .filter(
-            mapping_id=OuterRef("pk"),
-            outcome="coherent",
-            target_date__gte=OuterRef("starts_on"),
-        )
-        .filter(Q(mapping__ends_before__isnull=True) | Q(target_date__lt=F("mapping__ends_before")))
-        .order_by("target_date")
-    )
-    unit_eics = OfficialScheduleUnit.objects.filter(mapping_id=OuterRef(OuterRef("pk"))).values(
-        "uevcb_eic"
-    )
-    older_plans = OfficialAttempt.objects.filter(
-        request__resource__uevcb_eic__in=unit_eics,
+def _activity(
+    mapping_ids: Collection[int], known_by: datetime | None
+) -> list[WithAnnotations[OfficialScheduleMapping, _Activity]]:
+    receipts = complete_receipts().filter(mapping_id=OuterRef("pk"))
+    attempts = OfficialAttempt.objects.filter(
+        request__resource__uevcb_eic__in=OfficialScheduleUnit.objects.filter(
+            mapping_id=OuterRef(OuterRef("pk"))
+        ).values("uevcb_eic"),
         request__target_date__gte=OuterRef("starts_on"),
-        request__target_date__lt=OuterRef("first_plan"),
         uevcb_id__isnull=False,
     )
-    mappings: list[WithAnnotations[OfficialScheduleMapping, _FirstPlan]] = list(
+    if known_by is not None:
+        receipts = receipts.filter(knowledge__available_at__lte=known_by)
+        attempts = attempts.filter(started_at__lte=known_by)
+    return list(
         OfficialScheduleMapping.objects.filter(
             pk__in=mapping_ids, source=OfficialScheduleSource.EPIAS_PMS
         )
-        .annotate(first_plan=Subquery(receipts.values("target_date")[:1]))
-        .filter(first_plan__gt=first)
-        .filter(first_plan__gt=F("starts_on"))
-        .filter(~Exists(older_plans))
+        .annotate(
+            first_activity=Least(
+                Subquery(receipts.order_by("target_date").values("target_date")[:1]),
+                Subquery(
+                    attempts.order_by("request__target_date").values("request__target_date")[:1]
+                ),
+            )
+        )
+        .filter(first_activity__isnull=False)
         .prefetch_related("units")
     )
-    catalogues = dict(
-        OfficialEdition.objects.filter(
-            resource__isnull=True,
-            target_date__in={mapping.first_plan - DAY for mapping in mappings},
-            product__in=("plant_list", "organization_list", "units_by_plant", "unit_check"),
-        )
-        .order_by("scope_key", "-edition_number")
+
+
+def _catalogue_absences(
+    candidates: Sequence[tuple[OfficialScheduleMapping, date]], known_by: datetime | None
+) -> frozenset[tuple[int, date]]:
+    if not candidates:
+        return frozenset()
+    editions = OfficialEdition.objects.filter(
+        resource__isnull=True,
+        target_date__in={day for _, day in candidates},
+        product__in=("plant_list", "organization_list", "units_by_plant", "unit_check"),
+    )
+    if known_by is not None:
+        editions = editions.filter(retrieved_at__lte=known_by, created_at__lte=known_by)
+    versions: dict[date, dict[str, tuple[int, str]]] = defaultdict(dict)
+    for day, key, pk, digest in (
+        editions.order_by("scope_key", "-edition_number")
         .distinct("scope_key")
-        .values_list("scope_key", "payload")
-    )
-    return {
-        mapping.pk: mapping.first_plan
-        for mapping in mappings
-        if _unit_absent_before_first_plan(mapping, mapping.first_plan - DAY, catalogues)
+        .values_list("target_date", "scope_key", "pk", "content_sha256")
+    ):
+        versions[day][key] = pk, digest
+    keys = {
+        (mapping.pk, day): publication_digest(
+            [
+                day,
+                mapping.plant_eic,
+                mapping.pms_plant_id,
+                sorted((unit.uevcb_id, unit.uevcb_eic) for unit in mapping.units.all()),
+                versions[day],
+            ]
+        )
+        for mapping, day in candidates
     }
-
-
-def before_plan_history(starts: Mapping[int, date]) -> Q:
-    return reduce(
-        or_,
-        (Q(mapping_id=mapping_id, target_date__lt=day) for mapping_id, day in starts.items()),
-        Q(pk__in=()),
+    results = _ABSENCE_CACHE.get_many(keys.values())
+    missing = [
+        (mapping, day) for mapping, day in candidates if keys[mapping.pk, day] not in results
+    ]
+    catalogue_keys = {
+        Scope(product, day, {}).key
+        for _, day in missing
+        for product in ("plant_list", "organization_list")
+    }
+    observed = {key: pk for rows in versions.values() for key, (pk, _) in rows.items()}
+    catalogue = dict(
+        OfficialEdition.objects.filter(
+            pk__in=[observed[key] for key in catalogue_keys & observed.keys()]
+        ).values_list("scope_key", "payload")
     )
-
-
-def pre_market_jobs(starts: Mapping[int, date]) -> Q:
-    return before_plan_history(starts) & _SKIPPABLE_JOBS
+    scoped: set[str] = set()
+    for mapping, day in missing:
+        organizations = catalogue.get(Scope("organization_list", day, {}).key, [])
+        scoped.update(_unit_check_keys(day, organizations))
+        scoped.update(
+            Scope("units_by_plant", day, {"pms_plant_id": row["id"]}).key
+            for row in catalogue.get(Scope("plant_list", day, {}).key, ())
+            if row["eic"] == mapping.plant_eic
+        )
+    catalogue.update(
+        OfficialEdition.objects.filter(
+            pk__in=[observed[key] for key in scoped & observed.keys()]
+        ).values_list("scope_key", "payload")
+    )
+    fresh = {
+        keys[mapping.pk, day]: _unit_absent(mapping, day, catalogue) for mapping, day in missing
+    }
+    _ABSENCE_CACHE.set_many(fresh, timeout=None)
+    results.update(fresh)
+    return frozenset(identity for identity, key in keys.items() if results[key])
 
 
 @dataclass(frozen=True, slots=True)
 class PlanHistory:
-    starts: Mapping[int, date]
-    earlier_jobs: frozenset[tuple[int, date]]
+    absent: frozenset[tuple[int, date]]
 
     @classmethod
-    def read(cls, mapping_ids: Collection[int], first: date) -> PlanHistory:
-        starts = plan_history_starts(mapping_ids, first)
-        # An actual fault still needs attention when it predates the inferred start.
-        earlier_jobs = frozenset(
-            OfficialScheduleJob.objects.filter(before_plan_history(starts))
-            .exclude(_SKIPPABLE_JOBS)
-            .values_list("mapping_id", "target_date")
-        )
-        return cls(starts, earlier_jobs)
+    def read(
+        cls,
+        mapping_ids: Collection[int],
+        first: date,
+        last: date | None = None,
+        *,
+        known_by: datetime | None = None,
+    ) -> PlanHistory:
+        mappings = {
+            mapping.pk: mapping
+            for mapping in _activity(mapping_ids, known_by)
+            if mapping.first_activity is not None
+            and mapping.first_activity > max(first, mapping.starts_on)
+        }
+        rows = OfficialScheduleJob.objects.filter(mapping_id__in=mappings, target_date__gte=first)
+        if last is not None:
+            rows = rows.filter(target_date__lte=last)
+        candidates = [
+            (mapping, day)
+            for pk, day in rows.values_list("mapping_id", "target_date")
+            if (mapping := mappings[pk]).first_activity is not None
+            and mapping.starts_on <= day < mapping.first_activity
+        ]
+        return cls(_catalogue_absences(candidates, known_by))
 
     def expected_days[M: OfficialScheduleMapping](self, days: dict[date, M]) -> dict[date, M]:
-        if not self.starts:
-            return days
         return {
-            day: mapping
-            for day, mapping in days.items()
-            if day >= self.starts.get(mapping.pk, day) or (mapping.pk, day) in self.earlier_jobs
+            day: mapping for day, mapping in days.items() if (mapping.pk, day) not in self.absent
         }
+
+    def spans(
+        self, mapping_id: int, first: date, end: date | None
+    ) -> Iterator[tuple[date, date | None]]:
+        for day in sorted(
+            day
+            for key, day in self.absent
+            if key == mapping_id and day >= first and (end is None or day < end)
+        ):
+            if first < day:
+                yield first, day
+            first = day + DAY
+        if end is None or first < end:
+            yield first, end

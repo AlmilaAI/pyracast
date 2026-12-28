@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable
 from datetime import date, datetime, time, timedelta
 from functools import reduce
 from operator import or_
@@ -24,12 +24,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_publication_runtime import seed_official_requests
-from pyracast.metering.official_schedule_history import (
-    PlanHistory,
-    before_plan_history,
-    plan_history_starts,
-    pre_market_jobs,
-)
+from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_knowledge import (
     complete_receipts,
     outdated_receipts,
@@ -241,48 +236,40 @@ def _requeue_outdated_days(first: date, now: datetime) -> None:
     )
 
 
-def _history_mappings(
-    candidates: QuerySet[OfficialScheduleMapping],
-    floor: date,
-    today: date,
-    starts: Mapping[int, date],
-) -> list[OfficialScheduleMapping]:
+def _history_mappings(floor: date, today: date) -> list[OfficialScheduleMapping]:
     """The mappings, least recently served first, for which `_history_jobs` may queue a day."""
     history = (
         Q(target_date__gte=floor, target_date__lt=today)
         & Q(target_date__gte=F("mapping__starts_on"))
         & (Q(mapping__ends_before=None) | Q(target_date__lt=F("mapping__ends_before")))
     )
-    earlier = before_plan_history(starts)
-    jobs = OfficialScheduleJob.objects.filter(history).exclude(earlier)
+    jobs = OfficialScheduleJob.objects.filter(history)
     mappings = list(
-        candidates.annotate(
+        eligible_collection_mappings()
+        .filter(starts_on__lt=today)
+        .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=floor))
+        .annotate(
             resume=Exists(_resumable_jobs(jobs).filter(mapping_id=OuterRef("pk"))),
             last_history=Max(
                 "collection_jobs__created_at", filter=Q(collection_jobs__retry_until__isnull=True)
             ),
-        ).order_by(F("last_history").asc(nulls_first=True), "pk")
+        )
+        .order_by(F("last_history").asc(nulls_first=True), "pk")
     )
     if not mappings:
         return []
     held = Counter(dict(jobs.values_list("mapping_id").annotate(days=Count("pk"))))
 
     def lacks_days(mapping: OfficialScheduleMapping) -> bool:
-        due = min(today, mapping.ends_before or today) - max(
-            starts.get(mapping.pk, floor), mapping.starts_on
-        )
+        due = min(today, mapping.ends_before or today) - max(floor, mapping.starts_on)
         return held[mapping.pk] < due.days
 
     # A saved plan needs no job. Its days are read only for mappings that lack jobs.
     same_day = OfficialScheduleJob.objects.filter(
         mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
     )
-    saved = (
-        complete_receipts()
-        .filter(
-            history, ~Exists(same_day), mapping_id__in=[m.pk for m in mappings if lacks_days(m)]
-        )
-        .exclude(earlier)
+    saved = complete_receipts().filter(
+        history, ~Exists(same_day), mapping_id__in=[m.pk for m in mappings if lacks_days(m)]
     )
     held.update(
         dict(saved.values_list("mapping_id").annotate(days=Count("target_date", distinct=True)))
@@ -322,28 +309,12 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
     )
     floor = today - (HISTORY_DAYS - 1) * DAY
     _requeue_outdated_days(floor, now)
-    _queue_history(floor, today, now)
-
-
-def _queue_history(floor: date, today: date, now: datetime) -> None:
-    candidates = (
-        eligible_collection_mappings()
-        .filter(starts_on__lt=today)
-        .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=floor))
-    )
-    starts = plan_history_starts(candidates.values_list("pk", flat=True), floor)
-    OfficialScheduleJob.objects.filter(
-        pre_market_jobs(starts), status=EpiasJobStatus.PENDING
-    ).update(
-        status=EpiasJobStatus.SUPERSEDED,
-        dispatched_at=None,
-    )
     pending: list[OfficialScheduleJob] = []
-    for mapping in _history_mappings(candidates, floor, today, starts):
+    for mapping in _history_mappings(floor, today):
         pending.extend(
             _history_jobs(
                 mapping,
-                starts.get(mapping.pk, floor),
+                floor,
                 today - DAY,
                 now,
                 limit=HISTORY_PER_CYCLE - len(pending),
@@ -384,15 +355,14 @@ def _dates_by_mapping(days: dict[date, OfficialScheduleMapping]) -> dict[int, se
 
 
 def collection_days(plant_id: int, first: date, last: date) -> dict[date, OfficialScheduleMapping]:
-    mappings = list(
-        eligible_collection_mappings().filter(
-            Q(ends_before__isnull=True) | Q(ends_before__gt=first),
-            plant_id=plant_id,
-            starts_on__lte=last,
-        )
+    mappings = eligible_collection_mappings().filter(
+        Q(ends_before__isnull=True) | Q(ends_before__gt=first),
+        plant_id=plant_id,
+        starts_on__lte=last,
     )
-    history = PlanHistory.read({mapping.pk for mapping in mappings}, first)
-    return history.expected_days(preferred_schedule_days(mappings, first, last))
+    days = preferred_schedule_days(mappings, first, last)
+    history = PlanHistory.read({mapping.pk for mapping in days.values()}, first, last)
+    return history.expected_days(days)
 
 
 def _jobs_for_collection_days(
@@ -494,11 +464,9 @@ def queue_official_schedule_backfill(
         .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=first))
         .order_by("starts_on")
     )
-    days = preferred_schedule_days(mappings, first, last)
-    if len(days) != (last - first).days + 1:
+    dates = _selected_dates(mappings, first, last)
+    if sum(map(len, dates.values())) != (last - first).days + 1:
         raise ValidationError(_("Every requested day needs a verified UEVÇB mapping."))
-    history = PlanHistory.read({mapping.pk for mapping in mappings}, first)
-    dates = _dates_by_mapping(history.expected_days(days))
     mapping_ids = list(dates)
     existing = OfficialScheduleJob.objects.filter(
         mapping_id__in=mapping_ids, target_date__range=(first, last)

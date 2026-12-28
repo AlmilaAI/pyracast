@@ -133,7 +133,7 @@ def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, Sched
     mappings = _collection_mappings(plant_ids, today)
     collections = _collections(mappings, today, current_discoveries(plant_ids, now=now))
     history = PlanHistory.read(
-        {mapping.pk for rows in mappings.values() for mapping in rows}, first
+        {mapping.pk for rows in mappings.values() for mapping in rows}, first, today
     )
     days_by_plant = {
         plant_id: history.expected_days(preferred_schedule_days(rows, first, today))
@@ -309,7 +309,16 @@ def unconfirmed_plan_days(plant: Plant) -> tuple[UnconfirmedPlanDays, ...]:
         .order_by("mapping__starts_on", "mapping_id")
         .values_list("mapping_id", "days", "mapping__starts_on", "scope_end")
     )
-    return tuple(UnconfirmedPlanDays(*row) for row in rows)
+    items = list(rows)
+    if not items:
+        return ()
+    history = PlanHistory.read(
+        {key for key, _, _, _ in items}, min(first for _, _, first, _ in items)
+    )
+    return tuple(
+        UnconfirmedPlanDays(key, count, next(history.spans(key, first, end))[0], end)
+        for key, count, first, end in items
+    )
 
 
 def confirmed_plan_days(mapping_id: int, starts_on: date) -> int:
@@ -341,7 +350,7 @@ def basis_periods(
 def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
     first = _first_collection_day(today)
     mappings = _collection_mappings((plant.pk,), today)[plant.pk]
-    history = PlanHistory.read({mapping.pk for mapping in mappings}, first)
+    history = PlanHistory.read({mapping.pk for mapping in mappings}, first, today)
     days = history.expected_days(preferred_schedule_days(mappings, first, today))
     expected = {(mapping.pk, day) for day, mapping in days.items()}
     received = _received(expected, first, today)
@@ -407,7 +416,7 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=first))
     )
     preferred = preferred_schedule_days(mappings, first, last)
-    history = PlanHistory.read({mapping.pk for mapping in mappings}, first)
+    history = PlanHistory.read({mapping.pk for mapping in mappings}, first, last)
     expected = history.expected_days(preferred)
     covered = {(mapping.pk, day) for day, mapping in expected.items()}
     dates = (first, last)

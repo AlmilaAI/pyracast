@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import date, datetime
 
 import pytest
@@ -15,6 +16,7 @@ from pyracast.metering.models import (
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
+    ScheduleReceipt,
 )
 from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
@@ -27,13 +29,19 @@ from pyracast.metering.official_schedule_scheduler import (
     queue_official_schedule_backfill,
     retry_missed_official_schedules,
 )
-from pyracast.metering.official_schedule_status import schedule_progress, schedule_steps
+from pyracast.metering.official_schedule_status import (
+    schedule_progress,
+    schedule_steps,
+    unconfirmed_plan_days,
+)
+from pyracast.outreach.plans import reads_plan
+from pyracast.plants.api import _read_plan_publication
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.job_states import await_official_schedule_publication
 from tests.support.metering import connect
-from tests.support.official_schedule import automatic_mapping
+from tests.support.official_schedule import automatic_mapping, record_link
 from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, JobProvider
 from tests.support.plant_operations import make_plant
 
@@ -48,6 +56,19 @@ class MarketHistory(JobProvider):
         self.entry = ENTRY
         self.empty_plans: set[date] = set()
         self.unlisted_days: set[date] = set()
+        self.withheld_days: set[date] = set()
+        self.lots_of_units = False
+        self.multiple_units = False
+
+    def pms_schedule_units(
+        self, pms_plant_id: int, target_date: date, *, deadline: float | None = None
+    ) -> tuple[EpiasScheduleUnit, ...]:
+        rows = super().pms_schedule_units(pms_plant_id, target_date, deadline=deadline)
+        return (
+            (*rows, EpiasScheduleUnit(842, "40W000000000842X", None))
+            if self.multiple_units
+            else rows
+        )
 
     def pms_plants(
         self, target_date: date, *, deadline: float | None = None
@@ -64,7 +85,18 @@ class MarketHistory(JobProvider):
         self.known_units = (
             (MOVED_UNIT,) if unlisted or target_date in self.changed_days else (UNIT,)
         )
-        return super().bulk_schedule_units(organization_ids, target_date, deadline=deadline)
+        rows = super().bulk_schedule_units(organization_ids, target_date, deadline=deadline)
+        if not unlisted and self.multiple_units:
+            rows = (*rows, (UNIT.organization_id, EpiasScheduleUnit(842, "40W000000000842X", None)))
+        if not self.lots_of_units:
+            return rows
+        return (
+            *rows,
+            *(
+                (UNIT.organization_id, EpiasScheduleUnit(10_000 + i, f"40W{i:013d}", None))
+                for i in range(1250)
+            ),
+        )
 
     def first_kgup(
         self,
@@ -76,7 +108,10 @@ class MarketHistory(JobProvider):
     ) -> OfficialKgupDay:
         assert target_date >= self.entry
         self.available_hours = 0 if target_date in self.empty_plans else 24
-        return super().first_kgup(organization_id, uevcb_id, target_date, deadline=deadline)
+        result = super().first_kgup(organization_id, uevcb_id, target_date, deadline=deadline)
+        if target_date in self.withheld_days:
+            return replace(result, page_count=2, page_digests=result.page_digests * 2)
+        return result
 
 
 @pytest.fixture
@@ -98,14 +133,14 @@ def _run(job: OfficialScheduleJob, *, now: datetime = NOW) -> EpiasJobStatus:
 
 
 @pytest.mark.parametrize("backwards", [False, True], ids=["old-jobs", "newest-first"])
-def test_pre_entry_days_leave_both_console_pages_and_stop_collection(
+def test_verified_pre_entry_days_leave_both_console_pages(
     market: tuple[System, Plant, MarketHistory],
     backwards: bool,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     system, plant, provider = market
-    mapping = automatic_mapping(system, plant, FIRST, NOW, unit=UNIT)
-    days = (ENTRY - 4 * DAY, ENTRY - DAY, ENTRY)
+    mapping = automatic_mapping(system, plant, ENTRY - 2 * DAY, NOW, unit=UNIT)
+    days = (ENTRY - 2 * DAY, ENTRY - DAY, ENTRY)
     jobs = {
         day: OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW)
         for day in days
@@ -114,8 +149,6 @@ def test_pre_entry_days_leave_both_console_pages_and_stop_collection(
         _run(jobs[day])
     assert jobs[ENTRY].status == EpiasJobStatus.SUCCEEDED
     assert provider.requests == [ENTRY]
-    if backwards:
-        assert all(day != days[0] for _, day in provider.calls)
     assert "official_schedule_fetch_failed" not in caplog.text
 
     client, operator = verified_admin()
@@ -125,20 +158,18 @@ def test_pre_entry_days_leave_both_console_pages_and_stop_collection(
     assert f"{plan_url}#missed-title".encode() not in overview
     assert b'id="missed-title"' not in page
     assert b"EP\xc4\xb0A\xc5\x9e did not publish a complete plan" not in page
-    progress = schedule_progress(plant, FIRST, ENTRY)
+    progress = schedule_progress(plant, days[0], ENTRY)
     assert (progress.requested, progress.archived, progress.missing) == (1, 1, 0)
     early_range = client.get(
-        plan_url, {"first": FIRST.isoformat(), "last": (ENTRY - DAY).isoformat()}
+        plan_url, {"first": days[0].isoformat(), "last": (ENTRY - DAY).isoformat()}
     )
     assert b"No plan days in this range." in early_range.content
     assert b"Unpublished or incomplete" not in early_range.content
     assert retry_missed_official_schedules(operator, plant.pk, now=NOW) == 0
-    assert queue_official_schedule_backfill(operator, plant.pk, FIRST, ENTRY, now=NOW) == 0
-
-    enqueue_official_schedule_jobs(NOW)
-    assert not mapping.collection_jobs.filter(
-        target_date__lt=ENTRY, status=EpiasJobStatus.PENDING
-    ).exists()
+    assert official_schedules.official_schedule_spans(plant) == ((ENTRY, None),)
+    assert not reads_plan(plant, days[0])
+    assert unconfirmed_plan_days(plant)[0].starts_on == ENTRY
+    assert not _read_plan_publication(plant, days[0], ENTRY - DAY, NOW + DAY).unpublished_days
 
 
 @pytest.mark.parametrize(
@@ -213,28 +244,127 @@ def test_an_older_unit_identity_keeps_its_reviewable_day(
     changed_day = ENTRY - 3 * DAY
     provider.changed_days = {changed_day}
     mapping = automatic_mapping(system, plant, FIRST, NOW, unit=UNIT)
+    for day in (ENTRY, ENTRY - DAY):
+        _run(OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW))
     changed = OfficialScheduleJob.objects.create(
         mapping=mapping, target_date=changed_day, available_at=NOW
     )
     for _ in range(4):
         _run(changed, now=changed.available_at)
     assert changed.status == EpiasJobStatus.FAILED
-    for day in (ENTRY, ENTRY - DAY):
-        _run(OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW))
     client, operator = verified_admin()
     plan_url = reverse("admin:workspace_official_schedules", args=(plant.region_id,))
     assert b"Could not collect the plan" in client.get(plan_url).content
     assert retry_missed_official_schedules(operator, plant.pk, now=NOW) == 1
 
 
-def test_skipping_the_pre_entry_queue_uses_a_constant_number_of_queries(
+def test_newest_first_keeps_unread_history_and_can_recheck_a_catalogue_omission(
     market: tuple[System, Plant, MarketHistory],
 ) -> None:
-    system, plant, _ = market
-    mapping = automatic_mapping(system, plant, ENTRY - 320 * DAY, NOW, unit=UNIT)
+    system, plant, provider = market
+    provider.entry = FIRST
+    omitted = ENTRY - DAY
+    provider.unlisted_days = {omitted}
+    mapping = automatic_mapping(system, plant, FIRST, NOW, unit=UNIT)
+    for day in (ENTRY, omitted):
+        _run(OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW))
+
+    assert schedule_steps([plant.pk], NOW)[plant.pk].missed == 0
+
+    provider.unlisted_days.clear()
+    later = NOW + DAY
+    assert (
+        queue_official_schedule_backfill(system.admin, plant.pk, omitted, omitted, now=later) == 1
+    )
+    assert (
+        _run(mapping.collection_jobs.get(target_date=omitted), now=later)
+        == EpiasJobStatus.SUCCEEDED
+    )
+    older = mapping.collection_jobs.create(target_date=FIRST, available_at=later)
+    assert _run(older, now=later) == EpiasJobStatus.SUCCEEDED
+    enqueue_official_schedule_jobs(later)
+    assert mapping.collection_jobs.get(target_date=FIRST + DAY).status == EpiasJobStatus.PENDING
+
+
+@pytest.mark.parametrize("multiple_units", [False, True], ids=["multipage", "multiple-units"])
+def test_withheld_complete_plan_anchors_history(
+    market: tuple[System, Plant, MarketHistory],
+    multiple_units: bool,
+) -> None:
+    system, plant, provider = market
+    mapping = automatic_mapping(system, plant, FIRST, NOW, unit=UNIT)
+    if multiple_units:
+        provider.multiple_units = True
+        mapping.units.create(
+            organization_id=UNIT.organization_id, uevcb_id=842, uevcb_eic="40W000000000842X"
+        )
+        record_link(mapping)
+    else:
+        provider.withheld_days = {ENTRY}
     for day in (ENTRY, ENTRY - DAY):
         _run(OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW))
-    enqueue_official_schedule_jobs(NOW)
+    assert ScheduleReceipt.objects.filter(
+        mapping=mapping, target_date=ENTRY, completeness="complete", outcome="withheld"
+    ).exists()
+    if not multiple_units:
+        later = mapping.collection_jobs.create(target_date=ENTRY + DAY, available_at=NOW)
+        assert _run(later) == EpiasJobStatus.SUCCEEDED
+    assert schedule_steps([plant.pk], NOW)[plant.pk].missed == 0
+
+
+def test_a_manual_link_can_supply_the_first_verified_plan_for_the_same_unit(
+    market: tuple[System, Plant, MarketHistory],
+) -> None:
+    system, plant, provider = market
+    automatic = automatic_mapping(system, plant, FIRST, NOW, unit=UNIT)
+    manual = official_schedules.configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=ENTRY,
+        ends_before=ENTRY + DAY,
+        units=(UNIT,),
+        client=provider,
+    )
+    for mapping, day in ((manual, ENTRY), (automatic, ENTRY + DAY), (automatic, ENTRY - DAY)):
+        _run(mapping.collection_jobs.create(target_date=day, available_at=NOW))
+    assert ScheduleReceipt.objects.filter(mapping=manual, target_date=ENTRY).exists()
+    assert schedule_steps([plant.pk], NOW)[plant.pk].missed == 0
+
+
+def test_listed_day_before_publication_remains_the_only_missed_day(
+    market: tuple[System, Plant, MarketHistory],
+) -> None:
+    system, plant, provider = market
+    provider.empty_plans = {ENTRY}
+    mapping = automatic_mapping(system, plant, FIRST, NOW, unit=UNIT)
+    for day in (ENTRY + DAY, ENTRY - DAY, ENTRY - 4 * DAY):
+        _run(OfficialScheduleJob.objects.create(mapping=mapping, target_date=day, available_at=NOW))
+    job = mapping.collection_jobs.create(target_date=ENTRY, available_at=NOW)
+    await_official_schedule_publication(
+        job, now=NOW + DAY, competing=(), expect_next=None, provider=provider
+    )
+    assert schedule_steps([plant.pk], NOW)[plant.pk].missed == 1
+    assert _read_plan_publication(plant, ENTRY - 4 * DAY, ENTRY, NOW + DAY).unpublished_days == {
+        ENTRY
+    }
+
+
+def test_catalogue_payload_stays_off_dispatch_and_repeat_console_reads(
+    market: tuple[System, Plant, MarketHistory],
+) -> None:
+    system, plant, provider = market
+    provider.lots_of_units = True
+    mapping = automatic_mapping(system, plant, ENTRY - 320 * DAY, NOW, unit=UNIT)
+    for day in (ENTRY, ENTRY - DAY):
+        with CaptureQueriesContext(connection) as queries:
+            _run(
+                OfficialScheduleJob.objects.create(
+                    mapping=mapping, target_date=day, available_at=NOW
+                )
+            )
+        assert not any(
+            "DISTINCT ON" in q["sql"] and "metering_officialedition" in q["sql"] for q in queries
+        )
 
     counts = []
     for first, last in ((2, 32), (32, 302)):
@@ -242,12 +372,13 @@ def test_skipping_the_pre_entry_queue_uses_a_constant_number_of_queries(
             OfficialScheduleJob(mapping=mapping, target_date=ENTRY - n * DAY, available_at=NOW)
             for n in range(first, last)
         )
+        assert schedule_steps([plant.pk], NOW)[plant.pk].missed == 0
         with CaptureQueriesContext(connection) as queries:
-            enqueue_official_schedule_jobs(NOW)
             steps = schedule_steps([plant.pk], NOW)
         counts.append(len(queries))
         assert steps[plant.pk].missed == 0
-        assert not mapping.collection_jobs.filter(
-            status=EpiasJobStatus.PENDING, target_date__lt=ENTRY
-        ).exists()
+        assert not any('"metering_officialedition"."payload"' in q["sql"] for q in queries)
     assert counts[0] == counts[1]
+    with CaptureQueriesContext(connection) as queries:
+        enqueue_official_schedule_jobs(NOW)
+    assert not any('"metering_officialedition"."payload"' in q["sql"] for q in queries)

@@ -43,10 +43,8 @@ from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
-    OfficialScheduleSource,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_history import plan_history_starts, pre_market_jobs
 from pyracast.metering.official_schedule_knowledge import complete_receipts, current_receipts
 from pyracast.metering.official_schedule_policy import DAY
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
@@ -172,15 +170,6 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> JobLease | None:
         return None
     if _stored(job):
         _succeed(job)
-        return None
-    if (
-        job.mapping.source == OfficialScheduleSource.EPIAS_PMS
-        and job.recheck_requested_at is None
-        and OfficialScheduleJob.objects.filter(
-            pre_market_jobs(plan_history_starts((job.mapping_id,), job.target_date)), pk=job.pk
-        ).exists()
-    ):
-        _save_outcome(job, EpiasJobStatus.SUPERSEDED, job.last_error)
         return None
     if job.retry_until is not None and job.retry_until <= now:
         job.retry_until = None
@@ -402,6 +391,9 @@ def run_official_schedule_job(
         else "history",
         # After a failure the day's own answer settles it.
         months=months if history and first_try else None,
+        catalogue_since=lease.job.available_at
+        if lease.job.attempts == 1 and lease.job.repair_requested
+        else None,
     )
     error = None
     collected = False
@@ -469,16 +461,12 @@ def _following_day(job_id: int, clock: Clock) -> int | None:
             retry_until__isnull=True,
             recheck_requested_at__isnull=True,
         )
-        .select_related("mapping")
         .exclude(due(now))
         .first()
     )
     if served is None:
         return None
     open_days = OfficialScheduleJob.objects.filter(due(now))
-    if served.mapping.source == OfficialScheduleSource.EPIAS_PMS:
-        starts = plan_history_starts((served.mapping_id,), served.target_date.replace(day=1))
-        open_days = open_days.exclude(pre_market_jobs(starts))
     day = (
         open_days.filter(
             mapping_id=served.mapping_id,
