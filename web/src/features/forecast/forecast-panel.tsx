@@ -207,10 +207,11 @@ export function ForecastPanel({
                               }
                             : null
                     }
+                    trialPending={trial.pending}
                     pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
                     onRefresh={onRefresh}
-                    onTrialConflict={trial.close}
+                    onTrialConflict={trial.retire}
                 />
             ) : (
                 <RetrospectiveSummary
@@ -227,12 +228,17 @@ export function ForecastPanel({
             {trial.allowed && (
                 <ReturnHourTrial
                     open={trial.open}
-                    loading={trial.loading}
+                    retired={trial.retired}
+                    refreshing={refreshing}
+                    pending={trial.pending}
                     failed={trial.failed}
+                    shell={trial.shell}
+                    choices={trial.choices}
                     trial={trial.data}
                     onToggle={trial.toggle}
                     onSelect={trial.select}
                     onRetry={trial.retry}
+                    onRefresh={onRefresh}
                 />
             )}
             {afterTotal}

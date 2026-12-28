@@ -77,6 +77,8 @@
         "trialLoading": "Saatler yükleniyor…",
         "trialFailed": "Dönüş saatleri yüklenemedi. Tekrar deneyin.",
         "trialRetry": "Tekrar dene",
+        "trialChanged": "Tahmin değişti. Başka saat denemek için yenileyin.",
+        "trialRefresh": "Tahmini yenile",
         "dayOutagesLabel": "Bu gündeki kesintiler",
         "dayOutageFull": "Santralin tamamı",
         "dayOutageStations": "{numbers} numaralı {count, plural, one {istasyon} other {istasyonlar}}",

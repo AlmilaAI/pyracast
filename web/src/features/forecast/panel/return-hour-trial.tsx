@@ -1,7 +1,7 @@
 "use client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -45,6 +45,62 @@ function returnHoursQuery(
     };
 }
 
+function choicesMatch(
+    trial: ReturnHourTrialData | null,
+    chosen: readonly string[] | null,
+): boolean {
+    if (!trial) return false;
+    if (!chosen) return true;
+    return (
+        trial.outages.length === chosen.length &&
+        trial.outages.every((outage, index) => outage.choice === chosen[index])
+    );
+}
+
+function trialScope(forecast: Forecast, plantId: number, issued: boolean) {
+    const allowed = Boolean(
+        issued &&
+        forecast.return_hours_available &&
+        forecast.other_figure?.assumption === "outage_over" &&
+        !forecast.forecast_update?.showing_as_issued &&
+        forecast.forecast_update?.state !== "updating",
+    );
+    const stamp = forecast.figure_stamp ?? "";
+    const scopeKey = `${plantId}|${forecast.date}|${stamp}|${forecast.forecast_update?.state ?? ""}|${forecast.other_figure?.assumption ?? ""}|${allowed ? "1" : "0"}`;
+    return { allowed, stamp, scopeKey };
+}
+
+function trialView(
+    open: boolean,
+    retired: boolean,
+    activeChoices: readonly string[] | null,
+    query: {
+        isError: boolean;
+        isFetching: boolean;
+        isPlaceholderData: boolean;
+        data: ReturnHourTrialData | null | undefined;
+    },
+) {
+    const active = open && !retired;
+    const shell = active && !query.isError ? (query.data ?? null) : null;
+    const matched = choicesMatch(shell, activeChoices);
+    const pending = Boolean(
+        active &&
+        !query.isError &&
+        (query.isFetching || query.isPlaceholderData || !matched),
+    );
+    return {
+        pending,
+        failed: active && query.isError,
+        shell,
+        data: !pending && matched ? shell : null,
+        choices:
+            activeChoices ??
+            shell?.outages.map((outage) => outage.choice) ??
+            [],
+    };
+}
+
 export function useReturnHourTrial({
     forecast,
     issued,
@@ -56,30 +112,24 @@ export function useReturnHourTrial({
     resolutionMinutes: 15 | 60;
     onRefresh?: () => void;
 }) {
+    const queryClient = useQueryClient();
     const owner = useOwner();
     const plant = useExportPlant();
-    const allowed = Boolean(
-        issued &&
-        forecast.return_hours_available &&
-        forecast.other_figure?.assumption === "outage_over" &&
-        !forecast.forecast_update?.showing_as_issued &&
-        forecast.forecast_update?.state !== "updating",
-    );
-    const stamp = forecast.figure_stamp ?? "";
-    const scopeKey = `${forecast.plant_id ?? plant.id}|${forecast.date}|${stamp}|${forecast.forecast_update?.state ?? ""}|${forecast.other_figure?.assumption ?? ""}|${allowed ? "1" : "0"}`;
+    const plantId = forecast.plant_id ?? plant.id;
+    const { allowed, stamp, scopeKey } = trialScope(forecast, plantId, issued);
     const [picked, setPicked] = useState<{
         key: string;
         choices: string[] | null;
     } | null>(null);
+    const [retiredScope, setRetiredScope] = useState<string | null>(null);
     if (picked && picked.key !== scopeKey) setPicked(null);
+    if (retiredScope && retiredScope !== scopeKey) setRetiredScope(null);
+    const retired = retiredScope === scopeKey;
     const open = Boolean(allowed && picked?.key === scopeKey);
-    const conflictStamp = useRef<string | null>(null);
-    useEffect(() => {
-        conflictStamp.current = null;
-    }, [scopeKey]);
-
-    const returnAt =
-        open && picked?.choices?.length ? picked.choices.join(",") : undefined;
+    const activeChoices = open && !retired ? (picked?.choices ?? null) : null;
+    const returnAt = activeChoices?.length
+        ? activeChoices.join(",")
+        : undefined;
     const params = returnHoursQuery(
         forecast,
         resolutionMinutes,
@@ -87,45 +137,49 @@ export function useReturnHourTrial({
         returnAt,
     );
 
+    const retire = () => {
+        queryClient.removeQueries({
+            queryKey: ["return-hours", owner, plantId, forecast.date, stamp],
+        });
+        setRetiredScope(scopeKey);
+        setPicked(null);
+    };
+
     const query = useQuery({
         queryKey: [
             "return-hours",
             owner,
-            forecast.plant_id ?? plant.id,
+            plantId,
             forecast.date,
             stamp,
             params,
         ],
-        enabled: open,
+        enabled: open && !retired,
         staleTime: 0,
         retry: false,
         refetchOnWindowFocus: false,
         placeholderData: (previous, previousQuery) =>
-            previousQuery?.queryKey[4] === stamp ? previous : undefined,
+            !retired && previousQuery?.queryKey[4] === stamp
+                ? previous
+                : undefined,
         queryFn: async () => {
             try {
                 const answer = await api.get(returnHoursPath, {
                     path: {
                         tenant_id: plant.tenantId,
                         region_id: plant.regionId,
-                        plant_id: forecast.plant_id ?? plant.id,
+                        plant_id: plantId,
                     },
                     query: params,
                 });
-                conflictStamp.current = null;
                 if (!answer.trial) {
-                    setPicked(null);
+                    retire();
                     onRefresh?.();
                 }
                 return answer.trial ?? null;
             } catch (error) {
-                if (
-                    error instanceof ApiError &&
-                    error.status === 409 &&
-                    conflictStamp.current !== stamp
-                ) {
-                    conflictStamp.current = stamp;
-                    setPicked(null);
+                if (error instanceof ApiError && error.status === 409) {
+                    retire();
                     onRefresh?.();
                     return null;
                 }
@@ -134,54 +188,88 @@ export function useReturnHourTrial({
         },
     });
 
-    const data = open && !query.isError ? (query.data ?? null) : null;
+    const view = trialView(open, retired, activeChoices, query);
     return {
         allowed,
         open,
-        loading: query.isFetching,
-        failed: query.isError,
-        data,
+        retired,
+        ...view,
         toggle: () => setPicked(open ? null : { key: scopeKey, choices: null }),
         select: (index: number, value: string) => {
-            const base = data
-                ? data.outages.map((o) => o.choice)
-                : (picked?.choices ?? []);
-            const next = [...base];
-            next[index] = value;
-            setPicked({ key: scopeKey, choices: next });
+            setPicked((prev) => {
+                const base =
+                    prev?.key === scopeKey && prev.choices
+                        ? prev.choices
+                        : view.choices;
+                const next = [...base];
+                next[index] = value;
+                return { key: scopeKey, choices: next };
+            });
         },
         retry: () => void query.refetch(),
-        close: () => setPicked(null),
+        retire,
     };
 }
 
 export function ReturnHourTrial({
     open,
-    loading,
+    retired,
+    refreshing = false,
+    pending,
     failed,
+    shell,
+    choices,
     trial,
     onToggle,
     onSelect,
     onRetry,
+    onRefresh,
 }: {
     open: boolean;
-    loading: boolean;
+    retired: boolean;
+    refreshing?: boolean;
+    pending: boolean;
     failed: boolean;
+    shell: ReturnHourTrialData | null;
+    choices: readonly string[];
     trial: ReturnHourTrialData | null;
     onToggle: () => void;
     onSelect: (index: number, value: string) => void;
     onRetry: () => void;
+    onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
     const units = usePlantUnits();
     const baseId = useId();
     const panelId = `${baseId}-panel`;
-    const multi = (trial?.outages.length ?? 0) > 1;
+    const multi = (shell?.outages.length ?? 0) > 1;
     const energy =
         trial?.result.daylight?.energy_mwh ?? trial?.result.energy_mwh;
     const totalText =
-        energy != null ? format.summaryQuantity(energy, units) : null;
+        !pending && energy != null
+            ? format.summaryQuantity(energy, units)
+            : null;
+    const staleNotice = retired ? (
+        refreshing ? (
+            <p className="fine" role="status">
+                {t("trialLoading")}
+            </p>
+        ) : (
+            <p className="fine" role="alert">
+                {t("trialChanged")}{" "}
+                {onRefresh && (
+                    <button
+                        type="button"
+                        className="text-button"
+                        onClick={onRefresh}
+                    >
+                        {t("trialRefresh")}
+                    </button>
+                )}
+            </p>
+        )
+    ) : null;
 
     return (
         <div className={styles.root}>
@@ -195,14 +283,11 @@ export function ReturnHourTrial({
                 <span aria-hidden="true">{open ? "▾" : "▸"}</span>{" "}
                 {t("tryAnotherHour")}
             </button>
+            {!open && staleNotice}
             {open && (
                 <div id={panelId} className={styles.body}>
-                    {loading && !trial && (
-                        <p className="fine" role="status">
-                            {t("trialLoading")}
-                        </p>
-                    )}
-                    {failed && (
+                    {staleNotice}
+                    {!retired && failed && (
                         <p className="fine" role="alert">
                             {t("trialFailed")}{" "}
                             <button
@@ -214,10 +299,12 @@ export function ReturnHourTrial({
                             </button>
                         </p>
                     )}
-                    {!failed && trial && trial.choices.length > 0 && (
-                        <>
+                    {!retired &&
+                        !failed &&
+                        shell &&
+                        shell.choices.length > 0 && (
                             <div className={styles.controls}>
-                                {trial.outages.map((outage, index) => {
+                                {shell.outages.map((outage, index) => {
                                     const selectId = `${baseId}-hour-${index}`;
                                     const label = multi
                                         ? `${outage.label} · ${t("returnHour")}`
@@ -231,7 +318,10 @@ export function ReturnHourTrial({
                                             <span>{label}</span>
                                             <select
                                                 id={selectId}
-                                                value={outage.choice}
+                                                value={
+                                                    choices[index] ??
+                                                    outage.choice
+                                                }
                                                 onChange={(event) =>
                                                     onSelect(
                                                         index,
@@ -239,7 +329,7 @@ export function ReturnHourTrial({
                                                     )
                                                 }
                                             >
-                                                {trial.choices.map((choice) => (
+                                                {shell.choices.map((choice) => (
                                                     <option
                                                         key={choice.value}
                                                         value={choice.value}
@@ -252,12 +342,16 @@ export function ReturnHourTrial({
                                     );
                                 })}
                             </div>
-                            {totalText && (
-                                <p className={`fine ${styles.note}`}>
-                                    {t("trialSummary", { total: totalText })}
-                                </p>
-                            )}
-                        </>
+                        )}
+                    {!retired && pending && (
+                        <p className="fine" role="status">
+                            {t("trialLoading")}
+                        </p>
+                    )}
+                    {!retired && !failed && totalText && (
+                        <p className={`fine ${styles.note}`}>
+                            {t("trialSummary", { total: totalText })}
+                        </p>
                     )}
                 </div>
             )}

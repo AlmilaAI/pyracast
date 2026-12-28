@@ -77,6 +77,8 @@
         "trialLoading": "Loading hours…",
         "trialFailed": "Could not load return hours. Try again.",
         "trialRetry": "Try again",
+        "trialChanged": "The forecast changed. Refresh to try return hours.",
+        "trialRefresh": "Refresh forecast",
         "dayOutagesLabel": "Outages on this day",
         "dayOutageFull": "Full plant",
         "dayOutageStations": "{count, plural, one {Station {numbers}} other {Stations {numbers}}}",

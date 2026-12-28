@@ -1179,25 +1179,76 @@ if (workerState === "figures")
                     expect(body).toContain(second);
                 });
 
-            test("normalizes legacy estimated/planned cached rows to Forecast and Without an outage", async () => {
-                const body = await savedPage(
+            test("keeps only the trustworthy forecast on legacy mixed partial-loss and full-stop rows until refreshed", async () => {
+                const legacyRows = energyRows(
+                    "2026-11-11T09:00:00Z",
+                    [117.71, 117.71],
+                ).map((row) => ({ ...row, affected_mwh: 0 }));
+                const legacyBody = await savedPage(
                     plantAddress("forecast", "2026-11-11"),
                     copy({
                         holder: holder({ language: "tr" }),
                         days: [
                             forecastDay("2026-11-11", {
-                                total_mwh: 3.4,
+                                total_mwh: 235.42,
+                                assumed_state: {
+                                    whole_plant: false,
+                                    panels_mwp: 86.79,
+                                    station_count: 28,
+                                    stations_in_service: 27,
+                                    since: null,
+                                },
                                 affected: {
-                                    status: "planned",
-                                    total_mwh: 1.2,
+                                    status: "estimated",
+                                    total_mwh: 0,
                                     partial: false,
                                 },
+                                rows: legacyRows,
                             }),
                         ],
                     }),
                 );
-                expect(body).toContain(totalText("Tahmin", "1,20"));
-                expect(body).toContain(totalText("Kesintisiz", "3,40"));
+                // Totals: only the trustworthy forecast (0,00), never calling 235,42 uninterrupted.
+                expect(legacyBody).toContain(totalText("Gün toplamı", "0,00"));
+                expect(legacyBody).not.toContain("Kesintisiz");
+                expect(legacyBody).not.toContain("235,42");
+                // Chart: no second series legend or second bar series.
+                expect(legacyBody).not.toContain('class="legend"');
+                expect(legacyBody).not.toContain('class="bar affected"');
+                expect(legacyBody).toContain('class="zero zero-energy"');
+                // Hours table: single energy column with 0,000, never 117,710 from the partial-loss base.
+                expect(legacyBody).toContain("Enerji (MWh)");
+                expect(legacyBody).toContain('<td class="number">0,000</td>');
+                expect(legacyBody).not.toContain("117,71");
+
+                // Once refreshed, the new payload renders both Forecast and If the outage ends.
+                const freshRows = energyRows(
+                    "2026-11-11T09:00:00Z",
+                    [0, 0],
+                ).map((row) => ({ ...row, affected_mwh: 122.07 }));
+                const freshBody = await savedPage(
+                    plantAddress("forecast", "2026-11-11"),
+                    copy({
+                        holder: holder({ language: "tr" }),
+                        days: [
+                            forecastDay("2026-11-11", {
+                                total_mwh: 0,
+                                full_stop: true,
+                                affected: {
+                                    status: "outage_over",
+                                    total_mwh: 244.14,
+                                    partial: false,
+                                },
+                                rows: freshRows,
+                            }),
+                        ],
+                    }),
+                );
+                expect(freshBody).toContain(totalText("Tahmin", "0,00"));
+                expect(freshBody).toContain(
+                    totalText("Kesinti biterse", "244,14"),
+                );
+                expect(freshBody).toContain("122,070");
             });
 
             test("keeps an unknown outage status and the general stale notice", async () => {

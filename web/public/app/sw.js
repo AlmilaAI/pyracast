@@ -1389,7 +1389,7 @@ const OTHER_ASSUMPTIONS = new Set([
 const LEGACY_FULL_OUTAGE = new Set(["estimated", "planned"]);
 
 function isOtherFigure({ status }) {
-    return OTHER_ASSUMPTIONS.has(status) || LEGACY_FULL_OUTAGE.has(status);
+    return OTHER_ASSUMPTIONS.has(status);
 }
 
 function normalizeSavedDay(day) {
@@ -1400,15 +1400,11 @@ function normalizeSavedDay(day) {
         full_stop: true,
         total_mwh: day.affected.total_mwh,
         partial: day.affected.partial,
-        affected: {
-            status: "no_outage",
-            total_mwh: day.total_mwh,
-            partial: day.partial,
-        },
+        affected: null,
         rows: day.rows.map((row) => ({
             ...row,
             mwh: row.affected_mwh,
-            affected_mwh: row.mwh,
+            affected_mwh: null,
         })),
     };
 }

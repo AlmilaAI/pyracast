@@ -188,6 +188,7 @@ export function ForecastSummary({
     result,
     otherName,
     trial = null,
+    trialPending = false,
     pastDay,
     onToggleAsIssued,
     onRefresh,
@@ -201,6 +202,7 @@ export function ForecastSummary({
     result: ForecastResult;
     otherName: string | null;
     trial?: ActiveTrialSummary | null;
+    trialPending?: boolean;
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
     onRefresh?: () => void;
@@ -280,7 +282,7 @@ export function ForecastSummary({
     const previousWhen = previousAt ? formatWhen(previousAt) : null;
 
     async function copyPlan() {
-        if (exportsWaiting) return;
+        if (exportsWaiting || trialPending) return;
         const mark = (kind: "copied" | "missing" | "failed") =>
             setCopyFeedback((p) => ({
                 key: copyKey,
@@ -320,10 +322,14 @@ export function ForecastSummary({
                             <button
                                 type="button"
                                 className="button secondary"
-                                disabled={exportsWaiting}
+                                disabled={exportsWaiting || trialPending}
                                 onClick={() => void copyPlan()}
                             >
-                                {t(trial ? "copyTrialPlan" : "copyPlan")}
+                                {t(
+                                    trial || trialPending
+                                        ? "copyTrialPlan"
+                                        : "copyPlan",
+                                )}
                             </button>
                         )}
                         <ForecastExport

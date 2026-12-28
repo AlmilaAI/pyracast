@@ -184,7 +184,11 @@ async function setupPage(
     }: {
         lang?: "tr" | "en";
         forecastBody: (url: string) => { status?: number; json: unknown };
-        returnHoursHandler?: (url: string) => { status: number; json: unknown };
+        returnHoursHandler?: (
+            url: string,
+        ) =>
+            | { status: number; json: unknown }
+            | Promise<{ status: number; json: unknown }>;
         exportHandler?: () => { status: number; json: unknown };
         date?: string;
     },
@@ -212,10 +216,10 @@ async function setupPage(
     await page.route("**/api/tenants/1/sites/", (r) =>
         r.fulfill({ json: ws.paged([site]) }),
     );
-    await page.route("**/plants/21/forecast/return-hours/**", (route) => {
+    await page.route("**/plants/21/forecast/return-hours/**", async (route) => {
         returnHoursCalls.push(route.request().url());
         const answer = returnHoursHandler
-            ? returnHoursHandler(route.request().url())
+            ? await returnHoursHandler(route.request().url())
             : { status: 200, json: { figure_stamp: "a", trial: null } };
         return route.fulfill({ status: answer.status, json: answer.json });
     });
@@ -373,29 +377,35 @@ browserTest(
 );
 
 browserTest(
-    "excel 409 drops trial even if refresh fails, persistent 409 surfaces error, as-issued toggle discards trial, and 2 outages work",
+    "excel or return-hours 409 retires the stamp across failed refresh and held reopen until refresh succeeds with a new stamp",
     async ({ page }) => {
-        const baseForecast = dayForecast(DAY, {
-            normalAt: () => 5,
-            stoppedAt: () => 0,
-            otherAt: () => 5,
-            otherAssumption: "outage_over",
-            returnHoursAvailable: true,
-            figureStamp: "6666666666666666",
-        });
-        baseForecast.forecast_update = {
-            state: "updated",
-            updated_at: "2026-11-14T08:30:00Z",
-            as_issued_available: true,
-            showing_as_issued: false,
+        let currentStamp = "6666666666666666";
+        const forecastFor = (stamp: string) => {
+            const fc = dayForecast(DAY, {
+                normalAt: () => 5,
+                stoppedAt: () => 0,
+                otherAt: () => 5,
+                otherAssumption: "outage_over",
+                returnHoursAvailable: true,
+                figureStamp: stamp,
+            });
+            fc.forecast_update = {
+                state: "updated",
+                updated_at: "2026-11-14T08:30:00Z",
+                as_issued_available: true,
+                showing_as_issued: false,
+            };
+            return fc;
         };
         let failForecast = false;
         let forceConflict = false;
-        await setupPage(page, {
+        let holdReturnHours = false;
+        const { returnHoursCalls } = await setupPage(page, {
             lang: "en",
             forecastBody: (url) => {
                 if (failForecast)
                     return { status: 500, json: { code: "error" } };
+                const baseForecast = forecastFor(currentStamp);
                 const asIssued = url.includes("as_issued=true");
                 return {
                     json: asIssued
@@ -410,7 +420,10 @@ browserTest(
                         : baseForecast,
                 };
             },
-            returnHoursHandler: (url) => {
+            returnHoursHandler: async (url) => {
+                if (holdReturnHours) {
+                    await new Promise(() => {});
+                }
                 if (forceConflict)
                     return { status: 409, json: { code: "conflict" } };
                 const choice = Number(
@@ -419,7 +432,7 @@ browserTest(
                 return {
                     status: 200,
                     json: {
-                        figure_stamp: "6666666666666666",
+                        figure_stamp: currentStamp,
                         trial: trialPayload(DAY, choice, "en"),
                     },
                 };
@@ -427,7 +440,7 @@ browserTest(
             exportHandler: () => ({ status: 409, json: { code: "conflict" } }),
         });
 
-        // 1. Open, pick 11:00, switch to as-issued and back -> discarded trial does not reappear.
+        // 1. Open, pick 11:00, switch to as-issued and back -> discarded trial stays closed.
         const toggle = page.getByRole("button", { name: /Try another hour/ });
         await toggle.click();
         await page
@@ -445,7 +458,7 @@ browserTest(
             .click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
-        // 2. Re-open, Excel returns 409 while forecast refresh fails -> trial drops immediately!
+        // 2. Re-open, Excel returns 409 while forecast refresh fails -> stamp retires & cache clears.
         await toggle.click();
         await expect(
             page.getByRole("button", { name: "Copy trial (24 hours, MWh)" }),
@@ -456,16 +469,179 @@ browserTest(
         await expect(
             page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
         ).toBeVisible();
+        await expect(
+            page.getByText(
+                "The forecast changed. Refresh to try return hours.",
+            ),
+        ).toBeVisible();
 
-        // 3. Persistent 409 on same stamp surfaces error after one refresh.
+        // 3. Reopening while refresh failed and return-hours is held NEVER serves cached trial values.
+        const callsBeforeReopen = returnHoursCalls.length;
+        holdReturnHours = true;
+        await toggle.click();
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("button", { name: "Copy trial (24 hours, MWh)" }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
+        ).toBeVisible();
+        expect(returnHoursCalls.length).toBe(callsBeforeReopen);
+
+        // 4. Reader retries the refresh -> new valid stamp restores trial availability.
+        holdReturnHours = false;
         failForecast = false;
+        currentStamp = "7777777777777777";
+        await page.getByRole("button", { name: "Refresh forecast" }).click();
+        await expect(
+            page.getByText(
+                "The forecast changed. Refresh to try return hours.",
+            ),
+        ).toHaveCount(0);
+        await toggle.click();
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toBeVisible();
+        await toggle.click();
+
+        // 5. Return-hours 409 while refresh fails also retires the new stamp with refresh retry.
+        failForecast = true;
         forceConflict = true;
         await toggle.click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
-        await toggle.click();
         await expect(
-            page.getByText("Could not load return hours."),
+            page.getByText(
+                "The forecast changed. Refresh to try return hours.",
+            ),
         ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: "Refresh forecast" }),
+        ).toBeVisible();
+    },
+);
+
+browserTest(
+    "two outages keep latest selections, announce pending, disable copy, and survive out-of-order replies at 390px",
+    async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            stoppedAt: () => 0,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+            figureStamp: "8888888888888888",
+        });
+        const choices = [
+            { value: "0", label: "Start of day" },
+            ...Array.from({ length: 8 }, (_, idx) => ({
+                value: String(idx + 1),
+                label: `${String(8 + idx).padStart(2, "0")}:00`,
+            })),
+        ];
+        const twoOutageTrial = (c0: number, c1: number) => {
+            const ret0 = c0 === 0 ? 8 : 8 + c0 - 1;
+            const ret1 = c1 === 0 ? 8 : 8 + c1 - 1;
+            const result = buildResult(DAY, (h) => {
+                if (h < 8 || h >= 16) return 0;
+                return (h >= ret0 ? 3 : 0) + (h >= ret1 ? 2 : 0);
+            });
+            return {
+                outages: [
+                    { label: "Station 1", choice: String(c0) },
+                    { label: "Station 2", choice: String(c1) },
+                ],
+                choices,
+                result,
+                plan_column: result.intervals
+                    .map((row) => row.energy_mwh.toFixed(3))
+                    .join("\n"),
+            };
+        };
+
+        const gates = new Map<string, () => void>();
+        const sentReturnAt: string[] = [];
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: async (url) => {
+                const param =
+                    new URL(url).searchParams.get("return_at") ?? "0,0";
+                sentReturnAt.push(param);
+                if (param === "6,0" || param === "6,4") {
+                    await new Promise<void>((resolve) => {
+                        gates.set(param, resolve);
+                    });
+                }
+                const [c0, c1] = param.split(",").map(Number);
+                return {
+                    status: 200,
+                    json: {
+                        figure_stamp: "8888888888888888",
+                        trial: twoOutageTrial(c0 ?? 0, c1 ?? 0),
+                    },
+                };
+            },
+        });
+
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        const first = page.getByRole("combobox", {
+            name: "Station 1 · Return hour",
+        });
+        const second = page.getByRole("combobox", {
+            name: "Station 2 · Return hour",
+        });
+        const copyButton = page.getByRole("button", {
+            name: "Copy trial (24 hours, MWh)",
+        });
+        await expect(first).toHaveValue("0");
+        await expect(second).toHaveValue("0");
+        await expect(copyButton).toBeEnabled();
+
+        // Pick 13:00 (6) for Station 1 while holding 6,0: controls stay at 6,0, loading announced, copy disabled.
+        await first.selectOption("6");
+        await expect(first).toHaveValue("6");
+        await expect(second).toHaveValue("0");
+        await expect(page.getByText("Loading hours…")).toBeVisible();
+        await expect(copyButton).toBeDisabled();
+
+        // Immediately pick 11:00 (4) for Station 2 before 6,0 returns -> sends 6,4 (never 0,4).
+        await second.selectOption("4");
+        await expect(first).toHaveValue("6");
+        await expect(second).toHaveValue("4");
+        await expect.poll(() => sentReturnAt).toContain("6,4");
+        expect(sentReturnAt).not.toContain("0,4");
+        await expect(copyButton).toBeDisabled();
+
+        // Resolve 6,4 FIRST, then 6,0 SECOND (out of order) -> 6,4 stays active and copyable.
+        await expect.poll(() => gates.has("6,4")).toBe(true);
+        gates.get("6,4")!();
+        // Station 1 returns at 13:00 (3h*3 = 9), Station 2 returns at 11:00 (5h*2 = 10) => 19.00 MWh.
+        await expect(
+            page.getByText("Trial 19.00 MWh · Only you see this."),
+        ).toBeVisible();
+        await expect(copyButton).toBeEnabled();
+        await expect(first).toHaveValue("6");
+        await expect(second).toHaveValue("4");
+
+        // Now let the slower earlier 6,0 response arrive -> must NOT clobber 6,4.
+        gates.get("6,0")!();
+        await page.waitForTimeout(150);
+        await expect(first).toHaveValue("6");
+        await expect(second).toHaveValue("4");
+        await expect(
+            page.getByText("Trial 19.00 MWh · Only you see this."),
+        ).toBeVisible();
+
+        await copyButton.click();
+        const lines = (await copied(page)).at(-1)!.split("\n");
+        expect(lines).toHaveLength(24);
+        expect(lines[10]).toBe("0.000"); // 10:00: neither back
+        expect(lines[11]).toBe("2.000"); // 11:00: Station 2 back
+        expect(lines[12]).toBe("2.000"); // 12:00: Station 2 only (NOT 5.000!)
+        expect(lines[13]).toBe("5.000"); // 13:00: both back
     },
 );
 
