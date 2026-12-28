@@ -156,6 +156,31 @@
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-12.pdf",
             "readOn": "2026-12-26"
         },
+        "epiasDuyEnglish": {
+            "title": "EPİAŞ, Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği (29.12.2025, İngilizce)",
+            "url": "https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf",
+            "readOn": "2026-12-28"
+        },
+        "regionalDistribution2027": {
+            "title": "15143-1–227 sayılı Kurul kararları (Resmî Gazete 27.12.2026, 33473)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261227-3.pdf",
+            "readOn": "2026-12-28"
+        },
+        "boardDecember2026": {
+            "title": "Serbest tüketici sınırı, lisans bedelleri ve bildirimler (Resmî Gazete 27.12.2026, 33473)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261227-4.pdf",
+            "readOn": "2026-12-28"
+        },
+        "finalYek2027": {
+            "title": "EPDK, 2027 Yılı Nihai YEK Listesi (25.12.2026)",
+            "url": "https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir",
+            "readOn": "2026-12-28"
+        },
+        "nettingDecision": {
+            "title": "14531 sayılı Kurul Kararı (Resmî Gazete 05.05.2026, 33244)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/05/20260505-6.pdf",
+            "readOn": "2026-12-28"
+        },
         "nettingAmendmentDecember2026": {
             "title": "15129 sayılı Kurul Kararı (Resmî Gazete 23.12.2026, 33469)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261223-12.pdf",
@@ -441,6 +466,17 @@
                         "article": "madde 1 (Yönetmelik 16/1)"
                     }
                 ]
+            }
+        ],
+        "consumer.eligibleLimit": [
+            {
+                "value": 300,
+                "unit": "kWh",
+                "appliesTo": "Serbest tüketici limiti",
+                "validFrom": "2027-01-01",
+                "validUntil": "2027-12-31",
+                "source": "boardDecember2026",
+                "article": "15162 sayılı karar, madde 1–2"
             }
         ],
         "sktt.residentialLimit": [

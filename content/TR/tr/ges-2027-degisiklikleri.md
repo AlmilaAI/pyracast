@@ -4,8 +4,8 @@ description: "1 Ocak 2027'de güneş santralleri için değişen kurallar: DBP a
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-27"
-checked: "2026-12-27"
+updated: "2026-12-28"
+checked: "2026-12-28"
 sources:
   - fines2027Notice
   - transparencyRegulation
@@ -26,10 +26,15 @@ sources:
   - sktt2027Decision
   - unlicensedAfterTenYearsDecree
   - unlicensed2026SaleDecision
+  - nettingDecision
   - nettingAmendmentDecember2026
   - meterInspectionAmendment
   - unlicensedAmendmentOctober2026
   - consolidatedDuy
+  - epiasDuyEnglish
+  - regionalDistribution2027
+  - boardDecember2026
+  - finalYek2027
   - unlicensedRegulation
   - yekdemRegulation
 cover:
@@ -59,8 +64,8 @@ next:
 | Arıza açıklaması | Piyasa Mesaj Sistemi | Yeni platform, {rule:dbp.reportWindow@2027-01-01} |
 | Açıklamama cezası, en çok | Yok (yükümlülük 1 Ocak 2027'de başlar) | {rule:dbp.fine.disclosure@2027-01-01} |
 | Şirkete suistimal cezası | Yok (yükümlülük 1 Ocak 2027'de başlar) | {rule:dbp.fine.abuseCompany@2027-01-01} |
-| Dengesizlikte {rule:imbalance.lowPriceThreshold@2026-12-31} taban | Var | Resmî Gazete metninde yok, EPDK derlemesinde var |
-| Tavan fiyatta {rule:imbalance.ceilingStep@2026-12-31} ek | Var | Resmî Gazete metninde yok, EPDK derlemesinde var |
+| Dengesizlikte {rule:imbalance.lowPriceThreshold@2026-12-31} taban | Var | Kesinleşmedi |
+| Tavan fiyatta {rule:imbalance.ceilingStep@2026-12-31} ek | Var | Kesinleşmedi |
 | Grup sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} |
 | Depolamasız lisanslı GES toleransı | {rule:kupst.tolerance.licensed} | {rule:kupst.tolerance.licensed} |
 | {rule:balancing.quarterHour@2028-01-01} uzlaştırma | Yok | {from:balancing.quarterHour} tarihine ertelendi |
@@ -85,7 +90,7 @@ Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasa
 
 ## Dengesizlik formülünde iki metin ayrışıyor {% #dengesizlik-formulu %}
 
-Dengeleme ve Uzlaştırma Yönetmeliğinde (DUY) 2025 Ocak ayında yayımlanan değişiklik, 1 Ocak 2027 için yeni formül getirdi. Aynı değişiklikteki {rule:balancing.quarterHour@2028-01-01} dengeleme {from:balancing.quarterHour} tarihine ertelendi, formülün tarihi ise yerinde kaldı. Yeni metinde {rule:imbalance.lowPriceThreshold@2026-12-31} tabanı ve tavan fiyattaki {rule:imbalance.ceilingStep@2026-12-31} artışı yok. Ucuz saatteki fazla üretim borcu da yok. EPDK'nın kendi derlediği yönetmelikte ise üçü de duruyor.
+Dengeleme ve Uzlaştırma Yönetmeliğinde (DUY) 2025 Ocak ayında yayımlanan değişiklik, 1 Ocak 2027 için yeni formül getirdi. Aynı değişiklikteki {rule:balancing.quarterHour@2028-01-01} dengeleme {from:balancing.quarterHour} tarihine ertelendi, formülün tarihi ise yerinde kaldı. Yeni metinde {rule:imbalance.lowPriceThreshold@2026-12-31} tabanı ve tavan fiyattaki {rule:imbalance.ceilingStep@2026-12-31} artışı yok. Ucuz saatteki fazla üretim borcu da yok. Mevzuat Bilgi Sistemi de bu sade formülü gösteriyor. EPİAŞ'ın 29 Aralık 2025 tarihli İngilizce metninde ise üç kademe de var. **Ocak hesabı kesinleşmedi.**
 
 Para farkı belirli saatlerde çıkar. Eksik ürettiğiniz saatte PTF ile SMF'nin büyüğü {rule:imbalance.lowPriceThreshold@2026-12-31} altında veya {rule:market.priceCeiling} tavanda olmalıdır. Fazla ürettiğiniz saatte ise küçüğünün {rule:imbalance.lowPriceThreshold@2026-12-31} altında olması yeter. Ayrıntılı hesap ve tarihe duyarlı hesaplayıcı [enerji dengesizliği rehberinde](/tr/rehber/enerji-dengesizligi/#nasil-hesaplanir) yer alır.
 
@@ -93,10 +98,12 @@ Para farkı belirli saatlerde çıkar. Eksik ürettiğiniz saatte PTF ile SMF'ni
 
 İkincisinde sistem açık, iki fiyat da {rule:market.priceCeiling} ve siz 2 MWh eksiksiniz. 2026 kuralıyla, açığı PTF'den almaya göre **1.017 TL** fazla ödersiniz. Yeni metinde bu fark 540 TL'ye iner.
 
-27 Aralık 2026'ya kadar Resmî Gazete'de bu çelişkiyi gideren bir düzeltme çıkmadı. Bütçenizi 2026 kuralına göre yapın: uç fiyatlı saatlerde pahalı olan odur. Ocak'ta böyle bir saatiniz varsa uygulanan hesabı kesin uzlaştırma bildiriminde görürsünüz.
+28 Aralık 2026'ya kadar Resmî Gazete'de bu çelişkiyi gideren bir düzeltme çıkmadı. Bütçenizi 2026 kuralına göre yapın: uç fiyatlı saatlerde pahalı olan odur. Ocak'ta böyle bir saatiniz varsa uygulanan hesabı kesin uzlaştırma bildiriminde görürsünüz.
 
 Yenilenebilir Enerji Kaynakları Destekleme Mekanizması (YEKDEM) yönetmeliğinin 23/6 maddesi de bu {rule:imbalance.lowPriceThreshold@2026-12-31} değerine dayanıyor. Ucuz ve enerji fazlası olan saatlerde beklenen üretimi aşan kısmın YEKDEM desteği o maddeyle kesilebiliyor. O madde yerinde dururken dayandığı değer yeni formülde yok. Dengesizlik katsayıları ({rule:imbalance.k.deficit} ve {rule:imbalance.k.surplus}) ile {rule:market.priceFloor} ve {rule:market.priceCeiling} fiyat sınırları için 2027'ye özel bir değişiklik yayımlanmadı.
 
+{% source doc="consolidatedDuy" article="madde 110/1–2 ve dipnot 22" /%}
+{% source doc="epiasDuyEnglish" article="madde 110/1–2, s. 102–104" /%}
 {% source doc="amendment2025" article="madde 13 ve 20/b (Yönetmelik 110/1-2)" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}
 {% source doc="imbalanceThresholdDecision" article="karar metni" /%}
@@ -116,20 +123,28 @@ Dengeden sorumlu gruptaysanız (DSG) 2026'da saatlik piyasa hacminizin {rule:imb
 
 ## Lisanssız santraller {% #lisanssiz-santraller %}
 
-Güneş için üretim planından sapma (KÜPST) toleransı iletime bağlıysanız {rule:kupst.tolerance.unlicensedTransmission}, dağıtıma bağlıysanız {rule:kupst.tolerance.unlicensedDistribution} olarak kalıyor. İletime bağlı bazı tesisler ve toplayıcıdaki birimler ayrı kurala tabidir. Tam tablo [KÜPST oranları](/tr/hesapla/kupst/#oranlar) bölümünde yer alır. Mahsuplaşmadaki son değişiklik 23 Aralık'ta yürürlüğe girdi, 1 Ocak'ta yenisi yok.
+Güneş için üretim planından sapma (KÜPST) toleransı iletime bağlıysanız {rule:kupst.tolerance.unlicensedTransmission}, dağıtıma bağlıysanız {rule:kupst.tolerance.unlicensedDistribution} olarak kalıyor. İletime bağlı bazı tesisler ve toplayıcıdaki birimler ayrı kurala tabidir. Tam tablo [KÜPST oranları](/tr/hesapla/kupst/#oranlar) bölümünde yer alır.
+
+5/1-ç ve 5/1-h tesislerini birlikte mahsuplaştırıyorsanız 23 Aralık'tan beri gruba müstakil tüketim tesisi de ekleyebilirsiniz. Bu tüketimi 5/1-h üretimiyle karşılayabilirsiniz. Bedelli üretim sınırı geçerli. 5/1-ç tesisindeki fazlayı başka tesise aktaramazsınız.
+
+Kojenerasyon tesisiniz (5/1-d), 5/1-h tesisleri ve size ait müstakil tüketim tesisleriyle grup kurabilir. Fazlasını başka tesiste mahsuplaştırmak için çağrı mektubuna 2 Nisan 2026'dan önce hak kazanmış olmanız gerekir. Bu istisnada aynı kişiye ait müstakil tüketim tesisi aynı dağıtım bölgesinde olmalıdır.
+
+1 Ocak'ta serbest tüketici limiti {rule:consumer.eligibleLimit@2027-01-01} oluyor. Bu limit tedarikçi seçimi için geçerli. Faturanızın tarifesi için aşağıdaki sınırlara bakın.
 
 Konutlarda Son Kaynak Tedarik Tarifesi yıllık sınırı {rule:sktt.residentialLimit@2026-12-31} yerine {rule:sktt.residentialLimit@2027-01-01} oluyor. Çatısında GES olan evler de bu sınıra tabidir. İkili anlaşmanız yoksa sınıra ilk kez ulaştığınız ayı izleyen üçüncü ayın başında yüksek tüketim tarifesine geçersiniz. 2026 tüketiminiz de hesaba katılır. Ticarethane ve sanayide sınır {rule:sktt.otherLimit@2027-01-01} olarak kalıyor.
 
-On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyor. 26 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
+On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyor. 28 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
 
 Dağıtıma bağlı, işletmedeki elektriksel kurulu gücü {rule:unlicensed.scadaThreshold} ve üzeri GES'lerde SCADA cezası {from:unlicensed.scadaPenaltyStart} günü başlıyor. Bağlantı kurulmayan her ay için bir aylık sistem kullanım bedeli ödenir. Yalnızca bağlantı kurmak yetmez. Acil durumda uzaktan açılamayan tesis için üç aylık bedele kadar ayrı ceza uygulanabilir. Anlaşmayı yenileme başvurusunun süresi 18 Aralık'ta doldu. Başvurmadıysanız da onaylı güncel anlaşma hükümleri uygulanır.
 
 {% source rule="kupst.tolerance.unlicensedTransmission" /%}
+{% source rule="consumer.eligibleLimit" /%}
 {% source rule="sktt.residentialLimit" /%}
 {% source rule="unlicensed.scadaThreshold" /%}
 {% source rule="unlicensed.scadaPenaltyStart" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1 (b)" /%}
 {% source doc="unlicensed2026SaleDecision" article="karar metni" /%}
+{% source doc="nettingDecision" article="madde 6/3 (a) ve (c)" /%}
 {% source doc="nettingAmendmentDecember2026" article="madde 1–3" /%}
 
 ## Diğer tarihler {% #diger-tarihler %}
@@ -138,8 +153,18 @@ Dağıtıma bağlı, işletmedeki elektriksel kurulu gücü {rule:unlicensed.sca
 
 Gün öncesi piyasasında işlem yapıyorsanız Piyasa Yönetim Sistemi (PYS) duyurularını izleyin. TEİAŞ kaynaklı sorunla frekans rezervi alımı 10:30'a kadar bitmezse piyasa en çok {rule:market.dayAheadMaxDelay@2027-01-01} ertelenir.
 
-2027 iletim, dağıtım ve perakende tarifeleri 26 Aralık'a kadar açıklanmadı. Piyasa işletim ücreti ile lisans bedelleri de henüz yayımlanmadı.
+YEKDEM'e başvurduysanız lisansınızı 2027 Nihai YEK Listesi'nde kontrol edin. 2026 faaliyetiniz için 2027'de ödeyeceğiniz yıllık lisans bedelini 15174 sayılı kararın B tablosundan bulun. OSB veya endüstri bölgesindeyseniz dağıtım bedelini kendi bölgenizin 15143 sayılı kararından okuyun.
 
+Ocak ve temmuz sonunda önceki altı ay için EPDK'ya şu bildirimleri elektronik imzayla yapın.
+
+- Kurulu gücün tamamı işletmeye geçmediyse ilerleme raporunu verin. Yardımcı kaynak ünitelerinde kabul tamamlanmadıysa yardımcı kaynak ilerleme raporunu verin.
+- Toplayıcı lisansınız varsa elektrik fiyatını bildirin.
+
+Üretim lisansınız varsa her tesisin mekanik kurulu gücüne bakın. Birinde 100 MW'ı aşıyorsanız önceki yılın bağımsız denetim raporunu 15 Mayıs'a kadar verin.
+
+{% source doc="finalYek2027" article="15163 sayılı karar" /%}
+{% source doc="regionalDistribution2027" article="bölgeye göre dağıtım bedeli tabloları" /%}
+{% source doc="boardDecember2026" article="15174 madde 1/B ve 15182 ek 1, s. 27–28" /%}
 {% source doc="meterInspectionAmendment" article="madde 1 (geçici madde 3)" /%}
 {% source rule="market.dayAheadMaxDelay" /%}
 {% source doc="amendment2025" article="madde 12 ve 19 (Yönetmelik 91/2 ve geçici madde 40)" /%}
@@ -155,6 +180,6 @@ Gün öncesi piyasasında işlem yapıyorsanız Piyasa Yönetim Sistemi (PYS) du
 
 ---
 
-2027 uygulaması için son kontrol tarihi: 27 Aralık 2026. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
+2027 uygulaması için son kontrol tarihi: 28 Aralık 2026. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
 
 [Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve her sabah gün öncesi tekliflerinden önce e-postayla gönderir.](/tr/)
