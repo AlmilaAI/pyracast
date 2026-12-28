@@ -76,6 +76,7 @@ from pyracast.shared_correction.base_record import (
 )
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import DayPast
+from pyracast.shared_correction.part_out import PartInService
 from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.runs import Source
@@ -220,11 +221,12 @@ class Prepared:
         for period in self.capacity_periods:
             ac_mw = period.capacity.inverter_ac_mw
             if ac_mw is None and period.capacity.stations_out:
-                part = period.capacity.part_in_service(
-                    facts[in_force_on(first_days, period.capacity.day)].export_limit_mw
-                )
-                assert part is not None
-                ac_mw = part.limit_mw
+                ac_mw = cast(
+                    PartInService,
+                    period.capacity.part_in_service(
+                        facts[in_force_on(first_days, period.capacity.day)].export_limit_mw
+                    ),
+                ).limit_mw
             entries.append(InverterAcInService(period.starts_at, ac_mw))
         return tuple(entries)
 

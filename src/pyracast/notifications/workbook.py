@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from math import fsum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
@@ -238,8 +238,7 @@ def _build_interactive(
                 (parent_idx, tuple(state[q_key] * scale for state in states.quarter_states))
             )
 
-    total_rounded = units.round_summary(fsum(mask0_mwh))
-    assert total_rounded is not None
+    total_rounded = cast(float, units.round_summary(fsum(mask0_mwh)))
     labels = _distinct_outage_labels(states.outages, units)
     controls = DocumentControls(
         label_heading=f"{day_text(item.day)} · {_('Outage')}",

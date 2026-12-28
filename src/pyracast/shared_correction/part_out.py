@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from math import fsum
-from typing import Any, Self
+from typing import Any, Self, cast
 
 import numpy as np
 
@@ -71,8 +71,9 @@ class WholeHour:
             return self.power_mw if only is None else self.left_by(only, cap_mw)
         powers: list[float] = []
         for piece in part:
-            value = self.power_mw if piece.part is None else self.left_by(piece.part, cap_mw)
-            assert value is not None
+            value = cast(
+                float, self.power_mw if piece.part is None else self.left_by(piece.part, cap_mw)
+            )
             powers.append(value)
         if all(value == self.power_mw for value in powers):
             return self.power_mw

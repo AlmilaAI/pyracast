@@ -1212,7 +1212,13 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
             }
         ],
     }
-    base_outlook = {
+    export_meta: dict[str, object] = {
+        "now": datetime(2026, 11, 10, 6, 0, tzinfo=UTC),
+        "today": date(2026, 11, 10),
+        "display_units": DisplayUnits.from_payload(None).as_dict(),
+        "known_stops": (stop,),
+    }
+    base_outlook: dict[str, object] = {
         "tenant_id": 1,
         "workspace_name": "Sunfield",
         "region_id": 1,
@@ -1229,19 +1235,15 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
             panels_mwp=10.0,
             whole_plant=False,
         ).as_dict(),
-        "export_meta": {
-            "now": datetime(2026, 11, 10, 6, 0, tzinfo=UTC),
-            "today": date(2026, 11, 10),
-            "display_units": DisplayUnits.from_payload(None).as_dict(),
-            "known_stops": (stop,),
-        },
+        "export_meta": export_meta,
     }
     raw_today, name_today = forecast_workbook(base_outlook)
-    assert raw_today.startswith(b"PK") and "2026-11-10" in name_today
+    assert raw_today.startswith(b"PK")
+    assert "2026-11-10" in name_today
     past_outlook = {
         **base_outlook,
         "date": "2026-11-09",
-        "export_meta": {**base_outlook["export_meta"], "today": date(2026, 11, 10)},
+        "export_meta": {**export_meta, "today": date(2026, 11, 10)},
     }
     raw_past, _ = forecast_workbook(past_outlook)
     assert raw_past.startswith(b"PK")

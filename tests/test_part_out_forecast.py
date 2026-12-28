@@ -503,7 +503,8 @@ def test_whole_hour_and_sliced_quarter_steps_cover_mid_quarter_edges() -> None:
     assert sliced[1].end == h0 + timedelta(minutes=20)
     assert sliced[2].start == h0 + timedelta(minutes=20)
     assert sliced[2].end == h0 + timedelta(minutes=30)
-    assert sliced[1].power_mw is not None and sliced[2].power_mw is not None
+    assert sliced[1].power_mw is not None
+    assert sliced[2].power_mw is not None
     assert sliced[1].power_mw * (300 / 3600) + sliced[2].power_mw * (600 / 3600) == pytest.approx(
         60.0 / 4.0
     )

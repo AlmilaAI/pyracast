@@ -695,7 +695,7 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
         qf._normalize_capped_weights(np.zeros(4), caps, dark), [0.25, 0.25, 0.25, 0.25]
     )
 
-    # _allocate_capped_quarters: zero energy, cap_sum < hour_energy, clipping to 2 free & 1 free & 0 free.
+    # _allocate_capped_quarters: zero energy, cap_sum < hour_energy, and cap clipping.
     assert qf._allocate_capped_quarters(0.0, np.ones(4), caps, lit).tolist() == [0.0, 0.0, 0.0, 0.0]
     scaled = qf._allocate_capped_quarters(
         10.0, np.ones(4), np.array([2.0, 2.0, 2.0, 2.0]), np.ones(4, dtype=bool)
@@ -708,7 +708,8 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
         np.array([1.0, 2.5, 2.5, 2.5]),
         np.ones(4, dtype=bool),
     )
-    assert clipped_multi[0] == 1.0 and fsum(clipped_multi) == 6.0
+    assert clipped_multi[0] == 1.0
+    assert fsum(clipped_multi) == 6.0
     clipped_one = qf._allocate_capped_quarters(
         5.0,
         np.array([10.0, 10.0, 10.0, 1.0]),
@@ -722,7 +723,7 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
         qf._allocate_capped_quarters(4.0, tiny, tiny, np.ones(4, dtype=bool)).tolist() == [1.0] * 4
     )
 
-    # _repair_capped_residual: skips fixed/zero/dark, candidate out-of-cap, and unrepairable fallback.
+    # _repair_capped_residual: skips fixed/zero/dark and handles out-of-cap fallback.
     bad = np.array([0.5, 1.0, 0.0, 0.2])
     repaired = qf._repair_capped_residual(
         bad,
@@ -746,7 +747,7 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
     )
     monkeypatch.undo()
 
-    # _exact_ulp_allocate_capped: zero weights, clipping loop, free_weights fallback to lit and 1, not-free break.
+    # _exact_ulp_allocate_capped: zero weights, clipping, lit/dark fallbacks, and not-free break.
     exact_zero_w = qf._exact_ulp_allocate_capped(
         3.0, np.zeros(4), np.ones(4, dtype=bool), np.array([1.0, 1.0, 1.0, 1.0])
     )
@@ -757,14 +758,17 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
         np.array([True, True, False, False]),
         np.array([1.0, 3.0, 3.0, 3.0]),
     )
-    assert exact_clip_lit[0] == 1.0 and exact_clip_lit[1] == 2.0 and exact_clip_lit[2] == 0.0
+    assert exact_clip_lit[0] == 1.0
+    assert exact_clip_lit[1] == 2.0
+    assert exact_clip_lit[2] == 0.0
     exact_clip_dark = qf._exact_ulp_allocate_capped(
         3.0,
         np.array([10.0, 0.0, 0.0, 0.0]),
         np.array([True, False, False, False]),
         np.array([1.0, 2.0, 2.0, 2.0]),
     )
-    assert exact_clip_dark[0] == 1.0 and fsum(exact_clip_dark) == 3.0
+    assert exact_clip_dark[0] == 1.0
+    assert fsum(exact_clip_dark) == 3.0
     exact_all_capped = qf._exact_ulp_allocate_capped(
         4.0,
         np.array([10.0, 10.0, 10.0, 10.0]),

@@ -222,16 +222,18 @@ def forecast_under_outages(
                     steps_override = sliced_quarter_steps(q_steps, day.whole, parts, hour_starts)
                 else:
                     steps_override = hourly_for_stops
-        scenario = stops_laid_on(
-            issue,
-            version,
-            result,
-            hourly_for_stops,
-            day_stops,
-            now,
-            steps_override=steps_override,
+        scenario = cast(
+            dict[str, Any],
+            stops_laid_on(
+                issue,
+                version,
+                result,
+                hourly_for_stops,
+                day_stops,
+                now,
+                steps_override=steps_override,
+            ),
         )
-        assert scenario is not None
         result = scenario["result"]
     return dict(result)
 

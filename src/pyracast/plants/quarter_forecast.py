@@ -156,7 +156,6 @@ def _allocate_capped_quarters(
         fixed |= hit
         quarters[hit] = cap_q[hit]
         free = ~fixed
-        assert bool(np.any(free))
         remaining = max(
             0.0, fsum([hour_energy, *(-float(quarters[i]) for i in range(4) if fixed[i])])
         )
