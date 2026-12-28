@@ -1989,6 +1989,8 @@
   ["weather_centres_centrerunstate", "last_error", "8", "character varying(64)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["weather_centres_centrerunstate", "next_ask_at", "4", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerunstate", "point_refusals", "12", "jsonb", "0", "true", "", "", "", "", "", "x", ""],
+  ["weather_centres_centrerunstate", "renewal_broken_answers", "13", "integer", "0", "true", "0", "", "", "", "", "p", ""],
+  ["weather_centres_centrerunstate", "renewal_next_ask_at", "14", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerunstate", "road_waits", "11", "jsonb", "0", "true", "", "", "", "", "", "x", ""],
   ["weather_centres_centrerunstate", "source", "2", "smallint", "0", "true", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerunstate", "starts_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
@@ -1996,7 +1998,14 @@
   ["weather_centres_weathernextbox", "downloaded_bytes", "4", "bigint", "0", "true", "", "", "", "", "", "p", ""],
   ["weather_centres_weathernextbox", "first_seen_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
   ["weather_centres_weathernextbox", "published_at", "2", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
-  ["weather_centres_weathernextbox", "starts_at", "1", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""]
+  ["weather_centres_weathernextbox", "starts_at", "1", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextrenewal", "content", "7", "bytea", "0", "true", "", "", "", "", "", "x", ""],
+  ["weather_centres_weathernextrenewal", "day", "3", "date", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextrenewal", "first_seen_at", "5", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextrenewal", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
+  ["weather_centres_weathernextrenewal", "published_at", "4", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextrenewal", "starts_at", "2", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextrenewal", "versions", "6", "jsonb", "0", "true", "", "", "", "", "", "x", ""]
  ],
  "comments": [
   ["extension btree_gist", "support for indexing common datatypes in GiST"],
@@ -6346,6 +6355,8 @@
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_last_error_not_null", "n", "NOT NULL last_error", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_pkey", "p", "PRIMARY KEY (id)", "false", "false", "true", "true", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_point_refusals_not_null", "n", "NOT NULL point_refusals", "false", "false", "true", "false", "true"],
+  ["weather_centres_centrerunstate", "weather_centres_centrerunstate_renewal_broken_answers_check", "c", "CHECK ((renewal_broken_answers >= 0))", "false", "false", "true", "false", "true"],
+  ["weather_centres_centrerunstate", "weather_centres_centrerunstate_renewal_broken_answers_not_null", "n", "NOT NULL renewal_broken_answers", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_road_waits_not_null", "n", "NOT NULL road_waits", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_source_check", "c", "CHECK ((source >= 0))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_source_not_null", "n", "NOT NULL source", "false", "false", "true", "false", "true"],
@@ -6356,7 +6367,16 @@
   ["weather_centres_weathernextbox", "weather_centres_weathernextbox_first_seen_at_not_null", "n", "NOT NULL first_seen_at", "false", "false", "true", "false", "true"],
   ["weather_centres_weathernextbox", "weather_centres_weathernextbox_pkey", "p", "PRIMARY KEY (starts_at)", "false", "false", "true", "true", "true"],
   ["weather_centres_weathernextbox", "weather_centres_weathernextbox_published_at_not_null", "n", "NOT NULL published_at", "false", "false", "true", "false", "true"],
-  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"]
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_content_not_null", "n", "NOT NULL content", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_day_not_null", "n", "NOT NULL day", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_first_seen_at_not_null", "n", "NOT NULL first_seen_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_id_not_null", "n", "NOT NULL id", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_pkey", "p", "PRIMARY KEY (id)", "false", "false", "true", "true", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_published_at_not_null", "n", "NOT NULL published_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_versions_not_null", "n", "NOT NULL versions", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextrenewal", "weathernextrenewal_start_day_uniq", "u", "UNIQUE (starts_at, day)", "false", "false", "true", "true", "true"]
  ],
  "extensions": [
   ["btree_gist", "1.9", "public"],
@@ -7189,7 +7209,9 @@
   ["weather_centres_centrerun", "weather_centres_centrerun_pkey", "CREATE UNIQUE INDEX weather_centres_centrerun_pkey ON public.weather_centres_centrerun USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
   ["weather_centres_centrerunstate", "centrerunstate_run_uniq", "CREATE UNIQUE INDEX centrerunstate_run_uniq ON public.weather_centres_centrerunstate USING btree (source, starts_at)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_pkey", "CREATE UNIQUE INDEX weather_centres_centrerunstate_pkey ON public.weather_centres_centrerunstate USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
-  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_pkey", "CREATE UNIQUE INDEX weather_centres_weathernextbox_pkey ON public.weather_centres_weathernextbox USING btree (starts_at)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""]
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_pkey", "CREATE UNIQUE INDEX weather_centres_weathernextbox_pkey ON public.weather_centres_weathernextbox USING btree (starts_at)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
+  ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_pkey", "CREATE UNIQUE INDEX weather_centres_weathernextrenewal_pkey ON public.weather_centres_weathernextrenewal USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
+  ["weather_centres_weathernextrenewal", "weathernextrenewal_start_day_uniq", "CREATE UNIQUE INDEX weathernextrenewal_start_day_uniq ON public.weather_centres_weathernextrenewal USING btree (starts_at, day)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""]
  ],
  "sequences": [
   ["account_emailaddress_id_seq", "integer", "1", "1", "1", "2147483647", "1", "false", "account_emailaddress.id i", "p"],
@@ -7350,7 +7372,8 @@
   ["socialaccount_socialtoken_id_seq", "integer", "1", "1", "1", "2147483647", "1", "false", "socialaccount_socialtoken.id i", "p"],
   ["usersessions_usersession_id_seq", "bigint", "1", "1", "1", "9223372036854775807", "1", "false", "usersessions_usersession.id i", "p"],
   ["weather_centres_centrerun_id_seq", "bigint", "1", "1", "1", "9223372036854775807", "1", "false", "weather_centres_centrerun.id i", "p"],
-  ["weather_centres_centrerunstate_id_seq", "bigint", "1", "1", "1", "9223372036854775807", "1", "false", "weather_centres_centrerunstate.id i", "p"]
+  ["weather_centres_centrerunstate_id_seq", "bigint", "1", "1", "1", "9223372036854775807", "1", "false", "weather_centres_centrerunstate.id i", "p"],
+  ["weather_centres_weathernextrenewal_id_seq", "bigint", "1", "1", "1", "9223372036854775807", "1", "false", "weather_centres_weathernextrenewal.id i", "p"]
  ],
  "tables": [
   ["account_emailaddress", "p", "", "", "false", "false", "d", "heap", ""],
@@ -7525,7 +7548,8 @@
   ["usersessions_usersession", "p", "", "", "false", "false", "d", "heap", ""],
   ["weather_centres_centrerun", "p", "", "", "false", "false", "d", "heap", ""],
   ["weather_centres_centrerunstate", "p", "", "", "false", "false", "d", "heap", ""],
-  ["weather_centres_weathernextbox", "p", "", "", "false", "false", "d", "heap", ""]
+  ["weather_centres_weathernextbox", "p", "", "", "false", "false", "d", "heap", ""],
+  ["weather_centres_weathernextrenewal", "p", "", "", "false", "false", "d", "heap", ""]
  ],
  "triggers": [
   ["accounts_membership", "membership_platform_account_guard", "CREATE TRIGGER membership_platform_account_guard BEFORE INSERT OR UPDATE OF user_id ON public.accounts_membership FOR EACH ROW EXECUTE FUNCTION guard_membership_platform_account()", "O"],

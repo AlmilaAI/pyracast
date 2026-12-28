@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from compression import zstd
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -161,7 +162,8 @@ def test_an_hour_is_read_in_parts_of_one_version_no_further_than_the_point(
 
     first, *parts = [request for request in files.requests if request.url.path == f"/{noon}"]
     assert "If-Match" not in first.headers
-    assert {request.headers["If-Match"] for request in parts} == {'"written anew"'}
+    assert parts[0].headers["Range"].startswith("bytes=64-")
+    assert {request.headers["If-Match"] for request in parts} == {'"written-anew"'}
     assert 1 < len(parts) < files.objects[noon].size / 100_000
 
 
@@ -198,6 +200,9 @@ def test_an_hour_replaced_between_two_reads_is_refused(files: WeatherNextFiles) 
 
     assert _failure() == FAILED
     assert len(asked) == 3
+    assert files.probes == 24
+    assert files.failed_ranges == [(noon, 412)]
+    assert files.bulk_bytes[noon, '"recorded"'] == weathernext_files.PART_BYTES
 
 
 @pytest.mark.parametrize(
@@ -534,3 +539,69 @@ def test_reader_boundary_refuses_missing_rounded_and_malformed_init_time_before_
     asked = _hour_requests(files)
     assert len(asked) == 1
     assert not any("If-Match" in req.headers for req in asked)
+
+
+@pytest.mark.parametrize(
+    ("status", "pause"),
+    [(500, False), (502, False), (503, False), (504, False), (429, True), (503, True)],
+)
+def test_brief_server_failure_retries_only_the_failed_range(
+    files: WeatherNextFiles, monkeypatch: pytest.MonkeyPatch, status: int, pause: bool
+) -> None:
+    blocked = files.hour(20)
+    attempts = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/{blocked}" and "If-Match" in request.headers:
+            attempts.append((request.headers["Range"], request.headers["If-Match"]))
+            if len(attempts) == 1:
+                return httpx.Response(status, headers={"Retry-After": "180"} if pause else {})
+        return files(request)
+
+    monkeypatch.setattr(roads, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        roads,
+        "store_client",
+        lambda address, _params: httpx.Client(
+            base_url=address, transport=httpx.MockTransport(answer)
+        ),
+    )
+    if pause:
+        with pytest.raises(OpenMeteoError) as caught:
+            _read()
+        assert (caught.value.status_code, caught.value.retry_after_seconds) == (status, 180)
+        assert len(attempts) == 1
+        return
+    assert _read().values[0].tolist() == list(LIGHT)
+    assert attempts[0] == attempts[1]
+    assert files.probes == 24
+    assert len(files.bulk_bytes) == 24
+
+
+def test_an_unterminated_object_tag_refuses_the_hour_before_bulk(files: WeatherNextFiles) -> None:
+    path = files.hour(9)
+    files.objects[path] = replace(files.objects[path], etag='"incomplete')
+    assert _failure() == UNREADABLE
+    assert not files.bulk_bytes
+
+
+def test_a_renewal_cannot_cut_an_outside_point_from_the_opposite_edge(
+    files: WeatherNextFiles,
+) -> None:
+    for end in range(1, 25):
+        files.objects[f"{files._folder}/c/{end - 1}/0/0"] = files.objects[files.hour(end)]
+    with pytest.raises(OpenMeteoError) as caught:
+        roads.read_run(
+            RUN, Road.GOOGLE, [(35.7, 35.0)], seconds=60, day=RUN.day - timedelta(days=1)
+        )
+    assert caught.value.code == UNREADABLE
+    assert len(files.bulk_bytes) == 24
+
+
+def test_a_box_with_dark_reference_cells_is_refused_even_with_a_lit_point(
+    files: WeatherNextFiles,
+) -> None:
+    assert _read().values[0].tolist() == list(LIGHT)
+    with pytest.raises(OpenMeteoError) as caught:
+        roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
+    assert caught.value.code == UNREADABLE

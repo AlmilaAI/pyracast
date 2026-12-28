@@ -109,6 +109,9 @@ class WeatherNextFiles:
             said = {cell: day[end - 1] for cell, day in light.items()}
             self.objects[self.hour(end)] = whole(globe(said))
         self.requests: list[httpx.Request] = []
+        self.probes = 0
+        self.failed_ranges: list[tuple[str, int]] = []
+        self.bulk_bytes: dict[tuple[str, str], int] = {}
         self.generations: dict[str, int] = {}
         self.before_answer: Callable[[str], None] = lambda _: None
 
@@ -127,7 +130,7 @@ class WeatherNextFiles:
         self.objects[self.init_time] = whole(zstd.compress(np.array(value, dtype="<i8").tobytes()))
 
     def replace(self, path: str, body: bytes) -> None:
-        self.objects[path] = replace(whole(body), etag='"written anew"')
+        self.objects[path] = replace(whole(body), etag='"written-anew"')
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert (request.method, request.url.scheme, request.url.host) == ("GET", "https", HOST)
@@ -136,6 +139,14 @@ class WeatherNextFiles:
         path = request.url.path.removeprefix("/")
         self.before_answer(path)
         response = part_of(self.objects.get(path), request)
+        if path.endswith("/0/0"):
+            if request.headers["Range"] == "bytes=0-63":
+                self.probes += 1
+            elif response.status_code == 206:
+                key = path, response.headers["ETag"]
+                self.bulk_bytes[key] = self.bulk_bytes.get(key, 0) + len(response.content)
+            if response.status_code != 206:
+                self.failed_ranges.append((path, response.status_code))
         if path in self.generations:
             response.headers["x-goog-generation"] = str(self.generations[path])
         return response

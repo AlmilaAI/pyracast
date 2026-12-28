@@ -129,6 +129,9 @@ class StoreObjects:
             changes = {change for change in self._changes if change}
             return max(changes) if changes and None not in self._changes else None
 
+    def version(self, path: str) -> str:
+        return self._held[path].version
+
     def generation(self, path: str) -> datetime | None:
         return self._held[path].generation
 

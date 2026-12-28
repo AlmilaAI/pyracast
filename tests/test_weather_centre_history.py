@@ -41,6 +41,7 @@ from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNe
 from pyracast.weather_centres.reading import paid_clouds
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.cloud_layers import HOURS
+from pyracast.weather_centres.reading.content import RenewalSlice
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE
 from pyracast.weather_centres.reads import newest_arrived_runs, watched_source_states
 from pyracast.weather_centres.runs import (
@@ -61,6 +62,7 @@ from tests.support.plant_operations import make_plant, replace_capacity_rows
 from tests.support.retrospective import retrospective_plant
 from tests.support.weather_centres import deliver, live_plant
 from tests.support.weather_loads import weather_feed
+from tests.support.weathernext import LIGHT
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -121,7 +123,7 @@ class Store:
         if run.source == Source.WEATHERNEXT:
             assert road == Road.GOOGLE
             if day is not None:
-                values = np.full((len(points), 24), 139.0)
+                values = np.broadcast_to(np.array(LIGHT, dtype="<f4"), (len(points), 24))
                 return ReadRun(
                     last_look(run.day) - timedelta(hours=2),
                     NOW,
@@ -133,6 +135,10 @@ class Store:
                         "per_unit": 1,
                     },
                     packed(values, 1),
+                    RenewalSlice(
+                        ('"v1"',) * 24,
+                        np.broadcast_to(values[0, :, None, None], BOX_SHAPE).tobytes(),
+                    ),
                 )
             assert points == []
             return box_of(run)
@@ -1184,7 +1190,7 @@ def test_after_last_look_new_live_points_get_both_days_from_public_files(
     assert collection.next_run(now, without=others) == DAWN
     deliver(DAWN)
     deliver(DAWN)
-    assert store.asked == {DAWN: 3}
+    assert store.asked == {DAWN: 2}
     assert list(held.filter(part=1).values_list("layout__points", flat=True)) == [[list(late)]] * 2
     assert collection.next_run(now, without=others) != DAWN
     assert not WeatherReceipt.objects.exists()

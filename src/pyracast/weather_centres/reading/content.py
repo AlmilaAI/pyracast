@@ -1,3 +1,4 @@
+from base64 import b64decode, b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +14,20 @@ LEAST_LIGHT = -1
 
 
 @dataclass(frozen=True, slots=True)
+class RenewalSlice:
+    versions: tuple[str, ...]
+    # Unrounded hourly W/m², little-endian float32.
+    values: bytes
+
+    def encoded(self) -> dict[str, object]:
+        return {"versions": self.versions, "values": b64encode(self.values).decode()}
+
+    @classmethod
+    def decode(cls, versions: list[str], values: str) -> RenewalSlice:
+        return cls(tuple(versions), b64decode(values))
+
+
+@dataclass(frozen=True, slots=True)
 class Content:
     values: npt.NDArray[np.floating]
     # The meaning of each axis, in the order of the shape.
@@ -20,6 +35,7 @@ class Content:
     # When the source last changed one of the run's own files, or else when all were read.
     published_at: datetime | None
     per_unit: int = 16
+    renewal: RenewalSlice | None = None
 
 
 def axis(first: float, step: float, count: int) -> dict[str, float]:
