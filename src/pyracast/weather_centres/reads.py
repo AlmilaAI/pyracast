@@ -6,7 +6,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from django.db import DatabaseError, connection
@@ -214,36 +214,35 @@ def habits_by_cycle(sources: Collection[Source] = tuple(Source)) -> dict[Cycle, 
     return {key: habit_of(key[0], values) for key, values in delays.items()}
 
 
-_PRIMARY_ARRIVAL_SQL = sql.SQL(
-    "(source <> %s OR starts_at <= (day - INTERVAL '1 day')"
-    " OR EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC') = 6)"
-)
+def _primary_arrival_where() -> tuple[sql.Composable, list[Any]]:
+    """Compiles `PRIMARY_ARRIVAL` and `gap = ''` from the ORM `Q` object so the rule stands once."""
+    compiled, params = (
+        CentreRun.objects.filter(PRIMARY_ARRIVAL, gap="").values("pk").query.sql_with_params()
+    )
+    _, _, where = compiled.partition(" WHERE ")
+    return sql.SQL(where), list(params)
 
 
 def newest_arrived_runs(sources: Collection[Source]) -> QuerySet[CentreRun]:
     """The newest non-gap arrival of each centre source, including late, pre-bid and 06 UTC runs."""
     centre = [int(s) for s in sources if s in CENTRE_SOURCES]
+    primary_where, primary_params = _primary_arrival_where()
+    statement = sql.SQL(
+        """
+        SELECT r.id
+        FROM UNNEST(%s::smallint[]) AS s(source)
+        CROSS JOIN LATERAL (
+            SELECT id
+            FROM weather_centres_centrerun
+            WHERE weather_centres_centrerun.source = s.source
+              AND ({primary})
+            ORDER BY starts_at DESC, part ASC
+            LIMIT 1
+        ) AS r
+        """
+    ).format(primary=primary_where)
     return CentreRun.objects.filter(
-        pk__in=RawSQL(
-            """
-            SELECT r.id
-            FROM UNNEST(%s::smallint[]) AS s(source)
-            CROSS JOIN LATERAL (
-                SELECT id
-                FROM weather_centres_centrerun
-                WHERE source = s.source
-                  AND gap = ''
-                  AND (
-                      source <> %s
-                      OR starts_at <= (day - INTERVAL '1 day')
-                      OR EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC') = 6
-                  )
-                ORDER BY starts_at DESC, part ASC
-                LIMIT 1
-            ) AS r
-            """,
-            [centre, int(Source.WEATHERNEXT)],
-        )
+        Q(_SqlIn("weather_centres_centrerun.id", statement, [centre, *primary_params]))
     )
 
 
@@ -305,18 +304,26 @@ def _expected_columns(now: datetime, sources: Collection[Source]) -> _ExpectedCo
     return src_col, starts_col, cycle_col, lim_col, dec_col, first_col, fb_col
 
 
+# Watchdog silence preserves main's held_at contract; console warnings and Settings use write-once
+# first_seen_at so a retry claim for another point never reopens an arrived hosted source.
+type _HostedArrival = Literal["held", "first_seen"]
+
+
 def _silence_ctes_sql(
-    now: datetime, sources: Collection[Source], *, durable_hosted: bool = False
+    now: datetime, sources: Collection[Source], *, hosted_arrival: _HostedArrival
 ) -> tuple[sql.Composable, list[Any]]:
     """Shared CTEs computing latest arrivals and silence thresholds via bounded index scans."""
     expected = _expected_columns(now, sources)
     centre_ids = [int(s) for s in sources if s in CENTRE_SOURCES]
     hosted_ids = [int(s) for s in sources if s in HOSTED_SOURCES]
     icon_ids = [int(Source.ICON)] if Source.ICON in sources else []
-    held_clause = sql.SQL("") if durable_hosted else sql.SQL("AND held_at IS NOT NULL")
+    primary_where, primary_params = _primary_arrival_where()
+    held_clause = (
+        sql.SQL("") if hosted_arrival == "first_seen" else sql.SQL("AND held_at IS NOT NULL")
+    )
     icon_pred = (
         sql.SQL("(first_seen_at IS NOT NULL OR held_at IS NOT NULL)")
-        if durable_hosted
+        if hosted_arrival == "first_seen"
         else sql.SQL("held_at IS NOT NULL")
     )
     ctes = sql.SQL(
@@ -338,9 +345,8 @@ def _silence_ctes_sql(
             CROSS JOIN LATERAL (
                 SELECT starts_at, MIN(published_at) AS arrived_at
                 FROM weather_centres_centrerun
-                WHERE source = s.source
-                  AND gap = ''
-                  AND {primary}
+                WHERE weather_centres_centrerun.source = s.source
+                  AND ({primary})
                 GROUP BY starts_at
                 ORDER BY starts_at DESC
                 LIMIT 1
@@ -402,9 +408,8 @@ def _silence_ctes_sql(
             CROSS JOIN LATERAL (
                 SELECT MIN(published_at) - starts_at AS delay
                 FROM weather_centres_centrerun
-                WHERE source = c.source
-                  AND gap = ''
-                  AND {primary}
+                WHERE weather_centres_centrerun.source = c.source
+                  AND ({primary})
                   AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
                 GROUP BY starts_at
                 HAVING MIN(published_at) - starts_at >= INTERVAL '0'
@@ -456,14 +461,14 @@ def _silence_ctes_sql(
                OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
         )
         """
-    ).format(primary=_PRIMARY_ARRIVAL_SQL, held_clause=held_clause, icon_pred=icon_pred)
+    ).format(primary=primary_where, held_clause=held_clause, icon_pred=icon_pred)
     return ctes, [
         *expected,
         centre_ids,
-        int(Source.WEATHERNEXT),
+        *primary_params,
         hosted_ids,
         icon_ids,
-        int(Source.WEATHERNEXT),
+        *primary_params,
         GAP_AFTER,
         HABIT_RUNS,
         centre_ids,
@@ -475,14 +480,27 @@ def _silence_ctes_sql(
     ]
 
 
-def silent_sources_sql(
-    now: datetime, sources: Collection[Source] = tuple(Source), *, durable_hosted: bool = False
+def _silent_query(
+    now: datetime, sources: Collection[Source], *, hosted_arrival: _HostedArrival
 ) -> tuple[sql.Composable, list[Any]]:
-    """Pure-SQL query returning one `source` row for each silent source among `sources`."""
     if not sources:
         return sql.SQL("SELECT NULL::smallint AS source WHERE FALSE"), []
-    ctes_sql, params = _silence_ctes_sql(now, sources, durable_hosted=durable_hosted)
+    ctes_sql, params = _silence_ctes_sql(now, sources, hosted_arrival=hosted_arrival)
     return sql.SQL("WITH {ctes} SELECT source FROM silent_src").format(ctes=ctes_sql), params
+
+
+def silent_sources_sql(
+    now: datetime, sources: Collection[Source] = tuple(Source)
+) -> tuple[sql.Composable, list[Any]]:
+    """Watchdog silence query returning one `source` row for each silent source among `sources`."""
+    return _silent_query(now, sources, hosted_arrival="held")
+
+
+def console_silent_sources_sql(
+    now: datetime, sources: Collection[Source] = tuple(Source)
+) -> tuple[sql.Composable, list[Any]]:
+    """Console silence query using durable hosted arrivals (`first_seen_at`)."""
+    return _silent_query(now, sources, hosted_arrival="first_seen")
 
 
 def silent_sources(now: datetime, sources: Collection[Source] = tuple(Source)) -> list[Source]:
@@ -493,12 +511,13 @@ def silent_sources(now: datetime, sources: Collection[Source] = tuple(Source)) -
         return sorted(Source(source_id) for (source_id,) in cursor.fetchall())
 
 
-class _SilentSource(Expression):
+class _SqlIn(Expression):
     output_field = BooleanField()
     conditional = True
 
-    def __init__(self, statement: sql.Composable, params: list[Any]) -> None:
+    def __init__(self, column: str, statement: sql.Composable, params: list[Any]) -> None:
         super().__init__()
+        self.column = column
         self.statement = statement
         self.params = params
 
@@ -507,13 +526,13 @@ class _SilentSource(Expression):
         compiler: SQLCompiler,
         db_connection: BaseDatabaseWrapper,
     ) -> tuple[str, tuple[Any, ...]]:
-        wrapped = sql.SQL("weather_centres_centrerun.source IN ({})").format(self.statement)
+        wrapped = sql.SQL("{} IN ({})").format(sql.SQL(self.column), self.statement)
         return wrapped.as_string(db_connection.connection), tuple(self.params)
 
 
 def silent_condition(now: datetime, sources: Collection[Source] = CENTRE_SOURCES) -> Q:
     """Of each watched centre source: a run past its habit or decision deadline has not arrived."""
-    return Q(_SilentSource(*silent_sources_sql(now, sources)))
+    return Q(_SqlIn("weather_centres_centrerun.source", *silent_sources_sql(now, sources)))
 
 
 _SOURCE_DETAIL_WINDOW = timedelta(days=3)
@@ -579,7 +598,7 @@ def watched_source_states(
     ordered = tuple(dict.fromkeys(sources))
     if not ordered:
         return []
-    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered, durable_hosted=True)
+    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered, hosted_arrival="first_seen")
     source_ids = [int(source) for source in ordered]
     statement = sql.SQL(
         """

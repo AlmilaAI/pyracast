@@ -797,9 +797,7 @@ def _check_detail(report: HealthReport, key: str) -> str:
 def _check_since(report: HealthReport, key: str) -> datetime | None:
     if key == "weather_history_stopped":
         return report.weather_stopped_since
-    if key == "weather_centre_silent" and report.console_weather_centre_silent is not None:
-        return report.weather_centre_silent_since
-    if key == "heavy_statement":
+    if key in ("weather_centre_silent", "heavy_statement"):
         return None
     return report.since.get(key)
 

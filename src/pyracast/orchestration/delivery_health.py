@@ -129,7 +129,7 @@ from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.orchestration.restore_hold import standing_hold
-from pyracast.orchestration.standing_faults import LASTING, standing_since_with_details
+from pyracast.orchestration.standing_faults import LASTING, standing_since
 from pyracast.orchestration.statement_share import heavy_sample
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
@@ -154,6 +154,7 @@ from pyracast.update_clock import (
     morning_of,
 )
 from pyracast.weather_centres.reads import (
+    console_silent_sources_sql,
     newest_arrived_runs,
     silent_condition,
     silent_sources,
@@ -924,7 +925,7 @@ def _scope_counts(
     if scope == "weather_centres":
         watched = watched_sources(sources_of(PRESENT_VERSION))
         watchdog_sql, watchdog_params = silent_sources_sql(window.now, watched)
-        console_sql, console_params = silent_sources_sql(window.now, watched, durable_hosted=True)
+        console_sql, console_params = console_silent_sources_sql(window.now, watched)
         return (
             sql.SQL(
                 "SELECT jsonb_build_object("
@@ -1136,8 +1137,6 @@ class HealthReport:
     # Watched sources currently silent by durable arrival evidence, read in the same aggregate.
     silent_weather_sources: tuple[Source, ...] = ()
     console_weather_centre_silent: int | None = None
-    # Earliest open watchdog onset matching only the rendered silent weather sources.
-    weather_centre_silent_since: datetime | None = None
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -1238,12 +1237,6 @@ def delivery_health(
         _counts_with_details(window)
     )
     heavy_statement, heavy_taken_at = heavy_sample()
-    since, since_by_detail = standing_since_with_details()
-    weather_centre_onsets = [
-        at
-        for source in silent_weather
-        if (at := since_by_detail.get(("weather_centre_silent", source.name.lower()))) is not None
-    ]
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
@@ -1254,10 +1247,9 @@ def delivery_health(
         restore_hold=window.restore_hold,
         heavy_statement=heavy_statement,
         heavy_statement_taken_at=heavy_taken_at,
-        since=since,
+        since=standing_since(),
         closed_weather_refusals=closed_weather_refusals,
         weather_stopped_since=weather_stopped_since,
         silent_weather_sources=silent_weather,
         console_weather_centre_silent=len(silent_weather),
-        weather_centre_silent_since=min(weather_centre_onsets) if weather_centre_onsets else None,
     )
