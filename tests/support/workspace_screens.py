@@ -115,6 +115,7 @@ class WorkspaceScreens:
             REGION + "plants/": (self.region_path(self.plant) + "plants/",),
             REGION + "reminders/": (paths["email"], paths["hidden_email"]),
             PLANT + "code/": (plant + "code/",),
+            PLANT + "panel-care/": (plant + "panel-care/",),
             PLANT + "days/": (plant + "days/",),
             PLANT + "export/": (plant + "export/",),
             PLANT + "forecast/": (paths["forecast"],),

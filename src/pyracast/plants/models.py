@@ -74,6 +74,20 @@ class ObservationQuality(models.TextChoices):
     INVALID = "invalid", "Invalid"
 
 
+class PanelWashing(models.TextChoices):
+    ROBOT = "robot", gettext_lazy("Robot")
+    TRACTOR = "tractor", gettext_lazy("Tractor")
+    CREW = "crew", gettext_lazy("Crew")
+    RAIN = "rain", gettext_lazy("Rain only")
+
+
+class SnowClearing(models.TextChoices):
+    MACHINE = "machine", gettext_lazy("Machine or robot")
+    CREW = "crew", gettext_lazy("Crew")
+    MELT = "melt", gettext_lazy("Natural melting or sliding only")
+    TRACKER = "tracker", gettext_lazy("Trackers turned steep")
+
+
 class PlantEventAction(models.TextChoices):
     CAPACITY_CHANGED = "capacity_changed", gettext_lazy("Capacity changed")
     SUBMISSION_SAVED = "submission_saved", gettext_lazy("Submission saved")
@@ -108,6 +122,7 @@ class PlantEventAction(models.TextChoices):
         "regime_evidence_recorded",
         gettext_lazy("Licence or connection evidence recorded"),
     )
+    PANEL_CARE_CHANGED = "panel_care_changed", gettext_lazy("Panel care changed")
     FORECAST_INTERVAL_CHANGED = (
         "forecast_interval_changed",
         gettext_lazy("Forecast interval changed"),
@@ -199,6 +214,8 @@ class Plant(models.Model):
     stop_judgement_dispatched_at = models.DateTimeField(null=True, blank=True)
     # The first moment whose readings or capacity no judgement of stops has seen yet.
     stop_evidence_changed_since = models.DateTimeField(null=True, blank=True)
+    panel_washing = models.CharField(max_length=12, choices=PanelWashing, null=True)
+    snow_clearing = models.CharField(max_length=12, choices=SnowClearing, null=True)
     forecast_interval_minutes = models.SmallIntegerField(
         default=DEFAULT_FORECAST_INTERVAL_MINUTES,
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -225,6 +242,8 @@ class Plant(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("id", "region"), name="%(class)s_id_region_uniq"),
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
+            choices_check("panel_washing", PanelWashing),
+            choices_check("snow_clearing", SnowClearing),
             models.CheckConstraint(
                 condition=Q(forecast_interval_minutes__in=FORECAST_INTERVAL_MINUTES),
                 name="%(class)s_forecast_interval_chk",

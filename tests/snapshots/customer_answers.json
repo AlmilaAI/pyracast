@@ -3163,6 +3163,14 @@
           ]
         ]
       ],
+      "/api/tenants/1/regions/1/plants/1/panel-care/": [
+        200,
+        {
+          "parameters_revision": 1,
+          "panel_washing": null,
+          "snow_clearing": null
+        }
+      ],
       "/api/tenants/1/regions/1/reminders/": [
         200,
         {
@@ -6599,6 +6607,13 @@
           "message": "Only the workspace administrator can do this."
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/panel-care/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
       "/api/tenants/1/regions/1/reminders/": [
         200,
         {
@@ -7424,6 +7439,18 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/panel-care/": [
+        400,
+        {
+          "code": "invalid_request",
+          "message": "Check the highlighted values and try again.",
+          "fields": {
+            "parameters_revision": "This field is required.",
+            "panel_washing": "This field is required.",
+            "snow_clearing": "This field is required."
+          }
+        }
+      ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/": [
         400,
         {
@@ -7814,6 +7841,13 @@
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/panel-care/": [
         403,
         {
           "code": "workspace_admin_required",

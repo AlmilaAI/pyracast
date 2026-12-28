@@ -80,6 +80,8 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "panel_washing",
+    "snow_clearing",
     "above_capacity",
     "any_rate_not_final",
     "article",
@@ -1072,7 +1074,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 29
+    assert len(routes) == 30
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:

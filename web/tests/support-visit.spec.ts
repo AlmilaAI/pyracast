@@ -603,6 +603,13 @@ async function openScreen(
     await expect(
         page.locator("main").getByText(screen.ready(language)).first(),
     ).toBeVisible();
+    if (screen.name === "Technical details") {
+        const { panelCare } = (language === "en" ? enWorkspace : trWorkspace)
+            .PlantWorkspace;
+        await expect(
+            page.getByRole("combobox", { name: panelCare.washing }),
+        ).toBeEnabled();
+    }
     const { tomorrowReading } = (language === "en" ? enCore : trCore).Dashboard;
     await expect(page.locator("main").getByText(tomorrowReading)).toHaveCount(
         0,

@@ -78,11 +78,13 @@ from pyracast.plants.models import (
     MountingType,
     MountKind,
     ObservationQuality,
+    PanelWashing,
     Plant,
     PlantConfiguration,
     ProductionObservation,
     SchemeKind,
     SellerKind,
+    SnowClearing,
     StorageCoupling,
     ThermalClass,
     ValueSource,
@@ -771,6 +773,22 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "created_at",
         )
         read_only_fields = fields
+
+
+class PanelCareSerializer(InputSerializer):
+    parameters_revision = serializers.IntegerField(min_value=1)
+    panel_washing = serializers.ChoiceField(choices=PanelWashing.choices, allow_null=True)
+    snow_clearing = serializers.ChoiceField(choices=SnowClearing.choices, allow_null=True)
+
+    @classmethod
+    def of(cls, plant: Plant) -> dict[str, Any]:
+        return cls(
+            {
+                "parameters_revision": plant.parameters_revision,
+                "panel_washing": plant.panel_washing,
+                "snow_clearing": plant.snow_clearing,
+            }
+        ).data
 
 
 class PlantForecastIntervalInput(InputSerializer):

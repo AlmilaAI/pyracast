@@ -442,6 +442,7 @@ class StopDecisionAdmin(ReadOnlyAdmin):
 
 
 class PlantAdmin(ReadOnlyAdmin):
+    exclude = ("panel_washing", "snow_clearing")
     list_display = ("name", "region")
     list_select_related = ("region",)
     search_fields = ("name", "region__name", "region__tenant__name")
@@ -498,6 +499,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "regions/location-change-requests"): gettext_lazy("Location change requests"),
     ("GET", "regions/plants"): gettext_lazy("Plant technical details"),
     ("GET", "regions/reminders"): gettext_lazy("Forecast email settings"),
+    ("GET", "regions/plants/panel-care"): gettext_lazy("Panel care"),
     ("GET", "regions/plants/code"): gettext_lazy("Plant EIC code"),
     ("GET", "regions/plants/days"): gettext_lazy("Available days"),
     ("GET", "regions/plants/export"): gettext_lazy("Plant data spreadsheet"),
@@ -542,6 +544,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ),
     ("POST", "regions/plants"): gettext_lazy("Plant technical details added"),
     ("PUT", "regions/plants"): gettext_lazy("Technical details saved"),
+    ("PUT", "regions/plants/panel-care"): gettext_lazy("Panel care saved"),
     ("PUT", "regions/plants/forecast-interval"): gettext_lazy("Forecast interval saved"),
     ("POST", "regions/plants/capacity"): gettext_lazy("Capacity details saved"),
     ("POST", "regions/plants/code"): gettext_lazy("Plant EIC code updated"),
