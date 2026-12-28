@@ -67,7 +67,7 @@ def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", change)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert (row.due_at, row.lease_expires_at) == (changed, None)
+    assert (row.due_at, row.lease_expires_at) == (changed, AFTERNOON)
     morning.now = changed
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: True)
     past_preparation.deliver_past(row.pk)

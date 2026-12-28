@@ -16,7 +16,8 @@ the weather, the power in service and the age of the readings.
   bit. One difference stops reuse for all plants and stands as `past_difference` until the row of that name
   in `accounts_servicecursor` is deleted; the log names the first field that differs.
 - Preparation starts once a plant's yesterday is complete, looks at all plants at 05:00 and 08:00, and gives
-  way to live forecasts, outage updates, the morning and the closing of the bids.
+  way to live forecasts, outage updates, the morning and the closing of the bids. It comes before the past
+  days to calculate again; between the two looks a plant has its turn once an hour, however often it changes.
 - The table is unlogged and left out of archives: it may be emptied at any time.
 
 What a morning gave, on the [server](../DEPLOYMENT.md), before the next release replaces the containers:

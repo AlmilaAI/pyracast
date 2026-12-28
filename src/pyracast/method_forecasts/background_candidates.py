@@ -1,8 +1,8 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from itertools import islice
+from itertools import chain, islice
 from typing import cast
 
 from django.db import DatabaseError
@@ -323,6 +323,23 @@ def _next_past(now: datetime) -> int | None:
         return None
 
 
+def _with_kept_past(now: datetime, others: Iterable[Candidate]) -> Iterator[Candidate]:
+    """The forecasts of today and tomorrow come before the many past days to calculate again."""
+    waits = True
+    for candidate in others:
+        if waits and candidate.kind == BackgroundKind.PAST_DAY:
+            yield from _kept_past_candidate(now)
+            waits = False
+        yield candidate
+    if waits:
+        yield from _kept_past_candidate(now)
+
+
+def _kept_past_candidate(now: datetime) -> Iterator[Candidate]:
+    if (pk := _next_past(now)) is not None:
+        yield Candidate(BackgroundKind.KEPT_PAST, pk, 2)
+
+
 def ranked_background_candidates(
     now: datetime, resource: Resource, *, admission: CycleAdmission | None = None
 ) -> Iterator[Candidate]:
@@ -332,10 +349,12 @@ def ranked_background_candidates(
     elif resource == Resource.MARKET:
         yield from _production_candidates(now)
     else:
-        yield from _computation_candidates(now, internal=False)
-        yield from _computation_candidates(now, internal=True)
-        if (pk := _next_past(now)) is not None:
-            yield Candidate(BackgroundKind.KEPT_PAST, pk, 13)
+        yield from _with_kept_past(
+            now,
+            chain.from_iterable(
+                _computation_candidates(now, internal=internal) for internal in (False, True)
+            ),
+        )
 
 
 def reserve_background_candidate(
