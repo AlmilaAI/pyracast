@@ -10,7 +10,7 @@ import pytest
 
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.weather_centres.reading import roads, weathernext_files
+from pyracast.weather_centres.reading import order, roads, weathernext_files
 from pyracast.weather_centres.reading.content import Content
 from pyracast.weather_centres.reading.weathernext_files import BAD_INIT_TIME
 from pyracast.weather_centres.runs import Road, bid_run, last_use
@@ -318,12 +318,16 @@ def test_a_run_whose_embedded_init_time_is_yesterday_is_refused_before_bulk_data
         ("hours since 1970-01-01 00:00:00", int(RUN.starts_at.timestamp()) // 3600),
         ("seconds since 1970-01-01T00:00:00Z", int(RUN.starts_at.timestamp())),
         ("nanoseconds since 2026-12-25 00:00:00+00:00", 0),
+        ("microseconds since 2026-12-25 00:00:00.000001", -1),
     ],
 )
 def test_a_genuine_init_time_is_accepted_across_cf_time_units(
     files: WeatherNextFiles, units: str, value: int
 ) -> None:
-    files.write_init_time(init_time_note(units), value)
+    note = init_time_note(units)
+    assert note["fill_value"] == 0
+    assert "_FillValue" not in note["attributes"]
+    files.write_init_time(note, value)
 
     assert _read().values[0].tolist() == list(LIGHT)
 
@@ -357,10 +361,34 @@ def _spoil_init_time(files: WeatherNextFiles, case: str) -> None:
             files.write_root_note(
                 root_note(valid | {"attributes": valid["attributes"] | {"calendar": "360_day"}})
             )
+        case "unhashable_calendar":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"calendar": []}})
+            )
+        case "dict_calendar":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"calendar": {}}})
+            )
+        case "cf_fill_value":
+            note = init_time_note("days since 2026-12-25")
+            files.write_init_time(
+                note | {"attributes": note["attributes"] | {"_FillValue": 0}},
+                0,
+            )
+        case "cf_fill_value_base64":
+            files.write_root_note(
+                root_note(
+                    valid | {"attributes": valid["attributes"] | {"_FillValue": "AAAAAAAAAAA="}}
+                )
+            )
         case "scale_factor":
             files.write_root_note(
                 root_note(valid | {"attributes": valid["attributes"] | {"scale_factor": 2}})
             )
+        case "sub_microsecond_origin":
+            files.write_init_time(init_time_note("days since 2026-12-25 00:00:00.000000500"), 0)
+        case "microsecond_origin_mismatch":
+            files.write_init_time(init_time_note("days since 2026-12-25 00:00:00.000001"), 0)
         case "non_string_units":
             files.write_root_note(
                 root_note(valid | {"attributes": valid["attributes"] | {"units": 42}})
@@ -420,7 +448,13 @@ def _spoil_init_time(files: WeatherNextFiles, case: str) -> None:
         "wrong_dtype",
         "wrong_standard_name",
         "wrong_calendar",
+        "unhashable_calendar",
+        "dict_calendar",
+        "cf_fill_value",
+        "cf_fill_value_base64",
         "scale_factor",
+        "sub_microsecond_origin",
+        "microsecond_origin_mismatch",
         "non_string_units",
         "bad_units",
         "invalid_date",
@@ -475,3 +509,28 @@ def test_transient_store_error_on_init_time_keeps_request_failed(
         True,
         503,
     )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["cf_fill_value", "sub_microsecond_origin", "unhashable_calendar"],
+)
+def test_reader_boundary_refuses_missing_rounded_and_malformed_init_time_before_bulk_reads(
+    files: WeatherNextFiles, case: str
+) -> None:
+    _spoil_init_time(files, case)
+
+    answer = order.answered(
+        {
+            "job": RUN.job,
+            "road": Road.GOOGLE.value,
+            "points": [list(point) for point in PLAIN],
+            "seconds": 60,
+            "wait": False,
+        }
+    )
+
+    assert answer == {"failure": BAD_INIT_TIME}
+    asked = _hour_requests(files)
+    assert len(asked) == 1
+    assert not any("If-Match" in req.headers for req in asked)

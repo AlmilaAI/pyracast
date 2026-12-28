@@ -71,7 +71,7 @@ _UNIT_NANOSECONDS: dict[str, int] = {
 }
 _CF_UNITS = re.compile(
     r"^(days?|hours?|minutes?|seconds?|milliseconds?|microseconds?|nanoseconds?) since "
-    r"(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)?(?:Z|\+00:00)?)$"
+    r"(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)?(?:Z|\+00:00)?)$"
 )
 # With one of these a stored number would no longer be the light itself.
 _RECODED = {"missing_value", "scale_factor", "add_offset"}
@@ -147,11 +147,13 @@ def _check_init_time(objects: StoreObjects, folder: str, run: Run) -> None:
     if not isinstance(init_note, dict) or not isinstance(init_note.get("attributes"), dict):
         raise _bad_init_time()
     attributes = init_note["attributes"]
+    calendar = attributes.get("calendar")
     if (
         any(init_note.get(name) != value for name, value in _INIT_NOTE.items())
         or attributes.get("standard_name") != "forecast_reference_time"
-        or attributes.get("calendar") not in _INIT_CALENDARS
-        or _RECODED & attributes.keys()
+        or not isinstance(calendar, str)
+        or calendar not in _INIT_CALENDARS
+        or (_RECODED | {"_FillValue"}) & attributes.keys()
     ):
         raise _bad_init_time()
     origin, unit_ns = _parse_cf_time_units(attributes.get("units"))
