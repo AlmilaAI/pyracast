@@ -356,6 +356,7 @@ def late_morning_counts(now: datetime) -> QuerySet[MethodCheck, LateMorningCount
 class LateMornings:
     count: int
     members: tuple[Member, ...]
+    last_at: datetime
 
 
 def late_mornings(now: datetime) -> dict[int, LateMornings]:
@@ -366,16 +367,24 @@ def late_mornings(now: datetime) -> dict[int, LateMornings]:
         _watched_checks(now)
         .filter(job__slot_at__in=recent, job__plant__region_id__in=counts)
         .exclude(late_days=[])
-        .values_list("job__plant__region_id", "issued")
+        .values_list("job__plant__region_id", "job__slot_at", "issued")
     )
     members: dict[int, set[str]] = {region: set() for region in counts}
-    for region, issued in checks:
+    last_at: dict[int, datetime] = {}
+    for region, slot_at, issued in checks:
+        prev = last_at.get(region)
+        if prev is None or slot_at > prev:
+            last_at[region] = slot_at
         for row in issued:
             members[region].update(
                 member for member, reason in row.get("fallbacks", {}).items() if reason in LATE
             )
     return {
-        region: LateMornings(count, tuple(member for member in Member if member in members[region]))
+        region: LateMornings(
+            count,
+            tuple(member for member in Member if member in members[region]),
+            last_at[region],
+        )
         for region, count in counts.items()
     }
 

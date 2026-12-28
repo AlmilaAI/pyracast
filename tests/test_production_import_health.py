@@ -34,7 +34,11 @@ from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants import production_import_runtime as import_runtime
 from pyracast.plants.models import Plant, ProductionImportJob
-from pyracast.platform_admin.health import summarize_health
+from pyracast.platform_admin.health import (
+    operations_diagnostics,
+    operations_history,
+    summarize_health,
+)
 from pyracast.trash import trash_region
 from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
 from tests.support.api import verified_admin
@@ -529,13 +533,20 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
 
     with timezone.override(UTC):
         summary = summarize_health(report)
-    by_key = {item.key: item for item in summary.checks}
-    assert {
-        "overdue_production_imports",
-        "interrupted_production_imports",
-        "failed_production_imports",
-    } <= set(by_key)
-    assert by_key["failed_production_imports"].recent is False
+        diagnostics = {item.key: item for item in operations_diagnostics(report)}
+        history = {item.key: item for item in operations_history(report)}
+    assert not (
+        {
+            "overdue_production_imports",
+            "interrupted_production_imports",
+            "failed_production_imports",
+        }
+        & {item.key for item in summary.checks}
+    )
+    assert "overdue_production_imports" in diagnostics
+    assert "failed_production_imports" in history
+    assert "interrupted_production_imports" not in diagnostics
+    assert "interrupted_production_imports" not in history
 
     expected_text = {
         "en": {
@@ -544,7 +555,7 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             "interrupted_label": "Interrupted production imports",
             "failed_label": "Failed production imports",
             "failed_help": (
-                "A production file could not be read in the last 7 days. Open the plant."
+                "A production file exhausted its attempts and stopped. Open the plant."
             ),
             "action_label": "Review production imports",
             "heading": "Production imports",
@@ -559,7 +570,7 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             "interrupted_label": "Kesintiye uğrayan üretim içe aktarmalar\u0131",
             "failed_label": "Başar\u0131s\u0131z üretim içe aktarmalar\u0131",
             "failed_help": (
-                "Son 7 günde bir üretim dosyas\u0131 okunamad\u0131. Santrali aç\u0131n."
+                "Bir üretim dosyas\u0131 yeniden denenmeyecek şekilde durdu. Santrali aç\u0131n."
             ),
             "action_label": "Üretim içe aktarmalar\u0131n\u0131 incele",
             "heading": "Üretim içe aktarmalar\u0131",
@@ -579,26 +590,24 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
         overview = client.get("/admin/")
         assert overview.status_code == 200
         overview_html = overview.content.decode()
-        assert text["overdue_label"] in overview_html
-        assert text["overdue_help"] in overview_html
-        assert text["interrupted_label"] in overview_html
-        assert text["failed_label"] in overview_html
-        assert text["failed_help"] in overview_html
-        assert text["action_label"] in overview_html
+        assert text["overdue_label"] not in overview_html
+        assert text["interrupted_label"] not in overview_html
+        assert text["failed_label"] not in overview_html
         assert text["forbidden_recent"] not in overview_html
         assert uploaded_file_name not in overview_html
-
-        for key in (
-            "overdue_production_imports",
-            "interrupted_production_imports",
-            "failed_production_imports",
-        ):
-            expected_url = f"/admin/operations/?issue={key}#production_imports-title"
-            assert expected_url in overview_html
 
         unfiltered = client.get("/admin/operations/")
         assert unfiltered.status_code == 200
         unfiltered_html = unfiltered.content.decode()
+        assert text["overdue_label"] in unfiltered_html
+        assert text["overdue_help"] in unfiltered_html
+        assert text["failed_label"] in unfiltered_html
+        assert text["failed_help"] in unfiltered_html
+        assert text["action_label"] in unfiltered_html
+        assert text["interrupted_label"] not in unfiltered_html
+        for key in ("overdue_production_imports", "failed_production_imports"):
+            expected_url = f"/admin/operations/?issue={key}#production_imports-title"
+            assert expected_url in unfiltered_html
         assert text["heading"] in unfiltered_html
         assert uploaded_file_name not in unfiltered_html
         assert "secret-overdue.csv" not in unfiltered_html
@@ -610,7 +619,7 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             assert str(unfiltered_rows[review_job.pk]["status_label"]) == text["status_review"]
         assert text["status_review"] in unfiltered_html
         internal_keys = {item.key for item in unfiltered.context["internal_checks"]}
-        assert "failed_production_imports" in internal_keys
+        assert "failed_production_imports" not in internal_keys
 
         filtered = client.get("/admin/operations/?issue=failed_production_imports")
         assert filtered.status_code == 200
