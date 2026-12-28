@@ -3082,12 +3082,6 @@ export interface components {
          */
         OpenLossQuestionKindEnum:
             "still_so" | "ran_over" | "reopened" | "meter_contradiction";
-        OpenOutageItemOutput: {
-            effect: components["schemas"]["CountedOutageEffectEnum"];
-            stations_out: number[];
-            /** Format: double */
-            available_dc_mw: number | null;
-        };
         OtherFigureOutput: {
             /**
              * @description What the figure assumes instead: the outage without an end is over, the one with an end goes on, or there is none.
@@ -4690,20 +4684,23 @@ export interface components {
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
         };
-        ReturnHourStatesOutput: {
-            outages: components["schemas"]["OpenOutageItemOutput"][];
-            hours: string[];
-            hourly_states: {
-                [key: string]: number;
-            }[];
-            quarter_states?: {
-                [key: string]: number;
-            }[];
+        ReturnHourChoiceOutput: {
+            value: string;
+            label: string;
+        };
+        ReturnHourOutageOutput: {
+            choice: string;
+            label: string;
+        };
+        ReturnHourTrialOutput: {
+            outages: components["schemas"]["ReturnHourOutageOutput"][];
+            choices: components["schemas"]["ReturnHourChoiceOutput"][];
+            result: components["schemas"]["PlantForecastResultOutput"];
+            plan_column: string | null;
         };
         ReturnHoursEnvelopeOutput: {
             figure_stamp: string | null;
-            return_hours:
-                components["schemas"]["ReturnHourStatesOutput"] | null;
+            trial: components["schemas"]["ReturnHourTrialOutput"] | null;
         };
         RevertIntervalOutput: {
             /** Format: date-time */
@@ -8344,6 +8341,7 @@ export interface operations {
                  *     * `60` - 60
                  */
                 resolution_minutes?: 15 | 60;
+                return_at?: string;
                 /**
                  * @description * `auto` - auto
                  *     * `best` - best

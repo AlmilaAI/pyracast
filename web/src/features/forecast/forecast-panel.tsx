@@ -1,10 +1,10 @@
 "use client";
 import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
-import { useId, type ReactNode } from "react";
-import { useFormat } from "@/lib/format/use-format";
+import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
+import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import { ContactText } from "@/ui/contact-email";
 import type { Performance } from "./comparison-figures";
@@ -13,14 +13,14 @@ import {
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
 import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
-import panelStyles from "./panel/forecast-panel.module.css";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
+    ReturnHourTrial,
     useReturnHourTrial,
-    type ReturnHourTrialView,
-} from "./panel/use-return-hour-trial";
+    type ReturnHourTrialData,
+} from "./panel/return-hour-trial";
 import {
     chartIntervals,
     daylightIntervals,
@@ -75,60 +75,13 @@ function ForecastMissing({
     );
 }
 
-function ReturnHourDisclosure({ trial }: { trial: ReturnHourTrialView }) {
-    const t = useTranslations("Forecast");
-    const baseId = useId();
-    const panelId = `${baseId}-panel`;
-    const Body = trial.Body;
-    return (
-        <div className={panelStyles.trial}>
-            <button
-                type="button"
-                className={`text-button ${panelStyles.trialToggle}`}
-                aria-expanded={trial.open}
-                aria-controls={panelId}
-                onClick={trial.toggle}
-            >
-                <span aria-hidden="true">{trial.open ? "▾" : "▸"}</span>{" "}
-                {t("tryAnotherHour")}
-            </button>
-            {trial.open &&
-                (Body ? (
-                    <Body
-                        panelId={panelId}
-                        baseId={baseId}
-                        loading={trial.loading}
-                        failed={trial.failed}
-                        states={trial.states}
-                        choices={trial.choices}
-                        selected={trial.selected}
-                        totalMwh={trial.totalMwh}
-                        onSelect={trial.select}
-                        onRetry={trial.retry}
-                    />
-                ) : (
-                    <div id={panelId}>
-                        {trial.loading && (
-                            <p className="fine" role="status">
-                                {t("trialLoading")}
-                            </p>
-                        )}
-                        {!trial.loading && trial.failed && (
-                            <p className="fine" role="alert">
-                                {t("trialFailed")}{" "}
-                                <button
-                                    type="button"
-                                    className="text-button"
-                                    onClick={trial.retry}
-                                >
-                                    {t("trialRetry")}
-                                </button>
-                            </p>
-                        )}
-                    </div>
-                ))}
-        </div>
-    );
+function trialChoiceSummary(trial: ReturnHourTrialData): string {
+    const labelOf = new Map(trial.choices.map((c) => [c.value, c.label]));
+    if (trial.outages.length === 1)
+        return labelOf.get(trial.outages[0]!.choice) ?? "";
+    return trial.outages
+        .map((o) => `${o.label}: ${labelOf.get(o.choice) ?? ""}`)
+        .join(", ");
 }
 
 function intervalTimeBounds(
@@ -179,15 +132,11 @@ export function ForecastPanel({
             : day.kind === "issued"
               ? day.result
               : day.value;
-    const intervals: Interval[] = figure?.intervals ?? [];
-    const baseRows =
-        day.kind === "issued" ? forecastIntervals(forecast) : intervals;
     const isQuarter = figure?.resolution_minutes === 15;
     const trial = useReturnHourTrial({
         forecast,
         issued: day.kind === "issued",
         resolutionMinutes: isQuarter ? 15 : 60,
-        baseRows,
         onRefresh,
     });
 
@@ -201,14 +150,26 @@ export function ForecastPanel({
         );
     }
 
+    const displayForecast: Forecast = trial.data
+        ? {
+              ...forecast,
+              other_figure: {
+                  assumption: "outage_over",
+                  result: trial.data.result,
+              },
+          }
+        : forecast;
+    const intervals: Interval[] = figure.intervals ?? [];
+    const allRows =
+        day.kind === "issued" ? forecastIntervals(displayForecast) : intervals;
     const other =
-        day.kind === "issued" ? (forecast.other_figure ?? null) : null;
-    const otherName = trial.summary
+        day.kind === "issued" ? (displayForecast.other_figure ?? null) : null;
+    const otherName = trial.data
         ? t("trial")
         : other && t(OTHER_FIGURE[other.assumption]);
     const hourGroups = isQuarter
         ? quarterHourGroups(
-              trial.rows,
+              allRows,
               {
                   date: forecast.date,
                   timezone: forecast.timezone,
@@ -220,10 +181,10 @@ export function ForecastPanel({
         : undefined;
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
-        : chartIntervals(trial.rows, intervals);
+        : chartIntervals(allRows, intervals);
     const time = format.intervals(
         forecast.timezone,
-        intervalTimeBounds(isQuarter, figure, trial.rows, rows, hourGroups),
+        intervalTimeBounds(isQuarter, figure, allRows, rows, hourGroups),
     );
     const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
 
@@ -231,18 +192,25 @@ export function ForecastPanel({
         <>
             {day.kind === "issued" ? (
                 <ForecastSummary
-                    forecast={forecast}
+                    forecast={displayForecast}
                     retrying={retrying}
                     refreshing={refreshing}
                     readFailed={readFailed}
                     productionFromFiles={productionFromFiles}
-                    result={forecastResult(forecast) ?? day.result}
+                    result={forecastResult(displayForecast) ?? day.result}
                     otherName={otherName}
-                    trial={trial.summary}
+                    trial={
+                        trial.data
+                            ? {
+                                  planText: trial.data.plan_column,
+                                  choiceSummary: trialChoiceSummary(trial.data),
+                              }
+                            : null
+                    }
                     pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
                     onRefresh={onRefresh}
-                    onTrialConflict={trial.invalidate}
+                    onTrialConflict={trial.close}
                 />
             ) : (
                 <RetrospectiveSummary
@@ -256,7 +224,17 @@ export function ForecastPanel({
                     pastDay={pastDay}
                 />
             )}
-            {trial.allowed && <ReturnHourDisclosure trial={trial} />}
+            {trial.allowed && (
+                <ReturnHourTrial
+                    open={trial.open}
+                    loading={trial.loading}
+                    failed={trial.failed}
+                    trial={trial.data}
+                    onToggle={trial.toggle}
+                    onSelect={trial.select}
+                    onRetry={trial.retry}
+                />
+            )}
             {afterTotal}
             {rows.length > 0 && (
                 <ForecastChart

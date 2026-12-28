@@ -2263,7 +2263,7 @@
         200,
         {
           "figure_stamp": null,
-          "return_hours": null
+          "trial": null
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -5845,7 +5845,7 @@
         200,
         {
           "figure_stamp": null,
-          "return_hours": null
+          "trial": null
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [

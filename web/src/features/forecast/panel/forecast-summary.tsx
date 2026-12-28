@@ -1,5 +1,4 @@
 "use client";
-import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
@@ -19,6 +18,7 @@ import type { PastDayComparison } from "../past-day-comparison";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
 import { needsLongerFile, planColumn } from "../day-forecast";
+import { DayOutages } from "./day-outages";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
@@ -34,11 +34,6 @@ import {
     unknownScenarioIncident,
     type ForecastResult,
 } from "./model";
-
-const DayOutages = dynamic(
-    () => import("./day-outages").then((module) => module.DayOutages),
-    { loading: () => null },
-);
 
 const forecastExportPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/";
@@ -179,8 +174,7 @@ export function ForecastHeading({
     );
 }
 
-export type ActiveTrialSummary = {
-    totalMwh: number;
+type ActiveTrialSummary = {
     planText: string | null;
     choiceSummary: string;
 };
@@ -224,9 +218,7 @@ export function ForecastSummary({
     const state =
         stopped && figure.energy === 0 ? null : forecast.assumed_state;
     const other = forecast.other_figure ?? null;
-    const otherFigure = trial
-        ? { noDaylight: false, partial: false, energy: trial.totalMwh }
-        : dayFigure(other?.result);
+    const otherFigure = dayFigure(other?.result);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
     const showCopyPlan =

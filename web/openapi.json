@@ -4324,6 +4324,15 @@
                     },
                     {
                         "in": "query",
+                        "name": "return_at",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^\\d+(,\\d+){0,2}$",
+                            "minLength": 1
+                        }
+                    },
+                    {
+                        "in": "query",
                         "name": "selection_mode",
                         "schema": {
                             "enum": ["auto", "best"],
@@ -13271,27 +13280,6 @@
                 "type": "string",
                 "description": "* `still_so` - Still so\n* `ran_over` - Ran over\n* `reopened` - Reopened by the meter\n* `meter_contradiction` - Meter contradicts outage"
             },
-            "OpenOutageItemOutput": {
-                "type": "object",
-                "properties": {
-                    "effect": {
-                        "$ref": "#/components/schemas/CountedOutageEffectEnum"
-                    },
-                    "stations_out": {
-                        "type": "array",
-                        "items": {
-                            "type": "integer",
-                            "minimum": 1
-                        }
-                    },
-                    "available_dc_mw": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    }
-                },
-                "required": ["available_dc_mw", "effect", "stations_out"]
-            },
             "OtherFigureOutput": {
                 "type": "object",
                 "properties": {
@@ -17652,44 +17640,54 @@
                 },
                 "required": ["assumed_state", "forecast_basis"]
             },
-            "ReturnHourStatesOutput": {
+            "ReturnHourChoiceOutput": {
+                "type": "object",
+                "properties": {
+                    "value": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    }
+                },
+                "required": ["label", "value"]
+            },
+            "ReturnHourOutageOutput": {
+                "type": "object",
+                "properties": {
+                    "choice": {
+                        "type": "string"
+                    },
+                    "label": {
+                        "type": "string"
+                    }
+                },
+                "required": ["choice", "label"]
+            },
+            "ReturnHourTrialOutput": {
                 "type": "object",
                 "properties": {
                     "outages": {
                         "type": "array",
                         "items": {
-                            "$ref": "#/components/schemas/OpenOutageItemOutput"
+                            "$ref": "#/components/schemas/ReturnHourOutageOutput"
                         }
                     },
-                    "hours": {
+                    "choices": {
                         "type": "array",
                         "items": {
-                            "type": "string",
-                            "format": "date-time"
+                            "$ref": "#/components/schemas/ReturnHourChoiceOutput"
                         }
                     },
-                    "hourly_states": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "number",
-                                "format": "double"
-                            }
-                        }
+                    "result": {
+                        "$ref": "#/components/schemas/PlantForecastResultOutput"
                     },
-                    "quarter_states": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "number",
-                                "format": "double"
-                            }
-                        }
+                    "plan_column": {
+                        "type": "string",
+                        "nullable": true
                     }
                 },
-                "required": ["hourly_states", "hours", "outages"]
+                "required": ["choices", "outages", "plan_column", "result"]
             },
             "ReturnHoursEnvelopeOutput": {
                 "type": "object",
@@ -17698,16 +17696,16 @@
                         "type": "string",
                         "nullable": true
                     },
-                    "return_hours": {
+                    "trial": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ReturnHourStatesOutput"
+                                "$ref": "#/components/schemas/ReturnHourTrialOutput"
                             }
                         ],
                         "nullable": true
                     }
                 },
-                "required": ["figure_stamp", "return_hours"]
+                "required": ["figure_stamp", "trial"]
             },
             "RevertIntervalOutput": {
                 "type": "object",

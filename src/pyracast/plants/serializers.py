@@ -1117,6 +1117,13 @@ class PlantForecastExportQuery(PlantForecastQuery):
     expected_stamp = serializers.RegexField(r"^[0-9a-f]{16}$", required=False)
 
 
+class PlantReturnHoursQuery(PlantForecastExportQuery):
+    return_at = serializers.RegexField(r"^\d+(,\d+){0,2}$", required=False)
+
+    def validate_return_at(self, value: str) -> tuple[int, ...]:
+        return tuple(int(part) for part in value.split(","))
+
+
 class RetrospectiveIntervalOutput(serializers.Serializer[dict[str, Any]]):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
@@ -1346,26 +1353,30 @@ class DayOutageOutput(serializers.Serializer[dict[str, Any]]):
     available_dc_mw = serializers.FloatField(allow_null=True)
 
 
-class OpenOutageItemOutput(serializers.Serializer[dict[str, Any]]):
-    effect = serializers.ChoiceField(choices=COUNTED_OUTAGE_EFFECTS)
-    stations_out = serializers.ListField(child=serializers.IntegerField(min_value=1))
-    available_dc_mw = serializers.FloatField(allow_null=True)
+class ReturnHourChoiceOutput(serializers.Serializer[dict[str, Any]]):
+    value = serializers.CharField()
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        return {**super().get_fields(), "label": serializers.CharField()}
 
 
-class ReturnHourStatesOutput(serializers.Serializer[dict[str, Any]]):
-    outages = OpenOutageItemOutput(many=True)
-    hours = serializers.ListField(child=serializers.DateTimeField())
-    hourly_states = serializers.ListField(
-        child=serializers.DictField(child=serializers.FloatField())
-    )
-    quarter_states = serializers.ListField(
-        child=serializers.DictField(child=serializers.FloatField()), required=False
-    )
+class ReturnHourOutageOutput(serializers.Serializer[dict[str, Any]]):
+    choice = serializers.CharField()
+
+    def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:
+        return {**super().get_fields(), "label": serializers.CharField()}
+
+
+class ReturnHourTrialOutput(serializers.Serializer[dict[str, Any]]):
+    outages = ReturnHourOutageOutput(many=True)
+    choices = ReturnHourChoiceOutput(many=True)
+    result = PlantForecastResultOutput()
+    plan_column = serializers.CharField(allow_null=True)
 
 
 class ReturnHoursEnvelopeOutput(serializers.Serializer[dict[str, Any]]):
     figure_stamp = serializers.CharField(allow_null=True)
-    return_hours = ReturnHourStatesOutput(allow_null=True)
+    trial = ReturnHourTrialOutput(allow_null=True)
 
 
 class PlantForecastOutput(SelectedForecastEnvelope):

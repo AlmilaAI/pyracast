@@ -1295,15 +1295,16 @@ def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_u
 
     rh_resp = client_a.get(
         f"{return_url}&expected_stamp={a_forecast['figure_stamp']}",
+        HTTP_ACCEPT_LANGUAGE="tr",
     )
     assert rh_resp.status_code == 200
-    rh = rh_resp.json()["return_hours"]
-    assert rh is not None
-    assert len(rh["outages"]) == 1
-    assert len(rh["hours"]) > 0
-    assert len(rh["hourly_states"]) == 2
+    trial = rh_resp.json()["trial"]
+    assert trial is not None
+    assert len(trial["outages"]) == 1
+    assert len(trial["choices"]) > 1
+    assert trial["outages"][0]["choice"] == "0"
 
-    # Compare every choice against the Excel workbook's Table sheet to the digit.
+    # Compare every server-evaluated choice against the workbook's Table sheet to the digit.
     xlsx_resp = client_a.get(export_url, HTTP_ACCEPT_LANGUAGE="tr")
     assert xlsx_resp.status_code == 200
     wb = load_workbook(BytesIO(xlsx_resp.content), data_only=False)
@@ -1316,23 +1317,49 @@ def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_u
         assert isinstance(raw, int | float)
         return float(raw)
 
-    excel_hours_s0 = [_cell_float(idx + 2, 4) for idx in range(len(rh["hours"]))]
-    excel_hours_s1 = [_cell_float(idx + 2, 5) for idx in range(len(rh["hours"]))]
-    for threshold in range(len(rh["hours"])):
-        page_hours = [
-            rh["hourly_states"][1 if threshold > h_idx else 0][hour_iso] * scale
-            for h_idx, hour_iso in enumerate(rh["hours"])
-        ]
+    lit_count = len(trial["choices"]) - 1
+    excel_hours_s0 = [_cell_float(idx + 2, 4) for idx in range(lit_count)]
+    excel_hours_s1 = [_cell_float(idx + 2, 5) for idx in range(lit_count)]
+    daylight_windows = trial["result"]["daylight"]["windows"]
+    lit_starts = [
+        row["start"]
+        for row in trial["result"]["intervals"]
+        if any(
+            datetime.fromisoformat(row["start"]) < datetime.fromisoformat(w["end"])
+            and datetime.fromisoformat(row["end"]) > datetime.fromisoformat(w["start"])
+            for w in daylight_windows
+        )
+    ]
+    assert len(lit_starts) == lit_count
+
+    for choice_idx in range(len(trial["choices"])):
+        choice_resp = client_a.get(
+            f"{return_url}&expected_stamp={a_forecast['figure_stamp']}&return_at={choice_idx}",
+            HTTP_ACCEPT_LANGUAGE="tr",
+        )
+        assert choice_resp.status_code == 200
+        chosen = choice_resp.json()["trial"]
+        assert chosen["outages"][0]["choice"] == str(choice_idx)
+        by_start = {row["start"]: row["energy_mwh"] for row in chosen["result"]["intervals"]}
+        threshold = 0 if choice_idx == 0 else choice_idx - 1
+        page_hours = [by_start[start] * scale for start in lit_starts]
         excel_hours = [
             excel_hours_s1[h_idx] if threshold > h_idx else excel_hours_s0[h_idx]
-            for h_idx in range(len(rh["hours"]))
+            for h_idx in range(lit_count)
         ]
-        assert [round(v, units.hourly_decimals) for v in page_hours] == [
-            round(v, units.hourly_decimals) for v in excel_hours
+        assert [units.round_hourly(v / scale) for v in page_hours] == [
+            units.round_hourly(v / scale) for v in excel_hours
         ]
-        assert round(fsum(page_hours), units.summary_decimals) == round(
-            fsum(excel_hours), units.summary_decimals
-        )
+        assert units.round_summary(
+            chosen["result"]["daylight"]["energy_mwh"]
+        ) == units.round_summary(fsum(excel_hours) / scale)
+        plan_lines = chosen["plan_column"].splitlines()
+        assert len(plan_lines) == 24
+        assert all("," in line for line in plan_lines)
+
+    # Invalid return_at index returns 400.
+    bad_resp = client_a.get(f"{return_url}&return_at=99")
+    assert bad_resp.status_code == 400
 
     # Record, mail and another user's page remain completely unchanged.
     assert IncidentRevision.objects.count() == revisions_before
@@ -1354,7 +1381,7 @@ def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_u
     # Once ended with a stated end, return hours are no longer offered.
     after_forecast = client_a.get(forecast_url).json()
     assert after_forecast["return_hours_available"] is False
-    assert client_a.get(return_url).json()["return_hours"] is None
+    assert client_a.get(return_url).json()["trial"] is None
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1375,7 +1402,7 @@ def test_without_outage_forecast_offers_no_trial_and_day_outages_filters_accurat
     assert (
         client.get(
             f"{scope}/plants/{row.plant_id}/forecast/return-hours/?date={TOMORROW.isoformat()}"
-        ).json()["return_hours"]
+        ).json()["trial"]
         is None
     )
 
@@ -1494,7 +1521,7 @@ def test_hourly_fallback_stamp_matches_return_hours_and_export(morning: Morning)
         f"&expected_stamp={stamp}"
     )
     assert rh_60.status_code == 200, rh_60.content
-    assert rh_60.json()["return_hours"] is not None
+    assert rh_60.json()["trial"] is not None
 
     rh_15 = client.get(
         f"{base}/return-hours/?date={TOMORROW.isoformat()}&resolution_minutes=15"
@@ -1506,3 +1533,36 @@ def test_hourly_fallback_stamp_matches_return_hours_and_export(morning: Morning)
         f"{base}/export/?date={TOMORROW.isoformat()}&resolution_minutes=60&expected_stamp={stamp}"
     )
     assert export_60.status_code == 200, export_60.content
+
+
+def test_return_hour_trial_uses_fsum_on_half_up_rounding_boundary() -> None:
+    from pyracast.notifications.forecast_export import forecast_return_hour_trial
+    from pyracast.plants.display_units import display_units_for
+
+    units = display_units_for(20.0, "licensed")
+    hours = [f"2026-04-20T0{h}:00:00+00:00" for h in range(3, 10)]
+    state0 = dict.fromkeys(hours, 10.035)
+    state1 = dict.fromkeys(hours, 0.0)
+    outlook = {
+        "date": "2026-04-20",
+        "timezone": "Europe/Istanbul",
+        "result": {
+            "resolution_minutes": 60,
+            "intervals": [
+                {"start": h, "end": f"2026-04-20T{int(h[11:13]) + 1:02d}:00:00+00:00"}
+                for h in hours
+            ],
+            "daylight": {"status": "normal", "windows": []},
+        },
+        "return_hours": {
+            "outages": [{"effect": "plant_stopped", "stations_out": [], "available_dc_mw": None}],
+            "hours": hours,
+            "hourly_states": [state0, state1],
+            "quarter_states": [],
+        },
+        "export_meta": {"display_units": units.as_dict()},
+    }
+    trial = forecast_return_hour_trial(outlook, return_at=(0,), language="tr")
+    assert trial is not None
+    # Naive float addition of 7 * 10.035 yields 70.24499999999999 (-> 70.24); fsum yields 70.25.
+    assert units.round_summary(trial["result"]["energy_mwh"]) == 70.25  # type: ignore[index]
