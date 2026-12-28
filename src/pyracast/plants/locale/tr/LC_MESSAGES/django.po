@@ -218,6 +218,12 @@ msgstr "Şebeke seviyesini düzelt"
 msgid "Coverage"
 msgstr "Kapsam"
 
+msgid "Crew"
+msgstr "Ekip"
+
+msgid "Crew and machine"
+msgstr "Ekip ve makine"
+
 msgid "Curtailed"
 msgstr "Kısıldı"
 
@@ -581,6 +587,9 @@ msgstr "Lisanslı"
 msgid "Lost support is not calculated."
 msgstr "Destek kaybı hesaplanmadı."
 
+msgid "Machine or robot"
+msgstr "Makine veya robot"
+
 msgid "Maintenance"
 msgstr "Bakım"
 
@@ -604,6 +613,9 @@ msgstr "Birden fazla"
 
 msgid "Multiple arrays"
 msgstr "Çoklu dizi"
+
+msgid "Natural melting or sliding only"
+msgstr "Yalnızca doğal erime veya kayma"
 
 msgid "Net export"
 msgstr "Şebekeye verilen enerji"
@@ -911,6 +923,9 @@ msgstr "Tek eksenli takip"
 msgid "Size"
 msgstr "Büyüklük"
 
+msgid "Snow clearing changed"
+msgstr "Kar temizleme yöntemi değiştirildi"
+
 msgid "So far"
 msgstr "Şimdiye kadar"
 
@@ -1067,6 +1082,9 @@ msgstr "İletim"
 
 msgid "Türkiye time (UTC+3)"
 msgstr "Türkiye saati (UTC+3)"
+
+msgid "Unknown"
+msgstr "Bilinmiyor"
 
 msgid "Unlicensed"
 msgstr "Lisanssız"

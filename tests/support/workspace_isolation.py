@@ -172,6 +172,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import change_production
 from pyracast.plants.regime import latest_regime, regime_rows
+from pyracast.plants.snow_clearing import clearing_details
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from pyracast.trash import restore_region, trash_region
@@ -1719,6 +1720,16 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
         unknown=INVALID,
     ),
+    (PLANT + "snow-clearing/", "GET"): read(PLANT_SLOTS),
+    (PLANT + "snow-clearing/", "PUT"): write(
+        PLANT_SLOTS,
+        body(
+            lambda pair, _values: {
+                "version": clearing_details(pair.b.plant).version,
+                "declaration": "crew",
+            }
+        ),
+    ),
     (PLANT + "forecast-interval/", "PUT"): write(
         PLANT_SLOTS,
         body(lambda _pair, _values: {"forecast_interval_minutes": 15}),
@@ -2121,6 +2132,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
             {"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION, "return_at": TIME}
         ),
     ),
+    **_noted(PLANT + "snow-clearing/", "PUT", _body({"/version": VERSION})),
     **_noted(PLANT + "forecast-interval/", "PUT", _body({"/forecast_interval_minutes": TIME})),
     **_noted(
         CANDIDATE + "confirm/", "POST", INCIDENT_FORM | _body({"/expected_revision": VERSION})

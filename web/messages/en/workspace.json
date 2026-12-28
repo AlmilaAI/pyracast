@@ -360,6 +360,18 @@
         "settings": "Settings",
         "plantSettings": "Plant settings",
         "technicalDetails": "Technical details",
+        "snow": {
+            "method": "Usual snow clearing",
+            "title": "How is snow usually cleared from the panels?",
+            "unanswered": "No answer",
+            "machine": "Machine or robot",
+            "crew": "Crew",
+            "both": "Crew and machine",
+            "natural_only": "Natural melting or sliding only",
+            "unknown": "Unknown",
+            "fromSource": "Use published method ({practice})",
+            "source": "Source ({date})"
+        },
         "forecastInterval": "Forecast period",
         "forecastIntervalHourly": "Hourly",
         "forecastIntervalQuarter": "15-minute",

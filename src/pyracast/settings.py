@@ -290,6 +290,7 @@ SPECTACULAR_SETTINGS = {
         "BaselineSourceKindEnum": "pyracast.change_requests.models.BaselineSourceKind",
         "DispatcherPhaseEnum": "pyracast.orchestration.models.DispatcherPhase",
         "MeasurementBasisEnum": "pyracast.plants.models.MeasurementBasis",
+        "SnowClearingEnum": "pyracast.plants.models.SnowClearing",
         "MountingTypeEnum": "pyracast.plants.models.MountingType",
         "ArrayPlacementEnum": "pyracast.plants.models.ArrayPlacement",
         "MountKindEnum": "pyracast.plants.models.MountKind",

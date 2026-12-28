@@ -37,6 +37,7 @@ The person who enters an outage is often not the one who files the plan: name wh
 | Agreement power, export limiter (unlicensed) | kW from the connection agreement; kW setting | Whether a limiter exists |
 | Stations | Count of "trafo köşkü"; "inverter sayısı" may mean hundreds of string inverters | - |
 | Tilt, direction | Per roof face; compass word, or degrees with the convention stated (reports: south 0, west +90) | Often |
+| Snow on panels | Usual clearing by machine, crew, both or natural melting and sliding | Routine washing and equipment ownership do not establish snow practice |
 | Tracker | Axis, row pitch in metres | Limit angle, backtracking |
 | Module | Brand, watt class, bifacial | Temperature coefficient |
 | A production file | Settlement meter or inverter portal; whether its hour marks the start or the end, with an example row | Often |

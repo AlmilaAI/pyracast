@@ -3,6 +3,10 @@
 Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Technical details
+- Workspace admins and editing support can record the usual way snow is cleared. An explicit unknown
+  overrides published evidence. Clearing the answer restores any dated site evidence for the connected
+  EIC. A new connection revision or disconnection starts a separate answer, even at the same code.
+  This describes routine practice and has no effect on forecasts, outages or mail.
 - Changes append an immutable configuration revision holding meter point and production start; stale saves fail,
   name-only edits append none, and suspended plants refuse edits.
 - Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all

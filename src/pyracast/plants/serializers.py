@@ -83,6 +83,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     SchemeKind,
     SellerKind,
+    SnowClearing,
     StorageCoupling,
     ThermalClass,
     ValueSource,
@@ -119,6 +120,7 @@ from pyracast.plants.registration_rules import (
     SiteEquipmentChoice,
     ZeroExportDevice,
 )
+from pyracast.plants.snow_clearing import ClearingDetails
 
 type Allowlist = Mapping[str, "Allowlist | None"]
 
@@ -771,6 +773,23 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
             "created_at",
         )
         read_only_fields = fields
+
+
+class SnowClearingInput(InputSerializer):
+    version = serializers.CharField(max_length=64)
+    declaration = serializers.ChoiceField(choices=SnowClearing.choices, allow_null=True)
+
+
+class SnowClearingEvidenceOutput(serializers.Serializer[dict[str, Any]]):
+    practice = serializers.ChoiceField(choices=SnowClearing.choices)
+    source = serializers.URLField()  # type: ignore[assignment]
+    as_of = serializers.DateField()
+
+
+class SnowClearingOutput(serializers.Serializer[ClearingDetails]):
+    version = serializers.CharField()
+    declaration = serializers.ChoiceField(choices=SnowClearing.choices, allow_null=True)
+    evidence = SnowClearingEvidenceOutput(allow_null=True)
 
 
 class PlantForecastIntervalInput(InputSerializer):

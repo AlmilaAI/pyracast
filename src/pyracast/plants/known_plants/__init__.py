@@ -11,6 +11,13 @@ from pyracast.eic import normalize_eic
 
 
 @dataclass(frozen=True, slots=True)
+class SnowClearingEvidence:
+    practice: str
+    source: str
+    as_of: date
+
+
+@dataclass(frozen=True, slots=True)
 class KnownPlantFacts:
     eic: str
     name: str | None = None
@@ -26,6 +33,7 @@ class KnownPlantFacts:
     seller: str | None = None
     scheme: str | None = None
     scheme_ends_on: date | None = None
+    snow_clearing: SnowClearingEvidence | None = None
     sources: tuple[str, ...] = ()
 
 
@@ -36,6 +44,7 @@ class KnownPlantCatalog:
 
 
 def _facts(entry: Mapping[str, Any]) -> KnownPlantFacts:
+    snow = entry.get("snow_clearing")
     return KnownPlantFacts(
         eic=entry["eic"],
         name=entry.get("name"),
@@ -57,6 +66,11 @@ def _facts(entry: Mapping[str, Any]) -> KnownPlantFacts:
         scheme_ends_on=(
             date.fromisoformat(entry["scheme_ends_on"]) if "scheme_ends_on" in entry else None
         ),
+        snow_clearing=SnowClearingEvidence(
+            snow["practice"], snow["source"], date.fromisoformat(snow["as_of"])
+        )
+        if snow
+        else None,
         sources=tuple(entry["sources"]),
     )
 

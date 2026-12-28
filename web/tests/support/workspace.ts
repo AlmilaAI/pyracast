@@ -705,6 +705,12 @@ export async function mockApi(
                 forecast_reasons: [],
                 unavailable_reason: "forecast_unavailable",
             });
+        else if (path.endsWith("/snow-clearing/") && method === "GET")
+            data = answer("SnowClearingOutput", {
+                version: "21.0.0",
+                declaration: null,
+                evidence: null,
+            });
         else if (path.endsWith("/code/"))
             data = answer("PlantCodeOutput", {
                 version: "v0",

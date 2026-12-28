@@ -80,6 +80,9 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "declaration",
+    "evidence",
+    "practice",
     "above_capacity",
     "any_rate_not_final",
     "article",

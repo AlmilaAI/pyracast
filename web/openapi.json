@@ -7715,6 +7715,212 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/snow-clearing/": {
+            "get": {
+                "operationId": "tenants_regions_plants_snow_clearing_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SnowClearingOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "tenants_regions_plants_snow_clearing_update",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SnowClearingInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/SnowClearingOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/reminders/": {
             "get": {
                 "operationId": "tenants_regions_reminders_retrieve",
@@ -14491,10 +14697,11 @@
                     "production_changed",
                     "outage_history_rechecked",
                     "regime_changed",
+                    "snow_clearing_changed",
                     "forecast_interval_changed"
                 ],
                 "type": "string",
-                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `forecast_interval_changed` - Forecast interval changed"
+                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `snow_clearing_changed` - Snow clearing changed\n* `forecast_interval_changed` - Forecast interval changed"
             },
             "PlantForecastIntervalInput": {
                 "type": "object",
@@ -18517,6 +18724,77 @@
                     "production_start",
                     "site_equipment"
                 ]
+            },
+            "SnowClearingEnum": {
+                "enum": ["machine", "crew", "both", "natural_only", "unknown"],
+                "type": "string",
+                "description": "* `machine` - Machine or robot\n* `crew` - Crew\n* `both` - Crew and machine\n* `natural_only` - Natural melting or sliding only\n* `unknown` - Unknown"
+            },
+            "SnowClearingEvidenceOutput": {
+                "type": "object",
+                "properties": {
+                    "practice": {
+                        "$ref": "#/components/schemas/SnowClearingEnum"
+                    },
+                    "source": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "as_of": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": ["as_of", "practice", "source"]
+            },
+            "SnowClearingInput": {
+                "type": "object",
+                "properties": {
+                    "version": {
+                        "type": "string",
+                        "maxLength": 64
+                    },
+                    "declaration": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SnowClearingEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    }
+                },
+                "required": ["declaration", "version"]
+            },
+            "SnowClearingOutput": {
+                "type": "object",
+                "properties": {
+                    "version": {
+                        "type": "string"
+                    },
+                    "declaration": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SnowClearingEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "evidence": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/SnowClearingEvidenceOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": ["declaration", "evidence", "version"]
             },
             "SourceKindEnum": {
                 "enum": ["earlier_entered", "meter"],

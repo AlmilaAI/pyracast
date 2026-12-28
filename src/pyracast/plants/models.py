@@ -74,6 +74,14 @@ class ObservationQuality(models.TextChoices):
     INVALID = "invalid", "Invalid"
 
 
+class SnowClearing(models.TextChoices):
+    MACHINE = "machine", gettext_lazy("Machine or robot")
+    CREW = "crew", gettext_lazy("Crew")
+    BOTH = "both", gettext_lazy("Crew and machine")
+    NATURAL_ONLY = "natural_only", gettext_lazy("Natural melting or sliding only")
+    UNKNOWN = "unknown", gettext_lazy("Unknown")
+
+
 class PlantEventAction(models.TextChoices):
     CAPACITY_CHANGED = "capacity_changed", gettext_lazy("Capacity changed")
     SUBMISSION_SAVED = "submission_saved", gettext_lazy("Submission saved")
@@ -108,6 +116,7 @@ class PlantEventAction(models.TextChoices):
         "regime_evidence_recorded",
         gettext_lazy("Licence or connection evidence recorded"),
     )
+    SNOW_CLEARING_CHANGED = "snow_clearing_changed", gettext_lazy("Snow clearing changed")
     FORECAST_INTERVAL_CHANGED = (
         "forecast_interval_changed",
         gettext_lazy("Forecast interval changed"),
@@ -199,6 +208,9 @@ class Plant(models.Model):
     stop_judgement_dispatched_at = models.DateTimeField(null=True, blank=True)
     # The first moment whose readings or capacity no judgement of stops has seen yet.
     stop_evidence_changed_since = models.DateTimeField(null=True, blank=True)
+    snow_clearing = models.CharField(max_length=12, choices=SnowClearing, null=True)
+    snow_clearing_run = models.IntegerField(null=True, blank=True)
+    snow_clearing_revision = models.PositiveIntegerField(default=0, db_default=0)
     forecast_interval_minutes = models.SmallIntegerField(
         default=DEFAULT_FORECAST_INTERVAL_MINUTES,
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -225,6 +237,16 @@ class Plant(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("id", "region"), name="%(class)s_id_region_uniq"),
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
+            choices_check("snow_clearing", SnowClearing),
+            models.CheckConstraint(
+                condition=Q(snow_clearing__isnull=True, snow_clearing_run__isnull=True)
+                | Q(
+                    snow_clearing__isnull=False,
+                    snow_clearing_run__isnull=False,
+                    snow_clearing_revision__gt=0,
+                ),
+                name="plant_snow_clearing_run_chk",
+            ),
             models.CheckConstraint(
                 condition=Q(forecast_interval_minutes__in=FORECAST_INTERVAL_MINUTES),
                 name="%(class)s_forecast_interval_chk",

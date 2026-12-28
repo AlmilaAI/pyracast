@@ -7,6 +7,7 @@ from typing import Any
 from pyracast.eic import AcceptedEic, check_eic
 from pyracast.plants.capacity import check_production_start
 from pyracast.plants.known_plants import known_plant, load_known_plants
+from pyracast.plants.models import SnowClearing
 from pyracast.plants.regime import ENDING_SCHEMES, LICENSED_SCHEMES, LICENSED_SELLERS
 from pyracast.plants.registration_rules import (
     MountCard,
@@ -34,6 +35,7 @@ ALLOWED_KEYS = frozenset(
         "seller",
         "scheme",
         "scheme_ends_on",
+        "snow_clearing",
         "sources",
     }
 )
@@ -100,6 +102,14 @@ def test_every_entry_follows_schema_and_domain_invariants() -> None:
         assert len(sources) > 0
         assert all(isinstance(s, str) and s.strip() for s in sources)
         assert all("transitionzero" not in s.lower() and "tz-sam" not in s.lower() for s in sources)
+
+        if "snow_clearing" in plant:
+            evidence = plant["snow_clearing"]
+            assert set(evidence) == {"practice", "source", "as_of"}
+            assert evidence["practice"] in SnowClearing.values
+            assert evidence["practice"] != SnowClearing.UNKNOWN
+            assert evidence["source"].startswith("https://")
+            assert date.fromisoformat(evidence["as_of"]) <= as_of
 
         if "province" in plant:
             assert isinstance(plant["province"], str)

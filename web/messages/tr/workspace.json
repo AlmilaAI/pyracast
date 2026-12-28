@@ -360,6 +360,18 @@
         "settings": "Ayarlar",
         "plantSettings": "Santral ayarları",
         "technicalDetails": "Teknik bilgiler",
+        "snow": {
+            "method": "Kar temizleme yöntemi",
+            "title": "Panellerdeki kar genellikle nasıl temizlenir?",
+            "unanswered": "Yanıt yok",
+            "machine": "Makine veya robotla",
+            "crew": "Ekiple",
+            "both": "Ekip ve makineyle",
+            "natural_only": "Kendiliğinden erir veya kayar",
+            "unknown": "Bilinmiyor",
+            "fromSource": "Yayımlanan yöntemi kullan ({practice})",
+            "source": "Kaynak ({date})"
+        },
         "forecastInterval": "Tahmin periyodu",
         "forecastIntervalHourly": "Saatlik",
         "forecastIntervalQuarter": "15 dakikalık",
