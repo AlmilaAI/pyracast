@@ -1366,9 +1366,12 @@ def test_foreground_projection_precedes_history_in_queue_and_mid_batch(
     )
     assert yesterday_job.requirement_id is not None
     yesterday_req = MeterRequirement.objects.get(pk=yesterday_job.requirement_id)
+    from tests.support.job_states import seed_completed_meter_history
+
     # Leave only yesterday's foreground requirement plus background history pending.
-    MeterRequirement.objects.filter(background=False).exclude(pk=yesterday_req.pk).update(
-        status="completed"
+    seed_completed_meter_history(
+        MeterRequirement.objects.filter(background=False).exclude(pk=yesterday_req.pk),
+        now=next_night,
     )
     hist_1, hist_2 = list(
         MeterRequirement.objects.filter(background=True, status="pending").order_by("pk")[:2]
