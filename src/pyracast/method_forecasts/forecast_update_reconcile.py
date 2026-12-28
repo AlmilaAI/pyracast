@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -82,17 +83,36 @@ def _remaining(deadline: float) -> int:
     return milliseconds
 
 
+@dataclass(slots=True)
+class _ForwardLockBudget:
+    # Both assessments share this allowance. A meter can hold the region while we hold the tenant.
+    remaining_seconds: float = 0.250
+    until: float | None = None
+
+    def acquire(self, plant: Plant, deadline: float) -> Plant | None:
+        self.until = min(deadline, time.monotonic() + self.remaining_seconds)
+        try:
+            locked = lock_plant_for_forecast(plant.region.tenant_id, plant.region_id, plant.pk)
+            _remaining(self.until)
+            return locked
+        finally:
+            self.remaining_seconds = self.until - time.monotonic()
+            self.until = None
+
+
 @contextmanager
-def _bounded(deadline: float) -> Iterator[None]:
+def _bounded(deadline: float, locks: _ForwardLockBudget | None = None) -> Iterator[None]:
     def run(
         execute: Callable[..., Any], sql: str, params: object, many: bool, context: dict[str, Any]
     ) -> Any:
         if not sql.startswith(("ROLLBACK", "RELEASE")):
-            left = _remaining(deadline)
+            until = locks.until if locks else None
+            left = _remaining(deadline if until is None else until)
+            lock_limit = RECONCILE_LOCK_MILLISECONDS if until is None else left
             execute(
                 "SELECT set_config('statement_timeout', %s, true), "
                 "set_config('lock_timeout', %s, true)",
-                (str(left), str(RECONCILE_LOCK_MILLISECONDS)),
+                (str(left), str(lock_limit)),
                 False,
                 context,
             )
@@ -399,15 +419,12 @@ def _reconcile_one_plant(plant: Plant, now: datetime, *, deadline: float | None 
         return False
 
 
-def reconcile_forward_plant(
-    plant_id: int,
-    now: datetime | None = None,
-) -> bool:
-    """Assess only today and tomorrow after a person's commit; older days wait for the round."""
-    moment = timezone.now() if now is None else now
-    deadline = time.monotonic() + FAST_RECONCILE_SECONDS
+def _reconcile_forward_once(
+    plant_id: int, moment: datetime, deadline: float, locks: _ForwardLockBudget
+) -> bool | None:
+    """Assess today and tomorrow once; return None when a concurrent edit changed the plant."""
     try:
-        with _bounded(deadline):
+        with _bounded(deadline, locks):
             plant = (
                 Plant.objects.filter(eligible_update_plant(), pk=plant_id)
                 .select_related("region__tenant", "current_configuration")
@@ -428,20 +445,30 @@ def reconcile_forward_plant(
                 call_keys=keys,
                 checkpoint=partial(_remaining, deadline),
             )
-            _remaining(deadline)
-            locked = lock_plant_for_forecast(
-                plant.region.tenant_id, plant.region_id, plant.pk, nowait=True
-            )
-            if (
-                locked is None
-                or not plant_is_update_eligible(locked)
-                or observe(locked, moment) != seen
-            ):
+            locked = locks.acquire(plant, deadline)
+            if locked is None or not plant_is_update_eligible(locked):
                 return False
+            if observe(locked, moment) != seen:
+                return None
             _apply_page(locked, moment, keys, result)
             return bool(result.due)
     except OperationalError, _BudgetSpentError:
         return False
+
+
+def reconcile_forward_plant(
+    plant_id: int,
+    now: datetime | None = None,
+) -> bool:
+    """Assess only today and tomorrow after a person's commit; older days wait for the round."""
+    moment = timezone.now() if now is None else now
+    deadline = time.monotonic() + FAST_RECONCILE_SECONDS
+    locks = _ForwardLockBudget()
+    for _ in range(2):
+        outcome = _reconcile_forward_once(plant_id, moment, deadline, locks)
+        if outcome is not None:
+            return outcome
+    return False
 
 
 def _visits(now: datetime, admission: CycleAdmission | None, deadline: float) -> list[int]:
