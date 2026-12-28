@@ -552,14 +552,24 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
 def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None:
     jobs = ci_jobs()
     shipped = {"deployment", "image_build", "images", "image_checks"}
-    full = {"python_part", "web_part", "shipped_web", "ci_result"}
+    two_minutes = {"python_part", "web_part", "shipped_web", "ci_result"}
+    shared = {
+        "web_production",
+        "audit",
+        "static",
+        "web_static",
+        "browser_scenarios",
+        "scientific",
+        "python_coverage",
+        "web_coverage",
+    }
     assert jobs["merge_proof"]["steps"][0]["env"] == GIT_STALL_LIMITS
-    for name in shipped | full:
+    for name in shipped | two_minutes | shared:
         job = jobs[name]
         first, *later = job["steps"]
         assert first == job_step(job, "checkout")
         assert first["uses"] == jobs["static"]["steps"][0]["uses"]
-        assert first["timeout-minutes"] == (3 if name in shipped else 2)
+        assert first["timeout-minutes"] == (2 if name in two_minutes else 3)
         assert first["env"] == GIT_STALL_LIMITS
         assert "continue-on-error" not in first
         assert "if" not in first
