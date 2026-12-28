@@ -284,8 +284,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_centre_silent": Presentation(
         gettext_lazy("Weather source silent"),
         gettext_lazy(
-            "One of the additional weather sources has brought nothing in time for three days. "
-            "Forecasts go on without it, a little less exact."
+            "One of the additional weather sources is past its usual arrival time or a forecast "
+            "deadline without a new run. Forecasts go on without it, a little less exact."
         ),
         gettext_lazy("Review weather sources"),
         "action",
