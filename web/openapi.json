@@ -4109,6 +4109,15 @@
                     },
                     {
                         "in": "query",
+                        "name": "expected_stamp",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{16}$",
+                            "minLength": 1
+                        }
+                    },
+                    {
+                        "in": "query",
                         "name": "forecast_id",
                         "schema": {
                             "type": "integer",
@@ -4172,6 +4181,16 @@
                                 "schema": {
                                     "type": "string",
                                     "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
                                 }
                             }
                         },
@@ -14411,6 +14430,10 @@
                                 "$ref": "#/components/schemas/RetrospectiveValueOutput"
                             }
                         ],
+                        "nullable": true
+                    },
+                    "figure_stamp": {
+                        "type": "string",
                         "nullable": true
                     }
                 },

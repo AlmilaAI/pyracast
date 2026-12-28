@@ -134,6 +134,8 @@ CUSTOMER_FIELDS = {
     "duplicates",
     "eic_registered_name",
     "example_producing_row",
+    "expected_stamp",
+    "figure_stamp",
     "file_basis",
     "findings",
     "first_days",

@@ -3621,6 +3621,7 @@ export interface components {
             other_figure?: components["schemas"]["OtherFigureOutput"] | null;
             retrospective?:
                 components["schemas"]["RetrospectiveValueOutput"] | null;
+            figure_stamp?: string | null;
         };
         /** @description Energy in MWh and mean power in MW on the measurement basis of the plant. */
         PlantForecastResultOutput: {
@@ -8181,6 +8182,7 @@ export interface operations {
             query: {
                 as_issued?: boolean;
                 date: string;
+                expected_stamp?: string;
                 forecast_id?: number;
                 /**
                  * @description * `15` - 15
@@ -8240,6 +8242,14 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -384,6 +384,7 @@
     },
     "ExportDownload": {
         "download": "Download Excel",
+        "changed": "The forecast changed. The page was updated — download again.",
         "failed": "Excel download failed. Reload the page and try again."
     },
     "ErrorCost": {

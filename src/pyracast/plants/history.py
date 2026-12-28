@@ -1,3 +1,5 @@
+import hashlib
+import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -10,7 +12,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
-from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
+from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
@@ -34,6 +36,8 @@ from pyracast.plants.method_outlook import (
 )
 from pyracast.plants.models import (
     ForecastUpdateStatus,
+    MethodIssue,
+    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     plant_is_update_eligible,
@@ -54,6 +58,19 @@ NO_FORECAST_UPDATE: dict[str, object] = {
     "showing_as_issued": False,
     "late": False,
 }
+
+
+class ReturnHoursReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        shown: Mapping[str, Any],
+        known: KnownOutages,
+        now: datetime,
+        *,
+        over_result: Mapping[str, Any] | None = None,
+    ) -> dict[str, object] | None: ...
 
 
 class PendingCallsReader(Protocol):
@@ -207,8 +224,9 @@ def plant_outlook(
     official_plan_read: OfficialPlanRead | None = None,
     refresh_state: Callable[[Plant, date, datetime], str] | None = None,
     other_figure: OtherFigureReader | None = None,
-    return_hours: OtherFigureReader | None = None,
+    return_hours: ReturnHoursReader | None = None,
     include_export_details: bool = False,
+    expected_stamp: str | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -233,7 +251,7 @@ def plant_outlook(
             raise ValidationError({"selection_mode": [UNEXPECTED]})
         shown_through = last_shown_day(region, now)
         if shown_through is not None and target_date > shown_through:
-            return _closed_day(plant, target_date, now)
+            return _closed_day(plant, target_date, now, expected_stamp=expected_stamp)
         with stored_data("plant", plant.pk, target_date, "outlook"):
             extra_pending: Collection[tuple[datetime, datetime, str]] = (
                 pending_calls(plant, now, target_dates=(target_date,))
@@ -284,6 +302,14 @@ def plant_outlook(
                 chosen=chosen,
                 as_issued=as_issued,
                 overlays=tuple(row for row in known.stops if row.overlaps(*day_bounds)),
+            )
+            outlook["figure_stamp"] = _checked_figure_stamp(
+                chosen,
+                effective_chosen,
+                known,
+                as_issued=as_issued,
+                resolution_minutes=requested,
+                expected_stamp=expected_stamp,
             )
             acted = (
                 result_to_act_on(
@@ -370,6 +396,34 @@ def plant_outlook(
     return outlook
 
 
+def _checked_figure_stamp(
+    chosen: Chosen,
+    effective_chosen: Chosen,
+    known: KnownOutages,
+    *,
+    as_issued: bool,
+    resolution_minutes: int,
+    expected_stamp: str | None,
+) -> str | None:
+    """Opaque digest binding the displayed forecast to its issue, version and outage revisions."""
+    stamp: str | None = None
+    if chosen.issue is not None:
+        payload = {
+            "issue_id": chosen.issue.pk,
+            "version_id": (
+                effective_chosen.version.pk if effective_chosen.version is not None else None
+            ),
+            "as_issued": as_issued,
+            "resolution_minutes": resolution_minutes,
+            "stops": sorted(row.revision_id for row in known.stops),
+            "losses": sorted(row.revision_id for row in (known.losses or ())),
+        }
+        stamp = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()[:16]
+    if expected_stamp is not None and stamp != expected_stamp:
+        raise ConflictError(ErrorCode.CONFLICT)
+    return stamp
+
+
 def _add_export_extras(
     outlook: dict[str, object],
     *,
@@ -381,13 +435,20 @@ def _add_export_extras(
     acted: Mapping[str, Any] | None,
     known: KnownOutages,
     as_issued: bool,
-    return_hours: OtherFigureReader | None,
+    return_hours: ReturnHoursReader | None,
     include_export_details: bool,
 ) -> None:
     if return_hours is not None:
         other = outlook["other_figure"]
         outlook["return_hours"] = (
-            return_hours(chosen.issue, effective_chosen.version, acted, known, now)
+            return_hours(
+                chosen.issue,
+                effective_chosen.version,
+                acted,
+                known,
+                now,
+                over_result=cast(Mapping[str, Any], other["result"]),
+            )
             if chosen.issue is not None
             and acted is not None
             and not as_issued
@@ -404,8 +465,12 @@ def _add_export_extras(
         }
 
 
-def _closed_day(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
+def _closed_day(
+    plant: Plant, target_date: date, now: datetime, *, expected_stamp: str | None = None
+) -> dict[str, object]:
     """A coming day while the forecasts are off: the reader learns since when, and no hour of it."""
+    if expected_stamp is not None:
+        raise ConflictError(ErrorCode.CONFLICT)
     return {
         **missing_forecast(plant, target_date, now),
         **_plant_identity(plant),

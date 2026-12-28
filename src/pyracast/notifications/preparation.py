@@ -26,6 +26,10 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState, limited_assumed_state
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
+from pyracast.method_forecasts.other_figure import (
+    PrecomputedReturnHours,
+    prepare_return_hour_states,
+)
 from pyracast.method_forecasts.production_record import (
     READ_LIMIT,
     UNREAD,
@@ -472,6 +476,7 @@ class ProductionDays:
     update_causes: tuple[UpdateCause, ...] = ()
     last_mail: LastMailRead | None = None
     contradictions: ContradictionRead | None = None
+    return_hours: PrecomputedReturnHours | None = None
 
 
 NOTHING_READ = ProductionDays({})
@@ -493,30 +498,59 @@ class FigureChangedError(Exception):
     pass
 
 
+def _limited_return_hours(
+    delivery: NotificationDelivery,
+    plant: Plant,
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    now: datetime,
+) -> PrecomputedReturnHours | None:
+    def read() -> PrecomputedReturnHours | None:
+        configuration = cast(PlantConfiguration, issue.configuration)
+        start, end = local_day_bounds(issue.target_date, configuration.timezone)
+        if now >= start:
+            return None
+        known = known_outages(plant.pk, start, end, now)
+        requested = plant_forecast_interval(plant, None)
+        return prepare_return_hour_states(issue, version, known, requested, now)
+
+    return limited_read(
+        read,
+        None,
+        limit=CONTRADICTION_LIMIT,
+        logger=logger,
+        event="return_hours_precompute_failed",
+        delivery_id=delivery.pk,
+        issue_id=issue.pk,
+    )
+
+
 def precompute_production(
     delivery: NotificationDelivery, now: datetime, known: ProductionDays = NOTHING_READ
 ) -> ProductionDays:
     """Adds what tomorrow's issue counts on, or why there is none, to what this attempt knows;
     nothing is read twice."""
     _, day = slot_days(delivery)
-    plant_id = (
-        Plant.objects.filter(region_id=delivery.schedule.region_id)
-        .values_list("pk", flat=True)
-        .first()
-    )
-    if plant_id is None:
+    plant = Plant.objects.filter(region_id=delivery.schedule.region_id).first()
+    if plant is None:
         return known
-    selected = forward_identity(plant_id, day, now, reference_until=carries_until(delivery))
+    selected = forward_identity(plant.pk, day, now, reference_until=carries_until(delivery))
     if selected is None:
         if known.missing_forecast is not None:
             return known
         return replace(known, missing_forecast=_limited_missing_forecast(delivery, now))
     key = selected.key
-    if key in known.latest_usable:
-        return known
     if not known.outages_read:
+        if key in known.latest_usable:
+            return known
         return replace(known, latest_usable={key: None})
-    pinned = pinned_days(plant_id, [key])[key]
+    if key in known.latest_usable:
+        pinned = pinned_days(plant.pk, [key])[key]
+        return replace(
+            known,
+            return_hours=_limited_return_hours(delivery, plant, pinned.issue, pinned.version, now),
+        )
+    pinned = pinned_days(plant.pk, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
     except DatabaseError as error:
@@ -533,6 +567,7 @@ def precompute_production(
         known,
         latest_usable={key: latest.isoformat() if latest else None},
         assumed_state=limited_assumed_state(pinned.issue, pinned.version),
+        return_hours=_limited_return_hours(delivery, plant, pinned.issue, pinned.version, now),
     )
 
 
@@ -762,6 +797,7 @@ def compose(
         update_statuses=update_statuses,
         outages_read=outages_read,
         contradictions=contradictions,
+        precomputed_return_hours=production.return_hours if production is not None else None,
     )
     if issue and not outages_read:
         context[OUTAGES_UNCHECKED_SINCE] = issue.reference_at.isoformat()
@@ -858,7 +894,6 @@ def _outages_hold(delivery: NotificationDelivery, plant: Plant | None, now: date
                 row.effect,
                 row.stations_out,
                 row.available_dc_mw,
-                row.title,
             )
             for row in (*known.stops, *(known.losses or ()))
         }

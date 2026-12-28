@@ -19,6 +19,7 @@ from pyracast.forecast_method.contract import (
     WeatherHour,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import (
@@ -213,10 +214,18 @@ class Prepared:
 
     @property
     def inverter_ac(self) -> tuple[InverterAcInService, ...]:
-        return tuple(
-            InverterAcInService(period.starts_at, period.capacity.inverter_ac_mw)
-            for period in self.capacity_periods
-        )
+        facts = self.inputs.plant.facts_by_date
+        first_days = [row.first_day for row in facts]
+        entries: list[InverterAcInService] = []
+        for period in self.capacity_periods:
+            ac_mw = period.capacity.inverter_ac_mw
+            if ac_mw is None and period.capacity.stations_out:
+                idx = in_force_on(first_days, period.capacity.day)
+                if idx >= 0:
+                    part = period.capacity.part_in_service(facts[idx].export_limit_mw)
+                    ac_mw = None if part is None else part.limit_mw
+            entries.append(InverterAcInService(period.starts_at, ac_mw))
+        return tuple(entries)
 
     @property
     def panel_dc(self) -> tuple[PanelDcInService, ...]:

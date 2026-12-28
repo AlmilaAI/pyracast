@@ -445,7 +445,6 @@ def _return_hour_states(raw: object) -> ReturnHourStates | None:
         return None
     outages = tuple(
         OpenOutageItem(
-            title=str(item.get("title") or ""),
             effect=str(item["effect"]),
             stations_out=tuple(int(s) for s in item.get("stations_out") or ()),
             available_dc_mw=(

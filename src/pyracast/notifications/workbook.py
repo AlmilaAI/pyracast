@@ -138,8 +138,6 @@ def _station_numbers(numbers: Sequence[int]) -> str:
 
 
 def _outage_label(outage: OpenOutageItem, units: DisplayUnits) -> str:
-    if label := outage.title.strip():
-        return label
     if outage.effect == OutageEffect.PLANT_STOPPED.value:
         return _("Full outage")
     if outage.stations_out:
@@ -153,6 +151,24 @@ def _outage_label(outage: OpenOutageItem, units: DisplayUnits) -> str:
             "state": panels_text(outage.available_dc_mw, units).replace(NBSP, " ")
         }
     return _("Partial outage")
+
+
+def _distinct_outage_labels(
+    outages: Sequence[OpenOutageItem], units: DisplayUnits
+) -> tuple[str, ...]:
+    raw = [_outage_label(outage, units) for outage in outages]
+    totals: dict[str, int] = {}
+    for label in raw:
+        totals[label] = totals.get(label, 0) + 1
+    seen: dict[str, int] = {}
+    labels: list[str] = []
+    for label in raw:
+        if totals[label] == 1:
+            labels.append(label)
+        else:
+            seen[label] = seen.get(label, 0) + 1
+            labels.append(f"{label} ({seen[label]})")
+    return tuple(labels)
 
 
 def _build_interactive(
@@ -185,17 +201,16 @@ def _build_interactive(
         hourly_rows.append(tuple(state[key] * scale for state in states.hourly_states))
         mask0_mwh.append(states.hourly_states[0][key])
 
-    listed_hours = listed_intervals(all_hours, units, item.other)
-    if not listed_hours:
-        return None
-    local_starts = [slot.start.astimezone(zone) for slot in listed_hours]
+    local_starts = [slot.start.astimezone(zone) for slot in all_hours]
     plain_labels = [f"{moment:%H:%M}" for moment in local_starts]
     show_choice_offset = len(set(plain_labels)) != len(plain_labels)
     start_label = _("Start of day")
-    choices: list[tuple[str, int]] = [(start_label, 0)]
-    for slot, moment, plain in zip(listed_hours, local_starts, plain_labels, strict=True):
+    choices: list[tuple[str, int, float | None]] = [(start_label, 0, None)]
+    for slot, moment, plain in zip(all_hours, local_starts, plain_labels, strict=True):
         label = f"{plain} ({utc_offset(moment)})" if show_choice_offset else plain
-        choices.append((label, hourly_indices[slot.start.astimezone(UTC)]))
+        minutes = moment.hour * 60 + moment.minute
+        serial = None if show_choice_offset or minutes == 0 else minutes / 1440.0
+        choices.append((label, hourly_indices[slot.start.astimezone(UTC)], serial))
 
     quarter_indices: dict[datetime, int] = {}
     quarter_rows: list[tuple[int, tuple[float, ...]]] = []
@@ -226,8 +241,9 @@ def _build_interactive(
     total_rounded = units.round_summary(fsum(mask0_mwh))
     if total_rounded is None:
         return None
+    labels = _distinct_outage_labels(states.outages, units)
     controls = DocumentControls(
-        label_heading=_("Outage"),
+        label_heading=f"{day_text(item.day)} · {_('Outage')}",
         choice_heading=_("End time"),
         notice=_(
             "Open the file in Excel to change the time. Your choice applies only in this file."
@@ -235,10 +251,7 @@ def _build_interactive(
         error_title=_("Choose from the list"),
         error_message=_("Choose one of the hours in the list."),
         table_sheet_name=pgettext("workbook sheet", "Table"),
-        controls=tuple(
-            ChoiceControl(label=_outage_label(outage, units), default=start_label)
-            for outage in states.outages
-        ),
+        controls=tuple(ChoiceControl(label=label, default=start_label) for label in labels),
         choices=tuple(choices),
         hourly_states=tuple(hourly_rows),
         quarter_states=tuple(quarter_rows),

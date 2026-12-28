@@ -2182,6 +2182,7 @@
           "assumed_state": null,
           "configuration_id": 1,
           "date": "2026-11-09",
+          "figure_stamp": null,
           "forecast_basis": null,
           "forecast_reasons": [
             {
@@ -5735,6 +5736,7 @@
           "assumed_state": null,
           "configuration_id": 1,
           "date": "2026-11-09",
+          "figure_stamp": null,
           "forecast_basis": null,
           "forecast_reasons": [
             {

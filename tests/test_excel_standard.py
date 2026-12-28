@@ -564,20 +564,14 @@ def _build_interactive_mail_variants() -> list[tuple[str, bytes]]:
         ),
     )
     one_states = ReturnHourStates(
-        outages=(
-            OpenOutageItem(title="Köşk 1 arızası", effect="stations_out", stations_out=(1,)),  # noqa: RUF001
-        ),
+        outages=(OpenOutageItem(effect="stations_out", stations_out=(1,)),),
         hourly_states=({k9: 12.0, k10: 14.0, k11: 10.0}, {k9: 10.0, k10: 12.0, k11: 8.0}),
     )
     three_states = ReturnHourStates(
         outages=(
-            OpenOutageItem(
-                title="=SUM(A1:A2) " + "Çok uzun kesinti adı " * 6,  # noqa: RUF001
-                effect="stations_out",
-                stations_out=(1,),
-            ),
-            OpenOutageItem(title="+İnvertör 2", effect="stations_out", stations_out=(2,)),
-            OpenOutageItem(title="", effect="plant_stopped"),
+            OpenOutageItem(effect="stations_out", stations_out=(1, 2, 3, 4, 5, 6, 7, 8)),
+            OpenOutageItem(effect="stations_out", stations_out=(1, 2, 3, 4, 5, 6, 7, 8)),
+            OpenOutageItem(effect="plant_stopped"),
         ),
         hourly_states=tuple({k9: 12.0 - m, k10: 14.0 - m, k11: 10.0 - m} for m in range(8)),
     )

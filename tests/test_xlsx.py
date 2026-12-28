@@ -387,13 +387,19 @@ def test_lookup_cell_and_document_controls_validate_invariants() -> None:
 
     ctrl = ChoiceControl("Outage", "Start of day")
     with pytest.raises(ValueError, match=r"1\.\.3"):
-        DocumentControls("O", "E", "N", "T", "M", "Tab", (), (("Start", 0),), ((1.0,),))
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (), (("Start", 0, None),), ((1.0,),))
     with pytest.raises(ValueError, match="choice"):
         DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (), ((1.0, 2.0),))
+    with pytest.raises(ValueError, match="threshold"):
+        DocumentControls(
+            "O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", -1, None),), ((1.0, 2.0),)
+        )
+    with pytest.raises(ValueError, match="serial"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Bad", 0, 1.0),), ((1.0, 2.0),))
     with pytest.raises(ValueError, match="hourly state"):
-        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0),), ())
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0, None),), ())
     with pytest.raises(ValueError, match="hourly_states"):
-        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0),), ((1.0,),))
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0, None),), ((1.0,),))
     with pytest.raises(ValueError, match="quarter_states"):
         DocumentControls(
             "O",
@@ -403,7 +409,7 @@ def test_lookup_cell_and_document_controls_validate_invariants() -> None:
             "M",
             "Tab",
             (ctrl,),
-            (("Start", 0),),
+            (("Start", 0, None),),
             ((1.0, 2.0),),
             quarter_states=((5, (1.0, 2.0)),),
         )

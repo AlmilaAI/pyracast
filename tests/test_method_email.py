@@ -92,8 +92,9 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         assert "If the outage ends: 140.00 MWh" in message.body
         workbook_text = sheet_text(sheet)
         assert "If the outage ends (MWh)" in workbook_text
-        assert sheet["C7"].value == 0
-        assert sheet["D7"].value == 140
+        # One open-ended outage adds the dated return-hour picker above Daily totals.
+        assert sheet["C11"].value == 0
+        assert sheet["D11"].value == 140
         return
     assert sheet["C7"].value == 140
     assert sheet["D7"].value is None

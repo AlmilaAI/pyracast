@@ -296,7 +296,7 @@ class DocumentControls:
     error_message: str
     table_sheet_name: str
     controls: tuple[ChoiceControl, ...]
-    choices: tuple[tuple[str, int], ...]
+    choices: tuple[tuple[str, int, float | None], ...]
     hourly_states: tuple[tuple[float, ...], ...]
     quarter_states: tuple[tuple[int, tuple[float, ...]], ...] = ()
 
@@ -305,6 +305,11 @@ class DocumentControls:
             raise ValueError("DocumentControls requires 1..3 controls")
         if not self.choices:
             raise ValueError("DocumentControls requires at least one choice")
+        for _, threshold, serial in self.choices:
+            if threshold < 0:
+                raise ValueError("DocumentControls choice threshold must be >= 0")
+            if serial is not None and (not isfinite(serial) or not 0.0 < serial < 1.0):
+                raise ValueError("DocumentControls choice serial must be in (0, 1)")
         if not self.hourly_states:
             raise ValueError("DocumentControls requires at least one hourly state row")
         expected = 1 << len(self.controls)

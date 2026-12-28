@@ -20,6 +20,7 @@ from pyracast.incidents.open_losses import (
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import (
     Assumption,
+    PrecomputedReturnHours,
     safe_other_figure,
     safe_return_hour_states,
 )
@@ -211,6 +212,7 @@ def _issued_day(
     update_status: str = "",
     known: KnownOutages,
     include_return_hours: bool = False,
+    precomputed_return_hours: PrecomputedReturnHours | None = None,
 ) -> ReportDay:
     """`known` may lie outside the day: an outage of today can go on into tomorrow."""
     require_forecast_interval(resolution_minutes)
@@ -268,7 +270,15 @@ def _issued_day(
         and row["other"] is not None
         and row["other"].get("assumption") == Assumption.OUTAGE_OVER.value
     ):
-        states = safe_return_hour_states(issue, version, acted, known, known_at)
+        states = safe_return_hour_states(
+            issue,
+            version,
+            acted,
+            known,
+            known_at,
+            over_result=cast(Mapping[str, Any], row["other"]["result"]),
+            precomputed=precomputed_return_hours,
+        )
         if states is not None:
             row["return_hours"] = states
     return row
@@ -321,6 +331,7 @@ def report_context(
     update_statuses: Mapping[date, str] | None = None,
     outages_read: bool = True,
     contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
+    precomputed_return_hours: PrecomputedReturnHours | None = None,
 ) -> dict[str, object]:
     """Without `outages_read` each day keeps the outages its forecast was issued with."""
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -381,6 +392,7 @@ def report_context(
                 update_status=statuses.get(day, ""),
                 known=known_by_day.get(day, KnownOutages()),
                 include_return_hours=day == tomorrow,
+                precomputed_return_hours=precomputed_return_hours if day == tomorrow else None,
             )
             for day in (today, tomorrow)
         ],

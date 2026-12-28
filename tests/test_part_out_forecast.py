@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from itertools import pairwise
 from typing import Any
 
@@ -393,3 +393,65 @@ def test_a_past_day_with_an_intraday_loss_adjusts_only_those_hours_in_history(
     target_idx = world.days.index(SUMMER)
     np.testing.assert_allclose(world.dc_mw[world.day_index == target_idx], DC_MW)
     np.testing.assert_allclose(world.cap_mw[world.day_index == target_idx], AC_MW)
+
+
+def test_past_day_station_loss_scales_connection_limit_when_inverter_power_is_missing(
+    plant: MethodInput,
+) -> None:
+    past_day = SUMMER - 5 * DAY
+    past_start = local_day_bounds(past_day, plant.plant.timezone)[0]
+    half_stations = frozenset(range(1, 15))
+    loss = PartialOutage(
+        past_start + timedelta(hours=9),
+        past_start + timedelta(hours=11, minutes=30),
+        half_stations,
+        None,
+    )
+    held = prepared(plant, loss, ac_mw=None)
+    world = held.record_for(SUMMER).world
+    day_idx = world.days.index(past_day)
+    cap = world.cap_mw[world.day_index == day_idx]
+
+    assert cap[8] == pytest.approx(AC_MW)
+    assert cap[9] == pytest.approx(AC_MW / 2.0)
+    assert cap[10] == pytest.approx(AC_MW / 2.0)
+    assert cap[11] == pytest.approx(0.75 * AC_MW)
+    assert cap[12] == pytest.approx(AC_MW)
+
+
+def test_mid_hour_partial_loss_preserves_quarter_caps(plant: MethodInput) -> None:
+    from pyracast.forecast_method.contract import DatedFacts
+    from pyracast.method_forecasts.part_out import (
+        limits_mw,
+        parts_in_service,
+        quarter_part_profile,
+    )
+    from pyracast.plants.quarter_forecast import capped_quarter_energies
+    from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
+
+    day_start = local_day_bounds(SUMMER, plant.plant.timezone)[0]
+    row = Row(1, SUMMER, 100.0, DC_MW, STATIONS, inverter_capacity_mw=None)
+    half_stations = frozenset(range(1, 15))
+    loss = PartialOutage(
+        day_start + timedelta(hours=9),
+        day_start + timedelta(hours=9, minutes=30),
+        half_stations,
+        None,
+    )
+    timeline = capacity_timeline((row,), (loss,), plant.plant.timezone)
+    hour_start = day_start + timedelta(hours=9)
+    cap_mw = 100.0
+    parts = parts_in_service(timeline, (hour_start,), cap_mw)
+    whole = WholePlantDay(cap_mw, (WholeHour(100.0, ()),))
+    q_caps, q_weights = quarter_part_profile(whole, parts)
+    allocated = capped_quarter_energies(
+        plant.plant.site,
+        DatedFacts(SUMMER, row.dc_capacity_mw, cap_mw),
+        plant.plant.layouts_by_date[0],
+        np.array([np.datetime64(hour_start.astimezone(UTC).replace(tzinfo=None), "s")]),
+        np.array([75.0], dtype=np.float64),
+        limits_mw(parts, cap_mw),
+        quarter_caps_mw=q_caps,
+        quarter_weights=q_weights,
+    )
+    np.testing.assert_allclose(allocated[0], [12.5, 12.5, 25.0, 25.0], atol=1e-12)

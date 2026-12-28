@@ -27,7 +27,14 @@ from pyracast.plants.quarter_forecast import quarter_payload
 from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
 
 from .computed_day import ComputedDay, hourly_power
-from .part_out import PartOutDay, recorded_stages
+from .part_out import (
+    PartOutDay,
+    has_split_hours,
+    quarter_part_profile,
+    recorded_stages,
+    sliced_power_steps,
+    sliced_quarter_steps,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +88,9 @@ def quarter_figures(
     plant: PlantFacts,
     limit_mw: float,
     hourly_cap_mw: FloatArray | None,
+    *,
+    quarter_caps_mw: FloatArray | None = None,
+    quarter_weights: FloatArray | None = None,
 ) -> dict[str, object]:
     facts_index = in_force_on([item.first_day for item in plant.facts_by_date], day)
     layout_index = in_force_on([item.first_day for item in plant.layouts_by_date], day)
@@ -105,6 +115,8 @@ def quarter_figures(
         limit_mw=limit_mw,
         factor=1.0,
         hourly_cap_mw=hourly_cap_mw,
+        quarter_caps_mw=quarter_caps_mw,
+        quarter_weights=quarter_weights,
     )
 
 
@@ -123,7 +135,14 @@ def figures(
     daylight = _daylight(day.day, plant)
     start, end = local_day_bounds(day.day, plant.timezone)
     limit_mw = method_cap_mw(capacity, configuration.measurement_basis)
-    method_day = MethodDayPower(steps, daylight, capacity)
+    part_split = isinstance(day, PartOutDay) and has_split_hours(day.parts)
+    hour_starts = [step.start for step in steps]
+    hourly_slices = (
+        sliced_power_steps(day.without_losses.whole, day.parts, hour_starts)
+        if isinstance(day, PartOutDay) and part_split
+        else steps
+    )
+    method_day = MethodDayPower(hourly_slices, daylight, capacity)
     common: Mapping[str, object] = {
         "model_version": version,
         "configuration": configuration_payload(configuration, capacity),
@@ -155,6 +174,11 @@ def figures(
     payloads: dict[str, dict[str, object]] = {"60": hourly_payload}
     scenarios: dict[str, dict[str, object] | None] = {"60": hourly_scenario}
     try:
+        q_caps, q_weights = (
+            quarter_part_profile(day.without_losses.whole, day.parts)
+            if isinstance(day, PartOutDay) and part_split
+            else (None, None)
+        )
         quarter_result = quarter_figures(
             hourly_payload,
             steps,
@@ -162,12 +186,19 @@ def figures(
             plant,
             limit_mw,
             day.limits_mw if isinstance(day, PartOutDay) else None,
+            quarter_caps_mw=q_caps,
+            quarter_weights=q_weights,
         )
         quarter_steps = issue_power_intervals(quarter_result, 15)
+        quarter_slices = (
+            sliced_quarter_steps(quarter_steps, day.without_losses.whole, day.parts, hour_starts)
+            if isinstance(day, PartOutDay) and part_split
+            else quarter_steps
+        )
         quarter_scenario = incident_scenario(
             quarter_result,
             configuration,
-            MethodDayPower(quarter_steps, daylight, capacity, hourly_steps=steps),
+            MethodDayPower(quarter_slices, daylight, capacity, hourly_steps=hourly_slices),
             incidents,
             15,
             slot,

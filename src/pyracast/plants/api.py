@@ -117,6 +117,7 @@ from pyracast.plants.serializers import (
     PlantConflict,
     PlantDaysOutput,
     PlantExportQuery,
+    PlantForecastExportQuery,
     PlantForecastIntervalInput,
     PlantForecastOutput,
     PlantForecastQuery,
@@ -610,11 +611,15 @@ class PlantForecastExportView(ScopedView[Plant]):
     content_negotiation_class = WorkbookNegotiation
 
     @extend_schema(
-        parameters=[PlantForecastQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY}
+        parameters=[PlantForecastExportQuery],
+        responses={
+            (200, XLSX_MIME): OpenApiTypes.BINARY,
+            409: {"$ref": "#/components/schemas/Error"},
+        },
     )
     def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
         scope = self.scope()
-        data = PlantForecastQuery(data=request.query_params)
+        data = PlantForecastExportQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
         values = data.validated_data
         result = plant_outlook(
@@ -623,6 +628,7 @@ class PlantForecastExportView(ScopedView[Plant]):
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,
             include_export_details=True,
+            expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
             official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],

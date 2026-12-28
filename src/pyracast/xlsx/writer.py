@@ -364,20 +364,23 @@ def _write_lookup_table(
     num_fmt = styles.number(5)
 
     state_count = 1 << len(controls.controls)
-    last_state_col = xl_col_to_name(2 + state_count - 1)
-    chosen_col_idx = 2 + state_count
+    state_start_col = 3
+    last_state_col = xl_col_to_name(state_start_col + state_count - 1)
+    chosen_col_idx = state_start_col + state_count
     chosen_col = xl_col_to_name(chosen_col_idx)
 
     table.write_string(0, 0, "Choice", text_fmt)
     table.write_string(0, 1, "Index", text_fmt)
+    table.write_string(0, 2, "Serial", text_fmt)
     for mask in range(state_count):
-        table.write_string(0, 2 + mask, f"S{mask}", text_fmt)
+        table.write_string(0, state_start_col + mask, f"S{mask}", text_fmt)
     table.write_string(0, chosen_col_idx, "Chosen", text_fmt)
 
-    choice_labels = [sanitize_text(label) for label, _ in controls.choices]
-    for row_idx, (label, threshold) in enumerate(controls.choices, start=1):
+    choice_labels = [sanitize_text(label) for label, _, _ in controls.choices]
+    for row_idx, (label, threshold, serial) in enumerate(controls.choices, start=1):
         table.write_string(row_idx, 0, sanitize_text(label), text_fmt)
         table.write_number(row_idx, 1, threshold, int_fmt)
+        table.write_number(row_idx, 2, -1.0 if serial is None else serial, num_fmt)
     last_choice_excel = len(controls.choices) + 1
 
     picked_excel_rows: list[int] = []
@@ -385,9 +388,19 @@ def _write_lookup_table(
     for idx, choice_ref in enumerate(choice_refs):
         row_idx = picked_start + idx
         table.write_string(row_idx, 0, f"P{idx + 1}", text_fmt)
+        cell_ref = f"{sheet_ref}!{choice_ref}"
+        serial_match = f"ABS(MOD({cell_ref},1)-$C$2:$C${last_choice_excel})<1/172800"
+        text_match = f"EXACT($A$2:$A${last_choice_excel},{cell_ref})"
+        # Match either exact label text or a pasted positive Excel time/datetime serial;
+        # anything else resolves to #N/A so invalid input is visible rather than silently 0.
         formula = (
-            f"=IFERROR(SUMPRODUCT(EXACT($A$2:$A${last_choice_excel},"
-            f"{sheet_ref}!{choice_ref})*$B$2:$B${last_choice_excel}),0)"
+            f"=IF(ISERROR({cell_ref}),NA(),"
+            f"IF(ISNUMBER({cell_ref}),"
+            f"IF(AND({cell_ref}>0,MOD({cell_ref},1)>1/172800,"
+            f"SUMPRODUCT(({serial_match})*1)=1),"
+            f"SUMPRODUCT(({serial_match})*$B$2:$B${last_choice_excel}),NA()),"
+            f"IF(SUMPRODUCT({text_match}*1)=1,"
+            f"SUMPRODUCT({text_match}*$B$2:$B${last_choice_excel}),NA())))"
         )
         table.write_formula(row_idx, 1, formula, int_fmt, 0)
         picked_excel_rows.append(row_idx + 1)
@@ -397,12 +410,12 @@ def _write_lookup_table(
             f"IF($B${picked_row}>{hour_idx},{1 << bit},0)"
             for bit, picked_row in enumerate(picked_excel_rows)
         )
-        return f"=INDEX($C${excel_row}:${last_state_col}${excel_row},1+{bits})"
+        return f"=INDEX($D${excel_row}:${last_state_col}${excel_row},1+{bits})"
 
     for hour_idx, states in enumerate(controls.hourly_states):
         row_idx = hour_idx + 1
         for mask, energy in enumerate(states):
-            table.write_number(row_idx, 2 + mask, energy, num_fmt)
+            table.write_number(row_idx, state_start_col + mask, energy, num_fmt)
         table.write_formula(
             row_idx, chosen_col_idx, chosen_formula(row_idx + 1, hour_idx), num_fmt, states[0]
         )
@@ -411,7 +424,7 @@ def _write_lookup_table(
     for q_idx, (hour_idx, states) in enumerate(controls.quarter_states):
         row_idx = hourly_count + 1 + q_idx
         for mask, energy in enumerate(states):
-            table.write_number(row_idx, 2 + mask, energy, num_fmt)
+            table.write_number(row_idx, state_start_col + mask, energy, num_fmt)
         table.write_formula(
             row_idx, chosen_col_idx, chosen_formula(row_idx + 1, hour_idx), num_fmt, states[0]
         )
@@ -450,7 +463,7 @@ def _write_doc_controls(
     table_name = sanitize_sheet_name(controls.table_sheet_name, used_names)
     choice_col = full - 1
     choice_col_letter = xl_col_to_name(choice_col)
-    choice_labels = [sanitize_text(label) for label, _ in controls.choices]
+    choice_labels = [sanitize_text(label) for label, _, _ in controls.choices]
     inline_len = sum(len(label) for label in choice_labels) + max(0, len(choice_labels) - 1)
     validation_source: list[str] | str = (
         choice_labels

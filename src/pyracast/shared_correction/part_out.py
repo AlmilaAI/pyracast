@@ -83,6 +83,25 @@ class WholeHour:
         )
         return min(cap_mw, max(powers), weighted)
 
+    def slice_powers(
+        self, part: HourPart, cap_mw: float
+    ) -> tuple[tuple[float, float | None, float], ...]:
+        """`(seconds, power_mw, limit_mw)` pieces preserving sub-hour edges."""
+        if part is None:
+            return ((3600.0, self.power_mw, cap_mw),)
+        if isinstance(part, PartInService):
+            return ((3600.0, self.left_by(part, cap_mw), part.limit_mw),)
+        if not part:
+            return ((3600.0, self.power_mw, cap_mw),)
+        return tuple(
+            (
+                piece.seconds,
+                self.power_mw if piece.part is None else self.left_by(piece.part, cap_mw),
+                cap_mw if piece.part is None else piece.part.limit_mw,
+            )
+            for piece in part
+        )
+
 
 def _steps(uncapped: FloatArray) -> tuple[float, ...]:
     # The recent record can lack an hour that the whole one has.

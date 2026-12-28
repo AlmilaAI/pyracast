@@ -139,6 +139,133 @@ browserTest(
     },
 );
 
+browserTest(
+    "a stale forecast workbook download returns 409, refreshes the page, and succeeds on retry",
+    async ({ page }) => {
+        const firstStamp = "1111111111111111";
+        const secondStamp = "2222222222222222";
+        await mockPublishedForecast(page, "en");
+        let forecastReads = 0;
+        await page.route("**/api/tenants/**/plants/*/forecast/?*", (route) => {
+            forecastReads += 1;
+            const refreshed = forecastReads > 1;
+            const total = refreshed ? 80 : 100;
+            return route.fulfill({
+                status: 200,
+                json: {
+                    ...{
+                        tenant_id: 1,
+                        workspace_name: "Sunfield Energy",
+                        region_id: 11,
+                        plant_id: 21,
+                        plant_name: "East array",
+                        date: methodDate,
+                        timezone: "Europe/Istanbul",
+                        as_of: "2026-11-10T06:15:00Z",
+                        configuration_id: 1,
+                        freshness: "fresh",
+                        stale_reason: null,
+                        unavailable_reason: null,
+                        forecast_basis: null,
+                        assumed_state: null,
+                        provisional_record_days: null,
+                        production_by_upload: false,
+                        has_confirmed_file: false,
+                        old_production_day: null,
+                        forecasts_off_since: null,
+                        last_mail: null,
+                        readings_unavailable: false,
+                        forecast_update: {
+                            state: "none",
+                            updated_at: null,
+                            as_issued_available: false,
+                            showing_as_issued: false,
+                            late: false,
+                        },
+                        refresh_state: "none",
+                        forecast_reasons: [],
+                        issue: {
+                            slot_at: "2026-11-10T06:00:00Z",
+                            issued_at: "2026-11-10T06:15:00Z",
+                        },
+                        selection: {
+                            mode: "auto",
+                            rule: "latest",
+                            forecast_id: refreshed ? 2 : 1,
+                            options: [],
+                        },
+                        outage_scenario: null,
+                        other_figure: null,
+                        retrospective: null,
+                        figure_stamp: refreshed ? secondStamp : firstStamp,
+                        result: {
+                            complete: true,
+                            energy_mwh: total,
+                            resolution_minutes: 60,
+                            intervals: [
+                                {
+                                    start: "2026-11-11T06:00:00Z",
+                                    end: "2026-11-11T07:00:00Z",
+                                    mean_power_mw: total,
+                                    energy_mwh: total,
+                                    complete: true,
+                                },
+                            ],
+                        },
+                    },
+                },
+            });
+        });
+        const exportStamps: (string | null)[] = [];
+        await page.route("**/plants/*/forecast/export/**", (route) => {
+            const stamp = new URL(route.request().url()).searchParams.get(
+                "expected_stamp",
+            );
+            exportStamps.push(stamp);
+            if (stamp !== secondStamp) {
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "conflict",
+                        message: "Something changed in the meantime.",
+                    },
+                });
+            }
+            return route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "fresh-workbook",
+            });
+        });
+        await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+        await expect(page.getByText("100.00 MWh")).toBeVisible();
+        const button = page.getByRole("button", {
+            name: "Download Excel",
+            exact: true,
+        });
+        let downloadCount = 0;
+        page.on("download", () => {
+            downloadCount += 1;
+        });
+        await button.click();
+        await expect(
+            page.getByText(
+                "The forecast changed. The page was updated — download again.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(page.getByText("80.00 MWh")).toBeVisible();
+        expect(downloadCount).toBe(0);
+        const [file] = await Promise.all([
+            page.waitForEvent("download"),
+            button.click(),
+        ]);
+        expect(file.suggestedFilename()).toContain(methodDate);
+        expect(exportStamps).toEqual([firstStamp, secondStamp]);
+    },
+);
+
 function shown(cell: SheetCell): string | number | null {
     if (cell === null || typeof cell === "string") return cell;
     if (cell.kind === "number") return cell.value;

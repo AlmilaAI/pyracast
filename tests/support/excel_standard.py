@@ -42,10 +42,15 @@ ALLOWED_WRITER_FORMULAS = (
     re.compile(r"^ROUND\(SUM\('[^']+'!\$[A-Z]+\$2:\$[A-Z]+\$\d+\),[0-5]\)$"),
     re.compile(r"^ROUND\('[^']+'!\$[A-Z]+\$\d+,[0-5]\)$"),
     re.compile(
-        r"^IFERROR\(SUMPRODUCT\(EXACT\(\$A\$2:\$A\$\d+,'[^']+'!\$[A-Z]+\$\d+\)\*\$B\$2:\$B\$\d+\),0\)$"
+        r"^IF\(ISERROR\((?P<ref>'[^']+'!\$[A-Z]+\$\d+)\),NA\(\),"
+        r"IF\(ISNUMBER\((?P=ref)\),IF\(AND\((?P=ref)>0,MOD\((?P=ref),1\)>1/172800,"
+        r"SUMPRODUCT\(\(ABS\(MOD\((?P=ref),1\)-\$C\$2:\$C\$(?P<n>\d+)\)<1/172800\)\*1\)=1\),"
+        r"SUMPRODUCT\(\(ABS\(MOD\((?P=ref),1\)-\$C\$2:\$C\$(?P=n)\)<1/172800\)\*\$B\$2:\$B\$(?P=n)\),NA\(\)\),"
+        r"IF\(SUMPRODUCT\(EXACT\(\$A\$2:\$A\$(?P=n),(?P=ref)\)\*1\)=1,"
+        r"SUMPRODUCT\(EXACT\(\$A\$2:\$A\$(?P=n),(?P=ref)\)\*\$B\$2:\$B\$(?P=n)\),NA\(\)\)\)\)$"
     ),
     re.compile(
-        r"^INDEX\(\$C\$\d+:\$[A-Z]+\$\d+,1\+(?:IF\(\$B\$\d+>\d+,[124],0\)(?:\+(?=IF))?){1,3}\)$"
+        r"^INDEX\(\$D\$\d+:\$[A-Z]+\$\d+,1\+(?:IF\(\$B\$\d+>\d+,[124],0\)(?:\+(?=IF))?){1,3}\)$"
     ),
 )
 

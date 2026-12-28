@@ -315,14 +315,19 @@ def stops_laid_on(
     hourly_steps: tuple[PowerInterval, ...],
     stops: tuple[IncidentEvidence, ...],
     now: datetime,
+    *,
+    steps_override: tuple[PowerInterval, ...] | None = None,
 ) -> dict[str, Any] | None:
     configuration = cast(PlantConfiguration, issue.configuration)
     daylight = daylight_window(
         issue.target_date, configuration.timezone, configuration.latitude, configuration.longitude
     )
     minutes = result["resolution_minutes"]
-    with decoding("method_issue", 0 if issue.pk is None else issue.pk):
-        steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
+    if steps_override is not None:
+        steps = steps_override
+    else:
+        with decoding("method_issue", 0 if issue.pk is None else issue.pk):
+            steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
     power = MethodDayPower(
         steps,
         daylight,

@@ -394,6 +394,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
         ("/api/tenants/", "post"),
+        ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/", "get"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/", "post"),
         (reminders, "put"),
         (f"{reminders}preview/", "post"),

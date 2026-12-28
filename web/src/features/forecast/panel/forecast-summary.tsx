@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import { useOffline } from "@/lib/connection";
 import { forecastExportFilename } from "@/lib/exports";
 import { downloadServerWorkbook } from "@/lib/server-export";
@@ -40,22 +41,29 @@ function ForecastExport({
     forecast,
     result,
     disabled,
+    onRefresh,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     disabled: boolean;
+    onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const dl = useTranslations("ExportDownload");
     const locale = useLocale();
     const plant = useExportPlant();
-    const [state, setState] = useState<"idle" | "preparing" | "failed">("idle");
+    const scopeKey = `${forecast.plant_id ?? plant.id}|${forecast.date}`;
+    const [status, setStatus] = useState<{
+        scopeKey: string;
+        kind: "idle" | "preparing" | "changed" | "failed";
+    }>({ scopeKey, kind: "idle" });
+    const state = status.scopeKey === scopeKey ? status.kind : "idle";
     const running = useRef(false);
 
     async function download() {
         if (disabled || running.current) return;
         running.current = true;
-        setState("preparing");
+        setStatus({ scopeKey, kind: "preparing" });
         try {
             const selection = forecast.selection;
             const manualId =
@@ -85,6 +93,9 @@ function ForecastExport({
                     ...(selectionMode !== undefined
                         ? { selection_mode: selectionMode }
                         : {}),
+                    ...(forecast.figure_stamp
+                        ? { expected_stamp: forecast.figure_stamp }
+                        : {}),
                 },
             });
             const fallback = forecastExportFilename(
@@ -94,9 +105,14 @@ function ForecastExport({
                 shownUpdateTime(forecast) ?? shownForecastTime(forecast),
             );
             await downloadServerWorkbook(url, locale, fallback);
-            setState("idle");
-        } catch {
-            setState("failed");
+            setStatus({ scopeKey, kind: "idle" });
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 409) {
+                setStatus({ scopeKey, kind: "changed" });
+                onRefresh?.();
+            } else {
+                setStatus({ scopeKey, kind: "failed" });
+            }
         } finally {
             running.current = false;
         }
@@ -112,7 +128,9 @@ function ForecastExport({
             >
                 {dl("download")}
             </button>
-            {state === "failed" && <p role="alert">{dl("failed")}</p>}
+            {(state === "failed" || state === "changed") && (
+                <p role="alert">{dl(state)}</p>
+            )}
         </>
     );
 }
@@ -162,6 +180,7 @@ export function ForecastSummary({
     otherName,
     pastDay,
     onToggleAsIssued,
+    onRefresh,
 }: {
     forecast: Forecast;
     retrying?: boolean;
@@ -172,6 +191,7 @@ export function ForecastSummary({
     otherName: string | null;
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
+    onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
@@ -289,6 +309,7 @@ export function ForecastSummary({
                             forecast={forecast}
                             result={result}
                             disabled={exportsWaiting}
+                            onRefresh={onRefresh}
                         />
                     </div>
                 }
