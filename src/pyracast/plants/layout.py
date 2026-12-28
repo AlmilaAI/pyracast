@@ -54,6 +54,7 @@ __all__ = [
     "assumed_array_for_mounting",
     "canonical_layout_rows",
     "dated_layouts",
+    "forecast_day_sql",
     "forecast_rows",
     "last_forecast_day",
     "layout_filters",
@@ -247,17 +248,20 @@ def with_latest_capacity_id(
     latest = (
         PlantCapacity.objects.filter(plant_id=OuterRef("pk")).order_by("-revision").values("pk")[:1]
     )
-    # Delivery health compiles this query once and binds `now` on each run, so SQL finds the day.
-    at = Value(now or timezone.now(), output_field=DateTimeField())
     return plants.alias(
         latest_capacity_id=Subquery(latest),
-        last_forecast_day=Func(
-            F("region__timezone"),
-            at,
-            function="timezone",
-            template=f"(%(function)s(%(expressions)s)::date + {days_ahead:d})",
-            output_field=DateField(),
-        ),
+        last_forecast_day=forecast_day_sql(now, days_ahead),
+    )
+
+
+def forecast_day_sql(now: datetime | None, days_ahead: int) -> Func:
+    # Delivery health compiles this query once and binds `now` on each run, so SQL finds the day.
+    return Func(
+        F("region__timezone"),
+        Value(now or timezone.now(), output_field=DateTimeField()),
+        function="timezone",
+        template=f"(%(function)s(%(expressions)s)::date + {days_ahead:d})",
+        output_field=DateField(),
     )
 
 

@@ -115,7 +115,7 @@ from tests.support.openmeteo import DEMO_KEY
 from tests.support.satellite import satellite_provider, steady
 from tests.support.weather_accounts import deny_access
 from tests.support.weather_centres import deliver as deliver_centre
-from tests.support.weather_centres import paid_cloud_answer
+from tests.support.weather_centres import live_point_feed, paid_cloud_answer
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -644,7 +644,7 @@ def test_429_on_paid_road_falls_back_to_free_for_history_satellite_clouds_and_we
     WeatherService.objects.filter(mode="paid").update(rate_limited_until=None)
     monkeypatch.setattr(timezone, "now", lambda: DAWN)
     WeatherFeed.objects.all().delete()
-    open_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
+    live_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
     wn = serve_weathernext(monkeypatch, WeatherNextService([note_of(DAWN_RUN)]))
     original_call = wn.__call__
 
@@ -974,7 +974,7 @@ def test_weathernext_note_failure_after_light_does_not_rebuy_and_fallback_respec
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: DAWN)
     monkeypatch.setattr(collection, "read_apart", _MissingCentreStore())
-    open_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
+    live_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
     wn = serve_weathernext(monkeypatch, WeatherNextService([note_of(DAWN_RUN)]))
     original_call = wn.__call__
     paid_notes = 0
