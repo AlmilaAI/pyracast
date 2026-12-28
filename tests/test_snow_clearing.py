@@ -20,6 +20,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import System
 from tests.support.market_directory import UNRELATED
+from tests.support.meter_periods import Meter
 from tests.support.metering import FixtureClient, connect, disconnect
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
@@ -166,6 +167,32 @@ def test_snow_clearing_follows_the_verified_code_in_each_workspace(
     switched = admin.get(url).json()
     assert switched["evidence"] is switched["declaration"] is None
     assert _save(admin, url, saved["version"], "crew").status_code == 409
+
+
+def test_meter_replacements_keep_the_declaration_only_while_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client, url = _settings(system, plant)
+    original = Meter(11, 21)
+    connect(plant, system.admin, original, identity=original.identity)
+    saved = _save(client, url, client.get(url).json()["version"], "unknown").json()
+    for revision, meter in enumerate((Meter(11, 22), Meter(12, 23)), start=2):
+        linked = connect(plant, system.admin, meter, identity=meter.identity)
+        assert linked.revision == revision
+        current = client.get(url).json()
+        assert current["declaration"] == "unknown"
+        assert _save(client, url, saved["version"], "crew").status_code == 409
+        saved = current
+    assert disconnect(plant, system.admin)
+    connect(plant, system.admin, original, identity=original.identity)
+    assert client.get(url).json()["declaration"] is None
+    assert (
+        PlantEvent.objects.filter(
+            plant=plant, action=PlantEventAction.SNOW_CLEARING_CHANGED
+        ).count()
+        == 1
+    )
 
 
 def test_snow_clearing_serializes_writers_and_rechecks_role(

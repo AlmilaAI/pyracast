@@ -1,9 +1,12 @@
 "use client";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
-import { useApiQuery } from "@/lib/api/query";
+import { keys } from "@/lib/api/keys";
+import { useApiQuery, useOwner } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { ActionForm, Select, formText } from "@/ui/form";
@@ -28,7 +31,20 @@ export function SnowClearing({
 }) {
     const t = useTranslations("PlantWorkspace");
     const format = useFormat();
+    const client = useQueryClient();
+    const queryKey = keys.request(useOwner(), path, { path: scope });
     const resource = useApiQuery(path, { path: scope });
+    // Keep the confirmation for our own save. A different server version starts a clean form.
+    const [save, setSave] = useState<{
+        key: string;
+        from: string;
+        to: string;
+    }>();
+    const current = resource.data?.version;
+    const formKey =
+        save && (save.from === current || save.to === current)
+            ? save.key
+            : current;
     const title = resource.data?.evidence ? t("snow.method") : t("snow.title");
     return (
         <section className="panel">
@@ -36,12 +52,13 @@ export function SnowClearing({
             <Resource resource={resource} loading={t("loadingSection")}>
                 {({ version, declaration, evidence }) => (
                     <ActionForm
+                        key={formKey}
                         submit={t("save")}
                         permitted={editable}
                         onSubmit={async (data) => {
                             const value = formText(data, "declaration");
                             try {
-                                await api.put(path, {
+                                const updated = await api.put(path, {
                                     path: scope,
                                     body: {
                                         version,
@@ -51,6 +68,16 @@ export function SnowClearing({
                                             ) ?? null,
                                     },
                                 });
+                                await client.cancelQueries({
+                                    queryKey,
+                                    exact: true,
+                                });
+                                setSave({
+                                    key: formKey ?? version,
+                                    from: version,
+                                    to: updated.version,
+                                });
+                                resource.replace(updated);
                             } catch (error) {
                                 if (
                                     error instanceof ApiError &&
@@ -59,12 +86,10 @@ export function SnowClearing({
                                     resource.retry();
                                 throw error;
                             }
-                            return resource.reload;
                         }}
                     >
                         <div className="form-grid">
                             <Select
-                                key={version}
                                 name="declaration"
                                 label={title}
                                 hideLabel

@@ -926,6 +926,12 @@ msgstr "Büyüklük"
 msgid "Snow clearing changed"
 msgstr "Kar temizleme yöntemi değiştirildi"
 
+msgid "Snow clearing method"
+msgstr "Kar temizleme yöntemi"
+
+msgid "Snow clearing method saved"
+msgstr "Kar temizleme yöntemi kaydedildi"
+
 msgid "So far"
 msgstr "Şimdiye kadar"
 
