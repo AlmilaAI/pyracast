@@ -3,14 +3,30 @@
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from typing import Any
 
 import numpy as np
-from django.db import DatabaseError
-from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
+from django.db import DatabaseError, connection
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models import (
+    BooleanField,
+    Count,
+    Exists,
+    Expression,
+    F,
+    IntegerField,
+    Min,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+)
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Cast, ExtractHour
+from django.db.models.sql.compiler import SQLCompiler
+from psycopg import sql
 
 from pyracast.db import limited_transaction
 from pyracast.hosted_weather.points import rounded_point
@@ -19,13 +35,34 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .models import CentreRun
-from .runs import DAY, LAST_LOOK_BEFORE_DAY, Source, last_day_looked_for
+from .runs import (
+    DAY,
+    LAST_LOOK_BEFORE_DAY,
+    Run,
+    Source,
+    bid_run,
+    cloud_run,
+    ensemble_run,
+    evening_run,
+    icon_run,
+    later_runs,
+    morning_run,
+    weathernext_runs,
+)
+from .schedule import (
+    FIRST_DELAY,
+    GAP_AFTER,
+    HABIT_RUNS,
+    SILENCE_MARGIN,
+    Habit,
+    decision_deadline,
+    habit_of,
+)
 from .values import MISSING_LIGHT, Values, unpacked
 
 logger = logging.getLogger(__name__)
 # One ten-kilometre cell can miss clouds over the plant.
 MET_OFFICE_RING = 2
-_SILENT_AFTER = timedelta(days=3)
 # A forecast waits for the stored run no longer than this; the other roads come next.
 _QUERY_LIMIT = timedelta(seconds=2)
 # By the last look for the run's day.
@@ -34,6 +71,8 @@ CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
 _AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
 # The earlier of two days supplied by the same initialisation has separate point coverage.
 FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
+# Primary arrivals exclude WeatherNext's earlier-day renewals except 06 UTC, whose only day is that.
+PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(starts_at__hour=6))
 # The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
 SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
 
@@ -108,6 +147,55 @@ def _first_parts_with_values() -> QuerySet[CentreRun]:
     return kept.filter(~Exists(earlier_part))
 
 
+type Cycle = tuple[Source, int]
+
+
+def _arrival_runs_sql(sources: Collection[Source]) -> tuple[str, tuple[Any, ...]]:
+    """Compiles the primary-arrival CTE once from `PRIMARY_ARRIVAL` for habits and silence."""
+    qs = (
+        CentreRun.objects.filter(PRIMARY_ARRIVAL, gap="", source__in=sources)
+        .values("source", "starts_at")
+        .annotate(
+            cycle=Cast(ExtractHour("starts_at", tzinfo=UTC), IntegerField()),
+            delay=Min("published_at") - F("starts_at"),
+        )
+        .values("source", "cycle", "starts_at", "delay")
+    )
+    return qs.query.sql_with_params()
+
+
+def habits_by_cycle(sources: Collection[Source] = tuple(Source)) -> dict[Cycle, Habit]:
+    """Learns each (source, UTC cycle hour) arrival habit from its last 14 non-gap arrivals."""
+    if not sources:
+        return {}
+    runs_sql, runs_params = _arrival_runs_sql(sources)
+    delays: dict[Cycle, list[timedelta]] = {}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            sql.SQL(
+                """
+                WITH runs AS ({runs}),
+                ranked AS (
+                    SELECT
+                        source,
+                        cycle,
+                        delay,
+                        ROW_NUMBER() OVER (PARTITION BY source, cycle ORDER BY starts_at DESC) AS rn
+                    FROM runs
+                    WHERE delay >= INTERVAL '0' AND delay < make_interval(secs => %s)
+                )
+                SELECT source, cycle, delay
+                FROM ranked
+                WHERE rn <= %s
+                """
+            ).format(runs=sql.SQL(runs_sql)),
+            [*runs_params, int(GAP_AFTER.total_seconds()), HABIT_RUNS],
+        )
+        for source_id, cycle, delay in cursor.fetchall():
+            delays.setdefault((Source(source_id), int(cycle)), []).append(delay)
+    return {key: habit_of(key[0], values) for key, values in delays.items()}
+
+
 def newest_runs_in_time(sources: Collection[Source]) -> QuerySet[CentreRun]:
     """The last run of each source that came in time; none of a source without one."""
     kept = _first_parts_with_values().filter(CAME_IN_TIME)
@@ -115,9 +203,157 @@ def newest_runs_in_time(sources: Collection[Source]) -> QuerySet[CentreRun]:
     return kept.filter(~Exists(later), source__in=sources)
 
 
-def silent_condition(now: datetime) -> Q:
-    """Of a source's last run in time: there is none for the last three days."""
-    return Q(day__lte=last_day_looked_for(now) - _SILENT_AFTER)
+def newest_arrived_runs(sources: Collection[Source]) -> QuerySet[CentreRun]:
+    """The newest non-gap arrival of each source, including late, pre-bid and 06 UTC runs."""
+    latest = (
+        CentreRun.objects.filter(PRIMARY_ARRIVAL, gap="", source__in=sources)
+        .order_by("source", "-starts_at", "part")
+        .distinct("source")
+        .values("pk")
+    )
+    return CentreRun.objects.filter(pk__in=Subquery(latest))
+
+
+def _expected_runs(source: Source, now: datetime) -> list[Run]:
+    today = now.astimezone(UTC).date()
+    days = [today + offset * DAY for offset in range(-2, 3)]
+    if source == Source.ENSEMBLE:
+        return [ensemble_run(day) for day in days]
+    if source == Source.MET_OFFICE:
+        return [run for day in days for run in (evening_run(day), morning_run(day))]
+    if source == Source.CLOUD_LAYERS:
+        return [cloud_run(day) for day in days]
+    if source == Source.ICON:
+        return [icon_run(day) for day in days]
+    return [
+        run for day in days for run in (*weathernext_runs(day), bid_run(day), later_runs(day)[1])
+    ]
+
+
+class _SilentSource(Expression):
+    output_field = BooleanField()
+    conditional = True
+
+    def __init__(
+        self,
+        expected: tuple[
+            list[int],
+            list[datetime],
+            list[int],
+            list[timedelta],
+            list[bool],
+            list[bool],
+            list[bool],
+        ],
+        sources: tuple[Source, ...],
+    ) -> None:
+        super().__init__()
+        self.expected = expected
+        self.sources = sources
+
+    def as_sql(
+        self,
+        compiler: SQLCompiler,
+        db_connection: BaseDatabaseWrapper,
+    ) -> tuple[str, tuple[Any, ...]]:
+        runs_sql, runs_params = _arrival_runs_sql(self.sources)
+        statement = sql.SQL(
+            """
+            weather_centres_centrerun.source IN (
+                WITH expected AS (
+                    SELECT * FROM UNNEST(
+                        %s::smallint[],
+                        %s::timestamptz[],
+                        %s::int[],
+                        %s::interval[],
+                        %s::boolean[],
+                        %s::boolean[],
+                        %s::boolean[]
+                    ) AS t(source, starts_at, cycle, lim, dec_passed, first_ok, fb_ok)
+                ),
+                runs AS MATERIALIZED ({runs}),
+                latest AS (
+                    SELECT source, MAX(starts_at) AS latest_at
+                    FROM runs
+                    GROUP BY source
+                ),
+                ranked AS (
+                    SELECT
+                        source,
+                        cycle,
+                        delay,
+                        ROW_NUMBER() OVER (PARTITION BY source, cycle ORDER BY starts_at DESC) AS rn
+                    FROM runs
+                    WHERE delay >= INTERVAL '0' AND delay < %s
+                ),
+                cycle_stats AS (
+                    SELECT
+                        source,
+                        cycle,
+                        COUNT(*) AS valid_cnt,
+                        ARRAY_AGG(delay ORDER BY delay DESC) AS desc_delays
+                    FROM ranked
+                    WHERE rn <= %s
+                    GROUP BY source, cycle
+                )
+                SELECT DISTINCT l.source
+                FROM latest l
+                JOIN expected e
+                  ON e.source = l.source
+                 AND l.latest_at < e.starts_at
+                LEFT JOIN cycle_stats s
+                  ON s.source = e.source
+                 AND s.cycle = e.cycle
+                WHERE e.dec_passed
+                   OR (COALESCE(s.valid_cnt, 0) >= %s AND s.desc_delays[2] <= e.lim)
+                   OR (
+                       COALESCE(s.valid_cnt, 0) BETWEEN 2 AND %s - 1
+                       AND e.first_ok
+                       AND s.desc_delays[2] <= e.lim
+                   )
+                   OR (COALESCE(s.valid_cnt, 0) = 1 AND e.first_ok AND s.desc_delays[1] <= e.lim)
+                   OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
+            )
+            """
+        ).format(runs=sql.SQL(runs_sql))
+        return (
+            statement.as_string(db_connection.connection),
+            (*self.expected, *runs_params, GAP_AFTER, HABIT_RUNS, HABIT_RUNS, HABIT_RUNS),
+        )
+
+
+def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source)) -> Q:
+    """Of each watched source: a run past its habit or decision deadline has not arrived."""
+    src_col: list[int] = []
+    starts_col: list[datetime] = []
+    cycle_col: list[int] = []
+    lim_col: list[timedelta] = []
+    dec_col: list[bool] = []
+    first_col: list[bool] = []
+    fb_col: list[bool] = []
+    for source in sources:
+        first_delay = FIRST_DELAY[source]
+        for run in _expected_runs(source, now):
+            if run.starts_at >= now:
+                continue
+            decision = decision_deadline(run)
+            limit = now - run.starts_at - SILENCE_MARGIN
+            src_col.append(int(source))
+            starts_col.append(run.starts_at)
+            cycle_col.append(run.starts_at.hour)
+            lim_col.append(limit)
+            dec_col.append(decision is not None and decision <= now)
+            first_col.append(limit >= first_delay)
+            fb_col.append(limit >= first_delay + SILENCE_MARGIN)
+    if not src_col:
+        # Never return Q(pk__in=[]): Django raises EmptyResultSet inside ExpressionWrapper.
+        return Q(source__in=[-1])
+    return Q(
+        _SilentSource(
+            (src_col, starts_col, cycle_col, lim_col, dec_col, first_col, fb_col),
+            tuple(sources),
+        )
+    )
 
 
 @dataclass(frozen=True)

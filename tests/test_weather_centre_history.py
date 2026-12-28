@@ -13,7 +13,6 @@ from django.db import IntegrityError, connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.background.failures import Deferrals
 from pyracast.forecast_method.contract import Site
 from pyracast.hosted_weather.capacity import capacity
 from pyracast.hosted_weather.models import Usage, WeatherReceipt, WeatherService, WeatherUsage
@@ -71,9 +70,8 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(collection, "_deferred", Deferrals(collection.RETRY_AFTER))
-    monkeypatch.setattr(collection, "_tries", Counter())
+def silent_weather_centres() -> None:
+    """Override conftest's no-op dispatcher so this module exercises real dispatch."""
 
 
 def approve(point: tuple[float, float]) -> None:
@@ -306,9 +304,9 @@ def test_dead_archive_request_gets_its_turn_after_other_days(
         candidate.job for candidate in collection._wanted(NOW, set()) if candidate not in pending
     }
     other = weathernext_runs(days[1])[0]
-    assert collection.next_run(NOW, without=without, tries={DAWN.job: 1}) == cloud_run(days[1])
+    assert collection.next_run(NOW, without=without) == cloud_run(days[1])
     without.add(cloud_run(days[1]).job)
-    assert collection.next_run(NOW, without=without, tries={DAWN.job: 1}) == other
+    assert collection.next_run(NOW, without=without) == other
     deliver(other)
     assert WeatherNextBox.objects.filter(pk=other.starts_at).exists()
 
@@ -374,8 +372,11 @@ def test_paid_clouds_batch_ordered_points_and_recovery_never_pays_for_them_twice
             deliver(run)
         assert not CentreRun.objects.exists()
         approve((39.0, 33.05))
+        monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=2))
     deliver(run)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=4))
     deliver(run)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=6))
     deliver(run)
 
     receipt = WeatherReceipt.objects.order_by("pk").first()
@@ -577,7 +578,9 @@ def test_an_archive_turn_continues_after_an_old_cloud_file(
     )
 
 
-def test_a_young_unreadable_cloud_file_can_still_supply_the_plant(store: Store) -> None:
+def test_a_young_unreadable_cloud_file_can_still_supply_the_plant(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
     approve(A)
     tomorrow = cloud_run(DAY + timedelta(days=1))
     store.gaps[tomorrow] = "invalid_provider_schema"
@@ -586,6 +589,7 @@ def test_a_young_unreadable_cloud_file_can_still_supply_the_plant(store: Store) 
     assert not WeatherReceipt.objects.exists()
 
     del store.gaps[tomorrow]
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=1))
     deliver(tomorrow)
     assert CentreRun.objects.get(gap="").layout["points"] == [list(A)]
 
@@ -873,8 +877,10 @@ def test_a_settled_absence_stays_global_after_a_worker_crash(
     with pytest.raises(SystemExit):
         deliver(run)
     approve(B)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=2))
     deliver(run)
     assert CentreRun.objects.get().layout == {}
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=4))
     deliver(run)
     assert WeatherReceipt.objects.count() == 1
 
