@@ -99,7 +99,8 @@ def _selection(prepared: Prepared, day: date) -> bytes:
     # A replay can be pinned to a subset of the rows now visible. Compare the actual
     # selection as well, including the hours read but excluded from learning.
     data = prepared.inputs
-    plant, inverter_ac, panel_dc = prepared.plant_for(day)
+    plant, inverter_ac = prepared.plant_for(day)
+    panel_dc = prepared.panel_dc_for(day)
     last = day - timedelta(days=METER_LAG_DAYS)
     _, end = local_day_bounds(last, data.plant.timezone)
     history = data.history

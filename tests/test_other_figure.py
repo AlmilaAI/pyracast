@@ -648,7 +648,7 @@ def test_quarter_hour_page_export_and_mail_include_interactive_quarters_and_miss
     cached_sheet = cached["Tahmin"]
     values = [tuple(r) for r in cached_sheet.iter_rows(values_only=True)]
     formulas = [tuple(r) for r in raw_sheet.iter_rows(values_only=True)]
-    q_section = next(i for i, r in enumerate(values) if r[0] == "15 dakikalık değerler")
+    q_section = next(i for i, r in enumerate(values) if r[0] == "15 dakikalık değerler")  # noqa: RUF001
     q_header = next(
         i for i in range(q_section, len(values)) if values[i][-1] == "Kesinti biterse (MWh)"
     )

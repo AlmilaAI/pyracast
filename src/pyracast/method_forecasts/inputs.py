@@ -240,27 +240,25 @@ class Prepared:
         first = self.losses.first_day
         return day if first is not None and self._is_read_from(first, day) else first
 
-    def plant_for(
-        self, day: date
-    ) -> tuple[PlantFacts, tuple[InverterAcInService, ...], tuple[PanelDcInService, ...]]:
+    def plant_for(self, day: date) -> tuple[PlantFacts, tuple[InverterAcInService, ...]]:
         """The plant's past as it was, losses included, and the whole plant on the day."""
         whole_from = self._whole_from(day)
         if whole_from is None:
-            return self.inputs.plant, self.inverter_ac, self.panel_dc
-        return (
-            self.losses.plant_whole_from(whole_from),
-            self._inverter_ac_until(whole_from),
-            self._panel_dc_until(whole_from),
-        )
+            return self.inputs.plant, self.inverter_ac
+        return self.losses.plant_whole_from(whole_from), self._inverter_ac_until(whole_from)
+
+    def panel_dc_for(self, day: date) -> tuple[PanelDcInService, ...]:
+        whole_from = self._whole_from(day)
+        return self.panel_dc if whole_from is None else self._panel_dc_until(whole_from)
 
     def record_for(self, day: date) -> BaseRecord:
         whole_from = self._whole_from(day)
         if whole_from not in self._records:
-            plant, inverter_ac, panel_dc = self.plant_for(day)
+            plant, inverter_ac = self.plant_for(day)
             self._records[whole_from] = BaseRecord(
                 replace(self.inputs, plant=plant),
                 inverter_ac,
-                panel_dc=panel_dc,
+                panel_dc=self.panel_dc_for(day),
                 shared=None if self._shared is None else self._shared.base,
             )
         return self._records[whole_from]

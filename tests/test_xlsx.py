@@ -386,7 +386,7 @@ def test_lookup_cell_and_document_controls_validate_invariants() -> None:
         LookupCell("hourly", 0, float("nan"))
 
     ctrl = ChoiceControl("Outage", "Start of day")
-    with pytest.raises(ValueError, match="1..3"):
+    with pytest.raises(ValueError, match=r"1\.\.3"):
         DocumentControls("O", "E", "N", "T", "M", "Tab", (), (("Start", 0),), ((1.0,),))
     with pytest.raises(ValueError, match="choice"):
         DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (), ((1.0, 2.0),))
