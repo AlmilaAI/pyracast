@@ -360,11 +360,8 @@ def plant_outlook(
                 ),
                 refresh_state="none",
             )
-            outlook["assumed_state"] = (
-                assumed_state(chosen)
-                if assumed_state and not withheld and "outage_adjusted" not in flags
-                else None
-            )
+            state = assumed_state(chosen) if assumed_state else None
+            outlook["assumed_state"] = None if withheld or "outage_adjusted" in flags else state
             outlook["retrospective"] = None
             shown = chosen if chosen.issue is not None else None
             if (

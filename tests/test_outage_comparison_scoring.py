@@ -136,8 +136,10 @@ def test_unknown_effect_outage_day_scores_all_hours_and_marks_full_unknown_day(
     assert compared_full["forecast_error_total_mwh"] == 220
 
 
-def test_quarter_plant_partial_hour_stop_scores_the_overlapped_quarter_and_keeps_15m_mode(
+@pytest.mark.parametrize("whole_hour", [False, True])
+def test_quarter_plant_scores_stopped_quarters_and_keeps_15m_mode(
     series_reads: SeriesReads,
+    whole_hour: bool,
 ) -> None:
     read = series_reads
     read.plant.forecast_interval_minutes = 15
@@ -213,20 +215,22 @@ def test_quarter_plant_partial_hour_stop_scores_the_overlapped_quarter_and_keeps
         diagnostics=issue.diagnostics,
     )
 
-    # Stop only 10:15-10:30 local (one quarter inside hour 10:00-11:00).
-    stop_start = start + 10 * HOUR + quarter
-    stop_end = stop_start + quarter
+    # A newer hourly-only candidate lacks the comparable quarters.
+    read.issue(-1, issued_at=start - timedelta(hours=14), power_mw=20)
+    stop_start = start + 10 * HOUR if whole_hour else start + 10 * HOUR + quarter
+    stop_end = stop_start + (HOUR if whole_hour else quarter)
     _save_stop(read, stop_start, stop_end, effect="plant_stopped")
 
     answer = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
     assert answer["comparison_interval_minutes"] == 15
     [compared] = answer["days"]
     marked = [h for h in compared["hours"] if h["outage"]]
-    assert len(marked) == 1
-    assert datetime.fromisoformat(marked[0]["start"]) == stop_start
-    assert marked[0]["outage"] is True
-    assert marked[0]["forecast_energy_mwh"] == 0.0
-    assert marked[0]["forecast_error_mwh"] == -5
+    assert len(marked) == (4 if whole_hour else 1)
+    for index, item in enumerate(marked):
+        assert datetime.fromisoformat(item["start"]) == stop_start + index * quarter
+        assert item["outage"] is True
+        assert item["forecast_energy_mwh"] == 0.0
+        assert item["forecast_error_mwh"] == -5
     assert compared["compared_intervals"] == len(compared["hours"])
 
 

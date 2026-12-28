@@ -8,14 +8,14 @@ from typing import Any, cast
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import translation
 from django.utils.translation import pgettext
 
 from pyracast.background.failures import limited_read, log_failure
 from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
     open_contradictions_in,
@@ -458,6 +458,8 @@ class LastMailRead:
 
 @dataclass(frozen=True, slots=True)
 class ContradictionRead:
+    plant_id: int | None = None
+    has_plans: bool = False
     items: Mapping[int, tuple[int, ContradictionEvidence]] = field(default_factory=dict)
     read: bool = True
 
@@ -563,7 +565,7 @@ def precompute_production(
     """Adds what tomorrow's issue counts on, or why there is none, to what this attempt knows;
     nothing is read twice."""
     _, day = slot_days(delivery)
-    plant_id = (
+    plant_id = (known.contradictions.plant_id if known.contradictions else None) or (
         Plant.objects.filter(region_id=delivery.schedule.region_id)
         .values_list("pk", flat=True)
         .first()
@@ -574,7 +576,7 @@ def precompute_production(
     can_check_outages = known.outages_read and (
         known.contradictions is None or known.contradictions.read
     )
-    if can_check_outages:
+    if can_check_outages and (known.contradictions is None or known.contradictions.has_plans):
         known = replace(
             known,
             plan_answers=limited_read(
@@ -685,8 +687,25 @@ def limited_contradictions(
     """Read once, before the locks; a failed read costs the email only these lines."""
     if known is not None:
         return known
+
+    def read() -> ContradictionRead:
+        region_id = delivery.schedule.region_id
+        items = open_contradictions_in(region_id, now)
+        start, _ = local_day_bounds(slot_days(delivery)[0], delivery.schedule.region.timezone)
+        plans = PlantIncident.objects.filter(
+            Q(ends_at=None) | Q(ends_at__gt=start),
+            plant_id=OuterRef("pk"),
+            planned=True,
+            cancelled_at__isnull=True,
+            starts_at__lt=now,
+        )
+        plant_id, has_plans = Plant.objects.filter(region_id=region_id).values_list(
+            "pk", Exists(plans)
+        ).first() or (None, False)
+        return ContradictionRead(plant_id, has_plans, items)
+
     return limited_read(
-        lambda: ContradictionRead(open_contradictions_in(delivery.schedule.region_id, now)),
+        read,
         ContradictionRead(read=False),
         limit=CONTRADICTION_LIMIT,
         logger=logger,

@@ -463,7 +463,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(rows.nth(1).locator("strong")).toHaveCount(0);
     });
 
-    test(`non-plan hourly comparison marks outage hours in the difference column in ${language}`, async ({
+    test(`non-plan hourly comparison keeps the difference beside a marked outage in ${language}`, async ({
         page,
     }) => {
         const words = labels[language];
@@ -477,10 +477,10 @@ for (const language of ["en", "tr"] as const) {
                 end_date: date,
                 requested_days: 1,
                 compared_days: 1,
-                compared_intervals: 1,
+                compared_intervals: 2,
                 plan_state: "none" as const,
                 forecast_error_total_mwh: 1,
-                forecast_error_average_mwh: 1,
+                forecast_error_average_mwh: 0.5,
                 plan_error_total_mwh: null,
                 plan_error_average_mwh: null,
                 lower_error: null,
@@ -488,9 +488,10 @@ for (const language of ["en", "tr"] as const) {
                     {
                         ...base,
                         plan_state: "none" as const,
-                        compared_intervals: 1,
+                        compared_intervals: 2,
+                        forecast_update_state: "updating" as const,
                         forecast_error_total_mwh: 1,
-                        forecast_error_average_mwh: 1,
+                        forecast_error_average_mwh: 0.5,
                         plan_error_total_mwh: null,
                         plan_error_average_mwh: null,
                         lower_error: null,
@@ -498,9 +499,10 @@ for (const language of ["en", "tr"] as const) {
                             comparisonHour(date, 10, 11, 10),
                             comparisonHour(date, 11, 0, 0, {
                                 outage: true,
-                                scored: false,
+                                scored: true,
                             }),
-                            comparisonHour(date, 12, 9, null, {
+                            comparisonHour(date, 12, null, 9, {
+                                outage: true,
                                 scored: false,
                             }),
                         ],
@@ -516,10 +518,29 @@ for (const language of ["en", "tr"] as const) {
         await expect(rows.nth(0).locator("td").nth(2)).toHaveText(
             language === "en" ? "+1.000" : "+1,000",
         );
-        await expect(rows.nth(1).locator("td").nth(2)).toHaveText(words.outage);
+        await expect(rows.nth(1).locator("th")).toHaveText(
+            `11:00–12:00 ${words.outage}`,
+        );
+        await expect(rows.nth(1).locator("td").nth(2)).toHaveText(
+            language === "en" ? "0.000" : "0,000",
+        );
+        await expect(rows.nth(2).locator("th")).toHaveText(
+            `12:00–13:00 ${words.outage}`,
+        );
+        await expect(rows.nth(2).locator("td").nth(1)).toContainText(
+            words.missing,
+        );
         await expect(rows.nth(2).locator("td").nth(2)).toContainText(
             words.missing,
         );
+        await expect(
+            page.getByText(
+                language === "en"
+                    ? "Forecast updating"
+                    : "Tahmin güncelleniyor",
+                { exact: true },
+            ),
+        ).toBeVisible();
         expect(await accessibilityViolations(page)).toEqual([]);
     });
 }
@@ -578,12 +599,17 @@ for (const [language, curtailed, columns] of [
         await expect(limited.locator("th, td")).toHaveText(
             columns === "plan"
                 ? [
-                      `11:00–12:00${curtailed}`,
+                      `11:00–12:00 ${curtailed}`,
                       number("4.000"),
                       number("12.000"),
                       number("11.000"),
                   ]
-                : ["11:00–12:00", number("4.000"), number("12.000"), curtailed],
+                : [
+                      `11:00–12:00 ${curtailed}`,
+                      number("4.000"),
+                      number("12.000"),
+                      `—${labels[language].missing}`,
+                  ],
         );
         expect(await accessibilityViolations(page)).toEqual([]);
     });

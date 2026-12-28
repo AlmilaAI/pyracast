@@ -10,6 +10,7 @@ from pyracast.plants.incident_forecasts import (
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.models import Plant
 from pyracast.plants.production import NativeProductionDay, native_production_days, plant_today
+from pyracast.stored_data import DamagedStoredDataError
 
 type Overlays = tuple[IncidentEvidence, ...]
 
@@ -23,12 +24,15 @@ def known_by_day(
     """Full stops, unknown-effect records and partial losses over `days`. Where `production` is
     read, a planned stop covers only the hours in which the plant did not produce."""
     zone = plant.region.timezone
-    known = known_outages(
-        plant.pk,
-        min(known_at, local_day_bounds(min(days), zone)[0]),
-        local_day_bounds(max(days), zone)[1],
-        known_at,
-    )
+    start = local_day_bounds(min(days), zone)[0]
+    end = local_day_bounds(max(days), zone)[1]
+    try:
+        known = known_outages(plant.pk, min(known_at, start), end, known_at)
+    except DamagedStoredDataError:
+        # An outage retired before the requested day affects only the optional trial.
+        if known_at >= start:
+            raise
+        known = known_outages(plant.pk, start, end, known_at)
     answered = answered_outages(plant, known, known_at, production)
     overlays = {
         day: tuple(row for row in answered.stops if row.overlaps(*local_day_bounds(day, zone)))

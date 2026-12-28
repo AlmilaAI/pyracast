@@ -2045,3 +2045,22 @@ def test_zero_limit_does_not_supply_an_absent_forecast(morning: Morning) -> None
     result = _page(morning)["result"]
     assert [r["energy_mwh"] for r in result["intervals"][9:11]] == [0, None]
     assert result["energy_mwh"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_legacy_day_without_daylight_metadata_cannot_ignore_a_changed_limit(
+    morning: Morning,
+) -> None:
+    row = morning.publish(SLOT - HOUR)
+    assert row.payloads
+    normal, _, steps = issued_day(row, None, 60)
+    del normal["daylight"]
+    _record(
+        row, PartialOutage(START + 9 * HOUR, START + 10 * HOUR, frozenset(), None, grid_limit_mw=5)
+    )
+    known = known_outages(row.plant_id, START, END, SLOT)
+    shown, scenario = module.current_outage_figure(row.plant, row, None, normal, steps, known, SLOT)
+    assert scenario is None
+    assert [item["energy_mwh"] for item in shown["intervals"][9:11]] == [None, 50]
+    assert shown["energy_mwh"] is None
+    assert "outage_update_pending" in shown["quality_flags"]

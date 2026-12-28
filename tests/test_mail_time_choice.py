@@ -19,7 +19,7 @@ from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.regular_plan import due_slots, next_slot
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import restore_hold
-from pyracast.plants.models import Plant, PlantRegimeRow
+from pyracast.plants.models import PlantRegimeRow
 from pyracast.plants.plan_source import files_plan
 from pyracast.regions.models import AuditEvent
 from tests.support.concurrency import behind_open_transaction
@@ -347,8 +347,12 @@ def test_an_email_sent_while_updating_is_completed_only_by_the_new_calculation(
     m.publish(SLOT - 20 * MINUTE)
 
     def calculation() -> None:
-        m.publish(at("09:30"), 40)
-        Plant.objects.update(forecast_updates_dirty_since=None)
+        from pyracast.incidents.models import PlantIncident
+        from tests.support.updated_forecast_mail import worked_into
+
+        worked_into(
+            m.publish(at("09:30"), 40), PlantIncident.objects.get(plant_id=m.facts.plant_id)
+        )
 
     steps: dict[str, Step] = {
         "08:58": lambda: m.outage(at("08:58"), effect="reduced_capacity"),

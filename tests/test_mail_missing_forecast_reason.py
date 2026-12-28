@@ -54,8 +54,10 @@ def _file_wanted(plant: Plant, **options: Any) -> tuple[ForecastReason, ...]:
 @pytest.fixture
 def due(morning: Morning) -> NotificationDelivery:
     """Today has a figure and an outage to ask about; tomorrow has no forecast."""
-    issue(morning.facts, TODAY, SLOT - DAY, 50)
-    morning.outage(SLOT - 12 * HOUR, effect="reduced_capacity", since=TODAY - 2 * DAY)
+    from tests.support.pinned_losses import pinned
+
+    loss = morning.outage(SLOT - 26 * HOUR, effect="reduced_capacity", since=TODAY - 2 * DAY)
+    pinned(issue(morning.facts, TODAY, SLOT - DAY, 50), loss)
     Plant.objects.update(forecast_updates_dirty_since=None)
     ForecastUpdateState.objects.filter(plant_id=morning.facts.plant_id).delete()
     morning.patch.setattr(event_messages, "plant_forecast_reasons", _file_wanted)
@@ -173,7 +175,10 @@ def test_the_reason_is_read_once_and_stays_with_the_email_that_is_tried_again(
 def test_an_email_with_a_forecast_for_tomorrow_reads_no_reason(
     morning: Morning, due: NotificationDelivery, caplog: pytest.LogCaptureFixture
 ) -> None:
-    morning.publish(SLOT - HOUR)
+    from pyracast.incidents.models import PlantIncident
+    from tests.support.pinned_losses import pinned
+
+    pinned(morning.publish(SLOT - HOUR), PlantIncident.objects.get(plant_id=morning.facts.plant_id))
     with _broken():
         body, _ = _sent(due)
 

@@ -139,12 +139,11 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
 
 
 def _made_at(outlook: Mapping[str, Any], update: Mapping[str, Any]) -> datetime | None:
-    if update.get("updated_at"):
-        raw = update.get("updated_at")
-        if isinstance(raw, str):
-            return datetime.fromisoformat(raw)
-        if isinstance(raw, datetime):
-            return raw
+    raw = update.get("updated_at")
+    if isinstance(raw, str) and raw:
+        return datetime.fromisoformat(raw)
+    if isinstance(raw, datetime):
+        return raw
     issue = outlook.get("issue")
     for attr in ("slot_at", "issued_at"):
         moment = getattr(issue, attr, None)

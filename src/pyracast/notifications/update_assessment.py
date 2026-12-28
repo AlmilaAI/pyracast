@@ -516,7 +516,7 @@ def _left_unfinished(evidence: Evidence) -> bool:
     also where the firm wants no updates."""
     key, anchor = evidence.key, evidence.anchor
     return (
-        key.complete is not True
+        (key.complete is not True and not anchor.tomorrow_update_status)
         or (key.kind != Kind.CURRENT and key.issue_id != anchor.method_issue_id)
         or (
             bool(anchor.tomorrow_update_status)

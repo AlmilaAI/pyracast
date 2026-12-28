@@ -313,6 +313,30 @@ def _adjusted_candidates(
     return tuple(adjusted), updating
 
 
+def _whole_hour_stops(
+    options: tuple[ForecastOption, ...], stops: Overlays, minutes: int
+) -> tuple[ForecastOption, ...]:
+    # A stop aligned to hours covers entire intervals at either resolution. Only a
+    # split hour needs the power steps of every candidate before choosing one.
+    adjusted = []
+    for option in options:
+        values = option.intervals if minutes == 60 else option.quarter_intervals
+        if values:
+            values = {
+                key: Decimal(0)
+                if any(stop.stops_plant and stop.overlaps(*key) for stop in stops)
+                else value
+                for key, value in values.items()
+            }
+            option = (
+                replace(option, intervals=values)
+                if minutes == 60
+                else replace(option, quarter_intervals=values)
+            )
+        adjusted.append(option)
+    return tuple(adjusted)
+
+
 def past_days(
     plant: Plant,
     days: Collection[date],
@@ -344,7 +368,13 @@ def past_days(
         for option in found.day_ahead(day)
         if option.of_the_morning
         and (
-            day in overlays
+            any(
+                (edge - bounds_by_day[day][0]) % timedelta(hours=1)
+                for stop in overlays.get(day, ())
+                if stop.stops_plant
+                for edge in (stop.starts_at, stop.ends_at)
+                if edge is not None
+            )
             or records[day].losses
             or (known.losses is not None and day in found.loss_days)
         )
@@ -397,6 +427,8 @@ def past_days(
         pending: set[IntervalKey] = set()
         if figures:
             mornings, pending = _adjusted_candidates(mornings, figures, resolution)
+        elif stops:
+            mornings = _whole_hour_stops(mornings, stops, resolution)
         actuals = scored_day_actuals(
             measured,
             (),

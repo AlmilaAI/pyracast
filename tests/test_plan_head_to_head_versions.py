@@ -41,7 +41,7 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_plan_head_to_head_excludes_stopped_hours_and_uses_version_before_1530(
+def test_plan_head_to_head_scores_stopped_hours_and_uses_the_latest_version(
     series_reads: SeriesReads,
 ) -> None:
     version_model = apps.get_model("plants", "MethodIssueVersion")
@@ -70,7 +70,6 @@ def test_plan_head_to_head_excludes_stopped_hours_and_uses_version_before_1530(
         available_dc_mw=None,
     )
 
-    # 1. Before any late version: issue committed before 15:30 -> paired on non-stopped hours.
     [compared] = read.compare(-1, -1)
     assert compared["plan_state"] == "paired"
     assert compared["forecast_slot_at"] is not None
@@ -85,12 +84,12 @@ def test_plan_head_to_head_excludes_stopped_hours_and_uses_version_before_1530(
     assert len(stopped_hours) == 2
     for h in stopped_hours:
         assert h["outage"] is True
-        assert h["scored"] is False
-        assert h["plan_error_mwh"] is None
-        assert h["forecast_error_mwh"] is None
-        assert h["lower_error"] is None
+        assert h["scored"] is True
+        assert h["plan_error_mwh"] == 5
+        assert h["forecast_error_mwh"] == -20
+        assert h["lower_error"] == "plan"
 
-    # 2. Version committed AFTER 15:30 -> Automatic keeps v0 (committed < 15:30), still paired.
+    # Filing closes entry for new issues. Corrections to eligible issues still apply.
     p_late, _, s_late = read._payloads(
         day,
         slot_at=issue.slot_at,
@@ -119,8 +118,9 @@ def test_plan_head_to_head_excludes_stopped_hours_and_uses_version_before_1530(
     )
     [after_late_version] = read.compare(-1, -1)
     assert after_late_version["plan_state"] == "paired"
-    assert after_late_version["forecast_error_average_mwh"] == pytest.approx(10.0)
-    assert after_late_version["lower_error"] == "plan"
+    assert after_late_version["forecast_error_average_mwh"] == pytest.approx(4.45)
+    assert after_late_version["forecast_error_total_mwh"] == 49
+    assert after_late_version["lower_error"] == "forecast"
 
 
 def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_workbook(
@@ -202,8 +202,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
             stages=issue.stages,
         )
 
-    # 1. API: pre-15:30 changed versions qualify and beat KGÜP on both days;
-    #    stopped hours on day -1 remain unscored with 0 forecast and None differences.
+    # Two stopped hours contribute 20 MWh of absolute error each.
     after_days = read.compare(-2, -1)
     clean_day, stopped_day = after_days
     assert clean_day["plan_state"] == "paired"
@@ -213,7 +212,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
 
     assert stopped_day["plan_state"] == "paired"
     assert stopped_day["lower_error"] == "forecast"
-    assert stopped_day["forecast_error_average_mwh"] == pytest.approx(1.0)
+    assert stopped_day["forecast_error_average_mwh"] == pytest.approx(4.45)
     assert stopped_day["plan_error_average_mwh"] == pytest.approx(5.0)
     stopped_hours = [
         h
@@ -224,13 +223,12 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
     assert len(stopped_hours) == 2
     for hour in stopped_hours:
         assert hour["outage"] is True
-        assert hour["scored"] is False
-        assert hour["forecast_error_mwh"] is None
-        assert hour["plan_error_mwh"] is None
-        assert hour["lower_error"] is None
+        assert hour["scored"] is True
+        assert hour["forecast_energy_mwh"] == 0
+        assert hour["forecast_error_mwh"] == -20
+        assert hour["plan_error_mwh"] == 5
+        assert hour["lower_error"] == "plan"
 
-    # 2. Excel workbook has exactly 2 sheets (Days, Hours), no Forecast basis sheet,
-    #    reflects pre-15:30 versions, and leaves stopped hour differences empty.
     export = read.client.get(
         read.path("performance/export"),
         {
@@ -253,12 +251,13 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         plan_err_col = day_headers.index("KGÜP hourly error, total (MWh)")
         count_col = day_headers.index("Compared hours")
         forecast_time_col = day_headers.index("Forecast time")
-        for row in data_rows:
+        for row, total in zip(data_rows, (11, 49), strict=True):
             fc_err, pl_err, count = row[pyracast_err_col], row[plan_err_col], row[count_col]
             assert isinstance(fc_err, int | float | Decimal)
             assert isinstance(pl_err, int | float | Decimal)
             assert isinstance(count, int | float)
-            assert float(fc_err) / float(count) == pytest.approx(1.0)
+            assert count == 11
+            assert fc_err == total
             assert float(pl_err) / float(count) == pytest.approx(5.0)
             assert row[forecast_time_col] is not None
 
@@ -277,8 +276,8 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         assert all(row[pyracast_diff_col] == pytest.approx(1.0) for row in versioned_daylight)
         assert all(row[plan_diff_col] == pytest.approx(5.0) for row in versioned_daylight)
         assert len(stopped_workbook_rows) == 2
-        assert all(row[pyracast_diff_col] is None for row in stopped_workbook_rows)
-        assert all(row[plan_diff_col] is None for row in stopped_workbook_rows)
+        assert all(row[pyracast_diff_col] == -20 for row in stopped_workbook_rows)
+        assert all(row[plan_diff_col] == 5 for row in stopped_workbook_rows)
     finally:
         wb.close()
 
@@ -412,9 +411,7 @@ def test_plan_day_strict_1530_boundary_on_versions_delayed_issue_and_exact_cutof
         origin=RegimeOrigin.WORKSPACE,
     )
 
-    # (a) 09:50 has v0 (25, err 5) and v1 committed at exact 15:30:00 (21, err 1);
-    # 12:50 has 23 (err 3) -> 12:50 wins; and when 09:50 is alone with v1 at 16:00,
-    # Forecast online serves v0 (25), not v1 (21).
+    # The 09:50 issue wins after its correction at 15:30. A later correction also counts.
     daylight_20 = dict.fromkeys(range(7, 18), 20.0)
     read.meter(-1, 0.0, by_hour=daylight_20)
     day1 = local_day(-1)
@@ -460,7 +457,7 @@ def test_plan_day_strict_1530_boundary_on_versions_delayed_issue_and_exact_cutof
         stages=issue_0950.stages,
     )
     [comp1] = read.compare(-1, -1)
-    assert datetime.fromisoformat(comp1["forecast_slot_at"]) == slot_1250
+    assert datetime.fromisoformat(comp1["forecast_slot_at"]) == issue_0950.slot_at
 
     read.meter(-2, 0.0, by_hour=daylight_20)
     day2 = local_day(-2)
@@ -504,7 +501,7 @@ def test_plan_day_strict_1530_boundary_on_versions_delayed_issue_and_exact_cutof
         for row in online2["result"]["intervals"]
         if row["energy_mwh"] and row["energy_mwh"] > 0
     ]
-    assert daylight_energy[0] == pytest.approx(25.0)
+    assert daylight_energy[0] == pytest.approx(21.0)
 
     # (b) 14:50 first published at 15:34 drops out beside 09:50.
     read.meter(-3, 0.0, by_hour=daylight_20)
@@ -719,12 +716,12 @@ def test_fixed_forecast_time_before_and_after_1530_in_api_and_workbook(
     auto = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
     assert auto["forecast_times"] == ["17:50", "09:50"]
 
-    # (b) fixed 09:50 serves v0 (25.0), not post-15:30 v1 (21.0), and stays paired
+    # (b) fixed 09:50 stays paired after the post-filing correction
     fixed_0950 = read.read(
         "performance", start_date=day.isoformat(), end_date=day.isoformat(), forecast_time="09:50"
     )
     assert fixed_0950["plan_state"] == "paired"
-    assert fixed_0950["days"][0]["hours"][0]["forecast_energy_mwh"] == pytest.approx(25.0)
+    assert fixed_0950["days"][0]["hours"][0]["forecast_energy_mwh"] == pytest.approx(21.0)
 
     # (c) fixed 17:50 returns plan_state="late", omits KGÜP values, and workbook shows "After 15:30"
     fixed_1750 = read.read(

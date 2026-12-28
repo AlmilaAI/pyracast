@@ -292,6 +292,17 @@ def test_a_plant_is_not_asked_while_its_confirmed_file_is_being_saved(morning: M
     assert old_production_day(plant, SLOT) == newest
 
 
+def test_damage_on_the_requested_day_cannot_be_skipped(morning: Morning) -> None:
+    from pyracast.plants.day_overlays import known_by_day
+    from pyracast.stored_data import DamagedStoredDataError
+
+    stop = morning.outage(SLOT, since=TODAY - DAY)
+    IncidentRevision.objects.filter(incident=stop).update(snapshot={})
+    for day in (TODAY, TOMORROW):
+        with pytest.raises(DamagedStoredDataError):
+            known_by_day(_plant(morning), [day], SLOT, {})
+
+
 def test_an_unreadable_outage_of_today_costs_the_page_only_the_line(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
