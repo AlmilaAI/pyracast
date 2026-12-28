@@ -8,6 +8,8 @@ import httpx
 import numpy as np
 import pytest
 from django.conf import LazySettings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.hosted_weather.models import (
@@ -39,6 +41,7 @@ from pyracast.weather_centres.reading.weathernext_files import (
     box_cell,
 )
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
+from pyracast.weather_centres.state import ClaimedTry, claim_try
 from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
 from tests.support.weather_accounts import UNKNOWN_KEY, deny_access
 from tests.support.weather_centres import deliver, live_plant, live_point_feed
@@ -375,13 +378,13 @@ def test_a_slow_google_road_leaves_time_for_the_paid_road_outside_the_update_win
     monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
 
     def timeout() -> None:
-        elapsed[0] = MOST_SECONDS
-        at(start + timedelta(seconds=MOST_SECONDS))
+        elapsed[0] += 25 if road else MOST_SECONDS
+        at(start + timedelta(seconds=elapsed[0]))
 
     files.before_answer = timeout
     deliver(DAWN_RUN)
 
-    assert files.asked == [DAWN_RUN]
+    assert files.asked == [DAWN_RUN] * (2 if road else 1)
     assert [row.road for row in CentreRun.objects.all()] == ([road] if road else [])
     assert bool(service.requests) == bool(road)
 
@@ -1086,7 +1089,7 @@ def test_failed_public_read_reserves_only_the_authorized_live_remainder(
     live_plant(41.27, 32.68)
     live_plant(35.2, 33.3)
     deliver(DAWN_RUN)
-    assert files.asked == [DAWN_RUN]
+    assert files.asked == [DAWN_RUN, DAWN_RUN]
     [request] = [r for r in service.requests if r.url.path == "/v1/ensemble"]
     assert request.url.params["latitude"] == "39.05"
     assert request.url.params["longitude"] == "35.05"
@@ -1130,3 +1133,259 @@ def test_bid_keeps_public_points_beside_unreachable_unfunded_points(
     ]
     assert not service.requests
     assert not WeatherReceipt.objects.exists()
+
+
+@pytest.mark.parametrize("run", [DAWN_RUN, BID_RUN])
+@pytest.mark.parametrize("spent", [100, 155])
+def test_slow_first_day_leaves_the_second_due_for_a_full_turn(
+    at: Callable[[datetime], None],
+    files: Files,
+    monkeypatch: pytest.MonkeyPatch,
+    run: Run,
+    spent: int,
+) -> None:
+    start = _on_the_25th("01:10" if run == DAWN_RUN else "07:10")
+    at(start)
+    elapsed = [0.0]
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
+    files.there = True
+
+    def slow() -> None:
+        elapsed[0] += spent
+        at(start + timedelta(seconds=elapsed[0]))
+
+    files.before_answer = slow
+    deliver(run)
+    state = CentreRunState.objects.get()
+    assert CentreRun.objects.get().day == (DAY - timedelta(days=1) if run == DAWN_RUN else DAY)
+    assert state.held_at is state.next_ask_at is state.renewal_next_ask_at is None
+    assert state.broken_answers == state.renewal_broken_answers == 0
+    others = [r.job for r in collection._wanted(start, ()) if r != run]
+    assert collection.next_run(timezone.now(), without=others) == run
+    deliver(run)
+    assert set(CentreRun.objects.values_list("day", flat=True)) == {DAY, DAY - timedelta(days=1)}
+    assert len(files.asked) == 2
+    assert files.seconds == MOST_SECONDS
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_midnight_rechecks_held_public_points_after_a_primary_failure(
+    at: Callable[[datetime], None],
+    files: Files,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = _on_the_25th("07:10")
+    at(start)
+    files.there = True
+    first = files(BID_RUN, Road.GOOGLE, [(39.05, 35.05)], day=DAY, seconds=100)
+    row = collection._row(BID_RUN, Road.GOOGLE, first)
+    row.read_at = start
+    row.save()
+    live_plant(41.27, 32.68)
+
+    def read(run: Run, road: Road, points: collection.Points, **options: Any) -> ReadRun:
+        if not options.get("day"):
+            raise OpenMeteoError(BAD_INIT_TIME, retryable=True)
+        return files(run, road, points, **options)
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    deliver(BID_RUN)
+    assert CentreRun.objects.get(day=DAY - timedelta(days=1)).layout["points"] == [[39.05, 35.05]]
+    state = CentreRunState.objects.get()
+    assert state.broken_answers == 1
+    assert state.renewal_broken_answers == 0
+    assert state.next_ask_at == start + MINUTE
+    assert state.held_at is None
+    assert not state.road_waits
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_reserve_stops_when_a_note_consumes_the_turn(
+    service: WeatherNextService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = 0.0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+
+    def spend_turn() -> None:
+        nonlocal elapsed
+        elapsed = MOST_SECONDS
+
+    service.before_answer = spend_turn
+    deliver(DAWN_RUN)
+    assert len(service.requests) == 1
+    assert not WeatherReceipt.objects.filter(exchange_kind=ExchangeKind.ENSEMBLE).exists()
+    assert not CentreRun.objects.exists()
+
+
+def test_reserve_only_primary_stays_due_when_the_turn_has_thirty_seconds_left(
+    at: Callable[[datetime], None], service: WeatherNextService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = 0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+
+    def slow_throttle(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        nonlocal elapsed
+        assert day == DAY - timedelta(days=1)
+        elapsed = 130
+        at(DAWN + timedelta(seconds=elapsed))
+        raise OpenMeteoError(
+            "provider_request_failed", retryable=True, status_code=429, retry_after_seconds=600
+        )
+
+    monkeypatch.setattr(collection, "read_apart", slow_throttle)
+    deliver(DAWN_RUN)
+    state = CentreRunState.objects.get()
+    assert state.next_ask_at is None
+    assert state.broken_answers == 0
+    assert not service.requests
+    others = [r.job for r in collection._wanted(timezone.now(), ()) if r != DAWN_RUN]
+    assert collection.next_run(timezone.now(), without=others) == DAWN_RUN
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get().road == Road.PAID
+
+
+def test_reserve_errors_back_off_while_google_still_polls_every_minute(
+    at: Callable[[datetime], None], files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = _on_the_25th("08:40")
+    calls = []
+
+    def broken(*args: object) -> list[CentreRun]:
+        calls.append(timezone.now())
+        raise OpenMeteoError("provider_request_failed", retryable=True, status_code=502)
+
+    monkeypatch.setattr(collection, "_from_the_paid_service", broken)
+    for minute in range(31):
+        at(start + minute * MINUTE)
+        deliver(BID_RUN)
+    assert files.asked == [BID_RUN] * 31
+    assert calls == [start + minute * MINUTE for minute in (0, 1, 3, 7, 15, 30)]
+
+
+def test_throttled_runs_share_one_arrival_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((DAWN_RUN, BID_RUN)))
+    for run in DAWN_RUN, BID_RUN:
+        CentreRunState.objects.create(
+            source=run.source,
+            starts_at=run.starts_at,
+            road_waits={Road.GOOGLE.value: (DAWN + 10 * MINUTE).isoformat()},
+        )
+    with CaptureQueriesContext(connection) as one:
+        assert collection.next_run(DAWN, without=[BID_RUN.job]) == DAWN_RUN
+    with CaptureQueriesContext(connection) as both:
+        assert collection.next_run(DAWN) == DAWN_RUN
+    assert len(both) == len(one)
+
+
+def test_short_turn_cuts_the_box_and_leaves_the_outside_point_due(
+    files: Files,
+    at: Callable[[datetime], None],
+    service: WeatherNextService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
+    files.there = True
+    box = files(DAWN_RUN, Road.GOOGLE, [], seconds=160)
+    WeatherNextBox.objects.create(
+        starts_at=DAWN_RUN.starts_at,
+        published_at=box.published_at,
+        first_seen_at=box.first_seen_at,
+        downloaded_bytes=box.downloaded_bytes,
+        content=box.content,
+    )
+    elapsed = 0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+
+    def slow() -> None:
+        nonlocal elapsed
+        elapsed = 130
+        at(DAWN + timedelta(seconds=elapsed))
+
+    files.before_answer = slow
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(day=DAY).layout["points"] == [[39.05, 35.05]]
+    assert CentreRunState.objects.get().next_ask_at is None
+    assert not service.requests
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(road=Road.PAID).layout["points"] == [[35.2, 33.3]]
+
+
+def test_bid_with_less_than_twenty_seconds_left_cannot_start_a_read(
+    at: Callable[[datetime], None], files: Files, service: WeatherNextService
+) -> None:
+    deadline = _on_the_25th("11:40")
+    now = deadline - timedelta(seconds=19)
+    at(now)
+    others = [r.job for r in collection._wanted(now, ()) if r != BID_RUN]
+    assert collection.next_run(now, without=others) != BID_RUN
+    deliver(BID_RUN)
+    assert not files.asked
+    assert not service.requests
+    assert CentreRunState.objects.get().last_asked_at is None
+    at(deadline)
+    deliver(BID_RUN)
+    assert CentreRun.objects.get().gap == "missing"
+
+
+def test_google_miss_just_before_reserve_opening_wakes_at_opening(
+    at: Callable[[datetime], None], service: WeatherNextService
+) -> None:
+    opening = _on_the_25th("08:40")
+    service.notes = [note_of(BID_RUN, there_at=opening - 10 * MINUTE)]
+    at(opening - timedelta(seconds=15))
+    deliver(BID_RUN)
+    assert not service.requests
+    assert CentreRunState.objects.get().next_ask_at == opening
+    at(opening)
+    deliver(BID_RUN)
+    assert CentreRun.objects.get().road == Road.PAID
+
+
+@pytest.mark.parametrize("contested", [True, False])
+def test_losing_a_target_claim_leaves_the_other_day_free(
+    contested: bool, at: Callable[[datetime], None], files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = _on_the_25th("01:20")
+    at(now)
+    files.there = True
+
+    def claim(run: Run, now: datetime, *, renewal: bool = False) -> ClaimedTry | None:
+        if renewal == contested:
+            assert claim_try(run, now, renewal=renewal) is not None
+        return claim_try(run, now, renewal=renewal)
+
+    with monkeypatch.context() as competing:
+        competing.setattr(collection, "claim_try", claim)
+        deliver(DAWN_RUN)
+    state = CentreRunState.objects.get()
+    assert (state.broken_answers, state.renewal_broken_answers) == (
+        int(not contested),
+        int(contested),
+    )
+    assert CentreRun.objects.get().day == (DAY if contested else DAY - timedelta(days=1))
+    assert state.held_at is None
+    deliver(DAWN_RUN)
+    assert files.asked == [DAWN_RUN]
+    at(now + MINUTE)
+    deliver(DAWN_RUN)
+    assert files.asked == [DAWN_RUN, DAWN_RUN]
+    assert CentreRunState.objects.get().held_at == now + MINUTE
+
+
+def test_a_slow_bid_miss_leaves_no_time_to_start_the_reserve(
+    at: Callable[[datetime], None],
+    files: Files,
+    service: WeatherNextService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = _on_the_25th("08:40")
+    at(start)
+    monkeypatch.setattr(collection, "monotonic", lambda: (timezone.now() - start).total_seconds())
+    files.before_answer = lambda: at(start + 2 * MINUTE)
+    deliver(BID_RUN)
+    assert files.asked == [BID_RUN]
+    assert not service.requests
+    assert not WeatherReceipt.objects.exists()
+    state = CentreRunState.objects.get()
+    assert state.next_ask_at == start + 3 * MINUTE
+    assert state.held_at is None

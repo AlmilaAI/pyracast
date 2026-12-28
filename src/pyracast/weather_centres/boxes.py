@@ -1,9 +1,12 @@
 import numpy as np
 
-from .models import WeatherNextBox
+from .models import WeatherNextBox, WeatherNextRenewal
 from .point_history import WeatherPoint
 from .reading.child import ReadRun
-from .reading.weathernext_files import BOX_SHAPE, HOURS, box_cell
+from .reading.content import RenewalSlice
+from .reading.light import RefusedLightError, screen
+from .reading.weathernext_files import BOX_SHAPE, HOURS, box_cell, renewal_points
+from .runs import Run
 from .values import MISSING_LIGHT, packed, unpacked
 
 
@@ -29,4 +32,30 @@ def cut_box(box: WeatherNextBox, points: list[WeatherPoint]) -> ReadRun | None:
         }
         | ({"refused_points": int((~good).sum())} if not good.all() else {}),
         packed(values, 1),
+    )
+
+
+def cut_renewal(
+    run: Run,
+    stored: WeatherNextRenewal,
+    points: list[WeatherPoint],
+) -> ReadRun | None:
+    content = renewal_points(
+        RenewalSlice(tuple(stored.versions), bytes(stored.content)),
+        stored.day,
+        points,
+        stored.published_at,
+    )
+    try:
+        clean = screen(run, content, day=stored.day)
+    except RefusedLightError:
+        return None
+    layout = dict(clean.layout)
+    layout.pop("refused_light", None)
+    return ReadRun(
+        stored.published_at,
+        stored.first_seen_at,
+        0,
+        layout | {"shape": list(clean.values.shape), "per_unit": 1},
+        packed(clean.values, 1),
     )

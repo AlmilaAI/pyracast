@@ -43,6 +43,7 @@ from pyracast.weather_centres import collection, point_history, reads, schedule
 from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextBox
 from pyracast.weather_centres.reading import order, paid_clouds, roads, weathernext
 from pyracast.weather_centres.reading.child import ReadRun
+from pyracast.weather_centres.reading.weathernext_files import BAD_INIT_TIME
 from pyracast.weather_centres.runs import (
     HOSTED_MODELS,
     Road,
@@ -834,18 +835,9 @@ def test_road_waits_and_dispatch_contention_edge_cases(
     deliver(afternoon)
     assert not called
 
-    # Morning protection starts right between primary work and _deliver_renewal.
+    # A queued renewal cannot start in the final Met Office window.
     dawn_today = weathernext_runs(DAY)[0]
-    ticks = iter(
-        [
-            datetime(2026, 12, 24, 5, 20, tzinfo=UTC),
-            datetime(2026, 12, 24, 5, 20, tzinfo=UTC),
-            datetime(2026, 12, 24, 5, 20, tzinfo=UTC),
-            datetime(2026, 12, 24, 5, 48, tzinfo=UTC),
-            datetime(2026, 12, 24, 5, 48, tzinfo=UTC),
-        ]
-    )
-    monkeypatch.setattr(timezone, "now", lambda: next(ticks))
+    now = datetime(2026, 12, 24, 5, 48, tzinfo=UTC)
     CentreRunState.objects.filter(source=dawn_today.source, starts_at=dawn_today.starts_at).delete()
     WeatherNextBox.objects.create(
         starts_at=dawn_today.starts_at,
@@ -880,7 +872,7 @@ def test_road_waits_and_dispatch_contention_edge_cases(
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([first_run, second_run]))
     attempts: list[Run] = []
 
-    def claim_second(candidate: Run, at: datetime, *, allow_waiting: bool = False) -> bool:
+    def claim_second(candidate: Run, at: datetime, **targets: bool) -> bool:
         attempts.append(candidate)
         return candidate == second_run
 
@@ -1321,7 +1313,7 @@ def test_gap_only_run_never_marks_held_at_and_partial_box_or_renewal_waits_prope
     evening_state = CentreRunState.objects.get(
         source=wn_evening.source, starts_at=wn_evening.starts_at
     )
-    assert evening_state.next_ask_at == now + timedelta(seconds=600)
+    assert evening_state.renewal_next_ask_at == now + timedelta(seconds=600)
 
 
 def test_reserved_met_office_window_is_polled_even_with_slow_habit(
@@ -1422,7 +1414,7 @@ def test_failed_today_renewal_never_blocks_local_box_extraction_for_new_point(
     deliver(run)
     close_old_connections()
     state_before = CentreRunState.objects.get(source=run.source, starts_at=run.starts_at)
-    assert state_before.next_ask_at == now + timedelta(hours=2)
+    assert state_before.renewal_next_ask_at == now + timedelta(hours=2)
 
     # Approve point B at 05:10 UTC; dispatch and deliver cut locally with zero network calls.
     now = datetime(2026, 12, 24, 5, 10, tzinfo=UTC)
@@ -1454,7 +1446,7 @@ def test_failed_today_renewal_never_blocks_local_box_extraction_for_new_point(
     ]
     assert list(point_b) in stored
     state_after = CentreRunState.objects.get(source=run.source, starts_at=run.starts_at)
-    assert state_after.next_ask_at == state_before.next_ask_at
+    assert state_after.renewal_next_ask_at == state_before.renewal_next_ask_at
     assert state_after.road_waits == state_before.road_waits
     assert collection.next_run(now) is None
 
@@ -1751,7 +1743,9 @@ def test_box_refused_point_never_starves_other_runs_and_new_point_still_cuts_at_
     assert collection.next_run(now) == wn
     paid_asked: list[list[tuple[float, float]]] = []
 
-    def fake_paid(_run: Run, pts: list[tuple[float, float]], _meter: object) -> list[CentreRun]:
+    def fake_paid(
+        _run: Run, pts: list[tuple[float, float]], _meter: object, _turn: object
+    ) -> list[CentreRun]:
         paid_asked.append(pts)
         return [
             CentreRun(
@@ -1906,8 +1900,11 @@ def test_stopped_successor_outranks_active_history_for_dispatch_archive_and_rese
     assert collection.dispatch_centre_run(actor, now=now) == 1
     actor.send.assert_called_once_with(run.job)
     deliver(run)
-    reader.assert_called_once()
-    assert reader.call_args.args[:2] == (run, Road.GOOGLE)
+    assert [call.kwargs.get("day", run.day) for call in reader.call_args_list] == [
+        DAY - ONE_DAY,
+        DAY,
+    ]
+    assert all(call.args[:2] == (run, Road.GOOGLE) for call in reader.call_args_list)
     assert not service.requests
     assert not WeatherReceipt.objects.exists()
 
@@ -1993,3 +1990,188 @@ def test_stop_before_arming_refunds_unsent_centre_request(
     assert receipt.charge_refunded
     assert receipt.billed_weight == 0
     assert not CentreRun.objects.exists()
+
+
+def test_local_midnight_wakes_only_the_renewal_across_a_legacy_primary_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = weathernext_runs(DAY)[0]
+    clock = run.starts_at + 2 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    live_plant(SITE.latitude, SITE.longitude)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    keep(SITE, weathernext_runs(DAY - ONE_DAY)[0])
+    deadline = clock + 5 * HOUR
+    with connections["default"].cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO weather_centres_centrerunstate
+              (source, starts_at, next_ask_at, broken_answers, last_error,
+               road_waits, point_refusals)
+            VALUES (%s, %s, %s, 3, 'interrupted', '{}', '{}')
+            """,
+            [run.source, run.starts_at, deadline],
+        )
+    state = CentreRunState.objects.get()
+    assert state.renewal_next_ask_at is None
+    assert state.renewal_broken_answers == 0
+    asked = []
+
+    def missing(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        asked.append(day)
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    monkeypatch.setattr(collection, "read_apart", missing)
+    actor = MagicMock()
+    for tick in (clock, clock + HOUR - timedelta(seconds=1)):
+        assert not collection.dispatch_centre_run(actor, now=tick)
+    deliver(run)
+    assert not asked
+    clock += HOUR
+    for tick in (clock, clock + 3 * HOUR):
+        clock = tick
+        assert collection.dispatch_centre_run(actor, now=clock) == 1
+        deliver(run)
+        state.refresh_from_db()
+        assert state.next_ask_at == deadline
+        assert state.broken_answers == 3
+        assert state.renewal_next_ask_at == schedule.next_ask_at(
+            run, clock, schedule.habit_of(run.source, ())
+        )
+        assert not collection.dispatch_centre_run(actor, now=clock)
+        connections.close_all()
+    assert asked == [DAY - ONE_DAY] * 2
+
+
+@pytest.mark.parametrize("status", [429, 503, None])
+def test_throttle_stops_both_days_but_a_broken_object_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int | None,
+) -> None:
+    run = weathernext_runs(DAY)[0]
+    now = run.starts_at + 7 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    live_plant(39.0, 35.0)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    asked = []
+
+    def fail(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        asked.append(day)
+        if day is not None:
+            raise OpenMeteoError(
+                "provider_request_failed",
+                retryable=True,
+                status_code=status,
+                retry_after_seconds=600 if status else None,
+            )
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    monkeypatch.setattr(collection, "read_apart", fail)
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    deliver(run)
+    connections.close_all()
+    deliver(run)
+    assert asked == ([DAY - ONE_DAY] if status else [DAY - ONE_DAY, None])
+    state = CentreRunState.objects.get()
+    assert state.renewal_broken_answers == int(status is None)
+    assert state.broken_answers == 0
+    assert bool(state.road_waits) == bool(status)
+    assert not state.point_refusals
+    deadline = now + (10 if status else 1) * MINUTE
+    assert not collection.dispatch_centre_run(actor, now=deadline - timedelta(seconds=1))
+    assert collection.dispatch_centre_run(actor, now=deadline) == 1
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_interrupted_renewal_leaves_the_primary_due_and_keeps_its_own_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = weathernext_runs(DAY)[0]
+    now = run.starts_at + 7 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    live_plant(39.0, 35.0)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    calls = []
+
+    def read(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        calls.append(day)
+        if day and len(calls) == 1:
+            raise RuntimeError("interrupted")
+        raise OpenMeteoError(BAD_INIT_TIME if day else NOT_READY, retryable=True)
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        deliver(run)
+    connections.close_all()
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    deliver(run)
+    assert calls == [DAY - ONE_DAY, None]
+    for delay in (1, 2, 4, 8, 15, 15):
+        state = CentreRunState.objects.get()
+        assert state.renewal_next_ask_at == now + delay * MINUTE
+        assert state.broken_answers == 0
+        assert not state.road_waits
+        assert not state.point_refusals
+        now += delay * MINUTE
+        deliver(run)
+
+
+def test_live_renewal_with_an_archive_gap_resumes_first_after_protection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = weathernext_runs(DAY)[0]
+    now = run.starts_at + 7 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    live_point_feed(39.0, 35.0, "Europe/Istanbul", now)
+    CentreRun.objects.create(
+        source=run.source, starts_at=run.starts_at, day=DAY, gap="missing", read_at=now
+    )
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run, ensemble_run(DAY - ONE_DAY)]))
+    reader = MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True))
+    monkeypatch.setattr(collection, "read_apart", reader)
+    deliver(run)
+    assert reader.call_args.kwargs["day"] == DAY - ONE_DAY
+    for hour, minute in [(5, 21), (5, 30), (5, 46), (6, 20)]:
+        now = now.replace(hour=hour, minute=minute)
+        deliver(run)
+        assert collection.next_run(now) != run
+    assert reader.call_count == 1
+    now = now.replace(minute=21)
+    assert collection.next_run(now) == run
+    deliver(run)
+    assert reader.call_count == 2
+    assert collection.next_run(now) != run
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_clean_misses_share_a_poll_and_do_not_erase_a_broken_sibling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = weathernext_runs(DAY)[0]
+    now = run.starts_at + 7 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    live_plant(39.0, 35.0)
+    calls = []
+
+    def read(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        nonlocal now
+        now += timedelta(seconds=2)
+        calls.append(day)
+        raise OpenMeteoError(BAD_INIT_TIME if len(calls) in (3, 5) else NOT_READY, retryable=True)
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    deliver(run)
+    state = CentreRunState.objects.get()
+    assert state.next_ask_at == state.renewal_next_ask_at
+    for minutes in (1, 2):
+        assert state.renewal_next_ask_at
+        now = state.renewal_next_ask_at
+        deliver(run)
+        state.refresh_from_db()
+        assert state.renewal_broken_answers == minutes
+        assert state.renewal_next_ask_at == now - timedelta(seconds=2) + minutes * MINUTE
+        assert state.broken_answers == 0
+        assert state.next_ask_at == now + MINUTE
+    assert calls == [DAY - ONE_DAY, None] * 3
