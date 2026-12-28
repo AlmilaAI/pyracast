@@ -786,20 +786,16 @@ def deliver_meter_period(
         return
     clock = Clock(now or timezone.now())
     current: int | None = identifier
+    allowances: list[CallAllowance | None] = []
     while current is not None:
-        allowance_stated = False
-
-        def observe_allowance(allowance: CallAllowance | None) -> None:
-            nonlocal allowance_stated
-            allowance_stated = allowance is not None
-
+        allowances.clear()
         completed = acquire_meter_period(
             current,
             clock=clock,
             extra_live_due=extra_live_due,
-            on_allowance=observe_allowance,
+            on_allowance=allowances.append,
         )
-        if not completed or not allowance_stated:
+        if not completed or not allowances or allowances[-1] is None:
             return
         current = _next_meter_period(
             clock,
