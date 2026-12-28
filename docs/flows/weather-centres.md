@@ -1,7 +1,8 @@
 # Runs of the weather centres
 
-[The forecast method](../FORECAST_METHOD.md#versions) uses ICON, the ECMWF ensemble and cloud layers,
-the Met Office global model and WeatherNext.
+[The forecast method](../FORECAST_METHOD.md#versions) uses ICON, ECMWF ensemble and cloud layers,
+Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 UTC) stored into
+[hosted weather](hosted-weather.md#access-and-requests).
 
 - The German ICON run often reaches its public store before the hosted service. A forecast
   [asks for it](hosted-weather.md#access-and-requests) after the paid service.
@@ -52,8 +53,7 @@ the Met Office global model and WeatherNext.
 - To stop a source, stop asking for it. Its number, migration and rows stay: code that does not know the source
   of a stored row collects nothing. So never revert the code of the German ICON run: take
   `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
-- A failure leaves a warning in the log. Each source that the present version reads, once it brought a run,
-  raises `weather_centre_silent` once an expected run passes the second latest of its last 14 arrivals
-  by an hour or misses the 08:40 round or 12:30 offer deadline, and clears with the arrival itself; for
-  the ICON run the other roads stand in. Console Settings, under Weather history, names each source's
-  last run and its days held, late and missing.
+- A failure warns in the log. Every watched source (ensemble, Met Office, cloud layers, ICON,
+  WeatherNext, IFS, AIFS, GFS), once it brought a run, raises `weather_centre_silent` past the
+  second latest of its last 14 arrivals by an hour or past the 08:40 or 12:10 deadline, one alarm
+  per source, clearing on arrival. Console Settings lists each centre source's last run and counts.

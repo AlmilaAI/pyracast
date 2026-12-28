@@ -243,10 +243,12 @@ def silent_weather_store(monkeypatch: pytest.MonkeyPatch) -> None:
     """The provider's public store is down unless a test opens it with its own answers."""
     from pyracast.method_forecasts import morning_store
     from pyracast.openmeteo import fetch
+    from pyracast.weather_centres import collection
     from tests.support.public_store import store_is_down
 
     monkeypatch.setattr(fetch, "read_run_apart", store_is_down)
     monkeypatch.setattr(morning_store, "read_runs_apart", store_is_down)
+    monkeypatch.setattr(collection, "read_runs_apart", store_is_down)
     morning_store._answers.cache_clear()
 
 

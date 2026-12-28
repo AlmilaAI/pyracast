@@ -2,7 +2,7 @@ from typing import ClassVar
 
 from django.db import models
 
-from .runs import Road, Source
+from .runs import CENTRE_SOURCES, Road, Source
 
 
 class Gap(models.TextChoices):
@@ -16,7 +16,7 @@ class CentreRun(models.Model):
         return str(self.__dict__["_map_version"])
 
     source = models.PositiveSmallIntegerField(
-        choices=[(source.value, source.name) for source in Source]
+        choices=[(source.value, source.name) for source in CENTRE_SOURCES]
     )
     starts_at = models.DateTimeField()
     part = models.PositiveIntegerField(default=0, db_default=0)
@@ -44,7 +44,7 @@ class CentreRun(models.Model):
                 fields=("source", "starts_at", "day", "part"), name="%(class)s_run_uniq"
             ),
             models.CheckConstraint(
-                condition=models.Q(source__in=[source.value for source in Source]),
+                condition=models.Q(source__in=[source.value for source in CENTRE_SOURCES]),
                 name="%(class)s_source_chk",
             ),
             models.CheckConstraint(
