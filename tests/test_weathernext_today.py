@@ -204,11 +204,6 @@ def _dispatch_method(now: datetime, monkeypatch: pytest.MonkeyPatch) -> int:
     return outcome.published or 0
 
 
-@pytest.fixture(autouse=True)
-def _reset_refusals() -> None:
-    collection._refusals.cache_clear()
-
-
 def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch) -> None:
     point = (39.0, 35.0)
     cell = _cell(*point)
@@ -352,8 +347,9 @@ def test_a_point_refused_for_today_is_not_asked_for_again(
 ) -> None:
     point = (39.0, 35.0)
     cell = _cell(*point)
-    monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
-    monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
+    clock = [DAWN_TIME]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: clock[0])
     open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
     files = _both_day_files(
         monkeypatch,
@@ -364,14 +360,17 @@ def test_a_point_refused_for_today_is_not_asked_for_again(
     )
     _run_child_in_process(monkeypatch)
 
-    for _ in range(2):
+    for offset in (0, 2):
+        clock[0] = DAWN_TIME + offset * MINUTE
         deliver(DAWN_TOMORROW)
         assert not CentreRun.objects.filter(day=TODAY).exists()
+    clock[0] = DAWN_TIME + 6 * MINUTE
     deliver(DAWN_TOMORROW)
     (refused,) = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at, day=TODAY)
     assert (refused.gap, refused.layout) == ("unreadable", {"points": [[*point]]})
 
     requests = len(files.requests)
+    clock[0] = DAWN_TIME + 12 * MINUTE
     deliver(DAWN_TOMORROW)
     assert len(files.requests) == requests
 
@@ -504,7 +503,9 @@ def test_today_failure_preserves_tomorrow_bytes(
     ) == baseline_snapshot
     if failure in ("late", "bad_light"):
         assert not CentreRun.objects.filter(day=TODAY, starts_at=DAWN_TOMORROW.starts_at).exists()
+        clock[0] = DAWN_TIME + 2 * MINUTE
         deliver(DAWN_TOMORROW)
+        clock[0] = DAWN_TIME + 6 * MINUTE
         deliver(DAWN_TOMORROW)
     today_rows = CentreRun.objects.filter(
         source=Source.WEATHERNEXT, starts_at=DAWN_TOMORROW.starts_at, day=TODAY

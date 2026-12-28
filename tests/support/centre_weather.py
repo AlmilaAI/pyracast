@@ -11,7 +11,6 @@ from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.shared_correction.centre_light import CentreWeather, HourSky, MetOfficeLight
 from pyracast.weather_centres import point_history
-from pyracast.weather_centres.collection import USUAL_DELAY
 from pyracast.weather_centres.models import CentreRun, Gap
 from pyracast.weather_centres.reading.content import EAST, NORTH, SOUTH, WEST
 from pyracast.weather_centres.runs import (
@@ -24,6 +23,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
+from pyracast.weather_centres.schedule import FIRST_DELAY
 from pyracast.weather_centres.values import digest, packed
 
 DAY = timedelta(days=1)
@@ -81,7 +81,7 @@ def _axis(first: float, last: float, step: float) -> dict[str, float]:
 
 def _row(run: Run, values: FloatArray, layout: dict[str, object], per_unit: int) -> CentreRun:
     content = packed(values, per_unit)
-    published_at = run.starts_at + USUAL_DELAY[run.source]
+    published_at = run.starts_at + FIRST_DELAY[run.source]
     return CentreRun(
         source=run.source,
         starts_at=run.starts_at,

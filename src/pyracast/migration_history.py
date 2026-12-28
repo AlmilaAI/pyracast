@@ -30,6 +30,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0002_partiallosscontradiction"),
     ("incidents", "0003_check_open_partial_losses"),
     ("method_forecasts", "0002_kept_past"),
+    ("weather_centres", "0004_centrerunstate"),
     ("incidents", "0004_drop_expected_return"),
     ("change_requests", "0002_drop_expected_return"),
     ("incidents", "0005_fault_reason"),

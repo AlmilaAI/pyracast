@@ -572,7 +572,7 @@ def test_busy_store_is_asked_again_and_a_refusal_ends_the_road(
     stores: CentreStores, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(roads, "_BUSY_PAUSE_SECONDS", 0)
-    stores.busy = 5
+    stores.busy = 3
     assert _read(ENSEMBLE_RUN).values.shape == (2, 2, 25, 77)
 
     stores.down = {

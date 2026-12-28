@@ -943,6 +943,7 @@ def test_refused_cloud_request_never_becomes_permanent_gap_and_retries_cleanly(
     assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS).exists()
     settings.PYRACAST_OPENMETEO_API_KEY = original_key
 
+    now = CLOUD_NOW + timedelta(hours=1)
     monkeypatch.setattr(
         paid_clouds,
         "open_client",
@@ -956,7 +957,7 @@ def test_refused_cloud_request_never_becomes_permanent_gap_and_retries_cleanly(
     assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS).exists()
 
     # After cooldown expires, retry succeeds cleanly without purpose collision.
-    now = CLOUD_NOW + timedelta(minutes=5)
+    now = CLOUD_NOW + timedelta(hours=2)
     monkeypatch.setattr(
         paid_clouds,
         "open_client",
@@ -1036,6 +1037,7 @@ def test_weathernext_note_failure_after_light_does_not_rebuy_and_fallback_respec
         "open_client",
         lambda _, **hooks: open_client(httpx.MockTransport(light_429), **hooks),
     )
+    monkeypatch.setattr(timezone, "now", lambda: DAWN + timedelta(minutes=5))
     deliver_centre(DAWN_RUN)
     assert (
         WeatherReceipt.objects.filter(
