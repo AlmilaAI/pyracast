@@ -130,8 +130,9 @@ class WeatherSite:
 @dataclass
 class DayCalculations:
     made: dict[date, DayPast] = field(default_factory=dict)
-    full_seconds: dict[date, float] = field(default_factory=dict)
     applied: dict[date, tuple[Calculation, DayForecast]] = field(default_factory=dict)
+    source: dict[date, str] = field(default_factory=dict)
+    keep: bool = True
 
 
 @dataclass(frozen=True)

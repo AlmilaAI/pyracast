@@ -2,7 +2,6 @@ import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from time import monotonic
 from typing import Any
 
 from django.db import OperationalError, connection
@@ -128,8 +127,7 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
     work = prepared.days if version == OPEN_BLEND_V7 else None
     if work and day in work.applied:
         return work.applied[day][1]
-    started = monotonic()
-    result = centre_forecast(
+    return centre_forecast(
         version,
         prepared.record_for(day),
         prepared.centre(day, version),
@@ -137,11 +135,8 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
         old_readings=calculation.old_readings,
-        **({"keep": work.made} if work else {}),
+        **({"keep": work.made} if work and work.keep else {}),
     )
-    if work:
-        work.full_seconds[day] = monotonic() - started
-    return result
 
 
 def at_the_age_of_the_readings(
@@ -423,6 +418,12 @@ class _Issuance:
         compute_seconds = self.elapsed()
         for row in rows:
             row.diagnostics["compute_seconds"] = compute_seconds
+            if (
+                version == OPEN_BLEND_V7
+                and prepared.days is not None
+                and (past := prepared.days.source.get(row.target_date))
+            ):
+                row.diagnostics["past"] = past
         return rows
 
     def log_failure(self, version: str, error: Exception) -> None:

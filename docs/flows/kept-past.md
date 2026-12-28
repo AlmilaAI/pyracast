@@ -12,8 +12,10 @@ the weather, the power in service and the age of the readings.
   fails without it. A filter in the question must not be narrower than the calculation's own.
 - Missing, damaged, locked or different: the full calculation runs, without an error or a spent attempt.
 - Each release prepares every plant anew, one plant judged first. Five plants a day are compared to the
-  bit. One difference — or a row named `past_difference` written to `accounts_servicecursor` — stops reuse
-  for all plants at once, without a release, until that row is deleted; the log names the first field that
+  bit. While a judgement is open, reuse waits (`past_judging`); if cut off, the same plant or any plant
+  after the lease settles it, and a judgement still open after an hour raises the `past_difference` alarm.
+  One difference — or a row named `past_difference` written to `accounts_servicecursor` — stops reuse for
+  all plants at once, without a release, until that row is deleted; the log names the first field that
   differs.
 - Preparation starts once a plant's yesterday is complete, looks at all plants at 05:00 and 08:00, and gives
   way to live forecasts, outage updates, the morning and the closing of the bids. It comes before the past
@@ -21,9 +23,14 @@ the weather, the power in service and the age of the readings.
   finished, however often it changes.
 - The table is unlogged and left out of archives: it may be emptied at any time.
 
-What a morning gave, on the [server](../DEPLOYMENT.md), before the next release replaces the containers:
+What a morning gave, in the database (kept, full by reason, and seconds of both):
 
-```sh
-compose logs --no-color background worker |
-  compose exec -T worker python -m pyracast.method_forecasts.past_morning 2026-12-24
+```sql
+SELECT coalesce(diagnostics->>'past', 'unrecorded') AS past,
+       count(*) AS issues,
+       round(sum((diagnostics->>'compute_seconds')::numeric), 2) AS seconds
+FROM plants_methodissue
+WHERE origin = 'live' AND reference_at = '2026-12-24 05:40+00' AND status = 'issued'
+GROUP BY 1
+ORDER BY 2 DESC, 1;
 ```

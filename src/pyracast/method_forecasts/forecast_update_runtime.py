@@ -724,14 +724,14 @@ def _recalculate(
         for row in group
         if (stored := valid[row.pk]) is not None
     }
-    trial = kept_past.Trial(full_only=True, call="full")
+    trial = kept_past.Trial(full_reason="full")
     if (
         changed
         and max(row.target_date for row in changed) >= known_at.astimezone(kept_past.ZONE).date()
     ):
         prepared = trial.begin(call.site, prepared, known_at)
     computed = _computed_days(changed, prepared)
-    trial.finish(prepared, time.monotonic() - started)
+    trial.finish(prepared)
     rows = capacity_rows(due.capacity)
     for row in changed:
         answer, day = computed[row.pk]
@@ -752,6 +752,11 @@ def _recalculate(
                 **day_diagnostics(day),
                 **_uncorrected(row, answer),
                 "compute_seconds": time.monotonic() - started,
+                **(
+                    {"past": past}
+                    if prepared.days and (past := prepared.days.source.get(row.target_date))
+                    else {}
+                ),
             },
             values,
         )
