@@ -153,7 +153,6 @@ class _Prepared:
     arrivals: dict[str, datetime]
     missing_points: set[date]
     _sources: dict[tuple[date, Source], SourceReading]
-    _meter_digests: dict[datetime, str]
     _shared: SharedWork | None
     days: DayCalculations | None
     weather_selection: WeatherSelection | None
@@ -300,14 +299,11 @@ class _Prepared:
         return tuple(sorted(hour.start for hour in self.meter))
 
     def meter_digest_before(self, end: datetime) -> str:
-        """Reuse the manifest's meter digest when no reading reaches `end`; cache narrower cuts."""
+        """Reuse the manifest's meter digest when no reading reaches `end`."""
         starts = self._meter_starts
         if not starts or starts[-1] < end:
             return cast(str, self.manifest["meter_sha256"])
-        if end not in self._meter_digests:
-            cutoff = bisect_left(starts, end)
-            self._meter_digests[end] = meter_digest(self.meter[:cutoff])
-        return self._meter_digests[end]
+        return meter_digest(self.meter[: bisect_left(starts, end)])
 
     def _is_read_from(self, first: date, day: date) -> bool:
         """Whether the forecast of `day` learns from a reading of `first` or a later day."""
@@ -359,7 +355,6 @@ class PreparedEvidence(_Prepared):
     _shared: SharedWork | None = field(default=None, compare=False, repr=False)
     days: DayCalculations | None = field(default=None, compare=False, repr=False)
     stops_known_at: datetime | None = field(default=None, compare=False, repr=False)
-    _meter_digests: dict[datetime, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -388,7 +383,6 @@ class Prepared(_Prepared):
     weather_selection: WeatherSelection | None = field(default=None, compare=False, repr=False)
     history_start: date | None = field(default=None, compare=False, repr=False)
     stops_known_at: datetime | None = field(default=None, compare=False, repr=False)
-    _meter_digests: dict[datetime, str] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def plant(self) -> PlantFacts:
@@ -947,30 +941,40 @@ def _manifest(
     return manifest
 
 
-def prepare_evidence(
+@dataclass(frozen=True)
+class _PreparedBase:
+    work: SharedWork
+    plant: PlantFacts
+    slot: datetime
+    first: date
+    service: _PlantInService
+    readings: _MeterHistory
+    meter: tuple[MeterHour, ...]
+    selection: WeatherSelection
+    manifest: dict[str, object]
+
+
+def _prepare_base(
     site: WeatherSite,
     as_of: datetime,
     errors: dict[str, str],
     *,
-    snapshot_ids: list[int] | None = None,
-    meter_evidence_id_cutoff: int | None = None,
-    meter_withdrawal_ids: list[int] | None = None,
-    weather_ids: list[int] | None = None,
-    target_days: tuple[date, ...] | None = None,
-    meter_known_by: datetime | None = None,
-    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
-    incident_revision_ids: list[int] | None = None,
-    meter_incident_revision_ids: list[int] | None = None,
-    measurement_selection_policy: str = MEASUREMENT_POLICY,
-    max_meter_end: datetime | None = None,
-    recorded_left_out: LeftOut | None = None,
-    stops_known_at: datetime | None = None,
-    capacity_until: date | None = None,
-    centre_runs: RecordedRuns | None = None,
-    recorded: Calculation | None = None,
-    shared: SharedWork | None = None,
-) -> PreparedEvidence:
-    """Choose target and history runs by one path, loading only the target runs' weather arrays."""
+    snapshot_ids: list[int] | None,
+    meter_evidence_id_cutoff: int | None,
+    meter_withdrawal_ids: list[int] | None,
+    weather_ids: list[int] | None,
+    target_days: tuple[date, ...] | None,
+    meter_known_by: datetime | None,
+    meter_policy: MeterHourPolicy,
+    incident_revision_ids: list[int] | None,
+    meter_incident_revision_ids: list[int] | None,
+    measurement_selection_policy: str,
+    max_meter_end: datetime | None,
+    recorded_left_out: LeftOut | None,
+    stops_known_at: datetime | None,
+    capacity_until: date | None,
+    shared: SharedWork | None,
+) -> _PreparedBase:
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
     work = shared or SharedWork()
@@ -1016,9 +1020,6 @@ def prepare_evidence(
     )
     snapshot = work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
     selection = select_weather(plant, slot, first, snapshot, as_of=as_of, target_days=target_days)
-    target_weather = {row.id: row for row in work.read_weather_rows(selection.target_ids)}
-    chosen = materialize_targets(selection.targets, target_weather, plant.timezone)
-    target = _target_runs(selection.days, chosen)
     manifest = _manifest(
         plant,
         service,
@@ -1031,23 +1032,73 @@ def prepare_evidence(
         target_days,
         meter_known_by,
     )
+    return _PreparedBase(work, plant, slot, first, service, readings, meter, selection, manifest)
+
+
+def prepare_evidence(
+    site: WeatherSite,
+    as_of: datetime,
+    errors: dict[str, str],
+    *,
+    snapshot_ids: list[int] | None = None,
+    meter_evidence_id_cutoff: int | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    weather_ids: list[int] | None = None,
+    target_days: tuple[date, ...] | None = None,
+    meter_known_by: datetime | None = None,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
+    incident_revision_ids: list[int] | None = None,
+    meter_incident_revision_ids: list[int] | None = None,
+    measurement_selection_policy: str = MEASUREMENT_POLICY,
+    max_meter_end: datetime | None = None,
+    recorded_left_out: LeftOut | None = None,
+    stops_known_at: datetime | None = None,
+    capacity_until: date | None = None,
+    centre_runs: RecordedRuns | None = None,
+    recorded: Calculation | None = None,
+    shared: SharedWork | None = None,
+) -> PreparedEvidence:
+    """Choose target and history runs by one path, loading only the target runs' weather arrays."""
+    base = _prepare_base(
+        site,
+        as_of,
+        errors,
+        snapshot_ids=snapshot_ids,
+        meter_evidence_id_cutoff=meter_evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        weather_ids=weather_ids,
+        target_days=target_days,
+        meter_known_by=meter_known_by,
+        meter_policy=meter_policy,
+        incident_revision_ids=incident_revision_ids,
+        meter_incident_revision_ids=meter_incident_revision_ids,
+        measurement_selection_policy=measurement_selection_policy,
+        max_meter_end=max_meter_end,
+        recorded_left_out=recorded_left_out,
+        stops_known_at=stops_known_at,
+        capacity_until=capacity_until,
+        shared=shared,
+    )
+    target_weather = {row.id: row for row in base.work.read_weather_rows(base.selection.target_ids)}
+    chosen = materialize_targets(base.selection.targets, target_weather, base.plant.timezone)
+    target = _target_runs(base.selection.days, chosen)
     return PreparedEvidence(
-        plant,
-        slot,
-        selection.days,
+        base.plant,
+        base.slot,
+        base.selection.days,
         tuple(run for run, _ in chosen),
-        meter,
-        selection,
-        first,
-        manifest,
+        base.meter,
+        base.selection,
+        base.first,
+        base.manifest,
         target.runs,
         target.elevations,
-        readings.dropped,
-        readings.learnt,
-        service.periods,
+        base.readings.dropped,
+        base.readings.learnt,
+        base.service.periods,
         centre_runs,
         recorded,
-        readings.unlearnt,
+        base.readings.unlearnt,
         target.arrivals,
         _shared=shared,
         stops_known_at=stops_known_at,
@@ -1091,7 +1142,6 @@ def load_weather_history(evidence: PreparedEvidence) -> Prepared:
         weather_selection=evidence.weather_selection,
         history_start=evidence.history_start,
         stops_known_at=evidence.stops_known_at,
-        _meter_digests=evidence._meter_digests,
     )
 
 
@@ -1120,7 +1170,7 @@ def prepare(
 ) -> Prepared:
     """Capacity rows that begin after `capacity_until`, by default the last target day, are not
     read: they cannot change a figure and one of them may not be computable."""
-    evidence = prepare_evidence(
+    base = _prepare_base(
         site,
         as_of,
         errors,
@@ -1138,11 +1188,44 @@ def prepare(
         recorded_left_out=recorded_left_out,
         stops_known_at=stops_known_at,
         capacity_until=capacity_until,
-        centre_runs=centre_runs,
-        recorded=recorded,
         shared=shared,
     )
-    return load_weather_history(evidence)
+    # Read target and history weather arrays in one query when the caller wants the full input.
+    weather = {
+        row.id: row
+        for row in base.work.read_weather_rows(
+            base.selection.target_ids | base.selection.history_ids
+        )
+    }
+    chosen = materialize_targets(base.selection.targets, weather, base.plant.timezone)
+    history = materialize_history(base.selection.history, weather, base.plant.timezone)
+    target = _target_runs(base.selection.days, chosen)
+    inputs = MethodInput(
+        base.plant,
+        base.slot,
+        base.selection.days,
+        tuple(run for run, _ in chosen),
+        history,
+        base.meter,
+    )
+    manifest = {**base.manifest, "history_sha256": history_digest(history)}
+    return Prepared(
+        inputs,
+        manifest,
+        target.runs,
+        target.elevations,
+        base.readings.dropped,
+        base.readings.learnt,
+        base.service.periods,
+        centre_runs,
+        recorded,
+        base.readings.unlearnt,
+        target.arrivals,
+        _shared=shared,
+        weather_selection=base.selection,
+        history_start=base.first,
+        stops_known_at=stops_known_at,
+    )
 
 
 @dataclass(frozen=True)
@@ -1168,6 +1251,18 @@ class RecordedCall:
     def window(self) -> MeterWindow:
         return meter_window(self.site, self.meter_known_by)
 
+    def _effective_max_end(
+        self, incident_revision_ids: list[int] | None, max_meter_end: datetime | None
+    ) -> datetime | None:
+        if max_meter_end is not None or incident_revision_ids is None:
+            return max_meter_end
+        days = (
+            horizons(self.site.slot, self.site.plant.timezone)
+            if self.target_days is None
+            else self.target_days
+        )
+        return local_day_bounds(min(days), self.site.plant.timezone)[0]
+
     def prepare_evidence(
         self,
         *,
@@ -1179,14 +1274,6 @@ class RecordedCall:
     ) -> PreparedEvidence:
         """Evidence-only preparation for counterfactual updates; callers needing full history
         call `prepare`."""
-        effective_max_end = max_meter_end
-        if effective_max_end is None and incident_revision_ids is not None:
-            days = (
-                horizons(self.site.slot, self.site.plant.timezone)
-                if self.target_days is None
-                else self.target_days
-            )
-            effective_max_end = local_day_bounds(min(days), self.site.plant.timezone)[0]
         return prepare_evidence(
             self.site,
             self.as_of,
@@ -1205,7 +1292,7 @@ class RecordedCall:
             ),
             meter_incident_revision_ids=meter_incident_revision_ids,
             measurement_selection_policy=self.measurement_selection_policy,
-            max_meter_end=effective_max_end,
+            max_meter_end=self._effective_max_end(incident_revision_ids, max_meter_end),
             recorded_left_out=self.left_out if stops_known_at is None else None,
             stops_known_at=stops_known_at,
             capacity_until=self.capacity_until,
@@ -1225,14 +1312,31 @@ class RecordedCall:
     ) -> Prepared:
         """Other revision ids or a later knowledge of the stops replay a counterfactual; by
         default the issue's own are read."""
-        return load_weather_history(
-            self.prepare_evidence(
-                incident_revision_ids=incident_revision_ids,
-                meter_incident_revision_ids=meter_incident_revision_ids,
-                max_meter_end=max_meter_end,
-                stops_known_at=stops_known_at,
-                shared=shared,
-            )
+        return prepare(
+            self.site,
+            self.as_of,
+            {},
+            snapshot_ids=self.snapshot_ids,
+            meter_evidence_id_cutoff=self.meter_evidence_id_cutoff,
+            meter_withdrawal_ids=self.meter_withdrawal_ids,
+            weather_ids=self.weather_ids,
+            target_days=self.target_days,
+            meter_known_by=self.meter_known_by,
+            meter_policy=self.meter_policy,
+            incident_revision_ids=(
+                self.incident_revision_ids
+                if incident_revision_ids is None
+                else incident_revision_ids
+            ),
+            meter_incident_revision_ids=meter_incident_revision_ids,
+            measurement_selection_policy=self.measurement_selection_policy,
+            max_meter_end=self._effective_max_end(incident_revision_ids, max_meter_end),
+            recorded_left_out=self.left_out if stops_known_at is None else None,
+            stops_known_at=stops_known_at,
+            capacity_until=self.capacity_until,
+            centre_runs=self.centre_runs,
+            recorded=self.calculation,
+            shared=shared,
         )
 
 
@@ -1386,6 +1490,26 @@ def original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int
     return [record.revision_id for record in records if excludes_meter_hours(record)]
 
 
+def _counterfactual_inputs(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity,
+    incident_revision_ids: list[int],
+    stops_known_at: datetime | None,
+) -> tuple[RecordedCall, list[int] | None, datetime | None]:
+    changed = recorded_call(row, capacity=capacity)
+    meter_revision_ids: list[int] | None = None
+    if not has_complete_pre_exclusion_meter_pin(row):
+        original_stops = original_stop_revision_ids(row, recorded_call(row))
+        meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
+    effective_stops = (
+        stops_known_at
+        if stops_known_at is not None and _answered_since(row, changed, stops_known_at)
+        else None
+    )
+    return changed, meter_revision_ids, effective_stops
+
+
 def prepare_counterfactual_evidence(
     row: MethodIssue,
     *,
@@ -1398,18 +1522,17 @@ def prepare_counterfactual_evidence(
     """Prepare counterfactual weather evidence using current records, falling back to the union
     of original and current meter exclusions whenever the issue lacks a complete pre-exclusion
     pin. The stops are read again only where a person has since answered about other zeros."""
-    changed = recorded_call(row, capacity=capacity)
-    meter_revision_ids: list[int] | None = None
-    if not has_complete_pre_exclusion_meter_pin(row):
-        original_stops = original_stop_revision_ids(row, recorded_call(row))
-        meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
+    changed, meter_revision_ids, effective_stops = _counterfactual_inputs(
+        row,
+        capacity=capacity,
+        incident_revision_ids=incident_revision_ids,
+        stops_known_at=stops_known_at,
+    )
     evidence = changed.prepare_evidence(
         incident_revision_ids=incident_revision_ids,
         meter_incident_revision_ids=meter_revision_ids,
         max_meter_end=max_meter_end,
-        stops_known_at=stops_known_at
-        if stops_known_at is not None and _answered_since(row, changed, stops_known_at)
-        else None,
+        stops_known_at=effective_stops,
         shared=shared,
     )
     return changed, evidence
@@ -1425,15 +1548,20 @@ def prepare_counterfactual_call(
     shared: SharedWork | None = None,
 ) -> tuple[RecordedCall, Prepared]:
     """Prepare a full counterfactual replay using current records."""
-    changed, evidence = prepare_counterfactual_evidence(
+    changed, meter_revision_ids, effective_stops = _counterfactual_inputs(
         row,
         capacity=capacity,
         incident_revision_ids=incident_revision_ids,
-        max_meter_end=max_meter_end,
         stops_known_at=stops_known_at,
+    )
+    prepared = changed.prepare(
+        incident_revision_ids=incident_revision_ids,
+        meter_incident_revision_ids=meter_revision_ids,
+        max_meter_end=max_meter_end,
+        stops_known_at=effective_stops,
         shared=shared,
     )
-    return changed, load_weather_history(evidence)
+    return changed, prepared
 
 
 def _answered_since(row: MethodIssue, call: RecordedCall, known_at: datetime) -> bool:

@@ -336,3 +336,18 @@ def test_a_build_that_cannot_be_read_leaves_the_kept_past_unused(
 def test_values_of_another_shape_differ(left: object, right: object) -> None:
     assert kept_past.first_difference(left, left) == ""
     assert kept_past.first_difference(left, right) == "day"
+
+
+def test_effective_power_empty_when_no_learnt_days_precede_cutoff() -> None:
+    assert kept_past._effective_power(
+        (), (), (), TODAY, TODAY - timedelta(days=1), "Europe/Istanbul"
+    ) == (b"", b"")
+
+
+def test_trial_may_serve_falls_back_when_approval_table_is_locked() -> None:
+    from pyracast.accounts.models import ServiceCursor
+    from tests.support.refused_tables import locked
+
+    kept_past.approve(1)
+    with locked(ServiceCursor._meta.db_table):
+        assert not kept_past.Trial().may_serve()

@@ -955,10 +955,23 @@ def test_unserved_damaged_or_older_kept_past_prepares_group_in_full(
     expected = _figures(plant)
     kept_past.approve(plant.pk)
 
-    # One day of three missing (AFTER in the (TOMORROW, AFTER) group) prepares the group in full.
+    # One day of three missing (AFTER in the (TOMORROW, AFTER) group) prepares the group in full
+    # without reading any weather run's arrays twice.
+    from pyracast.method_forecasts import inputs
+
     _clear_issues()
     KeptPast.objects.filter(target_date=AFTER).delete()
+    decoded: list[int] = []
+    real_read_weather = inputs.read_weather
+
+    def spy_read_weather(row: HostedRun) -> object:
+        decoded.append(row.pk)
+        return real_read_weather(row)
+
+    monkeypatch.setattr(inputs, "read_weather", spy_read_weather)
     run_morning_schedule(plant, monkeypatch)
+    monkeypatch.setattr(inputs, "read_weather", real_read_weather)
+    assert len(decoded) == len(set(decoded))
     assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "missing"}
     assert _figures(plant) == expected
     assert KeptPast.objects.filter(target_date=AFTER, prepared_at__isnull=False).exists()
@@ -995,8 +1008,6 @@ def test_unserved_damaged_or_older_kept_past_prepares_group_in_full(
     assert _figures(plant) == expected
 
     # Passing PreparedEvidence directly to full calculation refuses with TypeError.
-    from pyracast.method_forecasts import inputs
-
     site = past_preparation._site(plant.pk, REFERENCE)
     assert site is not None
     evidence = inputs.prepare_evidence(site, REFERENCE, {}, target_days=(TOMORROW,))

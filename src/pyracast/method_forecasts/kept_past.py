@@ -166,8 +166,8 @@ def _effective_power(
 
 def _selection(prepared: PreparedCall, day: date) -> bytes:
     # A replay can be pinned to a subset of the rows now visible. Compare the actual
-    # effect on the learnt period, including dated facts, layout, effective AC/DC by the
-    # minute, learnt readings, hours left out, weather and weather centres.
+    # effect on the learnt period: dated facts, layout, hourly effective AC/DC using the
+    # calculation's own arithmetic, learnt readings, hours left out, weather and weather centres.
     selection = cast(WeatherSelection, prepared.weather_selection)
     plant, inverter_ac = prepared.plant_for(day)
     panel_dc = prepared.panel_dc_for(day)
@@ -544,6 +544,19 @@ class PastChangedError(Exception):
 class Trial:
     candidates: dict[date, Candidate] = field(default_factory=dict)
     changed: bool = False
+    _state: str | None = field(default=None, init=False, repr=False)
+
+    def may_serve(self) -> bool:
+        """Whether a kept past may serve this call, caching the approval state for `begin`."""
+        if not enabled() or self.changed or issue.SERVED[0].version != OPEN_BLEND_V7:
+            return False
+        try:
+            with storage():
+                self._state = _approval_state()
+        except Exception:
+            self._state = None
+            return False
+        return self._state == "ready"
 
     @overload
     def begin(
@@ -587,6 +600,8 @@ class Trial:
             known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
             if self.changed:
                 state = "changed"
+            elif self._state is not None:
+                state, self._state = self._state, None
             else:
                 with storage():
                     state = _approval_state()

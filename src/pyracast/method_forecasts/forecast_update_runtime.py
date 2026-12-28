@@ -1,6 +1,6 @@
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -64,7 +64,6 @@ from .forecast_update_scope import (
 )
 from .inputs import (
     PreparedCall,
-    PreparedEvidence,
     SharedWork,
     load_weather_history,
     pinned_ids,
@@ -744,8 +743,8 @@ def _recalculate(
         )
         changed_days = tuple(sorted({row.target_date for row in changed}))
         prepared = active_trial.begin(call.site, evidence, cutoff, days=changed_days)
-    elif isinstance(prepared, PreparedEvidence):
-        prepared = load_weather_history(prepared)
+    else:
+        prepared = load_weather_history(evidence)
 
     for row in group:
         if not (recorded_weather_inputs_match(row, prepared) and _centre_runs_match(row, prepared)):
@@ -795,7 +794,110 @@ def _recalculate(
     return recalculated
 
 
-def deliver_forecast_update(  # noqa: C901
+def _calculate_groups(
+    groups: list[list[MethodIssue]],
+    due: DueCall,
+    zone: str,
+    *,
+    known_at: datetime,
+    started: float,
+    past_changed: bool,
+) -> tuple[dict[int, _Recalculated], list[kept_past.Trial], datetime]:
+    shared = SharedWork()
+    assembled: dict[int, _Recalculated] = {}
+    trials: list[kept_past.Trial] = []
+    for group in groups:
+        trial = kept_past.Trial(changed=past_changed)
+        assembled |= _recalculate(
+            group,
+            due,
+            zone,
+            known_at=known_at,
+            started=started,
+            trial=trial,
+            shared=shared,
+        )
+        trials.append(trial)
+    return assembled, trials, timezone.now()
+
+
+def _commit_versions(
+    plant: Plant,
+    state_id: int,
+    token: UUID,
+    claimed_fp: str,
+    due: DueCall,
+    call_issues: list[MethodIssue],
+    weather_ids: frozenset[int],
+    assembled: Mapping[int, _Recalculated],
+    trials: Sequence[kept_past.Trial],
+    calculated_at: datetime,
+) -> tuple[ForecastUpdateLane, int] | None:
+    with _completion(
+        plant, state_id, token, claimed_fp, expected=due, weather_ids=weather_ids
+    ) as acquired:
+        if acquired is None:
+            return None
+        locked, state_row, now_commit = acquired
+        if weather_ids and HostedRunWithdrawal.objects.filter(run_id__in=weather_ids).exists():
+            _write_refusal_locked(
+                locked,
+                state_row,
+                call_issues,
+                due,
+                reason=ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
+                detail="weather_withdrawn",
+                now=now_commit,
+            )
+            return None
+
+        for trial in trials:
+            trial.verify()
+
+        committed_at = max(now_commit, calculated_at)
+        written = 0
+        for target_issue in call_issues:
+            latest_ver = (
+                MethodIssueVersion.objects.filter(issue=target_issue)
+                .only("version_number", "call_fingerprint", "day_fingerprint")
+                .order_by("-version_number")
+                .first()
+            )
+            if (
+                latest_ver is not None
+                and latest_ver.call_fingerprint == due.target_call_fingerprint
+                and latest_ver.day_fingerprint == due.day_fingerprints[target_issue.target_date]
+            ):
+                continue
+            next_version = (latest_ver.version_number if latest_ver is not None else 0) + 1
+            recalculated = assembled[target_issue.pk]
+            MethodIssueVersion.objects.create(
+                issue=target_issue,
+                plant=locked,
+                capacity=due.capacity,
+                version_number=next_version,
+                call_fingerprint=due.target_call_fingerprint,
+                day_fingerprint=due.day_fingerprints[target_issue.target_date],
+                incident_revision_ids=list(due.incident_revision_ids),
+                reason=due.reason,
+                calculated_at=calculated_at,
+                committed_at=committed_at,
+                inputs=recalculated.inputs,
+                diagnostics=recalculated.diagnostics,
+                payloads=recalculated.values["payloads"],
+                steps=recalculated.values["steps"],
+                stages=recalculated.values.get("stages"),
+            )
+            written += 1
+
+        lane_used = state_row.lane
+        state_row.delete()
+        if lane_used == ForecastUpdateLane.BACKGROUND:
+            mark_background_served(locked.pk, committed_at)
+        return ForecastUpdateLane(lane_used), written
+
+
+def deliver_forecast_update(
     state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
 ) -> None:
     """`lane` is the one the actor serves; a state that moved to the other is left to that actor."""
@@ -853,95 +955,51 @@ def deliver_forecast_update(  # noqa: C901
                         "weather_missing",
                     )
 
-            for past_changed in (False, True):
-                shared = SharedWork()
-                assembled: dict[int, _Recalculated] = {}
-                trials: list[kept_past.Trial] = []
-                for group in groups:
-                    trial = kept_past.Trial(changed=past_changed)
-                    assembled |= _recalculate(
-                        group,
-                        due,
-                        plant.region.timezone,
-                        known_at=now,
-                        started=started,
-                        trial=trial,
-                        shared=shared,
-                    )
-                    trials.append(trial)
-                calculated_at = timezone.now()
-
-                try:
-                    with _completion(
-                        plant, state_id, token, claimed_fp, expected=due, weather_ids=weather_ids
-                    ) as acquired:
-                        if acquired is None:
-                            return
-                        locked, state_row, now_commit = acquired
-                        if (
-                            weather_ids
-                            and HostedRunWithdrawal.objects.filter(run_id__in=weather_ids).exists()
-                        ):
-                            _write_refusal_locked(
-                                locked,
-                                state_row,
-                                call_issues,
-                                due,
-                                reason=ForecastUpdateRefusalReason.WEATHER_WITHDRAWN,
-                                detail="weather_withdrawn",
-                                now=now_commit,
-                            )
-                            return
-
-                        for trial in trials:
-                            trial.verify()
-
-                        committed_at = max(now_commit, calculated_at)
-                        written = 0
-                        for target_issue in call_issues:
-                            latest_ver = (
-                                MethodIssueVersion.objects.filter(issue=target_issue)
-                                .only("version_number", "call_fingerprint", "day_fingerprint")
-                                .order_by("-version_number")
-                                .first()
-                            )
-                            if (
-                                latest_ver is not None
-                                and latest_ver.call_fingerprint == due.target_call_fingerprint
-                                and latest_ver.day_fingerprint
-                                == due.day_fingerprints[target_issue.target_date]
-                            ):
-                                continue
-                            next_version = (
-                                latest_ver.version_number if latest_ver is not None else 0
-                            ) + 1
-                            recalculated = assembled[target_issue.pk]
-                            MethodIssueVersion.objects.create(
-                                issue=target_issue,
-                                plant=locked,
-                                capacity=current_cap,
-                                version_number=next_version,
-                                call_fingerprint=due.target_call_fingerprint,
-                                day_fingerprint=due.day_fingerprints[target_issue.target_date],
-                                incident_revision_ids=list(due.incident_revision_ids),
-                                reason=due.reason,
-                                calculated_at=calculated_at,
-                                committed_at=committed_at,
-                                inputs=recalculated.inputs,
-                                diagnostics=recalculated.diagnostics,
-                                payloads=recalculated.values["payloads"],
-                                steps=recalculated.values["steps"],
-                                stages=recalculated.values.get("stages"),
-                            )
-                            written += 1
-
-                        lane_used = state_row.lane
-                        state_row.delete()
-                        if lane_used == ForecastUpdateLane.BACKGROUND:
-                            mark_background_served(locked.pk, committed_at)
-                    break
-                except kept_past.PastChangedError:
-                    continue
+            try:
+                assembled, trials, calculated_at = _calculate_groups(
+                    groups,
+                    due,
+                    plant.region.timezone,
+                    known_at=now,
+                    started=started,
+                    past_changed=False,
+                )
+                committed = _commit_versions(
+                    plant,
+                    state_id,
+                    token,
+                    claimed_fp,
+                    due,
+                    call_issues,
+                    weather_ids,
+                    assembled,
+                    trials,
+                    calculated_at,
+                )
+            except kept_past.PastChangedError:
+                assembled, trials, calculated_at = _calculate_groups(
+                    groups,
+                    due,
+                    plant.region.timezone,
+                    known_at=now,
+                    started=started,
+                    past_changed=True,
+                )
+                committed = _commit_versions(
+                    plant,
+                    state_id,
+                    token,
+                    claimed_fp,
+                    due,
+                    call_issues,
+                    weather_ids,
+                    assembled,
+                    trials,
+                    calculated_at,
+                )
+            if committed is None:
+                return
+            lane_used, written = committed
         except _PermanentRefusalError as refusal:
             _record_refusal(plant, state_id, token, claimed_fp, call_issues, due, refusal)
             return
