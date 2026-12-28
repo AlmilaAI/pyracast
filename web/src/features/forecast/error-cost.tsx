@@ -19,9 +19,7 @@ import {
     formatWholeTl,
     metricValue,
     shiftMonth,
-    sumWholeTl,
     wholeTl,
-    wholeTlDiff,
     type BillingSegment,
     type CostMetric,
     type ErrorCostData,
@@ -30,18 +28,15 @@ import {
 } from "./error-cost-format";
 
 function DifferenceText({
-    plan,
-    forecast,
     difference,
     locale,
 }: {
-    plan: string;
-    forecast: string;
     difference?: string | null;
     locale: string;
 }) {
     const t = useTranslations("ErrorCost");
-    const diff = wholeTlDiff(plan, forecast, difference);
+    if (difference == null) return <MissingCell />;
+    const diff = wholeTl(difference);
     if (diff < 0) {
         return (
             <span className="error-cost-diff error-cost-diff-less">
@@ -98,8 +93,6 @@ function CostSummaryCard({
                         <dt>{t("with_forecast")}</dt>
                         <dd className="error-cost-num">
                             <DifferenceText
-                                plan={plan}
-                                forecast={forecast}
                                 difference={difference}
                                 locale={locale}
                             />
@@ -315,27 +308,10 @@ function DayList({
     if (visibleDays.length === 0) return null;
 
     function dayStatus(day: ErrorCostDay) {
-        if (day.outage_hours > 0 && day.no_forecast_hours > 0) {
-            return t("group_outage_and_no_forecast");
-        }
-        if (day.outage_hours > 0) {
-            return t("group_outage");
-        }
         if (day.no_forecast_hours > 0) {
             return t("group_no_forecast");
         }
         return t("group_not_calculated");
-    }
-
-    function nonComparedAmount(day: ErrorCostDay): number | null {
-        const parts = [
-            day.outage_plan ? metricValue(day.outage_plan, metric) : null,
-            day.no_forecast_plan
-                ? metricValue(day.no_forecast_plan, metric)
-                : null,
-        ].filter((value): value is string => value != null);
-        if (parts.length === 0) return null;
-        return sumWholeTl(parts);
     }
 
     return (
@@ -383,10 +359,6 @@ function DayList({
                         : null;
                     const hasComparison =
                         day.compared_hours > 0 && fcStr != null;
-                    const nonComparedTotal =
-                        !hasComparison && showPlan
-                            ? nonComparedAmount(day)
-                            : null;
                     return (
                         <button
                             key={day.date}
@@ -400,6 +372,12 @@ function DayList({
                         >
                             <span className="error-cost-day-date">
                                 {formatDayShort(day.date, locale)}
+                                {day.outage_hours > 0 && (
+                                    <small className="fine">
+                                        {" "}
+                                        · {t("group_outage")}
+                                    </small>
+                                )}
                             </span>
                             {hasComparison ? (
                                 <>
@@ -428,8 +406,6 @@ function DayList({
                                         <span className="error-cost-num error-cost-day-diff">
                                             {planStr != null ? (
                                                 <DifferenceText
-                                                    plan={planStr}
-                                                    forecast={fcStr}
                                                     difference={diffStr}
                                                     locale={locale}
                                                 />
@@ -442,17 +418,6 @@ function DayList({
                             ) : (
                                 <span className="fine error-cost-day-status">
                                     {dayStatus(day)}
-                                    {nonComparedTotal != null && (
-                                        <>
-                                            {" · "}
-                                            <span className="error-cost-num">
-                                                {formatWholeTl(
-                                                    nonComparedTotal,
-                                                    locale,
-                                                )}
-                                            </span>
-                                        </>
-                                    )}
                                 </span>
                             )}
                             <span
@@ -460,6 +425,29 @@ function DayList({
                                 aria-hidden="true"
                             >
                                 ›
+                            </span>
+                            <span className="error-cost-day-coverage fine">
+                                {t("day_compared_count", {
+                                    count: day.compared_hours,
+                                })}
+                                {showPlan && day.no_forecast_plan && (
+                                    <>
+                                        {" "}
+                                        ·{" "}
+                                        {t("plan_only", {
+                                            count: day.no_forecast_hours,
+                                        })}{" "}
+                                        {formatWholeTl(
+                                            wholeTl(
+                                                metricValue(
+                                                    day.no_forecast_plan,
+                                                    metric,
+                                                ),
+                                            ),
+                                            locale,
+                                        )}
+                                    </>
+                                )}
                             </span>
                         </button>
                     );
@@ -490,9 +478,7 @@ function ExcludedHoursSection({
 }) {
     const t = useTranslations("ErrorCost");
     const hasNonCompared =
-        loaded.outage_hours > 0 ||
-        loaded.no_forecast_hours > 0 ||
-        loaded.not_calculated_hours > 0;
+        loaded.no_forecast_hours > 0 || loaded.not_calculated_hours > 0;
     if (!hasNonCompared) return null;
 
     const formatPair = (pair: { imbalance_tl: string; kupst_tl: string }) =>
@@ -505,20 +491,6 @@ function ExcludedHoursSection({
         <section className="error-cost-excluded">
             <h3>{showPlan ? t("excluded_title_plan") : t("excluded_title")}</h3>
             <ul className="error-cost-excluded-list">
-                {loaded.outage_hours > 0 && (
-                    <li>
-                        <span>
-                            {t("excluded_outage", {
-                                count: loaded.outage_hours,
-                            })}
-                        </span>
-                        {showPlan && loaded.outage_plan && (
-                            <span className="error-cost-num">
-                                {formatPair(loaded.outage_plan)}
-                            </span>
-                        )}
-                    </li>
-                )}
                 {loaded.no_forecast_hours > 0 && (
                     <li>
                         <span>
@@ -569,12 +541,28 @@ function ErrorCostMonthBody({
         return <Notice>{t("quarter_hour_unsupported")}</Notice>;
     }
 
-    if (loaded.rates_missing_all) {
-        return <Notice>{t("rates_missing_all")}</Notice>;
-    }
-
-    if (loaded.plan_mode === "no_plan") {
-        return <Notice>{t("empty_no_plan")}</Notice>;
+    const missing = loaded.rates_missing_all
+        ? "rates_missing_all"
+        : loaded.plan_mode === "no_plan"
+          ? "empty_no_plan"
+          : null;
+    if (missing) {
+        return (
+            <>
+                <Notice>{t(missing)}</Notice>
+                {loaded.days.some((d) => d.hours.length > 0) && (
+                    <DayList
+                        data={loaded}
+                        metric={metric}
+                        locale={locale}
+                        showPlan={showPlan}
+                        onMetric={onMetric}
+                        onOpenDay={onOpenDay}
+                        rowButtons={rowButtons}
+                    />
+                )}
+            </>
+        );
     }
 
     const afterwardsText =
@@ -593,10 +581,16 @@ function ErrorCostMonthBody({
             <p className="fine error-cost-basis">
                 {loaded.production_basis === "settled"
                     ? t("basis_settled")
-                    : t("basis_estimated")}{" "}
+                    : loaded.production_basis === "provisional"
+                      ? t("basis_provisional")
+                      : t("basis_estimated")}{" "}
                 {loaded.plan_mode === "unpublished_2027"
                     ? t("plan_unpublished_2027")
-                    : t("basis_first_plan")}
+                    : t("basis_first_plan")}{" "}
+                {t("past_outages")}
+                {loaded.outage_hours > 0 && (
+                    <> {t("outage_count", { count: loaded.outage_hours })}</>
+                )}
             </p>
 
             {loaded.imbalance_not_final_year != null && (
@@ -696,7 +690,7 @@ export function ErrorCost({
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/error-cost/",
         {
             path: scope,
-            query: requestedMonth ? { month: requestedMonth } : {},
+            query: { month: requestedMonth, whole_tl: true },
         },
     );
     const { data } = resource;
@@ -746,8 +740,8 @@ export function ErrorCost({
     const hideExcel =
         !data ||
         data.quarter_hour_unsupported ||
-        data.rates_missing_all ||
-        data.plan_mode === "no_plan";
+        ((data.rates_missing_all || data.plan_mode === "no_plan") &&
+            !data.days.some((d) => d.hours.length > 0));
 
     return (
         <section className="error-cost">
@@ -817,6 +811,8 @@ export function ErrorCost({
                         return (
                             <ErrorCostDayView
                                 day={activeDay}
+                                basis={loaded.production_basis}
+                                planMode={loaded.plan_mode}
                                 timezone={loaded.timezone}
                                 showPlan={showPlan}
                                 previousDay={

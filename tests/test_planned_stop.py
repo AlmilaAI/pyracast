@@ -532,9 +532,11 @@ def test_a_planned_hour_that_produced_in_one_quarter_counts_as_a_whole(
 def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
     series_reads: SeriesReads, at: Clock
 ) -> None:
+    from tests.support.invariants import stored_again
+
     read = series_reads
     start = stop_yesterday(read, at)
-    save_incident(
+    panels = save_incident(
         Member(read.system.member),
         read.system.tenant.pk,
         read.system.region.pk,
@@ -549,12 +551,20 @@ def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
         available_dc_mw=10,
     )
     read.meter(-1, by_hour={10: 0}, energy_mwh=5)
-    read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+    issue = read.issue(-1, issued_at=start - 5 * HOUR, power_mw=7)
+    revision = IncidentRevision.objects.get(incident=panels).pk
+    stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
 
     [day] = read.compare(-1, -1)
 
-    outages = [datetime.fromisoformat(row["start"]) for row in day["hours"] if row["outage"]]
-    assert outages == [start + 10 * HOUR]
+    hours = {
+        int((datetime.fromisoformat(hour["start"]) - start) / HOUR): hour for hour in day["hours"]
+    }
+    assert all(hour["outage"] for hour in hours.values())
+    assert hours[10]["forecast_energy_mwh"] == 0
+    for index in (11, 12, 13):
+        assert hours[index]["scored"]
+        assert hours[index]["forecast_energy_mwh"] == 7
 
 
 @pytest.mark.parametrize("recorded", ["running", "planned", "afterwards"])

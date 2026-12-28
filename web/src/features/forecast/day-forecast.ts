@@ -37,9 +37,7 @@ export const needsLongerFile = (forecast: Forecast) =>
 /** When the forecast of a day to come was made, and whether it is being updated. */
 export const comingVersion = (forecast: Forecast, retrying: boolean) =>
     displayedForecastVersion(forecast, {
-        isPast: false,
         retrying,
-        canToggleAsIssued: false,
     });
 
 /** The day by the hour, recorded outages included, also for a plant forecast by the quarter-hour. */

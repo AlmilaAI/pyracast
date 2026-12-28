@@ -377,9 +377,8 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
             assert '"payloads"' in columns
             assert '"inputs"' in columns
             assert '"diagnostics"' in columns
-            assert all(
-                f'"{name}"' not in columns for name in ("steps", "stages", "outage_scenarios")
-            )
+            assert '"steps"' in columns
+            assert '"stages"' in columns
 
 
 def test_retrospective_read_falls_back_from_15_to_60_without_logging_damage(

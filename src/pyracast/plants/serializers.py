@@ -1105,7 +1105,6 @@ class PlantForecastQuery(InputSerializer):
         required=False,
     )
     selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
-    as_issued = serializers.BooleanField(default=False)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if "forecast_id" in attrs and "selection_mode" in attrs:
@@ -1330,8 +1329,6 @@ class OtherFigureField(serializers.JSONField):
 class ForecastUpdateOutput(serializers.Serializer[dict[str, Any]]):
     state = serializers.ChoiceField(choices=("none", "updated", "updating", "failed"))
     updated_at = serializers.DateTimeField(allow_null=True)
-    as_issued_available = serializers.BooleanField()
-    showing_as_issued = serializers.BooleanField()
     late = serializers.BooleanField(default=False)
 
 
@@ -1525,6 +1522,10 @@ class ErrorCostQuery(InputSerializer):
     month = serializers.CharField(required=False)
 
 
+class ErrorCostDisplayQuery(ErrorCostQuery):
+    whole_tl = serializers.BooleanField(default=False)
+
+
 class ErrorCostPairOutput(serializers.Serializer[Any]):
     imbalance_tl = serializers.CharField()
     kupst_tl = serializers.CharField()
@@ -1561,7 +1562,8 @@ class MonthRateNoteOutput(serializers.Serializer[Any]):
 class HourErrorCostOutput(serializers.Serializer[Any]):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
-    group = serializers.ChoiceField(choices=("compared", "outage", "no_forecast", "not_calculated"))
+    outage = serializers.BooleanField()
+    group = serializers.ChoiceField(choices=("compared", "no_forecast", "not_calculated"))
     reason = serializers.ChoiceField(
         choices=(
             "quarter_hour",
@@ -1597,7 +1599,6 @@ class DayErrorCostOutput(serializers.Serializer[Any]):
     compared_plan = ErrorCostPairOutput(allow_null=True)
     compared_forecast = ErrorCostPairOutput(allow_null=True)
     compared_difference = ErrorCostPairOutput(allow_null=True)
-    outage_plan = ErrorCostPairOutput(allow_null=True)
     no_forecast_plan = ErrorCostPairOutput(allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     forecast_calculated_afterwards = serializers.BooleanField()
@@ -1629,7 +1630,6 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     compared_forecast = ErrorCostPairOutput(allow_null=True)
     compared_difference = ErrorCostPairOutput(allow_null=True)
     outage_hours = serializers.IntegerField()
-    outage_plan = ErrorCostPairOutput(allow_null=True)
     no_forecast_hours = serializers.IntegerField()
     no_forecast_plan = ErrorCostPairOutput(allow_null=True)
     not_calculated_hours = serializers.IntegerField()

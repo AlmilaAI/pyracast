@@ -268,22 +268,34 @@ export function DailyComparison({
                                     markProvisional &&
                                     day.provisional_production !== "none";
                                 const dateCell = (
-                                    <ComparisonDate
-                                        date={day.date}
-                                        includeYear={includeYear}
-                                        provisional={provisional}
-                                        calculatedAfterwards={
-                                            markCalculatedAfterwards &&
-                                            day.forecast_calculated_afterwards
-                                        }
-                                        provisionalForecast={
-                                            day.provisional_record_days != null
-                                        }
-                                        sameAsForecast={
-                                            day.plan_matches_forecast != null
-                                        }
-                                        comparedPart={comparedPart(day)}
-                                    />
+                                    <>
+                                        <ComparisonDate
+                                            date={day.date}
+                                            includeYear={includeYear}
+                                            provisional={provisional}
+                                            calculatedAfterwards={
+                                                markCalculatedAfterwards &&
+                                                day.forecast_calculated_afterwards
+                                            }
+                                            provisionalForecast={
+                                                day.provisional_record_days !=
+                                                null
+                                            }
+                                            sameAsForecast={
+                                                day.plan_matches_forecast !=
+                                                null
+                                            }
+                                            comparedPart={comparedPart(day)}
+                                        />
+                                        {day.hours.some(
+                                            (hour) => hour.outage,
+                                        ) && (
+                                            <span className="fine">
+                                                {" "}
+                                                · {t("outage")}
+                                            </span>
+                                        )}
+                                    </>
                                 );
                                 return (
                                     <tr key={day.date}>

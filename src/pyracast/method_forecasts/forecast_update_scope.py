@@ -199,11 +199,7 @@ def eligible_live_issues(plant: Plant, *, today: date) -> QuerySet[MethodIssue]:
     return cast(
         QuerySet[MethodIssue],
         rows.filter(
-            (
-                Q(target_date__gte=today)
-                & issue_at_current_location()
-                & (Q(pk=newest_forward) | Q(issued_at__lt=F("cutoff_at")))
-            )
+            (Q(target_date__gte=today) & issue_at_current_location())
             | Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
         ).annotate(
             is_newest_forward=Case(

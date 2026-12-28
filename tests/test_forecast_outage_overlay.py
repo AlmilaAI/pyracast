@@ -249,13 +249,13 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
         assert answer["outage_scenario"] is not None
         assert answer["outage_scenario"]["status"] == "estimated"
         assert answer["outage_scenario"]["result"]["energy_mwh"] < answer["result"]["energy_mwh"]
-        assert answer["forecast_update"]["as_issued_available"] is False
+        assert answer["forecast_update"]["updated_at"] is None
     assert (
         next_timely["outage_scenario"]["result"]["energy_mwh"]
         == next_late["outage_scenario"]["result"]["energy_mwh"]
     )
 
-    # Next-day Comparison reads on both must exclude overlapped 03:00-04:30 UTC hours from scoring.
+    # Next-day Comparison reads on both score the same adjusted hours.
     comp_timely = _read_comparison(timely, target, next_day_read)
     comp_late = _read_comparison(late, target, next_day_read)
     for comp in (comp_timely, comp_late):
@@ -269,9 +269,9 @@ def test_timely_elapsed_full_stop_matches_late_full_stop_with_daylight_overlay_a
         assert stopped_hours
         for h in stopped_hours:
             assert h["outage"] is True
-            assert h["scored"] is False
-            assert h["forecast_error_mwh"] is None
-        assert day["compared_intervals"] == len(day["hours"]) - len(stopped_hours)
+            assert h["scored"] is True
+            assert h["forecast_error_mwh"] is not None
+        assert day["compared_intervals"] == len(day["hours"])
     assert (
         comp_timely["days"][0]["forecast_error_average_mwh"]
         == comp_late["days"][0]["forecast_error_average_mwh"]

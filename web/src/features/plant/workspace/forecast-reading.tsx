@@ -13,13 +13,11 @@ export function PlantForecast({
     comparison,
     productionFromFiles = false,
     afterTotal,
-    onToggleAsIssued,
 }: {
     resource?: Loaded<Forecast>;
     comparison?: Loaded<Performance>;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
-    onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("PlantWorkspace");
     const loading = t("loadingGeneration");
@@ -38,7 +36,6 @@ export function PlantForecast({
                                 productionFromFiles={productionFromFiles}
                                 afterTotal={afterTotal}
                                 comparison={comparison}
-                                onToggleAsIssued={onToggleAsIssued}
                                 onRefresh={resource.retry}
                             />
                         </>

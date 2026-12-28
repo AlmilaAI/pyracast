@@ -10,6 +10,5 @@ class DayReason(models.TextChoices):
     INVALID_FORECAST_DATA = "invalid_forecast_data"
     INCOMPLETE_OR_INVALID_DAY = "incomplete_or_invalid_day"
     PRODUCTION_NOT_IN_YET = "production_not_in_yet"
-    OUTAGE_IMPACT_UNKNOWN = "outage_impact_unknown"
-    FULL_OUTAGE = "full_outage"
+    FORECAST_UPDATING = "forecast_updating"
     CURTAILED = "curtailed"

@@ -678,7 +678,7 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
             {"date": day.isoformat(), "resolution_minutes": str(asked), "as_issued": "true"},
         )
         assert as_issued.status_code == 400
-        assert as_issued.json()["code"] == "calculation_out_of_range"
+        assert as_issued.json()["code"] == "invalid_request"
     else:
         assert fig.energy_mwh is None
         assert fig.reason == DayReason.INVALID_FORECAST_DATA
@@ -727,6 +727,11 @@ def test_one_curtailed_quarter_leaves_out_its_whole_hour_at_either_resolution(
         assert result.comparison_interval_minutes == minutes
         [day] = result.days
         left_out = [row for row in day.hours if row.curtailed]
+        if grid:
+            assert not left_out
+            assert sum(row.outage for row in day.hours) == 1
+            assert day.compared_intervals == len(day.hours)
+            continue
         assert [row.scored for row in left_out] == [False] * intervals
         assert (left_out[0].start, left_out[-1].end) == (noon, noon + HOUR)
         assert day.compared_intervals == len(day.hours) - intervals
@@ -1551,8 +1556,8 @@ def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(
 
     read = series_reads
     # Day -2: actual 10 MWh/h, forecast 12 MWh/h across 11 daylight hours -> 22/110 = 0.200
-    # Day -1: actual 50 MWh/h, forecast 51 MWh/h with 1 outage hour excluded -> 10/500 = 0.020
-    # Range: 32/610 = 0.052459... -> 0.052 (not average of daily shares)
+    # Day -1: actual 50 MWh/h, forecast 51 MWh/h with a stopped hour -> 60/550
+    # Range: 82/660 -> 0.124 (not average of daily shares)
     read.meter(-2, 10.0)
     read.issue(-2, issued_at=_morning(-2), power_mw=12.0)
     read.meter(-1, 50.0)
@@ -1578,11 +1583,11 @@ def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(
 
     ranged = read.read("performance", **_range_query(-2, -1))
     assert ranged["plan_state"] == "none"
-    assert ranged["forecast_error_share"] == pytest.approx(0.052)
+    assert ranged["forecast_error_share"] == pytest.approx(0.124)
     day_m2, day_m1 = ranged["days"]
     assert day_m2["forecast_error_share"] == pytest.approx(0.2)
-    assert day_m1["compared_intervals"] == 10
-    assert day_m1["forecast_error_share"] == pytest.approx(0.02)
+    assert day_m1["compared_intervals"] == 11
+    assert day_m1["forecast_error_share"] == pytest.approx(0.109)
 
     zero_day = read.read("performance", **_range_query(-3, -3))
     assert zero_day["plan_state"] == "none"

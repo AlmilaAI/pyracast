@@ -147,7 +147,7 @@ def test_a_day_curtailed_throughout_names_that_as_its_reason(
     assert day["forecast_error_total_mwh"] is None
 
 
-def test_an_outage_of_unknown_effect_beside_curtailed_hours_stays_the_days_reason(
+def test_an_outage_of_unknown_effect_scores_except_for_curtailed_readings(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -171,5 +171,5 @@ def test_an_outage_of_unknown_effect_beside_curtailed_hours_stays_the_days_reaso
     _mark_curtailed(read, range(12, 24))
 
     [day] = read.compare(-1, -1)
-    assert day["compared_intervals"] == 0
-    assert day["reason"] == "outage_impact_unknown"
+    assert day["compared_intervals"] == 5
+    assert day["reason"] is None

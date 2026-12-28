@@ -109,7 +109,6 @@ export function ForecastPanel({
     productionFromFiles = false,
     afterTotal,
     comparison,
-    onToggleAsIssued,
     onRefresh,
 }: {
     forecast: Forecast;
@@ -119,7 +118,6 @@ export function ForecastPanel({
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
     comparison?: Loaded<Performance>;
-    onToggleAsIssued?: () => void;
     onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
@@ -209,13 +207,12 @@ export function ForecastPanel({
                     }
                     trialPending={trial.pending}
                     pastDay={pastDay}
-                    onToggleAsIssued={onToggleAsIssued}
                     onRefresh={onRefresh}
                     onTrialConflict={trial.retire}
                 />
             ) : (
                 <RetrospectiveSummary
-                    date={forecast.date}
+                    forecast={forecast}
                     value={day.value}
                     rows={daylightIntervals(
                         day.value.intervals ?? [],

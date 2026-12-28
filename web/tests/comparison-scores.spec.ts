@@ -402,7 +402,7 @@ for (const language of ["en", "tr"] as const) {
                 plan_error_average_mwh: 2.5,
                 lower_error: "forecast" as const,
                 days: [
-                    missingPerformanceDay("2026-11-10", "full_outage"),
+                    missingPerformanceDay("2026-11-10", "forecast_updating"),
                     scoredDay,
                 ],
             };
@@ -441,7 +441,9 @@ for (const language of ["en", "tr"] as const) {
             await expect(listRows.nth(0).locator("td").nth(1)).toHaveText(
                 tr ? "2,50" : "2.50",
             );
-            await expect(listRows.nth(1).locator("td")).toHaveText(copy.outage);
+            await expect(listRows.nth(1).locator("td")).toHaveText(
+                tr ? "Tahmin güncelleniyor" : "Forecast updating",
+            );
 
             if (width === 390) {
                 await listRows.nth(0).getByRole("button").tap();

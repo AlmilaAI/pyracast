@@ -36,7 +36,6 @@ function trialScope(forecast: Forecast, plantId: number, issued: boolean) {
         issued &&
         forecast.return_hours_available &&
         forecast.other_figure?.assumption === "outage_over" &&
-        !forecast.forecast_update?.showing_as_issued &&
         forecast.forecast_update?.state !== "updating",
     );
     const stamp = forecast.figure_stamp ?? "";

@@ -1480,10 +1480,7 @@ for (const language of ["en", "tr"] as const) {
             ? "Üretim henüz gelmedi"
             : "Production not in yet",
         invalid_forecast_data: tr ? "Veri kullanılamıyor" : "Data unusable",
-        outage_impact_unknown: tr
-            ? "Kesinti etkisi bilinmiyor"
-            : "Outage effect unknown",
-        full_outage: tr ? "Kesinti" : "Outage",
+        forecast_updating: tr ? "Tahmin güncelleniyor" : "Forecast updating",
     } as const;
     for (const reason of Object.keys(reasons) as (keyof typeof reasons)[]) {
         test(`comparison shows the reason for ${reason} once in ${language}`, async ({

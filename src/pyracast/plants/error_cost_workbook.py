@@ -69,7 +69,6 @@ def _scaled_energy(units: DisplayUnits, value: Decimal | None) -> CellValue:
 def _group_label(group: ErrorCostGroup) -> str:
     labels: dict[ErrorCostGroup, str] = {
         "compared": _("Compared"),
-        "outage": _("Outage hours"),
         "no_forecast": _("No forecast"),
         "not_calculated": _("Not calculated"),
     }
@@ -83,7 +82,7 @@ def _reason_label(reason: NotCalculatedReason | None) -> str | None:
         "quarter_hour": _("Quarter-hour period"),
         "rate_missing": _("Rate not announced"),
         "curtailed": _("Curtailed"),
-        "grid_outage": _("Grid outage"),
+        "grid_outage": _("Instructed energy unknown"),
         "missing_output": _("Production missing"),
         "missing_plan": _("Plan missing"),
         "missing_price": _("Price pending"),
@@ -107,15 +106,6 @@ def _forecast_time(day_row: DayErrorCost, zone: ZoneInfo) -> CellValue:
         return text(_("Calculated afterwards"))
     slot = day_row.forecast_slot_at
     return moment(slot.astimezone(zone)) if slot is not None else moment(None)
-
-
-def _pair_text(pair: CostPair) -> str:
-    imb = quantize_kurus(pair.imbalance_tl)
-    kupst = quantize_kurus(pair.kupst_tl)
-    return _("%(imbalance)s TL imbalance · %(kupst)s TL KÜPST") % {
-        "imbalance": f"{imb:,.2f}",
-        "kupst": f"{kupst:,.2f}",
-    }
 
 
 def _seller_label(segment: BillingSegment) -> str:
@@ -187,14 +177,6 @@ def _day_columns(*, show_plan: bool) -> tuple[Column, ...]:
     diff_kupst = (
         (Column(_("KÜPST difference (TL)"), ColumnKind.NUMBER, decimals=2),) if show_plan else ()
     )
-    outage_plan = (
-        (
-            Column(_("Outage plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
-            Column(_("Outage plan KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
-        )
-        if show_plan
-        else ()
-    )
     nofc_plan = (
         (
             Column(_("No-forecast plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
@@ -213,7 +195,6 @@ def _day_columns(*, show_plan: bool) -> tuple[Column, ...]:
         Column(_("Pyracast KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
         *diff_kupst,
         Column(_("Outage hours"), ColumnKind.NUMBER),
-        *outage_plan,
         Column(_("No-forecast hours"), ColumnKind.NUMBER),
         *nofc_plan,
         Column(_("Not calculated hours"), ColumnKind.NUMBER),
@@ -228,7 +209,6 @@ def _day_rows(
     for row in data.days:
         cmp_p = row.compared_plan
         cmp_f = row.compared_forecast
-        out_p = row.outage_plan
         nofc_p = row.no_forecast_plan
         plan_cmp = (_tl(cmp_p.imbalance_tl if cmp_p else None),) if show_plan else ()
         diff_imb = (
@@ -243,14 +223,6 @@ def _day_rows(
         plan_kupst = (_tl(cmp_p.kupst_tl if cmp_p else None),) if show_plan else ()
         diff_kupst = (
             (_tl_diff(cmp_p.kupst_tl if cmp_p else None, cmp_f.kupst_tl if cmp_f else None),)
-            if show_plan
-            else ()
-        )
-        outage_cells = (
-            (
-                _tl(out_p.imbalance_tl if out_p else None),
-                _tl(out_p.kupst_tl if out_p else None),
-            )
             if show_plan
             else ()
         )
@@ -272,7 +244,6 @@ def _day_rows(
             _tl(cmp_f.kupst_tl if cmp_f else None),
             *diff_kupst,
             integer(row.outage_hours),
-            *outage_cells,
             integer(row.no_forecast_hours),
             *nofc_cells,
             integer(row.not_calculated_hours),
@@ -303,6 +274,7 @@ def _hour_columns(units: DisplayUnits, *, show_plan: bool) -> tuple[Column, ...]
         Column(_("End"), ColumnKind.TIME),
         Column(_("Group"), ColumnKind.TEXT),
         Column(_("Reason"), ColumnKind.TEXT),
+        Column(_("Outage"), ColumnKind.TEXT),
         Column(_("Actual (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
         *plan_energy,
         Column(_("Pyracast (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
@@ -332,6 +304,7 @@ def _hour_rows(
                 clock_time(end, show_offset=crosses_transition),
                 text(_group_label(hour.group)),
                 text(_reason_label(hour.reason)),
+                text(_("Yes") if hour.outage else None),
                 _scaled_energy(units, hour.actual_mwh),
                 *plan_energy,
                 _scaled_energy(units, hour.forecast_mwh),
@@ -397,16 +370,15 @@ def _excluded_about_facts(data: MonthErrorCost) -> list[FactRow]:
         label = ngettext("%(count)d hour", "%(count)d hours", data.outage_hours) % {
             "count": data.outage_hours
         }
-        detail = f"{label} · {_pair_text(data.outage_plan)}" if data.outage_plan else label
-        rows.append(FactRow(_("Outage hours"), text(detail)))
+        rows.append(FactRow(_("Outage hours"), text(label)))
     if data.no_forecast_hours > 0:
         label = ngettext("%(count)d hour", "%(count)d hours", data.no_forecast_hours) % {
             "count": data.no_forecast_hours
         }
-        detail = (
-            f"{label} · {_pair_text(data.no_forecast_plan)}" if data.no_forecast_plan else label
-        )
-        rows.append(FactRow(_("No forecast"), text(detail)))
+        rows.append(FactRow(_("Plan only without a forecast"), text(label)))
+        if plan := data.no_forecast_plan:
+            rows.append(FactRow(_("No-forecast plan imbalance (TL)"), _tl(plan.imbalance_tl)))
+            rows.append(FactRow(_("No-forecast plan KÜPST (TL)"), _tl(plan.kupst_tl)))
     if data.not_calculated_hours > 0:
         parts = [
             f"{_reason_label(reason)}: {count}"
@@ -451,6 +423,8 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
         basis_text = (
             _("Estimated calculation · Calculated with settlement output.")
             if data.production_basis == "settled"
+            else _("Estimated calculation with provisional output.")
+            if data.production_basis == "provisional"
             else _("Estimated calculation.")
         )
         plan_note = (
@@ -458,7 +432,12 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
             if data.plan_mode == "unpublished_2027"
             else _("Your first plan (KGÜP) was used in place of actual sales.")
         )
-        rows.append(FactRow(_("Basis"), text(f"{basis_text} {plan_note}")))
+        rows.append(
+            FactRow(
+                _("Basis"),
+                text(f"{basis_text} {plan_note} " + _("Past forecasts include recorded outages.")),
+            )
+        )
         if data.imbalance_not_final_year is not None:
             rows.append(
                 FactRow(

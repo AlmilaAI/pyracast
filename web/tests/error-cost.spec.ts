@@ -2,9 +2,7 @@ import type { components } from "../src/lib/schema";
 import {
     formatWholeTl,
     shiftMonth,
-    sumWholeTl,
     wholeTl,
-    wholeTlDiff,
 } from "../src/features/forecast/error-cost-format";
 import { plantAddress, routes } from "../src/lib/routes";
 import { plantPath } from "./support/forecast-series";
@@ -34,6 +32,7 @@ function makeHour(
         start,
         end,
         group: "compared",
+        outage: false,
         reason: null,
         actual_energy_mwh: 9,
         planned_energy_mwh: 10,
@@ -64,7 +63,6 @@ function makeDay(
         compared_plan: { imbalance_tl: "3208.00", kupst_tl: "540.00" },
         compared_forecast: { imbalance_tl: "2322.00", kupst_tl: "410.00" },
         compared_difference: { imbalance_tl: "-886.00", kupst_tl: "-130.00" },
-        outage_plan: null,
         no_forecast_plan: null,
         forecast_slot_at: "2026-11-29T05:40:00Z",
         forecast_calculated_afterwards: true,
@@ -84,7 +82,8 @@ function makeDay(
                 forecast_kupst_tl: "0.00",
             }),
             makeHour(12, {
-                group: "outage",
+                outage: true,
+                group: "no_forecast",
                 actual_energy_mwh: 4,
                 planned_energy_mwh: 10,
                 forecast_energy_mwh: 4,
@@ -128,7 +127,6 @@ function baseErrorCost(
             kupst_tl: "-4922.00",
         },
         outage_hours: 0,
-        outage_plan: null,
         no_forecast_hours: 120,
         no_forecast_plan: { imbalance_tl: "86155.00", kupst_tl: "15457.00" },
         not_calculated_hours: 0,
@@ -222,12 +220,7 @@ test("whole-TL half-up rounding, diffs, negative gains, and month routes", () =>
     expect(wholeTl("99860.50")).toBe(99861);
     expect(wholeTl("-12.50")).toBe(-13);
     expect(wholeTl("-0.10")).toBe(0);
-    expect(wholeTlDiff("99860.00", "79337.00")).toBe(-20523);
-    expect(wholeTlDiff("239129.00", "287735.00")).toBe(48606);
     // Finding 6: 80.50 vs 80.49 is 0.01 TL -> rounds to 0 (Same), never 1 TL less
-    expect(wholeTlDiff("80.50", "80.49")).toBe(0);
-    expect(wholeTlDiff("80.50", "80.49", "-0.01")).toBe(0);
-    expect(sumWholeTl(["6500.00", "6500.00"])).toBe(13000);
     expect(formatWholeTl(-650, "tr")).toBe("−650 TL");
     expect(shiftMonth("2026-01", -1)).toBe("2025-12");
     expect(shiftMonth("2026-12", 1)).toBe("2027-01");
@@ -271,7 +264,9 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
     await expect(page.getByText("99.860 TL")).toBeVisible();
     await expect(page.getByText("20.523 TL daha az")).toBeVisible();
     await expect(page.getByText("4.922 TL daha az")).toBeVisible();
-    await expect(page.getByText("Tahmini olmayan 120 saat")).toBeVisible();
+    await expect(
+        page.getByText("Tahminsiz 120 saat için yalnız KGÜP"),
+    ).toBeVisible();
     const overflowMonth = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
     );
@@ -280,7 +275,9 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
     // Switch metric to KÜPST and open a day
     await page.getByRole("button", { name: "KÜPST" }).click();
     await expect(page.getByText("130 TL daha az")).toBeVisible();
-    await page.getByRole("button", { name: /30 Kasım/ }).click();
+    const open = page.getByRole("button", { name: /30 Kasım/ });
+    await open.focus();
+    await open.press("Enter");
     const dayHeading = page.getByRole("heading", {
         level: 2,
         name: /30 Kasım 2026/,
@@ -305,9 +302,7 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
     await expect(page.getByRole("button", { name: "Excel" })).toBeVisible();
 });
 
-test("mixed non-compared day sums both outage and no-forecast charges", async ({
-    page,
-}) => {
+test("outage marks never double the plan-only charge", async ({ page }) => {
     const data = baseErrorCost({
         days: [
             {
@@ -320,7 +315,6 @@ test("mixed non-compared day sums both outage and no-forecast charges", async ({
                 compared_plan: null,
                 compared_forecast: null,
                 compared_difference: null,
-                outage_plan: { imbalance_tl: "6500.00", kupst_tl: "500.00" },
                 no_forecast_plan: {
                     imbalance_tl: "6500.00",
                     kupst_tl: "500.00",
@@ -346,7 +340,7 @@ test("mixed non-compared day sums both outage and no-forecast charges", async ({
     );
     await page.goto(errorCostUrl);
     await expect(
-        page.getByText(/Kesinti ve tahmin yok.*13\.000 TL/),
+        page.getByRole("button", { name: /Kesinti.*Yalnız KGÜP.*6\.500 TL/ }),
     ).toBeVisible();
 });
 
@@ -422,10 +416,6 @@ test("ours dearer, nothing to compare, and no plan states render without false s
                     compared_forecast: null,
                     compared_difference: null,
                     outage_hours: 330,
-                    outage_plan: {
-                        imbalance_tl: "2583309.00",
-                        kupst_tl: "391225.00",
-                    },
                     no_forecast_hours: 0,
                     no_forecast_plan: null,
                     days: [
@@ -435,10 +425,6 @@ test("ours dearer, nothing to compare, and no plan states render without false s
                             compared_plan: null,
                             compared_forecast: null,
                             compared_difference: null,
-                            outage_plan: {
-                                imbalance_tl: "86110.00",
-                                kupst_tl: "13040.00",
-                            },
                         }),
                     ],
                 }),
@@ -455,7 +441,6 @@ test("ours dearer, nothing to compare, and no plan states render without false s
                     compared_forecast: null,
                     compared_difference: null,
                     outage_hours: 0,
-                    outage_plan: null,
                     no_forecast_hours: 0,
                     no_forecast_plan: null,
                     not_calculated_hours: 310,
@@ -626,7 +611,6 @@ test("excel download, month and day navigation, metric switch, and day edge hour
         not_calculated_hours: 2,
         not_calculated_by_reason: { curtailed: 1, missing_price: 1 },
         outage_hours: 1,
-        outage_plan: { imbalance_tl: "1000.00", kupst_tl: "100.00" },
         days: [
             makeDay("2026-11-28", {
                 compared_hours: 1,
@@ -645,11 +629,11 @@ test("excel download, month and day navigation, metric switch, and day edge hour
                 compared_plan: null,
                 compared_forecast: null,
                 compared_difference: null,
-                outage_plan: { imbalance_tl: "1000.00", kupst_tl: "100.00" },
                 forecast_calculated_afterwards: false,
                 hours: [
                     makeHour(10, {
-                        group: "outage",
+                        outage: true,
+                        group: "no_forecast",
                         forecast_imbalance_tl: null,
                         forecast_kupst_tl: null,
                     }),
@@ -667,12 +651,12 @@ test("excel download, month and day navigation, metric switch, and day edge hour
                     imbalance_tl: "-325.00",
                     kupst_tl: "-25.00",
                 },
-                outage_plan: { imbalance_tl: "1000.00", kupst_tl: "100.00" },
                 no_forecast_plan: { imbalance_tl: "500.00", kupst_tl: "50.00" },
                 hours: [
                     makeHour(10),
                     makeHour(11, {
-                        group: "outage",
+                        outage: true,
+                        group: "no_forecast",
                         actual_energy_mwh: 4,
                         forecast_energy_mwh: null,
                         direction: "balanced",
@@ -778,7 +762,10 @@ test("excel download, month and day navigation, metric switch, and day edge hour
     await page.getByRole("button", { name: /November 30/ }).click();
     await expect(page.getByRole("heading", { name: /30, 2026/ })).toBeVisible();
     await expect(
-        page.getByRole("table").getByText("No forecast", { exact: true }),
+        page
+            .getByRole("table")
+            .getByText("No forecast", { exact: true })
+            .first(),
     ).toBeVisible();
     await expect(
         page.getByRole("table").getByText("Curtailed", { exact: true }),

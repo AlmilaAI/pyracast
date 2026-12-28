@@ -10,6 +10,7 @@ import {
     formatWholeTl,
     wholeTl,
     type ErrorCostDay,
+    type ErrorCostData,
     type ErrorCostHour,
 } from "./error-cost-format";
 
@@ -32,15 +33,22 @@ function EnergyCell({ value }: { value: number | null }) {
 
 function GroupNote({ hour }: { hour: ErrorCostHour }) {
     const t = useTranslations("ErrorCost");
-    if (hour.group === "compared") return null;
-    if (hour.group === "outage")
-        return <span className="error-cost-tag">{t("group_outage")}</span>;
-    if (hour.group === "no_forecast")
-        return <span className="error-cost-tag">{t("group_no_forecast")}</span>;
-    const key = hour.reason
-        ? (`reason_${hour.reason}` as const)
-        : "group_not_calculated";
-    return <span className="error-cost-tag">{t(key)}</span>;
+    const note =
+        hour.group === "compared"
+            ? null
+            : hour.group === "no_forecast"
+              ? t("group_no_forecast")
+              : hour.reason
+                ? t(`reason_${hour.reason}`)
+                : t("group_not_calculated");
+    return (
+        <>
+            {hour.outage && (
+                <span className="error-cost-tag">{t("group_outage")}</span>
+            )}
+            {note && <span className="error-cost-tag">{note}</span>}
+        </>
+    );
 }
 
 function HourCard({
@@ -179,6 +187,8 @@ function HourCard({
 
 export function ErrorCostDayView({
     day,
+    basis,
+    planMode,
     timezone,
     showPlan,
     previousDay,
@@ -187,6 +197,8 @@ export function ErrorCostDayView({
     onClose,
 }: {
     day: ErrorCostDay;
+    basis: ErrorCostData["production_basis"];
+    planMode: ErrorCostData["plan_mode"];
     timezone: string;
     showPlan: boolean;
     previousDay?: string;
@@ -261,6 +273,56 @@ export function ErrorCostDayView({
                     {day.forecast_calculated_afterwards &&
                         ` · ${t("day_calculated_afterwards")}`}
                 </p>
+                <p className="fine">
+                    {day.provisional_production
+                        ? t("basis_provisional")
+                        : basis === "settled"
+                          ? t("basis_settled")
+                          : t("basis_estimated")}{" "}
+                    {planMode === "unpublished_2027"
+                        ? t("plan_unpublished_2027")
+                        : planMode === "paired" && t("basis_first_plan")}{" "}
+                    {t("past_outages")}{" "}
+                    {day.outage_hours > 0 &&
+                        t("outage_count", { count: day.outage_hours })}
+                </p>
+                <dl className="error-cost-rows">
+                    {(
+                        [
+                            [t("by_plan"), showPlan ? day.compared_plan : null],
+                            [t("by_forecast"), day.compared_forecast],
+                            [
+                                t("col_diff"),
+                                showPlan ? day.compared_difference : null,
+                            ],
+                            [
+                                t("plan_only", {
+                                    count: day.no_forecast_hours,
+                                }),
+                                showPlan ? day.no_forecast_plan : null,
+                            ],
+                        ] as const
+                    ).map(
+                        ([label, pair]) =>
+                            pair && (
+                                <div className="error-cost-row" key={label}>
+                                    <dt>{label}</dt>
+                                    <dd className="error-cost-num">
+                                        {t("excluded_amounts", {
+                                            imbalance: formatWholeTl(
+                                                wholeTl(pair.imbalance_tl),
+                                                locale,
+                                            ),
+                                            kupst: formatWholeTl(
+                                                wholeTl(pair.kupst_tl),
+                                                locale,
+                                            ),
+                                        })}
+                                    </dd>
+                                </div>
+                            ),
+                    )}
+                </dl>
             </header>
 
             {day.hours.length === 0 ? (

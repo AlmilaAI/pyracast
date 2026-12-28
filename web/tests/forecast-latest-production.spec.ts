@@ -189,8 +189,6 @@ function forecastWithLatestProduction(
         forecastUpdate?: {
             state: "none" | "updated" | "updating" | "failed";
             updated_at: string | null;
-            as_issued_available: boolean;
-            showing_as_issued: boolean;
         };
     } = {},
 ) {
@@ -720,17 +718,14 @@ test("switching displayed version and retrospective answer updates the shown loc
                     json: retrospectiveWithLatestProduction("2026-12-03"),
                 });
             }
-            const asIssued = url.searchParams.get("as_issued") === "true";
             return route.fulfill({
                 json: forecastWithLatestProduction(
-                    asIssued ? "2026-12-01" : "2026-12-19",
+                    "2026-12-19",
                     "ac_generation",
                     {
                         forecastUpdate: {
                             state: "updated",
                             updated_at: "2026-12-21T07:30:00Z",
-                            as_issued_available: true,
-                            showing_as_issued: asIssued,
                         },
                     },
                 ),
@@ -745,15 +740,6 @@ test("switching displayed version and retrospective answer updates the shown loc
     await expect(
         page.locator('[data-latest-usable-production="warning"]'),
     ).toHaveCount(0);
-
-    await page.getByRole("button", { name: /^Show the .+ forecast$/ }).click();
-    const asIssuedWarning = page.locator(
-        '[data-latest-usable-production="warning"]',
-    );
-    await expect(asIssuedWarning).toBeVisible();
-    await expect(asIssuedWarning).toContainText(
-        "Latest usable production: 1 Dec 2026",
-    );
 
     await openForecast(page, PAST_DATE);
     const retroWarning = page.locator(
@@ -891,7 +877,7 @@ const emailLater = {
 } as const;
 
 for (const language of ["en", "tr"] as const) {
-    test(`an earlier forecast on a few days says so and asks for nothing in ${language}`, async ({
+    test(`an updated forecast on a few days says so and asks for nothing in ${language}`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -899,22 +885,16 @@ for (const language of ["en", "tr"] as const) {
         await page.route(
             `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
             (route) => {
-                const asIssued =
-                    new URL(route.request().url()).searchParams.get(
-                        "as_issued",
-                    ) === "true";
                 return route.fulfill({
                     json: forecastWithLatestProduction(
                         "2026-12-19",
                         "ac_generation",
                         {
-                            provisionalRecordDays: asIssued ? 9 : null,
+                            provisionalRecordDays: 9,
                             productionByUpload: true,
                             forecastUpdate: {
                                 state: "updated",
                                 updated_at: "2026-12-21T07:30:00Z",
-                                as_issued_available: true,
-                                showing_as_issued: asIssued,
                             },
                         },
                     ),
@@ -924,13 +904,6 @@ for (const language of ["en", "tr"] as const) {
         await openForecast(page);
         const notice = page.locator("[data-provisional-forecast] .notice");
         await expect(page.locator(".day-totals")).toBeVisible();
-        await expect(notice).toHaveCount(0);
-
-        await page
-            .getByRole("button", {
-                name: /^Show the .+ forecast$|tahminini göster/,
-            })
-            .click();
         await expect(notice).toHaveText(provisionalText[language]);
         await expect(notice).not.toHaveClass(/warning/);
         const chart = await page.locator(".chart-title").boundingBox();

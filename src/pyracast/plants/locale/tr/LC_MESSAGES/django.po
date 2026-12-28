@@ -45,9 +45,6 @@ msgstr ""
 msgid "%(hours)d hours, %(days)d days"
 msgstr "%(hours)d saat, %(days)d gün"
 
-msgid "%(imbalance)s TL imbalance · %(kupst)s TL KÜPST"
-msgstr "%(imbalance)s TL dengesizlik · %(kupst)s TL sapma"
-
 msgid "%(name)s 15-minute error, average (%(unit)s)"
 msgstr "%(name)s 15 dakikalık hata, ortalama (%(unit)s)"
 
@@ -380,6 +377,9 @@ msgstr "Yalnızca bitmiş aralıklar için değer girin."
 msgid "Error"
 msgstr "Hata"
 
+msgid "Estimated calculation with provisional output."
+msgstr "Geçici üretimle tahmini hesap."
+
 msgid "Estimated calculation · Calculated with settlement output."
 msgstr "Tahmini hesap · Uzlaştırma üretimiyle hesaplandı."
 
@@ -455,9 +455,6 @@ msgstr "Şebeke sınırı"
 msgid "Grid limit (%(unit)s)"
 msgstr "Şebeke sınırı (%(unit)s)"
 
-msgid "Grid outage"
-msgstr "Şebeke kesintisi"
-
 msgid "Ground"
 msgstr "Arazi"
 
@@ -498,6 +495,9 @@ msgstr "Eksik üretim"
 
 msgid "Incumbent supplier"
 msgstr "Görevli tedarik şirketi"
+
+msgid "Instructed energy unknown"
+msgstr "Talimat miktarı bilinmiyor"
 
 msgid "Insulated"
 msgstr "Yalıtımlı"
@@ -707,12 +707,6 @@ msgstr "Kesinti geçmişi yeniden kontrol edildi"
 msgid "Outage hours"
 msgstr "Kesinti saatleri"
 
-msgid "Outage plan KÜPST (TL)"
-msgstr "Kesinti plan KÜPST (TL)"
-
-msgid "Outage plan imbalance (TL)"
-msgstr "Kesinti plan dengesizliği (TL)"
-
 msgid "PTF (TL/MWh)"
 msgstr "PTF (TL/MWh)"
 
@@ -737,6 +731,9 @@ msgid ""
 msgstr ""
 "Geçmiş günler bir önceki sabahın tahminini, bugün ve sonrası en güncel "
 "tahmini gösterir."
+
+msgid "Past forecasts include recorded outages."
+msgstr "Geçmiş günlerin tahminleri kayıtlı kesintileri içerir."
 
 msgid "Per-plant plans are not published for this period."
 msgstr "Bu dönem için plan yayımlanmıyor."
@@ -767,6 +764,9 @@ msgstr "Plan bağlantısı başladı"
 
 msgid "Plan missing"
 msgstr "Plan yok"
+
+msgid "Plan only without a forecast"
+msgstr "Tahminsiz saatlerde yalnız KGÜP"
 
 msgid "Plant code changed"
 msgstr "Santral kodu değiştirildi"
@@ -1083,6 +1083,9 @@ msgstr "Lisanssız, enerjiyi önce kendi tesisi kullanıyor"
 msgid "Updated"
 msgstr "Güncellendi"
 
+msgid "Updating"
+msgstr "Güncelleniyor"
+
 msgid "Uploaded or typed in"
 msgstr "Dosyadan yüklenen veya elle girilen"
 
@@ -1149,9 +1152,6 @@ msgstr "hata-maliyeti"
 
 msgid "missing data %(count)d"
 msgstr "veri eksik %(count)d"
-
-msgid "outage %(count)d"
-msgstr "kesinti %(count)d"
 
 msgid "the same as the Pyracast forecast on %(copied)d of %(days)d days"
 msgstr "%(days)d günün %(copied)d gününde Pyracast tahminiyle aynı"

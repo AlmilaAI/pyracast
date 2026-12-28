@@ -33,7 +33,7 @@ def _hold_reconcile_time_budget() -> Iterator[None]:
         yield
 
 
-def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_failed_on_ahead_only(
+def test_weather_withdrawal_withholds_unreplayable_loss_after_the_day_passes(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -50,7 +50,7 @@ def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_fail
     rp.morning(LIVE_SLOT)
     issue = rp.issue_on(FIRST)
     assert issue.payloads is not None
-    orig_energy = issue.payloads["60"]["energy_mwh"]
+    assert issue.payloads["60"]["energy_mwh"] > 0
 
     # Withdraw one of the issue's recorded weather runs.
     withdraw_at = LIVE_SLOT + timedelta(minutes=30)
@@ -107,7 +107,6 @@ def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_fail
     assert state.status == "refused"
     assert state.last_error == "weather_withdrawn"
 
-    # On ahead horizon (FIRST >= today), Forecast reports failed and keeps previous figure.
     client = Client()
     client.force_login(rp.system.member)
     url = (
@@ -116,12 +115,13 @@ def test_weather_withdrawal_records_refusal_keeps_previous_figure_and_shows_fail
     )
     ahead = client.get(url, {"date": FIRST.isoformat()}).json()
     assert ahead["forecast_update"]["state"] == "failed"
-    assert ahead["result"]["energy_mwh"] == pytest.approx(orig_energy)
+    assert ahead["result"]["energy_mwh"] is None
 
-    # On past horizon (two days later), failure is silent (state == "none").
     rp.at(save_at + timedelta(days=2))
     past = client.get(url, {"date": FIRST.isoformat()}).json()
-    assert past["forecast_update"]["state"] == "none"
+    assert past["forecast_update"]["state"] == "failed"
+    assert past["result"]["energy_mwh"] is None
+    assert all(row["energy_mwh"] is None for row in past["result"]["intervals"])
 
 
 def test_transient_failure_retries_with_backoff_then_settles_failed(

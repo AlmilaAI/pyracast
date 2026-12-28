@@ -21,6 +21,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import (
     Assumption,
     PrecomputedReturnHours,
+    current_outage_figure,
     safe_day_outages,
     safe_other_figure,
     safe_return_hour_states,
@@ -28,6 +29,7 @@ from pyracast.method_forecasts.other_figure import (
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.display_units import (
     DisplayUnitsPayload,
     display_units_for,
@@ -257,6 +259,8 @@ def _issued_day(
         known_at,
         tuple(row for row in known.stops if row.overlaps(*bounds)),
         version=version,
+        losses=known.losses,
+        replay=current_outage_figure,
     )
     row["normal"] = cast(dict[str, object], normal)
     row["served_minutes"] = cast(int, normal["resolution_minutes"])
@@ -377,6 +381,8 @@ def report_context(
             },
             known_at,
         )
+        if plant is not None:
+            recorded = answered_outages(plant, recorded, known_at, {})
         known_by_day = dict.fromkeys((today, tomorrow), recorded)
     else:
         known_by_day = {day: KnownOutages(issued_overlays(issue)) for day, issue in issues.items()}

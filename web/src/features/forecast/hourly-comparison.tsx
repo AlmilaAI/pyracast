@@ -14,15 +14,19 @@ import { HourToggle } from "./hour-toggle";
 
 type Clock = (value: Instant) => string;
 
-function leftOutAs({ outage, curtailed }: ComparisonInterval) {
-    return outage ? "outage" : curtailed ? "curtailed" : null;
-}
-
 function Interval({ row, clock }: { row: ComparisonInterval; clock: Clock }) {
+    const t = useTranslations("ForecastPerformance");
     return (
         <>
             <time dateTime={row.start}>{clock(row.start)}</time>–
             <time dateTime={row.end}>{clock(row.end)}</time>
+            {row.outage && (
+                <span className="comparison-hour-difference">
+                    {" "}
+                    {t("outage")}
+                </span>
+            )}
+            {row.curtailed && <span className="fine"> {t("curtailed")}</span>}
         </>
     );
 }
@@ -66,10 +70,8 @@ function ComparedCells({
     row: ComparisonInterval;
     withPlan?: boolean;
 }) {
-    const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
-    const leftOut = leftOutAs(row);
     return (
         <>
             <td>
@@ -93,8 +95,6 @@ function ComparedCells({
                             marked={row.lower_error === "plan"}
                         />
                     </>
-                ) : leftOut ? (
-                    <span className="fine">{t(leftOut)}</span>
                 ) : row.forecast_error_mwh == null ? (
                     <MissingCell />
                 ) : (
@@ -227,7 +227,6 @@ export function HourlyComparison({
                                   ),
                               )
                             : rows.map((row) => {
-                                  const leftOut = leftOutAs(row);
                                   return (
                                       <tr key={`${row.start}/${row.end}`}>
                                           <th
@@ -238,11 +237,6 @@ export function HourlyComparison({
                                                   row={row}
                                                   clock={clock}
                                               />
-                                              {showPlanColumns && leftOut && (
-                                                  <span className="comparison-hour-difference">
-                                                      {t(leftOut)}
-                                                  </span>
-                                              )}
                                           </th>
                                           <ComparedCells
                                               row={row}

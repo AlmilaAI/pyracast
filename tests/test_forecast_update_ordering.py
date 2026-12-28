@@ -120,7 +120,7 @@ def _pop_sent_state_ids(broker: StubBroker, actor_name: str) -> list[int]:
     return ids
 
 
-def test_three_bands_skip_superseded_forward_and_order_tomorrow_before_today_before_d2(
+def test_superseded_intraday_rounds_renew_behind_tomorrow_today_and_day_two(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -137,9 +137,6 @@ def test_three_bands_skip_superseded_forward_and_order_tomorrow_before_today_bef
     rp.named_runs(day3, (Member.ICON_GLOBAL, Member.GFS), slot1 - timedelta(hours=1))
     rp.morning(slot1)
 
-    # Create a newer catch-up today issue superseding slot1's post-cutoff today issue
-    # (so slot1's today issue gets NO update at all!), plus a newer call covering ONLY D+2 (day3)
-    # so day3 is isolated in Band 1 while slot1's ahead call covers tomorrow (day2) in Band 0.
     today_catchup_slot = slot1 + timedelta(minutes=5)
     slot1_today = MethodIssue.objects.get(plant=rp.plant, slot_at=slot1, target_date=day1)
     MethodIssue.objects.create(
@@ -205,11 +202,9 @@ def test_three_bands_skip_superseded_forward_and_order_tomorrow_before_today_bef
     rp.at(sweep_at)
     reconcile_forecast_updates(sweep_at)
 
-    # Superseded post-cutoff today issue (slot1 today) MUST NOT be queued at all!
-    assert not ForecastUpdateState.objects.filter(
-        plant=rp.plant, slot_at=slot1, call_scope="today"
-    ).exists()
-    # Superseded day-ahead slot0 MUST NOT enter the forward lane (demotes to background band 2).
+    superseded = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot1, call_scope="today")
+    assert superseded.lane == ForecastUpdateLane.BACKGROUND
+    assert superseded.priority_band == 2
     st_slot0 = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot0, call_scope="ahead")
     assert st_slot0.lane == ForecastUpdateLane.BACKGROUND
     assert st_slot0.priority_band == 2
@@ -619,14 +614,15 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
     ).exists()
 
     # Background lane (Band 2): real dispatch + real deliver_forecast_update (default admission).
+    superseded = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot1, call_scope="today")
     background_served: list[int] = []
-    for _ in range(2):
+    for _ in range(3):
         run_at = advance(run_at + timedelta(seconds=10))
         assert dispatch_background(bg_actors, now=run_at) == 1
         [sent_id] = _pop_sent_state_ids(broker, FORECAST_UPDATE.actor)
         background_served.append(sent_id)
         deliver_forecast_update(sent_id)
-    assert background_served == [st_past_direct.pk, st_past_training.pk]
+    assert background_served == [st_past_direct.pk, st_past_training.pk, superseded.pk]
     assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
     assert MethodIssueVersion.objects.filter(plant=rp.plant).count() >= 5
 

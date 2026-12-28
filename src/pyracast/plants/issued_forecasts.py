@@ -99,13 +99,18 @@ class IssueOptions:
     replaced: Mapping[date, tuple[ForecastOption, ...]] = field(default_factory=dict)
     has_incidents: bool = False
     false_zeros: tuple[FalseZeros, ...] = ()
-    estimates: Mapping[int, MethodIssue] = field(default_factory=dict)
+    loss_days: frozenset[date] = frozenset()
     versions: Mapping[int, MethodIssueVersion] = field(default_factory=dict)
 
     def day_ahead(self, day: date) -> tuple[ForecastOption, ...]:
         """The forecasts a past day can be judged by: on a plan day those its deadline found."""
-        offered = self.before_deadline.get(day, self.by_day.get(day, ()))
-        return tuple(option for option in offered if option.day_ahead)
+        eligible = self.before_deadline.get(day)
+        ids = None if eligible is None else {option.forecast_id for option in eligible}
+        return tuple(
+            option
+            for option in self.by_day.get(day, ())
+            if option.day_ahead and (ids is None or option.forecast_id in ids)
+        )
 
 
 def issue_at_current_basis() -> Q:
@@ -271,6 +276,8 @@ def _intervals(minutes: int) -> KeyTransform:
 def _overlay_annotations() -> dict[str, Any]:
     return {
         "pinned_rows": capacity_rows_subquery(OuterRef("capacity_id")),
+        "loss_ids": KeyTransform("incident_revision_ids", "inputs"),
+        "whole_plant": KeyTransform("whole_plant", "stages"),
         "equipment_slices": KeyTransform("equipment_slices", "stages"),
     }
 
@@ -311,6 +318,7 @@ def _version_rows(
             "payloads",
             "steps",
             "diagnostics",
+            "incident_revision_ids",
         ).annotate(**_overlay_annotations())
     else:
         annotations = _hourly_summary()
@@ -458,7 +466,7 @@ def _resolve_past_day_versions(
     if day_settled and any(row.pk in excluded for row in live_issues):
         remaining = [row for row in live_issues if row.pk not in excluded]
         if not remaining:
-            return [(row, None) for row in day_issues]
+            remaining = live_issues
         return [
             (row, versions_by_issue[row.pk][0] if versions_by_issue.get(row.pk) else None)
             for row in remaining
@@ -564,6 +572,9 @@ def issue_options(  # noqa: C901
             )
         )
         if any(day < today for day in target_dates):
+            annotations["may_count_losses"] = Q(stages__whole_plant__isnull=False) | Q(
+                inputs__incident_revision_ids__0__isnull=False
+            )
             annotations["hourly_intervals"] = _of_past_days(_intervals(60), today)
             if include_quarter_intervals:
                 annotations["quarter_intervals"] = _of_past_days(_intervals(15), today)
@@ -701,7 +712,12 @@ def issue_options(  # noqa: C901
         replaced,
         has_incidents=issues[0].has_incidents,
         false_zeros=tuple(decode_false_zeros(issues[0].false_zeros)),
-        estimates={row.pk: row for row in issues} if retrospective_only else {},
+        loss_days=frozenset(
+            row.target_date
+            for row in issues
+            if row.target_date < today
+            and (retrospective_only or row.may_count_losses or row.has_versions)
+        ),
         versions={row.pk: row for rows in versions_by_issue.values() for row in rows}
         if whole_versions
         else {},

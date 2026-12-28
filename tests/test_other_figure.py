@@ -147,7 +147,7 @@ def _with_losses(row: MethodIssue, *losses: PartialOutage) -> MethodIssue:
                 if per_hour == 4 and isinstance(part, GridHour)
                 else (left[hour] or 0) / per_hour
             )
-            interval.update(energy_mwh=energy)
+            interval.update(energy_mwh=energy, mean_power_mw=energy * per_hour)
         total = sum(value or 0 for value in left)
         payload.update(energy_mwh=total)
         payload["daylight"].update(energy_mwh=total)
@@ -434,7 +434,9 @@ def test_a_loss_that_the_forecast_does_not_hold_yet_gives_no_figure(morning: Mor
 
     page = _page(morning)
 
-    assert page["result"]["energy_mwh"] == 100
+    assert page["result"]["energy_mwh"] is None
+    assert all(interval["energy_mwh"] is None for interval in page["result"]["intervals"])
+    assert page["forecast_update"]["state"] == "updating"
     assert page["other_figure"] is None
 
 
@@ -1854,3 +1856,54 @@ def test_grid_instructions_retain_their_precision_in_mail_and_both_files(
         assert f"{label} {first} {unit}" in clean
         assert f"{label} {second} {unit}" in clean
         assert zero in clean
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_changed_limit_replays_from_whole_power_until_renewed(
+    morning: Morning, minutes: int
+) -> None:
+    limit = PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=25)
+    issue = _publish(morning, limit, quarters=True)
+    stored = issue.payloads
+
+    def shown() -> list[float]:
+        answer = _page(morning, resolution_minutes=str(minutes))
+        return [item["energy_mwh"] for item in answer["result"]["intervals"]][
+            540 // minutes : 660 // minutes
+        ]
+
+    assert sum(shown()) == 50
+    incident = PlantIncident.objects.get()
+    for start, end, cap, expected in (
+        (9, 10, 0, 50),
+        (9.5, 10.5, 20, None),
+        (9, 11, 20, 40),
+        (10, 11, 20, 70),
+    ):
+        incident.starts_at = START + start * HOUR
+        incident.ends_at = START + end * HOUR
+        incident.grid_limit_mw = cap
+        incident.revision += 1
+        incident.save()
+        _revise(incident)
+        if expected is not None:
+            assert sum(shown()) == pytest.approx(expected)
+        else:
+            # The solar profile divides the hour unevenly around the half-hour boundary.
+            moved = replace(
+                limit, starts_at=incident.starts_at, ends_at=incident.ends_at, grid_limit_mw=cap
+            )
+            trial = module.forecast_under_outages(
+                issue, None, losses=(moved,), stops=(), resolution_minutes=minutes, now=SLOT
+            )
+            assert shown() == pytest.approx(
+                [row["energy_mwh"] for row in trial["intervals"][540 // minutes : 660 // minutes]]
+            )
+    incident.cancelled_at = SLOT
+    incident.revision += 1
+    incident.save()
+    _revise(incident)
+    assert sum(shown()) == 100
+    issue.refresh_from_db()
+    assert issue.payloads == stored

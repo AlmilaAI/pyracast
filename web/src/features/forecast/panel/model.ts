@@ -87,7 +87,6 @@ export function shownForecastTime(
 
 type DisplayedForecastTime =
     | { kind: "warning"; at: string; retrying: boolean }
-    | { kind: "as_issued"; at: string }
     | { kind: "updated"; at: string }
     | { kind: "prepared"; at: string }
     | { kind: "none" };
@@ -95,65 +94,47 @@ type DisplayedForecastTime =
 type DisplayedForecastVersion = {
     time: DisplayedForecastTime;
     updating: boolean;
-    asIssuedToggle: { showingAsIssued: boolean; at: string } | null;
 };
 
 export function displayedForecastVersion(
     forecast: Pick<Forecast, "issue" | "selection" | "forecast_update">,
     {
-        isPast,
         retrying,
-        canToggleAsIssued,
     }: {
-        isPast: boolean;
         retrying: boolean;
-        canToggleAsIssued: boolean;
     },
 ): DisplayedForecastVersion {
     const update = forecast.forecast_update;
     const collected = shownForecastTime(forecast);
     const issuedAt = forecast.issue?.slot_at ?? null;
     const updatedAt = update?.updated_at ?? null;
-    const asIssuedToggle =
-        update?.as_issued_available && canToggleAsIssued && issuedAt
-            ? {
-                  showingAsIssued: Boolean(update.showing_as_issued),
-                  at: issuedAt,
-              }
-            : null;
-    const updating = Boolean(!isPast && update?.state === "updating");
+    const updating = Boolean(update?.state === "updating");
     let time: DisplayedForecastTime = { kind: "none" };
-    // A failed-update warning exclusively owns the displayed time, including the as-issued case.
-    if (!isPast && update?.state === "failed") {
+    if (update?.state === "failed") {
         const at = updatedAt ?? issuedAt ?? collected;
         if (at) time = { kind: "warning", at, retrying };
-        return { time, updating: false, asIssuedToggle };
+        return { time, updating: false };
     }
-    if (update?.showing_as_issued && issuedAt)
-        time = { kind: "as_issued", at: issuedAt };
-    else if (
-        !isPast &&
+    if (
         (update?.state === "updated" || update?.state === "updating") &&
         updatedAt
     )
         time = { kind: "updated", at: updatedAt };
-    else if (!asIssuedToggle) {
+    else {
         const at = forecast.issue?.issued_at ?? collected;
         if (at) time = { kind: "prepared", at };
     }
-    return { time, updating, asIssuedToggle };
+    return { time, updating };
 }
 
 export function shownUpdateTime({
     forecast_update: update,
 }: Pick<Forecast, "forecast_update">): string | undefined {
-    const isUpdated = update?.as_issued_available && !update.showing_as_issued;
-    return (isUpdated && update.updated_at) || undefined;
+    return update?.updated_at ?? undefined;
 }
 
 export type ForecastDataLine =
     | { kind: "weather"; arrival: string; productionDay: string | null }
-    | { kind: "as_issued"; at: string }
     | { kind: "prepared"; at: string }
     | { kind: "none" };
 
@@ -173,32 +154,25 @@ export function forecastUpdateState(
         refreshing,
         readFailed,
         offline,
-        canToggleAsIssued,
     }: {
         isPast: boolean;
         retrying: boolean;
         refreshing: boolean;
         readFailed: boolean;
         offline: boolean;
-        canToggleAsIssued: boolean;
     },
 ) {
     const version = displayedForecastVersion(forecast, {
-        isPast,
         retrying,
-        canToggleAsIssued,
     });
-    const waitingForUpdate =
-        version.updating && !forecast.forecast_update?.showing_as_issued;
+    const waitingForUpdate = version.updating;
     const late = Boolean(
         waitingForUpdate &&
         (forecast.forecast_update?.late || readFailed || offline),
     );
     const waitEpisode = `${forecast.plant_id}|${forecast.date}|${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
     const awaitingRefresh = Boolean(refreshing && !isPast);
-    const live =
-        !forecast.forecast_update?.showing_as_issued &&
-        version.time.kind !== "warning";
+    const live = version.time.kind !== "warning";
     const refreshState =
         live && !isPast ? (forecast.refresh_state ?? "none") : "none";
     const previousAt =
@@ -230,7 +204,7 @@ export function forecastDataLine(
                 forecast.forecast_basis?.latest_usable_production_day || null,
         };
     }
-    if (time.kind === "as_issued" || time.kind === "prepared") {
+    if (time.kind === "prepared") {
         return { kind: time.kind, at: time.at };
     }
     return { kind: "none" };
@@ -514,16 +488,11 @@ export function chartScale(peak: number): ChartScale {
     };
 }
 
-export function selectedFigureQuery(
-    forecast: Forecast,
-    resolution: 15 | 60,
-    asIssued = false,
-) {
+export function selectedFigureQuery(forecast: Forecast, resolution: 15 | 60) {
     const selection = forecast.selection;
     return {
         date: forecast.date,
         resolution_minutes: resolution,
-        ...(asIssued ? { as_issued: true as const } : {}),
         ...(selection?.mode === "manual" && selection.forecast_id != null
             ? { forecast_id: selection.forecast_id }
             : selection?.mode === "best"

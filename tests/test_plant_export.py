@@ -1209,7 +1209,7 @@ def test_plant_export_matches_page_answers_across_day_types(
         assert any(isinstance(r[1], datetime) and r[1].hour == 22 for r in data_rows)
     elif case == "unknown_outage":
         assert fc_page["outage_scenario"]["status"] == "unknown_impact"
-        assert daily_fc is None
+        assert daily_fc == pytest.approx(fc_page["result"]["daylight"]["energy_mwh"])
         assert "Outage" in daily_note
     elif case == "false_zero":
         assert perf_page is not None
@@ -1235,7 +1235,10 @@ def test_plant_export_matches_page_answers_across_day_types(
             if datetime.fromisoformat(i["start"]).astimezone(ZoneInfo(zone)).hour == 10
         )
         exp_h10 = next(r for r in data_rows if isinstance(r[1], datetime) and r[1].hour == 10)
+        assert fc_h10["energy_mwh"] == 50
         assert exp_h10[4] == pytest.approx(fc_h10["energy_mwh"])
+        exp_h11 = next(r for r in data_rows if isinstance(r[1], datetime) and r[1].hour == 11)
+        assert exp_h11[4] == 0
     else:
         assert case == "no_forecast_outage"
         assert "Outage" in daily_note

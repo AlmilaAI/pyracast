@@ -1914,8 +1914,6 @@ test("Add EIC code link from forecast and direct mail anchor land on the EIC inp
                 forecast_update: {
                     state: "none",
                     updated_at: null,
-                    as_issued_available: false,
-                    showing_as_issued: false,
                 },
                 forecast_reasons: [
                     {
