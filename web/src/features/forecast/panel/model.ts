@@ -28,11 +28,21 @@ export function shownDay(forecast: Forecast): ShownDay {
     return { kind: "none" };
 }
 
-/** The day with its full stops; an outage of unknown effect changes no figure. */
+/** The day with its full stops; an outage of unknown effect or an incomplete scenario over a complete forecast changes no figure. */
 export const stoppedDay = ({
+    result,
     outage_scenario: scenario,
-}: Pick<Forecast, "outage_scenario">) =>
-    scenario?.status === "unknown_impact" ? null : (scenario ?? null);
+}: Pick<Forecast, "result" | "outage_scenario">) => {
+    if (!scenario || scenario.status === "unknown_impact") return null;
+    const scenarioIncomplete =
+        scenario.result.daylight?.complete === false ||
+        (scenario.result.daylight == null &&
+            scenario.result.complete === false);
+    if (result && !dayFigure(result).partial && scenarioIncomplete) {
+        return null;
+    }
+    return scenario;
+};
 
 /** The forecast to act on: with the full stops of the day. */
 export const forecastResult = (forecast: Forecast) =>

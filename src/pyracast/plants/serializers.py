@@ -1113,6 +1113,10 @@ class PlantForecastQuery(InputSerializer):
         return attrs
 
 
+class PlantForecastExportQuery(PlantForecastQuery):
+    expected_stamp = serializers.RegexField(r"^[0-9a-f]{16}$", required=False)
+
+
 class RetrospectiveIntervalOutput(serializers.Serializer[dict[str, Any]]):
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
@@ -1373,6 +1377,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     outage_scenario = OutageScenarioField(allow_null=True, default=None)
     other_figure = OtherFigureField(allow_null=True, default=None)
     retrospective = RetrospectiveField(allow_null=True, default=None)
+    figure_stamp = serializers.CharField(allow_null=True, default=None)
 
 
 ROWS_PER_DAY_LIMIT = 104

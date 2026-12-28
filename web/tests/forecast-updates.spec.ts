@@ -391,7 +391,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         page,
     }) => {
         await setupPlantApp(page);
-        await page.route("**/api/**/plants/*/forecast/**", (route) =>
+        await page.route("**/api/**/plants/*/forecast/?**", (route) =>
             route.fulfill({
                 json: sampleForecast("2026-11-12", {
                     state: "updated",

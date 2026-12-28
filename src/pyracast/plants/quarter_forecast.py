@@ -1,13 +1,19 @@
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from math import fsum
 from typing import Any, cast
 
 import numpy as np
 
 from pyracast.forecast_method import quarters as quarter_math
-from pyracast.forecast_method.contract import DatedFacts, DatedLayout, FloatArray, Site, TimeArray
+from pyracast.forecast_method.contract import (
+    DatedFacts,
+    DatedLayout,
+    FloatArray,
+    Site,
+    TimeArray,
+)
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import Daylight, TimeWindows
 
@@ -52,21 +58,37 @@ def capped_quarter_energies(
     hour_starts: TimeArray,
     hourly_energy_mwh: FloatArray,
     hourly_cap_mw: FloatArray,
+    *,
+    quarter_caps_mw: FloatArray | None = None,
+    quarter_weights: FloatArray | None = None,
 ) -> FloatArray:
-    """`hourly_cap_mw` lowers the export limit in the hours it is below it."""
-    # Rounding can leave an hour's energy a hair above its cap.
-    limits = np.minimum(facts.export_limit_mw, np.maximum(hourly_cap_mw, hourly_energy_mwh))
-    quarters = np.empty((len(hour_starts), 4), dtype=np.float64)
-    for limit in np.unique(limits):
-        hours = limits == limit
-        quarters[hours] = quarter_math.quarter_energies(
-            site,
-            replace(facts, export_limit_mw=float(limit)),
-            layout,
-            hour_starts[hours],
-            hourly_energy_mwh[hours],
+    """`hourly_cap_mw` lowers the export limit in constant hours; `quarter_caps_mw` and
+    `quarter_weights` preserve sub-hour partial-loss boundaries."""
+    n_hours = len(hour_starts)
+    if n_hours == 0:
+        return np.empty((0, 4), dtype=np.float64)
+    caps: FloatArray = (
+        np.minimum(facts.export_limit_mw, quarter_caps_mw).astype(np.float64, copy=True)
+        if quarter_caps_mw is not None
+        else np.repeat(np.minimum(facts.export_limit_mw, hourly_cap_mw)[:, None], 4, axis=1).astype(
+            np.float64, copy=True
         )
-    return quarters
+    )
+    for idx in range(n_hours):
+        energy = float(hourly_energy_mwh[idx])
+        cap_sum = fsum(caps[idx] / 4.0)
+        if 0.0 < cap_sum < energy:
+            # Rounding can leave an hour's energy a hair above its summed quarter caps.
+            caps[idx] = np.minimum(facts.export_limit_mw, caps[idx] * (energy / cap_sum))
+    return quarter_math.quarter_energies(
+        site,
+        facts,
+        layout,
+        hour_starts,
+        hourly_energy_mwh,
+        quarter_caps_mw=caps,
+        quarter_weights=quarter_weights,
+    )
 
 
 def quarter_payload(
@@ -82,6 +104,8 @@ def quarter_payload(
     limit_mw: float | None,
     factor: float,
     hourly_cap_mw: FloatArray | None = None,
+    quarter_caps_mw: FloatArray | None = None,
+    quarter_weights: FloatArray | None = None,
 ) -> dict[str, object]:
     start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
     rows = hourly_payload["intervals"]
@@ -109,13 +133,16 @@ def quarter_payload(
 
     if hourly_cap_mw is None:
         hourly_cap_mw = np.full(len(rows), facts.export_limit_mw)
+    complete_indices = list(complete_positions)
     allocated = capped_quarter_energies(
         site,
         facts,
         layout,
         np.array(complete_starts, dtype="datetime64[s]"),
         np.array(complete_energies, dtype=np.float64),
-        hourly_cap_mw[list(complete_positions)],
+        hourly_cap_mw[complete_indices],
+        quarter_caps_mw=None if quarter_caps_mw is None else quarter_caps_mw[complete_indices],
+        quarter_weights=None if quarter_weights is None else quarter_weights[complete_indices],
     )
 
     quarter_intervals: list[PowerInterval] = []

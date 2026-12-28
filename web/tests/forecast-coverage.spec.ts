@@ -1,10 +1,9 @@
 import { expect, test } from "./support/test";
 import { mockApi, region } from "./support/workspace";
-import { downloadedRows } from "./support/workbook";
 
 test("partial generation explains hidden missing hours", async ({ page }) => {
     await mockApi(page);
-    await page.route("**/plants/21/forecast/**", (route) =>
+    await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({
             json: {
                 date: "2026-11-14",
@@ -57,9 +56,9 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const rows = await downloadedRows(await downloadPromise);
-    expect(rows.flat().join(" ")).not.toContain("missing_source_interval");
-    expect(rows[1]?.slice(0, 2)).toEqual(["2026-11-14", "03:30"]);
+    expect((await downloadPromise).suggestedFilename()).toContain(
+        "-2026-11-14-",
+    );
 });
 
 for (const width of [320, 390]) {
@@ -69,7 +68,7 @@ for (const width of [320, 390]) {
         await page.clock.setFixedTime(new Date("2026-11-15T12:00:00Z"));
         await page.setViewportSize({ width, height: 800 });
         await mockApi(page);
-        await page.route("**/plants/21/forecast/**", (route) =>
+        await page.route("**/plants/21/forecast/?**", (route) =>
             route.fulfill({
                 json: {
                     plant_id: 21,
@@ -116,10 +115,9 @@ for (const width of [320, 390]) {
         await page
             .getByRole("button", { name: "Download Excel", exact: true })
             .click();
-        const download = await downloadPromise;
-        const text = (await downloadedRows(download)).flat().join(" ");
-        expect(text).not.toContain("snapshot");
-        expect(text).not.toContain("provenance");
+        expect((await downloadPromise).suggestedFilename()).toContain(
+            "-2026-11-11-",
+        );
     });
 }
 
@@ -133,7 +131,7 @@ test("the outage file writes both figures per interval without provenance", asyn
         mean_power_mw: 1,
         energy_mwh: 0.5,
     };
-    await page.route("**/plants/21/forecast/**", (route) =>
+    await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({
             json: {
                 date: "2026-11-11",
@@ -159,16 +157,9 @@ test("the outage file writes both figures per interval without provenance", asyn
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const download = await downloadPromise;
-    const [header, row] = await downloadedRows(download);
-    expect(header).toEqual([
-        "Date",
-        "Start",
-        "End",
-        "Forecast (MWh)",
-        "Without an outage (MWh)",
-    ]);
-    expect(row).toEqual(["2026-11-11", "07:00", "07:30", 0.5, 0.5]);
+    expect((await downloadPromise).suggestedFilename()).toContain(
+        "-2026-11-11-",
+    );
 });
 
 test("the forecast shows its figure without a production shortfall notice on a phone", async ({
@@ -183,7 +174,7 @@ test("the forecast shows its figure without a production shortfall notice on a p
         latest_matched_day: "2026-11-13",
         latest_performance_index: 0.86,
     };
-    await page.route("**/plants/21/forecast/**", (route) =>
+    await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({
             json: {
                 date: "2026-11-14",
@@ -236,6 +227,5 @@ test("the forecast shows its figure without a production shortfall notice on a p
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const [header] = await downloadedRows(await download);
-    expect(header).toEqual(["Date", "Start", "End", "Forecast (MWh)"]);
+    expect((await download).suggestedFilename()).toContain("-2026-11-14-");
 });

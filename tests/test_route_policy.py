@@ -122,6 +122,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "error-cost/export/": {"GET": (MEMBER, FORECAST)},
     PLANT + "export/": {"GET": (MEMBER, PLANT_EXPORT)},
     PLANT + "forecast/": {"GET": (MEMBER, FORECAST)},
+    PLANT + "forecast/export/": {"GET": (MEMBER, FORECAST)},
     PLANT + "forecast-interval/": {"PUT": (ADMIN, None)},
     PLANT + "outage-candidates/": {"GET": (MEMBER, None)},
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": (ADMIN, None)},
@@ -216,6 +217,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "error-cost/export/": {"GET": OK},
     PLANT + "export/": {"GET": OK},
     PLANT + "forecast/": {"GET": OK},
+    PLANT + "forecast/export/": {"GET": NOT_FOUND},
     PLANT + "forecast-interval/": {"PUT": INVALID},
     PLANT + "outage-candidates/": {"GET": OK},
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": INVALID},
@@ -326,7 +328,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id", "job_id"), 999999
     )
     url = concrete(route, {**present, **absent})
-    if route.endswith("/forecast/"):
+    if route.endswith(("/forecast/", "/forecast/export/")):
         url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"
     outcomes = {}
     for role in ROLES:
@@ -392,6 +394,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
         ("/api/tenants/", "post"),
+        ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/", "get"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production-plan/", "post"),
         (reminders, "put"),
         (f"{reminders}preview/", "post"),
@@ -556,7 +559,7 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
         )
     )
     url = concrete(route, ids)
-    if route.endswith("/forecast/"):
+    if route.endswith(("/forecast/", "/forecast/export/")):
         url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"
     client, visit = operator_in_visit(system.tenant)
     headers = support_headers(client, visit)

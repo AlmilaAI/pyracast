@@ -58,7 +58,7 @@ def last_mail_text(line: LastMailLine, *, in_last_mail: bool) -> str:
 
 
 def assumed_state_line(state: AssumedState, report: ForecastReport) -> str:
-    today, tomorrow = report.days
+    today, tomorrow = report.days[0], report.days[-1]
     in_service = panels_text(state.panels_mwp, report.display_units)
     if state.stations_in_service != state.station_count:
         in_service = _("%(working)d/%(count)d stations, %(panels)s") % {

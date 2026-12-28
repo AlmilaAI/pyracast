@@ -64,10 +64,11 @@ from pyracast.method_forecasts.issue_basis import (
     forecast_basis_payload,
     forecast_basis_with_latest_production,
 )
-from pyracast.method_forecasts.other_figure import safe_other_figure
+from pyracast.method_forecasts.other_figure import safe_other_figure, safe_return_hour_states
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
+from pyracast.notifications.forecast_export import forecast_workbook
 from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, local_day
@@ -116,6 +117,7 @@ from pyracast.plants.serializers import (
     PlantConflict,
     PlantDaysOutput,
     PlantExportQuery,
+    PlantForecastExportQuery,
     PlantForecastIntervalInput,
     PlantForecastOutput,
     PlantForecastQuery,
@@ -603,6 +605,47 @@ class PlantForecastView(ScopedView[Plant]):
         if retry_at := update.get("retry_at"):
             response["Retry-After"] = max(0, ceil((retry_at - timezone.now()).total_seconds()))
         return response
+
+
+class PlantForecastExportView(ScopedView[Plant]):
+    content_negotiation_class = WorkbookNegotiation
+
+    @extend_schema(
+        parameters=[PlantForecastExportQuery],
+        responses={
+            (200, XLSX_MIME): OpenApiTypes.BINARY,
+            409: {"$ref": "#/components/schemas/Error"},
+        },
+    )
+    def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
+        scope = self.scope()
+        data = PlantForecastExportQuery(data=request.query_params)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = plant_outlook(
+            *scope,
+            assumed_state=assumed_state_payload,
+            other_figure=safe_other_figure,
+            return_hours=safe_return_hour_states,
+            include_export_details=True,
+            expected_stamp=values.get("expected_stamp"),
+            pending_calls=due_call_keys,
+            official_plan_read=OFFICIAL_PLAN_READ,
+            target_date=values["date"],
+            resolution_minutes=values.get("resolution_minutes"),
+            forecast_id=values.get("forecast_id"),
+            mode=values.get("selection_mode", "auto"),
+            as_issued=values["as_issued"],
+        )
+        content, filename = forecast_workbook(result)
+        return HttpResponse(
+            content,
+            content_type=XLSX_MIME,
+            headers={
+                "Content-Disposition": content_disposition_header(True, filename),
+                "Cache-Control": "private, no-store",
+            },
+        )
 
 
 # One days read at a time leaves the process's other thread (deploy/gunicorn_conf.py) to the rest.

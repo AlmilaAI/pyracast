@@ -247,11 +247,24 @@ for (const { language, width, height } of MATRIX) {
     }) => {
         await page.setViewportSize({ width, height });
         await setupPlantApi(page, { language });
-        await page.route("**/api/**/forecast/**", (route) =>
+        await page.route("**/api/**/forecast/?**", (route) =>
             route.fulfill({
                 json: makeForecastPayload("2026-11-11", 3.4567, 0.6424),
             }),
         );
+        const exportRequests: { search: string; lang: string | null }[] = [];
+        await page.route("**/api/**/forecast/export/**", (route) => {
+            exportRequests.push({
+                search: new URL(route.request().url()).search,
+                lang: route.request().headers()["accept-language"] ?? null,
+            });
+            return route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "forecast-workbook",
+            });
+        });
 
         await page.goto("/app/w/1/");
         await expect(page.getByText("800\u00a0kWp")).toBeVisible();
@@ -282,9 +295,15 @@ for (const { language, width, height } of MATRIX) {
                 })
                 .click(),
         ]);
-        const rows = await downloadedRows(download);
-        expect(rows[0]).toContain(tr ? "Tahmin (kWh)" : "Forecast (kWh)");
-        expect(rows[1]).toContain(642);
+        expect(download.suggestedFilename()).toMatch(
+            tr ? /-uretim\.xlsx$/ : /-generation\.xlsx$/,
+        );
+        expect(exportRequests).toEqual([
+            {
+                search: "?date=2026-11-11&resolution_minutes=60",
+                lang: language,
+            },
+        ]);
     });
 }
 

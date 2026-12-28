@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import cached_property
 from itertools import pairwise
-from math import isfinite
+from math import fsum, isfinite
 
 import numpy as np
 import numpy.typing as npt
@@ -43,24 +43,90 @@ class InverterAcInService:
     ac_mw: float | None
 
 
-def _validate_inverter_ac(entries: Sequence[InverterAcInService]) -> None:
-    starts = [_utc(entry.starts_at, "Inverter capacity start") for entry in entries]
+@dataclass(frozen=True)
+class PanelDcInService:
+    """Holds until the next entry; None leaves the day's whole panel capacity."""
+
+    starts_at: datetime
+    dc_mw: float | None
+
+
+def _validate_series(
+    starts_at: Sequence[datetime], values: Sequence[float | None], label: str
+) -> None:
+    starts = [_utc(moment, f"{label} start") for moment in starts_at]
     if any(left >= right for left, right in pairwise(starts)):
-        raise ValueError("Inverter capacities in service must be strictly increasing in time")
-    if any(e.ac_mw is not None and not (isfinite(e.ac_mw) and e.ac_mw > 0) for e in entries):
-        raise ValueError("Inverter capacity in service must be finite and positive")
+        raise ValueError(f"{label} entries must be strictly increasing in time")
+    if any(value is not None and not (isfinite(value) and value > 0) for value in values):
+        raise ValueError(f"{label} must be finite and positive")
+
+
+def _hourly_series(
+    base_mw: FloatArray,
+    starts: TimeArray,
+    change_times: Sequence[datetime],
+    change_values: Sequence[float | None],
+    *,
+    cap: bool,
+) -> FloatArray:
+    """Apply time-stamped overrides across each hour `[start, start+1h)`, weighting any hour
+    that a change splits by elapsed seconds."""
+    if not change_times:
+        return base_mw
+    changes = np.array([_utc_second(moment) for moment in change_times], "datetime64[s]")
+    values = np.array([np.nan, *(np.nan if v is None else v for v in change_values)], np.float64)
+    start_idx = changes.searchsorted(starts, side="right")
+    out: FloatArray = (
+        np.fmin(base_mw, values[start_idx])
+        if cap
+        else np.where(np.isfinite(values[start_idx]), values[start_idx], base_mw)
+    )
+    ends = starts + np.timedelta64(3600, "s")
+    end_idx = changes.searchsorted(ends, side="left")
+    split = np.flatnonzero(end_idx > start_idx)
+    if not len(split):
+        return out
+    out = out.copy()
+    for pos in split:
+        hour_start, hour_end = starts[pos], ends[pos]
+        base = float(base_mw[pos])
+        cursor = hour_start
+        weighted: list[float] = []
+        for idx in range(int(start_idx[pos]), int(end_idx[pos]) + 1):
+            edge = changes[idx] if idx < int(end_idx[pos]) else hour_end
+            seconds = float((edge - cursor) / np.timedelta64(1, "s"))
+            raw = float(values[idx])
+            piece = (min(base, raw) if cap else raw) if isfinite(raw) else base
+            weighted.append(seconds * piece)
+            cursor = edge
+        out[pos] = fsum(weighted) / 3600.0
+    return out
 
 
 def cap_in_service(
     cap_mw: FloatArray, starts: TimeArray, entries: Sequence[InverterAcInService]
 ) -> FloatArray:
-    """The power cap of each hour, lowered to the inverter AC an outage leaves at its start."""
-    if not entries:
-        return cap_mw
-    changes = np.array([_utc_second(entry.starts_at) for entry in entries], "datetime64[s]")
-    ac_mw = np.array([np.nan, *(entry.ac_mw for entry in entries)], np.float64)
-    cap: FloatArray = np.fmin(cap_mw, ac_mw[changes.searchsorted(starts, side="right")])
-    return cap
+    """The power cap of each hour, lowered to the inverter AC an outage leaves, by the minute."""
+    return _hourly_series(
+        cap_mw,
+        starts,
+        [entry.starts_at for entry in entries],
+        [entry.ac_mw for entry in entries],
+        cap=True,
+    )
+
+
+def dc_in_service(
+    dc_mw: FloatArray, starts: TimeArray, entries: Sequence[PanelDcInService]
+) -> FloatArray:
+    """The panel DC of each hour in service, weighted by time where a loss starts or ends."""
+    return _hourly_series(
+        dc_mw,
+        starts,
+        [entry.starts_at for entry in entries],
+        [entry.dc_mw for entry in entries],
+        cap=False,
+    )
 
 
 class BaseRecord:
@@ -72,6 +138,7 @@ class BaseRecord:
         inputs: MethodInput,
         inverter_ac: Sequence[InverterAcInService] = (),
         *,
+        panel_dc: Sequence[PanelDcInService] = (),
         shared: SharedBase | None = None,
     ) -> None:
         self.inputs = inputs
@@ -79,11 +146,21 @@ class BaseRecord:
         self.site = inputs.plant.site
         self.layouts = inputs.plant.layouts_by_date
         self.inverter_ac = inverter_ac
+        self.panel_dc = panel_dc
         self._shared = shared
 
     @cached_property
     def _valid(self) -> tuple[MethodInput, dict[date, datetime]]:
-        _validate_inverter_ac(self.inverter_ac)
+        _validate_series(
+            [e.starts_at for e in self.inverter_ac],
+            [e.ac_mw for e in self.inverter_ac],
+            "Inverter capacity",
+        )
+        _validate_series(
+            [e.starts_at for e in self.panel_dc],
+            [e.dc_mw for e in self.panel_dc],
+            "Panel capacity",
+        )
         return _validated_inputs(self.inputs)
 
     @cached_property
@@ -107,7 +184,11 @@ class BaseRecord:
     @cached_property
     def world(self) -> World:
         whole = self._whole_world
-        return replace(whole, cap_mw=cap_in_service(whole.cap_mw, whole.starts, self.inverter_ac))
+        return replace(
+            whole,
+            dc_mw=dc_in_service(whole.dc_mw, whole.starts, self.panel_dc),
+            cap_mw=cap_in_service(whole.cap_mw, whole.starts, self.inverter_ac),
+        )
 
     @cached_property
     def weather(self) -> dict[Member, HourlyWeather]:

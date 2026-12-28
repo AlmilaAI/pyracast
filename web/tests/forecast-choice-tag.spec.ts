@@ -182,6 +182,16 @@ for (const language of ["en", "tr"] as const) {
                         },
                     });
                 });
+                const exportQueries: string[] = [];
+                await page.route("**/plants/21/forecast/export/**", (route) => {
+                    exportQueries.push(new URL(route.request().url()).search);
+                    return route.fulfill({
+                        status: 200,
+                        contentType:
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        body: "forecast-workbook",
+                    });
+                });
                 await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
                 const panel = page.locator("section.panel");
                 const select = page.getByLabel(words.time, { exact: true });
@@ -211,6 +221,11 @@ for (const language of ["en", "tr"] as const) {
                     expect((await file).suggestedFilename()).toBe(
                         `pyracast-w1-sunfield-energy-p11-east-array-${methodDate}-20261110T0900-${words.file}`,
                     );
+                    expect(exportQueries).toEqual([
+                        mode === "best"
+                            ? `?date=${methodDate}&resolution_minutes=60&selection_mode=best`
+                            : `?date=${methodDate}&resolution_minutes=60`,
+                    ]);
                 }
                 await assertNoOverflow(page);
             });

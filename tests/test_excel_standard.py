@@ -67,12 +67,6 @@ BROWSER_SAMPLES: dict[str, tuple[str, ...]] = {
         "production-clock-change-en.xlsx",
         "production-clock-change-tr.xlsx",
     ),
-    "browser:forecast": (
-        "forecast-hourly-en.xlsx",
-        "forecast-hourly-tr.xlsx",
-        "forecast-quarter-tr.xlsx",
-        "forecast-clock-change-en.xlsx",
-    ),
     "browser:retrospective": ("retrospective-en.xlsx", "retrospective-tr.xlsx"),
     "browser:all_plants": ("all-plants-en.xlsx", "all-plants-tr.xlsx"),
     "browser:outages": ("outages-en.xlsx", "outages-tr.xlsx"),
@@ -429,7 +423,7 @@ def test_every_workbook_passes_the_sdk_validator_and_standard_rules(
 
 type Patch = tuple[str, str] | bytes
 
-FORECAST = "forecast-hourly-tr.xlsx"
+FORECAST = "retrospective-tr.xlsx"
 OUTAGES = "outages-tr.xlsx"
 SHEET1 = "xl/worksheets/sheet1.xml"
 STYLES = "xl/styles.xml"
@@ -538,11 +532,81 @@ def test_missing_dotnet_skips_locally_and_fails_in_ci(
         run_sdk_validator([], tmp_path)
 
 
+def _build_interactive_mail_variants() -> list[tuple[str, bytes]]:
+    from dataclasses import replace
+
+    from pyracast.method_forecasts.other_figure import (
+        Assumption,
+        OpenOutageItem,
+        ReturnHourStates,
+    )
+    from pyracast.notifications.presentation import OtherDay
+    from tests.support.forecast_report import TODAY, TOMORROW, report_day, report_interval
+
+    h9 = report_interval(9, 10.0)
+    h10 = report_interval(10, 12.0)
+    h11 = report_interval(11, 8.0)
+    k9, k10, k11 = (
+        h9.start.astimezone(UTC).isoformat(),
+        h10.start.astimezone(UTC).isoformat(),
+        h11.start.astimezone(UTC).isoformat(),
+    )
+    other_day = OtherDay(
+        Assumption.OUTAGE_OVER,
+        report_day(
+            TOMORROW,
+            total=36.0,
+            intervals=(
+                report_interval(9, 12.0),
+                report_interval(10, 14.0),
+                report_interval(11, 10.0),
+            ),
+        ),
+    )
+    one_states = ReturnHourStates(
+        outages=(OpenOutageItem(effect="stations_out", stations_out=(1,)),),
+        hourly_states=({k9: 12.0, k10: 14.0, k11: 10.0}, {k9: 10.0, k10: 12.0, k11: 8.0}),
+    )
+    three_states = ReturnHourStates(
+        outages=(
+            OpenOutageItem(effect="stations_out", stations_out=(1, 2, 3, 4, 5, 6, 7, 8)),
+            OpenOutageItem(effect="stations_out", stations_out=(1, 2, 3, 4, 5, 6, 7, 8)),
+            OpenOutageItem(effect="plant_stopped"),
+        ),
+        hourly_states=tuple({k9: 12.0 - m, k10: 14.0 - m, k11: 10.0 - m} for m in range(8)),
+    )
+    one_day = replace(
+        report_day(TOMORROW, total=30.0, intervals=(h9, h10, h11)),
+        other=other_day,
+        return_hours=one_states,
+    )
+    three_day = replace(one_day, return_hours=three_states)
+    with translation.override("tr"):
+        return [
+            ("interactive-1-tr", build_workbook(forecast_report(report_day(TODAY), one_day))),
+            (
+                "interactive-3-long-tr",
+                build_workbook(forecast_report(report_day(TODAY), three_day)),
+            ),
+        ]
+
+
 def test_mail_outage_and_clock_change_variants_pass_the_standard_rules(tmp_path: Path) -> None:
+    from dataclasses import replace
+
     profile = SERVER_BUILDERS["server:mail"][2]
+    interactive_profile = replace(profile, allow_formulas=True)
     paths: list[Path] = []
     for label, raw in _build_server_mail_variants():
         assert evaluate_own_rules(raw, profile) == {}, label
+        path = tmp_path / f"mail_{label}.xlsx"
+        path.write_bytes(raw)
+        paths.append(path)
+    for label, raw in _build_interactive_mail_variants():
+        assert evaluate_own_rules(raw, interactive_profile) == {}, label
+        with ZipFile(BytesIO(raw)) as archive:
+            wb_xml = archive.read("xl/workbook.xml").decode()
+            assert 'state="veryHidden"' in wb_xml
         path = tmp_path / f"mail_{label}.xlsx"
         path.write_bytes(raw)
         paths.append(path)
