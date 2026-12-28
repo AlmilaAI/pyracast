@@ -183,3 +183,32 @@ def test_old_evening_reference_cannot_use_icon_evening_run_for_local_tomorrow() 
     assert target_candidates(Member.ICON_GLOBAL, legacy_reference, local_tomorrow).ordered == (
         datetime(2026, 12, 3, tzinfo=UTC),
     )
+
+
+def test_refresh_slots_admit_18_utc_before_dawn_and_00_utc_ifs_aifs_by_day() -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.method_forecasts.gate import target_candidates
+
+    # 2026-12-24 08:40 Istanbul = 05:40 UTC. Daytime refresh at 10:30 Istanbul = 07:30 UTC.
+    daytime = datetime(2026, 12, 24, 7, 30, tzinfo=UTC)
+    today, tomorrow, after = date(2026, 12, 24), date(2026, 12, 25), date(2026, 12, 26)
+    run_00 = datetime(2026, 12, 24, 0, tzinfo=UTC)
+    run_18_prev = datetime(2026, 12, 23, 18, tzinfo=UTC)
+
+    for member in (Member.IFS025, Member.AIFS025):
+        assert target_candidates(member, daytime, today).gate == run_00
+        assert target_candidates(member, daytime, tomorrow).gate == run_00
+        # T+2 never takes 00 UTC on refresh.
+        assert target_candidates(member, daytime, after).gate == run_18_prev
+    # GFS and ICON do not gain 06/12 UTC runs on refresh.
+    assert target_candidates(Member.GFS, daytime, today).gate == run_00
+    assert target_candidates(Member.ICON_GLOBAL, daytime, today).gate == run_00
+
+    # Pre-dawn refresh on 2026-12-25 04:20 Istanbul = 01:20 UTC (morning_reference = Dec 24 05:40).
+    dawn = datetime(2026, 12, 25, 1, 20, tzinfo=UTC)
+    run_18 = datetime(2026, 12, 24, 18, tzinfo=UTC)
+    for member in (Member.IFS025, Member.AIFS025, Member.GFS):
+        assert target_candidates(member, dawn, tomorrow).gate == run_18
+        # T+2 (Dec 26) never gains 18 UTC before dawn.
+        assert run_18 not in target_candidates(member, dawn, after).ordered
+    assert run_18 not in target_candidates(Member.ICON_GLOBAL, dawn, tomorrow).ordered

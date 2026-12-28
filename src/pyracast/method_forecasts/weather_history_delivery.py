@@ -46,6 +46,7 @@ from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentEr
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
+from pyracast.weather_centres.state import record_hosted_arrival
 
 from .background_admission import BackgroundKind, CycleAdmission, may_claim_background
 from .weather_extension_budget import extension_turn_available
@@ -490,6 +491,7 @@ def _read_from_store(
         response = error
     attempt = settle_acquisition_attempt(reservation.token, response, clock=now)
     if attempt.stored_run_id:
+        record_hosted_arrival(item.model, item.window.start, now())
         accepted = _apply_response(lease, now, item, attempt, previous)
         return "lost" if accepted is None else accepted
     with _leased_feed(lease, now) as locked:
@@ -592,6 +594,13 @@ def _run_slice(  # noqa: C901
         attempt = settle_acquisition_attempt(
             reservation.token, response, clock=now, backoff=backoff
         )
+        if (
+            item.run_time is not None
+            and isinstance(response, ModelSeries)
+            and attempt.stored_run_id is not None
+            and complete_store_response(point, item, response)
+        ):
+            record_hosted_arrival(item.model, item.run_time, now())
         accepted = _apply_response(lease, now, item, attempt, outcome)
         if accepted is None:
             return
