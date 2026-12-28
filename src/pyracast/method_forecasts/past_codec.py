@@ -117,6 +117,38 @@ def decode(data: bytes, key: bytes) -> StoredPast:
         raise DamagedPastError("damaged") from error
 
 
+def _unpack_array(values: list[Any], plain: bytes, pos: int) -> tuple[np.ndarray[Any, Any], int]:
+    kind, shape = values
+    if kind not in _TYPES or len(shape) > 3 or any(n < 0 or n > _LIMIT for n in shape):
+        raise ValueError("Invalid array")
+    result = np.ndarray(tuple(shape), dtype=kind, buffer=plain, offset=pos)
+    return result, pos + result.nbytes
+
+
+class _Unpacker:
+    def __init__(self, plain: bytes, pos: int) -> None:
+        self.plain = plain
+        self.pos = pos
+
+    def unpack(self, item: Any) -> Any:
+        if not isinstance(item, list):
+            return item
+        tag, *values = item
+        if tag == "array":
+            result, self.pos = _unpack_array(values, self.plain, self.pos)
+            return result
+        if tag == "day":
+            return date.fromordinal(*values)
+        if tag in _ENUMS:
+            return _ENUMS[tag](*values)
+        parts = tuple(map(self.unpack, values))
+        if tag == "tuple":
+            return parts
+        if tag == "map":
+            return dict(parts)
+        return _RECORDS[tag](*parts)
+
+
 def _decode(data: bytes, key: bytes) -> StoredPast:
     checksum, body = data[:32], data[32:]
     if len(data) > 2 * _LIMIT or sha256(key + body).digest() != checksum:
@@ -126,31 +158,8 @@ def _decode(data: bytes, key: bytes) -> StoredPast:
     if not stream.eof or stream.unused_data:
         raise ValueError("Invalid compressed size")
     pos = _LENGTH.size + _LENGTH.unpack_from(plain)[0]
-
-    def unpack(item: Any) -> Any:
-        nonlocal pos
-        if not isinstance(item, list):
-            return item
-        tag, *values = item
-        if tag == "array":
-            kind, shape = values
-            if kind not in _TYPES or len(shape) > 3 or any(n < 0 or n > _LIMIT for n in shape):
-                raise ValueError("Invalid array")
-            result = np.ndarray(tuple(shape), dtype=kind, buffer=plain, offset=pos)
-            pos += result.nbytes
-            return result
-        if tag == "day":
-            return date.fromordinal(*values)
-        if tag in _ENUMS:
-            return _ENUMS[tag](*values)
-        parts = tuple(map(unpack, values))
-        if tag == "tuple":
-            return parts
-        if tag == "map":
-            return dict(parts)
-        return _RECORDS[tag](*parts)
-
-    past = unpack(json.loads(plain[_LENGTH.size : pos]))
-    if not isinstance(past, StoredPast) or pos != len(plain):
+    unpacker = _Unpacker(plain, pos)
+    past = unpacker.unpack(json.loads(plain[_LENGTH.size : pos]))
+    if not isinstance(past, StoredPast) or unpacker.pos != len(plain):
         raise ValueError("Invalid past size")
     return past

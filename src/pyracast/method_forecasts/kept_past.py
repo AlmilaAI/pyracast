@@ -333,12 +333,16 @@ def _samples(now: datetime) -> dict[str, int]:
     )
 
 
-def judge_due(plant: int, now: datetime) -> bool:
-    judging = (
+def _current_judgement() -> tuple[int, datetime] | None:
+    return (
         ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
         .values_list("last_item_id", "updated_at")
         .first()
     )
+
+
+def judge_due(plant: int, now: datetime) -> bool:
+    judging = _current_judgement()
     if judging is not None:
         named, started = judging
         if named == plant or _can_take_over(named, started, now):
@@ -373,11 +377,7 @@ def approve(plant: int) -> None:
         _lock_judged()
         advance_discovery_cursor(_JUDGED, plant, now)
         advance_discovery_cursor("past_rotation", plant, now)
-        judging = (
-            ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
-            .values_list("last_item_id", "updated_at")
-            .first()
-        )
+        judging = _current_judgement()
         if judging is not None:
             named, started = judging
             if named == plant or _can_take_over(named, started, now):
@@ -558,6 +558,38 @@ class Trial:
             return False
         return self._state == "ready"
 
+    def _resolve_state(self) -> str:
+        if self.changed:
+            return "changed"
+        if self._state is not None:
+            state, self._state = self._state, None
+            return state
+        with storage():
+            return _approval_state()
+
+    def _apply_group(
+        self,
+        site: WeatherSite,
+        prepared: PreparedCall,
+        asked: tuple[date, ...],
+        cutoff: datetime,
+    ) -> tuple[DayCalculations, dict[date, Candidate]]:
+        work = DayCalculations()
+        group: dict[date, Candidate] = {}
+        known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
+        state = self._resolve_state()
+        for day in asked:
+            candidate = Candidate.of(PastInputs(site, day, known, cutoff), prepared)
+            group[day] = candidate
+            if state != "ready":
+                work.source[day] = state
+            elif answer := candidate.applied(prepared):
+                work.applied[day] = answer
+                work.source[day] = "kept"
+            else:
+                work.source[day] = candidate.reason
+        return work, group
+
     @overload
     def begin(
         self,
@@ -594,30 +626,8 @@ class Trial:
                 else prepared
             )
         asked = prepared.target_days if days is None else days
-        work = DayCalculations()
-        group: dict[date, Candidate] = {}
         try:
-            known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
-            if self.changed:
-                state = "changed"
-            elif self._state is not None:
-                state, self._state = self._state, None
-            else:
-                with storage():
-                    state = _approval_state()
-            use = state == "ready"
-            for day in asked:
-                source = PastInputs(site, day, known, cutoff)
-                candidate = Candidate.of(source, prepared)
-                group[day] = candidate
-                if use:
-                    if answer := candidate.applied(prepared):
-                        work.applied[day] = answer
-                        work.source[day] = "kept"
-                    else:
-                        work.source[day] = candidate.reason
-                else:
-                    work.source[day] = state
+            work, group = self._apply_group(site, prepared, asked, cutoff)
             self.candidates = group
         except Exception as error:
             reason = _reason(error)
@@ -627,26 +637,22 @@ class Trial:
                 else prepared
             )
             return replace(
-                full,
-                days=DayCalculations(
-                    source={day: reason for day in asked},
-                    keep=False,
-                ),
+                full, days=DayCalculations(source={day: reason for day in asked}, keep=False)
             )
-        if isinstance(prepared, PreparedEvidence):
-            digests = {group[day].history_sha256 for day in asked if day in work.applied}
-            if (
-                len(work.applied) == len(asked)
-                and len(digests) == 1
-                and (history_sha := next(iter(digests))) is not None
-            ):
-                return replace(
-                    prepared,
-                    manifest={**prepared.manifest, "history_sha256": history_sha},
-                    days=work,
-                )
-            return replace(load_weather_history(prepared), days=work)
-        return replace(prepared, days=work)
+        if not isinstance(prepared, PreparedEvidence):
+            return replace(prepared, days=work)
+        digests = {group[day].history_sha256 for day in asked if day in work.applied}
+        if (
+            len(work.applied) == len(asked)
+            and len(digests) == 1
+            and (history_sha := next(iter(digests))) is not None
+        ):
+            return replace(
+                prepared,
+                manifest={**prepared.manifest, "history_sha256": history_sha},
+                days=work,
+            )
+        return replace(load_weather_history(prepared), days=work)
 
     def finish(self, prepared: PreparedCall) -> None:
         work = prepared.days

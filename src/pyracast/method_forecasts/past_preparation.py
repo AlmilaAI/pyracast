@@ -167,47 +167,55 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
         return days
 
 
+def _day_maker(
+    prepared: Prepared, day: date
+) -> tuple[Callable[[DayMembers], DayPast], date | None, KeptWeather]:
+    record = prepared.record_for(day)
+    if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
+        raise WithheldError("short_record")
+    last = last_reading(record, day, prepared.unlearnt_hours)
+    weather = kept_weather_for(prepared, day)
+    make = past_maker(
+        OPEN_BLEND_V7,
+        record,
+        prepared.centre(day, OPEN_BLEND_V7),
+        day,
+        last_read=last,
+    )
+    return make, last, weather
+
+
+def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMembers, ...]) -> bool:
+    day = candidate.source.day
+    selection = cast(WeatherSelection, prepared.weather_selection)
+    selection_digest = selection.digest(prepared.plant.timezone)
+    make: Callable[[DayMembers], DayPast] | None = None
+    last: date | None = None
+    weather: KeptWeather | None = None
+    for variant in members:
+        if not may_prepare_past(timezone.now()):
+            return False
+        existing = _existing(candidate, variant)
+        if existing is not None:
+            row, stored = existing
+            if stored.weather.history_sha256(selection_digest, prepared.first_weather_day) is None:
+                weather = weather or kept_weather_for(prepared, day)
+                candidate.keep(stored.past, row.last_read, weather)
+            continue
+        if make is None or weather is None:
+            make, last, weather = _day_maker(prepared, day)
+        past = make(variant)
+        if past.latest.with_centres is None:
+            raise WithheldError("short_record")
+        candidate.keep(past, last, weather)
+    return True
+
+
 def prepare_plant(plant_id: int, now: datetime) -> bool:
     judge = kept_past.judge_due(plant_id, now)
     for candidate, prepared, members in _read(plant_id, now):
-        day = candidate.source.day
-        selection = cast(WeatherSelection, prepared.weather_selection)
-        selection_digest = selection.digest(prepared.plant.timezone)
-        make: Callable[[DayMembers], DayPast] | None = None
-        last: date | None = None
-        weather: KeptWeather | None = None
-        for variant in members:
-            if not may_prepare_past(timezone.now()):
-                return False
-            existing = _existing(candidate, variant)
-            if existing is not None:
-                row, stored = existing
-                if (
-                    stored.weather.history_sha256(selection_digest, prepared.first_weather_day)
-                    is not None
-                ):
-                    continue
-                if weather is None:
-                    weather = kept_weather_for(prepared, day)
-                candidate.keep(stored.past, row.last_read, weather)
-                continue
-            if make is None or weather is None:
-                record = prepared.record_for(day)
-                if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
-                    raise WithheldError("short_record")
-                last = last_reading(record, day, prepared.unlearnt_hours)
-                weather = kept_weather_for(prepared, day)
-                make = past_maker(
-                    OPEN_BLEND_V7,
-                    record,
-                    prepared.centre(day, OPEN_BLEND_V7),
-                    day,
-                    last_read=last,
-                )
-            past = make(variant)
-            if past.latest.with_centres is None:
-                raise WithheldError("short_record")
-            candidate.keep(past, last, weather)
+        if not _prepare_day(candidate, prepared, members):
+            return False
         if not judge:
             continue
         if not may_prepare_past(timezone.now()):
