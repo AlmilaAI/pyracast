@@ -266,6 +266,109 @@ browserTest(
     },
 );
 
+browserTest(
+    "the forecast workbook download forwards 15-minute, manual, and as-issued parameters",
+    async ({ page }) => {
+        await mockPublishedForecast(page, "en");
+        await page.route("**/api/tenants/**/plants/*/forecast/?*", (route) =>
+            route.fulfill({
+                status: 200,
+                json: {
+                    tenant_id: 1,
+                    workspace_name: "Sunfield Energy",
+                    region_id: 11,
+                    plant_id: 21,
+                    plant_name: "East array",
+                    date: methodDate,
+                    timezone: "Europe/Istanbul",
+                    as_of: "2026-11-10T06:15:00Z",
+                    configuration_id: 1,
+                    freshness: "fresh",
+                    stale_reason: null,
+                    unavailable_reason: null,
+                    forecast_basis: null,
+                    assumed_state: null,
+                    provisional_record_days: null,
+                    production_by_upload: false,
+                    has_confirmed_file: false,
+                    old_production_day: null,
+                    forecasts_off_since: null,
+                    last_mail: null,
+                    readings_unavailable: false,
+                    forecast_update: {
+                        state: "updated",
+                        updated_at: "2026-11-10T07:00:00Z",
+                        as_issued_available: true,
+                        showing_as_issued: true,
+                        late: false,
+                    },
+                    refresh_state: "none",
+                    forecast_reasons: [],
+                    issue: {
+                        slot_at: "2026-11-10T06:00:00Z",
+                        issued_at: "2026-11-10T06:15:00Z",
+                    },
+                    selection: {
+                        mode: "manual",
+                        rule: null,
+                        forecast_id: 7,
+                        options: [
+                            {
+                                forecast_id: 7,
+                                fetched_at: "2026-11-10T06:15:00Z",
+                                slot_at: "2026-11-10T06:00:00Z",
+                            },
+                        ],
+                    },
+                    outage_scenario: null,
+                    other_figure: null,
+                    retrospective: null,
+                    figure_stamp: "3333333333333333",
+                    result: {
+                        complete: true,
+                        energy_mwh: 12,
+                        resolution_minutes: 15,
+                        intervals: [
+                            {
+                                start: "2026-11-11T06:00:00Z",
+                                end: "2026-11-11T06:15:00Z",
+                                mean_power_mw: 48,
+                                energy_mwh: 12,
+                                complete: true,
+                            },
+                        ],
+                    },
+                },
+            }),
+        );
+        const queries: string[] = [];
+        await page.route("**/plants/*/forecast/export/**", (route) => {
+            queries.push(new URL(route.request().url()).search);
+            return route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers: {
+                    "Content-Disposition":
+                        'attachment; filename="pyracast-quarter-forecast.xlsx"',
+                },
+                body: "quarter-workbook",
+            });
+        });
+        await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
+        const [file] = await Promise.all([
+            page.waitForEvent("download"),
+            page
+                .getByRole("button", { name: "Download Excel", exact: true })
+                .click(),
+        ]);
+        expect(file.suggestedFilename()).toBe("pyracast-quarter-forecast.xlsx");
+        expect(queries).toEqual([
+            `?date=${methodDate}&resolution_minutes=15&as_issued=true&forecast_id=7&expected_stamp=3333333333333333`,
+        ]);
+    },
+);
+
 function shown(cell: SheetCell): string | number | null {
     if (cell === null || typeof cell === "string") return cell;
     if (cell.kind === "number") return cell.value;

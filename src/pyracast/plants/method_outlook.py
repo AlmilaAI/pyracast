@@ -84,6 +84,19 @@ class OtherFigureReader(Protocol):
         """The figure beside the forecast `shown`; None where there is none."""
 
 
+class ReturnHoursReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        shown: Mapping[str, Any],
+        known: KnownOutages,
+        now: datetime,
+        *,
+        over_result: Mapping[str, Any] | None = None,
+    ) -> dict[str, object] | None: ...
+
+
 def issue_figure_source(
     issue: MethodIssue,
     version: MethodIssueVersion | None = None,

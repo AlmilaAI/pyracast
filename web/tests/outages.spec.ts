@@ -65,6 +65,7 @@ async function workspace(
     let conflict = false;
     let dropAnswer: (() => void) | null = null;
     const proposals: unknown[] = [];
+    const exportRequests: string[] = [];
     const configuration = {
         id: 31,
         revision: 1,
@@ -358,6 +359,15 @@ async function workspace(
                           }
                         : null,
             };
+        } else if (path.endsWith("/forecast/export/")) {
+            exportRequests.push(new URL(route.request().url()).search);
+            await route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "forecast-workbook",
+            });
+            return;
         } else if (path === "/api/auth/browser/v1/config") {
             data = { status: 200, data: { socialaccount: { providers: [] } } };
         } else throw new Error(`Unmocked ${method} ${path}`);
@@ -369,6 +379,7 @@ async function workspace(
         reads: () => outageReads,
         partialReads: () => partialReads,
         proposals: () => proposals,
+        exportRequests: () => exportRequests,
         incident: () => incident,
         creations: () => creations,
         conflict: () => {
@@ -599,15 +610,10 @@ test("a full outage's lifecycle shows the forecast beside the one after it and r
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const records = await downloadedRecords(await download);
-    expect(records).toHaveLength(3);
-    expect(records[1]).toEqual({
-        Date: "2026-11-12",
-        Start: "12:00",
-        End: "13:00",
-        "Forecast (MWh)": 0,
-        "If the outage ends (MWh)": 2,
-    });
+    expect((await download).suggestedFilename()).toContain("2026-11-12");
+    expect(state.exportRequests()).toEqual([
+        "?date=2026-11-12&resolution_minutes=60",
+    ]);
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(
         page.getByRole("heading", { name: "Inverter disconnected" }),

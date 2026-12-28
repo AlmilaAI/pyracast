@@ -681,28 +681,30 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
         forecast_col = (
             f"Forecast ({expected_unit})" if language == "en" else f"Tahmin ({expected_unit})"
         )
-        assert sheet["C6"].value == forecast_col
+        # One open-ended outage adds the 4-row dated return-hour picker block above Daily totals.
+        hdr_row = 10 if add_outage else 6
+        assert sheet[f"C{hdr_row}"].value == forecast_col
         if add_outage:
             without_col = (
                 f"If the outage ends ({expected_unit})"
                 if language == "en"
                 else f"Kesinti biterse ({expected_unit})"
             )
-            assert sheet["D6"].value == without_col
-            assert sheet["D7"].value == pytest.approx(expected_total_cell)
-            assert sheet["D7"].number_format == expected_total_fmt
-            assert sheet["D8"].value == pytest.approx(expected_total_cell)
-            assert sheet["D8"].number_format == expected_total_fmt
-            assert sheet["C7"].value == 0
-            assert sheet["C7"].number_format == expected_total_fmt
+            assert sheet[f"D{hdr_row}"].value == without_col
+            assert sheet[f"D{hdr_row + 1}"].value == pytest.approx(expected_total_cell)
+            assert sheet[f"D{hdr_row + 1}"].number_format == expected_total_fmt
+            assert sheet[f"D{hdr_row + 2}"].value == pytest.approx(expected_total_cell)
+            assert sheet[f"D{hdr_row + 2}"].number_format == expected_total_fmt
+            assert sheet[f"C{hdr_row + 1}"].value == 0
+            assert sheet[f"C{hdr_row + 1}"].number_format == expected_total_fmt
         else:
-            assert sheet["C7"].value == pytest.approx(expected_total_cell)
-            assert sheet["C7"].number_format == expected_total_fmt
+            assert sheet[f"C{hdr_row + 1}"].value == pytest.approx(expected_total_cell)
+            assert sheet[f"C{hdr_row + 1}"].number_format == expected_total_fmt
 
         # Find the first hourly row for 10:00 and check value and number format.
         check_col = 4 if add_outage else 3
         hourly_values: list[tuple[float, str]] = []
-        for r in range(9, sheet.max_row + 1):
+        for r in range(hdr_row + 3, sheet.max_row + 1):
             val = sheet.cell(r, check_col).value
             if isinstance(val, int | float) and val > 0:
                 hourly_values.append((float(val), sheet.cell(r, check_col).number_format))

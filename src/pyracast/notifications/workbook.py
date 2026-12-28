@@ -239,8 +239,7 @@ def _build_interactive(
             )
 
     total_rounded = units.round_summary(fsum(mask0_mwh))
-    if total_rounded is None:
-        return None
+    assert total_rounded is not None
     labels = _distinct_outage_labels(states.outages, units)
     controls = DocumentControls(
         label_heading=f"{day_text(item.day)} · {_('Outage')}",

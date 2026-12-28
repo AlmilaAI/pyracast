@@ -72,8 +72,7 @@ class WholeHour:
         powers: list[float] = []
         for piece in part:
             value = self.power_mw if piece.part is None else self.left_by(piece.part, cap_mw)
-            if value is None:
-                return None
+            assert value is not None
             powers.append(value)
         if all(value == self.power_mw for value in powers):
             return self.power_mw

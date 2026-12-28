@@ -28,6 +28,7 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.method_outlook import (
     OtherFigureReader,
+    ReturnHoursReader,
     display_changed,
     issued_overlays,
     method_outlook,
@@ -36,8 +37,6 @@ from pyracast.plants.method_outlook import (
 )
 from pyracast.plants.models import (
     ForecastUpdateStatus,
-    MethodIssue,
-    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     plant_is_update_eligible,
@@ -58,19 +57,6 @@ NO_FORECAST_UPDATE: dict[str, object] = {
     "showing_as_issued": False,
     "late": False,
 }
-
-
-class ReturnHoursReader(Protocol):
-    def __call__(
-        self,
-        issue: MethodIssue,
-        version: MethodIssueVersion | None,
-        shown: Mapping[str, Any],
-        known: KnownOutages,
-        now: datetime,
-        *,
-        over_result: Mapping[str, Any] | None = None,
-    ) -> dict[str, object] | None: ...
 
 
 class PendingCallsReader(Protocol):

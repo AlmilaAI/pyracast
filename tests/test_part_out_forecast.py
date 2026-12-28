@@ -455,3 +455,101 @@ def test_mid_hour_partial_loss_preserves_quarter_caps(plant: MethodInput) -> Non
         quarter_weights=q_weights,
     )
     np.testing.assert_allclose(allocated[0], [12.5, 12.5, 25.0, 25.0], atol=1e-12)
+
+
+def test_whole_hour_and_sliced_quarter_steps_cover_mid_quarter_edges() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from pyracast.method_forecasts.part_out import (
+        _split_quarter_interval,
+        limits_mw,
+        sliced_quarter_steps,
+    )
+    from pyracast.plants.numerics import PowerInterval
+    from pyracast.shared_correction.part_out import (
+        PartInService,
+        PartSlice,
+        WholeHour,
+        WholePlantDay,
+    )
+
+    part = PartInService(panel_share=0.5, limit_mw=50.0)
+    hour = WholeHour(80.0, ())
+    assert WholeHour(None, ()).left_by_hour((PartSlice(3600.0, part),), 100.0) is None
+    assert hour.left_by_hour((), 100.0) == 80.0
+    assert hour.left_by_hour((PartSlice(3600.0, None),), 100.0) == 80.0
+    assert hour.left_by_hour((PartSlice(3600.0, part),), 100.0) == 40.0
+    assert (
+        WholeHour(0.0, ()).left_by_hour((PartSlice(1800.0, part), PartSlice(1800.0, None)), 100.0)
+        == 0.0
+    )
+    assert hour.slice_powers(part, 100.0) == ((3600.0, 40.0, 50.0),)
+    assert hour.slice_powers((), 100.0) == ((3600.0, 80.0, 100.0),)
+    assert limits_mw(((),), 100.0).tolist() == [100.0]
+
+    h0 = datetime(2026, 7, 1, 6, 0, tzinfo=UTC)
+    quarters = tuple(
+        PowerInterval(h0 + timedelta(minutes=15 * i), h0 + timedelta(minutes=15 * (i + 1)), 60.0)
+        for i in range(4)
+    )
+    whole = WholePlantDay(100.0, (hour,))
+    # Non-split early return.
+    assert sliced_quarter_steps(quarters, whole, (None,), (h0,)) == quarters
+    # Mid-quarter edge at 06:20 splits [06:15, 06:30) into 5 min (300s) + 10 min (600s).
+    split_parts = ((PartSlice(1200.0, part), PartSlice(2400.0, None)),)
+    sliced = sliced_quarter_steps(quarters, whole, split_parts, (h0,))
+    assert len(sliced) == 5
+    assert sliced[1].start == h0 + timedelta(minutes=15)
+    assert sliced[1].end == h0 + timedelta(minutes=20)
+    assert sliced[2].start == h0 + timedelta(minutes=20)
+    assert sliced[2].end == h0 + timedelta(minutes=30)
+    assert sliced[1].power_mw is not None and sliced[2].power_mw is not None
+    assert sliced[1].power_mw * (300 / 3600) + sliced[2].power_mw * (600 / 3600) == pytest.approx(
+        60.0 / 4.0
+    )
+
+    # _split_quarter_interval edge cases: missing power, zero weights, zero caps, clipping.
+    q_none = PowerInterval(h0, h0 + timedelta(minutes=15), None)
+    ov_base = [
+        (h0, h0 + timedelta(minutes=5), 300.0, 0.0, 0.0),
+        (h0 + timedelta(minutes=5), h0 + timedelta(minutes=15), 600.0, 0.0, 0.0),
+    ]
+    assert _split_quarter_interval(q_none, ov_base) == [q_none]
+    q_zero = PowerInterval(h0, h0 + timedelta(minutes=15), 10.0)
+    assert [p.power_mw for p in _split_quarter_interval(q_zero, ov_base)] == [0.0, 0.0]
+    # Zero power weights fall back to caps.
+    ov_caps = [
+        (h0, h0 + timedelta(minutes=5), 300.0, 0.0, 20.0),
+        (h0 + timedelta(minutes=5), h0 + timedelta(minutes=15), 600.0, 0.0, 40.0),
+    ]
+    res_caps = _split_quarter_interval(PowerInterval(h0, h0 + timedelta(minutes=15), 20.0), ov_caps)
+    assert sum(
+        (p.power_mw or 0.0) * (p.end - p.start).total_seconds() / 3600 for p in res_caps
+    ) == pytest.approx(5.0)
+    # Clipping first piece spills remaining energy to zero-weight second piece via its cap.
+    ov_clip = [
+        (h0, h0 + timedelta(minutes=5), 300.0, 100.0, 12.0),
+        (h0 + timedelta(minutes=5), h0 + timedelta(minutes=15), 600.0, 0.0, 60.0),
+    ]
+    res_clip = _split_quarter_interval(PowerInterval(h0, h0 + timedelta(minutes=15), 20.0), ov_clip)
+    assert res_clip[0].power_mw == pytest.approx(12.0)
+    assert res_clip[1].power_mw == pytest.approx(24.0)
+    # Clipped first piece with zero-cap free second piece hits w_sum <= 0 break.
+    ov_dead_free = [
+        (h0, h0 + timedelta(minutes=5), 300.0, 100.0, 12.0),
+        (h0 + timedelta(minutes=5), h0 + timedelta(minutes=15), 600.0, 0.0, 0.0),
+    ]
+    res_dead = _split_quarter_interval(
+        PowerInterval(h0, h0 + timedelta(minutes=15), 20.0), ov_dead_free
+    )
+    assert res_dead[0].power_mw == pytest.approx(12.0)
+    assert res_dead[1].power_mw == pytest.approx(0.0)
+    # Every piece clipped hits `not free` break.
+    ov_all_clip = [
+        (h0, h0 + timedelta(minutes=5), 300.0, 100.0, 10.0),
+        (h0 + timedelta(minutes=5), h0 + timedelta(minutes=15), 600.0, 100.0, 10.0),
+    ]
+    res_all = _split_quarter_interval(
+        PowerInterval(h0, h0 + timedelta(minutes=15), 50.0), ov_all_clip
+    )
+    assert [p.power_mw for p in res_all] == pytest.approx([10.0, 10.0])

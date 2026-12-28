@@ -981,3 +981,181 @@ def test_rounded_zero_sunlit_hour_remains_in_return_hour_choices() -> None:
     sheet = wb["Forecast"]
     assert sheet["A6"].value == "Inverter station 1 (1)"
     assert sheet["A7"].value == "Inverter station 1 (2)"
+
+
+@pytest.mark.django_db
+def test_return_hour_states_defensive_branches_and_subhour_helpers(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.errors import ConflictError
+    from pyracast.incidents.evidence import IncidentEvidence
+    from pyracast.incidents.models import IncidentKind
+    from pyracast.method_forecasts import other_figure as of
+    from pyracast.method_forecasts.other_figure import (
+        PrecomputedReturnHours,
+        ReturnHourStates,
+        forecast_under_outages,
+        prepare_return_hour_states,
+        return_hour_states,
+        safe_return_hour_states,
+    )
+    from pyracast.plants.history import _closed_day
+    from pyracast.plants.incident_forecasts import KnownOutages
+    from pyracast.plants.method_outlook import issued_day
+
+    # result_to_act_on keeps complete forecast over an incomplete scenario.
+    complete = {"daylight": {"energy_mwh": 10.0}}
+    incomplete_scenario = {"status": "estimated", "result": {"daylight": {"energy_mwh": None}}}
+    assert result_to_act_on(complete, incomplete_scenario) is complete
+
+    # _hourly_energy_map rejects incomplete 60-min, incomplete 15-min, and short 15-min hour.
+    day_start = START
+    assert of._hourly_energy_map(
+        {"resolution_minutes": 60, "intervals": [{"complete": False, "energy_mwh": 1.0}]},
+        day_start,
+    ) == (None, None)
+    assert of._hourly_energy_map(
+        {"resolution_minutes": 15, "intervals": [{"complete": False, "energy_mwh": 0.25}]},
+        day_start,
+    ) == (None, None)
+    assert of._hourly_energy_map(
+        {
+            "resolution_minutes": 15,
+            "intervals": [
+                {"start": day_start.isoformat(), "complete": True, "energy_mwh": 0.25},
+                {
+                    "start": (day_start + timedelta(minutes=15)).isoformat(),
+                    "complete": True,
+                    "energy_mwh": 0.25,
+                },
+            ],
+        },
+        day_start,
+    ) == (None, None)
+
+    # _has_subhour_edge detects mid-hour start/end inside the day.
+    mid = PartialOutage(day_start + timedelta(hours=8, minutes=30), None, frozenset({1}), None)
+    assert of._has_subhour_edge((mid,), day_start, END) is True
+
+    # Real issued plant with partial loss & full stop for remaining other_figure branches.
+    issue = _publish(morning, OPEN, quarters=True)
+    day = issue.target_date
+    now = SLOT
+    stop = IncidentEvidence(
+        incident_id=99,
+        revision_id=99,
+        revision=1,
+        recorded_at=now,
+        kind=IncidentKind.INVERTER,
+        title="",
+        notes="",
+        starts_at=START + timedelta(hours=9),
+        ends_at=START + timedelta(hours=11),
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=(),
+        available_dc_mw=None,
+        declared_configuration_id=1,
+        cancelled_at=None,
+    )
+    base_result, _, _ = issued_day(issue, None, 60)
+
+    # forecast_under_outages when losses == counted (parts is None) + day_stops (constant parts).
+    counted = DayWithoutLosses.recorded(issue.stages)
+    assert counted is not None
+    with_stop = forecast_under_outages(
+        issue,
+        None,
+        losses=counted.losses,
+        stops=(stop,),
+        resolution_minutes=60,
+        now=now,
+        day=counted,
+    )
+    assert with_stop["energy_mwh"] < base_result["energy_mwh"]
+
+    # _closed_day raises ConflictError when expected_stamp is supplied.
+    with pytest.raises(ConflictError):
+        _closed_day(morning.facts.plant, day, now, expected_stamp="1111111111111111")
+
+    # _day_open_outages returns None when whole_plant stage is absent with partial loss.
+    loss_ev = IncidentEvidence(
+        incident_id=100,
+        revision_id=100,
+        revision=1,
+        recorded_at=now,
+        kind=IncidentKind.INVERTER,
+        title="",
+        notes="",
+        starts_at=OPEN.starts_at,
+        ends_at=None,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=tuple(sorted(OPEN.stations)),
+        available_dc_mw=None,
+        declared_configuration_id=1,
+        cancelled_at=None,
+    )
+    original_stages = issue.stages
+    issue.stages = {}
+    assert of._day_open_outages(issue, None, KnownOutages(losses=(loss_ev,)), now) is None
+    issue.stages = original_stages
+
+    # _matching_precomputed mismatch branches: hourly, quarter, and over_result same as shown.
+    known_open = KnownOutages(losses=(loss_ev,))
+    pre = prepare_return_hour_states(issue, None, known_open, 60, now)
+    assert pre is not None
+    identity = (issue.pk, None, 60, pre.all_outages, pre.open_outages)
+    wrong_hourly = PrecomputedReturnHours(
+        *identity,
+        ReturnHourStates(pre.states.outages, ({}, {})),
+    )
+    assert (
+        of._matching_precomputed(
+            wrong_hourly, identity=identity, shown=base_result, over_result=None, start=START
+        )
+        is None
+    )
+    base_q, _, _ = issued_day(issue, None, 15)
+    pre_q = prepare_return_hour_states(issue, None, known_open, 15, now)
+    assert pre_q is not None
+    id_q = (issue.pk, None, 15, pre_q.all_outages, pre_q.open_outages)
+    wrong_q = PrecomputedReturnHours(
+        *id_q,
+        ReturnHourStates(pre_q.states.outages, pre_q.states.hourly_states, ()),
+    )
+    assert (
+        of._matching_precomputed(
+            wrong_q, identity=id_q, shown=base_q, over_result=None, start=START
+        )
+        is None
+    )
+    assert (
+        of._matching_precomputed(
+            pre, identity=identity, shown=base_result, over_result=base_result, start=START
+        )
+        is None
+    )
+
+    # return_hour_states returns None when an interval is incomplete or mask 0 == shown.
+    bad_shown = {
+        **base_result,
+        "intervals": [
+            {**base_result["intervals"][0], "complete": False},
+            *base_result["intervals"][1:],
+        ],
+    }
+    assert return_hour_states(issue, None, bad_shown, known_open, now) is None
+    assert (
+        return_hour_states(issue, None, base_result, known_open, now, over_result=base_result)
+        is None
+    )
+
+    # prepare_return_hour_states returns None when return_hour_states yields None.
+    monkeypatch.setattr(of, "return_hour_states", lambda *_a, **_kw: None)
+    assert prepare_return_hour_states(issue, None, known_open, 60, now) is None
+
+    # safe_return_hour_states logs and returns None on unexpected error.
+    def boom(*_a: object, **_kw: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(of, "return_hour_states", boom)
+    assert safe_return_hour_states(issue, None, base_result, known_open, now) is None

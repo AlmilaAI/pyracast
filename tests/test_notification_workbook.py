@@ -1034,3 +1034,214 @@ def test_details_to_check_appears_as_a_note_row() -> None:
     sheet = _sheet(report)
     assert sheet["A9"].value == "Check the plant details before relying on this forecast."
     assert _fill(sheet, 9) == NOTE
+
+
+def test_interactive_workbook_labels_and_defensive_fallbacks() -> None:
+    from pyracast.method_forecasts.other_figure import Assumption, OpenOutageItem, ReturnHourStates
+    from pyracast.notifications.presentation import (
+        OtherDay,
+        ReportInterval,
+        _return_hour_states,
+        figure,
+    )
+    from pyracast.notifications.workbook import _build_interactive, _outage_label
+    from pyracast.plants.display_units import DisplayUnits
+
+    units = DisplayUnits.from_payload(None)
+    assert "12.5" in _outage_label(
+        OpenOutageItem(effect="reduced_capacity", available_dc_mw=12.5), units
+    )
+    assert _outage_label(OpenOutageItem(effect="reduced_capacity"), units) == "Partial outage"
+    assert _return_hour_states({"outages": [], "hourly_states": []}) is None
+
+    h0 = datetime(2026, 11, 10, 8, 0, tzinfo=UTC)
+    h1 = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
+    q0 = datetime(2026, 11, 10, 8, 0, tzinfo=UTC)
+    q1 = datetime(2026, 11, 10, 8, 15, tzinfo=UTC)
+    q_out = datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
+    q_out_end = datetime(2026, 11, 10, 10, 15, tzinfo=UTC)
+    item_h = ReportInterval(
+        start=h0, end=h1, energy=2.0, complete=True, outage_energy=None, outage_complete=False
+    )
+    item_q = ReportInterval(
+        start=q0, end=q1, energy=0.5, complete=True, outage_energy=None, outage_complete=False
+    )
+    item_q_out = ReportInterval(
+        start=q_out,
+        end=q_out_end,
+        energy=0.5,
+        complete=True,
+        outage_energy=None,
+        outage_complete=False,
+    )
+    other_day = OtherDay(
+        assumption=Assumption.OUTAGE_OVER,
+        day=report_day(
+            TOMORROW,
+            total=4.0,
+            intervals=(
+                ReportInterval(
+                    start=h0,
+                    end=h1,
+                    energy=4.0,
+                    complete=True,
+                    outage_energy=None,
+                    outage_complete=False,
+                ),
+            ),
+        ),
+    )
+    base_day = replace(
+        report_day(TOMORROW, total=2.0, intervals=(item_h,)),
+        quarter_intervals=(item_q,),
+        daylight=((h0, q_out_end),),
+        other=other_day,
+    )
+    report = forecast_report(report_day(TODAY), base_day)
+    shown = figure(base_day)
+    outage = (OpenOutageItem(effect="plant_stopped"),)
+    # Missing hourly key.
+    missing_h = replace(base_day, return_hours=ReturnHourStates(outage, ({}, {})))
+    assert _build_interactive(report, missing_h, shown) is None
+    # Mismatched quarter_states length.
+    bad_q_len = replace(
+        base_day,
+        return_hours=ReturnHourStates(
+            outage, ({h0.isoformat(): 4.0}, {h0.isoformat(): 2.0}), ({q0.isoformat(): 1.0},)
+        ),
+    )
+    assert _build_interactive(report, bad_q_len, shown) is None
+    # Missing quarter key.
+    missing_q = replace(
+        base_day,
+        return_hours=ReturnHourStates(
+            outage, ({h0.isoformat(): 4.0}, {h0.isoformat(): 2.0}), ({}, {})
+        ),
+    )
+    assert _build_interactive(report, missing_q, shown) is None
+    # Quarter outside all hourly slots.
+    outside_q_day = replace(
+        base_day,
+        quarter_intervals=(item_q_out,),
+        return_hours=ReturnHourStates(
+            outage,
+            ({h0.isoformat(): 4.0}, {h0.isoformat(): 2.0}),
+            ({q_out.isoformat(): 1.0}, {q_out.isoformat(): 0.5}),
+        ),
+    )
+    assert _build_interactive(report, outside_q_day, shown) is None
+
+
+@pytest.mark.django_db
+def test_forecast_export_update_status_made_at_and_notes() -> None:
+    from types import SimpleNamespace
+
+    from pyracast.incidents.evidence import IncidentEvidence
+    from pyracast.incidents.models import IncidentKind, OutageEffect
+    from pyracast.method_forecasts.assumed_state import AssumedState
+    from pyracast.notifications.forecast_export import (
+        _made_at,
+        _update_status_for,
+        forecast_workbook,
+    )
+    from pyracast.notifications.models import ForecastMailUpdateStatus
+    from pyracast.plants.display_units import DisplayUnits
+
+    t0 = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
+    assert _update_status_for({"forecast_update": {"state": "updating"}}) == (
+        ForecastMailUpdateStatus.UPDATING,
+        None,
+    )
+    assert _update_status_for(
+        {"forecast_update": {"state": "failed", "updated_at": t0.isoformat()}}
+    ) == (ForecastMailUpdateStatus.FAILED, t0.isoformat())
+    assert _update_status_for(
+        {
+            "forecast_update": {"state": "failed", "updated_at": None},
+            "issue": SimpleNamespace(issued_at=t0),
+        }
+    ) == (ForecastMailUpdateStatus.FAILED, t0.isoformat())
+    assert _made_at({}, {"as_issued_available": True, "updated_at": t0.isoformat()}) == t0
+    assert _made_at({}, {"as_issued_available": True, "updated_at": t0}) == t0
+    assert (
+        _made_at(
+            {"issue": SimpleNamespace(slot_at=t0)},
+            {"as_issued_available": True, "updated_at": None},
+        )
+        == t0
+    )
+    assert _made_at({"issue": SimpleNamespace(slot_at=None, issued_at=t0)}, {}) == t0
+    assert _made_at({"issue": SimpleNamespace(slot_at=None, issued_at=None)}, {}) is None
+
+    stop = IncidentEvidence(
+        incident_id=1,
+        revision_id=1,
+        revision=1,
+        recorded_at=t0,
+        kind=IncidentKind.INVERTER,
+        title="",
+        notes="",
+        starts_at=datetime(2026, 11, 10, 5, 0, tzinfo=UTC),
+        ends_at=datetime(2026, 11, 10, 10, 0, tzinfo=UTC),
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=(),
+        available_dc_mw=None,
+        declared_configuration_id=1,
+        cancelled_at=None,
+    )
+    normal = {
+        "complete": True,
+        "energy_mwh": 10.0,
+        "partial_energy_mwh": 10.0,
+        "coverage_fraction": 1.0,
+        "resolution_minutes": 60,
+        "limit_mw": 20.0,
+        "daylight": {
+            "complete": True,
+            "energy_mwh": 10.0,
+            "partial_energy_mwh": 10.0,
+            "coverage_fraction": 1.0,
+            "windows": [{"start": "2026-11-10T06:00:00Z", "end": "2026-11-10T10:00:00Z"}],
+        },
+        "intervals": [
+            {
+                "start": "2026-11-10T06:00:00Z",
+                "end": "2026-11-10T07:00:00Z",
+                "energy_mwh": 10.0,
+                "complete": True,
+            }
+        ],
+    }
+    base_outlook = {
+        "tenant_id": 1,
+        "workspace_name": "Sunfield",
+        "region_id": 1,
+        "plant_id": 1,
+        "plant_name": "Plant A",
+        "date": "2026-11-10",
+        "timezone": "Europe/Istanbul",
+        "freshness": "fresh",
+        "result": normal,
+        "issue": SimpleNamespace(slot_at=t0, issued_at=t0),
+        "assumed_state": AssumedState(
+            stations_in_service=27,
+            station_count=28,
+            panels_mwp=10.0,
+            whole_plant=False,
+        ).as_dict(),
+        "export_meta": {
+            "now": datetime(2026, 11, 10, 6, 0, tzinfo=UTC),
+            "today": date(2026, 11, 10),
+            "display_units": DisplayUnits.from_payload(None).as_dict(),
+            "known_stops": (stop,),
+        },
+    }
+    raw_today, name_today = forecast_workbook(base_outlook)
+    assert raw_today.startswith(b"PK") and "2026-11-10" in name_today
+    past_outlook = {
+        **base_outlook,
+        "date": "2026-11-09",
+        "export_meta": {**base_outlook["export_meta"], "today": date(2026, 11, 10)},
+    }
+    raw_past, _ = forecast_workbook(past_outlook)
+    assert raw_past.startswith(b"PK")

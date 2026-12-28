@@ -498,18 +498,29 @@ class FigureChangedError(Exception):
     pass
 
 
+def _has_open_partial_loss(issue: MethodIssue, version: MethodIssueVersion | None) -> bool:
+    stages = (version or issue).stages
+    whole = stages.get("whole_plant") if isinstance(stages, Mapping) else None
+    losses = whole.get("losses") if isinstance(whole, Mapping) else None
+    return isinstance(losses, list) and any(
+        isinstance(item, Mapping) and item.get("ends_at") is None for item in losses
+    )
+
+
 def _limited_return_hours(
     delivery: NotificationDelivery,
-    plant: Plant,
+    plant_id: int,
     issue: MethodIssue,
     version: MethodIssueVersion | None,
     now: datetime,
 ) -> PrecomputedReturnHours | None:
+    if not _has_open_partial_loss(issue, version):
+        return None
+
     def read() -> PrecomputedReturnHours | None:
         configuration = cast(PlantConfiguration, issue.configuration)
         start, end = local_day_bounds(issue.target_date, configuration.timezone)
-        if now >= start:
-            return None
+        plant = Plant.objects.get(pk=plant_id)
         known = known_outages(plant.pk, start, end, now)
         requested = plant_forecast_interval(plant, None)
         return prepare_return_hour_states(issue, version, known, requested, now)
@@ -531,26 +542,24 @@ def precompute_production(
     """Adds what tomorrow's issue counts on, or why there is none, to what this attempt knows;
     nothing is read twice."""
     _, day = slot_days(delivery)
-    plant = Plant.objects.filter(region_id=delivery.schedule.region_id).first()
-    if plant is None:
+    plant_id = (
+        Plant.objects.filter(region_id=delivery.schedule.region_id)
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if plant_id is None:
         return known
-    selected = forward_identity(plant.pk, day, now, reference_until=carries_until(delivery))
+    selected = forward_identity(plant_id, day, now, reference_until=carries_until(delivery))
     if selected is None:
         if known.missing_forecast is not None:
             return known
         return replace(known, missing_forecast=_limited_missing_forecast(delivery, now))
     key = selected.key
-    if not known.outages_read:
-        if key in known.latest_usable:
-            return known
-        return replace(known, latest_usable={key: None})
     if key in known.latest_usable:
-        pinned = pinned_days(plant.pk, [key])[key]
-        return replace(
-            known,
-            return_hours=_limited_return_hours(delivery, plant, pinned.issue, pinned.version, now),
-        )
-    pinned = pinned_days(plant.pk, [key])[key]
+        return known
+    if not known.outages_read:
+        return replace(known, latest_usable={key: None})
+    pinned = pinned_days(plant_id, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
     except DatabaseError as error:
@@ -563,11 +572,19 @@ def precompute_production(
         )
         close_old_connections()
         latest = None
+    can_precompute_return_hours = delivery.prepared_at is None and (
+        known.contradictions is None or known.contradictions.read
+    )
+    return_hours = (
+        _limited_return_hours(delivery, plant_id, pinned.issue, pinned.version, now)
+        if can_precompute_return_hours
+        else None
+    )
     return replace(
         known,
         latest_usable={key: latest.isoformat() if latest else None},
         assumed_state=limited_assumed_state(pinned.issue, pinned.version),
-        return_hours=_limited_return_hours(delivery, plant, pinned.issue, pinned.version, now),
+        return_hours=return_hours,
     )
 
 

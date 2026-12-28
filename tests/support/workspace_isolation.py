@@ -2100,7 +2100,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         ),
     ),
     **_noted(PLANT + "forecast/", "GET", _query({"date": TIME, "resolution_minutes": TIME})),
-    **_noted(PLANT + "forecast/export/", "GET", _query({"date": TIME, "resolution_minutes": TIME})),
+    **_noted(
+        PLANT + "forecast/export/",
+        "GET",
+        _query({"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION}),
+    ),
     **_noted(PLANT + "forecast-interval/", "PUT", _body({"/forecast_interval_minutes": TIME})),
     **_noted(
         CANDIDATE + "confirm/", "POST", INCIDENT_FORM | _body({"/expected_revision": VERSION})

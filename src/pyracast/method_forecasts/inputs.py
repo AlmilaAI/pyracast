@@ -220,10 +220,11 @@ class Prepared:
         for period in self.capacity_periods:
             ac_mw = period.capacity.inverter_ac_mw
             if ac_mw is None and period.capacity.stations_out:
-                idx = in_force_on(first_days, period.capacity.day)
-                if idx >= 0:
-                    part = period.capacity.part_in_service(facts[idx].export_limit_mw)
-                    ac_mw = None if part is None else part.limit_mw
+                part = period.capacity.part_in_service(
+                    facts[in_force_on(first_days, period.capacity.day)].export_limit_mw
+                )
+                assert part is not None
+                ac_mw = part.limit_mw
             entries.append(InverterAcInService(period.starts_at, ac_mw))
         return tuple(entries)
 
@@ -285,8 +286,6 @@ class Prepared:
         return (*before, InverterAcInService(start, None))
 
     def _panel_dc_until(self, day: date) -> tuple[PanelDcInService, ...]:
-        if not self.panel_dc:
-            return ()
         start, _ = local_day_bounds(day, self.inputs.plant.timezone)
         before = (entry for entry in self.panel_dc if entry.starts_at < start)
         return (*before, PanelDcInService(start, None))

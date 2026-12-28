@@ -64,8 +64,8 @@ def remaining_capacity_mw(
         export_limit = installed.export_limit_mw
         if capacity.stations_out and inverter_ac is None:
             part = capacity.part_in_service(export_limit)
-            if part is not None:
-                export_limit = part.limit_mw
+            assert part is not None
+            export_limit = part.limit_mw
         bounds.append(export_limit)
     return min(bounds)
 

@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import timedelta
 from io import BytesIO
 from typing import Any
 from uuid import uuid4
@@ -23,6 +24,8 @@ from pyracast.regions.operations import submit_region
 from pyracast.xlsx import XLSX_MIME
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, plant_today
+from tests.support.method_email import issue
+from tests.support.method_issues import enroll
 from tests.support.support_visits import editing_on, operator_in_visit, reads, support_headers
 from tests.support.workspace_screens import (
     ADDRESS,
@@ -77,8 +80,10 @@ def tenant_read_routes() -> set[str]:
 
 @pytest.mark.parametrize("promote_author", [False, True])
 def test_a_visit_reads_every_tenant_route_as_the_administrator_whether_editing_or_not(
-    screens: WorkspaceScreens, promote_author: bool
+    screens: WorkspaceScreens, monkeypatch: pytest.MonkeyPatch, promote_author: bool
 ) -> None:
+    facts = enroll(screens.system, screens.plant, monkeypatch, at=NOW)
+    issue(facts, plant_today(), NOW - timedelta(hours=1), 10)
     route_reads = screens.route_reads()
     assert set(route_reads) == tenant_read_routes()
     mine = screens.paths()["mine"]
