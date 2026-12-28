@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from time import monotonic
+from typing import cast
 
 from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Greatest
@@ -29,6 +30,7 @@ from pyracast.shared_correction.old_readings import last_reading
 from pyracast.update_clock import MORNING_UTC
 
 from . import issue, kept_past
+from .assemble import WeatherSelection
 from .background_admission import BackgroundKind, may_claim_background, may_prepare_past
 from .gate import horizons
 from .inputs import (
@@ -40,10 +42,10 @@ from .inputs import (
     prepare,
     undated_plant_facts,
 )
-from .kept_past import ZONE, Candidate, members_key, storage
+from .kept_past import ZONE, Candidate, kept_weather_for, members_key, storage
 from .models import KeptPast
 from .past_build import BUILD
-from .past_codec import DamagedPastError
+from .past_codec import DamagedPastError, KeptWeather, StoredPast
 from .past_inputs import PastInputs
 from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_look
 
@@ -92,13 +94,13 @@ def _site(plant_id: int, now: datetime) -> WeatherSite | None:
     return WeatherSite(base, facts, capacity, slot, Mode.PAID, configuration.measurement_basis)
 
 
-def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
+def _judge(candidate: Candidate, prepared: Prepared) -> bool:
     day = candidate.source.day
     started = monotonic()
     answer = candidate.applied(prepared)
     if answer is None:
-        return None
-    kept_past.begin_judge(candidate.plant)
+        return False
+    judgement = kept_past.begin_judge(candidate.plant)
     applied = issue.forecast(
         answer[0], replace(prepared, days=DayCalculations(applied={day: answer})), (day,)
     ).days[0]
@@ -108,7 +110,7 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
     full = issue.forecast(calculation, prepared, (day,)).days[0]
     seconds = monotonic() - start
     morning = candidate.source.site.slot.date()
-    difference = kept_past.compare(candidate.plant, full, applied, morning=morning)
+    difference = kept_past.compare(judgement, full, applied, morning=morning)
     logger.info(
         "past_judge morning=%s plant=%s day=%s comparison=%s apply_s=%.4f full_s=%.4f",
         morning,
@@ -118,10 +120,10 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
         apply_seconds,
         seconds,
     )
-    return not difference
+    return True
 
 
-def _has_valid(candidate: Candidate, members: DayMembers) -> bool:
+def _existing(candidate: Candidate, members: DayMembers) -> tuple[KeptPast, StoredPast] | None:
     with storage():
         row = candidate.rows().filter(members=members_key(members)).first()
     if not (
@@ -131,12 +133,12 @@ def _has_valid(candidate: Candidate, members: DayMembers) -> bool:
         and row.inputs == candidate.fingerprint.past
         and row.selection == candidate.selection
     ):
-        return False
+        return None
     try:
-        kept_past.restore(row, candidate.tenant)
+        stored = kept_past.restore(row, candidate.tenant)
     except DamagedPastError:
-        return False
-    return True
+        return None
+    return row, stored
 
 
 def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple[DayMembers, ...]]]:
@@ -164,43 +166,65 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
         return days
 
 
+def _day_maker(
+    prepared: Prepared, day: date
+) -> tuple[Callable[[DayMembers], DayPast], date | None]:
+    record = prepared.record_for(day)
+    if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
+        raise WithheldError("short_record")
+    last = last_reading(record, day, prepared.unlearnt_hours)
+    make = past_maker(
+        OPEN_BLEND_V7,
+        record,
+        prepared.centre(day, OPEN_BLEND_V7),
+        day,
+        last_read=last,
+    )
+    return make, last
+
+
+def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMembers, ...]) -> bool:
+    day = candidate.source.day
+    selection = cast(WeatherSelection, prepared.weather_selection)
+    selection_digest = selection.digest(prepared.plant.timezone)
+    make: Callable[[DayMembers], DayPast] | None = None
+    last: date | None = None
+    weather: KeptWeather | None = None
+    for variant in members:
+        if not may_prepare_past(timezone.now()):
+            return False
+        existing = _existing(candidate, variant)
+        if existing is not None:
+            row, stored = existing
+            if (
+                stored.weather.history_sha256(selection_digest, prepared.first_weather_day)
+                is not None
+            ):
+                continue
+            weather = weather or kept_weather_for(prepared, day)
+            if candidate.refresh_weather(row, stored.past, weather):
+                continue
+        if make is None:
+            make, last = _day_maker(prepared, day)
+        past = make(variant)
+        if past.latest.with_centres is None:
+            raise WithheldError("short_record")
+        weather = weather or kept_weather_for(prepared, day)
+        candidate.keep(past, last, weather)
+    return True
+
+
 def prepare_plant(plant_id: int, now: datetime) -> bool:
     judge = kept_past.judge_due(plant_id, now)
     for candidate, prepared, members in _read(plant_id, now):
-        make: Callable[[DayMembers], DayPast] | None = None
-        last: date | None = None
-        for variant in members:
-            if not may_prepare_past(timezone.now()):
-                return False
-            if _has_valid(candidate, variant):
-                continue
-            if make is None:
-                day = candidate.source.day
-                record = prepared.record_for(day)
-                if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
-                    raise WithheldError("short_record")
-                last = last_reading(record, day, prepared.unlearnt_hours)
-                make = past_maker(
-                    OPEN_BLEND_V7,
-                    record,
-                    prepared.centre(day, OPEN_BLEND_V7),
-                    day,
-                    last_read=last,
-                )
-            past = make(variant)
-            if past.latest.with_centres is None:
-                raise WithheldError("short_record")
-            candidate.keep(past, last)
+        if not _prepare_day(candidate, prepared, members):
+            return False
         if not judge:
             continue
         if not may_prepare_past(timezone.now()):
             return False
-        matched = _judge(candidate, prepared)
-        if matched is None:
-            continue
-        if matched:
-            kept_past.approve(plant_id)
-        judge = False
+        if _judge(candidate, prepared):
+            judge = False
     return True
 
 

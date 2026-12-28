@@ -51,7 +51,7 @@ from .assemble import HistoryCoverageRefusal, HistoryThresholds
 from .calculation import Calculation, recorded_calculation
 from .computed_day import ComputedDay, RefusedDay
 from .gate import horizons, slot_day
-from .inputs import Prepared, WeatherSite
+from .inputs import Prepared, PreparedCall, WeatherSite
 from .payloads import day_diagnostics, figures
 
 logger = logging.getLogger(__name__)
@@ -111,26 +111,33 @@ def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
     return tuple(map(_refused_above_level, output.days))
 
 
-def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+def _forecast_day(calculation: Calculation, prepared: PreparedCall, day: date) -> DayForecast:
     whole = _whole_plant_day(calculation, prepared, day)
     return prepared.losses.laid_on(
         whole, whole.uncapped_mw if isinstance(whole, BasedDay) else None
     )
 
 
-def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+def _full(prepared: PreparedCall) -> Prepared:
+    if not isinstance(prepared, Prepared):
+        raise TypeError("Full preparation required.")
+    return prepared
+
+
+def _whole_plant_day(calculation: Calculation, prepared: PreparedCall, day: date) -> DayForecast:
     if not calculation.corrected:
-        return base_forecast(prepared.record_for(day), day)
+        return base_forecast(_full(prepared).record_for(day), day)
     version = calculation.version
     # Only v7 was measured without a centre run for the day after tomorrow.
-    after_tomorrow = horizons(prepared.inputs.slot_at, prepared.inputs.plant.timezone)[1]
+    after_tomorrow = horizons(prepared.slot_at, prepared.plant.timezone)[1]
     work = prepared.days if version == OPEN_BLEND_V7 else None
     if work and day in work.applied:
         return work.applied[day][1]
+    full = _full(prepared)
     return centre_forecast(
         version,
-        prepared.record_for(day),
-        prepared.centre(day, version),
+        full.record_for(day),
+        full.centre(day, version),
         day,
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
@@ -140,7 +147,7 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
 
 
 def at_the_age_of_the_readings(
-    calculation: Calculation, prepared: Prepared, day: date
+    calculation: Calculation, prepared: PreparedCall, day: date
 ) -> Calculation:
     """For a day that no issue has recorded: an issue keeps to what it recorded."""
     if calculation.version != OPEN_BLEND_V7:
@@ -148,26 +155,27 @@ def at_the_age_of_the_readings(
     if prepared.days and day in prepared.days.applied:
         return prepared.days.applied[day][0]
     old = old_readings(
-        prepared.record_for(day), day, last_readable(prepared, day), prepared.unlearnt_hours
+        _full(prepared).record_for(day), day, last_readable(prepared, day), prepared.unlearnt_hours
     )
     return replace(calculation, old_readings=old)
 
 
-def last_readable(prepared: Prepared, day: date) -> date:
-    inputs = prepared.inputs
+def last_readable(prepared: PreparedCall, day: date) -> date:
     # Two days before the day after tomorrow is today, whose readings are still to come.
-    yesterday = slot_day(inputs.slot_at, inputs.plant.timezone) - timedelta(days=1)
+    yesterday = slot_day(prepared.slot_at, prepared.plant.timezone) - timedelta(days=1)
     return min(day - timedelta(days=METER_LAG_DAYS), yesterday)
 
 
-def forecast(calculation: Calculation, prepared: Prepared, days: tuple[date, ...]) -> MethodOutput:
+def forecast(
+    calculation: Calculation, prepared: PreparedCall, days: tuple[date, ...]
+) -> MethodOutput:
     return MethodOutput(
         calculation.version, tuple(_forecast_day(calculation, prepared, day) for day in days)
     )
 
 
 def compute(
-    calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
+    calculation: Calculation, prepared: PreparedCall, days: tuple[date, ...]
 ) -> tuple[ComputedDay, ...]:
     if calculation.version not in CENTRE_VERSIONS:
         raise UnknownVersionError(calculation.version)
@@ -226,7 +234,7 @@ def failure_rows(
     status: MethodIssueStatus,
     errors: dict[str, str],
     *,
-    prepared: Prepared | None = None,
+    prepared: PreparedCall | None = None,
     days: tuple[date, ...] | None = None,
     label: datetime | None = None,
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
@@ -238,7 +246,7 @@ def failure_rows(
         days = (
             (slot_day(site.slot, zone), *horizons(site.slot, zone))
             if prepared is None
-            else prepared.inputs.target_days
+            else prepared.target_days
         )
     return [
         _row(
@@ -289,11 +297,11 @@ def history_refusal_rows(
 
 
 def recorded_inputs(
-    prepared: Prepared, day: date, calculation: Calculation | None = None
+    prepared: PreparedCall, day: date, calculation: Calculation | None = None
 ) -> dict[str, object]:
     """Without a calculation, of a day that none could make."""
     recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
-    plant = prepared.inputs.plant
+    plant = prepared.plant
     recorded["daylight"] = [
         t.isoformat() for t in sorted(daylight_starts(plant.site, hours_on(day, plant.timezone)))
     ]
@@ -307,7 +315,7 @@ def recorded_inputs(
     return recorded | {"calculation": calculation.record(day)}
 
 
-def recorded_diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
+def recorded_diagnostics(site: WeatherSite, prepared: PreparedCall, day: date) -> dict[str, object]:
     elevations = prepared.elevations[day.isoformat()]
     return {
         "dropped_meter_intervals": prepared.dropped_meter,
@@ -334,7 +342,7 @@ def checked_output(
 def recorded_day_payloads(
     site: WeatherSite,
     configuration: PlantConfiguration,
-    prepared: Prepared,
+    prepared: PreparedCall,
     capacity: Sequence[Row],
     day: ComputedDay,
     version: str,
@@ -353,7 +361,7 @@ def recorded_day_payloads(
         )
     return figures(
         day,
-        prepared.inputs.plant,
+        prepared.plant,
         covering(capacity, day.day),
         configuration,
         version,
@@ -379,7 +387,7 @@ class _Unanswered:
 class _Issuance:
     site: WeatherSite
     configuration: PlantConfiguration
-    prepared: Prepared
+    prepared: PreparedCall
     elapsed: Callable[[], float]
     label: datetime
     origin: MethodIssueOrigin
@@ -469,19 +477,19 @@ class _Issuance:
     def counted_days(self, first: Calculation) -> dict[date, int]:
         """Of the record behind each target day; empty where the count fails."""
         work = self.prepared.days
-        if work and work.applied.keys() == set(self.prepared.inputs.target_days):
+        if work and work.applied.keys() == set(self.prepared.target_days):
             return dict.fromkeys(work.applied, MIN_METER_DAYS)
         try:
-            return record_days(self.prepared.record_for(max(self.prepared.inputs.target_days)))
+            return record_days(_full(self.prepared).record_for(max(self.prepared.target_days)))
         except OperationalError:
             raise
         except Exception as error:
-            self.note_failure(first, self.prepared.inputs.target_days, error)
+            self.note_failure(first, self.prepared.target_days, error)
             return {}
 
     def rows_in_turn(self) -> list[MethodIssue]:
         """One for each target day, by the first calculation that answers."""
-        days = self.prepared.inputs.target_days
+        days = self.prepared.target_days
         *corrections, last = (
             calculation
             for calculation in SERVED
@@ -574,7 +582,7 @@ class _Issuance:
 def compute_rows(
     site: WeatherSite,
     configuration: PlantConfiguration,
-    prepared: Prepared,
+    prepared: PreparedCall,
     elapsed: Callable[[], float],
     *,
     retry_database_errors: bool = False,
@@ -591,7 +599,7 @@ def compute_rows(
     except OperationalError as error:
         if retry_database_errors:
             raise
-        return issuance.failed_rows(prepared.inputs.target_days, error)
+        return issuance.failed_rows(prepared.target_days, error)
     for row in rows:
         row.diagnostics |= issuance.notes(row)
     return sorted(rows, key=lambda row: row.target_date)

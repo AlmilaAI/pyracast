@@ -308,11 +308,20 @@ def _renewal_points(
 
 
 def _load_centre_runs(
-    now: datetime, first: date
+    now: datetime, first: date, tomorrow: date
 ) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
     today_start = morning_of(now).date()
+    # ICON is live-only. WeatherNext history starts with the first genuine archived run.
+    first_weathernext = min(FIRST_WEATHERNEXT_DAY, today_start)
     rows = (
         CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
+        .exclude(
+            Q(source=Source.ICON, starts_at__lt=icon_run(tomorrow).starts_at)
+            | Q(
+                source=Source.WEATHERNEXT,
+                starts_at__lt=weathernext_runs(first_weathernext)[1].starts_at,
+            )
+        )
         .annotate(
             in_time=CAME_IN_TIME,
             raw_points=Case(
@@ -495,12 +504,12 @@ def _due_runs_with_mode(
     if not active_points:
         return []
     today = now.astimezone(UTC).date()
+    tomorrow = today + DAY
     first = today - (max(HISTORY_DAYS, point_history.HISTORY_DAYS) - 1) * DAY
-    on_record, point_rows, earlier = _load_centre_runs(now, first)
+    on_record, point_rows, earlier = _load_centre_runs(now, first, tomorrow)
     in_time = {run for run, came in on_record.items() if came}
     evening, afternoon = later_runs(morning_of(now).date() + DAY)
     since = datetime.combine(first - 2 * DAY, time(), UTC)
-    tomorrow = today + DAY
     morning_held = morning_run(tomorrow) in in_time
     boxes, states = load_boxes_and_states(since)
     hosted_pairs = _hosted_query_pairs(
@@ -520,6 +529,8 @@ def _due_runs_with_mode(
     def wanted(run: Run) -> bool:
         if run.source in HOSTED_SOURCES:
             return _hosted_wanted(run, active_points, hosted_covered, now, store_open=store_open)
+        if run.source not in POINT_SOURCES:
+            return run not in on_record
         if run == bid_run(run.day):
             return _bid_wanted(run, active_points, point_rows, earlier, boxes, now)
         if run in (evening, afternoon) or (
@@ -529,12 +540,10 @@ def _due_runs_with_mode(
                 return True
             if run == afternoon:
                 return False
-        if run.source in POINT_SOURCES:
-            if _past(run, now):
-                return False
-            cover = point_rows.get(run, Coverage())
-            return not cover.archive_gap and bool(active_points - cover.points - cover.gaps)
-        return run not in on_record
+        if _past(run, now):
+            return False
+        cover = point_rows.get(run, Coverage())
+        return not cover.archive_gap and bool(active_points - cover.points - cover.gaps)
 
     live = [run for run in _wanted(now, in_time) if wanted(run)]
     history = [run for run, _points in past_work(now, active_points, point_rows, boxes=boxes)]

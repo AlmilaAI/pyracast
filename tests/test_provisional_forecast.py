@@ -22,9 +22,9 @@ from pyracast.method_forecasts.forecast_update_impact import incident_forecast_i
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.inputs import (
-    Prepared,
+    PreparedEvidence,
     RecordedCall,
-    prepare_counterfactual_call,
+    prepare_counterfactual_evidence,
 )
 from pyracast.plants.capacity import CapacityStation, Row
 from pyracast.plants.models import (
@@ -440,11 +440,15 @@ def test_a_day_outside_the_recorded_call_keeps_the_stored_figures(
 ) -> None:
     plant, state = mixed_call
 
-    def only_the_first_day(row: MethodIssue, **options: Any) -> tuple[RecordedCall, Prepared]:
-        call, prepared = prepare_counterfactual_call(row, **options)
-        return call, replace(prepared, inputs=replace(prepared.inputs, target_days=(FIRST,)))
+    def only_the_first_day(
+        row: MethodIssue, **options: Any
+    ) -> tuple[RecordedCall, PreparedEvidence]:
+        call, prepared = prepare_counterfactual_evidence(row, **options)
+        return call, replace(prepared, target_days=(FIRST,))
 
-    monkeypatch.setattr(forecast_update_runtime, "prepare_counterfactual_call", only_the_first_day)
+    monkeypatch.setattr(
+        forecast_update_runtime, "prepare_counterfactual_evidence", only_the_first_day
+    )
     use_reserve(monkeypatch, reserve_method([], 9))
 
     assert _refused_with_the_stored_figures(plant, state) == ("method_error", "missing_day")

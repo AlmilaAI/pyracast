@@ -82,12 +82,13 @@ from .fetching import (
 )
 from .gate import horizons, morning_day_over, slot_day
 from .inputs import (
-    Prepared,
+    PreparedCall,
     SharedWork,
     WeatherSite,
     history_refusal,
     latest_site_facts,
     prepare,
+    prepare_evidence,
     site_epoch_facts_queryset,
     undated_plant_facts,
     valid_site_facts_queryset,
@@ -761,7 +762,7 @@ def _meter(lease: Lease, site: WeatherSite) -> Meter:
 def _compute_group(
     site: WeatherSite,
     lease: Lease,
-    prepared: Prepared,
+    prepared: PreparedCall,
     label: datetime,
     elapsed: Callable[[], float],
 ) -> list[MethodIssue]:
@@ -795,7 +796,8 @@ def _compute(
     # Before the readings: one stored in between is then new to the state, never hidden by it.
     meter = _meter(lease, check.site)
     shared.follow_meter(meter.values)
-    prepared = prepare(
+    prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
+    prepared = prepare_inputs(
         check.site,
         check.as_of,
         check.outcomes,
@@ -1295,7 +1297,8 @@ def _compute_refresh(
 ) -> RefreshResult:
     claim_now = lease.started_at
     _compute_start(elapsed)
-    prepared = prepare(
+    prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
+    prepared = prepare_inputs(
         site, claim_now, {}, target_days=(day,), meter_known_by=claim_now, shared=shared
     )
     rows = _compute_group(site, lease, prepared, max(lease.job.slot_at, claim_now), elapsed)

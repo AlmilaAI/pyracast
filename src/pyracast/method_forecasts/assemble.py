@@ -2,7 +2,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from math import isfinite
@@ -16,7 +16,6 @@ from pyracast.forecast_method.contract import (
     MeterHour,
     MethodInput,
     PlantFacts,
-    Site,
     WeatherHour,
 )
 from pyracast.forecast_method.weather_selection import (
@@ -116,107 +115,203 @@ class CoverageIndex:
                 yield row
 
 
-def chosen_weather_ids(
+@dataclass(frozen=True)
+class SelectedTargetRun:
+    day: date
+    member: Member
+    run: RunSummary
+
+
+@dataclass(frozen=True)
+class SelectedHistoryRun:
+    day: date
+    member: Member
+    kind: Literal["single_run", "fixed_24h"]
+    runs: tuple[RunSummary, ...]
+
+
+@dataclass(frozen=True)
+class WeatherSelection:
+    days: tuple[date, ...]
+    targets: tuple[SelectedTargetRun, ...]
+    history: tuple[SelectedHistoryRun, ...]
+    _digests: dict[tuple[str, date | None], str] = field(
+        default_factory=dict, compare=False, repr=False, hash=False
+    )
+
+    @property
+    def target_ids(self) -> set[int]:
+        return {entry.run.id for entry in self.targets}
+
+    @property
+    def history_ids(self) -> set[int]:
+        return {row.id for entry in self.history for row in entry.runs}
+
+    @property
+    def first_history_day(self) -> date | None:
+        return self.history[0].day if self.history else None
+
+    def digest(self, zone: str, *, up_to: date | None = None) -> str:
+        limit = (
+            None if up_to is None or not self.history or self.history[-1].day <= up_to else up_to
+        )
+        key = (zone, limit)
+        if key not in self._digests:
+            self._digests[key] = _digest(
+                {
+                    "timezone": zone,
+                    "history": [
+                        {
+                            "day": entry.day,
+                            "member": entry.member.value,
+                            "kind": entry.kind,
+                            "runs": [
+                                [
+                                    row.id,
+                                    row.version,
+                                    row.first_hour,
+                                    row.hour_count,
+                                    row.sha256,
+                                    row.usable_mask,
+                                ]
+                                for row in entry.runs
+                            ],
+                        }
+                        for entry in self.history
+                        if limit is None or entry.day <= limit
+                    ],
+                }
+            )
+        return self._digests[key]
+
+
+_SINGLE_RUN: Literal["single_run"] = "single_run"
+_FIXED_24H: Literal["fixed_24h"] = "fixed_24h"
+
+
+def _select_targets(
+    index: CoverageIndex,
+    days: tuple[date, ...],
+    slot: datetime,
+    daylight: Mapping[date, frozenset[datetime]],
+) -> tuple[SelectedTargetRun, ...]:
+    targets: list[SelectedTargetRun] = []
+    for day in days:
+        for member in Member:
+            selected = next(
+                index.complete(member, target_candidates(member, slot, day).ordered, daylight[day]),
+                None,
+            )
+            if selected is not None:
+                targets.append(SelectedTargetRun(day, member, selected))
+    return tuple(targets)
+
+
+def _select_history_day(
+    index: CoverageIndex,
+    day: date,
+    slot: datetime,
+    first_live: date,
+    zone: str,
+    daylight: frozenset[datetime],
+) -> list[SelectedHistoryRun]:
+    starts = hours_on(day, zone)
+    selected_runs: list[SelectedHistoryRun] = []
+    for member in Member:
+        candidates = history_candidates(member, slot, day, first_live)
+        selected = next(index.complete(member, candidates, daylight), None)
+        if selected is not None:
+            selected_runs.append(SelectedHistoryRun(day, member, _SINGLE_RUN, (selected,)))
+            continue
+        fixed = tuple(row for row in index.overlapping(member, starts) if row.hour_count > 0)
+        if fixed:
+            selected_runs.append(SelectedHistoryRun(day, member, _FIXED_24H, fixed))
+    return selected_runs
+
+
+def select_weather(
     plant: PlantFacts,
     slot: datetime,
     first: date,
-    days: tuple[date, ...],
     rows: Iterable[RunSummary],
-) -> set[int]:
-    index = CoverageIndex(rows)
-    lead_day = _horizons(slot, plant.timezone)[0]
-    history = index.history_days(first, min(days[0], lead_day), plant.timezone)
+    *,
+    as_of: datetime,
+    target_days: tuple[date, ...] | None = None,
+) -> WeatherSelection:
+    live_days = _horizons(slot, plant.timezone)
+    days = live_days if target_days is None else target_days
+    index = CoverageIndex(row for row in rows if row.available_at <= as_of)
+    history_days = index.history_days(first, min(days[0], live_days[0]), plant.timezone)
     daylight = daylight_by_day(
-        plant.site, (*history, *days), plant.timezone, calculate=daylight_starts
+        plant.site, (*history_days, *days), plant.timezone, calculate=daylight_starts
     )
-    chosen: set[int] = set()
-    for day in history:
-        starts = hours_on(day, plant.timezone)
-        for member in Member:
-            chosen.update(row.id for row in index.overlapping(member, starts))
-            candidates = history_candidates(member, slot, day, lead_day)
-            chosen.update(row.id for row in index.complete(member, candidates, daylight[day]))
-    for day in days:
-        for member in Member:
-            targets = target_candidates(member, slot, day).ordered
-            chosen.update(row.id for row in index.complete(member, targets, daylight[day]))
-    return chosen
-
-
-class WeatherIndex:
-    def __init__(self, rows: Iterable[StoredWeather]) -> None:
-        self.rows = {row.id: row for row in rows}
-        self.coverage = CoverageIndex(row.summary for row in self.rows.values())
-
-    def named_run(
-        self,
-        member: Member,
-        day: date,
-        candidates: Iterable[datetime],
-        starts: tuple[datetime, ...],
-        daylight: frozenset[datetime],
-    ) -> tuple[MemberRun, StoredWeather] | None:
-        selected = next(self.coverage.complete(member, candidates, daylight), None)
-        if selected is None:
-            return None
-        row = self.rows[selected.id]
-        return MemberRun(
-            member, day, selected.first_hour, "single_run", weather_hours_on(row, starts)
-        ), row
-
-    def fixed_run(
-        self, member: Member, day: date, starts: tuple[datetime, ...]
-    ) -> MemberRun | None:
-        held: dict[datetime, WeatherHour] = {}
-        for summary in self.coverage.overlapping(member, starts):
-            held.update((hour.start, hour) for hour in self.rows[summary.id].hours)
-        if not held:
-            return None
-        return MemberRun(
-            member,
-            day,
-            None,
-            "fixed_24h",
-            tuple(
-                held.get(start) or WeatherHour(start, None, None, None, None, None)
-                for start in starts
-            ),
+    targets = _select_targets(index, days, slot, daylight)
+    history = tuple(
+        entry
+        for day in history_days
+        for entry in _select_history_day(
+            index, day, slot, live_days[0], plant.timezone, daylight[day]
         )
-
-
-def target_rows(
-    site: Site, zone: str, slot: datetime, days: tuple[date, ...], index: WeatherIndex
-) -> Iterator[tuple[MemberRun, StoredWeather]]:
-    for day in days:
-        starts = hours_on(day, zone)
-        sun_up = daylight_starts(site, starts)
-        for member in Member:
-            run = index.named_run(
-                member,
-                day,
-                target_candidates(member, slot, day).ordered,
-                starts,
-                sun_up,
-            )
-            if run is not None:
-                yield run
-
-
-def _history(
-    plant: PlantFacts, slot: datetime, first: date, end: date, lead_day: date, index: WeatherIndex
-) -> Iterator[MemberRun]:
-    days = index.coverage.history_days(first, end, plant.timezone)
-    daylight = (
-        daylight_by_day(plant.site, days, plant.timezone, calculate=daylight_starts) if days else {}
     )
-    for day in days:
-        starts = hours_on(day, plant.timezone)
-        candidates = {member: history_candidates(member, slot, day, lead_day) for member in Member}
-        for member in Member:
-            named = index.named_run(member, day, candidates[member], starts, daylight[day])
-            run = named[0] if named is not None else index.fixed_run(member, day, starts)
-            if run is not None:
-                yield run
+    return WeatherSelection(days, targets, history)
+
+
+def materialize_targets(
+    targets: Sequence[SelectedTargetRun],
+    rows: Mapping[int, StoredWeather],
+    zone: str,
+) -> tuple[tuple[MemberRun, StoredWeather], ...]:
+    result: list[tuple[MemberRun, StoredWeather]] = []
+    for entry in targets:
+        row = rows[entry.run.id]
+        starts = hours_on(entry.day, zone)
+        run = MemberRun(
+            entry.member,
+            entry.day,
+            entry.run.first_hour,
+            "single_run",
+            weather_hours_on(row, starts),
+        )
+        result.append((run, row))
+    return tuple(result)
+
+
+def materialize_history(
+    history: Sequence[SelectedHistoryRun],
+    rows: Mapping[int, StoredWeather],
+    zone: str,
+) -> tuple[MemberRun, ...]:
+    result: list[MemberRun] = []
+    for entry in history:
+        starts = hours_on(entry.day, zone)
+        if entry.kind == "single_run":
+            selected = entry.runs[0]
+            result.append(
+                MemberRun(
+                    entry.member,
+                    entry.day,
+                    selected.first_hour,
+                    "single_run",
+                    weather_hours_on(rows[selected.id], starts),
+                )
+            )
+        else:
+            held: dict[datetime, WeatherHour] = {}
+            for selected in entry.runs:
+                held.update((hour.start, hour) for hour in rows[selected.id].hours)
+            result.append(
+                MemberRun(
+                    entry.member,
+                    entry.day,
+                    None,
+                    "fixed_24h",
+                    tuple(
+                        held.get(start) or WeatherHour(start, None, None, None, None, None)
+                        for start in starts
+                    ),
+                )
+            )
+    return tuple(result)
 
 
 @dataclass(frozen=True)
@@ -316,16 +411,22 @@ def assemble_with_weather(
     as_of: datetime,
     target_days: tuple[date, ...] | None = None,
 ) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
-    live_days = _horizons(slot, plant.timezone)
-    days = live_days if target_days is None else target_days
-    index = WeatherIndex(row for row in rows if row.available_at <= as_of)
-    chosen = tuple(target_rows(plant.site, plant.timezone, slot, days, index))
+    by_id = {row.id: row for row in rows if row.available_at <= as_of}
+    selection = select_weather(
+        plant,
+        slot,
+        first,
+        (row.summary for row in by_id.values()),
+        as_of=as_of,
+        target_days=target_days,
+    )
+    chosen = materialize_targets(selection.targets, by_id, plant.timezone)
     inputs = MethodInput(
         plant,
         slot,
-        days,
+        selection.days,
         tuple(run for run, _ in chosen),
-        tuple(_history(plant, slot, first, min(days[0], live_days[0]), live_days[0], index)),
+        materialize_history(selection.history, by_id, plant.timezone),
         tuple(sorted(meter, key=lambda hour: hour.start)),
     )
     return inputs, chosen

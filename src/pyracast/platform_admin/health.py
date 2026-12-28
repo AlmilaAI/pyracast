@@ -124,11 +124,8 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "past_difference": Presentation(
-        gettext_lazy("Prepared forecast differs"),
-        gettext_lazy(
-            "All plants use full calculations. Check the first difference in the server log "
-            "before allowing reuse."
-        ),
+        gettext_lazy("Prepared forecast reuse suspended"),
+        gettext_lazy("Check the server log for forecast differences or interrupted comparisons."),
         PLANTS,
         "action",
         recent=False,

@@ -34,7 +34,7 @@ def test_an_unavailable_past_costs_no_attempt_or_day(
 ) -> None:
     morning.hold_previous()
     morning_version(morning)
-    kept_past.approve(morning.plant.pk)
+    kept_past.approve(kept_past.begin_judge(morning.plant.pk))
     with (revoked if denied else locked)(KeptPast._meta.db_table):
         morning.cycle(REFERENCE + TICK)
     expected = "denied" if denied else "locked"
@@ -91,12 +91,12 @@ def test_early_readings_cannot_give_the_same_five_plants_every_turn(morning: Mor
     morning.monkeypatch.setattr(timezone, "now", lambda: now)
     for plant in plants[:5]:
         assert kept_past.judge_due(plant.pk, now)
-        kept_past.approve(plant.pk)
+        kept_past.approve(kept_past.begin_judge(plant.pk))
     assert not kept_past.judge_due(plants[5].pk, now)
     now += timedelta(days=1)
     assert not kept_past.judge_due(plants[0].pk, now)
     assert kept_past.judge_due(plants[5].pk, now)
-    kept_past.approve(plants[5].pk)
+    kept_past.approve(kept_past.begin_judge(plants[5].pk))
     assert kept_past.judge_due(plants[0].pk, now)
     # From the full look of the morning on any plant may take a place that is left.
     assert not kept_past.judge_due(plants[1].pk, now)
@@ -106,7 +106,7 @@ def test_early_readings_cannot_give_the_same_five_plants_every_turn(morning: Mor
 def test_five_plants_are_judged_a_day_and_a_plant_counts_once(morning: Morning) -> None:
     morning.now = REFERENCE
     for plant in (1, 1, 2, 3, 4, 5, 6):
-        kept_past.approve(plant)
+        kept_past.approve(kept_past.begin_judge(plant))
     assert sorted(kept_past._samples(REFERENCE).values()) == [1, 2, 3, 4, 5]
     assert kept_past.last_judged() == 6
 
