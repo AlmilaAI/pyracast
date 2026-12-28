@@ -123,6 +123,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         recent=False,
     ),
+    "past_difference": Presentation(
+        gettext_lazy("Prepared forecast differs"),
+        gettext_lazy(
+            "All plants use full calculations. Check the first difference in the server log "
+            "before allowing reuse."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
     "forecast_version_failed": Presentation(
         gettext_lazy("Forecasts by the earlier method"),
         gettext_lazy(
@@ -529,6 +539,8 @@ def action_url(key: str) -> str:
     scope = check(key).scope
     if scope.startswith("market_"):
         return reverse("admin:workspace_market_collection")
+    if scope == "forecast_past":
+        return reverse("admin:workspace_plants")
     if scope == "grid":
         return reverse("admin:workspace_weather_grid")
     if scope == "weather":

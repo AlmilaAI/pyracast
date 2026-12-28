@@ -205,3 +205,11 @@ def test_two_plants_reading_one_map_at_once_keep_both_cells() -> None:
         np.testing.assert_array_equal(_light(WEST), west)
         np.testing.assert_array_equal(_light(EAST), east)
         again.assert_not_called()
+
+
+def test_replacing_a_map_under_its_stored_digest_invalidates_its_light() -> None:
+    row = _grid()
+    np.testing.assert_array_equal(_light(WEST), 40)
+    replacement = packed(np.full(row.layout["shape"], 25.0), 1)
+    CentreRun.objects.filter(pk=row.pk).update(content=replacement)
+    np.testing.assert_array_equal(_light(WEST), 25)

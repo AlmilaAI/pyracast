@@ -88,7 +88,12 @@ from pyracast.metering.models import (
     PlantCodeProposal,
 )
 from pyracast.metering.official_schedules import collect_official_schedule
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, RetrospectiveRequest
+from pyracast.method_forecasts.models import (
+    KeptPast,
+    MethodCheck,
+    MethodSlotJob,
+    RetrospectiveRequest,
+)
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
 from pyracast.method_forecasts.weather_feeds import point_fields
@@ -207,6 +212,7 @@ FOREIGN_KEYS = {
     ("metering.OfficialScheduleMapping", "verified_revision"): ORDERED,
     ("metering.OfficialScheduleSnapshot", "mapping"): ORDERED,
     ("metering.OfficialScheduleUnit", "mapping"): ORDERED,
+    ("method_forecasts.KeptPast", "plant"): ORDERED,
     ("method_forecasts.MethodCheck", "job"): ORDERED,
     ("method_forecasts.MethodSlotJob", "plant"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "capacity"): ORDERED,
@@ -402,6 +408,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     )
     unit = retrospective.units.create(target_date=NOW.date(), slot_at=previous, available_at=NOW)
     job = pending_slot(plant, NOW)
+    KeptPast.objects.create(plant=plant, target_date=NOW.date(), members=b"members", due_at=NOW)
     check = MethodCheck.objects.create(
         job=job,
         check_at=NOW,
@@ -471,6 +478,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not OpenLossAnswer.objects.filter(pk=answer.pk).exists()
     assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
     assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
+    assert not KeptPast.objects.filter(plant_id=plant.pk).exists()
     assert not MethodCheck.objects.filter(pk=check.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
     assert not type(unit).objects.filter(pk=unit.pk).exists()
