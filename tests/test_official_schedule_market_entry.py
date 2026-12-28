@@ -18,10 +18,13 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
     ScheduleReceipt,
 )
+from pyracast.metering.official_acquisition import Acquisition, Scope
+from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
     run_official_schedule_discovery,
 )
+from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
@@ -170,6 +173,38 @@ def test_verified_pre_entry_days_leave_both_console_pages(
     assert not reads_plan(plant, days[0])
     assert unconfirmed_plan_days(plant)[0].starts_on == ENTRY
     assert not _read_plan_publication(plant, days[0], ENTRY - DAY, NOW + DAY).unpublished_days
+    history = PlanHistory.read({mapping.pk}, days[0], ENTRY - DAY)
+    assert tuple(history.spans(mapping.pk, days[0], ENTRY)) == ()
+
+
+@pytest.mark.parametrize("correction", ["duplicate-plant", "different-plant-eic", "changed-unit"])
+def test_conflicting_catalogue_correction_reopens_an_excluded_day(
+    market: tuple[System, Plant, MarketHistory],
+    monkeypatch: pytest.MonkeyPatch,
+    correction: str,
+) -> None:
+    system, plant, provider = market
+    mapping = automatic_mapping(system, plant, FIRST, NOW, provider_plant_id=22, unit=UNIT)
+    day = ENTRY - DAY
+    for target in (ENTRY, day):
+        _run(mapping.collection_jobs.create(target_date=target, available_at=NOW))
+
+    assert schedule_steps([plant.pk], NOW)[plant.pk].missed == 0
+
+    refreshed = OfficialPublications(provider, Acquisition(Clock(NOW + DAY), refresh=True))
+    if correction == "changed-unit":
+        provider.changed_days.add(day)
+        assert refreshed.pms_schedule_units(22, day)[0].eic == MOVED_UNIT.uevcb_eic
+    else:
+        plants = provider.pms_plants(day)
+        if correction == "duplicate-plant":
+            plants = (*plants, EpiasPmsPlant(24, "40W000000000788C"))
+        else:
+            plants = tuple(row for row in plants if row.eic != mapping.plant_eic)
+        monkeypatch.setattr(provider, "pms_plants", lambda *_args, **_kwargs: plants)
+        refreshed.catalogue(Scope("plant_list", day, {}), None)
+
+    assert schedule_steps([plant.pk], NOW + DAY)[plant.pk].missed == 1
 
 
 @pytest.mark.parametrize(

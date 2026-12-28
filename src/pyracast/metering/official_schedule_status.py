@@ -132,12 +132,8 @@ def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, Sched
     first = _first_collection_day(today)
     mappings = _collection_mappings(plant_ids, today)
     collections = _collections(mappings, today, current_discoveries(plant_ids, now=now))
-    history = PlanHistory.read(
-        {mapping.pk for rows in mappings.values() for mapping in rows}, first, today
-    )
     days_by_plant = {
-        plant_id: history.expected_days(preferred_schedule_days(rows, first, today))
-        for plant_id, rows in mappings.items()
+        plant_id: preferred_schedule_days(rows, first, today) for plant_id, rows in mappings.items()
     }
     used = {mapping for days in days_by_plant.values() for mapping in days.values()}
     held_days = {
@@ -148,6 +144,13 @@ def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, Sched
     }
     received = _received(held_days, first, today)
     settled = _settled_days(used, first, today)
+    days_to_check = (held_days - received.keys()) | {
+        key for key, missed in settled.items() if missed is not None
+    }
+    history = PlanHistory.read({mapping_id for mapping_id, _ in days_to_check}, first, today)
+    days_by_plant = {
+        plant_id: history.expected_days(days) for plant_id, days in days_by_plant.items()
+    }
     unconfirmed = set(
         _unconfirmed_days(plant_ids).values_list("mapping__plant_id", flat=True).distinct()
     )
