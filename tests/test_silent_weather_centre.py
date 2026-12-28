@@ -306,18 +306,66 @@ def test_silence_query_stays_fast_with_thousands_of_centre_runs() -> None:
     assert elapsed_ms < 1000.0
 
 
-def test_a_source_without_any_run_and_one_not_watched_ring_nothing() -> None:
-    _gap(weathernext_runs(TOMORROW - 9 * DAY)[0])
-    CentreRunState.objects.create(
-        source=Source.IFS,
-        starts_at=ifs_runs(TOMORROW - 9 * DAY)[0].starts_at,
-        last_error="not_ready",
-    )
-    assert KEY not in delivery_health(AFTER_THE_LAST_LOOK).alarms
+@pytest.mark.parametrize("claimed", [False, True])
+def test_first_watched_gfs_run_warns_until_an_arrival(
+    claimed: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = gfs_evening_run(date(2026, 12, 30))
+    due = datetime(2026, 12, 29, 1, 30, tzinfo=UTC)
+    if claimed:
+        assert claim_try(first, due - MINUTE) is not None
+    else:
+        assert not CentreRunState.objects.exists()
 
-    keep(SITE, icon_run(TOMORROW - 9 * DAY))
-    assert silent_sources(AFTER_THE_LAST_LOOK, sources=(Source.ENSEMBLE,)) == []
-    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+    def check(at: datetime, *, silent: bool, notices: list[bool]) -> None:
+        dispatched(at)
+        window = Window(at, DISPATCH_LAG)
+        report = delivery_health(at, window=window)
+        assert report.counts[KEY] == int(silent)
+        assert report.silent_weather_sources == ((Source.GFS,) if silent else ())
+        (state,) = watched_source_states(at, (Source.GFS,))
+        assert state.silent is silent
+        if silent:
+            assert state.last_starts_at is state.last_arrived_at is None
+        seen = observation(report, window)
+        assert [s for s in seen.states if s.key == KEY] == (
+            [State(KEY, detail="gfs")] if silent else []
+        )
+        emitted = record(seen, at)
+        assert [(n.ended, n.faults) for n in emitted] == [(ended, {KEY: 0}) for ended in notices]
+        for notice in emitted:
+            acknowledge(notice.number, at, ended=notice.ended)
+
+    check(due - MINUTE, silent=False, notices=[])
+    check(due, silent=True, notices=[False])
+    assert silent_sources(due, (Source.AIFS,)) == []
+    if claimed:
+        assert claim_try(first, due) is not None
+    check(due + MINUTE, silent=True, notices=[])
+    # Isolate GFS as the other sources reach their own deadlines.
+    monkeypatch.setattr(
+        "pyracast.orchestration.delivery_health.watched_sources", lambda sources: (Source.GFS,)
+    )
+    following = gfs_evening_run(first.day + DAY)
+    check(following.starts_at + MINUTE, silent=True, notices=[])
+    assert silent_sources(following.starts_at, (Source.ICON,)) == []
+    arrived = following.starts_at + 6 * HOUR
+    record_hosted_arrival(HOSTED_MODELS[Source.GFS], following.starts_at, arrived)
+    check(arrived, silent=False, notices=[True])
+    check(arrived + MINUTE, silent=False, notices=[])
+
+
+def test_first_native_run_can_be_silent_but_hosted_icon_cannot_start_a_watch() -> None:
+    watched = (Source.ICON, Source.WEATHERNEXT)
+    assert silent_sources(datetime(2026, 12, 29, 2, 39, tzinfo=UTC), watched) == []
+    assert silent_sources(datetime(2026, 12, 29, 2, 40, tzinfo=UTC), watched) == [
+        Source.WEATHERNEXT
+    ]
+    day = date(2026, 12, 30)
+    _gap(weathernext_runs(day)[0])
+    _keep_hosted_state(icon_run(day), 3 * HOUR)
+    assert silent_sources(datetime(2027, 1, 5, 6, tzinfo=UTC), watched) == [Source.WEATHERNEXT]
 
 
 def test_the_operator_is_mailed_when_a_source_falls_silent_and_when_it_is_back() -> None:

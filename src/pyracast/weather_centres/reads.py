@@ -59,6 +59,7 @@ from .schedule import (
     GAP_AFTER,
     HABIT_RUNS,
     SILENCE_MARGIN,
+    WATCH_FROM,
     Habit,
     decision_deadline,
     habit_of,
@@ -363,10 +364,11 @@ def _silence_ctes_sql(
         ),
         missing_expected AS MATERIALIZED (
             SELECT e.*
-            FROM arrived a
-            JOIN expected e ON e.source = a.source AND a.starts_at < e.starts_at
-            -- Hosted ICON can end silence, but only DWD starts monitoring.
-            WHERE a.source <> %s OR EXISTS (SELECT FROM latest_centre c WHERE c.source = a.source)
+            FROM expected e
+            LEFT JOIN arrived a USING (source)
+            WHERE (a.starts_at < e.starts_at OR (a.starts_at IS NULL AND e.starts_at >= %s))
+              -- Hosted ICON can end silence, but only DWD starts monitoring.
+              AND (e.source <> %s OR EXISTS (SELECT FROM latest_centre c WHERE c.source = e.source))
         ),
         missing_cycles AS (
             SELECT DISTINCT source, cycle
@@ -441,6 +443,7 @@ def _silence_ctes_sql(
         centre_ids,
         *primary_params,
         state_ids,
+        WATCH_FROM,
         int(Source.ICON),
         *primary_params,
         GAP_AFTER,
