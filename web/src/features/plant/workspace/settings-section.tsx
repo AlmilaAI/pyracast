@@ -40,6 +40,7 @@ import { ProductionAbovePower } from "../production-above-power";
 import { onDemandSection } from "../on-demand-section";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
+import { PanelCare } from "./panel-care";
 import { CapacityList } from "./capacity-list";
 import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
@@ -149,6 +150,23 @@ export function SettingsSection({
                                 sitesUpdates={sitesUpdates}
                                 scope={scope}
                                 onSaved={onSaved}
+                                onChanged={onChanged}
+                            />
+                        )}
+                        {canManage && (
+                            <PanelCare
+                                key={plant.id}
+                                scope={scope}
+                                editable={editable}
+                                tracking={
+                                    plant.capacity.rows
+                                        .find((row) => row.state === "current")
+                                        ?.arrays.some(
+                                            (array) =>
+                                                array.mount === "single_axis" ||
+                                                array.mount === "dual_axis",
+                                        ) ?? false
+                                }
                                 onChanged={onChanged}
                             />
                         )}

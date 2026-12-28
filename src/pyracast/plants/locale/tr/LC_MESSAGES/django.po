@@ -215,6 +215,9 @@ msgstr "Şebeke seviyesini düzelt"
 msgid "Coverage"
 msgstr "Kapsam"
 
+msgid "Crew"
+msgstr "Ekip"
+
 msgid "Curtailed"
 msgstr "Kısıldı"
 
@@ -584,6 +587,9 @@ msgstr "Lisanslı"
 msgid "Lost support is not calculated."
 msgstr "Destek kaybı hesaplanmadı."
 
+msgid "Machine or robot"
+msgstr "Makine veya robot"
+
 msgid "Maintenance"
 msgstr "Bakım"
 
@@ -607,6 +613,9 @@ msgstr "Birden fazla"
 
 msgid "Multiple arrays"
 msgstr "Çoklu dizi"
+
+msgid "Natural melting or sliding only"
+msgstr "Yalnızca doğal erime veya kayma"
 
 msgid "Net export"
 msgstr "Şebekeye verilen enerji"
@@ -715,6 +724,15 @@ msgstr "PTF (TL/MWh)"
 
 msgid "Panel capacity (%(unit)s)"
 msgstr "Panel gücü (DC, %(unit)s)"
+
+msgid "Panel care"
+msgstr "Panel bakımı"
+
+msgid "Panel care changed"
+msgstr "Panel bakımı değiştirildi"
+
+msgid "Panel care saved"
+msgstr "Panel bakımı kaydedildi"
 
 msgid "Panel direction applies only to roof or fixed ground arrays."
 msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
@@ -849,6 +867,9 @@ msgstr "Çeyrek saatlik dönem"
 msgid "Quarter-hour values are included for ranges up to 366 days."
 msgstr "15 dakikalık değerler en fazla 366 günlük aralıklar için eklenir."
 
+msgid "Rain only"
+msgstr "Yalnızca yağmur"
+
 msgid "Rate not announced"
 msgstr "Oran açıklanmadı"
 
@@ -868,6 +889,9 @@ msgstr ""
 
 msgid "Resolved"
 msgstr "Sona erdi"
+
+msgid "Robot"
+msgstr "Robot"
 
 msgid "Roof"
 msgstr "Çatı"
@@ -1040,6 +1064,9 @@ msgstr "Bu alan yalnızca lisanssız bir santral için geçerlidir."
 msgid "This field applies only when seller is Other."
 msgstr "Bu alan yalnızca satıcı Diğer seçildiğinde geçerlidir."
 
+msgid "This plant has no tracking arrays in its current layout."
+msgstr "Santralin yürürlükteki diziliminde takip sistemi yok."
+
 msgid ""
 "This plant's layout is managed on the platform record and cannot be replaced"
 " from this form."
@@ -1062,14 +1089,23 @@ msgstr "Başlık"
 msgid "Total panel power (DC, MWp)"
 msgstr "Panellerin toplam gücü (DC, MWp)"
 
+msgid "Trackers turned steep"
+msgstr "Takip sistemi dik konuma alınır"
+
 msgid "Tracking"
 msgstr "Tek eksenli takip"
+
+msgid "Tractor"
+msgstr "Traktör"
 
 msgid "Transmission"
 msgstr "İletim"
 
 msgid "Türkiye time (UTC+3)"
 msgstr "Türkiye saati (UTC+3)"
+
+msgid "Unknown"
+msgstr "Bilinmiyor"
 
 msgid "Unlicensed"
 msgstr "Lisanssız"

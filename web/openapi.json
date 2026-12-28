@@ -5862,6 +5862,212 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/panel-care/": {
+            "get": {
+                "operationId": "tenants_regions_plants_panel_care_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PanelCare"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "tenants_regions_plants_panel_care_update",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PanelCare"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PanelCare"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/": {
             "get": {
                 "operationId": "tenants_regions_plants_performance_retrieve",
@@ -13822,6 +14028,42 @@
                     }
                 }
             },
+            "PanelCare": {
+                "type": "object",
+                "properties": {
+                    "parameters_revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "panel_washing": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/PanelWashingEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "snow_clearing": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SnowClearingEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "panel_washing",
+                    "parameters_revision",
+                    "snow_clearing"
+                ]
+            },
             "PanelDirectionEnum": {
                 "enum": [
                     "south",
@@ -13851,6 +14093,11 @@
                     }
                 },
                 "required": ["azimuth", "direction"]
+            },
+            "PanelWashingEnum": {
+                "enum": ["robot", "tractor", "crew", "rain"],
+                "type": "string",
+                "description": "* `robot` - Robot\n* `tractor` - Tractor\n* `crew` - Crew\n* `rain` - Rain only"
             },
             "PerformanceDay": {
                 "type": "object",
@@ -14458,10 +14705,11 @@
                     "production_changed",
                     "outage_history_rechecked",
                     "regime_changed",
+                    "panel_care_changed",
                     "forecast_interval_changed"
                 ],
                 "type": "string",
-                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `forecast_interval_changed` - Forecast interval changed"
+                "description": "* `capacity_changed` - Capacity changed\n* `submission_saved` - Submission saved\n* `configuration_created` - Technical details revision created\n* `plant_renamed` - Plant renamed\n* `observations_imported` - Observations imported\n* `production_imported` - Production imported\n* `production_changed` - Production changed\n* `outage_history_rechecked` - Outage history rechecked\n* `regime_changed` - Licence and sales changed\n* `panel_care_changed` - Panel care changed\n* `forecast_interval_changed` - Forecast interval changed"
             },
             "PlantForecastIntervalInput": {
                 "type": "object",
@@ -18484,6 +18732,11 @@
                     "production_start",
                     "site_equipment"
                 ]
+            },
+            "SnowClearingEnum": {
+                "enum": ["machine", "crew", "melt", "tracker"],
+                "type": "string",
+                "description": "* `machine` - Machine or robot\n* `crew` - Crew\n* `melt` - Natural melting or sliding only\n* `tracker` - Trackers turned steep"
             },
             "SourceKindEnum": {
                 "enum": ["earlier_entered", "meter"],

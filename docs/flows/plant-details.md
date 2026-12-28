@@ -3,6 +3,10 @@
 Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Technical details
+- Workspace admins and editing support can record panel washing and what the plant does after snow.
+  A blank answer means unknown. The answers follow the plant and share the Technical details revision.
+  The tracker answer is available when the current layout contains tracking arrays. Saved tracker answers
+  remain editable after a layout change.
 - Changes append an immutable configuration revision holding meter point and production start; stale saves fail,
   name-only edits append none, and suspended plants refuse edits.
 - Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all

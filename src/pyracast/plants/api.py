@@ -74,7 +74,7 @@ from pyracast.notifications.forecast_export import (
     forecast_workbook,
 )
 from pyracast.outreach.last_mail import last_mail_line
-from pyracast.plants import operations
+from pyracast.plants import operations, panel_care
 from pyracast.plants.capacity import CapacityConflictError, local_day
 from pyracast.plants.comparison_workbook import (
     comparison_filename,
@@ -115,6 +115,7 @@ from pyracast.plants.serializers import (
     ErrorCostOutput,
     ErrorCostQuery,
     ObservationImportOutput,
+    PanelCareSerializer,
     PerformanceOutput,
     PerformanceQuery,
     PlantConflict,
@@ -326,6 +327,20 @@ class PlantView(ScopedView[Plant]):
                 inverter_capacity_mw=validated.get("inverter_capacity_mw", UNSET),
             ).plant
         return Response(PlantOutput(plant).data)
+
+
+class PanelCareView(ScopedView[Plant]):
+    @extend_schema(responses=PanelCareSerializer)
+    def get(self, request: Request, **_kwargs: Any) -> Response:
+        return Response(PanelCareSerializer.of(self.plant()))
+
+    @extend_schema(request=PanelCareSerializer, responses=PanelCareSerializer)
+    def put(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PanelCareSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        plant = panel_care.save(*scope, **data.validated_data)
+        return Response(PanelCareSerializer.of(plant))
 
 
 class PlantForecastIntervalView(ScopedView[Plant]):
