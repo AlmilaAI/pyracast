@@ -724,7 +724,7 @@ def _recalculate(
         for row in group
         if (stored := valid[row.pk]) is not None
     }
-    trial = kept_past.Trial(full_only=True)
+    trial = kept_past.Trial(full_only=True, call="full")
     if (
         changed
         and max(row.target_date for row in changed) >= known_at.astimezone(kept_past.ZONE).date()

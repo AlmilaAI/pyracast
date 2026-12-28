@@ -5,8 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.operations import create_incidents
+from pyracast.local_time import local_day_bounds
 
 from pyracast.method_forecasts import issue, kept_past, past_preparation, past_schedule
 from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
@@ -49,6 +55,11 @@ MINUTE = timedelta(minutes=1)
 NIGHT = REFERENCE - 90 * MINUTE
 
 
+@pytest.fixture(autouse=True)
+def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(past_schedule, "_last", None)
+
+
 @pytest.fixture
 def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
     def build() -> int:
@@ -66,7 +77,6 @@ def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
         return plant.pk
 
     pk = prepared("kept_past_issues", build)
-    settings.PYRACAST_KEPT_PAST = "shadow"
     return Plant.objects.select_related("region__tenant", "current_configuration").get(pk=pk)
 
 
@@ -94,7 +104,7 @@ def _logged(caplog: pytest.LogCaptureFixture) -> list[dict[str, str]]:
 
 
 def _states(caplog: pytest.LogCaptureFixture) -> dict[date, str]:
-    return {date.fromisoformat(line["day"]): line["comparison"] for line in _logged(caplog)}
+    return {date.fromisoformat(line["day"]): line["state"] for line in _logged(caplog)}
 
 
 def _figures(plant: Plant) -> list[object]:
@@ -108,7 +118,6 @@ def _figures(plant: Plant) -> list[object]:
 def test_figures_from_the_kept_past_equal_the_full_calculation(
     plant: Plant,
     monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level("INFO")
@@ -123,32 +132,32 @@ def test_figures_from_the_kept_past_equal_the_full_calculation(
     # Without weather for the days ahead no forecast can judge the pasts yet.
     assert not kept_past.approved()
 
-    figures, states = {}, {}
-    for mode in ("off", "shadow", "on"):
-        if mode == "on":
-            settings.PYRACAST_KEPT_PAST = "shadow"
-            caplog.clear()
-            monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
-            KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=REFERENCE)
-            past_preparation.deliver_past(prepared_row.pk)
-            assert sum("past_judge" in message for message in caplog.messages) == 1
-            assert kept_past.approved()
-        settings.PYRACAST_KEPT_PAST = mode
-        caplog.clear()
-        run_morning_schedule(plant, monkeypatch)
-        figures[mode] = _figures(plant)
-        states[mode] = _states(caplog)
-        MethodIssue.objects.all().delete()
-        MethodCheck.objects.all().delete()
-        MethodSlotJob.objects.all().delete()
-    assert [row[:2] for row in figures["off"]] == [  # type: ignore[index]
+    caplog.clear()
+    run_morning_schedule(plant, monkeypatch)
+    full_figures = _figures(plant)
+    full_states = _states(caplog)
+    MethodIssue.objects.all().delete()
+    MethodCheck.objects.all().delete()
+    MethodSlotJob.objects.all().delete()
+
+    caplog.clear()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=REFERENCE)
+    past_preparation.deliver_past(prepared_row.pk)
+    assert sum("past_judge" in message for message in caplog.messages) == 1
+    assert kept_past.approved()
+
+    caplog.clear()
+    run_morning_schedule(plant, monkeypatch)
+    kept_figures = _figures(plant)
+    kept_states = _states(caplog)
+
+    assert [row[:2] for row in full_figures] == [  # type: ignore[index]
         (day, "issued") for day in (TODAY, TOMORROW, AFTER)
     ]
-    assert figures["off"] == figures["shadow"] == figures["on"]
-    assert states["off"] == {}
-    assert states["shadow"] == {TODAY: "equal", TOMORROW: "equal", AFTER: "miss"}
-    # A day answered by the kept past is not among the calculated ones.
-    assert states["on"] == {}
+    assert full_figures == kept_figures
+    assert full_states == {TODAY: "not_approved", TOMORROW: "not_approved", AFTER: "not_approved"}
+    assert kept_states == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
 
 
 def test_an_outage_of_the_day_is_computed_in_full_and_keeps_the_past(
@@ -161,17 +170,16 @@ def test_an_outage_of_the_day_is_computed_in_full_and_keeps_the_past(
     rows = list(MethodIssue.objects.filter(target_date__gt=TODAY).order_by("target_date"))
     updated(rows, rows[0].capacity)
     assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 2
-    calls = {fields["call"] for fields in _logged(caplog) if fields["state"] == "missing"}
+    calls = {fields["call"] for fields in _logged(caplog) if fields["state"] == "full"}
     assert calls == {"full"}
 
 
 def test_a_past_that_is_gone_before_the_publication_leads_to_a_full_calculation(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Of the morning and of the renewal after it."""
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
-    settings.PYRACAST_KEPT_PAST = "on"
     expected = _figures(plant)
     MethodIssue.objects.all().delete()
     MethodCheck.objects.all().delete()
@@ -249,25 +257,37 @@ def test_preparation_stops_for_live_work_and_goes_on_later(
 
 
 def test_a_record_too_short_for_the_weather_centres_is_not_kept(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    caplog.set_level("INFO")
     short = SimpleNamespace(latest=SimpleNamespace(with_centres=None))
-    monkeypatch.setattr(past_preparation, "prepare_day_past", lambda *_, **__: short)
+    monkeypatch.setattr(past_preparation, "past_maker", lambda *_, **__: lambda _m: short)
     assert _prepare_at_night(monkeypatch).due_at is None
-    assert caplog.messages[-1].endswith("reason=short_record")
     assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
 
 
 def test_a_kept_past_that_cannot_answer_says_why(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from pyracast.shared_correction.centre_version import OPEN_BLEND_V7, prepare_day_past
+    from pyracast.shared_correction.old_readings import last_reading
+
     run_morning_schedule(plant, monkeypatch)
     now = REFERENCE + HOUR
     monkeypatch.setattr(timezone, "now", lambda: now)
     KeptPast.objects.all().delete()
     *_, (source, prepared_inputs, _) = past_preparation._read(plant.pk, now)
-    past_preparation._make(source, prepared_inputs, past_schedule.WITH_CENTRES)
+    day = source.source.day
+    record = prepared_inputs.record_for(day)
+    last = last_reading(record, day, prepared_inputs.unlearnt_hours)
+    past = prepare_day_past(
+        OPEN_BLEND_V7,
+        record,
+        prepared_inputs.centre(day, OPEN_BLEND_V7),
+        day,
+        past_schedule.WITH_CENTRES,
+        last_read=last,
+    )
+    source.keep(past, last)
 
     def reason() -> str:
         assert source.applied(prepared_inputs) is None
@@ -293,3 +313,34 @@ def test_a_locked_past_costs_no_figure_and_no_day(
         run_morning_schedule(plant, monkeypatch)
     assert {fields["state"] for fields in _logged(caplog)} == {"locked"}
     assert [row[1] for row in _figures(plant)] == ["issued"] * 3  # type: ignore[index]
+
+
+def test_judge_matches_full_calculation_with_a_partial_loss_ending_within_an_hour(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    KeptPast.objects.all().delete()
+    member = User.objects.get(username="member-tomorrow")
+    start, end = local_day_bounds(TOMORROW, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 30 * MINUTE)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((start, end),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=75.0,
+    )
+    caplog.set_level("INFO")
+    caplog.clear()
+    after_morning = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: after_morning)
+    row = _prepare_at_night(monkeypatch, now=after_morning)
+    assert row.finished_at == after_morning
+    assert kept_past.approved()
+    assert any("past_judge " in m and "comparison=equal" in m for m in caplog.messages)

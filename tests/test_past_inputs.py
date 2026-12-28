@@ -31,6 +31,11 @@ from tests.support.morning import morning as morning
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture(autouse=True)
+def silent_kept_past() -> None:
+    pass
+
+
 def _columns(reads: CaptureQueriesContext) -> set[tuple[str, str]]:
     # Let PostgreSQL resolve aliases, predicates, subqueries and expanded stars.
     queries = {

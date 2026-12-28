@@ -1,6 +1,6 @@
 """The versions with the runs of the weather centres in the base, corrected by trees and a net."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import cache
@@ -369,6 +369,21 @@ def leaning(day: DayForecast, to: DayForecast, share: float) -> DayForecast:
     )
 
 
+def past_maker(
+    version: str,
+    record: BaseRecord,
+    centre: CentreWeather,
+    day: date,
+    *,
+    fit: Fit | None = None,
+    last_read: date | None = None,
+) -> Callable[[DayMembers], DayPast]:
+    """Prepares each member set of `day` from one shared base of the weather centres."""
+    known = CENTRE_VERSIONS[version]
+    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
+    return lambda members: asked.prepare(members, last_read)
+
+
 def prepare_day_past(
     version: str,
     record: BaseRecord,
@@ -380,9 +395,7 @@ def prepare_day_past(
     last_read: date | None = None,
 ) -> DayPast:
     """With the last reading, also at the level of the year before it."""
-    known = CENTRE_VERSIONS[version]
-    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
-    return asked.prepare(members, last_read)
+    return past_maker(version, record, centre, day, fit=fit, last_read=last_read)(members)
 
 
 def apply_day(

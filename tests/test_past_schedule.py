@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 import pytest
-from django.conf import settings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -24,13 +23,17 @@ from tests.support.refused_tables import locked, revoked
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture(autouse=True)
+def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(past_schedule, "_last", None)
+
+
 @pytest.mark.parametrize("denied", [False, True], ids=["locked", "revoked"])
 def test_an_unavailable_past_costs_no_attempt_or_day(
     morning: Morning, application_role: None, caplog: pytest.LogCaptureFixture, *, denied: bool
 ) -> None:
     morning.hold_previous()
     morning_version(morning)
-    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "on")
     kept_past.approve(morning.plant.pk)
     with (revoked if denied else locked)(KeptPast._meta.db_table):
         morning.cycle(REFERENCE + TICK)
@@ -113,7 +116,6 @@ def test_a_locked_past_is_woken_and_chosen_at_the_next_turn(
 ) -> None:
     now = REFERENCE.replace(hour=2, minute=0)
     morning.now = now
-    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "shadow")
     morning.monkeypatch.setattr(past_schedule, "_last", None)
 
     def chosen() -> list[Candidate]:
@@ -146,7 +148,6 @@ def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> No
         assert len(queries) == 1
         assert KeptPast.objects.filter(due_at=now).count() == expected
         KeptPast.objects.update(due_at=None)
-    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "shadow")
     assert not past_schedule.available(REFERENCE - timedelta(minutes=10))
     assert not past_schedule.available(REFERENCE + timedelta(minutes=39))
     assert past_schedule.available(REFERENCE + timedelta(minutes=40, seconds=1))

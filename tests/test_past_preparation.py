@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 import pytest
-from django.conf import settings
 from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 
@@ -30,8 +29,8 @@ AFTERNOON = REFERENCE + timedelta(hours=8)
 
 
 @pytest.fixture(autouse=True)
-def shadow(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "shadow")
+def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(past_schedule, "_last", None)
 
 
 def _due(morning: Morning) -> KeptPast:
@@ -99,17 +98,14 @@ def test_a_plant_in_other_hands_or_in_the_morning_is_left(morning: Morning) -> N
     assert row.due_at == REFERENCE
 
 
-def test_a_plant_that_cannot_be_forecast_has_nothing_to_prepare(
-    morning: Morning, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level("INFO")
+def test_a_plant_that_cannot_be_forecast_has_nothing_to_prepare(morning: Morning) -> None:
     morning.hold_previous()
     morning.now = AFTERNOON
     row = _due(morning)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
     assert row.due_at is None
-    assert any(message.startswith("past_withheld ") for message in caplog.messages)
+    assert row.finished_at == AFTERNOON
     PlantMethodFacts.objects.all().delete()
     assert past_preparation.prepare_plant(morning.plant.pk, AFTERNOON)
     assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
@@ -150,16 +146,15 @@ def test_after_the_morning_the_past_is_made_from_the_records_a_renewal_reads(
         assert candidate.source.cutoff == REFERENCE
 
 
-def test_in_shadow_the_publication_asks_nothing(morning: Morning) -> None:
+def test_verification_asks_nothing_when_no_past_was_used(morning: Morning) -> None:
     morning.hold_previous()
     candidate, _, _ = past_preparation._read(morning.plant.pk, AFTERNOON)[0]
     assert isinstance(candidate.source, PastInputs)
-    candidate.used = KeptPast(plant=morning.plant)
     trial = kept_past.Trial({TOMORROW: candidate})
     with CaptureQueriesContext(connection) as queries:
         trial.verify()
     assert not queries.captured_queries
-    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "on")
+    candidate.used = KeptPast(plant=morning.plant)
     trial = kept_past.Trial({TOMORROW: candidate})
     with pytest.raises(kept_past.PastChangedError):
         trial.verify()

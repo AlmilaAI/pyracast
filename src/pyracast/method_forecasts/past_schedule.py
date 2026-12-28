@@ -13,7 +13,8 @@ from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHER
 from pyracast.shared_correction.centre_version import DayMembers
 from pyracast.update_clock import in_bid_closing_quiet, in_morning_protection
 
-from .kept_past import FULL_LOOKS, ZONE, enabled, members_key, storage
+from . import kept_past
+from .kept_past import FULL_LOOKS, ZONE, members_key, storage
 from .models import KeptPast
 
 logger = logging.getLogger(__name__)
@@ -133,8 +134,6 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
                 "members": members_key(WITH_CENTRES),
             },
         )
-        if look or cursor.rowcount:
-            logger.info("past_wake morning=%s plants=%s full=%s", today, cursor.rowcount, look)
 
 
 def wake(now: datetime) -> None:
@@ -167,5 +166,7 @@ def waiting(now: datetime) -> QuerySet[KeptPast]:
 
 def available(now: datetime) -> bool:
     return (
-        enabled() and not in_morning_protection(now, LEASE) and not in_bid_closing_quiet(now, LEASE)
+        kept_past.enabled()
+        and not in_morning_protection(now, LEASE)
+        and not in_bid_closing_quiet(now, LEASE)
     )

@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from time import monotonic
 from typing import Any
 
 from django.db import OperationalError, connection
@@ -127,6 +128,7 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
     work = prepared.days if version == OPEN_BLEND_V7 else None
     if work and day in work.applied:
         return work.applied[day][1]
+    started = monotonic()
     result = centre_forecast(
         version,
         prepared.record_for(day),
@@ -138,7 +140,7 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
         **({"keep": work.made} if work else {}),
     )
     if work:
-        work.full[day] = result
+        work.full_seconds[day] = monotonic() - started
     return result
 
 
