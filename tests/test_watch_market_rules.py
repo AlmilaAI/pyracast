@@ -215,7 +215,9 @@ class Runner:
         self.runs: list[dict[str, Any]] = [
             {"id": 1, "updated_at": "01", "display_title": "Market rules watch"}
         ]
-        self.snapshots: dict[int, bytes] = {}
+        self.previous: dict[str, Any] | None = None
+        self.snapshots: dict[str, bytes] = {}
+        self.uploads: list[str] = []
         self.expired: set[int] = set()
         self.issues: list[str] = []
         self.fail_at = -1
@@ -252,25 +254,44 @@ class Runner:
             return json.dumps({"workflow_runs": self.runs}).encode()
         run = int(path.split("/")[1])
         if path.startswith("artifacts/"):
-            return self.snapshots[run]
+            return self.snapshots[self.uploads[run - 1]]
+        if path.startswith(f"runs/{run}/attempts/"):
+            assert self.previous
+            assert self.previous["id"] == run
+            assert path.endswith(f"/{self.previous['run_attempt']}")
+            return json.dumps(self.previous).encode()
+        if path == f"runs/{run}/jobs?filter=all&per_page=100":
+            metadata = self.previous or next(r for r in self.runs if r["id"] == run)
+            jobs = []
+            for attempt in range(1, metadata["run_attempt"] + 1):
+                uploaded = f"gazette-{run}-{attempt}" in self.uploads
+                step = {
+                    "name": "Preserve complete and pending dates even on failure",
+                    "conclusion": "success" if uploaded else "skipped",
+                }
+                jobs.append({"run_attempt": attempt, "steps": [step]})
+            return json.dumps({"jobs": jobs, "total_count": len(jobs)}).encode()
         assert path == f"runs/{run}/artifacts?per_page=100"
-        if run not in self.snapshots:
-            return b'{"artifacts":[]}'
-        artifact = {
-            "id": run,
-            "name": f"gazette-{run}-1",
-            "created_at": f"{run:02}",
-            "expired": run in self.expired,
-            "digest": "sha256:" + hashlib.sha256(self.snapshots[run]).hexdigest(),
-        }
-        return json.dumps({"artifacts": [artifact]}).encode()
+        artifacts = [
+            {
+                "id": i,
+                "name": name,
+                "created_at": f"{i * 2:02}",
+                "expired": run in self.expired,
+                "digest": "sha256:" + hashlib.sha256(self.snapshots[name]).hexdigest(),
+            }
+            for i, name in enumerate(self.uploads, 1)
+            if name.startswith(f"gazette-{run}-") and name in self.snapshots
+        ]
+        return json.dumps({"artifacts": artifacts}).encode()
 
     def store_snapshot(self) -> None:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as z:
             z.writestr("gazette.json", self.file.read_bytes())
         name = json.loads(self.file.read_bytes())["name"]
-        self.snapshots[int(name.split("-")[1])] = buffer.getvalue()
+        self.snapshots[name] = buffer.getvalue()
+        self.uploads.append(name)
         self.file.unlink()
 
     def advance(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,11 +302,19 @@ class Runner:
                     "id": 2,
                     "display_title": "Gazette coverage",
                     "updated_at": "02",
+                    "created_at": "2026-12-27T15:15:00Z",
                     "run_attempt": 1,
                     "conclusion": "failure",
                 },
                 {"id": 3, "display_title": "Gazette preview", "updated_at": "03"},
-                {"id": 4, "display_title": "Gazette coverage", "updated_at": "04"},
+                {
+                    "id": 4,
+                    "display_title": "Gazette coverage",
+                    "updated_at": "04",
+                    "run_attempt": 1,
+                    "conclusion": "failure",
+                    "created_at": "2026-12-28T15:15:00Z",
+                },
             ]
         )
         monkeypatch.setenv("GITHUB_RUN_ID", "4")
@@ -461,7 +490,7 @@ def test_damaged_artifact_blocks_replacement(
 ) -> None:
     assert run_at(monkeypatch, "2026-12-28T09:15") == 0
     runner.advance(monkeypatch)
-    runner.snapshots[2] = b"damaged"
+    runner.snapshots["gazette-2-1"] = b"damaged"
     assert run_at(monkeypatch, "2026-12-29T09:15") == 1
     assert not runner.file.exists()
 
@@ -472,6 +501,7 @@ def test_watch_upload_survives_failure_but_never_a_preview() -> None:
     job = workflow["jobs"]["watch"]
     assert job["permissions"]["actions"] == "read"
     upload = job["steps"][-1]
+    assert upload["name"] == cp.UPLOAD_STEP
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert "!cancelled() && !inputs.dry_run" in upload["if"]
     assert upload["with"]["retention-days"] == 30
@@ -493,6 +523,7 @@ def test_a_large_issue_scans_every_link_once_and_reruns_without_duplicates(
     assert len(runner.urls) == 7
     assert len(runner.receipt(day)["links"]) == 140
     runner.advance(monkeypatch)
+    runner.previous = runner.runs.pop()
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
     assert run_at(monkeypatch, "2026-12-28T18:15") == 0
     assert len(runner.issues) == 140
@@ -581,6 +612,80 @@ def test_lost_successful_checkpoint_blocks_fallback_to_an_older_upload(
     if lost == "expired":
         runner.expired.add(4)
     else:
-        del runner.snapshots[4]
+        del runner.snapshots["gazette-4-1"]
     assert run_at(monkeypatch, "2026-12-30T09:15") == 1
+    assert not runner.file.exists()
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_same_run_reruns_keep_the_late_supplement_until_read(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch, recovery: bool
+) -> None:
+    day = "2026-12-22"
+    supplement = f"{day}&mukerrer=1"
+    assert run_at(monkeypatch, "2026-12-27T18:15") == 0
+    runner.advance(monkeypatch)
+    if recovery:
+        monkeypatch.setenv("RECOVER_FROM", day)
+    runner.pages[day] = index(day, supplements=1)
+    runner.pages[supplement] = b""
+    assert run_at(monkeypatch, "2026-12-28T18:15") == 1
+    runner.store_snapshot()
+    runner.previous = runner.runs.pop()
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    runner.pages[day] = b""
+    runner.urls.clear()
+    assert run_at(monkeypatch, "2026-12-28T18:30") == 1
+    assert any(url.endswith(supplement) for url in runner.urls)
+    assert runner.receipt(day)["editions"] == [1]
+    assert runner.receipt(day)["checked"] is None
+    runner.store_snapshot()
+    runner.previous.update(run_attempt=2, updated_at="06")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "3")
+    runner.pages[day] = index(day)
+    runner.pages[supplement] = index(day, "Elektrik Piyasası", edition=1)
+    assert run_at(monkeypatch, "2026-12-28T19:00") == 0
+    assert runner.receipt(day)["checked"] == "2026-12-28"
+    assert "20261222M1-1.pdf" in runner.issues[0]
+
+
+@pytest.mark.parametrize("same_run", [False, True])
+def test_interrupted_first_run_rescans_its_window_after_a_skipped_day(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch, same_run: bool
+) -> None:
+    first = {
+        "id": 2,
+        "display_title": "Gazette coverage",
+        "run_attempt": 1,
+        "conclusion": "failure",
+        "created_at": "2026-12-27T22:15:00Z",
+        "updated_at": "2026-12-27T22:16:00Z",
+    }
+    if same_run:
+        runner.previous = first
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    else:
+        runner.runs.append(first)
+        monkeypatch.setenv("GITHUB_RUN_ID", "4")
+    assert run_at(monkeypatch, "2026-12-30T09:15") == 0
+    assert {url.split("tarih=")[1] for url in runner.urls} == {
+        f"2026-12-{day}" for day in range(22, 31)
+    }
+    assert json.loads(runner.file.read_bytes())["days"]["2026-12-24"]["checked"] == "2026-12-30"
+
+
+def test_lost_red_upload_cannot_be_mistaken_for_a_checkout_failure(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_at(monkeypatch, "2026-12-27T18:15") == 0
+    runner.advance(monkeypatch)
+    runner.pages["2026-12-22"] = index("2026-12-22", supplements=1)
+    runner.pages["2026-12-22&mukerrer=1"] = b""
+    assert run_at(monkeypatch, "2026-12-28T18:15") == 1
+    runner.store_snapshot()
+    del runner.snapshots["gazette-4-1"]
+    monkeypatch.setenv("GITHUB_RUN_ID", "6")
+    runner.urls.clear()
+    assert run_at(monkeypatch, "2026-12-29T09:15") == 1
+    assert not runner.urls
     assert not runner.file.exists()

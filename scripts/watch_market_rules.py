@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING or __package__:
     from scripts import gazette_checkpoint as cp
@@ -27,7 +26,6 @@ else:
     import gazette_checkpoint as cp
 
 USER_AGENT = "pyracast-market-rule-watch/1.0 (+https://pyracast.app)"
-ISTANBUL = ZoneInfo("Europe/Istanbul")
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "market-rules"
 GAZETTE = "https://www.resmigazete.gov.tr"
@@ -487,21 +485,22 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--today", help="Preview the final pass on an Istanbul date (YYYY-MM-DD).")
     parser.add_argument("--dry-run", action="store_true", help="Print findings without writes.")
     args = parser.parse_args(arguments)
-    now = datetime.now(ISTANBUL)
+    now = datetime.now(cp.ISTANBUL)
     if args.today:
         if not args.dry_run:
             parser.error("--today requires --dry-run")
-        now = datetime.fromisoformat(f"{args.today}T18:15").replace(tzinfo=ISTANBUL)
+        now = datetime.fromisoformat(f"{args.today}T18:15").replace(tzinfo=cp.ISTANBUL)
     print(f"{now.isoformat()} schedule={os.getenv('SCHEDULE')} client={USER_AGENT}")
     try:
         history: dict[date, cp.Receipt] = {}
-        if start := os.getenv("RECOVER_FROM"):
+        start = os.getenv("RECOVER_FROM")
+        if start and (args.dry_run or os.getenv("GITHUB_RUN_ATTEMPT", "1") == "1"):
             first = date.fromisoformat(start)
             if first > now.date():
                 raise ValueError("recovery date is in the future")
             history[first] = cp.Receipt()
         elif not args.dry_run or (os.getenv("GITHUB_RUN_ID") and not args.today):
-            history = cp.restore()
+            history = cp.restore(dry_run=args.dry_run)
         errors = run_watch(now, history, dry_run=args.dry_run)
     except Exception as exc:
         errors = [f"{now.date()} checkpoint failed: {exc}"]

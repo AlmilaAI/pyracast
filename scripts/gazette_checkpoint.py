@@ -7,14 +7,17 @@ import subprocess
 import time
 import zipfile
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
+ISTANBUL = ZoneInfo("Europe/Istanbul")
 WINDOW = 7
 CATCH_UP = 7
 CHECKPOINT = Path("gazette.json")
 WRITE_TITLE = "Gazette coverage"
+UPLOAD_STEP = "Preserve complete and pending dates even on failure"
 
 
 @dataclass
@@ -120,28 +123,64 @@ def download(artifact: dict[str, Any]) -> dict[date, Receipt]:
         return decode(archive.read(CHECKPOINT.name), name)
 
 
+def check_missing_uploads(run: dict[str, Any], after: int) -> None:
+    run_id = run["id"]
+    if run["conclusion"] == "success":
+        raise ValueError(f"missing checkpoint from run {run_id}")
+    # A red watch can still have a successful upload. Losing it requires recovery.
+    data = json.loads(api(f"runs/{run_id}/jobs?filter=all&per_page=100"))
+    if data["total_count"] > len(data["jobs"]):
+        raise ValueError(f"incomplete job history for run {run_id}")
+    for job in data["jobs"]:
+        attempt = job["run_attempt"]
+        if after < attempt <= run["run_attempt"] and any(
+            step["name"] == UPLOAD_STEP and step["conclusion"] == "success" for step in job["steps"]
+        ):
+            raise ValueError(f"missing checkpoint gazette-{run_id}-{attempt}")
+    print(f"WARNING: no upload from run {run_id} attempt {run['run_attempt']}")
+
+
 def run_checkpoint(run: dict[str, Any]) -> dict[str, Any] | None:
     run_id = run["id"]
     artifacts = json.loads(api(f"runs/{run_id}/artifacts?per_page=100"))["artifacts"]
     by_name: dict[str, dict[str, Any]] = {artifact["name"]: artifact for artifact in artifacts}
     for attempt in range(run["run_attempt"], 0, -1):
-        name = f"gazette-{run_id}-{attempt}"
-        if name in by_name:
-            return by_name[name]
-        if run["conclusion"] == "success":
-            raise ValueError(f"missing checkpoint {name}")
+        if artifact := by_name.get(f"gazette-{run_id}-{attempt}"):
+            if attempt < run["run_attempt"]:
+                check_missing_uploads(run, attempt)
+            return artifact
+    check_missing_uploads(run, 0)
     return None
 
 
-def restore() -> dict[date, Receipt]:
+def bootstrap(runs: list[dict[str, Any]]) -> dict[date, Receipt]:
+    if len(runs) >= 100 or not any(r["display_title"] == "Market rules watch" for r in runs):
+        raise ValueError("no checkpoint in available run history")
+    starts = [r["created_at"] for r in runs if r["display_title"] == WRITE_TITLE]
+    if not starts:
+        return {}
+    first = datetime.fromisoformat(min(starts)).astimezone(ISTANBUL).date()
+    print(f"WARNING: scanning the missed startup window from {window(first)[-1]}")
+    return {day: Receipt() for day in window(first)}
+
+
+def restore(*, dry_run: bool) -> dict[date, Receipt]:
     path = "workflows/market-rules-watch.yml/runs?branch=main&status=completed&per_page=100"
-    runs = json.loads(api(path))["workflow_runs"]
+    completed = json.loads(api(path))["workflow_runs"]
     deadline = time.monotonic() + 45
+    current = os.environ["GITHUB_RUN_ID"]
+    runs = [run for run in completed if str(run["id"]) != current]
+    # An active rerun hides its completed attempts from the completed-runs list.
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    if not dry_run and attempt > 1:
+        previous = json.loads(api(f"runs/{current}/attempts/{attempt - 1}"))
+        if str(previous["id"]) != current or previous["run_attempt"] != attempt - 1:
+            raise ValueError(f"mismatched prior attempt for run {current}")
+        runs.append(previous)
     latest = None
-    missing = None
     for run in sorted(runs, key=lambda r: r["updated_at"], reverse=True):
         run_id = str(run["id"])
-        if run_id == os.environ["GITHUB_RUN_ID"] or run["display_title"] != WRITE_TITLE:
+        if run["display_title"] != WRITE_TITLE:
             continue
         # A rerun can update the run long after its last upload.
         if latest and run["updated_at"] < latest["created_at"]:
@@ -150,18 +189,12 @@ def restore() -> dict[date, Receipt]:
             raise TimeoutError(f"checkpoint lookup at run {run_id}")
         artifact = run_checkpoint(run)
         if artifact is None:
-            if run["conclusion"] not in {"cancelled", "skipped"}:
-                missing = run_id
-                print(f"WARNING: no checkpoint from run {run_id}")
-        elif not latest or (artifact["created_at"], artifact["id"]) > (
+            continue
+        if not latest or (artifact["created_at"], artifact["id"]) > (
             latest["created_at"],
             latest["id"],
         ):
             latest = artifact
     if latest:
         return download(latest)
-    if missing:
-        raise ValueError(f"missing checkpoint from run {missing}")
-    if len(runs) >= 100 or not any(r["display_title"] == "Market rules watch" for r in runs):
-        raise ValueError("no checkpoint in available run history")
-    return {}
+    return bootstrap(runs)
