@@ -969,18 +969,32 @@ def test_a_partial_record_does_not_explain_a_late_full_stop(
     assert len(site.questions()) == int(verdict == "asked")
 
 
-def test_visibility_and_replay_cannot_reopen_an_expired_question(site: StandingPlant) -> None:
-    site.measure(MONDAY, range(10, 13))
+@pytest.mark.parametrize("hidden", [False, True])
+def test_visibility_and_replay_cannot_reopen_an_expired_question(
+    site: StandingPlant, hidden: bool
+) -> None:
+    site.measure(MONDAY, range(10, 13), missing=[15])
     site.judge()
     [card] = site.questions()
     before = StopDecision.objects.values().get()
+    replay_at = card.observed_through + 8 * DAY
+    retired_at = timezone.now() if hidden else replay_at
     address = site.system.member.email
-    only_pyracast_looks(site.system)
-    settle_unseen_stop_questions(timezone.now())
-    site.clock(card.observed_through + 8 * DAY)
-    User.objects.filter(pk=site.system.member.pk).update(email=address)
+    if hidden:
+        only_pyracast_looks(site.system)
+        settle_unseen_stop_questions(timezone.now())
+        assert site.questions() == []
+    site.clock(replay_at)
+    if hidden:
+        User.objects.filter(pk=site.system.member.pk).update(email=address)
+    # A late reading after production resumed triggers a replay without changing the stop.
     site.measure(MONDAY, range(10, 13))
+    assert site.marks()[0] == site.at(MONDAY, 15)
     site.judge()
+    assert site.marks() == (None, None)
+    card.refresh_from_db()
+    assert (card.retired_at, card.revision) == (retired_at, 1)
+    assert StopDecision.objects.values().get() == before
     settle_unseen_stop_questions(timezone.now())
     assert site.questions() == []
     assert StopDecision.objects.values().get() == before
