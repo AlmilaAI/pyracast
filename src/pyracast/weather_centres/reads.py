@@ -73,7 +73,7 @@ _QUERY_LIMIT = timedelta(seconds=2)
 # By the last look for the run's day.
 CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
 # WeatherNext runs initialised on or after the day before their valid day never enter history.
-_AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
+WEATHERNEXT_AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
 # The earlier of two days supplied by the same initialisation has separate point coverage.
 FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
 # Primary arrivals exclude WeatherNext's earlier-day renewals except 06 UTC, whose only day is that.
@@ -84,7 +84,7 @@ SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta
 
 def _runs_of_the_morning() -> QuerySet[CentreRun]:
     """Keep only morning runs in correction history."""
-    return CentreRun.objects.exclude(_AFTER_MORNING)
+    return CentreRun.objects.exclude(WEATHERNEXT_AFTER_MORNING)
 
 
 def versioned_runs() -> QuerySet[CentreRun]:
@@ -112,8 +112,8 @@ def runs_by_day(
     elif include_bid:
         target = Q(day=last) & ~SAME_DAY_ONLY
     else:
-        target = Q(day=last) & ~_AFTER_MORNING
-    history = CAME_IN_TIME & ~_AFTER_MORNING
+        target = Q(day=last) & ~WEATHERNEXT_AFTER_MORNING
+    history = CAME_IN_TIME & ~WEATHERNEXT_AFTER_MORNING
     held = versioned_runs().filter(
         target | history,
         source=source,

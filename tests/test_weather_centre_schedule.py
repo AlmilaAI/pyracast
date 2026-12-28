@@ -29,6 +29,7 @@ from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNe
 from pyracast.weather_centres.reading import order, roads
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.runs import (
+    FIRST_WEATHERNEXT_DAY,
     HOSTED_MODELS,
     Road,
     Run,
@@ -459,6 +460,28 @@ def test_held_is_judged_from_stored_rows_never_from_state_table(
     assert collection.next_run(now) == run
     deliver(run)
     assert CentreRun.objects.filter(source=run.source, starts_at=run.starts_at).exists()
+
+
+def test_dispatch_skips_live_only_runs_in_history() -> None:
+    now = datetime(2026, 12, 24, 1, tzinfo=UTC)
+    first = FIRST_WEATHERNEXT_DAY
+    older = first - ONE_DAY
+    maps = {morning_run(older), evening_run(older), ensemble_run(older), icon_run(DAY)}
+    points = {cloud_run(older), *weathernext_runs(first), bid_run(DAY)}
+    expired = {icon_run(first), bid_run(first), *weathernext_runs(older)}
+    CentreRun.objects.bulk_create(
+        [
+            CentreRun(
+                source=run.source, starts_at=run.starts_at, day=run.day, gap="missing", read_at=now
+            )
+            for run in maps | points | expired
+        ]
+    )
+
+    recorded, primary, _ = collection._load_centre_runs(now, older)
+
+    assert set(recorded) == maps
+    assert set(primary) == points
 
 
 def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast(

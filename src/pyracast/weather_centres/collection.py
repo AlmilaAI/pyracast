@@ -73,7 +73,12 @@ from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
-from .reads import CAME_IN_TIME, FOR_TODAY, habits_by_cycle, same_at_every_shared_point
+from .reads import (
+    CAME_IN_TIME,
+    WEATHERNEXT_AFTER_MORNING,
+    habits_by_cycle,
+    same_at_every_shared_point,
+)
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
@@ -311,8 +316,13 @@ def _load_centre_runs(
     now: datetime, first: date
 ) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
     today_start = morning_of(now).date()
+    live_only = (
+        Q(source=Source.ICON)
+        | WEATHERNEXT_AFTER_MORNING
+        | Q(source=Source.WEATHERNEXT, day__lt=FIRST_WEATHERNEXT_DAY)
+    )
     rows = (
-        CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
+        CentreRun.objects.filter(~live_only | Q(day__gte=today_start), day__gte=first)
         .annotate(
             in_time=CAME_IN_TIME,
             raw_points=Case(
@@ -520,6 +530,8 @@ def _due_runs_with_mode(
     def wanted(run: Run) -> bool:
         if run.source in HOSTED_SOURCES:
             return _hosted_wanted(run, active_points, hosted_covered, now, store_open=store_open)
+        if run.source not in POINT_SOURCES:
+            return run not in on_record
         if run == bid_run(run.day):
             return _bid_wanted(run, active_points, point_rows, earlier, boxes, now)
         if run in (evening, afternoon) or (
@@ -529,12 +541,10 @@ def _due_runs_with_mode(
                 return True
             if run == afternoon:
                 return False
-        if run.source in POINT_SOURCES:
-            if _past(run, now):
-                return False
-            cover = point_rows.get(run, Coverage())
-            return not cover.archive_gap and bool(active_points - cover.points - cover.gaps)
-        return run not in on_record
+        if _past(run, now):
+            return False
+        cover = point_rows.get(run, Coverage())
+        return not cover.archive_gap and bool(active_points - cover.points - cover.gaps)
 
     live = [run for run in _wanted(now, in_time) if wanted(run)]
     history = [run for run, _points in past_work(now, active_points, point_rows, boxes=boxes)]
