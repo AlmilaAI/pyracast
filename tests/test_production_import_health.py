@@ -570,8 +570,7 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             "interrupted_label": "Kesintiye uğrayan üretim içe aktarmalar\u0131",
             "failed_label": "Başar\u0131s\u0131z üretim içe aktarmalar\u0131",
             "failed_help": (
-                "Bir üretim dosyas\u0131 deneme s\u0131n\u0131r\u0131na ulaşarak durdu. "
-                "Santrali aç\u0131n."
+                "Bir üretim dosyas\u0131 yeniden denenmeyecek şekilde durdu. Santrali aç\u0131n."
             ),
             "action_label": "Üretim içe aktarmalar\u0131n\u0131 incele",
             "heading": "Üretim içe aktarmalar\u0131",
