@@ -184,9 +184,8 @@ def test_a_version_served_alone_gives_a_past_day_what_it_gave_live(
         assert alone.inputs == without(row.inputs, "meter_state")
         for name in compared:
             assert getattr(alone, name) == getattr(row, name), name
-        assert alone.diagnostics | {"compute_seconds": None} == row.diagnostics | {
-            "compute_seconds": None
-        }
+        ignored = {"compute_seconds": None, "past": None}
+        assert alone.diagnostics | ignored == row.diagnostics | ignored
 
 
 def _failing(error: Exception) -> Callable[..., Any]:

@@ -1246,6 +1246,7 @@
   ["method_forecasts_keptpast", "build", "6", "bytea", "0", "true", "", "", "", "", "", "x", ""],
   ["method_forecasts_keptpast", "dispatched_at", "11", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["method_forecasts_keptpast", "due_at", "10", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
+  ["method_forecasts_keptpast", "finished_at", "14", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["method_forecasts_keptpast", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
   ["method_forecasts_keptpast", "inputs", "7", "bytea", "0", "true", "", "", "", "", "", "x", ""],
   ["method_forecasts_keptpast", "last_read", "5", "date", "0", "false", "", "", "", "", "", "p", ""],

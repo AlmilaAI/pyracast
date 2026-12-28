@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import cached_property
@@ -130,8 +130,9 @@ class WeatherSite:
 @dataclass
 class DayCalculations:
     made: dict[date, DayPast] = field(default_factory=dict)
-    full: dict[date, DayForecast] = field(default_factory=dict)
     applied: dict[date, tuple[Calculation, DayForecast]] = field(default_factory=dict)
+    source: dict[date, str] = field(default_factory=dict)
+    keep: bool = True
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,17 @@ class Prepared:
     def centre(self, day: date, version: str) -> CentreWeather:
         """What the version reads of the weather centres for the day."""
         return centre_weather({source: self._source(source, day) for source in sources_of(version)})
+
+    def centre_on(self, day: date, version: str, dates: Collection[date]) -> CentreWeather:
+        """What the version reads of the weather centres on `dates`, without unpacking history."""
+        wanted = frozenset(dates)
+
+        def on_dates(source: Source) -> SourceReading:
+            reading = self._source(source, day)
+            runs = [run for run in reading.runs if run.day in wanted]
+            return type(reading)(runs, reading.site)
+
+        return centre_weather({source: on_dates(source) for source in sources_of(version)})
 
     def history_centres(self, day: date, last: date, version: str) -> list[tuple[int, str]]:
         return sorted(

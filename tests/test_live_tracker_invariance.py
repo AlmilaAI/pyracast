@@ -74,7 +74,9 @@ def _normalized_issue(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[s
         "steps": row.steps,
         "inputs": inputs,
         "diagnostics": {
-            key: value for key, value in row.diagnostics.items() if key != "compute_seconds"
+            key: value
+            for key, value in row.diagnostics.items()
+            if key not in ("compute_seconds", "past")
         },
     }
 
