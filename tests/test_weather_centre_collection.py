@@ -44,8 +44,13 @@ from pyracast.weather_centres.schedule import GAP_AFTER
 from pyracast.weather_centres.values import Values, digest, packed
 from tests.support import weather_centres as recorded
 from tests.support.api import verified_admin
-from tests.support.method_issues import open_point_feed
-from tests.support.weather_centres import ENSEMBLE_RUN, MET_OFFICE_RUN, CentreStores, deliver
+from tests.support.weather_centres import (
+    ENSEMBLE_RUN,
+    MET_OFFICE_RUN,
+    CentreStores,
+    deliver,
+    live_point_feed,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -66,7 +71,7 @@ def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def feed() -> None:
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
 
 
 @pytest.fixture
@@ -391,6 +396,7 @@ def test_one_run_is_read_at_a_time(
     assert asked.asked == []
 
 
+@pytest.mark.usefixtures("feed")
 def test_run_is_kept_with_its_provenance(
     at: Callable[[datetime], None], roads: Callable[..., Roads]
 ) -> None:
@@ -418,6 +424,7 @@ def test_run_is_kept_with_its_provenance(
     assert asked.asked == [(Road.AZURE, round(MOST_SECONDS / 3), False)]
 
 
+@pytest.mark.usefixtures("feed")
 def test_run_read_again_keeps_the_first_values(
     at: Callable[[datetime], None], roads: Callable[..., Roads], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -436,6 +443,7 @@ def test_run_read_again_keeps_the_first_values(
     assert CentreRun.objects.get().sha256 == digest(answer(run).content)
 
 
+@pytest.mark.usefixtures("feed")
 def test_worker_that_ends_in_the_middle_leaves_the_run_to_the_next(
     at: Callable[[datetime], None],
     roads: Callable[..., Roads],
@@ -457,6 +465,7 @@ def test_worker_that_ends_in_the_middle_leaves_the_run_to_the_next(
 
 
 @pytest.mark.parametrize("first", [NOT_READY, "invalid_provider_schema", "provider_request_failed"])
+@pytest.mark.usefixtures("feed")
 def test_second_road_serves_what_the_first_refuses(
     at: Callable[[datetime], None], roads: Callable[..., Roads], first: str
 ) -> None:
@@ -473,6 +482,7 @@ def test_second_road_serves_what_the_first_refuses(
     ]
 
 
+@pytest.mark.usefixtures("feed")
 def test_third_road_serves_when_first_two_refuse(
     at: Callable[[datetime], None], roads: Callable[..., Roads]
 ) -> None:
@@ -500,6 +510,7 @@ def test_third_road_serves_when_first_two_refuse(
         ("provider_request_failed", NOT_READY, 3, None),
     ],
 )
+@pytest.mark.usefixtures("feed")
 def test_gap_is_kept_only_when_no_road_will_have_the_run(
     at: Callable[[datetime], None],
     roads: Callable[..., Roads],
@@ -517,6 +528,7 @@ def test_gap_is_kept_only_when_no_road_will_have_the_run(
 
 
 @pytest.mark.parametrize("days", [0, 200])
+@pytest.mark.usefixtures("feed")
 def test_run_that_came_after_the_last_look_is_kept_with_its_true_time(
     at: Callable[[datetime], None], roads: Callable[..., Roads], days: int
 ) -> None:
@@ -534,6 +546,7 @@ def test_run_that_came_after_the_last_look_is_kept_with_its_true_time(
 
 
 @pytest.mark.parametrize(("minute", "seconds"), [(46, 160), (48, 120)])
+@pytest.mark.usefixtures("feed")
 def test_morning_waits_on_one_road_and_ends_at_the_last_look(
     at: Callable[[datetime], None], roads: Callable[..., Roads], minute: int, seconds: int
 ) -> None:
@@ -557,6 +570,7 @@ def test_morning_waits_on_one_road_and_ends_at_the_last_look(
         (ensemble_run(DAY - timedelta(days=1)), MORNING.replace(minute=29)),
     ],
 )
+@pytest.mark.usefixtures("feed")
 def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
     at: Callable[[datetime], None], roads: Callable[..., Roads], run: Run, moment: datetime
 ) -> None:
@@ -568,6 +582,7 @@ def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
     assert asked.asked == []
 
 
+@pytest.mark.usefixtures("feed")
 def test_wait_for_the_database_counts_against_the_last_look(
     at: Callable[[datetime], None], roads: Callable[..., Roads], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -707,6 +722,7 @@ def test_german_run_is_kept_at_the_points_of_the_plants(
 
 
 @pytest.mark.parametrize("failure", [NOT_READY, "invalid_provider_schema"])
+@pytest.mark.usefixtures("feed")
 def test_german_run_is_given_up_after_its_last_look_without_reading_it(
     at: Callable[[datetime], None], roads: Callable[..., Roads], failure: str
 ) -> None:
@@ -728,8 +744,10 @@ def stored(
 ) -> Callable[[Run], CentreRun]:
     """A run as the reader of its own keeps it, from the recorded files."""
 
+    for point in recorded.CLOUD_POINTS:
+        recorded.live_plant(*point)
+
     def store(run: Run) -> CentreRun:
-        monkeypatch.setattr(collection, "_points", lambda _: recorded.CLOUD_POINTS)
         at(last_look(run.day) + timedelta(hours=2))
         with recorded.opened(CentreStores(), monkeypatch):
             deliver(run)
@@ -862,6 +880,7 @@ def test_settings_tell_the_state_of_each_source(at: Callable[[datetime], None]) 
         assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text
 
 
+@pytest.mark.usefixtures("feed")
 def test_ensemble_comes_from_azure_when_google_is_silent_and_amazon_returns_503(
     at: Callable[[datetime], None],
     monkeypatch: pytest.MonkeyPatch,
@@ -890,6 +909,7 @@ def test_ensemble_comes_from_azure_when_google_is_silent_and_amazon_returns_503(
 
 
 @pytest.mark.parametrize("trouble", ["host_down", "ended", "refused"])
+@pytest.mark.usefixtures("feed")
 def test_ensemble_moves_on_to_google_when_azure_token_fails(
     at: Callable[[datetime], None],
     monkeypatch: pytest.MonkeyPatch,
