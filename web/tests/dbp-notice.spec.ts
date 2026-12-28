@@ -21,17 +21,11 @@ const START_TIME = "2027-01-05T07:15:00Z"; // 10:15 Istanbul
 function lossRow(
     start: string,
     end: string | null,
-    {
-        available,
-        out,
-        byDay = false,
-    }: { available: number | null; out: number | null; byDay?: boolean },
+    { available, out }: { available: number | null; out: number | null },
 ) {
     return {
         starts_at: start,
         ends_at: end,
-        starts_by_day: byDay,
-        ends_by_day: byDay && end !== null,
         available_mw: available,
         unavailable_mw: out,
     };
@@ -209,7 +203,7 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
     expect(await accessibilityViolations(page)).toEqual([]);
 });
 
-test("English aggregator and possible cards show plain wording and omit midnight for partial outages", async ({
+test("English aggregator and possible cards show plain wording and exact hours for partial outages", async ({
     page,
 }) => {
     const base = {
@@ -234,8 +228,8 @@ test("English aggregator and possible cards show plain wording and omit midnight
         title: "Planned inverter work",
         notes: "",
         planned: true,
-        starts_at: "2027-01-05T21:00:00Z", // 2027-01-06 00:00 Istanbul
-        ends_at: "2027-01-06T21:00:00Z", // 2027-01-07 00:00 Istanbul
+        starts_at: "2027-01-06T07:00:00Z", // 2027-01-06 10:00 Istanbul
+        ends_at: "2027-01-06T10:00:00Z", // 2027-01-06 13:00 Istanbul
         dbp_notice: {
             certainty: "required",
             filer: "aggregator",
@@ -245,10 +239,9 @@ test("English aggregator and possible cards show plain wording and omit midnight
             planned: true,
             overlaps: false,
             rows: [
-                lossRow("2027-01-05T21:00:00Z", "2027-01-06T21:00:00Z", {
+                lossRow("2027-01-06T07:00:00Z", "2027-01-06T10:00:00Z", {
                     available: 15,
                     out: 30,
-                    byDay: true,
                 }),
             ],
         },
@@ -280,7 +273,7 @@ test("English aggregator and possible cards show plain wording and omit midnight
     const cards = page.locator('[data-dbp-notice="card"]');
     await expect(cards).toHaveCount(2);
 
-    // Aggregator card: notifies aggregator, omits announcement link, no 00:00:00 midnight.
+    // Aggregator card: notifies aggregator, omits announcement link, shows exact start and end hours.
     await expect(cards.nth(0)).toContainText(
         "About 30 MW is out in this outage.",
     );
@@ -289,8 +282,8 @@ test("English aggregator and possible cards show plain wording and omit midnight
     );
     await expect(cards.nth(0).getByRole("link")).toHaveCount(0);
     await cards.nth(0).locator("summary").click();
-    await expect(cards.nth(0)).toContainText("06/01/2027 — enter hour on DBP");
-    await expect(cards.nth(0)).not.toContainText("00:00:00");
+    await expect(cards.nth(0)).toContainText("06/01/2027 10:00:00");
+    await expect(cards.nth(0)).toContainText("06/01/2027 13:00:00");
 
     // Possible card: plain conditional sentence + announcement link.
     await expect(cards.nth(1)).toContainText(

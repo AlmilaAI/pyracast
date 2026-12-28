@@ -29,10 +29,10 @@ import {
     UnconfirmedError,
 } from "@/lib/api/errors";
 import type { Loaded } from "@/lib/api/query";
-import { fromPlantDay, plantDay, toPlantInput } from "@/lib/format/time";
+import { plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useAttempt } from "@/lib/idempotency";
-import { firstEnd, isAhead, lastDayOf, returnOpen } from "@/lib/outage-days";
+import { firstEnd, isAhead, returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { ActionForm, useWriteErrorMessage, type Submitted } from "@/ui/form";
 import { routes } from "@/lib/routes";
@@ -71,11 +71,7 @@ import {
     startOfCurrentMinute,
 } from "./outage/outage-time";
 import { useOutageTitle } from "./outage/outage-title";
-import {
-    RETURN_DAY_FIELD,
-    PartialReturnFields,
-    partialReturn,
-} from "./outage/return-fields";
+import { PartialReturnFields, partialReturn } from "./outage/return-fields";
 
 export type LossProps = {
     surface: "forecast" | "outages";
@@ -114,21 +110,18 @@ type LossFormProps = Pick<LossProps, "scope" | "timezone" | "onChanged"> & {
 };
 
 function NewEndFields({ row, timezone }: { row: OutageRow; timezone: string }) {
-    const partial = isPartial(row.effect);
     const [suggested] = useState(() =>
         row.ends_at && isAhead(row.ends_at)
             ? row.ends_at
-            : firstEnd(row.starts_at, partial, timezone, Date.now()),
+            : firstEnd(row.starts_at, timezone, Date.now()),
     );
     const [choice, setChoice] = useState<EndChoice>("given");
     const [text, setText] = useState(() => toPlantInput(suggested, timezone));
     return (
         <EndFields
-            partial={partial}
             // Beside a question another button says that the end is not known.
             required={row.open_loss_question !== null}
             timezone={timezone}
-            starts={row.starts_at}
             ends={toInstant(text, timezone)}
             text={text}
             original={suggested}
@@ -152,7 +145,7 @@ function LossForm({
     const t = useTranslations("OpenLosses");
     const outages = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
-    const byDay = isPartial(row.effect);
+    const partial = isPartial(row.effect);
     const [openedAt] = useState(startOfCurrentMinute);
     const attempt = useAttempt<ReturnType<typeof contentOf>>();
     const [largeUpdate, setLargeUpdate] = useState<{
@@ -206,12 +199,11 @@ function LossForm({
                     ...recordedValues(row),
                     ends_at: statedEnd(data, outages, {
                         starts: row.starts_at,
-                        partial: byDay,
                         timezone,
                     }),
                 },
             };
-        if (byDay) return partialReturn(data, row, timezone, t);
+        if (partial) return partialReturn(data, row, timezone, t, outages);
         const time = pastInstant(data, timezone, outages);
         if (!time) throw new DisplayError(outages("chooseEndTime"));
         if (Date.parse(time) <= Date.parse(row.starts_at))
@@ -234,11 +226,7 @@ function LossForm({
                     }
                     onEditDate={() => {
                         setLargeUpdate(null);
-                        focusFirst(
-                            byDay && form === "return"
-                                ? RETURN_DAY_FIELD
-                                : 'input[name="ends_at"]',
-                        );
+                        focusFirst('input[name="ends_at"]');
                     }}
                 />
             )}
@@ -269,15 +257,14 @@ function LossForm({
             >
                 {form === "end" ? (
                     <NewEndFields row={row} timezone={timezone} />
-                ) : byDay ? (
+                ) : partial ? (
                     <PartialReturnFields
                         outage={row}
                         direct={direct}
                         timezone={timezone}
-                        suggestedDay={
+                        suggestedAt={
                             row.open_loss_question === "meter_contradiction"
-                                ? row.open_loss_contradiction
-                                      ?.suggested_return_on
+                                ? row.open_loss_contradiction?.starts_at
                                 : null
                         }
                     />
@@ -286,6 +273,7 @@ function LossForm({
                         label={t("productionResumedAt")}
                         timezone={timezone}
                         filledFrom={openedAt}
+                        after={row.starts_at}
                     />
                 )}
             </ActionForm>
@@ -427,18 +415,20 @@ function useReturnReceipt(
 
 function lossState(
     row: OutageRow,
-    since: string,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
     units: ReturnType<typeof usePlantUnits>,
     timezone: string,
 ) {
-    if (row.effect === "plant_stopped")
-        return t("stoppedState", {
-            since: format
-                .time(row.starts_at, timezone)
-                .replaceAll(" ", "\u00a0"),
-        });
+    const midnight =
+        isPartial(row.effect) &&
+        toPlantInput(row.starts_at, timezone).endsWith("T00:00");
+    const since = (
+        midnight
+            ? format.date(row.starts_at, timezone)
+            : format.time(row.starts_at, timezone)
+    ).replaceAll(" ", "\u00a0");
+    if (row.effect === "plant_stopped") return t("stoppedState", { since });
     return row.effect === "stations_out"
         ? t("stationsState", {
               numbers: row.stations_out.join(", "),
@@ -456,18 +446,16 @@ function lossState(
 }
 
 function endState(
-    { effect, ends_at }: OutageRow,
+    { ends_at }: OutageRow,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
     timezone: string,
 ) {
     if (!ends_at || !isAhead(ends_at)) return null;
-    const end = isPartial(effect)
-        ? t("lastDayState", {
-              day: format.day(lastDayOf(ends_at, timezone)),
-          })
-        : t("endState", { time: format.time(ends_at, timezone) });
-    return end.replaceAll(" ", "\u00a0");
+    return t("endState", { time: format.time(ends_at, timezone) }).replaceAll(
+        " ",
+        "\u00a0",
+    );
 }
 
 function contradictionText(
@@ -529,17 +517,17 @@ function ranOverQuestion(
     format: ReturnType<typeof useFormat>,
     timezone: string,
 ) {
+    const time = format.time(row.ends_at, timezone).replaceAll(" ", "\u00a0");
     if (row.effect === "plant_stopped")
-        return t("countedRunningQuestion", {
-            time: format.time(row.ends_at, timezone).replaceAll(" ", "\u00a0"),
-        });
+        return t("countedRunningQuestion", { time });
     if (row.effect === "reduced_capacity")
-        return t("countedBackPanelsQuestion");
+        return t("countedBackPanelsQuestion", { time });
     return inline
-        ? t("countedBackQuestion")
+        ? t("countedBackQuestion", { time })
         : t("countedBackStationsQuestion", {
               numbers: row.open_loss_stations_back.join(", "),
               count: row.open_loss_stations_back.length,
+              time,
           });
 }
 
@@ -877,9 +865,13 @@ export function OpenLossCheck({
         }
     }
     function returnAll(row: OutageRow) {
-        const suggested = row.open_loss_contradiction?.suggested_return_on;
-        const ends_at = suggested && fromPlantDay(suggested, timezone);
-        if (ends_at) void confirmReturn(row, ends_at, "meter_contradiction");
+        const suggested = row.open_loss_contradiction?.starts_at;
+        if (
+            suggested &&
+            !isAhead(suggested) &&
+            Date.parse(suggested) > Date.parse(row.starts_at)
+        )
+            void confirmReturn(row, suggested, "meter_contradiction");
         else start({ kind: "editing", form: "return", row, direct });
     }
 
@@ -940,9 +932,8 @@ export function OpenLossCheck({
             form,
             onClick: () => start({ kind: "editing", form, row, direct }),
         });
-        const newEnd = (text: "enterNewEnd" | "changeDay" | "changeTime") =>
+        const newEnd = (text: "enterNewEnd" | "changeTime") =>
             opens("end", t(text));
-        const change = isPartial(row.effect) ? "changeDay" : "changeTime";
         const still: LossAction[] =
             direct && question
                 ? [
@@ -959,7 +950,7 @@ export function OpenLossCheck({
                     text: t(confirmLabel(row, question)),
                     onClick: () => void confirmReturn(row, ends_at, question),
                 },
-                newEnd(change),
+                newEnd("changeTime"),
                 ...still,
             ];
         if (
@@ -978,7 +969,7 @@ export function OpenLossCheck({
                 ? [opens("return", t(returnActionKey(row.effect)))]
                 : [];
         if (question === "reopened") return [newEnd("enterNewEnd"), ...returns];
-        const moves = !question && ends_at ? [newEnd(change)] : [];
+        const moves = !question && ends_at ? [newEnd("changeTime")] : [];
         return [...still, ...returns, ...moves];
     }
     function renderLossBody(row: OutageRow, inline: boolean) {
@@ -999,14 +990,12 @@ export function OpenLossCheck({
             (due === "ran_over" && row.effect !== "reduced_capacity") ||
             due === "reopened" ||
             isContradiction;
-        const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
-        const day = format.day(first).replaceAll(" ", "\u00a0");
         const state =
             upper &&
             !inline &&
             !standsAlone &&
             [
-                lossState(row, day, t, format, units, timezone),
+                lossState(row, t, format, units, timezone),
                 endState(row, t, format, timezone),
             ]
                 .filter(Boolean)

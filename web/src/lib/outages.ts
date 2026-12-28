@@ -4,7 +4,7 @@ import type { components } from "./schema";
 export type Effect = components["schemas"]["OutageEffectEnum"];
 type Period = components["schemas"]["PeriodInput"];
 
-// A partial effect covers whole plant days and changes the forecast itself; a stop or an unknown effect keeps times.
+// A partial effect leaves part of the plant in service and changes the forecast itself.
 export const isPartial = (effect: Effect | "" | undefined) =>
     effect === "stations_out" || effect === "reduced_capacity";
 

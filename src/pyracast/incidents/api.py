@@ -3,7 +3,6 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import date, datetime
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -41,7 +40,6 @@ from pyracast.incidents.open_losses import (
     open_loss_states_for_incidents,
     return_is_awaited,
 )
-from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
@@ -270,8 +268,6 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 class DbpCapacityRowOutput(serializers.Serializer[dict[str, Any]]):
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField(allow_null=True)
-    starts_by_day = serializers.BooleanField()
-    ends_by_day = serializers.BooleanField()
     available_mw = serializers.FloatField(allow_null=True)
     unavailable_mw = serializers.FloatField(allow_null=True)
 
@@ -306,7 +302,6 @@ class OpenLossContradictionOutput(serializers.Serializer[dict[str, Any]]):
     peak_mw = serializers.FloatField()
     remaining_cap_mw = serializers.FloatField()
     recorded_stations_out_count = serializers.IntegerField(allow_null=True)
-    suggested_return_on = serializers.DateField()
 
 
 @extend_schema_field(OpenLossContradictionOutput(allow_null=True))
@@ -316,14 +311,12 @@ class _OptionalContradictionField(serializers.Field[Any, Any, Any, Any]):
         state = states.get(instance.pk)
         if state is None or state.contradiction is None:
             raise serializers.SkipField()
-        zone = ZoneInfo(self.context["plant_timezone"])
         return {
             "starts_at": state.contradiction.starts_at,
             "ends_at": state.contradiction.ends_at,
             "peak_mw": state.contradiction.peak_mw,
             "remaining_cap_mw": state.contradiction.remaining_cap_mw,
             "recorded_stations_out_count": state.contradiction.recorded_stations_out_count,
-            "suggested_return_on": state.contradiction.starts_at.astimezone(zone).date(),
         }
 
     def to_representation(self, value: Any) -> dict[str, Any]:
@@ -444,7 +437,6 @@ def _reduced_dc_mw(today: date, row: Row, losses: Sequence[PartialOutage]) -> fl
 
 def _active_in_service(plant: Plant, now: datetime) -> tuple[float | None, dict[str, float | None]]:
     today = local_day(now, plant.region.timezone)
-    day_start, day_end = local_day_bounds(today, plant.region.timezone)
     row = in_force(plant_capacity(plant)[1], today)
     if row is None:
         return None, {}
@@ -454,8 +446,8 @@ def _active_in_service(plant: Plant, now: datetime) -> tuple[float | None, dict[
             plant=plant,
             cancelled_at__isnull=True,
             effect__in=PARTIAL_EFFECTS,
-            starts_at__lte=day_start,
-        ).filter(Q(ends_at__isnull=True) | Q(ends_at__gte=day_end))
+            starts_at__lte=now,
+        ).filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now))
     ]
     if not active:
         return None, {}

@@ -216,8 +216,6 @@ def _rows(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
         (
             at(row["starts_at"]),
             at(row["ends_at"]),
-            row["starts_by_day"],
-            row["ends_by_day"],
             row["available_mw"],
             row["unavailable_mw"],
         )
@@ -312,13 +310,13 @@ def test_overlapping_losses_are_told_by_time_to_each_of_their_records(
     notice = _notice(f, stations)
     assert notice["overlaps"] is True
     assert _rows(notice["rows"]) == [
-        (_day(6), _day(7, 10), True, False, 30.0, 30.0),
-        (_day(7, 10), _day(7, 13), False, False, 0.0, 60.0),
-        (_day(7, 13), _day(9), False, True, 30.0, 30.0),
+        (_day(6), _day(7, 10), 30.0, 30.0),
+        (_day(7, 10), _day(7, 13), 0.0, 60.0),
+        (_day(7, 13), _day(9), 30.0, 30.0),
     ]
     stopped = _notice(f, stop)
     assert stopped["overlaps"] is True
-    assert _rows(stopped["rows"]) == [(_day(7, 10), _day(7, 13), False, False, 0.0, 60.0)]
+    assert _rows(stopped["rows"]) == [(_day(7, 10), _day(7, 13), 0.0, 60.0)]
 
     # A page that lists one of them still counts the other.
     listed = PlantIncident.objects.filter(pk=stations["id"])
@@ -342,7 +340,7 @@ def test_the_estimated_end_of_a_running_loss_closes_what_is_told(
 
     notice = _notice(f, loss)
     assert (notice["planned"], notice["overlaps"]) == (False, False)
-    assert _rows(notice["rows"]) == [(_day(5), _day(8), True, True, 30.0, 30.0)]
+    assert _rows(notice["rows"]) == [(_day(5), _day(8), 30.0, 30.0)]
 
     # The day passed and nobody said that it goes on.
     now = _day(8, 9)
@@ -369,7 +367,7 @@ def test_hours_in_which_the_grid_limit_takes_up_a_loss_get_no_row(
     _create_outage(f, kind="maintenance", starts_at=_day(7, 10), ends_at=_day(7, 13))
 
     rows = _notice(f, loss)["rows"]
-    assert _rows(rows) == [(_day(7, 10), _day(7, 13), False, False, 0.0, 60.0)]
+    assert _rows(rows) == [(_day(7, 10), _day(7, 13), 0.0, 60.0)]
 
 
 def test_a_loss_just_under_the_threshold_is_not_rounded_up_to_it(
@@ -411,17 +409,36 @@ def test_the_filer_is_the_seller_of_the_time_still_ahead(
     assert _notice(f, stop)["filer"] == "aggregator"
 
 
-def test_a_stop_beginning_where_a_loss_ends_gives_that_end_no_hour(
+def test_overlapping_partial_losses_with_hours_give_exact_time_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
-    f = _six_stations("dbp_midnight")
-    loss = _create_outage(
-        f, effect="stations_out", starts_at=_day(5), ends_at=_day(7), stations_out=[1, 2, 3]
+    f = _six_stations("dbp_partial_hours")
+    first = _create_outage(
+        f,
+        kind="maintenance",
+        effect="stations_out",
+        starts_at=_day(6, 10),
+        ends_at=_day(6, 13),
+        stations_out=[1, 2, 3],
     )
-    _create_outage(f, kind="maintenance", starts_at=_day(7), ends_at=_day(7, 13))
+    second = _create_outage(
+        f,
+        kind="maintenance",
+        effect="stations_out",
+        starts_at=_day(6, 11),
+        ends_at=_day(6, 15),
+        stations_out=[4],
+    )
 
-    assert _rows(_notice(f, loss)["rows"]) == [(_day(5), _day(7), True, True, 30.0, 30.0)]
+    assert _rows(_notice(f, first)["rows"]) == [
+        (_day(6, 10), _day(6, 11), 30.0, 30.0),
+        (_day(6, 11), _day(6, 13), 20.0, 40.0),
+    ]
+    assert _rows(_notice(f, second)["rows"]) == [
+        (_day(6, 11), _day(6, 13), 20.0, 40.0),
+        (_day(6, 13), _day(6, 15), 50.0, 10.0),
+    ]
 
 
 def test_a_record_cancelled_since_the_page_was_read_gets_no_card(
@@ -497,7 +514,7 @@ def test_writes_omit_dbp_notice_and_list_shows_it_for_open_licensed_outage(
     row = _list_by_id(f)[created["id"]]
     notice = dict(row["dbp_notice"])
     rows = notice.pop("rows")
-    assert _rows(rows) == [(START_2027, None, False, False, 0.0, 40.0)]
+    assert _rows(rows) == [(START_2027, None, 0.0, 40.0)]
     assert notice == {
         "certainty": "required",
         "filer": "plant",
@@ -574,7 +591,7 @@ def test_capacity_raised_later_mid_outage_triggers_notice(
     outage = _create_outage(f, starts_at=START_2027)
     notice = _list_by_id(f)[outage["id"]]["dbp_notice"]
     assert notice["certainty"] == "required"
-    assert [row[4:] for row in _rows(notice["rows"])] == [(0.0, 25.0), (0.0, 40.0)]
+    assert [row[2:] for row in _rows(notice["rows"])] == [(0.0, 25.0), (0.0, 40.0)]
 
 
 def test_two_open_outages_of_20_and_10_mw_combine_to_30_mw(
@@ -605,11 +622,11 @@ def test_two_open_outages_of_20_and_10_mw_combine_to_30_mw(
         assert rows[outage_id]["dbp_notice"]["certainty"] == "required"
         assert rows[outage_id]["dbp_notice"]["overlaps"] is True
     # Stations 1-2 on day 5, 1-3 on day 6, 2-3 from day 7: each card tells the plant's loss.
-    assert [row[4:] for row in _rows(rows[first["id"]]["dbp_notice"]["rows"])] == [
+    assert [row[2:] for row in _rows(rows[first["id"]]["dbp_notice"]["rows"])] == [
         (40.0, 20.0),
         (30.0, 30.0),
     ]
-    assert [row[4:] for row in _rows(rows[second["id"]]["dbp_notice"]["rows"])] == [
+    assert [row[2:] for row in _rows(rows[second["id"]]["dbp_notice"]["rows"])] == [
         (30.0, 30.0),
         (40.0, 20.0),
     ]
@@ -731,7 +748,7 @@ def test_an_aggregator_hears_of_a_loss_of_any_size(monkeypatch: pytest.MonkeyPat
 
     assert part is not None
     assert (part["certainty"], part["filer"]) == ("possible", "aggregator")
-    assert [row[4:] for row in _rows(part["rows"])] == [(15.0, 5.0)]
+    assert [row[2:] for row in _rows(part["rows"])] == [(15.0, 5.0)]
     assert unknown is not None
     assert (unknown["filer"], _peak(unknown)) == ("aggregator", None)
     unlicensed = notice(
@@ -850,7 +867,7 @@ def test_unknown_effect_and_uncertain_power_never_look_below_threshold(
     o_big = _create_outage(f_big, effect="unknown")
     notice = dict(_list_by_id(f_big)[o_big["id"]]["dbp_notice"])
     rows = notice.pop("rows")
-    assert _rows(rows) == [(START_2027, None, False, False, None, None)]
+    assert _rows(rows) == [(START_2027, None, None, None)]
     assert notice == {
         "certainty": "possible",
         "filer": "plant",

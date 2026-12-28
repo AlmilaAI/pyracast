@@ -8,10 +8,13 @@ from zoneinfo import ZoneInfo
 from django.db import models
 from django.db.models.fields.json import KeyTextTransform
 
+from pyracast.incidents.capacity_in_service import partial_outages
+from pyracast.incidents.capacity_timeline import CapacityInService, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
+from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import Plant, plant_is_update_eligible
 from pyracast.regions.delivery import last_shown_day
 from pyracast.solar import daylight_window
@@ -168,27 +171,57 @@ def _difference(
     return (changed[0][0], changed[-1][1]) if changed else None
 
 
+def _partial_change_span(
+    before_rows: Sequence[Row],
+    after_rows: Sequence[Row],
+    before: Sequence[IncidentEvidence],
+    after: Sequence[IncidentEvidence],
+    zone: str,
+    basis: str,
+    start: datetime,
+    end: datetime,
+) -> tuple[datetime, datetime] | None:
+    def state(capacity: CapacityInService) -> tuple[float, float, object]:
+        cap_mw = method_cap_mw(capacity.row, basis)
+        return capacity.row.dc_capacity_mw, cap_mw, capacity.part_in_service(cap_mw)
+
+    try:
+        before_tl = capacity_timeline(before_rows, partial_outages(before), zone)
+        after_tl = capacity_timeline(after_rows, partial_outages(after), zone)
+        before_slices = before_tl.slices(start, end)
+        after_slices = after_tl.slices(start, end)
+    except ValueError:
+        return start, end
+    edges = sorted({edge for s, e, _ in (*before_slices, *after_slices) for edge in (s, e)})
+    changed = [
+        (left, right)
+        for left, right in pairwise(edges)
+        if state(before_tl.at(left).capacity) != state(after_tl.at(left).capacity)
+    ]
+    return (changed[0][0], changed[-1][1]) if changed else None
+
+
 def _change_ahead(
     before: Sequence[IncidentEvidence],
     after: Sequence[IncidentEvidence],
     light: Sequence[tuple[datetime, datetime]],
     now: datetime,
     *,
-    in_service_differs: bool,
+    partial_span: tuple[datetime, datetime] | None,
 ) -> ChangeAhead | None:
     if not light or light[-1][1] <= now:
         return None
     start, end = max(light[0][0], now), light[-1][1]
-    if in_service_differs:
-        return ChangeAhead((start, end))
-    if not _stops_differ(before, after, start, end):
-        return None
-    return ChangeAhead(
-        _difference(
-            _overlay_spans_on_day(before, start, end, unknown=False),
-            _overlay_spans_on_day(after, start, end, unknown=False),
-        )
+    stop_span = _difference(
+        _overlay_spans_on_day(before, start, end, unknown=False),
+        _overlay_spans_on_day(after, start, end, unknown=False),
     )
+    spans = [span for span in (partial_span, stop_span) if span is not None]
+    if spans:
+        return ChangeAhead((min(s for s, _ in spans), max(e for _, e in spans)))
+    if _stops_differ(before, after, start, end):
+        return ChangeAhead(None)
+    return None
 
 
 def _apply_hypothetical(
@@ -256,12 +289,27 @@ def incident_forecast_impact(  # noqa: C901
         ):
             direct_changed.add(day)
         if day in (today, today + timedelta(days=1)):
+            light = daylight_window(day, zone, config.latitude, config.longitude).windows
+            partial_span = (
+                _partial_change_span(
+                    before_rows,
+                    cap_rows,
+                    before_incidents,
+                    after_incidents,
+                    zone,
+                    basis,
+                    max(light[0][0], now),
+                    light[-1][1],
+                )
+                if in_service_differs and light and light[-1][1] > now
+                else None
+            )
             change = _change_ahead(
                 before_incidents,
                 after_incidents,
-                daylight_window(day, zone, config.latitude, config.longitude).windows,
+                light,
                 now,
-                in_service_differs=in_service_differs,
+                partial_span=partial_span,
             )
             if ahead is None or ahead.figures is None:
                 ahead = change or ahead

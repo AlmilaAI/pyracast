@@ -2,7 +2,7 @@ import {
     classifyReturnChange,
     openLossPlacement,
 } from "../src/features/plant/outage/loss-placement";
-import { returnOpen } from "../src/lib/outage-days";
+import { firstEnd, returnOpen } from "../src/lib/outage-days";
 import { expect, test } from "@playwright/test";
 import { ApiError, UnconfirmedError } from "../src/lib/api/errors";
 import {
@@ -1590,11 +1590,22 @@ test("a loss can be reported back until its return is recorded", () => {
         openLossPlacement(row, { propose: false, hasCard: true }).card
             .showResolveAction;
     expect(offersReturn(loss)).toBe(true);
-    // A return recorded for the next day is left to stand; a last day further ahead can still come sooner.
+    // Any return still ahead can come sooner; a return already past closes the action.
     const inHours = (hours: number) =>
         new Date(performance.timeOrigin + hours * 3_600_000).toISOString();
-    expect(offersReturn({ ...loss, ends_at: inHours(12) })).toBe(false);
+    expect(offersReturn({ ...loss, ends_at: inHours(12) })).toBe(true);
     expect(offersReturn({ ...loss, ends_at: inHours(72) })).toBe(true);
+    expect(offersReturn({ ...loss, ends_at: inHours(-1) })).toBe(false);
+});
+
+test("firstEnd stays strictly after start on a fall-back repeated hour", () => {
+    const start = "2026-10-25T00:30:00.000Z"; // 02:30 CEST in Europe/Berlin
+    const end = firstEnd(
+        start,
+        "Europe/Berlin",
+        Date.parse("2026-10-24T12:00:00Z"),
+    );
+    expect(Date.parse(end)).toBeGreaterThan(Date.parse(start));
 });
 
 test("a stop that has begun can end, also before a planned end, and one still to come cannot", () => {

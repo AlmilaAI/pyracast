@@ -40,9 +40,6 @@ class DbpCapacityRow:
 
     starts_at: datetime
     ends_at: datetime | None
-    # A part of the plant is recorded in whole days, so the hour of such an edge is not known.
-    starts_by_day: bool
-    ends_by_day: bool
     available_mw: float | None
     unavailable_mw: float | None
 
@@ -178,18 +175,7 @@ def _concern(stretch: _Stretch) -> _Concern | None:
     return _Concern("possible", filer, stretch.day) if could_concern_filer else None
 
 
-def _capacity_rows(
-    outage: PlantIncident, stretches: Sequence[_Stretch], records: Sequence[PlantIncident]
-) -> tuple[DbpCapacityRow, ...]:
-    hours_known = {
-        edge
-        for item in records
-        if item.effect not in PARTIAL_EFFECTS
-        for edge in (item.starts_at, item.ends_at)
-    }
-    if outage.effect in PARTIAL_EFFECTS:
-        # A stop that begins at the midnight where this loss ends says nothing of its last hour.
-        hours_known -= {outage.starts_at, outage.ends_at}
+def _capacity_rows(stretches: Sequence[_Stretch]) -> tuple[DbpCapacityRow, ...]:
     rows: list[DbpCapacityRow] = []
     for stretch in stretches:
         limit, unavailable, available = stretch.limit_mw, None, None
@@ -201,8 +187,6 @@ def _capacity_rows(
         row = DbpCapacityRow(
             starts_at=stretch.starts_at,
             ends_at=stretch.ends_at,
-            starts_by_day=stretch.starts_at not in hours_known,
-            ends_by_day=stretch.ends_at is not None and stretch.ends_at not in hours_known,
             available_mw=available,
             unavailable_mw=unavailable,
         )
@@ -212,7 +196,7 @@ def _capacity_rows(
             and last.ends_at == row.starts_at
             and (last.available_mw, last.unavailable_mw) == (available, unavailable)
         ):
-            rows[-1] = replace(last, ends_at=row.ends_at, ends_by_day=row.ends_by_day)
+            rows[-1] = replace(last, ends_at=row.ends_at)
         else:
             rows.append(row)
     return tuple(rows)
@@ -269,7 +253,7 @@ def _evaluate_outage(
         "required" if required else "possible",
         current.filer,
         current.day,
-        _capacity_rows(outage, stretches, records),
+        _capacity_rows(stretches),
         _overlaps(outage, records),
     )
 

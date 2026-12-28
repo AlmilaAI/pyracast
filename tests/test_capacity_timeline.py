@@ -12,7 +12,6 @@ from pyracast.errors import DomainError
 from pyracast.incidents.capacity_in_service import (
     check_capacity_change,
     check_partial_outages,
-    check_whole_days,
     dated_facts_in_service,
 )
 from pyracast.incidents.capacity_timeline import (
@@ -264,9 +263,7 @@ def test_an_inferred_return_belongs_only_to_the_systems_own_record() -> None:
         PartialOutage(at(0), None, frozenset({3}), None, inferred_return_at=at(15))
     with pytest.raises(ValueError, match="after the start"):
         replace(inferred, inferred_return_at=at(0))
-    with pytest.raises(DomainError) as refused:
-        check_partial_outages((SITE,), replace(inferred, inferred_return_at=at(15.5)), (), ZONE)
-    assert refused.value.field == "ends_at"
+    check_partial_outages((SITE,), replace(inferred, inferred_return_at=at(15.5)), (), ZONE)
 
 
 RECOUNTED = (SITE, Row(2, MONDAY, 100, 120, 9))
@@ -275,12 +272,6 @@ RECOUNTED = (SITE, Row(2, MONDAY, 100, 120, 9))
 @pytest.mark.parametrize(
     ("rows", "written", "others", "field", "message"),
     [
-        pytest.param(
-            (SITE,), stations(at(13 + 1 / 3), None, 3), (), "starts_at", "whole hour", id="start"
-        ),
-        pytest.param(
-            (SITE,), panels(at(9), at(15.25), 90), (), "ends_at", "whole hour", id="return"
-        ),
         pytest.param(
             (SITE,),
             stations(at(9), at(10), 1, 2, 3, 4, 5),
@@ -313,8 +304,8 @@ def test_a_loss_of_some_hours_is_refused_by_name(
 
 
 def test_losses_that_leave_a_station_in_every_hour_are_accepted() -> None:
-    morning = stations(at(6), at(12), 1, 2, 3, 4, 5)
-    afternoon = stations(at(12), at(18), 6, 7, 8, 9, 10)
+    morning = stations(at(6.5), at(12), 1, 2, 3, 4, 5)
+    afternoon = stations(at(12), at(18.25), 6, 7, 8, 9, 10)
     check_partial_outages((SITE,), afternoon, (morning,), ZONE)
     check_partial_outages(RECOUNTED, stations(at(-24), at(0), 3), (), ZONE)
 
@@ -325,14 +316,3 @@ def test_a_capacity_change_meets_a_loss_in_its_last_hours() -> None:
         check_capacity_change((SITE,), RECOUNTED, (returning,), ZONE)
     assert refused.value.field == "inverter_station_count"
     check_capacity_change((SITE,), RECOUNTED, (stations(at(-24), at(0), 3),), ZONE)
-
-
-@pytest.mark.parametrize(
-    ("written", "field"),
-    [(stations(at(9), None, 3), "starts_at"), (panels(at(0), at(15), 90), "ends_at")],
-)
-def test_records_of_single_hours_stay_closed(written: PartialOutage, field: str) -> None:
-    with pytest.raises(DomainError) as refused:
-        check_whole_days(written, ZONE)
-    assert refused.value.field == field
-    assert "Choose whole days" in str(refused.value)

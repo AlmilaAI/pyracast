@@ -706,4 +706,6 @@ def test_a_forecast_of_the_first_day_on_record_counts_no_station_as_back() -> No
     zone = "Europe/Istanbul"
     rows = (Row(1, TOMORROW, 100, 100, 28),)
     recorded = assumed_state._RecordedCapacity(capacity_timeline(rows, (), zone), TOMORROW, zone)
-    assert recorded.state_on(TOMORROW).stations_back == 0
+    state = recorded.state_on(TOMORROW)
+    assert state is not None
+    assert state.stations_back == 0
