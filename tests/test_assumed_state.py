@@ -752,6 +752,18 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     ] == ["The plant counts as running again from today. Still stopped?"]
     with pytest.raises(ValueError, match="lacks the stated end"):
         format_open_loss_prompt((ended_at_midnight,), units, links)
+    reopened = OpenLossPrompt(
+        effect=OutageEffect.PLANT_STOPPED,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.REOPENED,
+        stated_end=datetime(2027, 1, 3, 9, tzinfo=UTC),
+    )
+    assert format_open_loss_prompt((reopened,), units, links, timezone="Europe/Istanbul")[
+        "loss_lines"
+    ] == [
+        "The plant did not produce after its stated end, 3 Jan 2027 12:00. The outage counts as "
+        "going on. When will it end?"
+    ]
     without_stations = OpenLossPrompt(
         effect=OutageEffect.STATIONS_OUT,
         since=date(2027, 1, 3),
