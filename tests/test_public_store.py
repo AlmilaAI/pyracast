@@ -635,20 +635,22 @@ def test_store_that_is_down_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize("case", ["held", "missing", "rate_limited"])
 def test_reader_limits_itself_before_the_first_byte(
-    held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    case: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     limits: dict[int, tuple[int, int]] = {}
     stacks: list[int] = []
     monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.update({kind: limit}))
     monkeypatch.setattr(threading, "stack_size", stacks.append)
     store = recorded_store()
-    if not held:
+    if case == "missing":
         del store.objects[f"{ICON_FOLDER}/meta.json"]
 
     def answer(request: httpx.Request) -> httpx.Response:
         assert len(limits) == 3
+        if case == "rate_limited":
+            return httpx.Response(429, headers={"Retry-After": "120"})
         return store(request)
 
     with served(answer) as address:
@@ -663,9 +665,16 @@ def test_reader_limits_itself_before_the_first_byte(
         runpy.run_module(child.__package__, run_name="__main__")
 
     result = json.loads(capsys.readouterr().out)
-    assert result == (
-        {"points": [RECORDED["answers"][0]["payload"]]} if held else {"failure": child.NOT_READY}
-    )
+    expected = {
+        "held": {"points": [RECORDED["answers"][0]["payload"]]},
+        "missing": {"failure": child.NOT_READY},
+        "rate_limited": {
+            "failure": "provider_request_failed",
+            "status_code": 429,
+            "retry_after_seconds": 120,
+        },
+    }[case]
+    assert result == expected
     assert limits[resource.RLIMIT_AS][0] <= 512 * 1024 * 1024
     assert limits[resource.RLIMIT_CORE] == (0, 0)
     assert stacks == [512 * 1024]

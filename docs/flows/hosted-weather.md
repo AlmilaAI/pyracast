@@ -10,13 +10,14 @@
   the store; history reads recent named runs (~80 days) from the store first, falling to the free
   host without delay or alarm; all else uses free hosts. Production runs keep mode `paid`, host and
   receipt road; debug's free runs stay excluded. Scrub keys and reject echoes.
-- A bounded process isolates decoder crashes (`src/pyracast/openmeteo/public_store`). One store
-  read per morning run serves all waiting points, each with a zero-weight receipt. Missing store
-  runs are not ready, never absent.
+- A bounded process isolates decoder crashes (`src/pyracast/openmeteo/public_store`).
+  [Weather-centre collection](weather-centres.md) pre-stores live IFS/AIFS (18/00 UTC) and GFS
+  (18 UTC) runs; morning shares one store read per missing run across waiting points with
+  zero-weight receipts. Missing store runs are not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
-  satellite backfill share the rest (backfill bypasses the monthly history guard and yields to morning work). The free road uses four fifths of its rolling
-  limits and stops history first.
+  satellite backfill share the rest (backfill bypasses the monthly guard and yields to morning). Free
+  uses four fifths of its rolling limits and stops history first.
 
 ## Which weather is held
 - Derive the zone at six decimals, the request point at hundredths, ties away from zero.
@@ -64,10 +65,10 @@
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata cannot authorize spending.
 - [Bad answers](weather-extensions.md#bad-answers) hold up only their own span.
-- Twenty first misses trigger hourly trials. A refused key, quota or satellite request is retried hourly,
-  the first two also twice before the window's last look and the first catch-up one; changed keys and
-  other incidents need dated evidence in Settings. Buyers share each service's rate limit, at most a day.
-  A refused diagnostic or satellite read blocks only that endpoint use.
+- Twenty first misses trigger hourly trials. Refused key, quota or satellite requests retry hourly
+  (key and quota also twice before the window's last look and first catch-up); changed keys and
+  other incidents need dated Settings evidence. Buyers share each service's rate limit (up to a day).
+  Refused diagnostic or satellite reads block only that endpoint.
 
 ## Release and recovery
 - Drain workers, sweep claims and run `rehearse_weather_feeds --username USER` on a migrated copy.

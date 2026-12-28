@@ -53,6 +53,7 @@ from pyracast.regions.models import Region, RegionStatus, approved_at_current_re
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
     grid_passed,
+    is_refresh_slot,
     morning_of,
     window_checks,
 )
@@ -119,7 +120,7 @@ def _schedule_refreshes(now: datetime) -> None:
         MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), slot_at__lt=morning),
         now,
     )
-    if refresh_paused(now):
+    if not is_refresh_slot(now) or refresh_paused(now):
         return
     due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
     if not due:
