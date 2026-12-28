@@ -59,8 +59,8 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
     assert future.status_code == 400
     assert future.json() == {
         "code": "incident_starts_in_future",
-        "message": "Choose now or an earlier time.",
-        "fields": {"starts_at": "Choose now or an earlier time."},
+        "message": "Choose what will be out.",
+        "fields": {"effect": "Choose what will be out."},
     }
     backwards = post(client, path, {**outage, "ends_at": (now - timedelta(hours=3)).isoformat()})
     assert backwards.json()["code"] == "incident_ends_before_start"

@@ -1,14 +1,15 @@
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
+from itertools import takewhile
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Max, Min, Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -16,7 +17,6 @@ from pyracast.background.failures import BACK_OFF, ItemsFailedError, isolate
 from pyracast.incidents.evidence import incident_evidence
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
-    WHOLE_PLANT_EFFECTS,
     ContradictionResolution,
     IncidentRevision,
     OpenLossAnswer,
@@ -31,15 +31,17 @@ from pyracast.incidents.open_losses import (
     stated_before_its_end,
     unchanged_loss_state_revisions,
 )
-from pyracast.incidents.operations import move_end_from_production
+from pyracast.incidents.operations import move_end_from_production, whole_plant_outages_from
 from pyracast.incidents.partial_contradictions import (
     DetectedContradiction,
     detect_partial_contradictions,
 )
 from pyracast.incidents.stop_readings import (
     AfterEnd,
+    DaylightHour,
     StopReading,
     daylight_hours,
+    hours_after_end,
     read_after_end,
     read_stop,
 )
@@ -94,6 +96,10 @@ class _RunningCheck:
     reading: StopReading
     answered_on: date | None
 
+    @property
+    def moves_end(self) -> bool:
+        return self.reading.resumed_at is not None
+
 
 @dataclass(frozen=True, slots=True)
 class _EndCheck:
@@ -102,12 +108,18 @@ class _EndCheck:
     revision: IncidentRevision
     reading: AfterEnd | None
 
+    @property
+    def moves_end(self) -> bool:
+        return self.reading is not None and self.reading.stood
+
 
 @dataclass(frozen=True, slots=True)
 class _Finding:
     # By id, the full stops whose end the meter may move, with their revision.
     stops: Mapping[int, int]
     checks: tuple[_RunningCheck | _EndCheck, ...]
+    # An end that moves decides about the later stops too, so they wait for the next check.
+    all_checked: bool
     partials: tuple[_PartialCheck, ...]
 
 
@@ -143,10 +155,12 @@ def _record(read: Plant, finding: _Finding, now: datetime) -> None:
     next_check = None
     if not all(settled) or any(row.ends_at and row.ends_at > now for row in locked.values()):
         next_check = now + RECHECK_AFTER
-    if _record_partials(plant, finding.partials, now):
+    if _record_partials(plant, finding.partials, now) or _partials_ahead(plant, now):
         # At midnight today's readings become a completed day, in time for the morning email.
         midnight = local_day_bounds(plant_today(plant, now), plant.region.timezone)[1]
         next_check = min(midnight, now + RECHECK_AFTER)
+    if not finding.all_checked:
+        next_check = now
     Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=next_check)
 
 
@@ -229,13 +243,21 @@ def _movable_stops(plant: Plant, now: datetime, *, lock: bool = False) -> list[P
     return [row for row in rows if meter_may_move(row, now)]
 
 
-def _open_partials(plant: Plant, now: datetime) -> QuerySet[PlantIncident]:
+def _unended_partials(plant: Plant, now: datetime) -> QuerySet[PlantIncident]:
     return PlantIncident.objects.filter(
-        Q(ends_at__isnull=True) | Q(ends_at__gt=now, starts_at__lte=now),
+        Q(ends_at__isnull=True) | Q(ends_at__gt=now),
         plant=plant,
         effect__in=PARTIAL_EFFECTS,
         cancelled_at__isnull=True,
-    ).order_by("pk")
+    )
+
+
+def _open_partials(plant: Plant, now: datetime) -> QuerySet[PlantIncident]:
+    return _unended_partials(plant, now).filter(starts_at__lte=now).order_by("pk")
+
+
+def _partials_ahead(plant: Plant, now: datetime) -> bool:
+    return _unended_partials(plant, now).filter(starts_at__gt=now).exists()
 
 
 def _revisions(incident_ids: Iterable[int]) -> dict[int, list[IncidentRevision]]:
@@ -278,63 +300,98 @@ def _find_partials(plant: Plant, now: datetime) -> tuple[_PartialCheck, ...]:
 
 def _find(plant: Plant, now: datetime) -> _Finding:
     stops = _movable_stops(plant, now)
-    checks: list[_RunningCheck | _EndCheck] = []
-    configuration = plant.current_configuration
-    if configuration is not None:
-        for row in stops:
-            if row.ends_at is not None and row.ends_at <= now:
-                if ended := _check_end(plant, configuration, row, now):
-                    checks.append(ended)
-            elif row.ends_at is None or stated_as_estimate(row.starts_at, row.created_at):
-                checks.append(_check_running(plant, configuration, row, now))
+    checks, all_checked = _check_stops(plant, stops, now)
     return _Finding(
-        {row.pk: row.revision for row in stops}, tuple(checks), _find_partials(plant, now)
+        {row.pk: row.revision for row in stops}, checks, all_checked, _find_partials(plant, now)
     )
 
 
-def _check_running(
+def _check_stops(
+    plant: Plant, stops: Sequence[PlantIncident], now: datetime
+) -> tuple[tuple[_RunningCheck | _EndCheck, ...], bool]:
+    """The checks up to the first that moves an end, and whether no stop is left after it."""
+    configuration = plant.current_configuration
+    if configuration is None:
+        return (), True
+    checks: list[_RunningCheck | _EndCheck] = []
+    for count, row in enumerate(stops, start=1):
+        check = _check_stop(plant, configuration, row, now)
+        if check is not None:
+            checks.append(check)
+            if check.moves_end:
+                return tuple(checks), count == len(stops)
+    return tuple(checks), True
+
+
+def _check_stop(
     plant: Plant, configuration: PlantConfiguration, row: PlantIncident, now: datetime
+) -> _RunningCheck | _EndCheck | None:
+    estimated = stated_as_estimate(row.starts_at, row.created_at)
+    if row.ends_at is None or row.ends_at > now:
+        if row.ends_at is None or estimated:
+            return _check_running(plant, configuration, row, now)
+        return None
+    if _is_settled(row):
+        return None
+    if estimated:
+        # Read first as it would have been before the end came, however late the readings arrive.
+        running = _check_running(plant, configuration, row, now, until=row.ends_at)
+        if running.moves_end:
+            return running
+    return _check_end(plant, configuration, row, row.ends_at, now)
+
+
+def _check_running(
+    plant: Plant,
+    configuration: PlantConfiguration,
+    row: PlantIncident,
+    now: datetime,
+    until: datetime | None = None,
 ) -> _RunningCheck:
     revisions = _all_revisions(row)
     since, stated_at = _statement(row, revisions)
     answers = OpenLossAnswer.objects.filter(revision__in=unchanged_loss_state_revisions(revisions))
     return _RunningCheck(
         revisions[0],
-        read_stop(daylight_hours(plant, configuration, since, now), stated_at),
+        read_stop(
+            _begun_before(until or now, daylight_hours(plant, configuration, since, now)),
+            stated_at,
+        ),
         answers.aggregate(latest=Max("answered_on"))["latest"],
     )
 
 
-def _check_end(
-    plant: Plant, configuration: PlantConfiguration, row: PlantIncident, now: datetime
-) -> _EndCheck | None:
-    """None where somebody has already told how the stop ended."""
-    revisions = _all_revisions(row)
-    suffix = unchanged_loss_state_revisions(revisions)
-    if (
-        row.ends_at is None
-        or not stated_before_its_end(row, suffix)
-        or OpenLossAnswer.objects.filter(revision__in=suffix).exists()
-        or _outlasted_by_another(row, row.ends_at, now)
-    ):
-        return None
-    hours = daylight_hours(plant, configuration, row.ends_at, now)
-    return _EndCheck(revisions[0], read_after_end(hours))
+def _begun_before(moment: datetime, hours: Iterable[DaylightHour]) -> Iterator[DaylightHour]:
+    return takewhile(lambda hour: hour.starts_at < moment, hours)
 
 
-def _outlasted_by_another(row: PlantIncident, ends_at: datetime, now: datetime) -> bool:
-    """A zero after the end belongs to the record that covers it."""
+def _is_settled(row: PlantIncident) -> bool:
+    """Whether somebody has already told how the stop ended."""
+    suffix = unchanged_loss_state_revisions(_all_revisions(row))
     return (
-        PlantIncident.objects.filter(
-            Q(ends_at__isnull=True) | Q(ends_at__gt=ends_at),
-            plant_id=row.plant_id,
-            effect__in=WHOLE_PLANT_EFFECTS,
-            cancelled_at__isnull=True,
-            starts_at__lte=now,
-        )
-        .exclude(pk=row.pk)
-        .exists()
+        not stated_before_its_end(row, suffix)
+        or OpenLossAnswer.objects.filter(revision__in=suffix).exists()
     )
+
+
+def _check_end(
+    plant: Plant,
+    configuration: PlantConfiguration,
+    row: PlantIncident,
+    ends_at: datetime,
+    now: datetime,
+) -> _EndCheck | None:
+    """None where another record of the whole plant tells what followed."""
+    others = whole_plant_outages_from(row)
+    # Opened again, this one would run into every stop that was recorded as seen.
+    if others.filter(planned=False).exists():
+        return None
+    next_plan = others.filter(ends_at__gt=ends_at).aggregate(first=Min("starts_at"))["first"]
+    until = min(now, next_plan or now)
+    if until <= ends_at:
+        return None
+    hours = hours_after_end(plant, configuration, ends_at, now)
+    return _EndCheck(_all_revisions(row)[0], read_after_end(_begun_before(until, hours)))
 
 
 def _all_revisions(row: PlantIncident) -> list[IncidentRevision]:

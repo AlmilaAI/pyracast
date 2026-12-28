@@ -31,10 +31,12 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   [a part of the plant out](../FORECAST_METHOD.md#a-part-of-the-plant-out).
 - The meter moves the end of a full outage both ways, right after either changes and daily
   (`src/pyracast/method_forecasts/open_stop_runtime.py`). Two consecutive daylight producing hours end one
-  without an end, or with an estimate still ahead, at the first of them. After a stated end that has come, two
+  without an end, or before its estimated end, at the first of them. After a stated end that has come, two
   zero hours (or one repeated value below 0.5 % of AC capacity) reopen it, within seven days, and
-  screens and mail say so. A gap, corrected or invalid values, and shared meters (battery or other source) prove
-  nothing; a stop for the price is never reopened. What a person says afterwards outweighs earlier
+  screens and mail say so. Zeros under a sun lower than 15 degrees do not: healthy plants read two such hours on
+  4 % of winter days, higher up on 0.4 %. Nor do hours of a later plan, or any where a recorded outage lasts
+  beyond the start. A gap, invalid values, values corrected to production, and shared meters (battery or other
+  source) prove nothing; a stop for the price is never reopened. What a person says afterwards outweighs earlier
   readings. A measured standstill rests the question below, measured production after a stated end the one above.
 - The meter never ends a partial outage; it raises a question despite the seven-day rest
   (`partial_contradictions.py`): two consecutive daylight hours above 1.05 times what is left, on a

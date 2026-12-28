@@ -8,13 +8,14 @@ from zoneinfo import ZoneInfo
 
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
+from pyracast.outage_engine.stops import DAYLIGHT_DEGREES
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production import slot_value
 from pyracast.plants.standing import produced, within_standing_power
 from pyracast.provider_readings import decode_provider_reading
-from pyracast.solar import daylight_window
+from pyracast.solar import daylight_window, sun_degrees
 
 _HOUR = timedelta(hours=1)
 
@@ -127,6 +128,18 @@ def daylight_hours(
                 for hour in hours
             ]
         yield from hours
+
+
+def hours_after_end(
+    plant: Plant, configuration: PlantConfiguration, ends_at: datetime, now: datetime
+) -> Iterator[DaylightHour]:
+    """The hours that can show a standstill: under a low sun a healthy plant reads zero too."""
+    for hour in daylight_hours(plant, configuration, ends_at, now):
+        if hour.output is not Output.LITTLE or (
+            sun_degrees(configuration.latitude, configuration.longitude, hour.starts_at + _HOUR / 2)
+            >= DAYLIGHT_DEGREES
+        ):
+            yield hour
 
 
 def hours_in_daylight(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:

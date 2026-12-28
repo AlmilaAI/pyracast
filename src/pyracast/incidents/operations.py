@@ -168,7 +168,9 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="starts_at")
     if start > now:
         if values["effect"] == OutageEffect.UNKNOWN:
-            raise DomainError(ErrorCode.INCIDENT_STARTS_IN_FUTURE, field="starts_at")
+            raise DomainError(
+                ErrorCode.INCIDENT_STARTS_IN_FUTURE, _("Choose what will be out."), field="effect"
+            )
         if end is None:
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, _("Enter when the outage will end."), field="ends_at"
@@ -345,23 +347,24 @@ def _replay(
     return previous
 
 
+def whole_plant_outages_from(row: PlantIncident) -> QuerySet[PlantIncident]:
+    """The plant's other recorded and planned ones that last beyond the start of this one."""
+    return PlantIncident.objects.filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gt=row.starts_at),
+        plant_id=row.plant_id,
+        cancelled_at__isnull=True,
+        effect__in=WHOLE_PLANT_EFFECTS,
+    ).exclude(pk=row.pk)
+
+
 def _refuse_overlap(plant: Plant, row: PlantIncident, *, field: str = "starts_at") -> None:
     """A plan and an observation may cover the same hours: neither is evidence of the other."""
     if row.effect not in WHOLE_PLANT_EFFECTS:
         return
-    others = PlantIncident.objects.filter(
-        plant=plant,
-        cancelled_at__isnull=True,
-        effect__in=WHOLE_PLANT_EFFECTS,
-        planned=row.planned,
-    ).exclude(pk=row.pk)
+    others = whole_plant_outages_from(row).filter(planned=row.planned)
     if row.ends_at is not None:
         others = others.filter(starts_at__lt=row.ends_at)
-    other = (
-        others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=row.starts_at))
-        .order_by("starts_at", "pk")
-        .first()
-    )
+    other = others.order_by("starts_at", "pk").first()
     if other is not None:
         starts_at = other.starts_at.astimezone(ZoneInfo(plant.region.timezone))
         message = (
@@ -623,6 +626,8 @@ def _confirm_stated_end(
     if asked is None or asked[1].kind != OpenLossQuestionKind.RAN_OVER:
         return None
     _answer(plant, asked[0], actor)
+    # The meter may be comparing this end with its readings right now.
+    open_loss_changed(plant.pk, timezone.now())
     return row
 
 
@@ -710,7 +715,17 @@ def move_end_from_production(plant: Plant, row: PlantIncident, ends_at: datetime
         values={**_recorded_values(row), "ends_at": ends_at},
     )
     moved.ended_from_production = ends_at is not None
+    if ends_at is not None and not moved.planned:
+        moved.planned = _was_planned_until_reopened(row) and not (
+            whole_plant_outages_from(moved).filter(planned=True, starts_at__lt=ends_at).exists()
+        )
     _write(plant, moved, None)
+
+
+def _was_planned_until_reopened(row: PlantIncident) -> bool:
+    """Whether the meter took the end from a plan and nobody has changed the record since."""
+    reopening, *stated = row.revisions.order_by("-revision")[:2]
+    return reopening.actor_id is None and any(revision.snapshot["planned"] for revision in stated)
 
 
 def _reopen(

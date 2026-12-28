@@ -440,7 +440,7 @@ def current_open_loss_state(
 
 def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
     row = PlantIncident.objects.filter(pk=incident_id, plant=plant).first()
-    if row is None or not is_open_loss(row):
+    if row is None:
         return None
     latest = latest_answer(_history(row).answers)
     return None if latest is None else latest.pk
