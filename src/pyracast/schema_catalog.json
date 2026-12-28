@@ -6372,7 +6372,7 @@
   ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_published_at_not_null", "n", "NOT NULL published_at", "false", "false", "true", "false", "true"],
   ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"],
   ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_versions_not_null", "n", "NOT NULL versions", "false", "false", "true", "false", "true"],
-  ["weather_centres_weathernextrenewal", "wn_renewal_day_uniq", "u", "UNIQUE (starts_at, day)", "false", "false", "true", "true", "true"]
+  ["weather_centres_weathernextrenewal", "weathernextrenewal_start_day_uniq", "u", "UNIQUE (starts_at, day)", "false", "false", "true", "true", "true"]
  ],
  "extensions": [
   ["btree_gist", "1.9", "public"],
@@ -7207,7 +7207,7 @@
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_pkey", "CREATE UNIQUE INDEX weather_centres_centrerunstate_pkey ON public.weather_centres_centrerunstate USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
   ["weather_centres_weathernextbox", "weather_centres_weathernextbox_pkey", "CREATE UNIQUE INDEX weather_centres_weathernextbox_pkey ON public.weather_centres_weathernextbox USING btree (starts_at)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
   ["weather_centres_weathernextrenewal", "weather_centres_weathernextrenewal_pkey", "CREATE UNIQUE INDEX weather_centres_weathernextrenewal_pkey ON public.weather_centres_weathernextrenewal USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
-  ["weather_centres_weathernextrenewal", "wn_renewal_day_uniq", "CREATE UNIQUE INDEX wn_renewal_day_uniq ON public.weather_centres_weathernextrenewal USING btree (starts_at, day)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""]
+  ["weather_centres_weathernextrenewal", "weathernextrenewal_start_day_uniq", "CREATE UNIQUE INDEX weathernextrenewal_start_day_uniq ON public.weather_centres_weathernextrenewal USING btree (starts_at, day)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""]
  ],
  "sequences": [
   ["account_emailaddress_id_seq", "integer", "1", "1", "1", "2147483647", "1", "false", "account_emailaddress.id i", "p"],

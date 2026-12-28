@@ -37,7 +37,9 @@ class Migration(migrations.Migration):
             ],
             options={
                 "constraints": [
-                    models.UniqueConstraint(fields=("starts_at", "day"), name="wn_renewal_day_uniq")
+                    models.UniqueConstraint(
+                        fields=("starts_at", "day"), name="weathernextrenewal_start_day_uniq"
+                    )
                 ],
             },
         ),

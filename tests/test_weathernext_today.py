@@ -1,5 +1,6 @@
 """PostgreSQL tests for reading today's hours of WeatherNext runs."""
 
+from copy import copy
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from uuid import uuid4
@@ -268,9 +269,11 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
         )
 
 
-@pytest.mark.parametrize("asked_at", [DAWN_TIME, REFRESH_TIME])
+@pytest.mark.parametrize(
+    ("asked_at", "competing_writer"), [(DAWN_TIME, False), (REFRESH_TIME, False), (DAWN_TIME, True)]
+)
 def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
-    asked_at: datetime, monkeypatch: pytest.MonkeyPatch
+    asked_at: datetime, competing_writer: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     first, later = (39.0, 35.0), (38.29, 34.96)
     cells = [_cell(*point) for point in (first, later)]
@@ -295,7 +298,23 @@ def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
     live_point_feed(*later, "Europe/Istanbul", asked_at)
     clock[0] = asked_at
     assert collection.next_run(asked_at, without=others) == DAWN_TOMORROW
+    conflicts: list[date] = []
+    if competing_writer:
+        save = collection._save_rows
+
+        def save_after_competitor(rows: list[CentreRun]) -> bool:
+            assert save([copy(row) for row in rows])
+            conflicts.extend(row.day for row in rows)
+            return save(rows)
+
+        monkeypatch.setattr(collection, "_save_rows", save_after_competitor)
     collection.deliver_centre_run(DAWN_TOMORROW.job, paid_meter=centre_run_meter)
+    if competing_writer:
+        assert conflicts == [TODAY, TOMORROW]
+        assert CentreRun.objects.get(day=TOMORROW, part=1).layout["points"] == [list(later)]
+        state = CentreRunState.objects.get()
+        assert state.next_ask_at is None
+        assert not state.point_refusals
 
     today = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at, day=TODAY)
     assert len(files.requests) == initial_requests
@@ -1041,7 +1060,20 @@ def test_midnight_files_retry_only_today_until_the_last_plan_gate(
     others = [r.job for r in collection._wanted(arrival, ()) if r != run]
     assert collection.next_run(deadline, without=others) != run
     requests = len(files.requests)
-    clock[0] = deadline
+    prepare = collection._renewal_work
+
+    def reach_gate(run: Run, now: datetime) -> tuple[collection.Points, int]:
+        work = prepare(run, now)
+        assert work[0] == [point]
+        clock[0] = deadline
+        return work
+
+    with monkeypatch.context() as delayed:
+        clock[0] = deadline - timedelta(seconds=1)
+        delayed.setattr(collection, "_renewal_work", reach_gate)
+        deliver(run)
+        assert clock[0] == deadline
+        assert len(files.requests) == requests
     deliver(run)
     assert len(files.requests) == requests
     clock[0] = deadline - MINUTE

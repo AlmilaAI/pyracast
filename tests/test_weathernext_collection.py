@@ -41,6 +41,7 @@ from pyracast.weather_centres.reading.weathernext_files import (
     box_cell,
 )
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
+from pyracast.weather_centres.state import ClaimedTry, claim_try
 from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
 from tests.support.weather_accounts import UNKNOWN_KEY, deny_access
 from tests.support.weather_centres import deliver, live_plant, live_point_feed
@@ -1307,3 +1308,84 @@ def test_short_turn_cuts_the_box_and_leaves_the_outside_point_due(
     assert not service.requests
     deliver(DAWN_RUN)
     assert CentreRun.objects.get(road=Road.PAID).layout["points"] == [[35.2, 33.3]]
+
+
+def test_bid_with_less_than_twenty_seconds_left_cannot_start_a_read(
+    at: Callable[[datetime], None], files: Files, service: WeatherNextService
+) -> None:
+    deadline = _on_the_25th("11:40")
+    now = deadline - timedelta(seconds=19)
+    at(now)
+    others = [r.job for r in collection._wanted(now, ()) if r != BID_RUN]
+    assert collection.next_run(now, without=others) != BID_RUN
+    deliver(BID_RUN)
+    assert not files.asked
+    assert not service.requests
+    assert CentreRunState.objects.get().last_asked_at is None
+    at(deadline)
+    deliver(BID_RUN)
+    assert CentreRun.objects.get().gap == "missing"
+
+
+def test_google_miss_just_before_reserve_opening_wakes_at_opening(
+    at: Callable[[datetime], None], service: WeatherNextService
+) -> None:
+    opening = _on_the_25th("08:40")
+    service.notes = [note_of(BID_RUN, there_at=opening - 10 * MINUTE)]
+    at(opening - timedelta(seconds=15))
+    deliver(BID_RUN)
+    assert not service.requests
+    assert CentreRunState.objects.get().next_ask_at == opening
+    at(opening)
+    deliver(BID_RUN)
+    assert CentreRun.objects.get().road == Road.PAID
+
+
+@pytest.mark.parametrize("contested", [True, False])
+def test_losing_a_target_claim_leaves_the_other_day_free(
+    contested: bool, at: Callable[[datetime], None], files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = _on_the_25th("01:20")
+    at(now)
+    files.there = True
+
+    def claim(run: Run, now: datetime, *, renewal: bool = False) -> ClaimedTry | None:
+        if renewal == contested:
+            assert claim_try(run, now, renewal=renewal) is not None
+        return claim_try(run, now, renewal=renewal)
+
+    with monkeypatch.context() as competing:
+        competing.setattr(collection, "claim_try", claim)
+        deliver(DAWN_RUN)
+    state = CentreRunState.objects.get()
+    assert (state.broken_answers, state.renewal_broken_answers) == (
+        int(not contested),
+        int(contested),
+    )
+    assert CentreRun.objects.get().day == (DAY if contested else DAY - timedelta(days=1))
+    assert state.held_at is None
+    deliver(DAWN_RUN)
+    assert files.asked == [DAWN_RUN]
+    at(now + MINUTE)
+    deliver(DAWN_RUN)
+    assert files.asked == [DAWN_RUN, DAWN_RUN]
+    assert CentreRunState.objects.get().held_at == now + MINUTE
+
+
+def test_a_slow_bid_miss_leaves_no_time_to_start_the_reserve(
+    at: Callable[[datetime], None],
+    files: Files,
+    service: WeatherNextService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = _on_the_25th("08:40")
+    at(start)
+    monkeypatch.setattr(collection, "monotonic", lambda: (timezone.now() - start).total_seconds())
+    files.before_answer = lambda: at(start + 2 * MINUTE)
+    deliver(BID_RUN)
+    assert files.asked == [BID_RUN]
+    assert not service.requests
+    assert not WeatherReceipt.objects.exists()
+    state = CentreRunState.objects.get()
+    assert state.next_ask_at == start + 3 * MINUTE
+    assert state.held_at is None

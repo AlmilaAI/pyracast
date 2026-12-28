@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from compression import zstd
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -575,3 +576,32 @@ def test_brief_server_failure_retries_only_the_failed_range(
     assert attempts[0] == attempts[1]
     assert files.probes == 24
     assert len(files.bulk_bytes) == 24
+
+
+def test_an_unterminated_object_tag_refuses_the_hour_before_bulk(files: WeatherNextFiles) -> None:
+    path = files.hour(9)
+    files.objects[path] = replace(files.objects[path], etag='"incomplete')
+    assert _failure() == UNREADABLE
+    assert not files.bulk_bytes
+
+
+def test_a_renewal_cannot_cut_an_outside_point_from_the_opposite_edge(
+    files: WeatherNextFiles,
+) -> None:
+    for end in range(1, 25):
+        files.objects[f"{files._folder}/c/{end - 1}/0/0"] = files.objects[files.hour(end)]
+    with pytest.raises(OpenMeteoError) as caught:
+        roads.read_run(
+            RUN, Road.GOOGLE, [(35.7, 35.0)], seconds=60, day=RUN.day - timedelta(days=1)
+        )
+    assert caught.value.code == UNREADABLE
+    assert len(files.bulk_bytes) == 24
+
+
+def test_a_box_with_dark_reference_cells_is_refused_even_with_a_lit_point(
+    files: WeatherNextFiles,
+) -> None:
+    assert _read().values[0].tolist() == list(LIGHT)
+    with pytest.raises(OpenMeteoError) as caught:
+        roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
+    assert caught.value.code == UNREADABLE

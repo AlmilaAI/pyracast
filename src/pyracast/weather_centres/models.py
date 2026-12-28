@@ -90,7 +90,9 @@ class WeatherNextRenewal(models.Model):
 
     class Meta:
         constraints: ClassVar[list[models.BaseConstraint]] = [
-            models.UniqueConstraint(fields=("starts_at", "day"), name="wn_renewal_day_uniq"),
+            models.UniqueConstraint(
+                fields=("starts_at", "day"), name="weathernextrenewal_start_day_uniq"
+            ),
         ]
 
 

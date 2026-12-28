@@ -1210,13 +1210,9 @@ def _deliver(
         if not _keep(run, results, work.part, started, asked=len(work.points)):
             return False, eligible_roads
         attempt.stored_rows.extend(results)
-        if (
-            eligible_roads
-            and run.source in POINT_SOURCES
-            and not _all_points_covered(work.points, results)
-        ):
+        if run.source in POINT_SOURCES and not _all_points_covered(work.points, results):
             attempt.remaining = True
-    elif eligible_roads:
+    else:
         attempt.remaining = True
     return bool(results), eligible_roads
 
