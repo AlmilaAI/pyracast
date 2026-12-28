@@ -18,7 +18,12 @@ from pyracast.incidents.open_losses import (
     open_loss_prompts_known_at,
 )
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.other_figure import safe_other_figure
+from pyracast.method_forecasts.other_figure import (
+    Assumption,
+    PrecomputedReturnHours,
+    safe_other_figure,
+    safe_return_hour_states,
+)
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -118,6 +123,7 @@ class ReportDay(TypedDict):
     update_status: str
     update_as_of: str | None
     other: dict[str, Any] | None
+    return_hours: NotRequired[dict[str, object] | None]
 
 
 class ContradictionPromptData(TypedDict):
@@ -204,6 +210,8 @@ def _issued_day(
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     update_status: str = "",
     known: KnownOutages,
+    include_return_hours: bool = False,
+    precomputed_return_hours: PrecomputedReturnHours | None = None,
 ) -> ReportDay:
     """`known` may lie outside the day: an outage of today can go on into tomorrow."""
     require_forecast_interval(resolution_minutes)
@@ -254,9 +262,24 @@ def _issued_day(
         row["outage_status"] = cast(str, scenario["status"])
         row["incident_revision_ids"] = revisions
         row["overlay_revision_ids"] = sorted(dict.fromkeys(revisions))
-    row["other"] = safe_other_figure(
-        issue, version, result_to_act_on(normal, scenario), known, known_at
-    )
+    acted = result_to_act_on(normal, scenario)
+    row["other"] = safe_other_figure(issue, version, acted, known, known_at)
+    if (
+        include_return_hours
+        and row["other"] is not None
+        and row["other"].get("assumption") == Assumption.OUTAGE_OVER.value
+    ):
+        states = safe_return_hour_states(
+            issue,
+            version,
+            acted,
+            known,
+            known_at,
+            over_result=cast(Mapping[str, Any], row["other"]["result"]),
+            precomputed=precomputed_return_hours,
+        )
+        if states is not None:
+            row["return_hours"] = states
     return row
 
 
@@ -280,7 +303,7 @@ def _recorded_outages(plant_id: int, zones: Mapping[date, str], known_at: dateti
     )
 
 
-def _plant_back_at(
+def plant_back_at(
     overlays: Iterable[IncidentEvidence], known_at: datetime, before: datetime
 ) -> datetime | None:
     """When the plant that stands at `known_at` counts as running again; None from `before` on. A
@@ -307,6 +330,7 @@ def report_context(
     update_statuses: Mapping[date, str] | None = None,
     outages_read: bool = True,
     contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
+    precomputed_return_hours: PrecomputedReturnHours | None = None,
 ) -> dict[str, object]:
     """Without `outages_read` each day keeps the outages its forecast was issued with."""
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -366,12 +390,14 @@ def report_context(
                 resolution_minutes=requested,
                 update_status=statuses.get(day, ""),
                 known=known_by_day.get(day, KnownOutages()),
+                include_return_hours=day == tomorrow,
+                precomputed_return_hours=precomputed_return_hours if day == tomorrow else None,
             )
             for day in (today, tomorrow)
         ],
     )
     if outages_read and tomorrow in issues:
-        back_at = _plant_back_at(
+        back_at = plant_back_at(
             chain.from_iterable(known.stops for known in known_by_day.values()),
             known_at,
             local_day_bounds(tomorrow, timezone)[1],

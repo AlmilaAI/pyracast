@@ -17,7 +17,6 @@ import {
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
 import { comparisonHour } from "./support/forecast-series";
-import { downloadedRecords } from "./support/workbook";
 
 test("mock contract: signs in with CSRF, selects region, and signs out", async ({
     page,
@@ -517,7 +516,7 @@ test("forecast crops edge zeros, retains gaps and downloads the full day", async
 }) => {
     await mockApi(page);
     const values = [0, 12.34567, null, 5, 0];
-    await page.route("**/api/**/forecast/**", (route) =>
+    await page.route("**/api/**/forecast/?**", (route) =>
         route.fulfill({
             json: {
                 date: "2026-01-01",
@@ -547,24 +546,22 @@ test("forecast crops edge zeros, retains gaps and downloads the full day", async
     await expect(table.getByRole("cell", { name: /^07:00–/ })).toBeVisible();
     await expect(table.getByRole("cell", { name: /^06:00–/ })).toHaveCount(0);
     await expect(page.locator(".chart-column.missing")).toHaveCount(1);
+    const exportRequests: string[] = [];
+    await page.route("**/api/**/forecast/export/**", (route) => {
+        exportRequests.push(new URL(route.request().url()).search);
+        return route.fulfill({
+            status: 200,
+            contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            body: "forecast-workbook",
+        });
+    });
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const records = await downloadedRecords(await download);
-    expect(records.map((row) => row["Forecast (MWh)"])).toEqual([
-        0,
-        12.346,
-        null,
-        5,
-        0,
-    ]);
-    expect(records[0]).toEqual({
-        Date: "2026-01-01",
-        Start: "06:00",
-        End: "07:00",
-        "Forecast (MWh)": 0,
-    });
+    expect((await download).suggestedFilename()).toContain("-2026-01-01-");
+    expect(exportRequests).toEqual(["?date=2026-01-01&resolution_minutes=60"]);
 });
 
 test("all-zero forecasts keep known zero values visible", async ({ page }) => {

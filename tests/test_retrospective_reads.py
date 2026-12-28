@@ -43,6 +43,7 @@ ENVELOPE = {
     "forecast_reasons",
     "plant_id",
     "date",
+    "figure_stamp",
     "timezone",
     "as_of",
     "configuration_id",

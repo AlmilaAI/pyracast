@@ -1,9 +1,11 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 from typing import IO, Any
 
 import xlsxwriter
+from xlsxwriter.utility import xl_col_to_name
 
 from pyracast.xlsx.model import (
     EXCEL_EPOCH_YEAR,
@@ -12,9 +14,11 @@ from pyracast.xlsx.model import (
     ColumnKind,
     DayCell,
     DocumentBlock,
+    DocumentControls,
     DocumentSheet,
     EmptyCell,
     FactsSheet,
+    LookupCell,
     NumberCell,
     TableSheet,
     TextCell,
@@ -36,6 +40,7 @@ from pyracast.xlsx.styles import (
 )
 from pyracast.xlsx.widths import (
     LANDSCAPE_WIDTH,
+    XLSXWRITER_MAX_WIDTH,
     WidthTracker,
     document_base_widths,
     document_row_height,
@@ -45,6 +50,34 @@ from pyracast.xlsx.widths import (
 )
 
 _PAPER_A4 = 9
+_MAX_INLINE_LIST_CHARS = 255
+
+
+def _sheet_ref(name: str) -> str:
+    return f"'{name.replace(chr(39), chr(39) * 2)}'"
+
+
+@dataclass(frozen=True, slots=True)
+class _LookupContext:
+    table_ref: str
+    chosen_col: str
+    hourly_count: int
+    quarter_count: int
+
+    def formula(self, cell: LookupCell) -> str:
+        if cell.kind == "total":
+            return (
+                f"=ROUND(SUM({self.table_ref}!${self.chosen_col}$2:"
+                f"${self.chosen_col}${self.hourly_count + 1}),{cell.decimals})"
+            )
+        if cell.kind == "hourly":
+            if cell.index >= self.hourly_count:
+                raise ValueError(f"LookupCell hourly index {cell.index} out of range")
+            return f"=ROUND({self.table_ref}!${self.chosen_col}${cell.index + 2},{cell.decimals})"
+        if cell.index >= self.quarter_count:
+            raise ValueError(f"LookupCell quarter index {cell.index} out of range")
+        row = self.hourly_count + 2 + cell.index
+        return f"=ROUND({self.table_ref}!${self.chosen_col}${row},{cell.decimals})"
 
 
 def _column_layout(columns: Sequence[Column]) -> tuple[tuple[str, ...], tuple[int, ...]]:
@@ -111,6 +144,8 @@ def _write_cell(
             row, col, cell.value, styles.number(cell.decimals, align=align, indent=indent)
         )
         return
+    if isinstance(cell, LookupCell):
+        raise TypeError("LookupCell is only supported in DocumentSheet")
     if isinstance(cell, DayCell):
         if cell.value.year < EXCEL_EPOCH_YEAR:
             sheet.write_string(
@@ -216,7 +251,7 @@ def _doc_cell_value_and_format(cell: CellValue) -> tuple[Any, str]:
         return None, TEXT_FORMAT
     if isinstance(cell, TextCell):
         return sanitize_text(cell.value), TEXT_FORMAT
-    if isinstance(cell, NumberCell):
+    if isinstance(cell, (NumberCell, LookupCell)):
         return cell.value, number_format(cell.decimals)
     if isinstance(cell, DayCell):
         if cell.value.year < EXCEL_EPOCH_YEAR:
@@ -238,9 +273,23 @@ def _write_doc_cell(
     span: int,
     fmt: Any,
     value: Any,
+    *,
+    cell: CellValue | None = None,
+    lookup: _LookupContext | None = None,
 ) -> None:
+    if isinstance(cell, LookupCell):
+        if lookup is None:
+            raise ValueError("LookupCell requires DocumentSheet.controls")
+        if span > 1:
+            raise ValueError("LookupCell cannot span multiple columns")
+        sheet.write_formula(row, col, lookup.formula(cell), fmt, cell.value)
+        return
     if span > 1:
-        sheet.merge_range(row, col, row, col + span - 1, value, fmt)
+        if isinstance(value, str):
+            sheet.merge_range(row, col, row, col + span - 1, "", fmt)
+            sheet.write_string(row, col, value, fmt)
+        else:
+            sheet.merge_range(row, col, row, col + span - 1, value, fmt)
         return
     if value is None:
         sheet.write_blank(row, col, None, fmt)
@@ -263,6 +312,7 @@ def _write_doc_row(
     bg: str = DOC_WHITE_BG,
     style: Any = None,
     height: int | None = None,
+    lookup: _LookupContext | None = None,
 ) -> None:
     col = 0
     measured: list[tuple[str, float]] = []
@@ -273,7 +323,7 @@ def _write_doc_row(
             if style is not None
             else (styles.doc_header(num_format) if dark else styles.doc_cell(num_format, bg=bg))
         )
-        _write_doc_cell(sheet, row_idx, col, span, fmt, value)
+        _write_doc_cell(sheet, row_idx, col, span, fmt, value, cell=cell, lookup=lookup)
         if isinstance(value, str):
             measured.append((value, sum(widths[col : col + span])))
         col += span
@@ -285,7 +335,7 @@ def _document_widths(spec: DocumentSheet) -> list[float]:
         (block.column_count for section in spec.sections for block in section.blocks),
         1,
     )
-    widths = document_base_widths(col_count)
+    widths = document_base_widths(col_count, interactive=spec.controls is not None)
     for section in spec.sections:
         for block in section.blocks:
             if block.banner is not None:
@@ -298,6 +348,178 @@ def _document_widths(spec: DocumentSheet) -> list[float]:
     return widths
 
 
+def _write_lookup_table(
+    wb: Any,
+    table_name: str,
+    sheet_name: str,
+    controls: DocumentControls,
+    choice_refs: Sequence[str],
+    styles: StyleRegistry,
+) -> _LookupContext:
+    table = wb.add_worksheet(table_name)
+    table.very_hidden()
+    sheet_ref = _sheet_ref(sheet_name)
+    text_fmt = styles.text()
+    int_fmt = styles.number(0)
+    num_fmt = styles.number(5)
+
+    state_count = 1 << len(controls.controls)
+    state_start_col = 3
+    last_state_col = xl_col_to_name(state_start_col + state_count - 1)
+    chosen_col_idx = state_start_col + state_count
+    chosen_col = xl_col_to_name(chosen_col_idx)
+
+    table.write_string(0, 0, "Choice", text_fmt)
+    table.write_string(0, 1, "Index", text_fmt)
+    table.write_string(0, 2, "Serial", text_fmt)
+    for mask in range(state_count):
+        table.write_string(0, state_start_col + mask, f"S{mask}", text_fmt)
+    table.write_string(0, chosen_col_idx, "Chosen", text_fmt)
+
+    choice_labels = [sanitize_text(label) for label, _, _ in controls.choices]
+    for row_idx, (label, threshold, serial) in enumerate(controls.choices, start=1):
+        table.write_string(row_idx, 0, sanitize_text(label), text_fmt)
+        table.write_number(row_idx, 1, threshold, int_fmt)
+        table.write_number(row_idx, 2, -1.0 if serial is None else serial, num_fmt)
+    last_choice_excel = len(controls.choices) + 1
+
+    picked_excel_rows: list[int] = []
+    picked_start = len(controls.choices) + 2
+    for idx, choice_ref in enumerate(choice_refs):
+        row_idx = picked_start + idx
+        table.write_string(row_idx, 0, f"P{idx + 1}", text_fmt)
+        cell_ref = f"{sheet_ref}!{choice_ref}"
+        serial_match = f"ABS(MOD({cell_ref},1)-$C$2:$C${last_choice_excel})<1/172800"
+        text_match = f"EXACT($A$2:$A${last_choice_excel},{cell_ref})"
+        # Match either exact label text or a pasted positive Excel time/datetime serial;
+        # anything else resolves to #N/A so invalid input is visible rather than silently 0.
+        formula = (
+            f"=IF(ISERROR({cell_ref}),NA(),"
+            f"IF(ISNUMBER({cell_ref}),"
+            f"IF(AND({cell_ref}>0,MOD({cell_ref},1)>1/172800,"
+            f"SUMPRODUCT(({serial_match})*1)=1),"
+            f"SUMPRODUCT(({serial_match})*$B$2:$B${last_choice_excel}),NA()),"
+            f"IF(SUMPRODUCT({text_match}*1)=1,"
+            f"SUMPRODUCT({text_match}*$B$2:$B${last_choice_excel}),NA())))"
+        )
+        table.write_formula(row_idx, 1, formula, int_fmt, 0)
+        picked_excel_rows.append(row_idx + 1)
+
+    def chosen_formula(excel_row: int, hour_idx: int) -> str:
+        bits = "+".join(
+            f"IF($B${picked_row}>{hour_idx},{1 << bit},0)"
+            for bit, picked_row in enumerate(picked_excel_rows)
+        )
+        return f"=INDEX($D${excel_row}:${last_state_col}${excel_row},1+{bits})"
+
+    for hour_idx, states in enumerate(controls.hourly_states):
+        row_idx = hour_idx + 1
+        for mask, energy in enumerate(states):
+            table.write_number(row_idx, state_start_col + mask, energy, num_fmt)
+        table.write_formula(
+            row_idx, chosen_col_idx, chosen_formula(row_idx + 1, hour_idx), num_fmt, states[0]
+        )
+
+    hourly_count = len(controls.hourly_states)
+    for q_idx, (hour_idx, states) in enumerate(controls.quarter_states):
+        row_idx = hourly_count + 1 + q_idx
+        for mask, energy in enumerate(states):
+            table.write_number(row_idx, state_start_col + mask, energy, num_fmt)
+        table.write_formula(
+            row_idx, chosen_col_idx, chosen_formula(row_idx + 1, hour_idx), num_fmt, states[0]
+        )
+
+    label_width = max(
+        16.0,
+        min(
+            XLSXWRITER_MAX_WIDTH, float(max((len(label) for label in choice_labels), default=8) + 3)
+        ),
+    )
+    table.set_column(0, 0, label_width)
+    table.set_column(1, chosen_col_idx, 16.0)
+    table.set_paper(_PAPER_A4)
+    table.fit_to_pages(1, 0)
+    return _LookupContext(
+        table_ref=_sheet_ref(table_name),
+        chosen_col=chosen_col,
+        hourly_count=hourly_count,
+        quarter_count=len(controls.quarter_states),
+    )
+
+
+def _write_doc_controls(
+    wb: Any,
+    sheet: Any,
+    row_idx: int,
+    sheet_name: str,
+    controls: DocumentControls,
+    widths: Sequence[float],
+    styles: StyleRegistry,
+    used_names: set[str],
+) -> tuple[int, _LookupContext]:
+    full = len(widths)
+    if full < 2:
+        raise ValueError("DocumentControls requires at least 2 columns")
+    table_name = sanitize_sheet_name(controls.table_sheet_name, used_names)
+    choice_col = full - 1
+    choice_col_letter = xl_col_to_name(choice_col)
+    choice_labels = [sanitize_text(label) for label, _, _ in controls.choices]
+    inline_len = sum(len(label) for label in choice_labels) + max(0, len(choice_labels) - 1)
+    validation_source: list[str] | str = (
+        choice_labels
+        if inline_len <= _MAX_INLINE_LIST_CHARS
+        else f"={_sheet_ref(table_name)}!$A$2:$A${len(choice_labels) + 1}"
+    )
+
+    row_idx += 1
+    _write_doc_row(
+        sheet,
+        row_idx,
+        [(TextCell(controls.label_heading), full - 1), (TextCell(controls.choice_heading), 1)],
+        widths,
+        styles,
+        dark=True,
+    )
+    row_idx += 1
+
+    first_choice_row = row_idx
+    choice_refs: list[str] = []
+    label_width = sum(widths[:choice_col])
+    picker_width = widths[choice_col]
+    for control in controls.controls:
+        label = sanitize_text(control.label)
+        default = sanitize_text(control.default)
+        label_fmt = styles.doc_heading()
+        if choice_col > 1:
+            sheet.merge_range(row_idx, 0, row_idx, choice_col - 1, "", label_fmt)
+        sheet.write_string(row_idx, 0, label, label_fmt)
+        sheet.write_string(row_idx, choice_col, default, styles.doc_choice())
+        height = max(30, document_row_height([(label, label_width), (default, picker_width)]))
+        sheet.set_row(row_idx, height)
+        sheet.data_validation(
+            row_idx,
+            choice_col,
+            row_idx,
+            choice_col,
+            {
+                "validate": "list",
+                "source": validation_source,
+                "error_title": sanitize_text(controls.error_title),
+                "error_message": sanitize_text(controls.error_message),
+            },
+        )
+        choice_refs.append(f"${choice_col_letter}${row_idx + 1}")
+        row_idx += 1
+
+    _write_doc_row(
+        sheet, row_idx, [(TextCell(controls.notice), full)], widths, styles, bg=DOC_NOTE_BG
+    )
+    row_idx += 1
+    sheet.set_selection(first_choice_row, choice_col, first_choice_row, choice_col)
+    lookup = _write_lookup_table(wb, table_name, sheet_name, controls, choice_refs, styles)
+    return row_idx, lookup
+
+
 def _write_document_block(
     sheet: Any,
     row_idx: int,
@@ -305,6 +527,8 @@ def _write_document_block(
     block_idx: int,
     widths: Sequence[float],
     styles: StyleRegistry,
+    *,
+    lookup: _LookupContext | None = None,
 ) -> int:
     full = len(widths)
     if block.banner is not None:
@@ -318,12 +542,14 @@ def _write_document_block(
         tinted = (block_idx % 2 == 1) if block.banner is not None else (pos % 2 == 1)
         bg = DOC_TINT_BG if tinted else DOC_WHITE_BG
         row_cells = [(cell, column.span) for cell, column in zip(row, block.columns, strict=True)]
-        _write_doc_row(sheet, row_idx, row_cells, widths, styles, bg=bg)
+        _write_doc_row(sheet, row_idx, row_cells, widths, styles, bg=bg, lookup=lookup)
         row_idx += 1
     return row_idx
 
 
-def _write_document_sheet(wb: Any, spec: DocumentSheet, name: str, styles: StyleRegistry) -> None:
+def _write_document_sheet(
+    wb: Any, spec: DocumentSheet, name: str, styles: StyleRegistry, used_names: set[str]
+) -> None:
     sheet = wb.add_worksheet(name)
     widths = _document_widths(spec)
     full = len(widths)
@@ -345,6 +571,12 @@ def _write_document_sheet(wb: Any, spec: DocumentSheet, name: str, styles: Style
         _write_doc_row(sheet, row_idx, [(TextCell(subtitle), full)], widths, styles)
         row_idx += 1
 
+    lookup: _LookupContext | None = None
+    if spec.controls is not None:
+        row_idx, lookup = _write_doc_controls(
+            wb, sheet, row_idx, name, spec.controls, widths, styles, used_names
+        )
+
     for section in spec.sections:
         row_idx += 1
         _write_doc_row(
@@ -357,7 +589,9 @@ def _write_document_sheet(wb: Any, spec: DocumentSheet, name: str, styles: Style
         )
         row_idx += 1
         for block_idx, block in enumerate(section.blocks):
-            row_idx = _write_document_block(sheet, row_idx, block, block_idx, widths, styles)
+            row_idx = _write_document_block(
+                sheet, row_idx, block, block_idx, widths, styles, lookup=lookup
+            )
         for note in section.notes:
             _write_doc_row(sheet, row_idx, [(TextCell(note), full)], widths, styles, bg=DOC_NOTE_BG)
             row_idx += 1
@@ -397,7 +631,7 @@ def render_to(workbook: Workbook, target: IO[bytes]) -> None:
             elif isinstance(spec, FactsSheet):
                 _write_facts_sheet(wb, spec, name, styles)
             else:
-                _write_document_sheet(wb, spec, name, styles)
+                _write_document_sheet(wb, spec, name, styles, used_names)
     finally:
         wb.close()
 

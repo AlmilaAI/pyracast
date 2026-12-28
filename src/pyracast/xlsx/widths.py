@@ -7,6 +7,7 @@ from pyracast.xlsx.model import (
     CellValue,
     DayCell,
     EmptyCell,
+    LookupCell,
     NumberCell,
     TextCell,
     TimeCell,
@@ -42,7 +43,7 @@ def shown_length(cell: CellValue) -> int:
         return 0
     if isinstance(cell, TextCell):
         return _max_part_len(sanitize_text(cell.value))
-    if isinstance(cell, NumberCell):
+    if isinstance(cell, (NumberCell, LookupCell)):
         return len(f"{cell.value:,.{cell.decimals}f}")
     if isinstance(cell, DayCell):
         return len(cell.value.isoformat()) if cell.value.year < EXCEL_EPOCH_YEAR else _DAY_SHOWN
@@ -159,11 +160,11 @@ def _measured_lines(text: str, room: int, width: Callable[[str], int]) -> int:
     return sum(_measured_line_count(line, room, width) for line in text.split("\n"))
 
 
-def document_base_widths(column_count: int) -> list[float]:
+def document_base_widths(column_count: int, *, interactive: bool = False) -> list[float]:
     if column_count == 3:
         return [11.0, 11.0, 20.0]
     if column_count == 4:
-        return [11.0, 11.0, 10.0, 10.0]
+        return [9.0, 9.0, 11.0, 13.0] if interactive else [11.0, 11.0, 10.0, 10.0]
     per_col = min(XLSXWRITER_MAX_WIDTH, max(MIN_WIDTH, round(42.0 / max(1, column_count))))
     return [float(per_col)] * max(1, column_count)
 

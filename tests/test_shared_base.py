@@ -334,3 +334,17 @@ def test_the_recent_record_keeps_half_of_the_weight_whatever_its_steps() -> None
     steps = repaired_base._side_by_side(whole, recent)
 
     assert steps.mean(axis=1).tolist() == [4.0] * 24
+
+
+def test_series_validation_rejects_unsorted_or_non_positive_entries() -> None:
+    from datetime import UTC, datetime
+
+    from pyracast.shared_correction.base_record import _validate_series
+
+    t0 = datetime(2026, 7, 1, 8, 0, tzinfo=UTC)
+    with pytest.raises(ValueError, match="strictly increasing"):
+        _validate_series((t0, t0), (50.0, 40.0), "panel_dc")
+    with pytest.raises(ValueError, match="finite and positive"):
+        _validate_series((t0,), (0.0,), "panel_dc")
+    with pytest.raises(ValueError, match="finite and positive"):
+        _validate_series((t0,), (float("inf"),), "panel_dc")

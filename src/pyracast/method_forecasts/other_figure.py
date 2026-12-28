@@ -1,11 +1,11 @@
 """The one figure shown beside the forecast of a day with an outage, for page, mail and file."""
 
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from math import isclose
+from math import fsum, isclose
 from typing import Any, cast
 
 from pyracast.background.failures import log_failure
@@ -13,24 +13,36 @@ from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
 from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.models import PARTIAL_EFFECTS, OutageEffect
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.incident_forecasts import KnownOutages
+from pyracast.plants.incident_forecasts import KnownOutages, issue_power_intervals
 from pyracast.plants.issued_forecasts import capacity_for_source
 from pyracast.plants.layout import dated_layouts, method_cap_mw
-from pyracast.plants.method_outlook import issued_day, stops_laid_on
+from pyracast.plants.method_outlook import issued_day, result_to_act_on, stops_laid_on
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
+from pyracast.shared_correction.part_out import HourPart
 from pyracast.stored_data import decoding
 
-from .part_out import DayWithoutLosses, limits_mw, parts_in_service
+from .part_out import (
+    DayWithoutLosses,
+    has_split_hours,
+    limits_mw,
+    parts_in_service,
+    quarter_part_profile,
+    sliced_power_steps,
+    sliced_quarter_steps,
+)
 from .payloads import power_payload, quarter_figures
 
 logger = logging.getLogger(__name__)
 
 # A full stop as its record says it, and a loss of a part of the plant as the forecast counted it.
 type Outage = IncidentEvidence | PartialOutage
+type OutageKey = tuple[str, datetime, datetime | None, tuple[int, ...], float | None]
 
 _KEPT_KEYS = ("factor", "model_version", "configuration", "provenance")
+MAX_RETURN_HOUR_OUTAGES = 3
 
 
 class Assumption(StrEnum):
@@ -46,6 +58,41 @@ class OtherFigure:
 
     def as_dict(self) -> dict[str, Any]:
         return {"assumption": self.assumption.value, "result": self.result}
+
+
+@dataclass(frozen=True, slots=True)
+class OpenOutageItem:
+    """One running outage without a known end offered as a return-hour choice."""
+
+    effect: str
+    stations_out: tuple[int, ...] = ()
+    available_dc_mw: float | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "effect": self.effect,
+            "stations_out": list(self.stations_out),
+            "available_dc_mw": self.available_dc_mw,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnHourStates:
+    """Energies (MWh) for each subset mask `0 .. 2^k - 1` of up to three running open-ended
+    outages on the day. Bit `j` of `mask` is 1 while outage `j` is still running."""
+
+    outages: tuple[OpenOutageItem, ...]
+    hourly_states: tuple[dict[str, float], ...]
+    quarter_states: tuple[dict[str, float], ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        data: dict[str, object] = {
+            "outages": [item.as_dict() for item in self.outages],
+            "hourly_states": list(self.hourly_states),
+        }
+        if self.quarter_states:
+            data["quarter_states"] = list(self.quarter_states)
+        return data
 
 
 def _covers(outage: Outage, start: datetime, end: datetime) -> bool:
@@ -78,7 +125,7 @@ def _with_losses(
     losses: tuple[PartialOutage, ...],
     stored: Mapping[str, Any],
     stored_steps: tuple[PowerInterval, ...],
-) -> tuple[Mapping[str, Any], tuple[PowerInterval, ...]]:
+) -> tuple[Mapping[str, Any], tuple[PowerInterval, ...], tuple[HourPart, ...]]:
     """The stored figures with other losses than the forecast counted."""
     configuration = cast(PlantConfiguration, issue.configuration)
     row = capacity_for_source(issue, version)
@@ -100,8 +147,20 @@ def _with_losses(
     result |= {key: stored[key] for key in _KEPT_KEYS if key in stored}
     if stored["resolution_minutes"] == 15:
         limit_mw = method_cap_mw(row, configuration.measurement_basis)
-        result = quarter_figures(result, steps, target, plant, limit_mw, limits_mw(parts, cap_mw))
-    return result, steps
+        q_caps, q_weights = (
+            quarter_part_profile(day.whole, parts) if has_split_hours(parts) else (None, None)
+        )
+        result = quarter_figures(
+            result,
+            steps,
+            target,
+            plant,
+            limit_mw,
+            limits_mw(parts, cap_mw),
+            quarter_caps_mw=q_caps,
+            quarter_weights=q_weights,
+        )
+    return result, steps, parts
 
 
 def _reads_the_same(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
@@ -113,6 +172,70 @@ def _reads_the_same(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool:
         a is b is None or (a is not None and b is not None and isclose(a, b, abs_tol=1e-9))
         for a, b in pairs
     )
+
+
+def forecast_under_outages(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    *,
+    losses: tuple[PartialOutage, ...],
+    stops: tuple[IncidentEvidence, ...],
+    resolution_minutes: int,
+    now: datetime,
+    day: DayWithoutLosses | None = None,
+    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None,
+) -> dict[str, Any]:
+    """Read-only forecast of `issue` under a trial set of partial losses and full stops.
+    Writes nothing and leaves the stored forecast untouched."""
+    configuration = cast(PlantConfiguration, issue.configuration)
+    start, end = local_day_bounds(issue.target_date, configuration.timezone)
+    if day is None:
+        with decoding("method_issue", issue.pk):
+            day = DayWithoutLosses.recorded((version or issue).stages)
+    if stored is None:
+        base_result, _, steps = issued_day(issue, version, resolution_minutes)
+        result: Mapping[str, Any] = base_result
+    else:
+        result, steps = stored
+    counted = day.losses if day else ()
+    parts: tuple[HourPart, ...] | None = None
+    if day is not None and losses != counted:
+        result, steps, parts = _with_losses(issue, version, day, losses, result, steps)
+    day_stops = tuple(row for row in stops if row.stops_plant and _covers(row, start, end))
+    if day_stops:
+        hourly_for_stops = steps
+        steps_override: tuple[PowerInterval, ...] | None = None
+        if day is not None and losses:
+            if parts is None:
+                row = capacity_for_source(issue, version)
+                parts = parts_in_service(
+                    capacity_timeline((row,), losses, configuration.timezone),
+                    [step.start for step in steps],
+                    day.whole.cap_mw,
+                )
+            if has_split_hours(parts):
+                hour_starts = [step.start for step in steps]
+                hourly_for_stops = sliced_power_steps(day.whole, parts, hour_starts)
+                if result["resolution_minutes"] == 15:
+                    with decoding("method_issue", 0 if issue.pk is None else issue.pk):
+                        q_steps = issue_power_intervals(result, 15)
+                    steps_override = sliced_quarter_steps(q_steps, day.whole, parts, hour_starts)
+                else:
+                    steps_override = hourly_for_stops
+        scenario = cast(
+            dict[str, Any],
+            stops_laid_on(
+                issue,
+                version,
+                result,
+                hourly_for_stops,
+                day_stops,
+                now,
+                steps_override=steps_override,
+            ),
+        )
+        result = scenario["result"]
+    return dict(result)
 
 
 def other_figure(
@@ -134,19 +257,23 @@ def other_figure(
     if day is None and any(_covers(row, start, end) for row in losses):
         return None
     full_stops = tuple(row for row in known.stops if row.stops_plant)
+    base_result, _, base_steps = issued_day(issue, version, shown["resolution_minutes"])
+    stored = (base_result, base_steps)
     for assumption, left in assumed_instead((*full_stops, *losses), start, end, now):
-        result: Mapping[str, Any]
-        result, _, steps = issued_day(issue, version, shown["resolution_minutes"])
         left_losses = tuple(row for row in left if isinstance(row, PartialOutage))
-        if day is not None and left_losses != counted:
-            result, steps = _with_losses(issue, version, day, left_losses, result, steps)
-        left_stops = tuple(
-            row for row in left if isinstance(row, IncidentEvidence) and _covers(row, start, end)
+        left_stops = tuple(row for row in left if isinstance(row, IncidentEvidence))
+        result = forecast_under_outages(
+            issue,
+            version,
+            losses=left_losses,
+            stops=left_stops,
+            resolution_minutes=shown["resolution_minutes"],
+            now=now,
+            day=day,
+            stored=stored,
         )
-        if scenario := stops_laid_on(issue, version, result, steps, left_stops, now):
-            result = scenario["result"]
         if not _reads_the_same(result, shown):
-            return OtherFigure(assumption, dict(result))
+            return OtherFigure(assumption, result)
     return None
 
 
@@ -166,3 +293,382 @@ def safe_other_figure(
         )
         return None
     return None if figure is None else figure.as_dict()
+
+
+def _open_item(outage: Outage) -> OpenOutageItem:
+    if isinstance(outage, IncidentEvidence):
+        return OpenOutageItem(
+            effect=outage.effect.value,
+            stations_out=outage.stations_out,
+            available_dc_mw=outage.available_dc_mw,
+        )
+    effect = OutageEffect.STATIONS_OUT if outage.stations else OutageEffect.REDUCED_CAPACITY
+    return OpenOutageItem(
+        effect=effect.value,
+        stations_out=tuple(sorted(outage.stations)),
+        available_dc_mw=outage.panels_mw,
+    )
+
+
+def _hourly_energy_map(
+    result: Mapping[str, Any], day_start: datetime
+) -> tuple[dict[str, float] | None, dict[str, float] | None]:
+    """`(hourly_map, quarter_map)` keyed by UTC ISO start; None if any interval is incomplete."""
+    rows = cast(list[Mapping[str, Any]], result["intervals"])
+    if result["resolution_minutes"] == 60:
+        hourly: dict[str, float] = {}
+        for row in rows:
+            if row.get("complete") is not True or row.get("energy_mwh") is None:
+                return None, None
+            hourly[datetime.fromisoformat(row["start"]).astimezone(UTC).isoformat()] = float(
+                row["energy_mwh"]
+            )
+        return hourly, None
+    start_utc = day_start.astimezone(UTC)
+    quarters: dict[str, float] = {}
+    buckets: dict[int, list[float]] = {}
+    for row in rows:
+        if row.get("complete") is not True or row.get("energy_mwh") is None:
+            return None, None
+        begin = datetime.fromisoformat(row["start"]).astimezone(UTC)
+        energy = float(row["energy_mwh"])
+        quarters[begin.isoformat()] = energy
+        hour_idx = int((begin - start_utc).total_seconds() // 3600)
+        buckets.setdefault(hour_idx, []).append(energy)
+    hourly = {}
+    for hour_idx in sorted(buckets):
+        if len(buckets[hour_idx]) != 4:
+            return None, None
+        hour_start = (start_utc + timedelta(hours=hour_idx)).isoformat()
+        hourly[hour_start] = fsum(buckets[hour_idx])
+    return hourly, quarters
+
+
+@dataclass(frozen=True, slots=True)
+class PrecomputedReturnHours:
+    """Return-hour states prepared outside delivery locks, validated by identity before reuse."""
+
+    issue_id: int
+    version_id: int | None
+    resolution_minutes: int
+    all_outages: tuple[OutageKey, ...]
+    open_outages: tuple[OutageKey, ...]
+    states: ReturnHourStates
+
+
+def _outage_key(row: Outage) -> OutageKey:
+    if isinstance(row, IncidentEvidence):
+        return (
+            row.effect.value,
+            row.starts_at.astimezone(UTC),
+            None if row.ends_at is None else row.ends_at.astimezone(UTC),
+            row.stations_out,
+            row.available_dc_mw,
+        )
+    effect = OutageEffect.STATIONS_OUT if row.stations else OutageEffect.REDUCED_CAPACITY
+    return (
+        effect.value,
+        row.starts_at.astimezone(UTC),
+        None if row.back_at is None else row.back_at.astimezone(UTC),
+        tuple(sorted(row.stations)),
+        row.panels_mw,
+    )
+
+
+def _maps_match(one: Mapping[str, float], other: Mapping[str, float]) -> bool:
+    return one.keys() == other.keys() and all(
+        isclose(one[key], other[key], abs_tol=1e-9) for key in one
+    )
+
+
+def _as_partial(row: Outage) -> PartialOutage:
+    if isinstance(row, PartialOutage):
+        return row
+    return PartialOutage(
+        row.starts_at, row.ends_at, frozenset(row.stations_out), row.available_dc_mw
+    )
+
+
+def _has_subhour_edge(losses: Iterable[PartialOutage], start: datetime, end: datetime) -> bool:
+    start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+    for loss in losses:
+        for edge in (loss.starts_at, loss.back_at):
+            if edge is None:
+                continue
+            moment = edge.astimezone(UTC)
+            if start_utc < moment < end_utc and (moment - start_utc).total_seconds() % 3600 != 0:
+                return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class _DayOpenOutages:
+    start: datetime
+    end: datetime
+    day: DayWithoutLosses | None
+    counted: tuple[PartialOutage, ...]
+    raw_losses: Sequence[Outage]
+    full_stops: tuple[IncidentEvidence, ...]
+    all_outages: tuple[Outage, ...]
+    open_outages: tuple[Outage, ...]
+
+
+def _day_open_outages(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    known: KnownOutages,
+    now: datetime,
+) -> _DayOpenOutages | None:
+    configuration = cast(PlantConfiguration, issue.configuration)
+    start, end = local_day_bounds(issue.target_date, configuration.timezone)
+    if now >= start:
+        return None
+    with decoding("method_issue", issue.pk):
+        day = DayWithoutLosses.recorded((version or issue).stages)
+    counted = day.losses if day else ()
+    raw_losses: Sequence[Outage] = (
+        counted
+        if known.losses is None
+        else tuple(
+            row
+            for row in known.losses
+            if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS
+        )
+    )
+    if day is None and any(_covers(row, start, end) for row in raw_losses):
+        return None
+    full_stops = tuple(row for row in known.stops if row.stops_plant)
+    all_outages: tuple[Outage, ...] = (*full_stops, *raw_losses)
+    open_outages = tuple(
+        sorted(
+            (
+                row
+                for row in all_outages
+                if row.starts_at <= now and row.ends_at is None and _covers(row, now, end)
+            ),
+            key=lambda row: (
+                row.starts_at,
+                row.incident_id if isinstance(row, IncidentEvidence) else 0,
+            ),
+        )
+    )
+    if not (1 <= len(open_outages) <= MAX_RETURN_HOUR_OUTAGES):
+        return None
+    return _DayOpenOutages(
+        start=start,
+        end=end,
+        day=day,
+        counted=counted,
+        raw_losses=raw_losses,
+        full_stops=full_stops,
+        all_outages=all_outages,
+        open_outages=open_outages,
+    )
+
+
+def _matching_precomputed(
+    precomputed: PrecomputedReturnHours | None,
+    *,
+    identity: tuple[int, int | None, int, tuple[OutageKey, ...], tuple[OutageKey, ...]],
+    shown: Mapping[str, Any],
+    over_result: Mapping[str, Any] | None,
+    start: datetime,
+) -> ReturnHourStates | None:
+    if precomputed is None:
+        return None
+    actual = (
+        precomputed.issue_id,
+        precomputed.version_id,
+        precomputed.resolution_minutes,
+        precomputed.all_outages,
+        precomputed.open_outages,
+    )
+    if actual != identity:
+        return None
+    shown_h, shown_q = _hourly_energy_map(shown, start)
+    if shown_h is None or not _maps_match(precomputed.states.hourly_states[-1], shown_h):
+        return None
+    if shown_q is not None and (
+        not precomputed.states.quarter_states
+        or not _maps_match(precomputed.states.quarter_states[-1], shown_q)
+    ):
+        return None
+    if over_result is not None and _reads_the_same(over_result, shown):
+        return None
+    return precomputed.states
+
+
+def return_hour_states(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    shown: Mapping[str, Any],
+    known: KnownOutages,
+    now: datetime,
+    *,
+    over_result: Mapping[str, Any] | None = None,
+    precomputed: PrecomputedReturnHours | None = None,
+) -> ReturnHourStates | None:
+    """Subset energies for 1..3 running open-ended outages on the day; None otherwise."""
+    resolved = _day_open_outages(issue, version, known, now)
+    if resolved is None:
+        return None
+
+    version_id = None if version is None else version.pk
+    res_minutes = int(shown["resolution_minutes"])
+    all_key = tuple(
+        sorted(
+            _outage_key(row)
+            for row in resolved.all_outages
+            if _covers(row, resolved.start, resolved.end)
+        )
+    )
+    open_key = tuple(_outage_key(row) for row in resolved.open_outages)
+    reused = _matching_precomputed(
+        precomputed,
+        identity=(issue.pk, version_id, res_minutes, all_key, open_key),
+        shown=shown,
+        over_result=over_result,
+        start=resolved.start,
+    )
+    if reused is not None:
+        return reused
+
+    open_set = set(resolved.open_outages)
+    fixed = tuple(row for row in resolved.all_outages if row not in open_set)
+    full_mask = (1 << len(resolved.open_outages)) - 1
+    active_partials = frozenset(
+        _as_partial(row)
+        for row in resolved.raw_losses
+        if _covers(row, resolved.start, resolved.end)
+    )
+    counted_partials = frozenset(
+        row for row in resolved.counted if _covers(row, resolved.start, resolved.end)
+    )
+    day_stops = tuple(
+        row for row in resolved.full_stops if _covers(row, resolved.start, resolved.end)
+    )
+    can_reuse_shown = active_partials == counted_partials and not (
+        day_stops and _has_subhour_edge(counted_partials, resolved.start, resolved.end)
+    )
+
+    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None
+    hourly_states: list[dict[str, float]] = []
+    quarter_states: list[dict[str, float]] = []
+    mask_zero_result: Mapping[str, Any] | None = None
+    all_active_result: Mapping[str, Any] | None = None
+    for mask in range(1 << len(resolved.open_outages)):
+        if mask == 0 and over_result is not None:
+            result: Mapping[str, Any] = over_result
+        elif mask == full_mask and can_reuse_shown:
+            result = shown
+        else:
+            if stored is None:
+                base_result, _, base_steps = issued_day(issue, version, res_minutes)
+                stored = (base_result, base_steps)
+            active = [
+                *fixed,
+                *(outage for bit, outage in enumerate(resolved.open_outages) if (mask >> bit) & 1),
+            ]
+            mask_stops = tuple(
+                row for row in active if isinstance(row, IncidentEvidence) and row.stops_plant
+            )
+            mask_losses = tuple(
+                _as_partial(row)
+                for row in active
+                if isinstance(row, PartialOutage) or not row.stops_plant
+            )
+            result = forecast_under_outages(
+                issue,
+                version,
+                losses=mask_losses,
+                stops=mask_stops,
+                resolution_minutes=res_minutes,
+                now=now,
+                day=resolved.day,
+                stored=stored,
+            )
+        if mask == 0:
+            mask_zero_result = result
+        if mask == full_mask:
+            all_active_result = result
+        hourly, quarters = _hourly_energy_map(result, resolved.start)
+        if hourly is None:
+            return None
+        hourly_states.append(hourly)
+        if quarters is not None:
+            quarter_states.append(quarters)
+    if (
+        mask_zero_result is None
+        or all_active_result is None
+        or _reads_the_same(mask_zero_result, shown)
+        or not _reads_the_same(all_active_result, shown)
+    ):
+        return None
+    return ReturnHourStates(
+        outages=tuple(_open_item(row) for row in resolved.open_outages),
+        hourly_states=tuple(hourly_states),
+        quarter_states=tuple(quarter_states),
+    )
+
+
+def prepare_return_hour_states(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    known: KnownOutages,
+    resolution_minutes: int,
+    now: datetime,
+) -> PrecomputedReturnHours | None:
+    """Prepare return-hour states outside delivery locks for reuse once identity is confirmed."""
+    resolved = _day_open_outages(issue, version, known, now)
+    if resolved is None:
+        return None
+    base_result, _, base_steps = issued_day(issue, version, resolution_minutes)
+    day_stops = tuple(row for row in known.stops if row.overlaps(resolved.start, resolved.end))
+    scenario = stops_laid_on(issue, version, base_result, base_steps, day_stops, now)
+    shown = result_to_act_on(base_result, scenario)
+    states = return_hour_states(issue, version, shown, known, now)
+    if states is None:
+        return None
+    return PrecomputedReturnHours(
+        issue_id=issue.pk,
+        version_id=None if version is None else version.pk,
+        resolution_minutes=int(shown["resolution_minutes"]),
+        all_outages=tuple(
+            sorted(
+                _outage_key(row)
+                for row in resolved.all_outages
+                if _covers(row, resolved.start, resolved.end)
+            )
+        ),
+        open_outages=tuple(_outage_key(row) for row in resolved.open_outages),
+        states=states,
+    )
+
+
+def safe_return_hour_states(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    shown: Mapping[str, Any],
+    known: KnownOutages,
+    now: datetime,
+    *,
+    over_result: Mapping[str, Any] | None = None,
+    precomputed: PrecomputedReturnHours | None = None,
+) -> dict[str, object] | None:
+    """Interactive return-hour table beside the forecast, which it never holds back."""
+    try:
+        states = return_hour_states(
+            issue,
+            version,
+            shown,
+            known,
+            now,
+            over_result=over_result,
+            precomputed=precomputed,
+        )
+    except Exception as error:
+        log_failure(
+            logger, "return_hour_states_failed", error, plant_id=issue.plant_id, issue_id=issue.pk
+        )
+        return None
+    return None if states is None else states.as_dict()

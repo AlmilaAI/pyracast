@@ -120,6 +120,14 @@ for (const [language, line, download] of [
                 json: { ...issued, readings_unavailable: !readings },
             }),
         );
+        await page.route("**/plants/21/forecast/export/**", (route) =>
+            route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "forecast-workbook",
+            }),
+        );
         await page.goto(`${plantPath}/forecast/?date=${TOMORROW}`);
 
         const notice = page.getByText(line, { exact: true });

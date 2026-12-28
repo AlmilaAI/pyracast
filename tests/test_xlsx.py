@@ -373,3 +373,200 @@ def test_document_sheet_validation_widening_pre_epoch_and_deterministic_created(
     assert sheet["B9"].value == "note"
     assert sheet["C9"].value == 1234567.89
     assert sheet["A10"].value == "A note."
+
+
+def test_lookup_cell_and_document_controls_validate_invariants() -> None:
+    from pyracast.xlsx import ChoiceControl, DocumentControls, LookupCell
+
+    with pytest.raises(ValueError, match="index"):
+        LookupCell("hourly", -1, 1.0)
+    with pytest.raises(ValueError, match="decimals"):
+        LookupCell("hourly", 0, 1.0, decimals=6)
+    with pytest.raises(ValueError, match="finite"):
+        LookupCell("hourly", 0, float("nan"))
+
+    ctrl = ChoiceControl("Outage", "Start of day")
+    with pytest.raises(ValueError, match=r"1\.\.3"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (), (("Start", 0, None),), ((1.0,),))
+    with pytest.raises(ValueError, match="choice"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (), ((1.0, 2.0),))
+    with pytest.raises(ValueError, match="threshold"):
+        DocumentControls(
+            "O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", -1, None),), ((1.0, 2.0),)
+        )
+    with pytest.raises(ValueError, match="serial"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Bad", 0, 1.0),), ((1.0, 2.0),))
+    with pytest.raises(ValueError, match="hourly state"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0, None),), ())
+    with pytest.raises(ValueError, match="hourly_states"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0, None),), ((1.0,),))
+    with pytest.raises(ValueError, match="quarter_states"):
+        DocumentControls(
+            "O",
+            "E",
+            "N",
+            "T",
+            "M",
+            "Tab",
+            (ctrl,),
+            (("Start", 0, None),),
+            ((1.0, 2.0),),
+            quarter_states=((5, (1.0, 2.0)),),
+        )
+    with pytest.raises(TypeError, match="DocumentSheet"):
+        render(
+            Workbook(
+                sheets=(
+                    TableSheet(
+                        name="Bad",
+                        columns=(Column("V", ColumnKind.NUMBER),),
+                        rows=((LookupCell("hourly", 0, 1.0),),),
+                    ),
+                )
+            )
+        )
+
+
+def test_document_controls_and_lookup_cell_writer_guards() -> None:
+    from pyracast.xlsx import ChoiceControl, DocumentControls, LookupCell
+
+    ctrl = ChoiceControl(label="Full outage", default="Start of day")
+    controls = DocumentControls(
+        label_heading="Outage",
+        choice_heading="End time",
+        notice="Note",
+        error_title="Title",
+        error_message="Message",
+        table_sheet_name="Table",
+        controls=(ctrl,),
+        choices=(("Start of day", 0, None),),
+        hourly_states=((1.0, 0.0),),
+        quarter_states=((0, (0.25, 0.0)),),
+    )
+    # LookupCell without DocumentSheet.controls is rejected.
+    with pytest.raises(ValueError, match="controls"):
+        render(
+            Workbook(
+                sheets=(
+                    DocumentSheet(
+                        name="NoControls",
+                        title="Title",
+                        subtitles=(),
+                        sections=(
+                            DocumentSection(
+                                heading="H",
+                                blocks=(
+                                    DocumentBlock(
+                                        columns=(DocumentColumn("A"), DocumentColumn("B")),
+                                        rows=((TextCell("x"), LookupCell("hourly", 0, 1.0)),),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+        )
+    # LookupCell spanning > 1 column is rejected.
+    with pytest.raises(ValueError, match="span multiple columns"):
+        render(
+            Workbook(
+                sheets=(
+                    DocumentSheet(
+                        name="SpanLookup",
+                        title="Title",
+                        subtitles=(),
+                        controls=controls,
+                        sections=(
+                            DocumentSection(
+                                heading="H",
+                                blocks=(
+                                    DocumentBlock(
+                                        columns=(DocumentColumn("A", span=2),),
+                                        rows=((LookupCell("hourly", 0, 1.0),),),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+        )
+    # Out-of-range hourly and quarter LookupCell indices are rejected.
+    for kind in ("hourly", "quarter"):
+        with pytest.raises(ValueError, match="out of range"):
+            render(
+                Workbook(
+                    sheets=(
+                        DocumentSheet(
+                            name="OOB",
+                            title="Title",
+                            subtitles=(),
+                            controls=controls,
+                            sections=(
+                                DocumentSection(
+                                    heading="H",
+                                    blocks=(
+                                        DocumentBlock(
+                                            columns=(DocumentColumn("A"), DocumentColumn("B")),
+                                            rows=((TextCell("x"), LookupCell(kind, 5, 1.0)),),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                )
+            )
+    # DocumentControls requires at least 2 columns.
+    with pytest.raises(ValueError, match="at least 2 columns"):
+        render(
+            Workbook(
+                sheets=(
+                    DocumentSheet(
+                        name="OneCol",
+                        title="Title",
+                        subtitles=(),
+                        controls=controls,
+                        sections=(
+                            DocumentSection(
+                                heading="H",
+                                blocks=(
+                                    DocumentBlock(
+                                        columns=(DocumentColumn("A"),),
+                                        rows=((TextCell("x"),),),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+            )
+        )
+    # DocumentControls on a 2-column sheet writes label without merging (choice_col == 1).
+    two_col = render(
+        Workbook(
+            sheets=(
+                DocumentSheet(
+                    name="TwoCol",
+                    title="Title",
+                    subtitles=(),
+                    controls=controls,
+                    sections=(
+                        DocumentSection(
+                            heading="H",
+                            blocks=(
+                                DocumentBlock(
+                                    columns=(DocumentColumn("A"), DocumentColumn("B")),
+                                    rows=((TextCell("x"), LookupCell("hourly", 0, 1.0)),),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        )
+    )
+    wb = load_workbook(BytesIO(two_col), data_only=False)
+    assert wb["TwoCol"]["A4"].value == "Full outage"
+    assert wb["TwoCol"]["B4"].value == "Start of day"

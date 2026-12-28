@@ -19,6 +19,7 @@ from pyracast.forecast_method.contract import (
     WeatherHour,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import (
@@ -68,9 +69,14 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
-from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
+from pyracast.shared_correction.base_record import (
+    BaseRecord,
+    InverterAcInService,
+    PanelDcInService,
+)
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import DayPast
+from pyracast.shared_correction.part_out import PartInService
 from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.runs import Source
@@ -209,8 +215,27 @@ class Prepared:
 
     @property
     def inverter_ac(self) -> tuple[InverterAcInService, ...]:
+        facts = self.inputs.plant.facts_by_date
+        first_days = [row.first_day for row in facts]
+        entries: list[InverterAcInService] = []
+        for period in self.capacity_periods:
+            ac_mw = period.capacity.inverter_ac_mw
+            if ac_mw is None and period.capacity.stations_out:
+                ac_mw = cast(
+                    PartInService,
+                    period.capacity.part_in_service(
+                        facts[in_force_on(first_days, period.capacity.day)].export_limit_mw
+                    ),
+                ).limit_mw
+            entries.append(InverterAcInService(period.starts_at, ac_mw))
+        return tuple(entries)
+
+    @property
+    def panel_dc(self) -> tuple[PanelDcInService, ...]:
+        if not any(period.capacity.losses for period in self.capacity_periods):
+            return ()
         return tuple(
-            InverterAcInService(period.starts_at, period.capacity.inverter_ac_mw)
+            PanelDcInService(period.starts_at, period.capacity.dc_mw)
             for period in self.capacity_periods
         )
 
@@ -234,6 +259,10 @@ class Prepared:
             return self.inputs.plant, self.inverter_ac
         return self.losses.plant_whole_from(whole_from), self._inverter_ac_until(whole_from)
 
+    def panel_dc_for(self, day: date) -> tuple[PanelDcInService, ...]:
+        whole_from = self._whole_from(day)
+        return self.panel_dc if whole_from is None else self._panel_dc_until(whole_from)
+
     def record_for(self, day: date) -> BaseRecord:
         whole_from = self._whole_from(day)
         if whole_from not in self._records:
@@ -241,6 +270,7 @@ class Prepared:
             self._records[whole_from] = BaseRecord(
                 replace(self.inputs, plant=plant),
                 inverter_ac,
+                panel_dc=self.panel_dc_for(day),
                 shared=None if self._shared is None else self._shared.base,
             )
         return self._records[whole_from]
@@ -256,6 +286,11 @@ class Prepared:
         start, _ = local_day_bounds(day, self.inputs.plant.timezone)
         before = (entry for entry in self.inverter_ac if entry.starts_at < start)
         return (*before, InverterAcInService(start, None))
+
+    def _panel_dc_until(self, day: date) -> tuple[PanelDcInService, ...]:
+        start, _ = local_day_bounds(day, self.inputs.plant.timezone)
+        before = (entry for entry in self.panel_dc if entry.starts_at < start)
+        return (*before, PanelDcInService(start, None))
 
 
 def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:

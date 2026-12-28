@@ -9,7 +9,6 @@ import {
     sessionIdentity,
     tenantRow,
 } from "./support/workspace";
-import { downloadedRecords } from "./support/workbook";
 
 const HOUR_MS = 3_600_000;
 const QUARTER_MS = 15 * 60_000;
@@ -549,7 +548,17 @@ for (const direction of [
                 await route.fulfill({ json: currentPlant() });
             },
         );
-        await page.route("**/plants/21/forecast/**", async (route) => {
+        const exportQueries: URLSearchParams[] = [];
+        await page.route("**/plants/21/forecast/export/**", (route) => {
+            exportQueries.push(new URL(route.request().url()).searchParams);
+            return route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "forecast-workbook",
+            });
+        });
+        await page.route("**/plants/21/forecast/?**", async (route) => {
             forecastQueries.push(new URL(route.request().url()).searchParams);
             if (currentInterval === direction.to) {
                 if (replacementMode === "delay") {
@@ -661,8 +670,10 @@ for (const direction of [
         await page
             .getByRole("button", { name: "Download Excel", exact: true })
             .click();
-        const parsed = await downloadedRecords(await download);
-        expect(parsed).toHaveLength(direction.to === 15 ? 96 : 24);
+        expect((await download).suggestedFilename()).toContain("-2026-11-11-");
+        expect(exportQueries.map((q) => q.get("resolution_minutes"))).toEqual([
+            String(direction.to),
+        ]);
         expect(
             forecastQueries.every((q) => q.get("resolution_minutes") === null),
         ).toBe(true);

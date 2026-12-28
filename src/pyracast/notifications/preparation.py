@@ -26,6 +26,10 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState, limited_assumed_state
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
+from pyracast.method_forecasts.other_figure import (
+    PrecomputedReturnHours,
+    prepare_return_hour_states,
+)
 from pyracast.method_forecasts.production_record import (
     READ_LIMIT,
     UNREAD,
@@ -472,6 +476,7 @@ class ProductionDays:
     update_causes: tuple[UpdateCause, ...] = ()
     last_mail: LastMailRead | None = None
     contradictions: ContradictionRead | None = None
+    return_hours: PrecomputedReturnHours | None = None
 
 
 NOTHING_READ = ProductionDays({})
@@ -491,6 +496,44 @@ def _outages_read(production: ProductionDays | None) -> bool:
 
 class FigureChangedError(Exception):
     pass
+
+
+def _has_open_partial_loss(issue: MethodIssue, version: MethodIssueVersion | None) -> bool:
+    stages = (version or issue).stages
+    whole = stages.get("whole_plant") if isinstance(stages, Mapping) else None
+    losses = whole.get("losses") if isinstance(whole, Mapping) else None
+    return isinstance(losses, list) and any(
+        isinstance(item, Mapping) and item.get("ends_at") is None for item in losses
+    )
+
+
+def _limited_return_hours(
+    delivery: NotificationDelivery,
+    plant_id: int,
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    now: datetime,
+) -> PrecomputedReturnHours | None:
+    if not _has_open_partial_loss(issue, version):
+        return None
+
+    def read() -> PrecomputedReturnHours | None:
+        configuration = cast(PlantConfiguration, issue.configuration)
+        start, end = local_day_bounds(issue.target_date, configuration.timezone)
+        plant = Plant.objects.get(pk=plant_id)
+        known = known_outages(plant.pk, start, end, now)
+        requested = plant_forecast_interval(plant, None)
+        return prepare_return_hour_states(issue, version, known, requested, now)
+
+    return limited_read(
+        read,
+        None,
+        limit=CONTRADICTION_LIMIT,
+        logger=logger,
+        event="return_hours_precompute_failed",
+        delivery_id=delivery.pk,
+        issue_id=issue.pk,
+    )
 
 
 def precompute_production(
@@ -529,10 +572,19 @@ def precompute_production(
         )
         close_old_connections()
         latest = None
+    can_precompute_return_hours = delivery.prepared_at is None and (
+        known.contradictions is None or known.contradictions.read
+    )
+    return_hours = (
+        _limited_return_hours(delivery, plant_id, pinned.issue, pinned.version, now)
+        if can_precompute_return_hours
+        else None
+    )
     return replace(
         known,
         latest_usable={key: latest.isoformat() if latest else None},
         assumed_state=limited_assumed_state(pinned.issue, pinned.version),
+        return_hours=return_hours,
     )
 
 
@@ -762,6 +814,7 @@ def compose(
         update_statuses=update_statuses,
         outages_read=outages_read,
         contradictions=contradictions,
+        precomputed_return_hours=production.return_hours if production is not None else None,
     )
     if issue and not outages_read:
         context[OUTAGES_UNCHECKED_SINCE] = issue.reference_at.isoformat()
@@ -1283,7 +1336,15 @@ def _freeze(
 
     days = cast(list[dict[str, object]], context["days"])
     message = None
-    if any(day["other"] for day in days):
+    if any(day.get("return_hours") for day in days):
+        message = isolate_optional_part(delivery.pk, rendered, None, event=OTHER_FIGURE_FAILED)
+        if message is None:
+            context = {
+                **context,
+                "days": [{k: v for k, v in day.items() if k != "return_hours"} for day in days],
+            }
+            days = cast(list[dict[str, object]], context["days"])
+    if message is None and any(day["other"] for day in days):
         message = isolate_optional_part(delivery.pk, rendered, None, event=OTHER_FIGURE_FAILED)
         if message is None:
             context = {**context, "days": [{**day, "other": None} for day in days]}

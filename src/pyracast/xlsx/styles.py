@@ -163,3 +163,18 @@ class StyleRegistry:
                 **_layout("center", 0, valign="vcenter", wrap=True),
             },
         )
+
+    def doc_choice(self) -> Any:
+        return self._get(
+            ("doc_choice",),
+            {
+                "font_size": DOC_BODY_FONT_SIZE,
+                "bold": True,
+                "font_color": SECTION_FG,
+                "bg_color": DOC_TINT_BG,
+                "border": 2,
+                "border_color": SECTION_FG,
+                "num_format": TEXT_FORMAT,
+                **_layout("center", 0, valign="vcenter", wrap=True),
+            },
+        )

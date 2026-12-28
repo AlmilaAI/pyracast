@@ -1694,6 +1694,21 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
         unknown=INVALID,
     ),
+    (PLANT + "forecast/export/", "GET"): read(
+        {**PLANT_SLOTS, "query:forecast_id": lambda objects: objects.issue.pk},
+        Outcome(
+            200,
+            shows=lambda body: body["sheets"][0][0][0],
+            of=lambda objects: f"{objects.screens.plant.name} · {objects.screens.tenant.name}",
+        ),
+        build=query(
+            lambda pair, values: {
+                "date": local_day(1).isoformat(),
+                "forecast_id": str(values["query:forecast_id"]),
+            }
+        ),
+        unknown=INVALID,
+    ),
     (PLANT + "forecast-interval/", "PUT"): write(
         PLANT_SLOTS,
         body(lambda _pair, _values: {"forecast_interval_minutes": 15}),
@@ -2084,6 +2099,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         ),
     ),
     **_noted(PLANT + "forecast/", "GET", _query({"date": TIME, "resolution_minutes": TIME})),
+    **_noted(
+        PLANT + "forecast/export/",
+        "GET",
+        _query({"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION}),
+    ),
     **_noted(PLANT + "forecast-interval/", "PUT", _body({"/forecast_interval_minutes": TIME})),
     **_noted(
         CANDIDATE + "confirm/", "POST", INCIDENT_FORM | _body({"/expected_revision": VERSION})
