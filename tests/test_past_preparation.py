@@ -67,12 +67,21 @@ def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", change)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert (row.due_at, row.lease_expires_at) == (changed, AFTERNOON)
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (changed, None, AFTERNOON)
     morning.now = changed
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: True)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert row.due_at is None
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (None, None, changed)
+
+
+def test_an_interrupted_preparation_does_not_mark_a_turn_finished(morning: Morning) -> None:
+    morning.now = AFTERNOON
+    row = _due(morning)
+    morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: False)
+    past_preparation.deliver_past(row.pk)
+    row.refresh_from_db()
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (AFTERNOON, None, None)
 
 
 def test_a_plant_in_other_hands_or_in_the_morning_is_left(morning: Morning) -> None:

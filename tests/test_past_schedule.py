@@ -180,17 +180,21 @@ def test_a_plant_whose_history_arrives_has_one_turn_an_hour(morning: Morning) ->
         plant=morning.plant,
         target_date=now.date() + timedelta(days=1),
         members=kept_past.members_key(past_schedule.WITH_CENTRES),
-        lease_expires_at=now - 10 * minute,
+        lease_expires_at=now + 10 * minute,
     )
     past_schedule.fleet_look(now, now - minute)
     row.refresh_from_db()
+    assert row.due_at == now
+    KeptPast.objects.update(lease_expires_at=None, finished_at=now - 10 * minute)
+    past_schedule.fleet_look(now, now - minute)
+    row.refresh_from_db()
     assert row.due_at == now + 50 * minute
-    KeptPast.objects.update(lease_expires_at=now - 61 * minute)
+    KeptPast.objects.update(finished_at=now - 61 * minute)
     past_schedule.fleet_look(now, now - minute)
     row.refresh_from_db()
     assert row.due_at == now
     full = REFERENCE.replace(hour=2, minute=0)
-    KeptPast.objects.update(lease_expires_at=full - minute)
+    KeptPast.objects.update(finished_at=full - minute)
     past_schedule.fleet_look(full, full - minute)
     row.refresh_from_db()
     assert row.due_at == full

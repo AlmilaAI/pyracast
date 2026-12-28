@@ -106,7 +106,7 @@ WHERE r.status='approved' AND r.approved_revision=r.revision AND r.deleted_at IS
 ON CONFLICT (plant_id,target_date,members) DO UPDATE SET due_at=
     CASE WHEN %(look)s THEN excluded.due_at
     ELSE greatest(excluded.due_at,
-        method_forecasts_keptpast.lease_expires_at+%(between)s::interval) END
+        method_forecasts_keptpast.finished_at+%(between)s::interval) END
 """
 
 

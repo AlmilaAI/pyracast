@@ -2,7 +2,7 @@ import logging
 from datetime import date, datetime, timedelta
 from time import monotonic
 
-from django.db.models import Q
+from django.db.models import Case, F, Q, Value, When
 from django.utils import timezone
 
 from pyracast.background.admission import try_admission_lock
@@ -218,17 +218,22 @@ def _claim(pk: int, now: datetime) -> KeptPast | None:
 
 
 def _release(claimed: KeptPast) -> None:
-    """The lease ends now, from which the next turn of the plant is counted."""
     with storage():
         KeptPast.objects.filter(pk=claimed.pk, lease_expires_at=claimed.lease_expires_at).update(
-            lease_expires_at=timezone.now(), dispatched_at=None
+            lease_expires_at=None, dispatched_at=None
         )
 
 
-def _due_again(claimed: KeptPast, due_at: datetime | None) -> None:
-    """Unless a change since the claim has asked for the plant anew."""
+def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
+    """Clear `due_at` unless a change since the claim has asked for the plant anew."""
     with storage():
-        KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=due_at)
+        if done:
+            KeptPast.objects.filter(pk=claimed.pk).update(
+                finished_at=timezone.now(),
+                due_at=Case(When(due_at=claimed.due_at, then=Value(None)), default=F("due_at")),
+            )
+        else:
+            KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)
 
 
 def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
@@ -242,7 +247,7 @@ def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
             claimed.plant_id,
             reason,
         )
-    _due_again(claimed, None if done else now)
+    _settle(claimed, now, done=done)
 
 
 def deliver_past(pk: int) -> None:
