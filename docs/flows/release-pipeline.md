@@ -36,8 +36,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   compares mounted paths, not contents.
 - Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a
   dispatch does.
-- Preflight checks run before maintenance on the release directory and staged secrets; a migration
-  `Precondition` with a pending parent, or rows written after planning, can still fail during `migrate`.
+- On a normal upgrade of a serving release, preflight runs before maintenance on its directory and staged
+  secrets (a first install opens maintenance first); a migration `Precondition` with a pending parent, or
+  rows written after planning, can still fail during `migrate`.
 - A failure before `migrate`, or before a light release is current, restarts the previous release; a later
   one leaves the site stopped for an operator
   ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion keeps it

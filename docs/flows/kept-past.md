@@ -22,9 +22,10 @@ the weather, the power in service and the age of the readings.
 - Each calculation build prepares every plant anew, one plant judged first. Five plants a day are compared
   to the bit. Three separate blocks gate reuse:
   - A pending comparison blocks only its plant until that comparison clears its record by matching.
-  - A recorded difference or an interrupted comparison discards that plant's stored calculations and blocks
-    that plant until Istanbul midnight or a new calculation build; only newly computed pasts can serve after
-    reuse resumes. Check the server log for the plant and the first differing field.
+  - A recorded difference—including one recorded when an interrupted comparison is recovered—discards that
+    plant's stored calculations and blocks that plant until the next Istanbul midnight after recording or a
+    new calculation build; only newly computed pasts can serve after reuse resumes. Check the server log for
+    the plant and the first differing field.
   - A fleet stop (`past_difference` lane row in `accounts_servicecursor`) blocks every plant until the row
     is deleted.
 - Preparation starts once a plant's yesterday is complete, looks at all plants at 05:00 and 08:00, and gives

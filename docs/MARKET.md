@@ -18,7 +18,7 @@ Aggregator forecast deadlines are unpublished. Confirm them before promising a t
 ## Clock
 | Time | Event | Source |
 |---|---|---|
-| Business days, 11:00 / 17:00 | Collateral checks (letters due 10:30 / 16:30): 11:00 covers both markets; 17:00 covers intraday on ordinary business days, plus day-ahead on the last business day before a weekend or public holiday. Trade deadlines below still run daily | [EPİAŞ collateral process](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
+| Business days, 11:00 / 17:00 | Collateral checks (letters due 10:30 / 16:30): 11:00 covers both markets; 17:00 covers intraday on every business day, and both markets on the last business day before a weekend or public holiday. Trade deadlines below still run daily | [EPİAŞ collateral process](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
 | 13:30 / 14:00 | Prices: first / final | [EP] |
 | 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
@@ -27,7 +27,7 @@ Aggregator forecast deadlines are unpublished. Confirm them before promising a t
 | **18:00** | Intraday market opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
 | **H − 30 min** | Last KGÜP update, trade or not; an instruction or constraint listing freezes it earlier | [DUY] 69(1), 71(3) |
-| Next month, 11th / 15th | Preliminary / final settlement (final next working day) | [DUY] 132/A |
+| Next month, 11th / 15th | Preliminary / final settlement (15th moves to next working day if weekend or holiday) | [DUY] 132/A |
 
 Printed 11:30, 16:00 and two-hour deadlines are superseded.
 From 1 January 2027, if TEİAŞ system delays prevent reserve procurement by 10:30, offers may
