@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from time import monotonic
 
 from django.db.models import Case, F, Q, Value, When
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from pyracast.background.admission import try_admission_lock
@@ -44,7 +45,7 @@ from .models import KeptPast
 from .past_build import BUILD
 from .past_codec import DamagedPastError
 from .past_inputs import PastInputs
-from .past_schedule import DAY, ORDINARY, WITH_CENTRES
+from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_look
 
 logger = logging.getLogger(__name__)
 # A preparation that fails or is cut off leaves the place to the other plants meanwhile.
@@ -91,12 +92,13 @@ def _site(plant_id: int, now: datetime) -> WeatherSite | None:
     return WeatherSite(base, facts, capacity, slot, Mode.PAID, configuration.measurement_basis)
 
 
-def _judge(candidate: Candidate, prepared: Prepared) -> bool:
+def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
     day = candidate.source.day
     started = monotonic()
     answer = candidate.applied(prepared)
     if answer is None:
-        return False
+        return None
+    kept_past.begin_judge(candidate.plant)
     applied = issue.forecast(
         answer[0], replace(prepared, days=DayCalculations(applied={day: answer})), (day,)
     ).days[0]
@@ -105,10 +107,11 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool:
     start = monotonic()
     full = issue.forecast(calculation, prepared, (day,)).days[0]
     seconds = monotonic() - start
-    difference = kept_past.compare(candidate.plant, full, applied)
+    morning = candidate.source.site.slot.date()
+    difference = kept_past.compare(candidate.plant, full, applied, morning=morning)
     logger.info(
         "past_judge morning=%s plant=%s day=%s comparison=%s apply_s=%.4f full_s=%.4f",
-        candidate.source.site.slot.date(),
+        morning,
         candidate.plant,
         full.day,
         difference or "equal",
@@ -133,7 +136,6 @@ def _has_valid(candidate: Candidate, members: DayMembers) -> bool:
         kept_past.restore(row, candidate.tenant)
     except DamagedPastError:
         return False
-    candidate.ready = row.prepared_at
     return True
 
 
@@ -189,14 +191,16 @@ def prepare_plant(plant_id: int, now: datetime) -> bool:
             if past.latest.with_centres is None:
                 raise WithheldError("short_record")
             candidate.keep(past, last)
-            candidate.ready = timezone.now()
         if not judge:
             continue
         if not may_prepare_past(timezone.now()):
             return False
-        if _judge(candidate, prepared):
+        matched = _judge(candidate, prepared)
+        if matched is None:
+            continue
+        if matched:
             kept_past.approve(plant_id)
-            judge = False
+        judge = False
     return True
 
 
@@ -232,9 +236,18 @@ def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
     """Clear `due_at` unless a change since the claim has asked for the plant anew."""
     with storage():
         if done:
+            ended = timezone.now()
+            next_due = (
+                F("due_at")
+                if crossed_full_look(now, ended)
+                else Greatest(F("due_at"), Value(ended + BETWEEN))
+            )
             KeptPast.objects.filter(pk=claimed.pk).update(
-                finished_at=timezone.now(),
-                due_at=Case(When(due_at=claimed.due_at, then=Value(None)), default=F("due_at")),
+                finished_at=ended,
+                due_at=Case(
+                    When(Q(due_at=claimed.due_at) | Q(due_at__isnull=True), then=Value(None)),
+                    default=next_due,
+                ),
             )
         else:
             KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)

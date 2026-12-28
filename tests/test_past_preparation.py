@@ -57,21 +57,47 @@ def test_a_failed_preparation_gives_its_place_to_the_other_plants(morning: Morni
 def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -> None:
     morning.now = AFTERNOON
     row = _due(morning)
-    changed = AFTERNOON + timedelta(minutes=1)
+    changed = AFTERNOON + timedelta(seconds=1)
+    ended = AFTERNOON + timedelta(seconds=2)
 
     def change(*_: object) -> bool:
         KeptPast.objects.update(due_at=changed)
+        morning.now = ended
         return True
 
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", change)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert (row.due_at, row.lease_expires_at, row.finished_at) == (changed, None, AFTERNOON)
-    morning.now = changed
+    throttled = ended + past_schedule.BETWEEN
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (throttled, None, ended)
+    assert not past_schedule.waiting(throttled - timedelta(seconds=1)).exists()
+    assert past_schedule.waiting(throttled).get() == row
+    morning.now = throttled
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: True)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert (row.due_at, row.lease_expires_at, row.finished_at) == (None, None, changed)
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (None, None, throttled)
+
+
+def test_a_full_look_during_preparation_keeps_the_plant_immediately_due(morning: Morning) -> None:
+    full_look = REFERENCE.replace(hour=5, minute=0)
+    started = full_look - timedelta(seconds=10)
+    ended = full_look + timedelta(seconds=5)
+    morning.now = started
+    row = KeptPast.objects.create(
+        plant=morning.plant, target_date=TOMORROW, members=b"members", due_at=started
+    )
+
+    def wake_at_full_look(*_: object) -> bool:
+        KeptPast.objects.update(due_at=full_look)
+        morning.now = ended
+        return True
+
+    morning.monkeypatch.setattr(past_preparation, "prepare_plant", wake_at_full_look)
+    past_preparation.deliver_past(row.pk)
+    row.refresh_from_db()
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (full_look, None, ended)
+    assert past_schedule.waiting(ended).get() == row
 
 
 def test_an_interrupted_preparation_does_not_mark_a_turn_finished(morning: Morning) -> None:

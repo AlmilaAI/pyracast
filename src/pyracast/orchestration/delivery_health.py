@@ -515,7 +515,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         PAST_DIFFERENCE,
         "forecast_past",
-        lambda _: Q(scope=PAST_DIFFERENCE, workspace_id=0, last_item_id__gt=0),
+        lambda _: Q(scope=PAST_DIFFERENCE, workspace_id=0),
     ),
     Check(
         "forecast_version_failed",

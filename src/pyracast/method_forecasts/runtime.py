@@ -726,6 +726,7 @@ def _publish(
 
 def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None:
     if not rows:
+        lease.trial.discard()
         return
     with transaction.atomic():
         if current := lease.current(attempt):
@@ -1035,7 +1036,7 @@ def _deliver(lease: Lease, prepared: Preparation, elapsed: Callable[[], float]) 
                     return
                 job.save(update_fields=("check_retry",))
                 changed.facts.plant = job.plant
-                lease = replace(lease, job=job, facts=changed.facts)
+                lease = replace(lease, job=job, facts=changed.facts, trial=Trial())
                 refreshed = True
             site = _site(job, lease.facts, lease.capacity, prepared.mode, lease.configuration)
             override = _without_withdrawn(base, site, now)
@@ -1357,6 +1358,7 @@ def _refresh_days(
                 )
             retry = "method_error"
         except WeatherChangedError:
+            lease.trial.discard()
             retry = "weather_withdrawn"
     if retry:
         _retry_refresh(lease, retry)

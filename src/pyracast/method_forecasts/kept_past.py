@@ -46,6 +46,7 @@ from .past_inputs import Fingerprint, PastInputs
 logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
 PAST_DIFFERENCE = "past_difference"
+PAST_JUDGING = "past_judging"
 ZONE = ZoneInfo("Europe/Istanbul")
 FULL_LOOKS = (5, 8)
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
@@ -150,26 +151,76 @@ def first_difference(left: Any, right: Any, path: str = "day") -> str:
     return ""
 
 
-def _approval_state() -> str:
-    states = set(
+def _lock_judged() -> None:
+    list(ServiceCursor.objects.select_for_update().filter(scope=_JUDGED, workspace_id=0))
+
+
+def _approval_state(*, lock: bool = False) -> str:
+    if lock:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT last_item_id FROM accounts_servicecursor"
+                " WHERE scope = %s AND workspace_id = 0 FOR SHARE",
+                [_JUDGED],
+            )
+            judged = cursor.fetchone()
+        if judged is None or judged[0] <= 0:
+            return "not_approved"
+    rows = dict(
         ServiceCursor.objects.filter(
-            scope__in=(_JUDGED, PAST_DIFFERENCE), workspace_id=0, last_item_id__gt=0
-        ).values_list("scope", flat=True)
+            scope__in=(_JUDGED, PAST_DIFFERENCE, PAST_JUDGING), workspace_id=0
+        ).values_list("scope", "last_item_id")
     )
-    if PAST_DIFFERENCE in states:
+    if PAST_DIFFERENCE in rows:
         return PAST_DIFFERENCE
-    return "ready" if _JUDGED in states else "not_approved"
+    if PAST_JUDGING in rows:
+        return PAST_JUDGING
+    return "ready" if rows.get(_JUDGED, 0) > 0 else "not_approved"
 
 
 def approved() -> bool:
     return _approval_state() == "ready"
 
 
-def compare(plant: int, full: DayForecast, applied: DayForecast) -> str:
+def begin_judge(plant: int) -> None:
+    now = timezone.now()
+    with transaction.atomic():
+        _lock_judged()
+        ServiceCursor.objects.bulk_create(
+            [
+                ServiceCursor(
+                    scope=PAST_JUDGING,
+                    workspace_id=0,
+                    last_item_id=plant,
+                    updated_at=now,
+                )
+            ],
+            ignore_conflicts=True,
+        )
+
+
+def compare(
+    plant: int,
+    full: DayForecast,
+    applied: DayForecast,
+    *,
+    morning: date | None = None,
+) -> str:
     difference = first_difference(full, applied)
     if difference:
-        logger.critical("past_difference plant=%s day=%s field=%s", plant, full.day, difference)
-        advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
+        logger.critical(
+            "past_difference morning=%s plant=%s day=%s field=%s",
+            morning or full.day,
+            plant,
+            full.day,
+            difference,
+        )
+        with transaction.atomic():
+            _lock_judged()
+            advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
+            ServiceCursor.objects.filter(
+                scope=PAST_JUDGING, workspace_id=0, last_item_id=plant
+            ).delete()
     return difference
 
 
@@ -210,8 +261,12 @@ def last_judged() -> int:
 def approve(plant: int) -> None:
     now = timezone.now()
     with transaction.atomic():
+        _lock_judged()
         advance_discovery_cursor(_JUDGED, plant, now)
         advance_discovery_cursor("past_rotation", plant, now)
+        ServiceCursor.objects.filter(
+            scope=PAST_JUDGING, workspace_id=0, last_item_id=plant
+        ).delete()
         checked = _samples(now)
         if plant not in checked.values():
             for scope in _SAMPLES:
@@ -335,7 +390,7 @@ class Candidate:
             if self.fingerprint != self.source.fingerprint():
                 self.reason = "inputs"
                 return False
-            if self.used is None or not approved():
+            if self.used is None or _approval_state(lock=True) != "ready":
                 self.reason = "not_approved"
                 return False
             current = self.rows().filter(pk=self.used.pk, prepared_at=self.ready).first()
@@ -361,6 +416,12 @@ class Trial:
     call: str | None = None
     _fallback: tuple[WeatherSite, str] | None = None
     _full_reason: str = "full"
+    _pending: list[tuple[WeatherSite, date, str, float]] = field(default_factory=list)
+
+    def discard(self) -> None:
+        self.candidates.clear()
+        self._fallback = None
+        self._pending.clear()
 
     def _call(self, slot: datetime) -> str:
         if self.call is not None:
@@ -378,9 +439,14 @@ class Trial:
             seconds,
         )
 
+    def _note_issue(self, site: WeatherSite, day: date, state: str, seconds: float) -> None:
+        if self.call == "full":
+            self._log_issue(site, day, state, seconds)
+        else:
+            self._pending.append((site, day, state, seconds))
+
     def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared:
-        self.candidates.clear()
-        self._fallback = None
+        self.discard()
         if not enabled() or issue.SERVED[0].version != OPEN_BLEND_V7:
             return prepared
         work = DayCalculations()
@@ -416,7 +482,7 @@ class Trial:
             self._fallback = None
             per_day = seconds / max(len(prepared.inputs.target_days), 1)
             for day in prepared.inputs.target_days:
-                self._log_issue(site, day, reason, per_day)
+                self._note_issue(site, day, reason, per_day)
             return
         work = prepared.days
         if not work:
@@ -426,7 +492,7 @@ class Trial:
                 continue
             candidate = self.candidates[day]
             if day not in work.made:
-                self._log_issue(candidate.source.site, day, "no_day_past", 0.0)
+                self._note_issue(candidate.source.site, day, "no_day_past", 0.0)
                 continue
             day_seconds = work.full_seconds.get(day, seconds)
             try:
@@ -435,7 +501,7 @@ class Trial:
                 state = candidate.reason
             except Exception as error:
                 state = _reason(error)
-            self._log_issue(candidate.source.site, day, state, day_seconds)
+            self._note_issue(candidate.source.site, day, state, day_seconds)
 
     def verify(self) -> None:
         valid = True
@@ -460,12 +526,19 @@ class Trial:
                 self._call(slot),
                 reason,
             )
-        self.candidates.clear()
+        entries = [
+            *self._pending,
+            *((c.source.site, c.source.day, "kept", c.apply_seconds) for c in verified),
+        ]
+        self.discard()
         if not valid:
             self.full_only = True
             self._full_reason = "changed"
             raise PastChangedError
-        for candidate in verified:
-            self._log_issue(
-                candidate.source.site, candidate.source.day, "kept", candidate.apply_seconds
-            )
+        if entries:
+
+            def _flush() -> None:
+                for entry in entries:
+                    self._log_issue(*entry)
+
+            transaction.on_commit(_flush)

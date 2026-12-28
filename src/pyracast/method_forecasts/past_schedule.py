@@ -24,7 +24,7 @@ WITH_CENTRES = DayMembers(
     ORDINARY, (*(m for m in Member if m != Member.GFS), ENSEMBLE, MET_OFFICE, WEATHERNEXT)
 )
 # The market's history arrives day by day: every reading wakes its plant, which waits its turn.
-_BETWEEN = "1 hour"
+BETWEEN = timedelta(hours=1)
 _last: datetime | None = None
 
 _WAKE = """
@@ -111,13 +111,21 @@ ON CONFLICT (plant_id,target_date,members) DO UPDATE SET due_at=
 """
 
 
+def crossed_full_look(since: datetime, now: datetime) -> bool:
+    day = since.astimezone(ZONE).date()
+    last = now.astimezone(ZONE).date()
+    while day <= last:
+        if any(since < datetime.combine(day, time(hour), ZONE) <= now for hour in FULL_LOOKS):
+            return True
+        day += DAY
+    return False
+
+
 def fleet_look(now: datetime, previous: datetime | None) -> None:
     local = now.astimezone(ZONE)
     today = local.date()
     since = previous or now
-    look = previous is None or any(
-        since < datetime.combine(today, time(hour), ZONE) <= now for hour in FULL_LOOKS
-    )
+    look = previous is None or crossed_full_look(since, now)
     with connection.cursor() as cursor:
         cursor.execute(
             _WAKE,
@@ -129,7 +137,7 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
                 "late": local.hour >= FULL_LOOKS[0],
                 "since": since,
                 "look": look,
-                "between": _BETWEEN,
+                "between": f"{int(BETWEEN.total_seconds())} seconds",
                 "now": now,
                 "members": members_key(WITH_CENTRES),
             },

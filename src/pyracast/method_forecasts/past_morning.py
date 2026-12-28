@@ -29,12 +29,11 @@ def report(morning: date, lines: Iterable[str]) -> Iterator[str]:
         _, _, entry = line.strip().rpartition(" past_")
         event, _, details = entry.partition(" ")
         fields = dict(part.split("=", 1) for part in details.split() if "=" in part)
-        if event == "difference":
-            note_difference(event, details, fields)
-            continue
         if fields.get("morning") != day_text:
             continue
-        if event == "judge":
+        if event == "difference":
+            note_difference(event, details, fields)
+        elif event == "judge":
             if fields.get("comparison") not in (None, "equal"):
                 note_difference(event, details, fields)
         elif event == "issue" and fields.get("call", "morning") == "morning":

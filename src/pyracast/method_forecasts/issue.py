@@ -497,10 +497,21 @@ class _Issuance:
         left = tuple(day for day in days if day not in rows)
         return [*rows.values(), *self.last_rows(last, left)]
 
+    def _applied(self, calculation: Calculation, day: date) -> bool:
+        return (
+            calculation.version == OPEN_BLEND_V7
+            and self.prepared.days is not None
+            and day in self.prepared.days.applied
+        )
+
     def answer(self, calculation: Calculation, day: date) -> MethodIssue | None:
         """None where the next calculation is to answer. A past day waits for no mail: a fault
         fails it, so that it is computed again instead of kept with less."""
-        if not self.of_a_past_day and not self.centres_read(calculation, day):
+        if (
+            not self.of_a_past_day
+            and not self._applied(calculation, day)
+            and not self.centres_read(calculation, day)
+        ):
             return None
         try:
             asked = at_the_age_of_the_readings(calculation, self.prepared, day)
