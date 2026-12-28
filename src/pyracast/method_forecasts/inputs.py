@@ -9,6 +9,7 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.forecast_method.contract import (
+    DayForecast,
     Member,
     MemberRun,
     MeterHour,
@@ -69,6 +70,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.shared_correction.centre_version import DayPast
 from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.runs import Source
@@ -119,6 +121,13 @@ class WeatherSite:
         return rounded_point(self.plant.site.latitude, self.plant.site.longitude)
 
 
+@dataclass
+class DayCalculations:
+    made: dict[date, DayPast] = field(default_factory=dict)
+    full: dict[date, DayForecast] = field(default_factory=dict)
+    applied: dict[date, tuple[Calculation, DayForecast]] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Prepared:
     inputs: MethodInput
@@ -141,6 +150,8 @@ class Prepared:
     _shared: SharedWork | None = field(default=None, compare=False, repr=False)
     _records: dict[date | None, BaseRecord] = field(default_factory=dict, compare=False, repr=False)
 
+    days: DayCalculations | None = field(default=None, compare=False, repr=False)
+
     def calculation(self, version: str) -> Calculation:
         """As the issue recorded it; of another version, the correction of the day."""
         recorded = self.recorded
@@ -149,6 +160,14 @@ class Prepared:
     def centre(self, day: date, version: str) -> CentreWeather:
         """What the version reads of the weather centres for the day."""
         return centre_weather({source: self._source(source, day) for source in sources_of(version)})
+
+    def history_centres(self, day: date, last: date, version: str) -> list[tuple[int, str]]:
+        return sorted(
+            (run.pk, run.row_version)
+            for source in sources_of(version)
+            for run in self._source(source, day).runs
+            if run.day <= last
+        )
 
     def weather_arrival(self, day: date, version: str | None) -> str | None:
         latest = self.arrivals.get(day.isoformat())
@@ -204,18 +223,25 @@ class Prepared:
             self.inputs.slot_at,
         )
 
-    def record_for(self, day: date) -> BaseRecord:
+    def _whole_from(self, day: date) -> date | None:
+        first = self.losses.first_day
+        return day if first is not None and self._is_read_from(first, day) else first
+
+    def plant_for(self, day: date) -> tuple[PlantFacts, tuple[InverterAcInService, ...]]:
         """The plant's past as it was, losses included, and the whole plant on the day."""
-        whole_from = self.losses.first_day
-        if whole_from is not None and self._is_read_from(whole_from, day):
-            whole_from = day
+        whole_from = self._whole_from(day)
+        if whole_from is None:
+            return self.inputs.plant, self.inverter_ac
+        return self.losses.plant_whole_from(whole_from), self._inverter_ac_until(whole_from)
+
+    def record_for(self, day: date) -> BaseRecord:
+        whole_from = self._whole_from(day)
         if whole_from not in self._records:
-            inputs, inverter_ac = self.inputs, self.inverter_ac
-            if whole_from is not None:
-                inputs = replace(inputs, plant=self.losses.plant_whole_from(whole_from))
-                inverter_ac = self._inverter_ac_until(whole_from)
+            plant, inverter_ac = self.plant_for(day)
             self._records[whole_from] = BaseRecord(
-                inputs, inverter_ac, shared=None if self._shared is None else self._shared.base
+                replace(self.inputs, plant=plant),
+                inverter_ac,
+                shared=None if self._shared is None else self._shared.base,
             )
         return self._records[whole_from]
 
