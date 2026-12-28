@@ -234,6 +234,68 @@ def test_quarter_plant_partial_hour_stop_excludes_only_the_overlapped_quarter_an
     assert compared["compared_intervals"] == len(compared["hours"]) - 1
 
 
+def test_comparison_replays_split_equipment_without_fetching_full_stages(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.plants.comparison_figure import comparison_figure
+    from pyracast.plants.incident_forecasts import overlay_records
+    from pyracast.plants.issued_forecasts import comparison_issues_by_id, issue_options
+
+    read = series_reads
+    day = local_day(-1)
+    start, end = local_day_bounds(day, read.system.region.timezone)
+    ten = start + 10 * HOUR
+    middle = ten + HOUR / 2
+    eleven = ten + HOUR
+
+    def stages(first: int, second: int) -> dict[str, object]:
+        pieces = [
+            {"start": ten.isoformat(), "end": middle.isoformat(), "power_mw": first},
+            {"start": middle.isoformat(), "end": eleven.isoformat(), "power_mw": second},
+        ]
+        return {"equipment_slices": {"10": {"60": pieces}}}
+
+    issue = read.issue(-1, issued_at=start - 15 * HOUR, power_mw=40, stages=stages(20, 60))
+    version = MethodIssueVersion.objects.create(
+        issue=issue,
+        plant=read.plant,
+        capacity=issue.capacity,
+        version_number=1,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        incident_revision_ids=[],
+        reason="outage_record",
+        calculated_at=start - 2 * HOUR,
+        committed_at=start - HOUR,
+        inputs=issue.inputs,
+        diagnostics=issue.diagnostics,
+        payloads=issue.payloads,
+        steps=issue.steps,
+        stages=stages(60, 20),
+    )
+    _save_stop(read, middle, eleven)
+    overlays = overlay_records(read.plant.pk, start, end, NOW)
+    issues = comparison_issues_by_id(read.plant.pk, [issue.pk], with_overlay_fields=True)
+    original = issues[issue.pk]
+    updated = issue_options(
+        read.plant.pk, [day], known_by=NOW, today=local_day(0), whole_versions=True
+    ).versions[version.pk]
+    for source in (original, updated):
+        assert "stages" in source.get_deferred_fields()
+    with CaptureQueriesContext(connection) as queries:
+        for revision, expected in ((None, 10), (updated, 30)):
+            figure = comparison_figure(
+                original,
+                context="performance",
+                plant=read.plant,
+                version=revision,
+                now=NOW,
+                overlays=overlays,
+            )
+            assert figure.intervals[10]["energy_mwh"] == expected
+    assert len(queries) == 0
+
+
 def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
     series_reads: SeriesReads,
 ) -> None:

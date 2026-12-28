@@ -35,6 +35,7 @@ from pyracast.plants.intervals import (
 from pyracast.plants.issued_forecasts import (
     _eligible_issues,
     capacity_for_source,
+    equipment_slices_for_source,
     issue_is_stale,
 )
 from pyracast.plants.models import (
@@ -353,7 +354,7 @@ def _with_stop_slices(
     steps: tuple[PowerInterval, ...],
     rows: list[dict[str, Any]],
     minutes: int,
-    equipment: Mapping[str, Any] | None = None,
+    equipment: object = None,
 ) -> tuple[PowerInterval, ...]:
     if equipment is not None and not isinstance(equipment, Mapping):
         raise TypeError("Stored equipment slices must be grouped by hour.")
@@ -404,9 +405,9 @@ def stops_laid_on(
             steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
             if recorded and stops:
                 # issued_day has already validated the hourly steps on this source.
-                rows = cast(list[dict[str, Any]], (version or issue).steps)
-                stages = (version or issue).stages
-                equipment = stages.get("equipment_slices") if isinstance(stages, dict) else None
+                source = version or issue
+                rows = cast(list[dict[str, Any]], source.steps)
+                equipment = equipment_slices_for_source(source)
                 steps = _with_stop_slices(steps, rows, minutes, equipment)
                 if minutes == 15:
                     hourly_steps = _with_stop_slices(hourly_steps, rows, 60, equipment)
