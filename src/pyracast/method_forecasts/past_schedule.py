@@ -22,6 +22,8 @@ ORDINARY = tuple(Member)
 WITH_CENTRES = DayMembers(
     ORDINARY, (*(m for m in Member if m != Member.GFS), ENSEMBLE, MET_OFFICE, WEATHERNEXT)
 )
+# The market's history arrives day by day: every reading wakes its plant, which waits its turn.
+_BETWEEN = "1 hour"
 _last: datetime | None = None
 
 _WAKE = """
@@ -101,7 +103,9 @@ WHERE r.status='approved' AND r.approved_revision=r.revision AND r.deleted_at IS
         IN (SELECT * FROM weather)
     OR NOT EXISTS (SELECT FROM method_forecasts_keptpast k
       WHERE k.plant_id=p.id AND k.target_date=%(tomorrow)s AND k.members=%(members)s))
-ON CONFLICT (plant_id,target_date,members) DO UPDATE SET due_at=excluded.due_at
+ON CONFLICT (plant_id,target_date,members) DO UPDATE SET due_at=
+    CASE WHEN %(look)s THEN excluded.due_at
+    ELSE greatest(excluded.due_at, method_forecasts_keptpast.lease_expires_at+%(between)s::interval) END
 """
 
 
@@ -123,6 +127,7 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
                 "late": local.hour >= FULL_LOOKS[0],
                 "since": since,
                 "look": look,
+                "between": _BETWEEN,
                 "now": now,
                 "members": members_key(WITH_CENTRES),
             },

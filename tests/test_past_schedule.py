@@ -6,7 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.method_forecasts import kept_past, past_schedule
+from pyracast.method_forecasts import background_candidates, kept_past, past_schedule
 from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
 from pyracast.method_forecasts.background_candidates import (
     Candidate,
@@ -169,3 +169,48 @@ def test_yesterday_wakes_the_plant_before_the_full_look(morning: Morning) -> Non
     KeptPast.objects.all().delete()
     past_schedule.fleet_look(early + minute * 3, early + minute * 2)
     assert KeptPast.objects.get(plant=morning.plant).due_at == early + minute * 3
+
+
+def test_a_plant_whose_history_arrives_has_one_turn_an_hour(morning: Morning) -> None:
+    now = REFERENCE.replace(hour=0, minute=30)
+    minute = timedelta(minutes=1)
+    morning.now = now
+    morning.meter_day(now.date() - timedelta(days=1))
+    row = KeptPast.objects.create(
+        plant=morning.plant,
+        target_date=now.date() + timedelta(days=1),
+        members=kept_past.members_key(past_schedule.WITH_CENTRES),
+        lease_expires_at=now - 10 * minute,
+    )
+    past_schedule.fleet_look(now, now - minute)
+    row.refresh_from_db()
+    assert row.due_at == now + 50 * minute
+    KeptPast.objects.update(lease_expires_at=now - 61 * minute)
+    past_schedule.fleet_look(now, now - minute)
+    row.refresh_from_db()
+    assert row.due_at == now
+    full = REFERENCE.replace(hour=2, minute=0)
+    KeptPast.objects.update(lease_expires_at=full - minute)
+    past_schedule.fleet_look(full, full - minute)
+    row.refresh_from_db()
+    assert row.due_at == full
+
+
+def test_tomorrow_is_prepared_before_past_days_and_after_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work = [
+        Candidate(BackgroundKind.PRODUCTION_IMPORT, 1, 0),
+        Candidate(BackgroundKind.PAST_DAY, 2, 2),
+        Candidate(BackgroundKind.PAST_DAY, 3, 2),
+    ]
+    monkeypatch.setattr(background_candidates, "_next_past", lambda _: 9)
+    ranked = background_candidates._with_kept_past(REFERENCE, work)
+    assert [(one.kind, one.job_id) for one in ranked] == [
+        (BackgroundKind.PRODUCTION_IMPORT, 1),
+        (BackgroundKind.KEPT_PAST, 9),
+        (BackgroundKind.PAST_DAY, 2),
+        (BackgroundKind.PAST_DAY, 3),
+    ]
+    alone = background_candidates._with_kept_past(REFERENCE, work[:1])
+    assert [one.kind for one in alone][-1] == BackgroundKind.KEPT_PAST
