@@ -13,11 +13,12 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   the watchdog restarts the dispatcher during outages.
 - `morning_opportunity_open` protects live work across background selection, market reservations and
   claims. Outside live priority, reconciliation prunes old sealed or superseded checks.
-- Market dispatch runs live work, then outside mornings directory updates, past readings and past
-  plans; real-time days that every plant on the feed holds in a complete settled month come last,
-  and a past plan waits only for the other readings of its customer rank or better. Local checks
-  continue during cooldowns and full queues. `refresh_market_directory` fetches one list
-  per source, keeping its lease if requesters leave.
+- Market dispatch runs live work (plans, yesterday, then newest nightly checks by customer rank),
+  then outside mornings directory updates, past plans and past readings through the same market
+  road (`reserve`, `deliver_meter_period`); real-time days that every plant on the feed holds in a
+  complete settled month come last, and a past plan waits only for the other readings of its
+  customer rank or better. Local checks continue during cooldowns and full queues.
+  `refresh_market_directory` fetches one list per source, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
   original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
   qualifying feeds and close fulfilled entry work despite holds or limits.
@@ -28,12 +29,11 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   history is in. Morning weather checks, forecasts and forward updates share one order, in that sequence
   within a rank: a message runs the first that can run, and is not sent again while queued
   (`morning_turns.py`). No update or file waits for due work of plants after it.
-- Background loads yield to mornings and live work and run side by side on three resources
-  (`src/pyracast/method_forecasts/background_admission.py`): weather points up to `WEATHER_POINTS` and the
-  account's processing slots, one market request at a time, and one computation (imports, past-day
-  updates, [kept pasts](kept-past.md), past estimates). Live market work holds only the market, from
-  the moment it is due. Freed places refill every two seconds between cycles; there too the market
-  serves live work first.
+- Background loads yield to mornings and live forecasts/weather looks and run side by side on two
+  resources (`src/pyracast/method_forecasts/background_admission.py`): weather points up to
+  `WEATHER_POINTS` and the account's processing slots, and one computation (imports, past-day
+  updates, [kept pasts](kept-past.md), past estimates). Neither waits for market reads or meter
+  projections. Freed places and market turns refill every two seconds between cycles.
 - Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
   `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `customer_work_held`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded

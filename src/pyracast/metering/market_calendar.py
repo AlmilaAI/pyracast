@@ -31,6 +31,8 @@ PRICE_SLIP_END = time(15, 45)
 PLAN_DEADLINE = time(15, 30)
 # Final settlement runs on the 15th (docs/MARKET.md), so the previous month re-reads from the 16th.
 BALANCING_SETTLEMENT_DAY = 16
+MARKET_OPENED = date(2011, 12, 1)
+BALANCING_OPENED = date(2010, 1, 1)
 
 
 def prior_day(today: date, offset: int) -> date:
@@ -66,6 +68,10 @@ def newest_priced_day(now: datetime, final_from: time = PRICES_FINAL) -> date:
 def newest_balancing_day(now: datetime, from_time: time = PRICE_HOURS[0]) -> date:
     local = now.astimezone(TIMEZONE)
     return local.date() - timedelta(days=1 if local.time() >= from_time else 2)
+
+
+def recent_balancing_start(now: datetime) -> date:
+    return _completed_month(now.astimezone(TIMEZONE).date(), 1)[0]
 
 
 def istanbul_nightly_window(now: datetime) -> tuple[datetime, datetime] | None:

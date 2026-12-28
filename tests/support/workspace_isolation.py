@@ -108,6 +108,7 @@ from pyracast.metering.directory_models import (
 )
 from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import OUTAGE_PAUSE, reserve
+from pyracast.metering.market_priority import METER, leading_unpaused
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -140,10 +141,8 @@ from pyracast.method_forecasts import (
     weather_history_reconcile,
 )
 from pyracast.method_forecasts.background_admission import (
-    Resource,
     background_projections_allowed,
 )
-from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.projection_priority import projection_priorities
@@ -3398,13 +3397,15 @@ def _run_queued(
                 provider_pause_until=clock.now.astimezone(UTC) + OUTAGE_PAUSE
             ).update(provider_pause_until=None)
             if message.actor_name == METER_ACQUISITION.actor:
-                # The first background turn went through dispatch. Every subsequent
-                # claim at this frozen instant rechecks admission and account priority.
-                if MeterRequirement.objects.filter(pk=message.args[0], background=True).exists():
-                    candidate = next(ranked_background_candidates(clock.now, Resource.MARKET), None)
-                    if candidate:
-                        actors[METER_ACQUISITION.actor].send(candidate.job_id)
-                elif chosen := reserve(clock.now, extra_live_due=morning_opportunity_open):
+                finished_bg = MeterRequirement.objects.filter(
+                    pk=message.args[0], background=True
+                ).exists()
+                next_work = leading_unpaused(clock.now, extra_live_due=morning_opportunity_open)
+                if (
+                    next_work is not None
+                    and (finished_bg or next_work.kind != METER or next_work.priority < 5)
+                    and (chosen := reserve(clock.now, extra_live_due=morning_opportunity_open))
+                ):
                     kind, work_id = chosen
                     actors[kind].send(work_id)
             queue.task_done()

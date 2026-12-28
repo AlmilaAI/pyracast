@@ -142,13 +142,11 @@ def _meter_req(
 def _probe_reserve(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     extra_live_due: object = None,
 ) -> tuple[str, int] | None:
     with transaction.atomic():
         chosen = reserve(
             now,
-            background_meter_id=background_meter_id,
             extra_live_due=extra_live_due if callable(extra_live_due) else None,
         )
         transaction.set_rollback(True)
@@ -321,7 +319,9 @@ def test_official_schedule_and_discovery_builders_prove_happy_paths(
     connect(plant, system.admin)
     enqueue_discovery(NOW)
     discovery = ScheduleDiscoveryJob.objects.get()
-    discovery = succeed_schedule_discovery_job(discovery, now=NOW, competing=(), expect_next=None)
+    discovery = succeed_schedule_discovery_job(
+        discovery, now=NOW, competing=(), expect_next=None, extra_live_due=lambda *_: True
+    )
     assert (
         discovery.status,
         discovery.lease_token,
@@ -335,41 +335,39 @@ def test_competing_and_dispatch_context_proofs_match_reserve_across_account_stat
     req = _meter_req(day_offset=1)
     bg = _meter_req(day_offset=2, background=True)
 
-    # Background-only work: invisible without background_meter_id, visible with it when allowed.
-    complete_meter_requirement(req, now=NOW, competing=(), expect_next=None)
-    assert _next_market_dispatch(NOW) == _probe_reserve(NOW)
-    assert _next_market_dispatch(
-        NOW, background_meter_id=bg.pk, extra_live_due=lambda *_: False
-    ) == (
-        METER,
-        bg.pk,
+    # Background-only work: eligible through reserve() when history is allowed, blocked when not.
+    complete_meter_requirement(
+        req,
+        now=NOW,
+        competing=[(METER, bg.pk)],
+        expect_next=(METER, bg.pk),
+        extra_live_due=lambda *_: False,
     )
-    assert _next_market_dispatch(
-        NOW, background_meter_id=bg.pk, extra_live_due=lambda *_: False
-    ) == _probe_reserve(NOW, background_meter_id=bg.pk, extra_live_due=lambda *_: False)
+    assert _next_market_dispatch(NOW, extra_live_due=lambda *_: False) == _probe_reserve(
+        NOW, extra_live_due=lambda *_: False
+    )
+    assert _next_market_dispatch(NOW, extra_live_due=lambda *_: False) == (METER, bg.pk)
 
-    # When extra_live_due blocks history, background_meter_id is not eligible.
+    # When extra_live_due blocks history, background readings are not eligible.
     req2 = _meter_req(day_offset=3)
     complete_meter_requirement(
         req2,
         now=NOW,
         competing=(),
         expect_next=None,
-        background_meter_id=bg.pk,
         extra_live_due=lambda *_: True,
     )
-    assert _next_market_dispatch(
-        NOW, background_meter_id=bg.pk, extra_live_due=lambda *_: True
-    ) == _probe_reserve(NOW, background_meter_id=bg.pk, extra_live_due=lambda *_: True)
+    assert _next_market_dispatch(NOW, extra_live_due=lambda *_: True) == _probe_reserve(
+        NOW, extra_live_due=lambda *_: True
+    )
 
-    # With background_meter_id and history allowed, competing and expect_next require bg.
+    # When history is allowed, competing and expect_next require bg.
     req3 = _meter_req(day_offset=4)
     complete_meter_requirement(
         req3,
         now=NOW,
         competing=[(METER, bg.pk)],
         expect_next=(METER, bg.pk),
-        background_meter_id=bg.pk,
         extra_live_due=lambda *_: False,
     )
 
@@ -1012,7 +1010,6 @@ def test_seed_completed_meter_history_matches_real_completion_footprint(
 def _leading_eligible_set(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     allow_history: bool = True,
 ) -> set[MarketWork]:
     skipped: dict[str, list[int]] = {}
@@ -1024,7 +1021,6 @@ def _leading_eligible_set(
     while (
         winner := leading(
             now,
-            background_meter_id=background_meter_id,
             extra_live_due=extra_live,
             skipped=skipped,
         )
@@ -1036,19 +1032,10 @@ def _leading_eligible_set(
     return seen
 
 
-@pytest.mark.parametrize(
-    ("allow_history", "include_bg"),
-    [
-        (True, False),
-        (True, True),
-        (False, False),
-        (False, True),
-    ],
-)
+@pytest.mark.parametrize("allow_history", [True, False])
 def test_eligible_market_work_matches_leading_across_dispatch_contexts(
     monkeypatch: pytest.MonkeyPatch,
     allow_history: bool,
-    include_bg: bool,
 ) -> None:
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     monkeypatch.setattr(period_store, "store", PlatformMeterStore())
@@ -1137,18 +1124,16 @@ def test_eligible_market_work_matches_leading_across_dispatch_contexts(
         lease_expires_at=NOW + HOUR,
     )
 
-    bg_id = bg_meter.pk if include_bg else None
-
     def extra_live(*_args: object) -> bool:
         return not allow_history
 
-    observed = _eligible_market_work(NOW, background_meter_id=bg_id, extra_live_due=extra_live)
-    expected = _leading_eligible_set(NOW, background_meter_id=bg_id, allow_history=allow_history)
+    observed = _eligible_market_work(NOW, extra_live_due=extra_live)
+    expected = _leading_eligible_set(NOW, allow_history=allow_history)
     assert observed == expected
 
     # Sanity-check that the staged rows exercise every distinct gating branch.
     assert (METER, fg_meter.pk) in observed
-    assert ((METER, bg_meter.pk) in observed) is (allow_history and include_bg)
+    assert ((METER, bg_meter.pk) in observed) is allow_history
     # Past plans wait for the morning and for the past readings that are due.
     assert not {(PLAN, ext_plan.pk), (PLAN, int_plan.pk)} & observed
     assert (DISCOVERY, ext_disc.pk) in observed

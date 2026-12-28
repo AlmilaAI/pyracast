@@ -85,14 +85,18 @@ def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.Monkey
     )
     assert len(ready_ids) == 2
     store = install_store(monkeypatch)
+    from tests.support.job_states import background_meter_competing
+
     for item in EpiasCollectionJob.objects.filter(pk__in=ready_ids):
+        assert item.requirement is not None
+        bg_competing, bg_next = background_meter_competing(NOW, after=[item.requirement])
         ready_projection(
             store,
             item,
             day_data(EpiasPlant(**item.provider_plant), item.target_date),
             NOW,
-            competing=(),
-            expect_next=None,
+            competing=bg_competing,
+            expect_next=bg_next,
         )
     deferred = EpiasCollectionJob.objects.exclude(pk__in=ready_ids)
     deferred.update(available_at=NOW + timedelta(days=1))

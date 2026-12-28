@@ -1657,6 +1657,7 @@
   ["plants_plant", "parameters_revision", "3", "integer", "0", "true", "", "", "", "", "", "p", ""],
   ["plants_plant", "region_id", "14", "bigint", "0", "true", "", "", "", "", "", "p", ""],
   ["plants_plant", "stop_evidence_changed_since", "9", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
+  ["plants_plant", "stop_judgement_dispatched_at", "16", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["plants_plant", "stop_judgement_due_at", "8", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["plants_plant", "stops_unjudged_since", "7", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["plants_plantcapacity", "actor_id", "5", "integer", "0", "true", "", "", "", "", "", "p", ""],

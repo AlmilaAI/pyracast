@@ -33,7 +33,11 @@ def _run_step(
 
 
 def _prune_when_quiet(now: datetime, admission: CycleAdmission | None) -> None:
-    busy = admission.live_priority(now) if admission is not None else live_priority(now)
+    busy = (
+        admission.live_priority(now, market=False)
+        if admission is not None
+        else live_priority(now, market=False)
+    )
     if not busy:
         prune_old_morning_opportunities(now)
 

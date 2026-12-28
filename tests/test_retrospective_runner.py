@@ -251,8 +251,8 @@ def test_past_days_run_beside_live_metering(
         jobs.exclude(pk=job.pk),
         now=NOW,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=[(METER, job.pk)],
+        expect_next=(METER, job.pk),
     )
     jobs.filter(pk=job.pk).update(
         available_at=NOW + timedelta(days=1) if state == "future" else NOW,
@@ -282,8 +282,8 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
         jobs.exclude(pk=job.pk),
         now=NOW,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=[(METER, job.pk)],
+        expect_next=(METER, job.pk),
     )
     jobs.filter(pk=job.pk).update(available_at=NOW, retry_until=None, background=False)
     for done in jobs.exclude(pk=job.pk).select_related("period"):
@@ -330,8 +330,8 @@ def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> N
             jobs.exclude(pk=job.pk),
             now=NOW,
             extra_live_due=lambda *_: False,
-            competing=(),
-            expect_next=None,
+            competing=[(METER, job.pk)],
+            expect_next=(METER, job.pk),
         )
         jobs.filter(pk=job.pk).update(
             attempts=1,

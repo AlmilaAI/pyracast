@@ -20,6 +20,7 @@ from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasRead
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.jobs import LEASE_DURATION, expire_meter_jobs, pending_epias_ids
 from pyracast.metering.market_admission import finish_permit
+from pyracast.metering.market_priority import due_requirements
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -35,8 +36,6 @@ from pyracast.metering.operations import (
     connect_epias,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs, enqueue_initial_backfill
-from pyracast.method_forecasts.background_admission import admit_production
-from pyracast.method_forecasts.background_candidates import due_background_epias_jobs
 from pyracast.plants.approval import decide_review
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction
@@ -299,7 +298,6 @@ def test_duplicate_workers_only_one_external_acquisition(
                 job_id.pk,
                 fetch=fetch,
                 now=NEXT_NIGHT if nightly else NOW,
-                admit_background=None if nightly else admit_production,
             )
         finally:
             connections.close_all()
@@ -379,13 +377,13 @@ def test_expired_leases_exhaust_budget_and_ignore_old_response(
     assert req.attempts == 3
     other = EpiasCollectionJob.objects.exclude(pk=job.pk).earliest("pk")
     assert other.requirement_id is not None
-    assert due_background_epias_jobs(NOW).filter(pk=other.requirement_id).exists()
+    assert due_requirements(NOW).filter(background=True, pk=other.requirement_id).exists()
     MeterRequirement.objects.filter(pk=other.requirement_id).update(
         available_at=NOW + timedelta(hours=1)
     )
     assert claim_epias_job(other.pk, NOW, admit_background=allow_background_production) is None
     assert other.requirement_id is not None
-    assert not due_background_epias_jobs(NOW).filter(pk=other.requirement_id).exists()
+    assert not due_requirements(NOW).filter(background=True, pk=other.requirement_id).exists()
 
 
 def test_provider_failures_are_redacted_bounded_and_honor_retry_after(

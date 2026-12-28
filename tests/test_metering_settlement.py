@@ -309,14 +309,18 @@ def test_existing_connections_resolve_eic_outside_locks_with_daily_bound_and_rev
     identifiers = enqueue_due_epias_jobs(now=now)
     assert len(identifiers) == 7
     assert calls == []
-    from tests.support.job_states import complete_meter_requirements
+    from tests.support.job_states import background_meter_competing, complete_meter_requirements
 
+    target_reqs = list(
+        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending")
+    )
+    bg_competing, bg_next = background_meter_competing(now, after=target_reqs)
     complete_meter_requirements(
-        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending"),
+        target_reqs,
         now=now,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -366,14 +370,18 @@ def reserved_settlement_batch(monkeypatch: pytest.MonkeyPatch) -> tuple[EpiasCon
     now = NEXT_NIGHT + timedelta(hours=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
     identifiers = enqueue_due_epias_jobs(now=now)
-    from tests.support.job_states import complete_meter_requirements
+    from tests.support.job_states import background_meter_competing, complete_meter_requirements
 
+    target_reqs = list(
+        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending")
+    )
+    bg_competing, bg_next = background_meter_competing(now, after=target_reqs)
     complete_meter_requirements(
-        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending"),
+        target_reqs,
         now=now,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     reconcile_market_directory(now)
@@ -537,14 +545,18 @@ def test_a_resolved_settlement_id_survives_omission_and_requires_review(
     linked = link_settlement(monkeypatch)
     now = NEXT_NIGHT + timedelta(hours=1)
     identifiers = enqueue_due_epias_jobs(now=now)
-    from tests.support.job_states import complete_meter_requirements
+    from tests.support.job_states import background_meter_competing, complete_meter_requirements
 
+    target_reqs = list(
+        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending")
+    )
+    bg_competing, bg_next = background_meter_competing(now, after=target_reqs)
     complete_meter_requirements(
-        MeterRequirement.objects.filter(epiascollectionjob__pk__in=identifiers, status="pending"),
+        target_reqs,
         now=now,
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     EpiasCollectionJob.objects.filter(pk__in=identifiers).update(status="succeeded")
     candidates = [{"directory": "settlement", "id": 7001, "name": "Solar"}]

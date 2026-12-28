@@ -137,7 +137,8 @@ def dispatch_stop_judgements(actor: Actor[[int], None], *, now: datetime) -> int
             .values_list("pk", flat=True)[:DISPATCH_LIMIT]
         )
         Plant.objects.filter(pk__in=reserved).update(
-            stop_judgement_due_at=now + DISPATCH_RESERVATION
+            stop_judgement_due_at=now + DISPATCH_RESERVATION,
+            stop_judgement_dispatched_at=now,
         )
     for pk in reserved:
         actor.send(pk)
@@ -203,16 +204,23 @@ def _claim(plant_id: int, now: datetime) -> _Claim | None:
         .first()
     )
     if plant is None or plant.stops_unjudged_since is None:
+        Plant.objects.filter(pk=plant_id, stop_judgement_dispatched_at__isnull=False).update(
+            stop_judgement_dispatched_at=None
+        )
         return None
     configuration = cast(PlantConfiguration, plant.current_configuration)
     # Judged on a part of them, an open question would be asked again and an answer would spread.
     if readings_are_returning(plant, configuration, (now - LIGHT_KEPT).date(), now):
         Plant.objects.filter(pk=plant_id).update(
-            stop_judgement_due_at=now + LOOK_FOR_READINGS_AGAIN
+            stop_judgement_due_at=now + LOOK_FOR_READINGS_AGAIN,
+            stop_judgement_dispatched_at=None,
         )
         return None
     held_until = now + LEASE
-    Plant.objects.filter(pk=plant_id).update(stop_judgement_due_at=held_until)
+    Plant.objects.filter(pk=plant_id).update(
+        stop_judgement_due_at=held_until,
+        stop_judgement_dispatched_at=None,
+    )
     return _Claim(plant, configuration, plant.stops_unjudged_since, held_until)
 
 

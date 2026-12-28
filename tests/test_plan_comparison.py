@@ -216,7 +216,16 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
             assert not OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING).exclude(
                 dispatched_at=None
             )
+            from pyracast.metering.market_priority import METER
+            from pyracast.metering.models import MarketAccount
+
+            reserved_kind, reserved_id = MarketAccount.objects.values_list("kind", "work_id").get(
+                pk=1
+            )
+            assert reserved_kind == METER
+            assert reserved_id is not None
             MeterRequirement.objects.filter(background=True).update(available_at=NOW + HOUR)
+            actors[METER](reserved_id)
     assert not OfficialScheduleJob.objects.filter(
         mapping=mapping, target_date=local_day(1)
     ).exists()
