@@ -66,6 +66,7 @@ from pyracast.metering.market_priority import (
     due_directory_refreshes,
     due_requirements,
     history_allowed,
+    history_paused,
     leading,
     provider_pause_ended,
 )
@@ -121,10 +122,11 @@ def _eligible_market_work(
     background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> set[MarketWork]:
+    del background_meter_id
+    if history_paused(now):
+        return set()
     allowed = history_allowed(now, extra_live_due=extra_live_due)
-    meter_filter = Q(background=False) | (
-        Q(pk=background_meter_id) if background_meter_id is not None and allowed else Q(pk__in=())
-    )
+    meter_filter = Q() if allowed else Q(background=False)
     eligible: set[MarketWork] = {
         (METER, pk)
         for pk in due_requirements(now).filter(meter_filter).values_list("pk", flat=True)
@@ -164,6 +166,7 @@ def _next_market_dispatch(
     background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> MarketWork | None:
+    del background_meter_id
     account = (
         MarketAccount.objects.filter(pk=1)
         .values_list("provider_pause_until", "lease_expires_at", "reserved_until")
@@ -173,15 +176,9 @@ def _next_market_dispatch(
         return None
     winner = leading(
         now,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     if winner is None:
-        return None
-    if background_meter_id is not None and (winner.kind, winner.work_id) != (
-        METER,
-        background_meter_id,
-    ):
         return None
     return (winner.kind, winner.work_id)
 
@@ -203,6 +200,24 @@ def _prove_market_state(
         extra_live_due=extra_live_due,
     )
     requested = set(competing)
+    actual = _next_market_dispatch(
+        now,
+        background_meter_id=background_meter_id,
+        extra_live_due=extra_live_due,
+    )
+    bg_meters = {
+        (METER, pk)
+        for pk in due_requirements(now).filter(background=True).values_list("pk", flat=True)
+    }
+    tracks_bg = (
+        background_meter_id is not None
+        or bool(requested & bg_meters)
+        or (expect_next is not None and expect_next in bg_meters)
+    )
+    if not tracks_bg:
+        eligible = eligible - bg_meters
+        if actual in bg_meters:
+            actual = None
     if not requested:
         if eligible:
             raise AssertionError(
@@ -214,11 +229,6 @@ def _prove_market_state(
             f"{label} reached {state_name!r}, but requested competing work "
             f"{sorted(requested - eligible)!r} is not eligible at {now.isoformat()}"
         )
-    actual = _next_market_dispatch(
-        now,
-        background_meter_id=background_meter_id,
-        extra_live_due=extra_live_due,
-    )
     if actual != expect_next:
         raise AssertionError(
             f"{label} reached {state_name!r}, expected next dispatch {expect_next!r} "
@@ -468,7 +478,6 @@ def _complete_meter_requirement(
         patch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(answer_fetch))
         acquisition.acquire_meter_period(
             req.pk,
-            admit=admit_background or (lambda *_args: True),
             now=now,
             extra_live_due=extra_live_due,
         )
@@ -550,7 +559,6 @@ def _fail_meter_requirement(
         patch.setattr(acquisition, "get_epias_client", lambda: _FailingMeter(failure))
         acquisition.acquire_meter_period(
             req.pk,
-            admit=admit_background or (lambda *_args: True),
             now=now,
             extra_live_due=extra_live_due,
         )
@@ -625,13 +633,15 @@ def _drain_meter_requirements(
             # Settling background work brings no live work at the same moment, and the claim itself
             # refuses a requirement that has to wait.
             winner = leading(now, extra_live_due=extra_live_due) if live else None
-            if winner is not None:
+            if winner is not None and winner.priority < 5:
                 if winner.kind != METER or winner.work_id not in remaining:
                     raise AssertionError(
                         f"Cannot reach {state_name!r} for MeterRequirements "
                         f"{sorted(remaining)!r}: blocked by higher-priority work "
                         f"{(winner.kind, winner.work_id)!r} at {now.isoformat()}"
                     )
+                next_id = winner.work_id
+            elif winner is not None and winner.kind == METER and winner.work_id in remaining:
                 next_id = winner.work_id
             else:
                 live = False

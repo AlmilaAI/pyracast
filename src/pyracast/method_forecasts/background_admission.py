@@ -10,9 +10,8 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherService
 from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
-from pyracast.metering.collection_models import MeterRequirement, RequirementState
 from pyracast.metering.jobs import ProjectionPriority
-from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
+from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.requirements import fully_withdrawn_editions
 from pyracast.openmeteo.access import Mode
@@ -47,7 +46,6 @@ from .weather_history_spending import background_allowance
 class BackgroundKind(StrEnum):
     PRODUCTION_IMPORT = "production_import"
     WEATHER = "weather"
-    PRODUCTION = "production"
     FORECAST_UPDATE = "forecast_update"
     PAST_DAY = "past_day"
 
@@ -56,14 +54,12 @@ class Resource(StrEnum):
     """What a background unit waits on; units on different resources run side by side."""
 
     WEATHER = "weather"
-    MARKET = "market"
     COMPUTATION = "computation"
 
 
 RESOURCES = {
     BackgroundKind.PRODUCTION_IMPORT: Resource.COMPUTATION,
     BackgroundKind.WEATHER: Resource.WEATHER,
-    BackgroundKind.PRODUCTION: Resource.MARKET,
     BackgroundKind.FORECAST_UPDATE: Resource.COMPUTATION,
     BackgroundKind.PAST_DAY: Resource.COMPUTATION,
 }
@@ -124,15 +120,10 @@ class CycleAdmission:
         return self._live_work_open
 
     def _live_work_beside_market(self, at: datetime) -> bool:
-        if not self.live_work_open(at):
+        if self._live_work_open is False:
             return False
         if self._live_beside_market is None:
-            self._live_beside_market = retrospective_throttle.live_work_open(
-                at,
-                withdrawn_editions=self._withdrawn_editions,
-                classify=self.projection_priorities,
-                market=False,
-            )
+            self._live_beside_market = retrospective_throttle.live_work_open(at, market=False)
         return self._live_beside_market
 
     def live_priority(self, at: datetime, *, market: bool = True) -> bool:
@@ -193,12 +184,6 @@ def _in_flight(now: datetime, kind: BackgroundKind) -> QuerySet[Any]:
             return WeatherFeed.objects.filter(
                 holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
             )
-        case BackgroundKind.PRODUCTION:
-            return MeterRequirement.objects.filter(
-                holding(RequirementState.RUNNING, now)
-                | (recently_dispatched & Q(status=RequirementState.PENDING)),
-                background=True,
-            )
         case BackgroundKind.FORECAST_UPDATE:
             return forecast_updates_in_flight(now, ForecastUpdateLane.BACKGROUND)
     return RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
@@ -212,7 +197,7 @@ def _places(resource: Resource, now: datetime) -> int:
             .first()
         )
         return min(WEATHER_POINTS, slots or 1)
-    return COMPUTATIONS if resource == Resource.COMPUTATION else 1
+    return COMPUTATIONS
 
 
 def free_places(
@@ -243,7 +228,7 @@ def may_start(
     if file_rank is not None:
         return not customer_work_held(now, file_rank)
     live = live_priority if admission is None else admission.live_priority
-    return not live(now, market=resource == Resource.MARKET)
+    return not live(now, market=False)
 
 
 def quiet_for_planning(now: datetime) -> bool:
@@ -292,10 +277,6 @@ def weather_allowed(now: datetime) -> bool:
     return background_allowance(now).open
 
 
-def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
-    return due_requirements(now).filter(background=True)
-
-
 def ready_forecast_updates(
     now: datetime, lane: ForecastUpdateLane
 ) -> QuerySet[ForecastUpdateState]:
@@ -315,7 +296,6 @@ def ready_forecast_updates(
 def ordinary_background_due(now: datetime) -> bool:
     return (
         ready_production_imports(now).filter(plant__region__tenant__is_internal=False).exists()
-        or due_background_epias_jobs(now).exists()
         or ready_forecast_updates(now, ForecastUpdateLane.BACKGROUND)
         .filter(plant__region__tenant__is_internal=False)
         .exists()
@@ -340,7 +320,7 @@ def may_claim_background(
         now, RESOURCES[kind], exclude=(kind, job_id), admission=admission, file_rank=file_rank
     ) or (extra_live_due and extra_live_due(now, now + LEASE)):
         return False
-    if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):
+    if kind == BackgroundKind.WEATHER:
         return True
     if kind == BackgroundKind.PAST_DAY:
         internal = RetrospectiveUnit.objects.filter(
@@ -359,13 +339,6 @@ def may_claim_background(
 
 def admit_production_import(job_id: int, now: datetime) -> bool:
     return may_claim_background(now, BackgroundKind.PRODUCTION_IMPORT, job_id)
-
-
-def admit_production(job_id: int, now: datetime) -> bool:
-    clock = Clock(now)
-    return may_claim_background(now, BackgroundKind.PRODUCTION, job_id) and not in_update_window(
-        clock.now()
-    )
 
 
 def background_projections_allowed(

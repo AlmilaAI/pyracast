@@ -18,15 +18,15 @@
   (including holds) need operator choice and confirmation.
 
 ## The shared market account
-- One account serializes workspace requests. A refusal or outage pauses all at the answer
-  (`refusal_pause` in `src/pyracast/metering/market_admission.py`); revocation keeps pauses.
-- Answers state their allowance (`RateLimit-*`): 60 calls a service in a clock minute, by server
-  address (27 December 2026). Under ten left, history waits for the next (`pause_history`).
-- **Refusals:** a stated absence answers the current request. Refused readings, empty lists and
-  answers declaring errors are tried again within the job's window unless the response changed.
-  A refused sign-in is tried again after 15 minutes, doubling to two hours.
-- Morning-due work (plans, yesterday's readings) goes first
-  (`src/pyracast/metering/market_priority.py`); plan rechecks beat history.
+- One account serializes requests; refusals or outages pause all (`refusal_pause`,
+  `src/pyracast/metering/market_admission.py`); revocation keeps pauses.
+- `RateLimit-*` states 60 calls/min per service by IP (27 Dec 2026); under ten left, scheduled
+  calls wait (`pause_history`), leaving the rest for console checks.
+- **Refusals:** stated absence answers; refused readings, empty lists and errors retry in window
+  unless changed; refused sign-ins back off 15 min, doubling to 2 h.
+- Priority (`src/pyracast/metering/market_priority.py`): plans/yesterday, nightly checks (newest
+  first by rank), rechecks, history. `deliver_meter_period` batches night checks and history up to
+  allowance, yielding to forecasts, updates and console.
 
 ## Meter readings
 - Each provider, EIC, product, ID, scope, zone and hour contract shares one feed; feeds outlive
@@ -82,10 +82,11 @@
   decisions by `sequence`.
 
 ## Market prices
-- Day-ahead (`interim-mcp` is never read) and paired SMF/direction share 09:00–20:00 collection
-  (`src/pyracast/metering/market_prices.py`); corrections add rows. Missing day-ahead leads;
-  SMF/direction stores complete days, follows held plans and re-reads each held month once,
-  from the 16th of the next.
+- Day-ahead (`interim-mcp` never read) and paired SMF/direction collect published days outside
+  08:30–09:20 (`src/pyracast/metering/market_prices.py`); 09:00–20:00 stays for unpublished
+  day-ahead days. Missing day-ahead leads; SMF/direction precedes meter history through current and
+  prior months, then alternates older months with history, re-reading held months once from the
+  16th.
 
 ## Checks
 - Platform admins run read-only checks that yield to due work.

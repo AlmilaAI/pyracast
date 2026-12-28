@@ -228,10 +228,10 @@ def test_past_readings_follow_each_other_between_cycles_until_none_is_left(
         ).pk
         for age in range(3)
     ]
-    refill = BackgroundRefill(_background_actors(weather.actors))
+    from pyracast.orchestration.dispatcher import _publish_market_turn
 
     def sent() -> list[int]:
-        refill()
+        _publish_market_turn(weather.actors)
         return [message.args[0] for message in weather.messages("epias")]
 
     def ends(reading: int) -> None:
@@ -247,15 +247,11 @@ def test_past_readings_follow_each_other_between_cycles_until_none_is_left(
         MarketAccount.objects.update(**{pause: None})
     last = MeterRequirement.objects.filter(pk=third)
     last.update(background=False)
-    assert sent() == []
-    last.update(background=True, available_at=now + timedelta(minutes=5))
+    assert sent() == [third]
+    ends(third)
     assert sent() == [second]
     ends(second)
     assert sent() == []
-    last.update(available_at=now)
-    assert sent() == []
-    refill = BackgroundRefill(_background_actors(weather.actors))
-    assert sent() == [third]
 
 
 def test_the_weather_accounts_own_limit_bounds_the_points_at_work(
@@ -362,10 +358,10 @@ def test_a_round_starts_no_more_units_than_places_were_free(
     monkeypatch.setattr(background, "_dispatch_unit", dispatch)
     actors = _background_actors(weather.actors)
 
-    assert background._fill(Resource.MARKET, actors, now=weather.clock.now) == 1
+    assert background._fill(Resource.COMPUTATION, actors, now=weather.clock.now) == 1
     # The seeded account processes two requests at a time.
     assert background._fill(Resource.WEATHER, actors, now=weather.clock.now) == 2
-    assert ended_at_once == [Resource.MARKET, Resource.WEATHER, Resource.WEATHER]
+    assert ended_at_once == [Resource.COMPUTATION, Resource.WEATHER, Resource.WEATHER]
 
 
 def test_only_the_absence_of_live_work_is_remembered_between_weather_requests(
@@ -485,14 +481,10 @@ def test_a_locked_market_account_leaves_the_reading_to_the_next_cycle_without_an
     account, _ = MarketAccount.objects.get_or_create(pk=1)
 
     with row_locked_elsewhere(MarketAccount, account.pk), short_lock_timeout():
-        weather.phase("background")
+        weather.phase("metering")
     assert weather.messages("epias") == []
-    assert (
-        f"job_claim_contended kind=background_production job_id={reading.pk} "
-        "error_type=LockNotAvailable"
-    ) in pyracast_logs.text
 
-    weather.phase("background")
+    weather.phase("metering")
     assert [message.args[0] for message in weather.messages("epias")] == [reading.pk]
 
 

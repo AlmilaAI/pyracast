@@ -145,7 +145,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         {
             BackgroundKind.PRODUCTION_IMPORT: import_actor,
             BackgroundKind.WEATHER: weather_actor,
-            BackgroundKind.PRODUCTION: meter_actor,
             BackgroundKind.FORECAST_UPDATE: background_update_actor,
             BackgroundKind.PAST_DAY: retrospective_actor,
         },

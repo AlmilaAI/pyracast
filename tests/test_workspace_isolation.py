@@ -2641,7 +2641,7 @@ def test_a_new_workspace_projects_public_hours_without_the_previous_holders_reco
     night = NEXT_NIGHT + 2 * RETENTION + timedelta(days=1)
     due = schedule_night(MeterCollection.objects.get().pk, night)
     monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
-    acquisition.acquire_meter_period(due[0], now=night, admit=lambda *_: True)
+    acquisition.acquire_meter_period(due[0], now=night)
     assert MeterRequirement.objects.get(pk=due[0]).status == "completed"
     assert MeterTransmission.objects.filter(requirement_id=due[0], status="settled").count() == 1
     assert len(store.receipts) == 2

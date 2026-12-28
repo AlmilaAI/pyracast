@@ -177,19 +177,22 @@ def live_work_open(
     classify: ProjectionClassifier = projection_priorities,
     market: bool = True,
 ) -> bool:
-    """`market` false leaves out what only waits for the market account's single permit."""
+    """`market` false leaves out what only waits for the market account's permit or meter queue."""
     lookahead = now + LIVE_WORK_LOOKAHEAD
-    projections = _projection_candidates(now, lookahead)
+    projections = _projection_candidates(now, lookahead) if market else None
     probes = (
         _probe(open_method_slots(now, lookahead)),
         _probe(open_morning_opportunities(now, lookahead)),
-        *(_market_probes(now, lookahead) if market else ()),
-        _probe(projections, _PROJECTION_HIT),
+        *(
+            (*_market_probes(now, lookahead), _probe(projections, _PROJECTION_HIT))
+            if projections is not None
+            else ()
+        ),
     )
     hits = set(probes[0].union(*probes[1:], all=True).values_list("hit", flat=True))
     if _LIVE_HIT in hits:
         return True
-    if _PROJECTION_HIT not in hits:
+    if projections is None or _PROJECTION_HIT not in hits:
         return False
     return _foreground_projection_open(
         projections, now, withdrawn_editions=withdrawn_editions, classify=classify

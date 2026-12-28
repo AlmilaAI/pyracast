@@ -33,21 +33,19 @@ from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
     JOBS,
-    METER,
     PLAN,
     PUBLICATION,
     Candidate,
     ExtraLiveDue,
     candidate_for,
     candidate_outranks,
-    history_allowed,
-    leading,
+    history_window_open,
+    leading_unpaused,
     provider_pause_ended,
 )
 from pyracast.metering.models import (
     MarketAccount,
     MarketDispatchCleanup,
-    MeterRequirement,
     OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
@@ -56,6 +54,7 @@ from pyracast.provider_retry import MAX_RETRY_AT, next_retry_at, rate_limit_retr
 
 logger = logging.getLogger(__name__)
 SOURCE_LOCK = 0x4B475550
+CONSOLE_WAITING_LOCK = 0x4B475551
 OUTAGE_PAUSE = timedelta(seconds=60)
 UNREACHABLE = ("timeout", "network", "slow_body")
 # A page of another server where the service's JSON or ticket belongs.
@@ -119,7 +118,7 @@ def record_refusal(clock: Clock, error: EpiasError) -> None:
 
 
 def pause_history(clock: Clock, allowance: CallAllowance) -> None:
-    """Leaves the last calls of the source's window to live work; the pause ends by itself."""
+    """Leaves the last calls of the source's window to console checks; the pause ends by itself."""
     # The source rounds the seconds down.
     pause = clock.now() + timedelta(seconds=allowance.resets_in_seconds + 1)
     MarketAccount.objects.filter(pk=1).update(
@@ -162,11 +161,28 @@ def account_free(now: datetime) -> bool:
     return not MarketAccount.objects.filter(taken, pk=1).exists()
 
 
+def scheduled_account_free(now: datetime) -> bool:
+    taken = (
+        Q(provider_pause_until__gt=now)
+        | Q(history_paused_until__gt=now)
+        | Q(lease_expires_at__gt=now)
+        | Q(reserved_until__gt=now)
+    )
+    return not MarketAccount.objects.filter(taken, pk=1).exists()
+
+
+def _allowance_paused(account: MarketAccount, now: datetime) -> bool:
+    return account.history_paused_until is not None and account.history_paused_until > now
+
+
 def _account() -> MarketAccount | None:
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [SOURCE_LOCK])
         if cursor.fetchone() != (True,):
             return None
+    account = MarketAccount.objects.select_for_update(skip_locked=True).filter(pk=1).first()
+    if account is not None or MarketAccount.objects.filter(pk=1).exists():
+        return account
     account, _ = MarketAccount.objects.select_for_update().get_or_create(pk=1)
     return account
 
@@ -265,7 +281,7 @@ def _locked_ahead(
 ) -> dict[str, list[int]]:
     skipped: dict[str, list[int]] = {}
     for _ in range(5):
-        choice = leading(
+        choice = leading_unpaused(
             now,
             reserved=(kind, work_id),
             extra_live_due=extra_live_due,
@@ -304,7 +320,7 @@ def _unlocked_leader(
     reserved: tuple[str, int],
 ) -> Candidate | None:
     skipped = _locked_ahead(reserved[0], reserved[1], now, extra_live_due)
-    return leading(
+    return leading_unpaused(
         now,
         reserved=reserved,
         extra_live_due=extra_live_due,
@@ -316,18 +332,16 @@ def reserve(
     now: datetime,
     kind: str | None = None,
     *,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> tuple[str, int] | None:
     flush_reservation_cleanups()
-    if not account_free(now):
+    if not scheduled_account_free(now):
         return None
     skipped: dict[str, list[int]] = {}
     for _ in range(6):
         chosen = _reserve_account(
             now,
             kind,
-            background_meter_id,
             extra_live_due=extra_live_due,
             skipped=skipped,
         )
@@ -347,26 +361,24 @@ def reserve(
 def _reserve_account(
     now: datetime,
     kind: str | None,
-    background_meter_id: int | None,
     *,
     extra_live_due: ExtraLiveDue | None = None,
     skipped: dict[str, list[int]] | None = None,
 ) -> tuple[str, int] | None:
     account = _account()
-    if account is None or _busy(account, now) or _reserved(account, now):
+    if (
+        account is None
+        or _busy(account, now)
+        or _reserved(account, now)
+        or _allowance_paused(account, now)
+    ):
         return None
-    choice = leading(
+    choice = leading_unpaused(
         now,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
         skipped=skipped,
     )
-    if choice is None or (kind is not None and choice.kind != kind):
-        return None
-    if background_meter_id is not None and (choice.kind, choice.work_id) != (
-        METER,
-        background_meter_id,
-    ):
+    if choice is None or (kind is not None and choice.kind != kind) or console_waiting():
         return None
     account.kind, account.work_id = choice.kind, choice.work_id
     account.reserved_until = now + DISPATCH_RESERVATION
@@ -397,7 +409,9 @@ def may_claim(
         return False
     if reserved:
         _clear_reservation(account)
-    allowed = _claim_has_priority(
+    if kind != CONSOLE and _allowance_paused(account, now):
+        return False
+    return _claim_has_priority(
         kind,
         work_id,
         now,
@@ -406,9 +420,6 @@ def may_claim(
         skipped=skipped,
         continuation=continuation,
     )
-    if reserved and not allowed and kind == METER:
-        MeterRequirement.objects.filter(pk=work_id, background=True).update(dispatched_at=None)
-    return allowed
 
 
 def _claim_has_priority(
@@ -424,14 +435,16 @@ def _claim_has_priority(
     if kind == CONSOLE:
         return True
     job = candidate_for(kind, work_id, now)
-    if (job.internal or job.priority >= 4 or kind == DIRECTORY) and not history_allowed(
+    if job is None:
+        return False
+    if (job.internal or job.priority >= 4 or kind == DIRECTORY) and not history_window_open(
         now, extra_live_due=extra_live_due
     ):
         return False
     if reserved and skipped is None:
         ahead = _unlocked_leader(now, extra_live_due, reserved=(kind, work_id))
     else:
-        ahead = leading(
+        ahead = leading_unpaused(
             now,
             reserved=(kind, work_id) if reserved else None,
             extra_live_due=extra_live_due,
@@ -557,19 +570,39 @@ def finish_permit(token: UUID, now: datetime, error: Exception | None = None) ->
     return True
 
 
+@contextmanager
+def _waiting_for_console() -> Iterator[None]:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_lock_shared(%s)", [CONSOLE_WAITING_LOCK])
+    try:
+        yield
+    finally:
+        if connection.connection is not None and not connection.connection.closed:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_unlock_shared(%s)", [CONSOLE_WAITING_LOCK])
+
+
+def console_waiting() -> bool:
+    """Whether an operator is waiting in `manual_request` for the shared market account."""
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [CONSOLE_WAITING_LOCK])
+        return bool(cursor.fetchone() != (True,))
+
+
 def _permit_for_person(actor_id: int) -> tuple[UUID, Clock]:
     started = time.monotonic()
-    while True:
-        clock = Clock(timezone.now())
-        if account_free(clock.now()):
-            token = uuid4()
-            with transaction.atomic():
-                if may_claim(CONSOLE, actor_id, clock.now()):
-                    grant(CONSOLE, actor_id, token, clock.now() + DISPATCH_RESERVATION)
-                    return token, clock
-        if account_paused(clock.now()) or time.monotonic() - started >= PERSON_WAIT_SECONDS:
-            raise EpiasError("market_account_unavailable", retryable=False)
-        time.sleep(PERSON_POLL_SECONDS)
+    with _waiting_for_console():
+        while True:
+            clock = Clock(timezone.now())
+            if account_free(clock.now()):
+                token = uuid4()
+                with transaction.atomic():
+                    if may_claim(CONSOLE, actor_id, clock.now()):
+                        grant(CONSOLE, actor_id, token, clock.now() + DISPATCH_RESERVATION)
+                        return token, clock
+            if account_paused(clock.now()) or time.monotonic() - started >= PERSON_WAIT_SECONDS:
+                raise EpiasError("market_account_unavailable", retryable=False)
+            time.sleep(PERSON_POLL_SECONDS)
 
 
 @contextmanager

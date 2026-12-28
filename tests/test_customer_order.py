@@ -344,8 +344,7 @@ def test_a_customers_past_plan_leads_and_does_not_wait_for_a_silent_plants_readi
     assert (ahead.kind, ahead.work_id) == (PLAN, customer_plan.pk)
     customers = OfficialScheduleJob.objects.filter(pk=customer_plan.pk)
     customers.update(available_at=NOW + MINUTE)
-    assert leading(NOW) is None
-    reading_first = leading(NOW, background_meter_id=reading.pk)
+    reading_first = leading(NOW)
     assert reading_first
     assert reading_first.work_id == reading.pk
     customers.update(available_at=NOW)

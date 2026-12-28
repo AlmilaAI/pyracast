@@ -30,6 +30,7 @@ from pyracast.metering.models import (
     MarketAccount,
     MarketDispatchCleanup,
     MarketDispatchKind,
+    MeterRequirement,
     OfficialEdition,
     OfficialRequest,
     OfficialResource,
@@ -113,6 +114,9 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
         EpiasCollectionJob.objects.filter(connection=meter).update(
             available_at=deadline + timedelta(days=1)
         )
+        MeterRequirement.objects.filter(
+            period__collection__metersubscription__connection=meter
+        ).update(available_at=deadline + timedelta(days=1))
         enqueue_discovery(NOW)
         job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
         run = run_official_schedule_discovery

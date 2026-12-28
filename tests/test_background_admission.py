@@ -372,9 +372,11 @@ def test_production_rows_have_one_publisher_even_if_scheduling_failed(
     monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
     cycle.deliver(PRODUCTION_ACTOR, live.pk)
     live.refresh_from_db()
-    assert live.status == "completed"
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, live.pk), (PRODUCTION_ACTOR, past.pk)]
+    past.refresh_from_db()
+    assert (live.status, past.status) == ("completed", "completed")
+    from pyracast.metering.market_admission import reserve
+
+    assert reserve(cycle.now) is None
 
 
 def test_initial_production_can_wait_without_a_delayed_collection_alarm(
@@ -403,7 +405,7 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
     )
     parameters = declared_parameters(plant)
     assert parameters is not None
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
     [(actor, job_id)] = cycle.messages("epias")
     entered, release = Event(), Event()
 
@@ -416,6 +418,7 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
             return super().fetch_day(plant, day, deadline=deadline)
 
     monkeypatch.setattr(production_jobs, "get_epias_client", PausedMeter)
+    monkeypatch.setattr(production_jobs, "LAST_REQUEST_START", timedelta(0))
 
     def deliver() -> None:
         try:
@@ -448,19 +451,19 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
     assert old_rows.filter(status="superseded", requirement_id=job_id).exists()
     assert not EpiasSnapshot.objects.filter(job__requirement_id=job_id).exists()
     assert unfinished_jobs(linked).count() == 90
-    # Yesterday's ready projection is foreground regardless of its initial purchase, so background
-    # history yields until metering delivers that projection for the revised configuration.
-    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
-    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
-    proj_actor, proj_id = cycle.messages("epias")[-1]
-    assert proj_actor == "collect_epias"
+    # Yesterday's ready projection and the next period both publish for the revised configuration.
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=2)
+    proj_id = next(
+        pk for msg_actor, pk in reversed(cycle.messages("epias")) if msg_actor == "collect_epias"
+    )
+    replacement_id = next(
+        pk for msg_actor, pk in reversed(cycle.messages("epias")) if msg_actor == PRODUCTION_ACTOR
+    )
     assert (
         EpiasCollectionJob.objects.get(pk=proj_id).configuration_id
         == revised.current_configuration_id
     )
-    cycle.deliver(proj_actor, proj_id)
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    _, replacement_id = cycle.messages("epias")[-1]
+    cycle.deliver("collect_epias", proj_id)
     assert (
         EpiasCollectionJob.objects.get(
             requirement_id=replacement_id, connection=linked, status="pending"
@@ -482,9 +485,9 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
     def publish_committed(message: Message[None], *, delay: int | None = None) -> Message[None]:
         job_id = int(message.args[0])
         committed = committed_elsewhere(
-            lambda: MeterRequirement.objects.values_list("dispatched_at", flat=True).get(pk=job_id)
+            lambda: MarketAccount.objects.values_list("kind", "work_id", "reserved_until").get(pk=1)
         )
-        assert committed == cycle.now
+        assert committed == (PRODUCTION_ACTOR, job_id, cycle.now + DISPATCH_RESERVATION)
         return enqueue(message, delay=delay)
 
     monkeypatch.setattr(cycle.broker, "enqueue", publish_committed)
@@ -492,7 +495,7 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
     def publish() -> PhaseOutcome:
         try:
             gate.wait(timeout=10)
-            return take_phase(cycle, "background")
+            return take_phase(cycle, "metering")
         finally:
             connections.close_all()
 
@@ -503,11 +506,11 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
     published = sum(outcome.published or 0 for outcome in outcomes)
     assert published <= 1
     if not published:
-        assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, first.pk)]
-    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
     cycle.now += DISPATCH_RESERVATION
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, first.pk)] * 2
 
     entered, release = Event(), Event()
@@ -534,7 +537,7 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
             assert entered.wait(timeout=10)
             cycle.deliver(PRODUCTION_ACTOR, first.pk)
             cycle.deliver(PRODUCTION_ACTOR, second.pk)
-            assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+            assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
             first.refresh_from_db()
             second.refresh_from_db()
             assert (first.status, first.attempts, second.attempts) == ("running", 1, 0)
@@ -543,9 +546,10 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
         worker.result(timeout=15)
 
     first.refresh_from_db()
+    second.refresh_from_db()
     assert (first.status, first.attempts) == ("completed", 1)
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, second.pk)
+    assert (second.status, second.attempts) == ("completed", 1)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
 
 
 @pytest.mark.parametrize(
@@ -563,13 +567,15 @@ def test_background_admission_respects_both_morning_boundaries(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, at: str, blocks: bool
 ) -> None:
     system, plant = fixed_site(monkeypatch)
+    monkeypatch.setattr(dispatcher, "enqueue_due_epias_jobs", lambda **_: None)
+    monkeypatch.setattr(dispatcher, "reconcile_market_directory", lambda _now: None)
     cycle.now = datetime.fromisoformat(f"2026-11-10T{at}+00:00")
     job = production_job(meter(system, plant), cycle.now)
-    assert take_phase(cycle, "background") == PhaseOutcome(published=int(not blocks))
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=int(not blocks))
     assert cycle.messages("epias") == ([] if blocks else [(PRODUCTION_ACTOR, job.pk)])
     if blocks:
         cycle.now = datetime(2026, 11, 10, 6, 10, 1, tzinfo=UTC)
-        assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
 
 
 @pytest.mark.parametrize("work", ["catch-up", "running-method", "retry-lookahead", "foreground"])
@@ -579,7 +585,7 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
     system, plant = fixed_site(monkeypatch)
     linked = meter(system, plant)
     background = production_job(linked, NOW, day=NOW.date() - 2 * DAY)
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, background.pk)]
     if work == "catch-up":
         blocker: Model = MethodSlotJob.objects.create(
@@ -609,7 +615,7 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
     else:
         blocker = production_job(linked, NOW, background=False, retry_until=NOW + LEASE)
 
-    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
     seen: list[date] = []
 
     class Meter(FixtureClient):
@@ -627,14 +633,18 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
         MeterRequirement.objects.values_list("dispatched_at", flat=True).get(pk=background.pk)
         is None
     )
-    assert take_phase(cycle, "background") == PhaseOutcome(published=0)
     if isinstance(blocker, MeterRequirement):
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+        assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, blocker.pk)
         cycle.deliver(PRODUCTION_ACTOR, blocker.pk)
-        assert seen == [blocker.period.period_start]
+        assert seen == [blocker.period.period_start, background.period.period_start]
+        background.refresh_from_db()
+        assert background.status == "completed"
     else:
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
         blocker.delete()
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
-    assert cycle.messages("epias") == [(PRODUCTION_ACTOR, background.pk)] * 2
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
+        assert cycle.messages("epias") == [(PRODUCTION_ACTOR, background.pk)] * 2
 
 
 def seed_weather_scope(linked: EpiasConnection, now: datetime) -> None:
@@ -777,7 +787,7 @@ def test_weather_and_the_oldest_waiting_market_history_run_side_by_side(
     )
     other_link = meter(system, sibling_plant(system))
     second = production_job(other_link, NOW, available_at=NOW - STEP)
-    fourth = production_job(other_link, NOW, day=NOW.date() - 2 * DAY)
+    fourth = production_job(other_link, NOW, day=NOW.date() - 2 * DAY, available_at=NOW + 3 * STEP)
     take_phase(cycle, "reconcile")
     loads = weather_rows()
     assert loads is not None
@@ -790,10 +800,12 @@ def test_weather_and_the_oldest_waiting_market_history_run_side_by_side(
     weather = (WEATHER_ACTOR, weather_id)
 
     for calls, history in enumerate((second, fourth), start=1):
-        assert take_phase(cycle, "background") == PhaseOutcome(published=2)
+        assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
         assert cycle.messages("retrospective") == [weather] * calls
         assert cycle.messages("epias")[-1] == (PRODUCTION_ACTOR, history.pk)
         assert take_phase(cycle, "background") == PhaseOutcome(published=0)
+        assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
         cycle.deliver(*weather)
         cycle.deliver(PRODUCTION_ACTOR, history.pk)
         assert len(starts) == calls
@@ -820,7 +832,7 @@ def test_initial_production_prefers_the_earlier_feed_even_with_a_current_paid_is
     preferred = production_job(meter(system, issued_plant), NOW, available_at=NOW - STEP)
     production_job(meter(system, unissued), NOW)
 
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, preferred.pk)]
 
 
@@ -998,7 +1010,6 @@ def test_a_foreground_meter_that_becomes_due_wins_the_market_permit(
     nightly = production_job(
         linked, cycle.now, day=cycle.now.date() - DAY, background=False, retry_until=NEXT_NIGHT
     )
-    assert reserve(cycle.now, METER, background_meter_id=history.pk) is None
     assert reserve(cycle.now, METER) == (METER, nightly.pk)
     history.refresh_from_db()
     assert history.dispatched_at is None
@@ -1084,7 +1095,7 @@ def test_background_production_turn_order_ignores_neighbor_live_issue_status(
     )
     earlier = production_job(meter(system, first), NOW, available_at=NOW - STEP)
     production_job(meter(system, second), NOW)
-    assert take_phase(cycle, "background") == PhaseOutcome(published=1)
+    assert take_phase(cycle, "metering") == PhaseOutcome(published=1)
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, earlier.pk)]
 
 
@@ -1905,7 +1916,7 @@ def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
             )
         ],
     )
-    production_jobs.acquire_meter_period(req1.pk, now=t1, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(req1.pk, now=t1)
     req1.refresh_from_db()
     assert req1.receipt is not None
     assert req1.receipt.edition is not None
@@ -1943,10 +1954,10 @@ def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
         missing=missing_day1_h0,
     )
     _install_paginated_epias(monkeypatch, cycle, [rt_yday_rows, ed2_rows])
-    production_jobs.acquire_meter_period(rt_yday_req.pk, now=t2, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt_yday_req.pk, now=t2)
     rt_yday_job = EpiasCollectionJob.objects.get(connection=linked, requirement=rt_yday_req)
     assert run_epias_job(rt_yday_job.pk, now=t2)
-    production_jobs.acquire_meter_period(req2.pk, now=t2, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(req2.pk, now=t2)
     req2.refresh_from_db()
     assert req2.receipt is not None
     assert req2.receipt.edition is not None
@@ -2006,10 +2017,10 @@ def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
         missing=missing_day1_h0,
     )
     _install_paginated_epias(monkeypatch, cycle, [rt_next_rows, ed3_rows])
-    production_jobs.acquire_meter_period(rt_next_yday_req.pk, now=t3, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt_next_yday_req.pk, now=t3)
     rt_next_job = EpiasCollectionJob.objects.get(connection=linked, requirement=rt_next_yday_req)
     assert run_epias_job(rt_next_job.pk, now=t3)
-    production_jobs.acquire_meter_period(req3.pk, now=t3, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(req3.pk, now=t3)
     job3 = EpiasCollectionJob.objects.get(connection=linked, requirement=req3)
     assert job3.status == "pending"
 
@@ -2094,11 +2105,11 @@ def test_settlement_restores_precedence_across_configurations_before_0840(
     ]
     st_nov_rows = _settlement_month_rows(month_start, month_end, st_feed.provider_plant_id, 2.5)
     _install_paginated_epias(monkeypatch, cycle, [rt_day_rows, st_nov_rows])
-    production_jobs.acquire_meter_period(rt_day_req.pk, now=t1, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt_day_req.pk, now=t1)
     rt_day_req.refresh_from_db()
     assert rt_day_req.status == "completed"
     # Complete settlement on the same night once yesterday realtime is done.
-    production_jobs.acquire_meter_period(st_nov_req.pk, now=t1, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(st_nov_req.pk, now=t1)
     st_nov_req.refresh_from_db()
     assert st_nov_req.status == "completed"
     t1_proj = t1 + timedelta(seconds=5)
@@ -2131,7 +2142,7 @@ def test_settlement_restores_precedence_across_configurations_before_0840(
         for h in range(24)
     ]
     _install_paginated_epias(monkeypatch, cycle, [rt_yday_rows])
-    production_jobs.acquire_meter_period(rt_yday_req.pk, now=t2, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt_yday_req.pk, now=t2)
     rt_yday_req.refresh_from_db()
     assert rt_yday_req.status == "completed"
 
@@ -2289,7 +2300,7 @@ def test_projection_priority_matches_reader_provider_selection_across_code_runs(
         for h in range(24)
     ]
     _install_paginated_epias(monkeypatch, cycle, [rt1_rows])
-    production_jobs.acquire_meter_period(rt1_req.pk, now=t1, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt1_req.pk, now=t1)
     t1_proj = t1 + timedelta(seconds=5)
     cycle.now = t1_proj
     rt1_job = EpiasCollectionJob.objects.get(connection=link1, requirement=rt1_req)
@@ -2340,8 +2351,8 @@ def test_projection_priority_matches_reader_provider_selection_across_code_runs(
     ]
     st2_rows = _settlement_month_rows(month_start, month_end, 8802, 2.5)
     _install_paginated_epias(monkeypatch, cycle, [rt2_rows, st2_rows])
-    production_jobs.acquire_meter_period(rt2_req.pk, now=t2, admit=lambda *_: True)
-    production_jobs.acquire_meter_period(st2_req.pk, now=t2, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt2_req.pk, now=t2)
+    production_jobs.acquire_meter_period(st2_req.pk, now=t2)
 
     # Before any projection in code run 2 (on Dec 2, so November does not include yesterday),
     # C1's earlier code run (Nov 9) is excluded by both reader and classifier.
@@ -2469,8 +2480,8 @@ def test_settlement_promotes_foreground_after_realtime_is_fully_withdrawn(
         month_start, month_end, st_sub.collection.provider_plant_id, 2.5
     )
     _install_paginated_epias(monkeypatch, cycle, [rt_rows, st_rows])
-    production_jobs.acquire_meter_period(rt_req.pk, now=t1, admit=lambda *_: True)
-    production_jobs.acquire_meter_period(st_req.pk, now=t1, admit=lambda *_: True)
+    production_jobs.acquire_meter_period(rt_req.pk, now=t1)
+    production_jobs.acquire_meter_period(st_req.pk, now=t1)
     rt_req.refresh_from_db()
     assert rt_req.receipt is not None
     assert rt_req.receipt.edition is not None

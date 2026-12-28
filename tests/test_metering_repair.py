@@ -462,7 +462,7 @@ def test_withdrawing_a_complete_edition_resets_an_exhausted_repair_budget(
         monkeypatch.setattr(
             acquisition, "get_epias_client", partial(FixtureMeter, partial(answer, energy))
         )
-        acquisition.acquire_meter_period(recheck.pk, admit=lambda *_: True, now=recheck_at)
+        acquisition.acquire_meter_period(recheck.pk, now=recheck_at)
         period.refresh_from_db()
         assert period.latest_receipt is not None
         assert period.latest_receipt.edition is not None

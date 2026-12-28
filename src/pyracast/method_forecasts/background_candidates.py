@@ -29,14 +29,6 @@ from pyracast.hosted_weather.models import (
     WeatherFeedStatus,
     WeatherPointSpend,
 )
-from pyracast.metering.collection_models import OPEN, CollectionState, MeterRequirement
-from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import (
-    METER,
-    ExtraLiveDue,
-    covered_by_settlement,
-    meter_feed_rank,
-)
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -63,12 +55,8 @@ from .background_admission import (
     ready_production_imports,
     ready_weather,
 )
-from .background_admission import (
-    due_background_epias_jobs as due_background_epias_jobs,
-)
 from .feed_ranks import point_rank
 from .models import RetrospectiveUnit, UnitStatus
-from .morning_schedule import morning_opportunity_open
 from .retrospective import due_units
 from .weather_extension_budget import extension_turn_available
 from .weather_extension_planning import extension_delivery_items
@@ -173,23 +161,6 @@ def _extension_candidates(now: datetime, admission: CycleAdmission | None) -> It
     )
     for row in selected:
         yield Candidate(BackgroundKind.WEATHER, row.pk, 3, extension=True)
-
-
-def _production_candidates(now: datetime) -> Iterator[Candidate]:
-    rows = (
-        due_background_epias_jobs(now)
-        .order_by(
-            Case(When(covered_by_settlement(now), then=1), default=0),
-            meter_feed_rank("period__collection"),
-            F("period__collection__last_served_at").asc(nulls_first=True),
-            "period__collection_id",
-            "available_at",
-            "pk",
-        )
-        .values_list("pk", flat=True)
-    )
-    for job_id in rows[:MAX_RESERVATION_PROBES]:
-        yield Candidate(BackgroundKind.PRODUCTION, job_id, 0)
 
 
 def _import_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
@@ -311,8 +282,6 @@ def ranked_background_candidates(
     if resource == Resource.WEATHER:
         yield from _weather_candidates(now)
         yield from _extension_candidates(now, admission)
-    elif resource == Resource.MARKET:
-        yield from _production_candidates(now)
     else:
         yield from _computation_candidates(now, internal=False)
         yield from _computation_candidates(now, internal=True)
@@ -322,38 +291,19 @@ def reserve_background_candidate(
     candidate: Candidate,
     now: datetime,
     *,
-    extra_live_due: ExtraLiveDue | None = None,
     admission: CycleAdmission | None = None,
 ) -> bool:
     if candidate.tier >= 10 and ordinary_background_due(now):
-        return False
-    if (
-        candidate.kind == BackgroundKind.PRODUCTION
-        and reserve(
-            now,
-            METER,
-            background_meter_id=candidate.job_id,
-            extra_live_due=morning_opportunity_open if extra_live_due is None else extra_live_due,
-        )
-        is None
-    ):
         return False
     due: dict[
         BackgroundKind,
         Callable[
             [datetime],
-            QuerySet[
-                WeatherFeed
-                | MeterRequirement
-                | RetrospectiveUnit
-                | ProductionImportJob
-                | ForecastUpdateState
-            ],
+            QuerySet[WeatherFeed | RetrospectiveUnit | ProductionImportJob | ForecastUpdateState],
         ],
     ] = {
         BackgroundKind.PRODUCTION_IMPORT: ready_production_imports,
         BackgroundKind.WEATHER: _ready_weather_extensions if candidate.extension else ready_weather,
-        BackgroundKind.PRODUCTION: due_background_epias_jobs,
         BackgroundKind.FORECAST_UPDATE: partial(
             ready_forecast_updates, lane=ForecastUpdateLane.BACKGROUND
         ),
@@ -397,14 +347,6 @@ def has_background_candidates(
         .annotate(kind=Value("weather", output_field=CharField()))
         .values("kind")[:1]
     )
-    production = (
-        MeterRequirement.objects.filter(
-            background=True, period__collection__status=CollectionState.ACTIVE, status__in=OPEN
-        )
-        .order_by()
-        .annotate(kind=Value("background", output_field=CharField()))
-        .values("kind")[:1]
-    )
     imports = (
         ProductionImportJob.objects.filter(
             actionable_production_import(moment),
@@ -443,7 +385,6 @@ def has_background_candidates(
         imports.union(
             weather,
             extensions,
-            production,
             bg_updates,
             units,
             all=True,

@@ -67,7 +67,6 @@ from pyracast.orchestration.kinds import (
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
     MARKET_KINDS,
-    METER_ACQUISITION,
     METERING,
     METHOD_ISSUE,
     MORNING_WEATHER,
@@ -261,7 +260,6 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
     return {
         BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
         BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
-        BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
         BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
     }
@@ -400,7 +398,6 @@ def _publish_between_cycles(
             lambda: reconcile_pending_proposals(timezone.now()),
         ),
         ("production_reconcile_between_cycles_failed", reconcile_production),
-        # Before the refill, so live work takes the market account first.
         ("market_turn_between_cycles_failed", partial(_publish_market_turn, actors)),
     ):
         try:
