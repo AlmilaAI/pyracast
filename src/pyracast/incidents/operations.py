@@ -329,9 +329,7 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
 def _replay(
     actor: User, plant: Plant, key: UUID | None, values: dict[str, Any]
 ) -> PlantIncident | None:
-    if key is None:
-        return None
-    if values.keys() != INCIDENT_VALUES:
+    if key is None or values.keys() != INCIDENT_VALUES:
         return None
     asked = PlantIncident(plant=plant, created_by=actor, idempotency_key=key, **values)
     previous = PlantIncident.objects.filter(

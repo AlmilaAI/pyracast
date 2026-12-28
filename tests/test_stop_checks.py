@@ -34,7 +34,13 @@ from pyracast.incidents.operations import (
     record_open_loss_answer,
     save_incident,
 )
-from pyracast.incidents.stop_readings import read_after_end, read_stop
+from pyracast.incidents.stop_readings import (
+    AfterEnd,
+    DaylightHour,
+    Output,
+    read_after_end,
+    read_stop,
+)
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import open_stop_runtime
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
@@ -1062,6 +1068,18 @@ def test_a_gap_after_the_stated_end_leaves_the_plant_running_and_asks(
     site.clock(site.at(MONDAY, 12) + timedelta(days=8))
     site.check()
     assert site.next_check() is None
+
+
+def test_single_producing_hours_after_the_end_decide_nothing(site: Site) -> None:
+    producing = [
+        DaylightHour(site.at(day, hour), Output.PRODUCING)
+        for day, hour in ((MONDAY, 16), (TUESDAY, 9))
+    ]
+    assert read_after_end(producing) is None
+    standing = [
+        DaylightHour(site.at(TUESDAY, hour), Output.LITTLE, held_mwh=0.0) for hour in (10, 11)
+    ]
+    assert read_after_end([*producing, *standing]) == AfterEnd(stood=True)
 
 
 def test_a_stop_for_the_price_ends_with_its_hours_whatever_the_meter_shows(site: Site) -> None:

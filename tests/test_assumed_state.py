@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import unescape
 from typing import cast
 from uuid import uuid4
@@ -717,7 +717,7 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
 
     # Invalid stored stations_out fails decoding; legacy RAN_OVER without stations_out falls back.
     from pyracast.incidents.models import OutageEffect
-    from pyracast.incidents.open_losses import OpenLossPrompt
+    from pyracast.incidents.open_losses import OpenLossPrompt, decode_optional_day
     from pyracast.notifications.presentation import open_loss_prompts
     from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
     from pyracast.plants.display_units import display_units_for
@@ -736,6 +736,29 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
                 }
             ]
         )
+    for stored, error in ((20270103, TypeError), ("3 Jan 2027", ValueError)):
+        with pytest.raises(error, match="stored calendar day"):
+            decode_optional_day(stored)
+    units = display_units_for(60.0, LicenceKind.LICENSED)
+    links = ForecastMail(footer="", plant_url="", outages_url="https://example.test/outages/")
+    ended_at_midnight = OpenLossPrompt(
+        effect=OutageEffect.PLANT_STOPPED,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.RAN_OVER,
+        stated_end=datetime(2027, 1, 3, 21, tzinfo=UTC),
+    )
+    assert format_open_loss_prompt((ended_at_midnight,), units, links, timezone="Europe/Istanbul")[
+        "loss_lines"
+    ] == ["The plant counts as running again from today. Still stopped?"]
+    with pytest.raises(ValueError, match="lacks the stated end"):
+        format_open_loss_prompt((ended_at_midnight,), units, links)
+    without_stations = OpenLossPrompt(
+        effect=OutageEffect.STATIONS_OUT,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.RAN_OVER,
+    )
+    with pytest.raises(ValueError, match="Invalid ran-over"):
+        format_open_loss_prompt((without_stations,), units, links)
     legacy_ran_over = format_open_loss_prompt(
         (
             OpenLossPrompt(
@@ -745,8 +768,8 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
                 stations_out_count=2,
             ),
         ),
-        display_units_for(60.0, LicenceKind.LICENSED),
-        ForecastMail(footer="", plant_url="", outages_url="https://example.test/outages/"),
+        units,
+        links,
     )
     assert legacy_ran_over["loss_lines"] == [
         "2 inverter stations count as in service again from today. Still out?"

@@ -19,6 +19,7 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.models import (
     ContradictionResolution,
+    OpenLossAnswer,
     OutageEffect,
     PartialLossContradiction,
     PlantIncident,
@@ -1026,6 +1027,30 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
     )
     with pytest.raises(ValueError, match="Invalid contradiction"):
         format_open_loss_prompt((bad_effect,), units, mail_links)
+
+
+def test_none_of_a_loss_with_an_end_ahead_leaves_its_end_unconfirmed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    end = TOMORROW + timedelta(days=3)
+    outage = _record_partial(system, plant, ends_on=end)
+    _write_hours(
+        system,
+        plant,
+        YESTERDAY,
+        {12: 9.5, 13: 9.8},
+        now=_at(YESTERDAY, 18),
+        monkeypatch=monkeypatch,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 9))
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == {outage.pk}
+    _answer_none(system, plant, outage)
+    assert _open_contradictions(plant) == set()
+    outage.refresh_from_db()
+    assert outage.ends_at == _midnight(end)
+    assert not OpenLossAnswer.objects.exists()
 
 
 def _answer_none(system: System, plant: Plant, outage: PlantIncident) -> None:
