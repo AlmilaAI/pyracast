@@ -1728,7 +1728,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             return route.fulfill({
                 json: fullDayForecast(
                     date,
-                    phase === "updated" ? 40 : 50,
+                    phase === "updated" ? 40 : 50 + forecastCalls,
                     state,
                     phase === "updated" ? "2026-11-11T12:01:00Z" : null,
                     phase === "late",
@@ -1742,6 +1742,8 @@ test.describe("Forecast update copy and offline contracts", () => {
             await page.clock.setFixedTime(new Date(nowMs));
             await page.clock.fastForward(ms);
         };
+        const waitForRender = (call: number) =>
+            expect(page.getByText(`${50 + call},000`).first()).toBeVisible();
         await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
         await expect(
             page.getByText(
@@ -1750,11 +1752,12 @@ test.describe("Forecast update copy and offline contracts", () => {
             ),
         ).toBeVisible();
         const afterLoad = forecastCalls;
+        await waitForRender(afterLoad);
 
         // First 6 s: fast 2 s cadence produces 3 polls.
         for (let step = 1; step <= 3; step += 1) {
             await advance(2_000);
-            await expect.poll(() => forecastCalls - afterLoad).toBe(step);
+            await waitForRender(afterLoad + step);
         }
 
         // Hidden tab makes zero requests while waiting.
@@ -1778,29 +1781,34 @@ test.describe("Forecast update copy and offline contracts", () => {
             document.dispatchEvent(new Event("visibilitychange"));
         });
         await expect.poll(() => forecastCalls).toBeGreaterThan(beforeHidden);
+        await waitForRender(forecastCalls);
+        const afterVisible = forecastCalls;
         await advance(20_000);
-        await expect
-            .poll(() => forecastCalls)
-            .toBeGreaterThan(beforeHidden + 1);
+        await expect.poll(() => forecastCalls).toBeGreaterThan(afterVisible);
+        await waitForRender(forecastCalls);
         const at36s = forecastCalls;
         await advance(2_000);
         expect(forecastCalls).toBe(at36s);
         await advance(8_000);
         await expect.poll(() => forecastCalls - at36s).toBe(1);
+        await waitForRender(at36s + 1);
 
         // Advance past 2 min into the 30 s slow step.
         phase = "late";
         await advance(90_000);
         await expect.poll(() => forecastCalls).toBeGreaterThan(at36s + 1);
+        await waitForRender(forecastCalls);
         const after2m = forecastCalls;
         await advance(10_000);
         expect(forecastCalls).toBe(after2m);
         await advance(20_000);
         await expect.poll(() => forecastCalls - after2m).toBe(1);
+        await waitForRender(after2m + 1);
 
         // Past 10 min total wait: polling stops completely (never asks forever).
         await advance(480_000);
         await expect.poll(() => forecastCalls).toBeGreaterThan(after2m + 1);
+        await waitForRender(forecastCalls);
         const after10m = forecastCalls;
         await advance(180_000);
         expect(forecastCalls).toBe(after10m);
