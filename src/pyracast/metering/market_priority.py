@@ -158,7 +158,7 @@ def mark_market_served(kind: str, pk: int, tier: int, now: datetime) -> None:
     )
 
 
-def history_paused(now: datetime) -> bool:
+def scheduled_paused(now: datetime) -> bool:
     return MarketAccount.objects.filter(pk=1, history_paused_until__gt=now).exists()
 
 
@@ -172,7 +172,7 @@ def history_window_open(now: datetime, extra_live_due: ExtraLiveDue | None = Non
 
 
 def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
-    return history_window_open(now, extra_live_due) and not history_paused(now)
+    return history_window_open(now, extra_live_due) and not scheduled_paused(now)
 
 
 def meters_of(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
@@ -244,10 +244,10 @@ def _first_history_meter(jobs: QuerySet[MeterRequirement], now: datetime) -> Can
             "available_at",
             "pk",
         )
-        .values_list("pk", "available_at", "rank", "period__collection__last_served_at")
+        .values_list("pk", "available_at", "rank")
         .first()
     )
-    return Candidate(METER, row[0], 5, row[1], rank=row[2], served_at=row[3]) if row else None
+    return Candidate(METER, row[0], 5, row[1], rank=row[2]) if row else None
 
 
 def due(now: datetime, *, reserved_id: int | None = None) -> Q:
@@ -723,9 +723,11 @@ def _leading_band(
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
+    if discovery:
+        return discovery
     if allowed and not internal and (work := _next_history_work(meters, price, now)):
         return work
-    return discovery
+    return None
 
 
 def leading_unpaused(
@@ -770,6 +772,6 @@ def leading(
     extra_live_due: ExtraLiveDue | None = None,
     skipped: dict[str, list[int]] | None = None,
 ) -> Candidate | None:
-    if history_paused(now):
+    if scheduled_paused(now):
         return None
     return leading_unpaused(now, reserved=reserved, extra_live_due=extra_live_due, skipped=skipped)

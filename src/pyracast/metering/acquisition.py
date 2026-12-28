@@ -282,16 +282,11 @@ def claim_requirement(
     if not MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING).exists():
         release_reservation(METER, identifier)
         return None
-    if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
-        release_reservation(METER, identifier)
-        return None
     skipped = probe_reserved(METER, identifier, clock.now(), extra_live_due=extra_live_due)
     with transaction.atomic():
         if not MeterRequirement.objects.filter(
             pk=identifier, status=RequirementState.PENDING
         ).exists():
-            return None
-        if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             return None
         if not may_claim(
             METER, identifier, clock.now(), extra_live_due=extra_live_due, skipped=skipped
@@ -318,7 +313,7 @@ def claim_requirement(
             block_feed_for_directory(feed, fault, now)
             return None
         if req.background:
-            if in_update_window(now):
+            if in_update_window(clock.entered):
                 req.dispatched_at = None
                 req.save(update_fields=("dispatched_at",))
                 return None
@@ -548,7 +543,8 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
         cause = _receipt_cause(stored)
         pause, limited = provider_cooldown(stored.recorded_at, cause)
         req.provider_pause_until = pause
-        free = limited or stored.outcome == MeterReceiptOutcome.CREDENTIALS
+        yielded = stored.error_code == "market_account_unavailable"
+        free = limited or yielded or stored.outcome == MeterReceiptOutcome.CREDENTIALS
         armed = pages.filter(armed_at__isnull=False).exists()
         if free or not armed:
             req.attempts -= 1
@@ -556,15 +552,19 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
             record_fault(req.period, Fault(outcome), now, tx)
         cancelled = stored.error_code == "market_request_cancelled"
         unsent_deadline = not armed and stored.error_code == "epias_deadline_exceeded"
-        at = _retry_at(
-            req,
-            now,
-            requested_at=claim.request.requested_at,
-            recorded_at=stored.recorded_at,
-            pause=pause,
-            free=free,
-            cancelled=cancelled or unsent_deadline,
-            armed=armed,
+        at = (
+            now
+            if yielded
+            else _retry_at(
+                req,
+                now,
+                requested_at=claim.request.requested_at,
+                recorded_at=stored.recorded_at,
+                pause=pause,
+                free=free,
+                cancelled=cancelled or unsent_deadline,
+                armed=armed,
+            )
         )
         _retry(
             req,
@@ -616,7 +616,14 @@ def _acquire(
         sequence += 1
         record_send(claim.request.pk, sequence, event, clock.now())
 
-    with request_scope(claim.token, clock, current, on_send=sent, on_allowance=on_allowance):
+    with request_scope(
+        claim.token,
+        clock,
+        current,
+        on_send=sent,
+        on_allowance=on_allowance,
+        honor_allowance=True,
+    ):
         client = get_epias_client()
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
             data = client.fetch_settlement(

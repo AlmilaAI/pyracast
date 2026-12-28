@@ -17,12 +17,4 @@ class Migration(migrations.Migration):
             name="stop_judgement_dispatched_at",
             field=models.DateTimeField(blank=True, null=True),
         ),
-        migrations.AddIndex(
-            model_name="plant",
-            index=models.Index(
-                condition=models.Q(("stop_judgement_dispatched_at__isnull", False)),
-                fields=["stop_judgement_dispatched_at"],
-                name="plant_stop_judgement_disp_idx",
-            ),
-        ),
     ]

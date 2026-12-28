@@ -21,7 +21,7 @@
 - One account serializes requests; refusals or outages pause all (`refusal_pause`,
   `src/pyracast/metering/market_admission.py`); revocation keeps pauses.
 - `RateLimit-*` states 60 calls/min per service by IP (27 Dec 2026); under ten left, scheduled
-  calls wait (`pause_history`), leaving the rest for console checks.
+  calls wait (`pause_scheduled`), leaving the rest for console checks.
 - **Refusals:** stated absence answers; refused readings, empty lists and errors retry in window
   unless changed; refused sign-ins back off 15 min, doubling to 2 h.
 - Priority (`src/pyracast/metering/market_priority.py`): plans/yesterday, nightly checks (newest

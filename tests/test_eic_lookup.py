@@ -1222,7 +1222,7 @@ def test_disconnect_is_held_across_cycles_and_renames_until_verified_reconnect(
     save(space, plant, name="Still disconnected")
     for _ in range(3):
         cycle.dispatch()
-        moment += timedelta(minutes=1)
+        moment += timedelta(minutes=2)
     linked.refresh_from_db()
     assert not linked.enabled
     assert linked.disconnected_by_id == operator.pk

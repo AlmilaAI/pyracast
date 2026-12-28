@@ -309,7 +309,7 @@ def test_unmatched_plants_share_a_daily_search_after_plans_and_directory_refresh
     provider.calls.clear()
     early = next_day - timedelta(minutes=1)
     enqueue_discovery(early)
-    assert reserve(early) is None
+    assert reserve(early, DISCOVERY) is None
     assert not run_official_schedule_discovery(jobs[0].pk, now=early)
     assert provider.calls == []
 

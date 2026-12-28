@@ -33,6 +33,7 @@ from pyracast.metering.market_priority import (
     DIRECTORY,
     DISCOVERY,
     JOBS,
+    METER,
     PLAN,
     PUBLICATION,
     Candidate,
@@ -46,6 +47,7 @@ from pyracast.metering.market_priority import (
 from pyracast.metering.models import (
     MarketAccount,
     MarketDispatchCleanup,
+    MeterRequirement,
     OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
@@ -117,7 +119,7 @@ def record_refusal(clock: Clock, error: EpiasError) -> None:
     )
 
 
-def pause_history(clock: Clock, allowance: CallAllowance) -> None:
+def pause_scheduled(clock: Clock, allowance: CallAllowance) -> None:
     """Leaves the last calls of the source's window to console checks; the pause ends by itself."""
     # The source rounds the seconds down.
     pause = clock.now() + timedelta(seconds=allowance.resets_in_seconds + 1)
@@ -237,6 +239,10 @@ def flush_reservation_cleanups() -> None:
 
 def _clear_reservation(account: MarketAccount) -> None:
     kind, work_id = account.kind, account.work_id
+    if kind == METER and work_id is not None:
+        MeterRequirement.objects.filter(pk=work_id, dispatched_at__isnull=False).update(
+            dispatched_at=None
+        )
     model = SCHEDULE_JOBS.get(kind)
     if model is not None and work_id is not None:
         stamp = model.objects.filter(pk=work_id).values_list("dispatched_at", flat=True).first()
@@ -527,7 +533,7 @@ def request_scope(
     *,
     on_send: Callable[[SendEvent], None] | None = None,
     on_allowance: Callable[[CallAllowance | None], None] | None = None,
-    honor_allowance: bool = True,
+    honor_allowance: bool = False,
 ) -> Iterator[None]:
     def check() -> None:
         now = clock.now()
@@ -547,7 +553,7 @@ def request_scope(
         check,
         on_send,
         partial(record_refusal, clock),
-        partial(pause_history, clock),
+        partial(pause_scheduled, clock),
         on_allowance,
     ):
         check()
@@ -589,9 +595,8 @@ def _waiting_for_console() -> Iterator[None]:
     try:
         yield
     finally:
-        if connection.connection is not None and not connection.connection.closed:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_advisory_unlock_shared(%s)", [CONSOLE_WAITING_LOCK])
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock_shared(%s)", [CONSOLE_WAITING_LOCK])
 
 
 def console_waiting() -> bool:

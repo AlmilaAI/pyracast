@@ -221,11 +221,6 @@ class Plant(models.Model):
                 condition=Q(stop_judgement_due_at__isnull=False),
                 name="plant_stop_judgement_idx",
             ),
-            models.Index(
-                fields=("stop_judgement_dispatched_at",),
-                condition=Q(stop_judgement_dispatched_at__isnull=False),
-                name="plant_stop_judgement_disp_idx",
-            ),
         )
         constraints = (
             models.UniqueConstraint(fields=("id", "region"), name="%(class)s_id_region_uniq"),

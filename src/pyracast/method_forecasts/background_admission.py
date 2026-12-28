@@ -115,12 +115,11 @@ class CycleAdmission:
         return {job.pk: known[job.pk] for job in jobs}
 
     def live_work_open(self, at: datetime) -> bool:
-        if self._live_work_open is None:
-            self._live_work_open = retrospective_throttle.live_work_open(
-                at,
-                withdrawn_editions=self._withdrawn_editions,
-                classify=self.projection_priorities,
-            )
+        self._live_work_open = retrospective_throttle.live_work_open(
+            at,
+            withdrawn_editions=self._withdrawn_editions,
+            classify=self.projection_priorities,
+        )
         return self._live_work_open
 
     def _live_work_beside_market(self, at: datetime) -> bool:

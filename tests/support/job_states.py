@@ -66,9 +66,9 @@ from pyracast.metering.market_priority import (
     due_directory_refreshes,
     due_requirements,
     history_allowed,
-    history_paused,
     leading,
     provider_pause_ended,
+    scheduled_paused,
 )
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -121,7 +121,7 @@ def _eligible_market_work(
     *,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> set[MarketWork]:
-    if history_paused(now):
+    if scheduled_paused(now):
         return set()
     allowed = history_allowed(now, extra_live_due=extra_live_due)
     meter_filter = Q() if allowed else Q(background=False)

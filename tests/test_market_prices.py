@@ -1323,3 +1323,24 @@ def test_the_16th_does_not_re_read_an_unheld_previous_month() -> None:
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
     assert smf_feed.settled_month == date(2026, 10, 1)
     assert missing_prices(at("15:00", nov_16)) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_day_ahead_rereads_during_price_hours_and_skips_reserved_future_feed() -> None:
+    PlantConfiguration.objects.update(production_start=TODAY)
+    market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
+    assert market.visit_all(at("14:02")) == [True, True]
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
+    MarketPriceFeed.objects.filter(pk=feed.pk).update(available_at=at("14:05"))
+    market.asked.clear()
+    # During PRICE_HOURS when TOMORROW is already held, a due feed still re-reads (TODAY, TOMORROW).
+    assert market.visit(at("14:05")) is True
+    assert market.asked == [(TODAY, TOMORROW)]
+
+    # A stale reservation on a feed whose available_at is in the future claims nothing.
+    MarketPriceFeed.objects.filter(pk=feed.pk).update(available_at=at("14:30"))
+    MarketAccount.objects.update_or_create(
+        pk=1, defaults={"kind": PRICE, "work_id": feed.pk, "reserved_until": at("14:20")}
+    )
+    assert collect_market_price(feed.pk, now=at("14:10"), client=market.client()) is False

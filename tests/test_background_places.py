@@ -503,3 +503,24 @@ def test_a_fault_of_the_database_in_dispatch_stays_an_error(
 
     assert "background_refill_failed resource=weather" in pyracast_logs.text
     assert weather.messages() == []
+
+
+def test_lock_contention_during_background_reservation_leaves_work_unclaimed(
+    weather: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    from psycopg.errors import LockNotAvailable
+
+    silent_points(weather, 1)
+
+    def contended(*_: object, **__: object) -> bool:
+        error = OperationalError("lock not available")
+        error.__cause__ = LockNotAvailable("lock not available")
+        raise error
+
+    monkeypatch.setattr(background, "reserve_background_candidate", contended)
+    BackgroundRefill(_background_actors(weather.actors))()
+
+    assert "background_refill_failed" not in pyracast_logs.text
+    assert weather.messages() == []

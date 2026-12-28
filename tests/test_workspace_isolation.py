@@ -28,8 +28,6 @@ from django.urls import get_resolver, reverse
 from django.urls.resolvers import RoutePattern
 from django.utils import timezone
 from django.utils.functional import cached_property
-from dramatiq import Message
-from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
@@ -80,8 +78,6 @@ from pyracast.orchestration.delivery_health import (
     delivery_health,
     listed,
 )
-from pyracast.orchestration.dispatcher import dispatch_epias
-from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
@@ -853,16 +849,9 @@ PENDING_HISTORIES = {
 
 
 def _directory_ticks(moment: datetime) -> None:
-    broker = StubBroker()
-    actors = register_actors(broker)
-    for _ in range(6):
-        if not dispatch_epias(actors, now=moment):
-            return
-        queue = broker.queues["epias"]
-        message = Message.decode(queue.get_nowait())
-        actors[message.actor_name](*message.args)
-        queue.task_done()
-    pytest.fail("Directory work did not drain")
+    from tests.support.workspace_isolation import reconcile_directory_at
+
+    reconcile_directory_at(moment)
 
 
 def _pending_confirmation(
@@ -3308,6 +3297,12 @@ def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], d
         }
         # The changed market catalogue is first available on a new catalogue day.
         clock.advance(timedelta(days=1))
+        from pyracast.metering.market_admission import reserve
+        from pyracast.metering.market_prices import collect_market_price
+        from pyracast.metering.market_priority import PRICE
+
+        while (price_work := reserve(clock.now, PRICE)) is not None:
+            collect_market_price(price_work[1], now=clock.now)
         results: dict[tuple[str, bool], dict[str, Any]] = {}
         for index, (order, purge) in enumerate(cases):
             fork = index + 1 < len(cases)
@@ -3524,6 +3519,12 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         archived_realtime(a.plant, clock.now, 72)
         drain(clock)
         clock.advance(timedelta(days=1, hours=17))
+        from pyracast.metering.market_admission import reserve
+        from pyracast.metering.market_prices import collect_market_price
+        from pyracast.metering.market_priority import PRICE
+
+        while (price_work := reserve(clock.now, PRICE)) is not None:
+            collect_market_price(price_work[1], now=clock.now)
         publish_realtime()
         reconcile_directory_at(clock.now)
         for job in EpiasCollectionJob.objects.filter(
