@@ -35,6 +35,7 @@ const texts = {
         change: "Change the time",
         newEnd: "Enter a new end",
         still: "Still stopped",
+        running: "No, it is running",
         resumed: "Production resumed",
     },
     tr: {
@@ -57,6 +58,7 @@ const texts = {
         change: "Saati değiştir",
         newEnd: "Yeni bitiş gir",
         still: "Hâlâ duruyor",
+        running: "Hayır, çalışıyor",
         resumed: "Üretim başladı",
     },
 } as const;
@@ -261,7 +263,7 @@ for (const language of languages)
         await expect(card.getByText(text.asked, { exact: true })).toBeVisible();
         expect(await accessibilityViolations(page)).toEqual([]);
         await card
-            .getByRole("button", { name: text.resumed, exact: true })
+            .getByRole("button", { name: text.running, exact: true })
             .click();
 
         await expect(card.getByText(text.asked, { exact: true })).toHaveCount(
@@ -279,44 +281,83 @@ for (const language of languages)
     });
 
 for (const language of languages)
-    for (const known of [true, false])
-        test(`a stop that runs over gets ${known ? "another end" : "an open end"} beside its question (${language})`, async ({
-            page,
-        }) => {
-            const text = texts[language];
-            await signIn(page, { language });
-            const ends_at = known ? "2026-11-10T14:00:00.000Z" : null;
-            const sent = await serveOne(page, yesterdaysStop, {
-                ...yesterdaysStop,
-                revision: 2,
-                status: "active",
-                ends_at,
-                open_loss_question: null,
-            });
-            await openPlant(page, text.section);
-            const card = page.getByRole("article");
-            await card
-                .getByRole("button", { name: text.change, exact: true })
-                .click();
-            const moment = card.getByLabel(text.moment, { exact: true });
-            await expect(moment).toHaveValue("2026-11-10T16:00");
-            if (known) await moment.fill("2026-11-10T17:00");
-            else await endChoice(card, "unknown").check();
-            await card
-                .getByRole("button", { name: text.save, exact: true })
-                .click();
-
-            await expect(
-                card.getByText(text.asked, { exact: true }),
-            ).toHaveCount(0);
-            expect(sent).toHaveLength(1);
-            expect(sent[0]!.body).toMatchObject({
-                expected_revision: 1,
-                effect: "plant_stopped",
-                starts_at: yesterdaysStop.starts_at,
-                ends_at,
-            });
+    test(`a stop that runs over gets another end beside its question (${language})`, async ({
+        page,
+    }) => {
+        const text = texts[language];
+        await signIn(page, { language });
+        const ends_at = "2026-11-10T14:00:00.000Z";
+        const sent = await serveOne(page, yesterdaysStop, {
+            ...yesterdaysStop,
+            revision: 2,
+            status: "active",
+            ends_at,
+            open_loss_question: null,
         });
+        await openPlant(page, text.section);
+        const card = page.getByRole("article");
+        await card
+            .getByRole("button", { name: text.change, exact: true })
+            .click();
+        const moment = card.getByLabel(text.moment, { exact: true });
+        await expect(moment).toHaveValue("2026-11-10T16:00");
+        // The button beside it says that the end is not known.
+        await expect(endChoice(card, "unknown")).toHaveCount(0);
+        await moment.fill("2026-11-10T17:00");
+        await card
+            .getByRole("button", { name: text.save, exact: true })
+            .click();
+
+        await expect(card.getByText(text.asked, { exact: true })).toHaveCount(
+            0,
+        );
+        expect(sent).toHaveLength(1);
+        expect(sent[0]!.body).toMatchObject({
+            expected_revision: 1,
+            effect: "plant_stopped",
+            starts_at: yesterdaysStop.starts_at,
+            ends_at,
+        });
+    });
+
+for (const language of languages)
+    test(`Forecast shows the stated end of a running stop and moves it (${language})`, async ({
+        page,
+    }) => {
+        const text = texts[language];
+        await signIn(page, { language });
+        const running = {
+            ...activeOutage,
+            planned: true,
+            ends_at: "2026-11-11T08:00:00Z",
+        };
+        const sent = await serveOne(page, running, {
+            ...running,
+            revision: 2,
+            ends_at: "2026-11-11T10:00:00Z",
+        });
+        await openPlant(page);
+        const loss = page.getByRole("group", { name: activeOutage.title });
+        await expect(loss).toContainText(
+            language === "en"
+                ? "End: 11 Nov 2026, 11:00."
+                : "Bitiş: 11 Kasım 2026, 11:00.",
+        );
+        await loss
+            .getByRole("button", { name: text.change, exact: true })
+            .click();
+        await expect(endChoice(loss, "given")).toBeChecked();
+        const moment = loss.getByLabel(text.moment, { exact: true });
+        await expect(moment).toHaveValue("2026-11-11T11:00");
+        await moment.fill("2026-11-11T13:00");
+        await loss
+            .getByRole("button", { name: text.save, exact: true })
+            .click();
+        await expect(loss).toContainText("13:00");
+        expect(sent[0]!.body).toMatchObject({
+            ends_at: "2026-11-11T10:00:00.000Z",
+        });
+    });
 
 for (const language of languages)
     test(`a stop that readings opened again says why and takes a new end (${language})`, async ({

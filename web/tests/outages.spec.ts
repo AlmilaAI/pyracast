@@ -2795,7 +2795,8 @@ for (const language of ["en", "tr"] as const)
             .getByLabel(words.firstDay, { exact: true })
             .fill("2026-11-03");
         await endChoice(page, "given").check();
-        await expect(last).toHaveValue("2026-11-11");
+        // It began a week ago, so it may be over: no day is suggested.
+        await expect(last).toHaveValue("");
         await expect(last).toHaveAttribute("min", "2026-11-03");
         await last.fill("2026-11-20");
         await page

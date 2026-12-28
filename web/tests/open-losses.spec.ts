@@ -3206,7 +3206,7 @@ for (const language of ["en", "tr"] as const)
             page,
             language === "en"
                 ? "Outages past their end"
-                : "Süresi dolan kesintiler",
+                : "Bitişi geçen kesintiler",
         );
         await expect(
             group(page, language === "en" ? question : "Devam eden kesintiler"),
@@ -3258,8 +3258,8 @@ for (const language of ["en", "tr"] as const)
             region.getByRole("button", {
                 name:
                     language === "en"
-                        ? /^(Back in service|Production resumed)$/
-                        : /^(Yeniden devrede|Üretim başladı)$/,
+                        ? /^No, it is (back|running)$/
+                        : /^Hayır, (devrede|çalışıyor)$/,
             }),
         ).toHaveCount(3);
         await expect(

@@ -1023,7 +1023,12 @@
         "reopenedState": "No production was seen after {time}. The outage counts as going on.",
         "changeTime": "Change the time",
         "changeDay": "Change the day",
-        "enterNewEnd": "Enter a new end"
+        "enterNewEnd": "Enter a new end",
+        "countedBackPanelsQuestion": "All panels count as in service again from today. Still out?",
+        "confirmRunning": "No, it is running",
+        "confirmInService": "No, it is back",
+        "endState": "End: {time}.",
+        "lastDayState": "Last day: {day}."
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",

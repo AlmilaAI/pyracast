@@ -42,6 +42,7 @@ export type Ceilings = {
 };
 
 const INCIDENT_KINDS = [
+    "fault",
     "inverter",
     "panels",
     "maintenance",
@@ -378,6 +379,7 @@ function LossSize({
     outages,
     timezone,
     ceilings,
+    unconfirmed,
     inServiceDcMw,
     otherInServiceDcMw,
     ...panels
@@ -388,6 +390,7 @@ function LossSize({
     outages: readonly OutageRow[];
     timezone: string;
     ceilings: Ceilings | undefined;
+    unconfirmed: boolean | undefined;
     inServiceDcMw: number | null;
     otherInServiceDcMw: Record<string, number | null> | undefined;
 }) {
@@ -410,7 +413,9 @@ function LossSize({
                     units={panels.inputUnits}
                     holders={runningStationRecords(outages, outage?.id)}
                     timezone={timezone}
-                    refuses={(holder) => repeats(period, holder)}
+                    refuses={(holder) =>
+                        !unconfirmed && repeats(period, holder)
+                    }
                     chosen={outage?.stations_out ?? []}
                     hint={stationsHint}
                 />
@@ -438,6 +443,7 @@ export function OutageFields({
     outages,
     onShowRecord,
     ceilings,
+    unconfirmed,
     inServiceDcMw = null,
     otherInServiceDcMw,
     ...panels
@@ -456,6 +462,8 @@ export function OutageFields({
     // Left out where the form cannot give way to a record.
     onShowRecord?: (id: number) => void;
     ceilings?: Ceilings;
+    // The record that holds a station out may be the one just sent, whose answer was lost.
+    unconfirmed?: boolean;
     inServiceDcMw?: number | null;
     otherInServiceDcMw?: Record<string, number | null>;
 }) {
@@ -516,6 +524,7 @@ export function OutageFields({
                 outages={outages}
                 timezone={timezone}
                 ceilings={ceilings}
+                unconfirmed={unconfirmed}
                 inServiceDcMw={inServiceDcMw}
                 otherInServiceDcMw={otherInServiceDcMw}
                 {...panels}

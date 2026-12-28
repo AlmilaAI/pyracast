@@ -152,6 +152,7 @@ export function OutageEditor({
                     outages={outages}
                     onShowRecord={onShowRecord}
                     ceilings={ceilings}
+                    unconfirmed={!!form.attempt}
                     inServiceDcMw={inServiceDcMw}
                     otherInServiceDcMw={otherInServiceDcMw}
                     inputUnits={inputUnits}

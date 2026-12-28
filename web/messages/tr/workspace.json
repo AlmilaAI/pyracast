@@ -974,7 +974,7 @@
     },
     "OpenLosses": {
         "heading": "Devam eden kesintiler",
-        "endedHeading": "Süresi dolan kesintiler",
+        "endedHeading": "Bitişi geçen kesintiler",
         "stationsState": "{count, plural, one {{numbers} numaralı inverter istasyonu, {since} tarihinden beri devre dışı.} other {{numbers} numaralı inverter istasyonları, {since} tarihinden beri devre dışı.}}",
         "panelsState": "{since} tarihinden beri devredeki panel gücü {panels} olarak kayıtlı.",
         "stoppedState": "Kayıtlara göre santral {since} itibarıyla duruyor.",
@@ -1023,7 +1023,12 @@
         "reopenedState": "{time} sonrasında üretim görülmedi. Kesinti sürüyor sayılıyor.",
         "changeTime": "Saati değiştir",
         "changeDay": "Günü değiştir",
-        "enterNewEnd": "Yeni bitiş gir"
+        "enterNewEnd": "Yeni bitiş gir",
+        "countedBackPanelsQuestion": "Bütün paneller bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı olan var mı?",
+        "confirmRunning": "Hayır, çalışıyor",
+        "confirmInService": "Hayır, devrede",
+        "endState": "Bitiş: {time}.",
+        "lastDayState": "Son gün: {day}."
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "Bu değişiklik {first}–{last} arasında {count, number} günün tahminini değiştirecek.",

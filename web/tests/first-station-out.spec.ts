@@ -490,6 +490,29 @@ test("a job is planned on a station that is out, and asks for the number where i
     });
 });
 
+test("a report whose answer was lost keeps its stations and is sent again as it was", async ({
+    page,
+}) => {
+    await signIn(page, { language: "tr" });
+    await servePlant(page, [counted]);
+    const server = await serveOutageWrites(page, answers("abort"));
+    await openPlant(page, "Kesintiler");
+    await reportOutage(page, "stations_out");
+    const second = page.getByRole("checkbox", { name: /^İstasyon 2(,|$)/ });
+    await second.check();
+    await endChoice(page, "unknown").check();
+    const save = page.getByRole("button", { name: "Kaydet", exact: true });
+    await save.click();
+
+    await expect(page.getByText(/^Zaten devre dışı: 2 /)).toBeVisible();
+    await expect(second).toBeChecked();
+    await save.click();
+    await expect(save).toHaveCount(0);
+    expect(server.writes).toHaveLength(2);
+    expect(server.writes[1]).toEqual(server.writes[0]);
+    await expect(page.getByRole("article")).toHaveCount(1);
+});
+
 test("a second full stop names the record that stands and opens it", async ({
     page,
 }) => {

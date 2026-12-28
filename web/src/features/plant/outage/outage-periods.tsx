@@ -92,12 +92,15 @@ export function usePeriods(
     };
 }
 
-// The period an entry stands for now, with the end a person is offered while none is typed.
+// The period an entry stands for now, with the end a person is offered while none is typed: none for an outage that
+// began before today, which may be over long since.
 export function currentPeriod(
     { known, draft }: Entry,
     { timezone, openedAt }: Pick<PeriodState, "timezone" | "openedAt">,
     partial: boolean,
 ): KnownPeriod {
+    const dayOf = (moment: string | number) =>
+        toPlantInput(moment, timezone).slice(0, 10);
     const starts_at =
         draft.starts === undefined
             ? known.starts_at
@@ -106,7 +109,9 @@ export function currentPeriod(
         draft.ends !== undefined
             ? toInstant(draft.ends, timezone)
             : known.ends_at ||
-              (starts_at && firstEnd(starts_at, partial, timezone, openedAt));
+              (dayOf(starts_at) >= dayOf(openedAt)
+                  ? firstEnd(starts_at, partial, timezone, openedAt)
+                  : "");
     return { starts_at, ends_at };
 }
 
@@ -193,7 +198,8 @@ function PeriodFields({
             <EndFields
                 name={name("ends_at")}
                 partial={partial}
-                ahead={ahead}
+                // A job ahead has a planned end.
+                required={ahead}
                 timezone={timezone}
                 starts={current.starts_at}
                 ends={current.ends_at}

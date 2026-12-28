@@ -19,7 +19,7 @@ const END_CHOICE = "end_choice";
 export function EndFields({
     name = "ends_at",
     partial,
-    ahead,
+    required,
     timezone,
     starts,
     ends,
@@ -31,8 +31,8 @@ export function EndFields({
 }: {
     name?: PeriodFieldName;
     partial: boolean;
-    // A job still ahead has a planned end, so nobody is asked whether it is known.
-    ahead: boolean;
+    // Whether nobody is asked if the end is known.
+    required: boolean;
     timezone: string;
     starts: string;
     ends: string;
@@ -43,12 +43,14 @@ export function EndFields({
     onEdit: (text: string) => void;
 }) {
     const t = useTranslations("Outages");
-    const given = ahead || choice === "given";
+    const given = required || choice === "given";
     const estimated =
-        !ahead && choice !== "unknown" && (!given || (!!ends && isAhead(ends)));
+        !required &&
+        choice !== "unknown" &&
+        (!given || (!!ends && isAhead(ends)));
     return (
         <>
-            {ahead ? (
+            {required ? (
                 name === "ends_at" && (
                     <input type="hidden" name={END_CHOICE} value="given" />
                 )

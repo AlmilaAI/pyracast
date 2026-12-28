@@ -32,7 +32,7 @@ import type { Loaded } from "@/lib/api/query";
 import { fromPlantDay, plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useAttempt } from "@/lib/idempotency";
-import { firstEnd, returnOpen } from "@/lib/outage-days";
+import { firstEnd, isAhead, lastDayOf, returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { ActionForm, useWriteErrorMessage, type Submitted } from "@/ui/form";
 import { routes } from "@/lib/routes";
@@ -116,14 +116,17 @@ type LossFormProps = Pick<LossProps, "scope" | "timezone" | "onChanged"> & {
 function NewEndFields({ row, timezone }: { row: OutageRow; timezone: string }) {
     const partial = isPartial(row.effect);
     const [suggested] = useState(() =>
-        firstEnd(row.starts_at, partial, timezone, Date.now()),
+        row.ends_at && isAhead(row.ends_at)
+            ? row.ends_at
+            : firstEnd(row.starts_at, partial, timezone, Date.now()),
     );
     const [choice, setChoice] = useState<EndChoice>("given");
     const [text, setText] = useState(() => toPlantInput(suggested, timezone));
     return (
         <EndFields
             partial={partial}
-            ahead={false}
+            // Beside a question another button says that the end is not known.
+            required={row.open_loss_question !== null}
             timezone={timezone}
             starts={row.starts_at}
             ends={toInstant(text, timezone)}
@@ -453,6 +456,21 @@ function lossState(
           });
 }
 
+function endState(
+    { effect, ends_at }: OutageRow,
+    t: ReturnType<typeof useTranslations<"OpenLosses">>,
+    format: ReturnType<typeof useFormat>,
+    timezone: string,
+) {
+    if (!ends_at || !isAhead(ends_at)) return null;
+    const end = isPartial(effect)
+        ? t("lastDayState", {
+              day: format.day(lastDayOf(ends_at, timezone)),
+          })
+        : t("endState", { time: format.time(ends_at, timezone) });
+    return end.replaceAll(" ", "\u00a0");
+}
+
 function contradictionText(
     row: OutageRow,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
@@ -516,7 +534,9 @@ function ranOverQuestion(
         return t("countedRunningQuestion", {
             time: format.time(row.ends_at, timezone).replaceAll(" ", "\u00a0"),
         });
-    return inline || row.effect !== "stations_out"
+    if (row.effect === "reduced_capacity")
+        return t("countedBackPanelsQuestion");
+    return inline
         ? t("countedBackQuestion")
         : t("countedBackStationsQuestion", {
               numbers: row.open_loss_stations_back.join(", "),
@@ -532,9 +552,12 @@ function askedQuestion(row: OutageRow) {
 }
 
 function confirmLabel(row: OutageRow, question: OpenLossQuestion) {
-    return question === "meter_contradiction"
-        ? "allReturned"
-        : returnActionKey(row.effect);
+    if (question === "meter_contradiction") return "allReturned";
+    if (question === "ran_over")
+        return row.effect === "plant_stopped"
+            ? "confirmRunning"
+            : "confirmInService";
+    return returnActionKey(row.effect);
 }
 
 function stillLabel(row: OutageRow, question: OpenLossQuestion) {
@@ -918,7 +941,9 @@ export function OpenLossCheck({
             form,
             onClick: () => start({ kind: "editing", form, row, direct }),
         });
-        const back = t(returnActionKey(row.effect));
+        const newEnd = (text: "enterNewEnd" | "changeDay" | "changeTime") =>
+            opens("end", t(text));
+        const change = isPartial(row.effect) ? "changeDay" : "changeTime";
         const still: LossAction[] =
             direct && question
                 ? [
@@ -932,13 +957,10 @@ export function OpenLossCheck({
         if (direct && question === "ran_over" && ends_at)
             return [
                 {
-                    text: back,
+                    text: t(confirmLabel(row, question)),
                     onClick: () => void confirmReturn(row, ends_at, question),
                 },
-                opens(
-                    "end",
-                    t(isPartial(row.effect) ? "changeDay" : "changeTime"),
-                ),
+                newEnd(change),
                 ...still,
             ];
         if (
@@ -951,17 +973,14 @@ export function OpenLossCheck({
                 opens("return", t("chooseStations")),
                 ...still,
             ];
+        if (upper.returnHeld || !(direct || (propose && !limit))) return still;
         const returns =
-            !upper.returnHeld &&
-            (direct || (propose && !limit)) &&
-            (returnOpen(row) || question === "meter_contradiction")
-                ? [opens("return", back)]
+            returnOpen(row) || question === "meter_contradiction"
+                ? [opens("return", t(returnActionKey(row.effect)))]
                 : [];
-        if (question === "reopened")
-            return returns.length
-                ? [opens("end", t("enterNewEnd")), ...returns]
-                : [];
-        return [...still, ...returns];
+        if (question === "reopened") return [newEnd("enterNewEnd"), ...returns];
+        const moves = !question && ends_at ? [newEnd(change)] : [];
+        return [...still, ...returns, ...moves];
     }
     function renderLossBody(row: OutageRow, inline: boolean) {
         const { upper } = openLossPlacement(row, {
@@ -978,14 +997,21 @@ export function OpenLossCheck({
             due === "meter_contradiction" && !!row.open_loss_contradiction;
         // These sentences say themselves what the record says.
         const standsAlone =
-            due === "ran_over" || due === "reopened" || isContradiction;
+            (due === "ran_over" && row.effect !== "reduced_capacity") ||
+            due === "reopened" ||
+            isContradiction;
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
         const state =
             upper &&
             !inline &&
             !standsAlone &&
-            lossState(row, day, t, format, units, timezone);
+            [
+                lossState(row, day, t, format, units, timezone),
+                endState(row, t, format, timezone),
+            ]
+                .filter(Boolean)
+                .join(" ");
         const question = isContradiction
             ? contradictionText(row, t, format, units, timezone, today, direct)
             : due === "reopened"
