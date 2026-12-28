@@ -15,7 +15,9 @@ import zipfile
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPSServer
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import pytest
@@ -98,14 +100,12 @@ def assert_step_dependencies(job: dict[str, Any], expected: dict[str, tuple[str,
 def test_one_ci_result_job_judges_every_job_of_its_own_run() -> None:
     jobs = ci_jobs()
     result = jobs["ci_result"]
-    checkout, wait, retry, check = result["steps"]
+    checkout, check = result["steps"]
 
     assert result["name"] == release_authorization.REQUIRED_CI_JOB
     assert set(result["needs"]) == RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"}
     assert result["if"] == RESULT_CONDITION
     assert str(checkout["uses"]).startswith("actions/checkout@")
-    assert wait["run"] == "sleep 30"
-    assert retry["uses"] == checkout["uses"]
     assert check["name"] == "Require every CI job"
     assert check["run"] == "python3 scripts/ci_result.py"
     assert check["env"] == {
@@ -132,15 +132,7 @@ def test_the_result_requires_every_job_named_by_the_workflow() -> None:
     assert required == ci_result.REQUIRED_JOBS
 
 
-CHECKOUT_RETRY_WAIT_CONDITION = "${{ !cancelled() && steps.checkout_first.outcome != 'success' }}"
-CHECKOUT_RETRY_CONDITION = (
-    "${{ !cancelled() && steps.checkout_first.outcome != 'success' && "
-    "steps.checkout_wait.outcome == 'success' }}"
-)
-CHECKOUT_CONFIRM_CONDITION = (
-    "${{ !cancelled() && (steps.checkout_first.outcome == 'success' || "
-    "steps.checkout_retry.outcome == 'success') }}"
-)
+GIT_STALL_LIMITS = {"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": "20"}
 RELEASED_HELPER_SHA = "c6d7f69b8148880c71afe63e0102724ceca50ca6"
 
 
@@ -151,45 +143,25 @@ def ci_result_rule_problems(job: dict[str, Any]) -> list[str]:
     if job.get("if") != RESULT_CONDITION:
         problems.append("result job skipped on some outcomes")
     steps: list[dict[str, Any]] = job.get("steps", [])
-    if len(steps) != 4:
+    if len(steps) != 2:
         problems.append("result job has unexpected checkout or verdict steps")
         return problems
-    first, wait, retry, check = steps
+    first, check = steps
     if not str(first.get("uses", "")).startswith("actions/checkout@") or first.get("with") != {
         "persist-credentials": False
     }:
-        problems.append("first checkout is not a plain actions/checkout")
-    if first.get("id") != "checkout_first" or "if" in first:
-        problems.append("first checkout does not run unconditionally")
-    if first.get("continue-on-error") is not True:
-        problems.append("first checkout does not allow retry")
-    first_limit = first.get("timeout-minutes")
-    if not isinstance(first_limit, int) or isinstance(first_limit, bool) or first_limit < 1:
-        problems.append("first checkout has no time limit")
-    if wait.get("id") != "checkout_wait" or wait.get("if") != CHECKOUT_RETRY_WAIT_CONDITION:
-        problems.append("wait does not run only after failed first checkout")
-    if "continue-on-error" in wait:
-        problems.append("wait allows failure")
-    if not re.fullmatch(r"sleep [1-9][0-9]*", str(wait.get("run", "")).strip()):
-        problems.append("wait is not a bounded sleep")
-    if retry.get("uses") != first.get("uses") or retry.get("with") != {
-        "persist-credentials": False
-    }:
-        problems.append("retry checkout does not match first checkout")
-    if retry.get("id") != "checkout_retry" or retry.get("if") != CHECKOUT_RETRY_CONDITION:
-        problems.append("retry checkout does not run only after wait on failed first checkout")
-    if "continue-on-error" in retry:
-        problems.append("retry checkout allows failure")
-    retry_limit = retry.get("timeout-minutes")
-    if not isinstance(retry_limit, int) or isinstance(retry_limit, bool) or retry_limit < 1:
-        problems.append("retry checkout has no time limit")
+        problems.append("checkout does not fetch the event commit")
+    if first.get("id") != "checkout" or "if" in first or "continue-on-error" in first:
+        problems.append("checkout is not required")
+    if first.get("timeout-minutes") != 2 or first.get("env") != GIT_STALL_LIMITS:
+        problems.append("checkout limits changed")
     if (
         check.get("name") != "Require every CI job"
         or check.get("run") != "python3 scripts/ci_result.py"
     ):
         problems.append("verdict step does not run ci_result.py")
     if "if" in check:
-        problems.append("verdict step can be skipped while the job passes")
+        problems.append("verdict step overrides the checkout prerequisite")
     if "continue-on-error" in check:
         problems.append("verdict step allows failure")
     if check.get("env") != {
@@ -198,18 +170,12 @@ def ci_result_rule_problems(job: dict[str, Any]) -> list[str]:
         "SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}",
     }:
         problems.append("verdict step misses required inputs")
-    job_limit = job.get("timeout-minutes")
-    if (
-        isinstance(first_limit, int)
-        and isinstance(retry_limit, int)
-        and isinstance(job_limit, int)
-        and first_limit + retry_limit + 1 > job_limit
-    ):
-        problems.append("result job time limit does not fit both checkout tries and the wait")
+    if job.get("timeout-minutes") != 6:
+        problems.append("result job time limit changed")
     return problems
 
 
-def test_the_result_job_retries_checkout_and_passes_only_after_ci_result_accepts_needs() -> None:
+def test_the_result_requires_checkout_and_ci_result_to_accept_the_run() -> None:
     assert ci_result_rule_problems(ci_jobs()["ci_result"]) == []
 
 
@@ -222,40 +188,38 @@ def test_the_result_job_retries_checkout_and_passes_only_after_ci_result_accepts
             id="job absorbs failure",
         ),
         pytest.param(
-            lambda job: job["steps"][3].update({"continue-on-error": True}),
+            lambda job: job["steps"][1].update({"continue-on-error": True}),
             "verdict step allows failure",
             id="verdict absorbs failure",
         ),
         pytest.param(
-            lambda job: job["steps"][3].update(
-                {"if": "${{ steps.checkout_retry.outcome == 'success' }}"}
-            ),
-            "verdict step can be skipped while the job passes",
-            id="verdict conditional on retry",
+            lambda job: job["steps"][1].update({"if": "always()"}),
+            "verdict step overrides the checkout prerequisite",
+            id="verdict bypasses checkout",
         ),
         pytest.param(
-            lambda job: job["steps"][2].update({"continue-on-error": True}),
-            "retry checkout allows failure",
-            id="retry checkout absorbs failure",
+            lambda job: job["steps"][0].update({"continue-on-error": True}),
+            "checkout is not required",
+            id="checkout absorbs failure",
         ),
         pytest.param(
-            lambda job: job["steps"][1].update({"continue-on-error": True}),
-            "wait allows failure",
-            id="wait absorbs failure",
+            lambda job: job["steps"][0]["with"].update(ref="main"),
+            "checkout does not fetch the event commit",
+            id="wrong commit",
         ),
         pytest.param(
-            lambda job: job["steps"][2].update({"if": "${{ failure() }}"}),
-            "retry checkout does not run only after wait on failed first checkout",
-            id="retry checkout on wrong condition",
+            lambda job: job["steps"][0].pop("env"),
+            "checkout limits changed",
+            id="unbounded stall",
         ),
         pytest.param(
-            lambda job: job["steps"].pop(2),
+            lambda job: job["steps"].pop(0),
             "result job has unexpected checkout or verdict steps",
-            id="retry checkout removed",
+            id="checkout removed",
         ),
         pytest.param(
             lambda job: job.update({"timeout-minutes": 4}),
-            "result job time limit does not fit both checkout tries and the wait",
+            "result job time limit changed",
             id="job timeout too small",
         ),
     ],
@@ -283,7 +247,7 @@ def _write_fake_tool(directory: Path, name: str, body: str) -> None:
         pytest.param(5, 1, 5, ["10", "20", "40", "60"], id="fails after exhausting retries"),
     ],
 )
-def test_python_part_reuses_checkout_retry_and_retries_the_released_helper_fetch(
+def test_python_part_retries_the_released_helper_fetch(
     tmp_path: Path,
     failures_before_success: int,
     expected_status: int,
@@ -292,17 +256,6 @@ def test_python_part_reuses_checkout_retry_and_retries_the_released_helper_fetch
 ) -> None:
     jobs = ci_jobs()
     python = jobs["python_part"]
-    result_job = jobs["ci_result"]
-    raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-
-    assert python["steps"][:3] == result_job["steps"][:3]
-    for anchor in ("checkout-first", "checkout-wait", "checkout-retry"):
-        assert raw.count(f"&{anchor}") == 1
-        assert raw.count(f"*{anchor}") == 3
-    confirm = job_step(python, "checkout")
-    assert confirm["if"] == CHECKOUT_CONFIRM_CONDITION
-    assert "continue-on-error" not in confirm
-
     helper = job_step(python, "released_helper")
     assert helper["if"] == after_steps("checkout")
     assert "continue-on-error" not in helper
@@ -596,11 +549,88 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
     assert fetch["run"] == f"git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"
 
 
-def test_browser_parts_retry_a_failed_or_hung_checkout_as_the_python_parts_do() -> None:
+def test_matrix_checkout_bounds_each_fetch_and_preserves_git_failures(tmp_path: Path) -> None:
+    setup = job_step(ci_jobs()["python_part"], "fetch_deadline")
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    log = tmp_path / "calls.log"
+    output = tmp_path / "outputs"
+    _write_fake_tool(
+        fakes,
+        "timeout",
+        'printf "timeout %s\\n" "$*" >> "$LOG_FILE"\nshift 3\nexec "$@"',
+    )
+    _write_fake_tool(fakes, "git", 'printf "git %s\\n" "$*" >> "$LOG_FILE"\nexit 128')
+    environment = {
+        "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+        "LOG_FILE": str(log),
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+    }
+    bash = shutil.which("bash")
+    assert bash
+    script = tmp_path / "setup.sh"
+    script.write_text(setup["run"], encoding="utf-8")
+    assert run_command([bash, "-e", str(script)], tmp_path, environment).returncode == 0
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    environment.update(PATH=values["path"], CHECKOUT_GIT=values["git"])
+    fetch = "-c protocol.version=2 fetch --no-tags --depth=1 origin event"
+    for command in (fetch, "checkout --force event"):
+        assert run_command(["git", *command.split()], tmp_path, environment).returncode == 128
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        f"timeout --verbose --kill-after=2s 22s {fakes / 'git'} {fetch}",
+        f"git {fetch}",
+        "git checkout --force event",
+    ]
+
+
+def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None:
     jobs = ci_jobs()
-    for name in ("web_part", "shipped_web"):
-        assert jobs[name]["steps"][:4] == jobs["python_part"]["steps"][:4], name
-        assert jobs[name]["steps"][4]["if"] == after_steps("checkout"), name
+    shipped = {"deployment", "image_build", "images", "image_checks"}
+    matrix = {"python_part", "web_part", "shipped_web"}
+    two_minutes = matrix | {"ci_result"}
+    shared = {
+        "web_production",
+        "audit",
+        "static",
+        "web_static",
+        "browser_scenarios",
+        "scientific",
+        "python_coverage",
+        "web_coverage",
+    }
+    assert jobs["merge_proof"]["steps"][0]["env"] == GIT_STALL_LIMITS
+    for name in shipped | two_minutes | shared:
+        job = jobs[name]
+        limits = GIT_STALL_LIMITS.copy()
+        if name in matrix:
+            setup, first, *later = job["steps"]
+            assert setup == job_step(jobs["python_part"], "fetch_deadline")
+            assert setup["timeout-minutes"] == 1
+            assert "if" not in setup
+            assert "continue-on-error" not in setup
+            limits.update(
+                PATH="${{ steps.fetch_deadline.outputs.path }}",
+                CHECKOUT_GIT="${{ steps.fetch_deadline.outputs.git }}",
+            )
+        else:
+            first, *later = job["steps"]
+        assert first == job_step(job, "checkout")
+        assert first["uses"] == jobs["static"]["steps"][0]["uses"]
+        assert first["timeout-minutes"] == (2 if name in two_minutes else 3)
+        assert first["env"] == limits
+        assert "continue-on-error" not in first
+        assert "if" not in first
+        inputs: dict[str, Any] = {"persist-credentials": False}
+        if name in shipped:
+            inputs["sparse-checkout-cone-mode"] = False
+            inputs["sparse-checkout"] = (
+                "\n".join(release_scope.sparse_patterns(release_scope.ALLOWLIST)) + "\n"
+            )
+        assert first["with"] == inputs
+        assert all("actions/checkout@" not in item.get("uses", "") for item in later)
+        if name in matrix:
+            assert later[0]["if"] == after_steps("checkout")
 
 
 def test_each_suite_closes_its_own_coverage() -> None:
@@ -764,9 +794,7 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
     }
     assert report["id"] == "summary"
     assert report["if"] == "${{ !cancelled() && failure() }}"
-    assert [item["id"] for item in web["steps"] if "continue-on-error" in item] == [
-        "checkout_first"
-    ]
+    assert all("continue-on-error" not in item for item in web["steps"])
 
 
 DATABASE_START = (
@@ -1346,6 +1374,108 @@ def builder_setups(job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def test_both_builders_use_the_verified_plugin_only_when_building() -> None:
+    jobs = ci_jobs()
+    for name, condition in (
+        ("image_build", "steps.taken.outcome != 'success'"),
+        ("image_checks", "matrix.check == 'broker-rollback'"),
+    ):
+        job = jobs[name]
+        index = step_index(job, "docker/setup-buildx-action@")
+        install, setup = job["steps"][index - 1 : index + 1]
+        assert install["run"] == "bash .github/scripts/install_buildx.sh"
+        assert install["if"] == setup["if"] == condition
+        assert "version" not in setup["with"]
+        assert setup["with"]["driver-opts"].startswith("image=moby/buildkit:")
+        assert "continue-on-error" not in install
+        assert "continue-on-error" not in setup
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the plugin is for Linux runners")
+@pytest.mark.parametrize(
+    ("responses", "version", "installed", "passed"),
+    [
+        ([503, 200], "v0.39.0", True, True),
+        ([503, 503], "", False, False),
+        ([404], "", False, False),
+        pytest.param([302], "", False, False, id="redirect to HTTP"),
+        ([200], "corrupt", False, False),
+        ([200], "v0.39.1", True, False),
+    ],
+)
+def test_buildx_retries_only_transient_downloads_and_requires_digest_and_cli_version(
+    tmp_path: Path, responses: list[int], version: str, installed: bool, passed: bool
+) -> None:
+    payload = b"plugin"
+    requests: list[str] = []
+
+    class Asset(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            status = responses[min(len(requests), len(responses)) - 1]
+            self.send_response(status)
+            if status == 302:
+                self.send_header("Location", f"http://127.0.0.1:{server.server_port}/plugin")
+            body = b"broken" if version == "corrupt" else payload
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    script = (ROOT / ".github/scripts/install_buildx.sh").read_text(encoding="utf-8")
+    digest = "5fb31a097304fbf6dd4038649a0decf32c2b9510e4047acd7d68b9d700c46194"
+    assert digest in script
+    assert "https://github.com/docker/buildx/releases/download/" in script
+    script = script.replace(digest, hashlib.sha256(payload).hexdigest())
+    plugin = tmp_path / "cli-plugins/docker-buildx"
+    _write_fake_tool(
+        tmp_path,
+        "docker",
+        '[[ "$*" == "buildx version" && -x "$DOCKER_CONFIG/cli-plugins/docker-buildx" ]]\n'
+        f'echo "github.com/docker/buildx {version} revision"',
+    )
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    run_command(
+        shlex.split(
+            "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc "
+            "-subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 -keyout key.pem -out cert.pem"
+        ),
+        tmp_path,
+        {"PATH": os.environ["PATH"]},
+        timeout=10,
+    ).check_returncode()
+    with HTTPSServer(("127.0.0.1", 0), Asset, certfile=cert, keyfile=key) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            result = run_command(
+                [
+                    "bash",
+                    "-c",
+                    script.replace("https://github.com", f"https://127.0.0.1:{server.server_port}"),
+                ],
+                tmp_path,
+                {
+                    "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                    "DOCKER_CONFIG": str(tmp_path),
+                    "CURL_CA_BUNDLE": str(cert),
+                },
+                capture=True,
+                timeout=15,
+            )
+        finally:
+            server.shutdown()
+            worker.join()
+
+    assert requests == [
+        "/docker/buildx/releases/download/v0.39.0/buildx-v0.39.0.linux-amd64"
+    ] * len(responses)
+    assert (result.returncode == 0) == passed
+    assert plugin.exists() == installed
+    if responses == [302]:
+        assert 'Protocol "http" disabled' in result.stderr
+
+
 def test_no_image_build_reads_or_writes_a_shared_cache() -> None:
     (rescan,) = workflow("image-rescan.yml")["jobs"].values()
 
@@ -1386,7 +1516,7 @@ def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> No
     }
     assert [candidate["if"] for candidate in building] == [
         f"steps.{take['id']}.outcome != 'success'"
-    ] * 3
+    ] * 4
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs on the hosted Linux")
@@ -2622,9 +2752,7 @@ SUMMARY_JOBS = ("static", "web_static", "deployment", "web_production", "browser
 STEP_PREREQUISITE = re.compile(r"\bsteps\.([\w-]+)\.outcome == 'success'")
 MATRIX_SUMMARY_STEPS = {
     "python_part": (
-        "checkout_first",
-        "checkout_wait",
-        "checkout_retry",
+        "fetch_deadline",
         "checkout",
         "uv",
         "sync",
@@ -2635,9 +2763,7 @@ MATRIX_SUMMARY_STEPS = {
         "evidence",
     ),
     "web_part": (
-        "checkout_first",
-        "checkout_wait",
-        "checkout_retry",
+        "fetch_deadline",
         "checkout",
         "node_release",
         "node",
@@ -2649,9 +2775,7 @@ MATRIX_SUMMARY_STEPS = {
         "evidence",
     ),
     "shipped_web": (
-        "checkout_first",
-        "checkout_wait",
-        "checkout_retry",
+        "fetch_deadline",
         "checkout",
         "node_release",
         "node",
@@ -2686,8 +2810,9 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
 @pytest.mark.parametrize(
     ("job", "failed", "skipped"),
     [
-        ("python_part", "checkout_retry", MATRIX_SUMMARY_STEPS["python_part"][3:]),
-        ("web_part", "checkout_retry", MATRIX_SUMMARY_STEPS["web_part"][3:]),
+        ("python_part", "fetch_deadline", MATRIX_SUMMARY_STEPS["python_part"][1:]),
+        ("python_part", "checkout", MATRIX_SUMMARY_STEPS["python_part"][2:]),
+        ("web_part", "checkout", MATRIX_SUMMARY_STEPS["web_part"][2:]),
         (
             "web_part",
             "web_dependencies",
