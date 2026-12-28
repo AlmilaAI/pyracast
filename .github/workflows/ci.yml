@@ -771,11 +771,32 @@ jobs:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, &python-part-count 40]
     env: *test-database
     steps:
+      - &fetch-deadline
+        name: Bound each checkout fetch
+        id: fetch_deadline
+        timeout-minutes: 1
+        run: |
+          bin=$(mktemp -d "$RUNNER_TEMP/checkout.XXXXXXXX")
+          git=$(command -v git)
+          cat > "$bin/git" <<'EOF'
+          #!/bin/sh
+          # Three fetches including termination and two 20s backoffs must fit in 120s.
+          if [ "$1" = fetch ] || [ "${3:-}" = fetch ]; then
+            exec timeout --verbose --kill-after=2s 22s "$CHECKOUT_GIT" "$@"
+          fi
+          exec "$CHECKOUT_GIT" "$@"
+          EOF
+          chmod +x "$bin/git"
+          printf 'path=%s:%s\ngit=%s\n' "$bin" "$PATH" "$git" >> "$GITHUB_OUTPUT"
       - &checkout-part
         name: Check out the source
         id: checkout
         timeout-minutes: 2
-        env: *git-stall-limits
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '20'
+          PATH: ${{ steps.fetch_deadline.outputs.path }}
+          CHECKOUT_GIT: ${{ steps.fetch_deadline.outputs.git }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -847,6 +868,7 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_fetch_deadline: ${{ steps.fetch_deadline.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
@@ -871,6 +893,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
+      - *fetch-deadline
       - *checkout-part
       - *node-release
       - *cached-node
@@ -922,6 +945,7 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_fetch_deadline: ${{ steps.fetch_deadline.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
@@ -946,6 +970,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
+      - *fetch-deadline
       - *checkout-part
       - *node-release
       - *cached-node
@@ -987,6 +1012,7 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_fetch_deadline: ${{ steps.fetch_deadline.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
@@ -1290,7 +1316,13 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 6
     steps:
-      - *checkout-part
+      - name: Check out the source
+        id: checkout
+        timeout-minutes: 2
+        env: *git-stall-limits
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Require every CI job
         env:
           NEEDS: ${{ toJSON(needs) }}

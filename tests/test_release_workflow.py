@@ -549,10 +549,46 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
     assert fetch["run"] == f"git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"
 
 
+def test_matrix_checkout_bounds_each_fetch_and_preserves_git_failures(tmp_path: Path) -> None:
+    setup = job_step(ci_jobs()["python_part"], "fetch_deadline")
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    log = tmp_path / "calls.log"
+    output = tmp_path / "outputs"
+    _write_fake_tool(
+        fakes,
+        "timeout",
+        'printf "timeout %s\\n" "$*" >> "$LOG_FILE"\nshift 3\nexec "$@"',
+    )
+    _write_fake_tool(fakes, "git", 'printf "git %s\\n" "$*" >> "$LOG_FILE"\nexit 128')
+    environment = {
+        "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+        "LOG_FILE": str(log),
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+    }
+    bash = shutil.which("bash")
+    assert bash
+    script = tmp_path / "setup.sh"
+    script.write_text(setup["run"], encoding="utf-8")
+    assert run_command([bash, "-e", str(script)], tmp_path, environment).returncode == 0
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    environment.update(PATH=values["path"], CHECKOUT_GIT=values["git"])
+    fetch = "-c protocol.version=2 fetch --no-tags --depth=1 origin event"
+    for command in (fetch, "checkout --force event"):
+        assert run_command(["git", *command.split()], tmp_path, environment).returncode == 128
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        f"timeout --verbose --kill-after=2s 22s {fakes / 'git'} {fetch}",
+        f"git {fetch}",
+        "git checkout --force event",
+    ]
+
+
 def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None:
     jobs = ci_jobs()
     shipped = {"deployment", "image_build", "images", "image_checks"}
-    two_minutes = {"python_part", "web_part", "shipped_web", "ci_result"}
+    matrix = {"python_part", "web_part", "shipped_web"}
+    two_minutes = matrix | {"ci_result"}
     shared = {
         "web_production",
         "audit",
@@ -566,11 +602,23 @@ def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None
     assert jobs["merge_proof"]["steps"][0]["env"] == GIT_STALL_LIMITS
     for name in shipped | two_minutes | shared:
         job = jobs[name]
-        first, *later = job["steps"]
+        limits = GIT_STALL_LIMITS.copy()
+        if name in matrix:
+            setup, first, *later = job["steps"]
+            assert setup == job_step(jobs["python_part"], "fetch_deadline")
+            assert setup["timeout-minutes"] == 1
+            assert "if" not in setup
+            assert "continue-on-error" not in setup
+            limits.update(
+                PATH="${{ steps.fetch_deadline.outputs.path }}",
+                CHECKOUT_GIT="${{ steps.fetch_deadline.outputs.git }}",
+            )
+        else:
+            first, *later = job["steps"]
         assert first == job_step(job, "checkout")
         assert first["uses"] == jobs["static"]["steps"][0]["uses"]
         assert first["timeout-minutes"] == (2 if name in two_minutes else 3)
-        assert first["env"] == GIT_STALL_LIMITS
+        assert first["env"] == limits
         assert "continue-on-error" not in first
         assert "if" not in first
         inputs: dict[str, Any] = {"persist-credentials": False}
@@ -581,7 +629,7 @@ def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None
             )
         assert first["with"] == inputs
         assert all("actions/checkout@" not in item.get("uses", "") for item in later)
-        if name in {"python_part", "web_part", "shipped_web"}:
+        if name in matrix:
             assert later[0]["if"] == after_steps("checkout")
 
 
@@ -2704,6 +2752,7 @@ SUMMARY_JOBS = ("static", "web_static", "deployment", "web_production", "browser
 STEP_PREREQUISITE = re.compile(r"\bsteps\.([\w-]+)\.outcome == 'success'")
 MATRIX_SUMMARY_STEPS = {
     "python_part": (
+        "fetch_deadline",
         "checkout",
         "uv",
         "sync",
@@ -2714,6 +2763,7 @@ MATRIX_SUMMARY_STEPS = {
         "evidence",
     ),
     "web_part": (
+        "fetch_deadline",
         "checkout",
         "node_release",
         "node",
@@ -2725,6 +2775,7 @@ MATRIX_SUMMARY_STEPS = {
         "evidence",
     ),
     "shipped_web": (
+        "fetch_deadline",
         "checkout",
         "node_release",
         "node",
@@ -2759,8 +2810,9 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
 @pytest.mark.parametrize(
     ("job", "failed", "skipped"),
     [
-        ("python_part", "checkout", MATRIX_SUMMARY_STEPS["python_part"][1:]),
-        ("web_part", "checkout", MATRIX_SUMMARY_STEPS["web_part"][1:]),
+        ("python_part", "fetch_deadline", MATRIX_SUMMARY_STEPS["python_part"][1:]),
+        ("python_part", "checkout", MATRIX_SUMMARY_STEPS["python_part"][2:]),
+        ("web_part", "checkout", MATRIX_SUMMARY_STEPS["web_part"][2:]),
         (
             "web_part",
             "web_dependencies",

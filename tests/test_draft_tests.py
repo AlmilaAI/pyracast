@@ -297,7 +297,12 @@ def test_a_draft_sets_up_its_jobs_with_the_steps_of_the_full_run() -> None:
     assert jobs.keys() == {"changed_tests", *OWN_STEPS}
     for name, own in OWN_STEPS.items():
         steps = jobs[name]["steps"]
-        assert [found["name"] for found in steps if found not in known] == own, name
+        setup = steps
+        if name in {"python_part", "web_part"}:
+            deadline, checkout = ci_jobs()[name]["steps"][:2]
+            assert steps[:2] == [deadline, checkout | {"timeout-minutes": 3}]
+            setup = steps[2:]
+        assert [found["name"] for found in setup if found not in known] == own, name
         assert jobs[name]["env"] == ci_jobs()[name]["env"], name
         needed = {found["id"] for found in ci_jobs()[name]["steps"] if "id" in found}
         missing = needed - {found["id"] for found in steps}
