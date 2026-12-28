@@ -51,7 +51,7 @@ test("an outage the server asks to confirm still asks before the page is left", 
     await writeTitle(editor, "Grid fault");
     await endChoice(editor, "unknown").check();
     await editor.getByLabel("Panel capacity still in service (MWp)").fill("4");
-    await editor.getByLabel("Start", { exact: true }).fill("2026-10-01");
+    await editor.getByLabel("Start", { exact: true }).fill("2026-10-01T00:00");
     expect(await asksBeforeLeaving(page)).toBe(true);
     await editor
         .locator("form")
