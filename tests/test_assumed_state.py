@@ -761,8 +761,8 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     assert format_open_loss_prompt((reopened,), units, links, timezone="Europe/Istanbul")[
         "loss_lines"
     ] == [
-        "The plant did not produce after its stated end, 3 Jan 2027 12:00. The outage counts as "
-        "going on. When will it end?"
+        "The plant did not produce after its stated end, 3\xa0Jan\xa02027 12:00. "
+        "The outage counts as going on. When will it end?"
     ]
     without_stations = OpenLossPrompt(
         effect=OutageEffect.STATIONS_OUT,
