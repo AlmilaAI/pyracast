@@ -81,10 +81,11 @@ def stations_out(read: SeriesReads, day: date) -> set[int]:
     return set(timeline.on(day).stations_out)
 
 
-def resolve(read: SeriesReads, row: PlantIncident, back_on: date, **body: Any) -> Any:
+def resolve(read: SeriesReads, row: PlantIncident, back_at: date | datetime, **body: Any) -> Any:
+    moment = back_at if isinstance(back_at, datetime) else midnight(back_at)
     return read.client.post(
         read.path(f"outages/{row.pk}/resolve"),
-        {"expected_revision": row.revision, "ends_at": midnight(back_on).isoformat(), **body},
+        {"expected_revision": row.revision, "ends_at": moment.isoformat(), **body},
         content_type="application/json",
     )
 

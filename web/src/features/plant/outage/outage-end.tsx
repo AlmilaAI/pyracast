@@ -1,9 +1,9 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { ApiError, DisplayError } from "@/lib/api/errors";
-import { fromPlantDay, fromPlantInput, toPlantInput } from "@/lib/format/time";
-import { dayAfter, isAhead, lastDayOf } from "@/lib/outage-days";
-import { Field, formText } from "@/ui/form";
+import { ApiError } from "@/lib/api/errors";
+import { fromPlantInput } from "@/lib/format/time";
+import { isAhead } from "@/lib/outage-days";
+import { formText } from "@/ui/form";
 import { RadioGroup } from "@/ui/radio-group";
 import {
     OutageTimeField,
@@ -15,13 +15,10 @@ import {
 export type EndChoice = "given" | "unknown";
 const END_CHOICE = "end_choice";
 
-// `ends` is an instant or empty; a partial loss, which covers whole plant days, shows and takes its last day.
 export function EndFields({
     name = "ends_at",
-    partial,
     required,
     timezone,
-    starts,
     ends,
     text,
     original,
@@ -30,11 +27,9 @@ export function EndFields({
     onEdit,
 }: {
     name?: PeriodFieldName;
-    partial: boolean;
     // Whether nobody is asked if the end is known.
     required: boolean;
     timezone: string;
-    starts: string;
     ends: string;
     text: string;
     original: string;
@@ -60,7 +55,7 @@ export function EndFields({
                     legend={t("resolvedAt")}
                     value={choice ?? ""}
                     options={[
-                        ["given", t(partial ? "endByDay" : "endByTime")],
+                        ["given", t("endByTime")],
                         ["unknown", t("endUnknown")],
                     ]}
                     hint={estimated ? t("endEstimateHelp") : undefined}
@@ -68,40 +63,19 @@ export function EndFields({
                     onChange={onChoice}
                 />
             )}
-            {given &&
-                (partial ? (
-                    <Field
-                        label={t("lastDay")}
-                        name={name}
-                        type="date"
-                        value={ends && lastDayOf(ends, timezone)}
-                        min={toPlantInput(starts, timezone).slice(0, 10)}
-                        hint={t("wholeDaysHelp")}
-                        onChange={(event) => {
-                            const day = event.currentTarget.value;
-                            onEdit(day && `${dayAfter(day)}T00:00`);
-                        }}
-                        required
-                    />
-                ) : (
-                    <OutageTimeField
-                        label={t("endMoment")}
-                        name={name}
-                        timezone={timezone}
-                        value={text}
-                        original={original}
-                        onEdit={onEdit}
-                        required
-                    />
-                ))}
+            {given && (
+                <OutageTimeField
+                    label={t("endMoment")}
+                    name={name}
+                    timezone={timezone}
+                    value={text}
+                    original={original}
+                    onEdit={onEdit}
+                    required
+                />
+            )}
         </>
     );
-}
-
-export function plantMidnight(day: string, timezone: string, t: Translate) {
-    const midnight = fromPlantDay(day, timezone);
-    if (!midnight) throw new DisplayError(t("nonexistentTime"));
-    return midnight;
 }
 
 export function toInstant(text: string, timezone: string): string {
@@ -119,12 +93,10 @@ export function statedEnd(
     {
         name = "ends_at",
         starts,
-        partial,
         timezone,
     }: {
         name?: PeriodFieldName;
         starts: string;
-        partial: boolean;
         timezone: string;
     },
 ): string | null {
@@ -135,15 +107,9 @@ export function statedEnd(
         throw new ApiError(t("chooseEnd"), {
             fields: { [END_CHOICE]: t("chooseEnd") },
         });
-    const day = formText(data, name);
-    const ends = !partial
-        ? plantInstant(data, name, timezone, t)
-        : day && plantMidnight(dayAfter(day), timezone, t);
+    const ends = plantInstant(data, name, timezone, t);
     if (!ends) throw refuseEnd(t("chooseEndTime"), name);
     if (Date.parse(ends) <= Date.parse(starts))
-        throw refuseEnd(
-            t(partial ? "lastDayBeforeFirst" : "resolutionAfterStart"),
-            name,
-        );
+        throw refuseEnd(t("resolutionAfterStart"), name);
     return ends;
 }

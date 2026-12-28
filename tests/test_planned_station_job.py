@@ -202,19 +202,19 @@ def test_a_running_job_ends_early_or_later_by_its_last_day(
     assert asked(plant_day, monkeypatch, ELEVEN + DAY) is None
 
 
-def test_stations_back_before_their_stated_end_are_reported_by_day(
+def test_stations_back_before_their_stated_end_are_reported_by_hour(
     plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = out(plant_day, TODAY, 3, 4, ends_at=midnight(TODAY + 5 * DAY))
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
 
-    assert resolve(plant_day, row, DAY_AFTER, stations_back=[3]).status_code == 200
+    assert resolve(plant_day, row, ELEVEN + DAY, stations_back=[3]).status_code == 200
     row.refresh_from_db()
     assert (row.stations_out, row.ends_at) == ([4], midnight(TODAY + 5 * DAY))
-    answered = resolve(plant_day, row, DAY_AFTER)
+    answered = resolve(plant_day, row, ELEVEN + DAY)
 
-    assert (answered.status_code, answered.json()["status"]) == (200, "active")
-    assert stations_out(plant_day, TOMORROW) == {3, 4}
+    assert (answered.status_code, answered.json()["status"]) == (200, "resolved")
+    assert stations_out(plant_day, TODAY) == {3, 4}
     assert stations_out(plant_day, DAY_AFTER) == set()
     assert plant_day.read("outages", scope="open_loss")["results"] == []
     assert open_loss_prompts_known_at(plant_day.plant.pk, ELEVEN + 2 * DAY, ZONE) == ()
@@ -240,18 +240,30 @@ def test_a_full_stop_planned_for_tomorrow_becomes_a_job_on_some_stations(
             {"starts_at": midnight(TODAY + 16 * DAY), "ends_at": midnight(TODAY + 17 * DAY)},
             "starts_at",
         ),
-        ({"starts_at": midnight(TOMORROW) + 10 * timedelta(hours=1)}, "starts_at"),
-        ({"ends_at": midnight(TOMORROW) + 15 * timedelta(hours=1)}, "ends_at"),
+        ({"starts_at": midnight(TOMORROW) + timedelta(hours=10, minutes=30)}, "starts_at"),
+        ({"ends_at": midnight(TOMORROW) + timedelta(hours=15, minutes=15)}, "ends_at"),
     ],
-    ids=["no end", "beyond 14 days", "start hour", "end hour"],
+    ids=["no end", "beyond 14 days", "start part hour", "end part hour"],
 )
-def test_a_job_covers_whole_days_and_begins_within_the_next_fourteen(
+def test_a_job_uses_whole_future_hours_and_begins_within_the_next_fourteen(
     plant_day: SeriesReads, values: dict[str, Any], field: str
 ) -> None:
     with pytest.raises(DomainError) as refused:
         out(plant_day, TOMORROW, 3, **{"ends_at": midnight(TOMORROW + DAY), **values})
     assert refused.value.field == field
     assert job(plant_day, TODAY + 14 * DAY, TODAY + 14 * DAY, 3).ends_at
+    timed = out(
+        plant_day,
+        TOMORROW,
+        3,
+        starts_at=midnight(TOMORROW) + 10 * HOUR,
+        ends_at=midnight(TOMORROW) + 13 * HOUR,
+        kind="maintenance",
+    )
+    assert (timed.starts_at, timed.ends_at) == (
+        midnight(TOMORROW) + 10 * HOUR,
+        midnight(TOMORROW) + 13 * HOUR,
+    )
 
 
 def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
@@ -345,7 +357,7 @@ def test_a_reported_return_does_not_hide_the_job_that_may_have_run_over(
     reported = out(plant_day, TODAY - DAY, 4)
     job(plant_day, TOMORROW, TOMORROW, 3, 4)
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
-    assert resolve(plant_day, reported, DAY_AFTER).status_code == 200
+    assert resolve(plant_day, reported, ELEVEN + DAY).status_code == 200
 
     assert counted_back(plant_day, ELEVEN + 2 * DAY) == [2]
 
@@ -436,7 +448,7 @@ def test_a_stop_ended_at_midnight_and_a_reported_return_are_not_asked_about(
 
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
     back_tomorrow = out(plant_day, TODAY, 3)
-    assert resolve(plant_day, back_tomorrow, DAY_AFTER).status_code == 200
+    assert resolve(plant_day, back_tomorrow, ELEVEN + DAY).status_code == 200
     back_tomorrow.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: morning)
     assert open_loss_prompts_known_at(plant_day.plant.pk, morning, ZONE) == ()
@@ -544,7 +556,7 @@ def test_forecast_lists_the_ended_records_that_the_mail_asks_about(
         ends_at=midnight(TOMORROW),
     )
     person_ended = out(plant_day, TODAY - DAY, 7)
-    assert resolve(plant_day, person_ended, TOMORROW).status_code == 200
+    assert resolve(plant_day, person_ended, ELEVEN).status_code == 200
     estimated = out(plant_day, TODAY, 8, ends_at=midnight(TOMORROW))
 
     morning = ELEVEN + DAY

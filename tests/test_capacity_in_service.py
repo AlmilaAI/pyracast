@@ -590,14 +590,20 @@ def test_a_stations_record_needs_a_station_count_on_every_day(
         pytest.param(panels_in_service(DAY_ONE, 0), "available_dc_mw", id="no-panels"),
         pytest.param(panels_in_service(DAY_ONE, DC), "available_dc_mw", id="all-panels"),
         pytest.param(
-            {**stations_out(DAY_ONE, [3]), "starts_at": (midnight(DAY_ONE) + HOUR).isoformat()},
+            {
+                **stations_out(TODAY + DAY, [3], TODAY + 2 * DAY),
+                "starts_at": (midnight(TODAY + DAY) + timedelta(hours=10, minutes=30)).isoformat(),
+            },
             "starts_at",
-            id="not-whole-days",
+            id="future-start-not-whole-hour",
         ),
         pytest.param(
-            {**panels_in_service(DAY_ONE, 100), "ends_at": (midnight(TODAY) - HOUR).isoformat()},
+            {
+                **panels_in_service(DAY_ONE, 100),
+                "ends_at": (midnight(TODAY + DAY) + timedelta(hours=11, minutes=30)).isoformat(),
+            },
             "ends_at",
-            id="not-whole-days-back",
+            id="future-end-not-whole-hour",
         ),
         pytest.param(
             stations_out(FIRST_ROW - DAY, [3]), "starts_at", id="before-the-capacity-list"

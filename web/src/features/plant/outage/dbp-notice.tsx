@@ -40,10 +40,7 @@ type Field =
     | "unavailableCapacity"
     | "description";
 
-const fmtIst = (ms: number, dateOnly: boolean) => {
-    const s = ISTANBUL.format(new Date(ms)).replace(",", "");
-    return dateOnly ? s.slice(0, 10) : s;
-};
+const fmtIst = (ms: number) => ISTANBUL.format(new Date(ms)).replace(",", "");
 
 export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
     const t = useTranslations("DbpNotice");
@@ -79,20 +76,9 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
             : FAULT_KINDS.has(outage.kind)
               ? "fault"
               : "other";
-    const startValue = (iso: string, byDay: boolean) => {
-        const ms = Date.parse(iso);
-        return byDay
-            ? t("enterHourOnDbp", { date: fmtIst(ms, true) })
-            : fmtIst(ms, false);
-    };
-    // A day's edge is the midnight that closes it: the date is the last day out.
-    const endValue = (iso: string | null, byDay: boolean) => {
-        if (iso === null) return t("enterEndHourOnDbp");
-        return startValue(
-            byDay ? new Date(Date.parse(iso) - 1).toISOString() : iso,
-            byDay,
-        );
-    };
+    const startValue = (iso: string) => fmtIst(Date.parse(iso));
+    const endValue = (iso: string | null) =>
+        iso === null ? t("enterEndHourOnDbp") : fmtIst(Date.parse(iso));
     const desc = [outage.title.trim(), outage.notes.trim()]
         .filter(Boolean)
         .join(" — ");
@@ -109,8 +95,8 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
         ...notice.rows.map(
             (row) =>
                 [
-                    ["startDate", startValue(row.starts_at, row.starts_by_day)],
-                    ["endDate", endValue(row.ends_at, row.ends_by_day)],
+                    ["startDate", startValue(row.starts_at)],
+                    ["endDate", endValue(row.ends_at)],
                     ["availableCapacity", mwCell(row.available_mw)],
                     ["unavailableCapacity", mwCell(row.unavailable_mw)],
                 ] as const,

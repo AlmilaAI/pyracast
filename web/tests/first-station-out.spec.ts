@@ -258,7 +258,7 @@ test("a job whose answer was lost is saved once although the plant holds the num
     const server = await serveOutageWrites(page, answers("abort"));
     await openPlant(page, "Outages");
     await reportOutage(page, "stations_out");
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-12");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-12T10:00");
     const count = page.getByLabel("How many inverter stations are there?");
     await count.fill("12");
     await station(page, "Station 5").check();
@@ -365,7 +365,7 @@ test("the number of another period is offered with its day", async ({
     await reportOutage(page, "stations_out");
     const count = page.getByLabel("How many inverter stations are there?");
     await expect(count).toHaveCount(0);
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03T00:00");
     await expect(count).toHaveValue("12");
     await expect(
         page.getByText(/^Taken from the record of 8 November 2026\./),
@@ -382,7 +382,7 @@ test("a member reads what can be reported today and keeps what was typed", async
     await openPlant(page, "Outages");
     await reportOutage(page, "stations_out");
     await writeTitle(page, "Fan of station 4");
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-08");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-08T00:00");
     await expect(
         page.getByText(
             "You can choose stations once the workspace administrator enters how many there are. To report it now, choose “Some of the panels”.",
@@ -395,7 +395,7 @@ test("a member reads what can be reported today and keeps what was typed", async
     await effectChoice(page, "reduced_capacity").check();
     await expect(page.getByLabel("Title")).toHaveValue("Fan of station 4");
     await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
-        "2026-11-08",
+        "2026-11-08T00:00",
     );
 });
 
@@ -429,12 +429,14 @@ test("stations of an open record are marked and not chosen again", async ({
     expect(await accessibilityViolations(page)).toEqual([]);
 
     // An earlier fault that was over before the open record began is another fact.
-    await page.getByLabel("Başlangıç", { exact: true }).fill("2026-11-01");
+    await page
+        .getByLabel("Başlangıç", { exact: true })
+        .fill("2026-11-01T00:00");
     await endChoice(page, "given").check();
-    const last = page.getByLabel("Son gün", { exact: true });
-    await last.fill("2026-11-02");
+    const last = page.getByLabel("Bitiş günü ve saati", { exact: true });
+    await last.fill("2026-11-03T00:00");
     await seventh.check();
-    await last.fill("2026-11-05");
+    await last.fill("2026-11-06T00:00");
     await expect(seventh).toBeDisabled();
     await expect(seventh).not.toBeChecked();
 });
@@ -469,7 +471,9 @@ test("a job is planned on a station that is out, and asks for the number where i
             .getByRole("button", { name: "Report outage", exact: true })
             .click();
         await effectChoice(page, "stations_out").check();
-        await page.getByLabel("Start", { exact: true }).fill("2026-11-12");
+        await page
+            .getByLabel("Start", { exact: true })
+            .fill("2026-11-12T10:00");
     };
     await planStations();
     await station(page, "Station 4, out since 9 Nov 2026").check();
@@ -691,9 +695,13 @@ test("panel power left shows in-service power now and persistence note while oth
     ).toBeVisible();
 
     // An outage that is over returns to the plain installed ceiling.
-    await page.getByLabel("Başlangıç", { exact: true }).fill("2026-11-09");
+    await page
+        .getByLabel("Başlangıç", { exact: true })
+        .fill("2026-11-09T09:00");
     await endChoice(page, "given").check();
-    await page.getByLabel("Son gün", { exact: true }).fill("2026-11-09");
+    await page
+        .getByLabel("Bitiş günü ve saati", { exact: true })
+        .fill("2026-11-09T14:00");
     await expect(
         page.getByText("Kurulu: 60 MWp", { exact: true }),
     ).toBeVisible();

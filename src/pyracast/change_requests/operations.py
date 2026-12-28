@@ -367,6 +367,7 @@ def approve_request(
                 ends_at=change.ends_at,
                 cancel=change.action == IncidentChangeAction.CANCEL,
                 check_impact=record_receipt,
+                proposed_at=request.created_at,
             )
         change.applied_revision = IncidentRevision.objects.get(
             incident=incident, revision=incident.revision
