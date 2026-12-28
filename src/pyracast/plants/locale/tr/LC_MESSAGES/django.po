@@ -728,6 +728,15 @@ msgstr "PTF (TL/MWh)"
 msgid "Panel capacity (%(unit)s)"
 msgstr "Panel gücü (DC, %(unit)s)"
 
+msgid "Panel care"
+msgstr "Panel bakımı"
+
+msgid "Panel care changed"
+msgstr "Panel bakımı değiştirildi"
+
+msgid "Panel care saved"
+msgstr "Panel bakımı kaydedildi"
+
 msgid "Panel direction applies only to roof or fixed ground arrays."
 msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
 
@@ -855,6 +864,9 @@ msgstr "Çeyrek saatlik dönem"
 msgid "Quarter-hour values are included for ranges up to 366 days."
 msgstr "15 dakikalık değerler en fazla 366 günlük aralıklar için eklenir."
 
+msgid "Rain only"
+msgstr "Yalnızca yağmur"
+
 msgid "Rate not announced"
 msgstr "Oran açıklanmadı"
 
@@ -874,6 +886,9 @@ msgstr ""
 
 msgid "Resolved"
 msgstr "Sona erdi"
+
+msgid "Robot"
+msgstr "Robot"
 
 msgid "Roof"
 msgstr "Çatı"
@@ -1068,8 +1083,14 @@ msgstr "Başlık"
 msgid "Total panel power (DC, MWp)"
 msgstr "Panellerin toplam gücü (DC, MWp)"
 
+msgid "Trackers turned steep"
+msgstr "Takip sistemi dik konuma alınır"
+
 msgid "Tracking"
 msgstr "Tek eksenli takip"
+
+msgid "Tractor"
+msgstr "Traktör"
 
 msgid "Transmission"
 msgstr "İletim"
@@ -1176,24 +1197,3 @@ msgstr "firmanız"
 
 msgid "your counterparty"
 msgstr "karşı taraf"
-
-msgid "Panel care"
-msgstr "Panel bakımı"
-
-msgid "Panel care changed"
-msgstr "Panel bakımı değiştirildi"
-
-msgid "Panel care saved"
-msgstr "Panel bakımı kaydedildi"
-
-msgid "Rain only"
-msgstr "Yalnızca yağmur"
-
-msgid "Robot"
-msgstr "Robot"
-
-msgid "Tractor"
-msgstr "Traktör"
-
-msgid "Trackers turned steep"
-msgstr "Takip sistemi dik konuma alınır"

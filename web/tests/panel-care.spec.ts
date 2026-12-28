@@ -1,13 +1,9 @@
+import type { components } from "../src/lib/schema";
 import en from "../messages/en/workspace.json";
 import tr from "../messages/tr/workspace.json";
 import { errorBody } from "./support/errors";
 import { expect, test } from "./support/test";
-import {
-    answer,
-    firstAccount,
-    mockApi,
-    sessionIdentity,
-} from "./support/workspace";
+import { firstAccount, mockApi, sessionIdentity } from "./support/workspace";
 
 for (const language of ["tr", "en"] as const) {
     test(`panel care can be saved, refreshed and cleared in ${language}`, async ({
@@ -19,11 +15,11 @@ for (const language of ["tr", "en"] as const) {
                 json: { ...sessionIdentity(firstAccount), language },
             }),
         );
-        let current = answer("PanelCare", {
+        let current: components["schemas"]["PanelCare"] = {
             parameters_revision: 1,
             panel_washing: null,
             snow_clearing: null,
-        });
+        };
         let conflict = false;
         await page.route("**/plants/21/panel-care/", (route) => {
             if (route.request().method() === "PUT") {
