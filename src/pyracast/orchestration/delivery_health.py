@@ -150,7 +150,13 @@ from pyracast.update_clock import (
     in_update_window,
     morning_of,
 )
-from pyracast.weather_centres.reads import newest_arrived_runs, silent_condition
+from pyracast.weather_centres.reads import (
+    newest_arrived_runs,
+    silent_condition,
+    silent_sources,
+    silent_sources_sql,
+    watched_sources,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -250,7 +256,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
     # The forecast can do without any one of them, so nothing else says that one fell silent.
-    "weather_centres": lambda: newest_arrived_runs(sources_of(PRESENT_VERSION)),
+    "weather_centres": lambda: newest_arrived_runs(watched_sources(sources_of(PRESENT_VERSION))),
     "plants": lambda: Region.objects.active().filter(status=RegionStatus.APPROVED),
     # Steps also wait at plants not approved yet; the other plant checks read approved ones.
     "sites": Region.objects.active,
@@ -601,7 +607,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "weather_centre_silent",
         "weather_centres",
-        lambda window: silent_condition(window.now, sources_of(PRESENT_VERSION)),
+        lambda window: silent_condition(window.now, watched_sources(sources_of(PRESENT_VERSION))),
         told=Told.BOTH_ENDS,
     ),
     Check(
@@ -902,9 +908,26 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
 )
 
 
+def silent_weather_sources(now: datetime) -> list[int]:
+    return [
+        int(source) for source in silent_sources(now, watched_sources(sources_of(PRESENT_VERSION)))
+    ]
+
+
 def _scope_counts(
     scope: Scope, checks: Sequence[Check], window: Window
 ) -> tuple[sql.Composable, tuple[Any, ...]]:
+    if scope == "weather_centres":
+        built = silent_sources_sql(window.now, watched_sources(sources_of(PRESENT_VERSION)))
+        if built is None:
+            return sql.SQL("SELECT jsonb_build_object('weather_centre_silent', 0)"), ()
+        silent_sql, silent_params = built
+        return (
+            sql.SQL(
+                "SELECT jsonb_build_object('weather_centre_silent', COUNT(*)) FROM ({}) AS _s"
+            ).format(silent_sql),
+            tuple(silent_params),
+        )
     conditions = [item.condition(window) for item in checks]
     annotations: dict[str, Any] = {
         f"c_{pos}": ExpressionWrapper(condition, output_field=BooleanField())

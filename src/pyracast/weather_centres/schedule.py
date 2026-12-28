@@ -10,10 +10,13 @@ from .runs import (
     DAY,
     Run,
     Source,
+    aifs_runs,
     bid_run,
     cloud_run,
     ensemble_run,
     evening_run,
+    icon_run,
+    ifs_runs,
     last_look,
     last_use,
     morning_run,
@@ -27,6 +30,9 @@ FIRST_DELAY: Mapping[Source, timedelta] = {
     Source.CLOUD_LAYERS: timedelta(hours=5, minutes=30),
     Source.ICON: timedelta(hours=3, minutes=5),
     Source.WEATHERNEXT: timedelta(hours=6, minutes=40),
+    Source.IFS: timedelta(hours=7, minutes=15),
+    Source.AIFS: timedelta(hours=5, minutes=40),
+    Source.GFS: timedelta(hours=5, minutes=30),
 }
 
 ASK_FROM = timedelta(hours=2)
@@ -116,9 +122,12 @@ def decision_deadline(run: Run) -> datetime | None:
         ensemble_run(run.day),
         evening_run(run.day),
         cloud_run(run.day),
+        icon_run(run.day),
         weathernext_runs(run.day)[0],
+        ifs_runs(run.day)[0],
+        aifs_runs(run.day)[0],
     ):
         return datetime.combine(run.day - DAY, MORNING_UTC)
-    if run == bid_run(run.day):
+    if run in (bid_run(run.day), ifs_runs(run.day)[1], aifs_runs(run.day)[1]):
         return datetime.combine(run.day - DAY, BID_SALE_QUIET_START_UTC)
     return None

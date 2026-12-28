@@ -1333,7 +1333,12 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
             if item.scope == "weather":
                 continue
             counted = counts[item.key] + silent_counts.get(item.key, 0)
-            assert counted == listed(item, window).count(), (at, item.key)
+            expected_count = (
+                len(health_module.silent_weather_sources(at))
+                if item.scope == "weather_centres"
+                else listed(item, window).count()
+            )
+            assert counted == expected_count, (at, item.key)
             if item.scope not in platform_scopes:
                 internal_qs = TABLES[item.scope]().filter(
                     item.condition(window), health_module._internal(item.scope)

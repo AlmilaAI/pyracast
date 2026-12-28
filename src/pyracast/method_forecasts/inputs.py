@@ -104,7 +104,7 @@ from .centre_weather import (
     read_source,
     sources_of,
 )
-from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
+from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day, target_candidates
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
 from .standing_hours import LeftOut, stood_hours, without_hours
@@ -831,6 +831,7 @@ def prepare(
     centre_runs: RecordedRuns | None = None,
     recorded: Calculation | None = None,
     shared: SharedWork | None = None,
+    refresh_hosted: bool = True,
 ) -> Prepared:
     """Capacity rows that begin after `capacity_until`, by default the last target day, are not
     read: they cannot change a figure and one of them may not be computable."""
@@ -873,10 +874,19 @@ def prepare(
     )
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in readings.learnt)
     snapshot = work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
-    chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
+    chosen_ids = chosen_weather_ids(
+        plant, slot, first, days, snapshot, refresh_hosted=refresh_hosted
+    )
     weather = work.read_weather_rows(chosen_ids)
     inputs, chosen = assemble_with_weather(
-        plant, slot, first, weather, meter, as_of=as_of, target_days=target_days
+        plant,
+        slot,
+        first,
+        weather,
+        meter,
+        as_of=as_of,
+        target_days=target_days,
+        refresh_hosted=refresh_hosted,
     )
     target = _target_runs(days, chosen)
     manifest = _manifest(
@@ -924,6 +934,7 @@ class RecordedCall:
     capacity_until: date | None = None
     centre_runs: RecordedRuns | None = None
     calculation: Calculation | None = None
+    refresh_hosted: bool = True
 
     @property
     def window(self) -> MeterWindow:
@@ -971,6 +982,7 @@ class RecordedCall:
             capacity_until=self.capacity_until,
             centre_runs=self.centre_runs,
             recorded=self.calculation,
+            refresh_hosted=self.refresh_hosted,
         )
 
 
@@ -1027,6 +1039,22 @@ def _recorded_runs(version: str, pins: Mapping[str, Any] | None) -> RecordedRuns
     return RecordedRuns(pinned_ids(pins["ids"]), sources)
 
 
+def _uses_refresh_hosted(row: MethodIssue, source: Mapping[str, Any]) -> bool:
+    """Old refresh issues keep morning-only hosted candidates so replay stays byte-exact."""
+    if not is_refresh_slot(row.reference_at):
+        return False
+    target_runs = source.get("target_runs")
+    if not isinstance(target_runs, Mapping):
+        return False
+    morning = morning_reference(row.reference_at)
+    return any(
+        datetime.fromisoformat(pin["initialised_at"])
+        not in target_candidates(Member(name), morning, row.target_date).ordered
+        for name, pin in target_runs.items()
+        if isinstance(pin, Mapping) and isinstance(pin.get("initialised_at"), str)
+    )
+
+
 def recorded_call(
     row: MethodIssue,
     *,
@@ -1065,6 +1093,7 @@ def recorded_call(
         recorded_capacity_until(source) if capacity is None or stored is not None else None,
         _recorded_runs(row.version, source.get("centre_runs")),
         recorded_calculation(row.version, source),
+        _uses_refresh_hosted(row, source),
     )
 
 

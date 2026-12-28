@@ -122,6 +122,8 @@ def chosen_weather_ids(
     first: date,
     days: tuple[date, ...],
     rows: Iterable[RunSummary],
+    *,
+    refresh_hosted: bool = True,
 ) -> set[int]:
     index = CoverageIndex(rows)
     lead_day = _horizons(slot, plant.timezone)[0]
@@ -138,7 +140,7 @@ def chosen_weather_ids(
             chosen.update(row.id for row in index.complete(member, candidates, daylight[day]))
     for day in days:
         for member in Member:
-            targets = target_candidates(member, slot, day).ordered
+            targets = target_candidates(member, slot, day, refresh_hosted=refresh_hosted).ordered
             chosen.update(row.id for row in index.complete(member, targets, daylight[day]))
     return chosen
 
@@ -185,7 +187,13 @@ class WeatherIndex:
 
 
 def target_rows(
-    site: Site, zone: str, slot: datetime, days: tuple[date, ...], index: WeatherIndex
+    site: Site,
+    zone: str,
+    slot: datetime,
+    days: tuple[date, ...],
+    index: WeatherIndex,
+    *,
+    refresh_hosted: bool = True,
 ) -> Iterator[tuple[MemberRun, StoredWeather]]:
     for day in days:
         starts = hours_on(day, zone)
@@ -194,7 +202,7 @@ def target_rows(
             run = index.named_run(
                 member,
                 day,
-                target_candidates(member, slot, day).ordered,
+                target_candidates(member, slot, day, refresh_hosted=refresh_hosted).ordered,
                 starts,
                 sun_up,
             )
@@ -315,11 +323,14 @@ def assemble_with_weather(
     *,
     as_of: datetime,
     target_days: tuple[date, ...] | None = None,
+    refresh_hosted: bool = True,
 ) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
     live_days = _horizons(slot, plant.timezone)
     days = live_days if target_days is None else target_days
     index = WeatherIndex(row for row in rows if row.available_at <= as_of)
-    chosen = tuple(target_rows(plant.site, plant.timezone, slot, days, index))
+    chosen = tuple(
+        target_rows(plant.site, plant.timezone, slot, days, index, refresh_hosted=refresh_hosted)
+    )
     inputs = MethodInput(
         plant,
         slot,

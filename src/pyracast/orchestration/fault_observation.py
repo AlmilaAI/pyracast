@@ -15,6 +15,7 @@ from pyracast.orchestration.delivery_health import (
     Told,
     Window,
     listed,
+    silent_weather_sources,
 )
 from pyracast.orchestration.standing_faults import STILL_NEWS, Event, Observation, State
 from pyracast.weather_centres.runs import Source
@@ -100,7 +101,7 @@ def _seen(item: Check, window: Window) -> QuerySet[Any]:
 def _states(item: Check, window: Window) -> Iterator[State]:
     """One for each plant where the operator is mailed of it, otherwise one for them all."""
     if item.scope == "weather_centres":
-        for source_id in sorted(set(_seen(item, window).values_list("source", flat=True))):
+        for source_id in sorted(silent_weather_sources(window.now)):
             yield State(item.key, detail=Source(source_id).name.lower())
         return
     path = _REGION.get(item.scope)

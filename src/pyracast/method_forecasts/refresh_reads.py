@@ -389,7 +389,7 @@ def refresh_plans(
         for pk, p in sites.items()
         if pk in plans
     }
-    candidates = {d: {m: target_candidates(m, morning, d).ordered for m in Member} for d in days}
+    candidates = {d: {m: target_candidates(m, now, d).ordered for m in Member} for d in days}
     hours = {h for runs in candidates.values() for cycles in runs.values() for h in cycles}
     pinned = {
         pin["id"]

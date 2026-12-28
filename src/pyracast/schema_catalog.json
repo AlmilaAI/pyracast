@@ -6332,7 +6332,7 @@
   ["weather_centres_centrerun", "weather_centres_centrerun_source_not_null", "n", "NOT NULL source", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "centrerunstate_run_uniq", "u", "UNIQUE (source, starts_at)", "false", "false", "true", "true", "true"],
-  ["weather_centres_centrerunstate", "centrerunstate_source_chk", "c", "CHECK ((source = ANY (ARRAY[1, 2, 3, 4, 5])))", "false", "false", "true", "false", "true"],
+  ["weather_centres_centrerunstate", "centrerunstate_source_chk", "c", "CHECK ((source = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8])))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_broken_answers_check", "c", "CHECK ((broken_answers >= 0))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_broken_answers_not_null", "n", "NOT NULL broken_answers", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerunstate", "weather_centres_centrerunstate_id_not_null", "n", "NOT NULL id", "false", "false", "true", "false", "true"],

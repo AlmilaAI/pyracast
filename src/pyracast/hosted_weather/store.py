@@ -11,7 +11,7 @@ from django.utils import timezone
 from pyracast.db import violated_constraint
 from pyracast.openmeteo.series import ModelSeries, Point
 
-from .contracts import CONTRACT_VERSION, contract_sha256, evidence_values
+from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256, evidence_values
 from .grid_changes import lock_grid_series, record_grid_changes_for_run
 from .light import check_light
 from .models import RUN_UNIQUE, HostedRun, HostedRunAvailability, HostedRunEvidence
@@ -19,7 +19,7 @@ from .plan import HistoryItem
 from .rows import SeriesMismatchError as SeriesMismatch
 from .rows import row_sha256, row_values
 
-__all__ = ["SeriesMismatch", "store_series"]
+__all__ = ["SeriesMismatch", "store_named_run", "store_series"]
 
 type Clock = Callable[[], datetime]
 
@@ -152,6 +152,88 @@ def store_series(
                 raise
             if item.run_time is None:
                 return "held" if physical.filter(compatible).exists() else "slot_blocked"
+            retries -= 1
+        else:
+            return "stored"
+
+
+def store_named_run(
+    item: HistoryItem,
+    series: ModelSeries,
+    point: Point,
+    *,
+    clock: Clock | None = None,
+) -> Literal["stored", "held", "withdrawn_repeat"]:
+    """Stores a named run under the series lock, versioning past withdrawn or partial rows."""
+    if item.run_time is None:
+        raise SeriesMismatch("A named run requires an initialisation time.")
+    values = row_values(item, series)
+    if point != Point(float(values["latitude"]), float(values["longitude"])):
+        raise SeriesMismatch("The hourly series was requested at a different point.")
+    check_light(series)
+    digest = row_sha256(values)
+    contract = contract_sha256(series.mode, item.model, item.kind)
+    retries = 3
+    while True:
+        try:
+            with transaction.atomic():
+                lock_grid_series(
+                    values["latitude"],
+                    values["longitude"],
+                    series.mode,
+                    CONTRACT_VERSION,
+                    contract,
+                    item.model,
+                    item.kind,
+                    item.window.start,
+                )
+                existing = list(
+                    HostedRun.objects.filter(
+                        latitude=values["latitude"],
+                        longitude=values["longitude"],
+                        mode=series.mode,
+                        model=item.model,
+                        kind=item.kind,
+                        first_hour=item.window.start,
+                    )
+                    .select_related("evidence", "withdrawal")
+                    .defer("request", *VALUE_ARRAYS)
+                    .order_by("-version")
+                )
+                version = existing[0].version + 1 if existing else 1
+                run = HostedRun(**values, sha256=digest, version=version)
+                candidate_evidence = HostedRunEvidence(
+                    **evidence_values(run, received_at=series.requests[0].received_at)
+                )
+                for row in existing:
+                    evidence = getattr(row, "evidence", None)
+                    if (
+                        evidence is None
+                        or evidence.contract_version != CONTRACT_VERSION
+                        or evidence.contract_sha256 != contract
+                    ):
+                        continue
+                    if row.sha256 == digest and (
+                        row.cell_latitude,
+                        row.cell_longitude,
+                        row.elevation_m,
+                        evidence.domain_evidence,
+                    ) == (
+                        run.cell_latitude,
+                        run.cell_longitude,
+                        run.elevation_m,
+                        candidate_evidence.domain_evidence,
+                    ):
+                        if hasattr(row, "withdrawal"):
+                            return "withdrawn_repeat"
+                        transaction.on_commit(
+                            partial(publish_availability, row.pk, clock=clock), robust=True
+                        )
+                        return "held"
+                insert_run(run, candidate_evidence, clock)
+        except IntegrityError as error:
+            if violated_constraint(error) != RUN_UNIQUE or retries == 0:
+                raise
             retries -= 1
         else:
             return "stored"

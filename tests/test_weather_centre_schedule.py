@@ -14,6 +14,9 @@ from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
 
 from pyracast.accounts.models import Tenant
+from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
+from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
@@ -26,14 +29,18 @@ from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNe
 from pyracast.weather_centres.reading import order, roads
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.runs import (
+    HOSTED_MODELS,
     Road,
     Run,
     Source,
+    aifs_runs,
     bid_run,
     cloud_run,
     ensemble_run,
     evening_run,
+    gfs_evening_run,
     icon_run,
+    ifs_runs,
     last_use,
     later_runs,
     morning_run,
@@ -539,6 +546,68 @@ def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast
         )
     CentreRun.objects.bulk_create(rows, ignore_conflicts=True)
     WeatherNextBox.objects.bulk_create(box_rows, ignore_conflicts=True)
+    # Also populate 13 months of HostedRun rows including tonight's live hosted 18Z runs.
+    lat_dec, lon_dec = coordinate_decimal(38.81), coordinate_decimal(29.94)
+    zeros = [0.0] * 72
+    full_mask = "f" * 18
+    hosted_rows: list[HostedRun] = []
+    for back in range(-1, 395):
+        day = today - back * ONE_DAY
+        for hosted_run in (ifs_runs(day)[0], aifs_runs(day)[0], gfs_evening_run(day)):
+            hosted_rows.append(
+                HostedRun(
+                    latitude=lat_dec,
+                    longitude=lon_dec,
+                    mode=Mode.PAID.value,
+                    model=HOSTED_MODELS[hosted_run.source].value,
+                    kind="single_run",
+                    first_hour=hosted_run.starts_at,
+                    hour_count=72,
+                    version=1,
+                    cell_latitude=38.81,
+                    cell_longitude=29.94,
+                    elevation_m=900.0,
+                    run_time=hosted_run.starts_at,
+                    ghi=zeros,
+                    dni=zeros,
+                    dhi=zeros,
+                    temperature_2m=zeros,
+                    wind_speed_10m=zeros,
+                    request={},
+                    fetched_at=hosted_run.starts_at + timedelta(hours=6),
+                    sha256=sha,
+                )
+            )
+    created_hosted = HostedRun.objects.bulk_create(hosted_rows)
+    contracts = {
+        model.value: contract_sha256(Mode.PAID, model, "single_run")
+        for model in HOSTED_MODELS.values()
+    }
+    HostedRunEvidence.objects.bulk_create(
+        [
+            HostedRunEvidence(
+                run=h,
+                contract_version=CONTRACT_VERSION,
+                contract_sha256=contracts[h.model],
+                contract={},
+                domain_evidence={},
+                provenance_sha256=sha,
+                received_at=h.first_hour + timedelta(hours=6),
+                ghi_mask=full_mask,
+                dni_mask=full_mask,
+                dhi_mask=full_mask,
+                temperature_2m_mask=full_mask,
+                wind_speed_10m_mask=full_mask,
+            )
+            for h in created_hosted
+        ]
+    )
+    HostedRunAvailability.objects.bulk_create(
+        [
+            HostedRunAvailability(run=h, available_at=h.first_hour + timedelta(hours=6))
+            for h in created_hosted
+        ]
+    )
     assert not CentreRunState.objects.exists()
 
     # Warm query plan once, then assert next_run takes 3 queries (< 4), dispatch <= 5, < 50 ms.
