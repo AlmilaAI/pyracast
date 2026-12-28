@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from pyracast.method_forecasts.weather_requests import centre_run_meter
+from pyracast.plants.models import Plant
 from pyracast.weather_centres import collection
 from pyracast.weather_centres.reading import (
     child,
@@ -25,6 +26,9 @@ from pyracast.weather_centres.reading import (
     roads,
 )
 from pyracast.weather_centres.runs import Road, Run, Source
+from tests.support.domain import make_system
+from tests.support.method_issues import open_point_feed
+from tests.support.plant_operations import add_plant
 from tests.support.public_store import StoredObject, part_of, refusal, served, whole
 
 # Parts of the real files. In the ensemble's messages the light outside the box is set to zero,
@@ -61,6 +65,21 @@ _TOKEN_HOSTS = {
     url.removeprefix("https://"): httpx.URL(roads.ADDRESSES[place]).host
     for place, url in roads.TOKEN_ADDRESSES.items()
 }
+
+
+def live_plant(latitude: float, longitude: float) -> Plant:
+    label = f"centre-{Plant.objects.count()}"
+    system = make_system(approved=True, label=label)
+    system.region.latitude = latitude
+    system.region.longitude = longitude
+    system.region.save(update_fields=("latitude", "longitude"))
+    with pytest.MonkeyPatch.context() as clock:
+        return add_plant(clock, system, "", label, "tracking")
+
+
+def live_point_feed(latitude: float, longitude: float, zone: str, at: datetime) -> None:
+    live_plant(latitude, longitude)
+    open_point_feed(latitude, longitude, zone, at)
 
 
 def deliver(run: Run) -> None:

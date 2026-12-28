@@ -386,6 +386,13 @@ msgstr ""
 "Bir günün kesin fiyatları eksik. Kendiliğinden yeniden deneniyor; piyasa "
 "hesabını kontrol edin."
 
+msgid ""
+"A forecast email hit an SMTP refusal. Open forecast email history to inspect"
+" the recorded error and check mail account access."
+msgstr ""
+"Bir tahmin e-postası posta sunucusunca reddedildi. Geçmişteki hataya ve "
+"posta hesabına bakın."
+
 #, python-format
 msgid ""
 "A forecast is made the morning after %(days)s days of production are in."
@@ -431,6 +438,9 @@ msgid ""
 "A production file could not be read in the last 7 days. Open the plant."
 msgstr "Son 7 günde bir üretim dosyası okunamadı. Santrali açın."
 
+msgid "A production file exhausted its attempts and stopped. Open the plant."
+msgstr "Bir üretim dosyası yeniden denenmeyecek şekilde durdu. Santrali açın."
+
 msgid "A production file has waited too long to be read."
 msgstr "Bir üretim dosyası çok uzun süredir okunmayı bekliyor."
 
@@ -456,6 +466,14 @@ msgstr "Kendi cümleniz"
 
 msgid "A value cannot run past midnight in plant time."
 msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
+
+msgid ""
+"A watched weather source is past its usual arrival time or a forecast "
+"deadline without a new run. Open Weather sources in Settings to inspect its "
+"last arrival and any hold."
+msgstr ""
+"Hava verisi beklenen saatte gelmedi. Son gelişi Ayarlar'da, hava "
+"kaynaklarında görebilirsiniz."
 
 msgid ""
 "A weather model has brought nothing for three mornings. Forecasts go on "
@@ -1698,6 +1716,9 @@ msgstr "Saptandı"
 msgid "Deviation charge"
 msgstr "Sapma bedeli"
 
+msgid "Diagnostics"
+msgstr "Tanı"
+
 msgid "Diagnostics: %(calls)s request"
 msgid_plural "Diagnostics: %(calls)s requests"
 msgstr[0] "Tanı: %(calls)s istek"
@@ -1785,6 +1806,12 @@ msgstr "Vade günü"
 
 msgid "Duration"
 msgstr "Süre"
+
+msgid "ECMWF AIFS"
+msgstr "ECMWF AIFS"
+
+msgid "ECMWF IFS"
+msgstr "ECMWF IFS"
 
 msgid "ECMWF cloud layers"
 msgstr "ECMWF bulut katmanları"
@@ -1889,6 +1916,13 @@ msgstr "EPİAŞ veri toplama"
 
 msgid "EPİAŞ production connection"
 msgstr "EPİAŞ üretim bağlantısı"
+
+msgid ""
+"EPİAŞ recently paused or refused requests. Open Market collection to check "
+"whether sign-in was rejected or requests are retrying."
+msgstr ""
+"EPİAŞ istekleri duraklattı veya reddetti. Piyasa toplamadan giriş durumunu "
+"kontrol edin."
 
 msgid ""
 "EPİAŞ reported a different settlement ID for a plant. No settled production "
@@ -3500,6 +3534,9 @@ msgstr "Birden fazla piyasa birimi veya kuruluş eşleşti"
 msgid "My telephone: %(phone)s"
 msgstr "Telefonum: %(phone)s"
 
+msgid "NOAA GFS"
+msgstr "NOAA GFS"
+
 msgid "Name (if known)"
 msgstr "Ad soyad (biliniyorsa)"
 
@@ -5016,6 +5053,12 @@ msgstr ""
 msgid "Public record"
 msgstr "Kamusal kayıt"
 
+msgid "Public store is off."
+msgstr "Açık hava deposu kapalı."
+
+msgid "Public store paused until %(when)s UTC."
+msgstr "Açık hava deposu %(when)s UTC'ye kadar bekliyor."
+
 msgid "Published"
 msgstr "Siteye yansıdı"
 
@@ -5145,6 +5188,9 @@ msgstr[1] ""
 msgid "Recent activity"
 msgstr "Son etkinlikler"
 
+msgid "Recent history and diagnostics"
+msgstr "Son geçmiş ve tanı"
+
 msgid "Recent outcomes"
 msgstr "Son sonuçlar"
 
@@ -5188,6 +5234,9 @@ msgstr "İncelemeyi kaydet"
 #, python-format
 msgid "Record: %(day)s"
 msgstr "Kayıt: %(day)s"
+
+msgid "Recorded outcomes"
+msgstr "Kayıtlı sonuçlar"
 
 msgid "Records:"
 msgstr "Kayıtlar:"
@@ -5560,6 +5609,9 @@ msgstr "İptal edildi"
 msgid "Rights lost"
 msgstr "Yetki kalktı"
 
+msgid "Road hold: %(waits)s."
+msgstr "Bekleme: %(waits)s."
+
 msgid "Role"
 msgstr "Rol"
 
@@ -5579,6 +5631,12 @@ msgstr "Dönüş sınırı (°)"
 msgid "Row"
 msgstr "Satır"
 
+msgid "Run %(run)s UTC: %(error)s (last tried %(asked)s UTC)."
+msgstr "%(run)s UTC verisi: %(error)s (son deneme %(asked)s UTC)."
+
+msgid "Run %(run)s UTC: %(error)s."
+msgstr "%(run)s UTC verisi: %(error)s."
+
 msgid "Running"
 msgstr "Çalışıyor"
 
@@ -5593,6 +5651,10 @@ msgstr ""
 
 msgid "Same value repeated for hours"
 msgstr "Saatlerce tekrarlanan aynı değer"
+
+#, python-format
+msgid "Sampled %(when)s"
+msgstr "Örnek zamanı: %(when)s"
 
 msgid "Save"
 msgstr "Kaydet"
@@ -5694,9 +5756,6 @@ msgstr "Planlanan zaman"
 
 msgid "Scheduled for weather collection"
 msgstr "Hava verisi toplamaya alındı"
-
-msgid "Scheduled in the last 7 days"
-msgstr "Son 7 gün için planlanan"
 
 msgid "Scheduled work has stopped running."
 msgstr "Zamanlanmış işler durdu."
@@ -5937,6 +5996,9 @@ msgstr "Oturum açan kullanıcı:"
 
 msgid "Signed out"
 msgstr "Oturum kapatıldı"
+
+msgid "Silent"
+msgstr "Sessiz"
 
 #, python-format
 msgid "Since %(since)s"
@@ -7953,8 +8015,11 @@ msgid "Weather data for this location is still arriving"
 msgstr "Bu konumun hava verisi henüz geliyor"
 
 msgid ""
-"Weather data late on %(count)s mornings in the last 14 days: %(models)s"
-msgstr "Son 14 günde %(count)s sabah hava verisi geç geldi: %(models)s"
+"Weather data late on %(count)s mornings in the last 14 days (last: %(day)s):"
+" %(models)s"
+msgstr ""
+"Son 14 günde %(count)s sabah hava verisi geç geldi (son: %(day)s): "
+"%(models)s"
 
 msgid "Weather data ready; recording forecast details."
 msgstr "Hava verileri hazır; tahmin bilgileri kaydedilecek."
@@ -8138,9 +8203,6 @@ msgstr "Doğrulanmış eşlemesi olmayan"
 msgid "Without threshold or ceiling increase"
 msgstr "Eşik ve tavan artışı yok"
 
-msgid "Work is late"
-msgstr "İşler gecikti"
-
 msgid "Work is waiting for you"
 msgstr "Sizi bekleyen iş var"
 
@@ -8312,9 +8374,6 @@ msgstr[1] "%(count)s santralde"
 msgid "before %(end)s"
 msgstr "%(end)s öncesi"
 
-msgid "days held: %(days)s · late: %(late)s · missing: %(missing)s"
-msgstr "eldeki gün: %(days)s · geç gelen: %(late)s · eksik: %(missing)s"
-
 msgid "ends without a successor"
 msgstr "yerine yeni oran girilmeden sona eriyor"
 
@@ -8326,6 +8385,9 @@ msgstr "deneme verin ya da sona erdirin"
 
 msgid "is not final"
 msgstr "kesinleşmedi"
+
+msgid "last attempt interrupted"
+msgstr "son deneme yarıda kaldı"
 
 msgid "leaves %(time)s"
 msgstr "gidiş: %(time)s"
@@ -8356,6 +8418,21 @@ msgstr "kısmen veya tümüyle eski hava verisiyle: %(older)s"
 
 msgid "plant"
 msgstr "santral"
+
+msgid "provider refused request"
+msgstr "sağlayıcı isteği reddetti"
+
+msgid "rate limited (HTTP 429)"
+msgstr "istek sınırı aşıldı (HTTP 429)"
+
+msgid "renewal point refused"
+msgstr "yenileme noktası reddedildi"
+
+msgid "run not published yet"
+msgstr "henüz yayımlanmadı"
+
+msgid "service unavailable (HTTP 503)"
+msgstr "hizmet kullanılamıyor (HTTP 503)"
 
 #, python-format
 msgid "since %(day)s"

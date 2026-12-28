@@ -2,7 +2,16 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
 
-from django.db.models import BooleanField, Count, ExpressionWrapper, OuterRef, Q, QuerySet, Subquery
+from django.db.models import (
+    BooleanField,
+    Count,
+    ExpressionWrapper,
+    Min,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+)
 from django.db.models.functions import Coalesce
 
 from pyracast.hosted_weather.capacity import (
@@ -93,18 +102,34 @@ def history_budget(now: datetime) -> WeatherHistoryBudget:
     return WeatherHistoryBudget(entry, repair, guard, used, next_month_start(now))
 
 
-def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
+@dataclass(frozen=True, slots=True)
+class WeatherCountSplit:
+    counts: dict[str, int]
+    closed_refusal_alert: int
+    open_stopped_since: datetime | None = None
+
+
+def weather_count_split(conditions: dict[str, Q], now: datetime) -> WeatherCountSplit:
     # The service row makes the incident count independent of whether any feeds remain.
     points = current_point_feeds().order_by().values("mode")
     counts = {
         name: Coalesce(Subquery(points.filter(condition).annotate(n=Count("pk")).values("n")), 0)
         for name, condition in conditions.items()
     }
+    stopped_since = Subquery(
+        points.filter(status=WeatherFeedStatus.STOPPED)
+        .annotate(earliest=Min("stopped_at"))
+        .values("earliest")
+    )
     closings = closed_by_itself(OuterRef("pk"), now).order_by().values("service")
     services = {
         row.mode: row
         for row in WeatherService.objects.filter(mode__in=(Road.PAID, Road.FREE)).annotate(
             open_incidents=Count("weatherincident", filter=Q(weatherincident__status="open")),
+            open_incident_since=Min(
+                "weatherincident__opened_at", filter=Q(weatherincident__status="open")
+            ),
+            stopped_feed_since=stopped_since,
             closings=Coalesce(Subquery(closings.annotate(n=Count("pk")).values("n")), 0),
             **counts,
         )
@@ -113,15 +138,23 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
     service = paid if paid.in_use else services[Road.FREE]
     result = {name: int(getattr(service, name)) for name in conditions}
     condition = weather_credential_condition(service)
+    closed_refusal_alert = int(service.closings >= RETURNING_REFUSALS)
     result["weather_history_stopped"] = (
         result.get("weather_history_stopped", 0)
         + int(service.open_incidents)
-        + int(service.closings >= RETURNING_REFUSALS)
+        + closed_refusal_alert
         + int(bool(condition))
     )
     closed = service.open_incidents or condition
     result["weather_without_access"] = int(bool(closed and weather_refusal(Mode.PAID)))
-    return result
+    onsets = [
+        at for at in (service.open_incident_since, service.stopped_feed_since) if at is not None
+    ]
+    return WeatherCountSplit(result, closed_refusal_alert, min(onsets) if onsets else None)
+
+
+def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
+    return weather_count_split(conditions, now).counts
 
 
 def attention_conditions(now: datetime) -> dict[str, Q]:

@@ -108,7 +108,7 @@ from pyracast.method_forecasts.stop_judgement_runtime import regions_with_stops_
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
-    weather_counts,
+    weather_count_split,
 )
 from pyracast.notifications import outbox
 from pyracast.notifications.delivery_ends import MAY_HAVE_ARRIVED, OPEN_STATUSES, outages_unchecked
@@ -130,7 +130,7 @@ from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.orchestration.standing_faults import LASTING, standing_since
-from pyracast.orchestration.statement_share import heavy_share
+from pyracast.orchestration.statement_share import heavy_sample
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants.models import (
@@ -154,12 +154,14 @@ from pyracast.update_clock import (
     morning_of,
 )
 from pyracast.weather_centres.reads import (
+    console_silent_sources_sql,
     newest_arrived_runs,
     silent_condition,
     silent_sources,
     silent_sources_sql,
     watched_sources,
 )
+from pyracast.weather_centres.runs import Source
 
 logger = logging.getLogger(__name__)
 
@@ -921,14 +923,18 @@ def _scope_counts(
     scope: Scope, checks: Sequence[Check], window: Window
 ) -> tuple[sql.Composable, tuple[Any, ...]]:
     if scope == "weather_centres":
-        silent_sql, silent_params = silent_sources_sql(
-            window.now, watched_sources(sources_of(PRESENT_VERSION))
-        )
+        watched = watched_sources(sources_of(PRESENT_VERSION))
+        watchdog_sql, watchdog_params = silent_sources_sql(window.now, watched)
+        console_sql, console_params = console_silent_sources_sql(window.now, watched)
         return (
             sql.SQL(
-                "SELECT jsonb_build_object('weather_centre_silent', COUNT(*)) FROM ({}) AS _s"
-            ).format(silent_sql),
-            tuple(silent_params),
+                "SELECT jsonb_build_object("
+                "'weather_centre_silent', (SELECT COUNT(*) FROM ({}) AS _w), "
+                "'silent_weather_sources', COALESCE("
+                "(SELECT jsonb_agg(source ORDER BY source) FROM ({}) AS _c), '[]'::jsonb)"
+                ")"
+            ).format(watchdog_sql, console_sql),
+            (*watchdog_params, *console_params),
         )
     conditions = [item.condition(window) for item in checks]
     annotations: dict[str, Any] = {
@@ -1002,24 +1008,40 @@ def _weather_conditions(window: Window) -> dict[str, Q]:
     return conditions
 
 
-def _counts(window: Window) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
-    counts: dict[str, int] = weather_counts(_weather_conditions(window), window.now)
+def _counts_with_details(
+    window: Window,
+) -> tuple[
+    dict[str, int], dict[str, int], dict[str, int], int, datetime | None, tuple[Source, ...]
+]:
+    weather_split = weather_count_split(_weather_conditions(window), window.now)
+    raw: dict[str, Any] = dict(weather_split.counts)
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
     # independent of other scopes while reading them in one statement.
     statement, params = _counts_query(window)
     with connection.cursor() as cursor:
         cursor.execute(statement, params)
         for (row,) in cursor.fetchall():
-            counts.update(json.loads(row))
+            raw.update(json.loads(row))
+    silent_sources_found = tuple(
+        Source(source_id) for source_id in raw.get("silent_weather_sources", ())
+    )
     return (
-        {item.key: counts[item.key] for item in CHECKS},
+        {item.key: int(raw[item.key]) for item in CHECKS},
         {
-            item.key: counts[f"internal_{item.key}"]
+            item.key: int(raw[f"internal_{item.key}"])
             for item in CHECKS
             if item.scope not in _PLATFORM_SCOPES
         },
-        {item.key: counts[f"silent_{item.key}"] for item in CHECKS if item.customers_only},
+        {item.key: int(raw[f"silent_{item.key}"]) for item in CHECKS if item.customers_only},
+        weather_split.closed_refusal_alert,
+        weather_split.open_stopped_since,
+        silent_sources_found,
     )
+
+
+def _counts(window: Window) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    counts, internal, silent, _, _, _ = _counts_with_details(window)
+    return counts, internal, silent
 
 
 @dataclass(frozen=True)
@@ -1102,8 +1124,19 @@ class HealthReport:
     silent_counts: Mapping[str, int] = field(default_factory=dict)
     # The part of the last hour's database time that one statement took, when it was too much.
     heavy_statement: float | None = None
+    # When that database timing sample was recorded, shown in Operations diagnostics.
+    heavy_statement_taken_at: datetime | None = None
     # When each fault that still stands was first seen.
     since: Mapping[str, datetime] = field(default_factory=dict)
+    # Console-only split from the same weather aggregate: recently closed refusals stay in
+    # `counts["weather_history_stopped"]` for the public report, excluded from live warnings.
+    closed_weather_refusals: int = 0
+    # Earliest known onset from an open weather incident or stopped point feed, never from closed
+    # refusals recorded in HealthFault.
+    weather_stopped_since: datetime | None = None
+    # Watched sources currently silent by durable arrival evidence, read in the same aggregate.
+    silent_weather_sources: tuple[Source, ...] = ()
+    console_weather_centre_silent: int | None = None
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -1200,7 +1233,10 @@ def delivery_health(
 ) -> HealthReport:
     """A caller that goes on reading about the listed plants passes its `window`."""
     window = window or Window(now, lag)
-    counts, internal, silent = _counts(window)
+    counts, internal, silent, closed_weather_refusals, weather_stopped_since, silent_weather = (
+        _counts_with_details(window)
+    )
+    heavy_statement, heavy_taken_at = heavy_sample()
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
@@ -1209,6 +1245,11 @@ def delivery_health(
         silent_counts=silent,
         broker=broker,
         restore_hold=window.restore_hold,
-        heavy_statement=heavy_share(),
+        heavy_statement=heavy_statement,
+        heavy_statement_taken_at=heavy_taken_at,
         since=standing_since(),
+        closed_weather_refusals=closed_weather_refusals,
+        weather_stopped_since=weather_stopped_since,
+        silent_weather_sources=silent_weather,
+        console_weather_centre_silent=len(silent_weather),
     )
