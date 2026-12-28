@@ -24,7 +24,6 @@ const CONTRADICTION = {
     peak_mw: 9.8,
     remaining_cap_mw: 6.78,
     recorded_stations_out_count: 4 as number | null,
-    suggested_return_on: "2026-12-24",
 };
 
 async function mountSite(
@@ -297,7 +296,7 @@ test("admin sees contradiction on forecast, outages and plant list and answers H
         path: "/api/tenants/1/regions/11/plants/21/outages/71/resolve/",
         body: expect.objectContaining({
             expected_revision: 1,
-            ends_at: "2026-12-23T21:00:00.000Z",
+            ends_at: "2026-12-24T09:00:00.000Z",
             stations_back: [1, 2],
         }),
     });
@@ -322,7 +321,7 @@ test("Hepsi resolves all stations in one click", async ({ page }) => {
             path: "/api/tenants/1/regions/11/plants/21/outages/71/resolve/",
             body: expect.objectContaining({
                 expected_revision: 1,
-                ends_at: "2026-12-23T21:00:00.000Z",
+                ends_at: "2026-12-24T09:00:00Z",
             }),
         },
     ]);

@@ -353,24 +353,18 @@ async function site(
     return data;
 }
 
-async function expectReturnDays(
+async function expectReturnTime(
     form: Locator,
     language: "en" | "tr",
-    yesterday: string,
+    expected: string,
 ) {
     const en = language === "en";
-    const choice = (name: string) =>
-        form.getByRole("radio", { name, exact: true });
-    await expect(choice(en ? "Today" : "Bugün")).toBeFocused();
-    await expect(choice(en ? "Today" : "Bugün")).toBeChecked();
-    await expect(choice(en ? "Tomorrow" : "Yarın")).toBeVisible();
-    await choice(en ? "An earlier day" : "Daha önceki bir gün").check();
-    const day = form.getByLabel(
-        en ? "Back in service on" : "Devreye girdiği gün",
+    const field = form.getByLabel(
+        en ? "Day and time back in service" : "Devreye girdiği gün ve saat",
+        { exact: true },
     );
-    await expect(day).toHaveValue(yesterday);
-    await expect(day).toHaveAttribute("min", "2026-12-08");
-    await expect(day).toHaveAttribute("max", yesterday);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(expected);
 }
 
 for (const [language, width, role] of [
@@ -407,7 +401,7 @@ for (const [language, width, role] of [
             expect(
                 await scope
                     .locator(
-                        "button,input:not([type=radio]),label:has([type=radio]),textarea",
+                        "button,input:not([type=radio]):not([type=hidden]),label:has([type=radio]),textarea",
                     )
                     .evaluateAll((nodes) =>
                         nodes.every(
@@ -543,7 +537,7 @@ for (const [language, width, role] of [
             await page.reload();
             await expect(cardStill).toBeVisible();
             await cardReturn.click();
-            await expectReturnDays(record, language, "2026-12-27");
+            await expectReturnTime(record, language, "2026-12-28T15:00");
             await checkTargetsAndLayout(record);
             await record
                 .getByRole("button", {
@@ -603,7 +597,7 @@ for (const [language, width, role] of [
                 await checkTargetsAndLayout(container);
 
                 await containerBack.click();
-                await expectReturnDays(container, language, "2026-12-13");
+                await expectReturnTime(container, language, "2026-12-14T15:00");
                 await checkTargetsAndLayout(container);
                 await container
                     .getByRole("button", {
@@ -685,7 +679,7 @@ for (const [language, width, role] of [
             ),
         ).toBe(true);
         expect(Date.parse(String(body.ends_at))).toBe(
-            Date.parse("2026-12-13T21:00:00Z"),
+            Date.parse("2026-12-14T12:00:00Z"),
         );
         expect(body.expected_revision).toBe(1);
         if (!admin)
@@ -1750,8 +1744,8 @@ for (const role of ["admin", "viewer"] as const) {
                 await card(page, panel.title).getByText("Edit outage").click();
                 await endChoice(page, "given").check();
                 await page
-                    .getByLabel("Last day", { exact: true })
-                    .fill("2026-12-13");
+                    .getByLabel("End day and time", { exact: true })
+                    .fill("2026-12-14T00:00");
             }
             const gate = Promise.withResolvers<void>();
             const started = Promise.withResolvers<void>();
@@ -2083,7 +2077,9 @@ test("a repeated editor save recognises the recorded return and new title", asyn
     await card(page, panel.title).getByText("Edit outage").click();
     await writeTitle(page, "Panel service");
     await endChoice(page, "given").check();
-    await page.getByLabel("Last day", { exact: true }).fill("2026-12-13");
+    await page
+        .getByLabel("End day and time", { exact: true })
+        .fill("2026-12-14T00:00");
     const save = page.getByRole("button", { name: "Save", exact: true });
     await save.click();
     await expect(page.getByText("Outcome unknown")).toBeVisible();
@@ -2220,7 +2216,7 @@ for (const [language, role] of [
     ["tr", "admin"],
     ["en", "viewer"],
 ] as const)
-    test(`a station that failed today is reported back from tomorrow by the ${role}`, async ({
+    test(`a station that failed today is reported back at the current hour by the ${role}`, async ({
         page,
     }) => {
         const en = language === "en";
@@ -2236,12 +2232,13 @@ for (const [language, role] of [
             })
             .click();
         await expect(
-            record.getByText(
+            record.getByLabel(
                 en
-                    ? "It was out today, so it counts as in service from tomorrow."
-                    : "Bugün devre dışı kaldığı için yarından itibaren devrede sayılır.",
+                    ? "Day and time back in service"
+                    : "Devreye girdiği gün ve saat",
+                { exact: true },
             ),
-        ).toBeVisible();
+        ).toHaveValue("2026-12-14T15:00");
         await expect(record.getByRole("radio")).toHaveCount(0);
         await expect(record.getByRole("checkbox")).toHaveCount(en ? 0 : 2);
         await expect(
@@ -2257,7 +2254,7 @@ for (const [language, role] of [
         await expect.poll(() => data.writes.length).toBe(1);
         const { body } = data.writes[0]!;
         expect(Date.parse(String(body.ends_at))).toBe(
-            Date.parse("2026-12-14T21:00:00Z"),
+            Date.parse("2026-12-14T12:00:00Z"),
         );
         expect(body).not.toHaveProperty("stations_back");
     });
@@ -2311,8 +2308,8 @@ for (const screen of ["forecast", "outages"] as const)
                 })
                 .check();
         await loss
-            .getByRole("radio", { name: "Tomorrow", exact: true })
-            .check();
+            .getByLabel("Day and time back in service", { exact: true })
+            .fill("2026-12-14T10:30");
         expect(await accessibilityViolations(page)).toEqual([]);
         await save.click();
         await expect.poll(() => data.writes.length).toBe(1);
@@ -2320,7 +2317,7 @@ for (const screen of ["forecast", "outages"] as const)
             path: "/api/tenants/1/regions/11/plants/21/outages/51/resolve/",
             body: {
                 expected_revision: 1,
-                ends_at: "2026-12-14T21:00:00.000Z",
+                ends_at: "2026-12-14T07:30:00.000Z",
                 stations_back: [3, 4],
             },
         });
@@ -2382,7 +2379,9 @@ test("a partial return that meets another one keeps its own stations", async ({
     expect(bodies[1]!.expected_revision).toBe(2);
 });
 
-test("tomorrow is counted from the day a return is sent", async ({ page }) => {
+test("a return form proposes the opening minute and submits an edited hour", async ({
+    page,
+}) => {
     const data = await site(page, "admin", "en");
     data.resting = true;
     await page.clock.setFixedTime(new Date("2026-12-14T20:59:00Z"));
@@ -2391,11 +2390,14 @@ test("tomorrow is counted from the day a return is sent", async ({ page }) => {
     await loss
         .getByRole("button", { name: "Back in service", exact: true })
         .click();
-    await loss.getByRole("radio", { name: "Tomorrow", exact: true }).check();
-    await page.clock.setFixedTime(new Date("2026-12-14T21:01:00Z"));
+    const field = loss.getByLabel("Day and time back in service", {
+        exact: true,
+    });
+    await expect(field).toHaveValue("2026-12-14T23:59");
+    await field.fill("2026-12-14T14:00");
     await loss.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => data.writes.length).toBe(1);
-    expect(data.writes[0]!.body.ends_at).toBe("2026-12-15T21:00:00.000Z");
+    expect(data.writes[0]!.body.ends_at).toBe("2026-12-14T11:00:00.000Z");
 });
 
 for (const screen of ["forecast", "outages"] as const) {
@@ -2409,14 +2411,11 @@ for (const screen of ["forecast", "outages"] as const) {
         await row
             .getByRole("button", { name: "Back in service", exact: true })
             .click();
-        await row
-            .getByRole("radio", { name: "An earlier day", exact: true })
-            .check();
-        const dayInput = row.getByLabel("Back in service on", {
+        const dayInput = row.getByLabel("Day and time back in service", {
             exact: true,
         });
         await expect(row.getByLabel(/Reason/)).toHaveCount(0);
-        await dayInput.fill("2026-12-10");
+        await dayInput.fill("2026-12-10T10:00");
         data.response = "lost";
         await row
             .getByRole("button", { name: "Send for approval", exact: true })
@@ -2431,7 +2430,7 @@ for (const screen of ["forecast", "outages"] as const) {
             ),
         );
         await expect(row.getByText(/Still so\?/)).toHaveCount(0);
-        await expect(dayInput).toHaveValue("2026-12-10");
+        await expect(dayInput).toHaveValue("2026-12-10T10:00");
 
         await row
             .getByRole("button", { name: "Send for approval", exact: true })
@@ -3214,16 +3213,16 @@ for (const language of ["en", "tr"] as const)
         await expect(
             region.getByText(
                 language === "en"
-                    ? "Inverter station 3 counts as in service again from today. Still out?"
-                    : "3 numaralı inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı mı?",
+                    ? "Inverter station 3 counts as in service again since 14 Dec 2026, 00:00. Still out?"
+                    : "3 numaralı inverter istasyonu 14 Aralık 2026, 00:00 itibarıyla yeniden devrede sayılıyor. Hâlâ devre dışı mı?",
                 { exact: true },
             ),
         ).toBeVisible();
         await expect(
             region.getByText(
                 language === "en"
-                    ? "Inverter stations 4, 5 count as in service again from today. Still out?"
-                    : "4, 5 numaralı inverter istasyonları bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı mı?",
+                    ? "Inverter stations 4, 5 count as in service again since 14 Dec 2026, 00:00. Still out?"
+                    : "4, 5 numaralı inverter istasyonları 14 Aralık 2026, 00:00 itibarıyla yeniden devrede sayılıyor. Hâlâ devre dışı mı?",
                 { exact: true },
             ),
         ).toBeVisible();

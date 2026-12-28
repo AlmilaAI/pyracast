@@ -198,11 +198,11 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(trWorkspace.ForecastUpdates.forecastUpdatingDay).toBe(
             "{day} tahmini güncelleniyor.",
         );
-        expect(enWorkspace.OpenLosses.backInServiceOn).toBe(
-            "Back in service on",
+        expect(enWorkspace.OpenLosses.backInServiceAt).toBe(
+            "Day and time back in service",
         );
-        expect(trWorkspace.OpenLosses.backInServiceOn).toBe(
-            "Devreye girdiği gün",
+        expect(trWorkspace.OpenLosses.backInServiceAt).toBe(
+            "Devreye girdiği gün ve saat",
         );
         expect(enWorkspace.OutageTiming?.cutoffHelp).toBeUndefined();
         expect(trWorkspace.OutageTiming?.cutoffHelp).toBeUndefined();
@@ -751,7 +751,9 @@ test.describe("Forecast update copy and offline contracts", () => {
             await effectChoice(page, "reduced_capacity").check();
             await endChoice(page, "unknown").check();
             await writeTitle(page, "Inverter loss");
-            await page.getByLabel("Start", { exact: true }).fill("2026-09-20");
+            await page
+                .getByLabel("Start", { exact: true })
+                .fill("2026-09-20T00:00");
             await page
                 .getByLabel("Panel capacity still in service (MWp)")
                 .fill("4");
@@ -1281,13 +1283,13 @@ test.describe("Forecast update copy and offline contracts", () => {
         await lossesRegion
             .getByRole("button", { name: "Back in service", exact: true })
             .click();
-        await lossesRegion
-            .getByRole("radio", { name: "An earlier day", exact: true })
-            .check();
-        const returnInput = lossesRegion.getByLabel("Back in service on", {
-            exact: true,
-        });
-        await returnInput.fill("2026-10-25");
+        const returnInput = lossesRegion.getByLabel(
+            "Day and time back in service",
+            {
+                exact: true,
+            },
+        );
+        await returnInput.fill("2026-10-25T00:00");
         const returnSubmit = lossesRegion
             .locator("form")
             .getByRole("button", { name: "Save", exact: true });

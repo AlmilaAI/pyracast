@@ -1708,8 +1708,6 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at: string | null;
-            starts_by_day: boolean;
-            ends_by_day: boolean;
             /** Format: double */
             available_mw: number | null;
             /** Format: double */
@@ -3027,8 +3025,6 @@ export interface components {
             /** Format: double */
             remaining_cap_mw: number;
             recorded_stations_out_count: number | null;
-            /** Format: date */
-            suggested_return_on: string;
         };
         /**
          * @description * `still_so` - Still so

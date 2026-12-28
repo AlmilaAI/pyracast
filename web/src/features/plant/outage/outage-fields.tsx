@@ -77,12 +77,7 @@ export function outageValues(
         effect === "stations_out"
             ? data.getAll("stations_out").map(Number)
             : [];
-    const { starts_at, ends_at, further } = statedPeriods(
-        data,
-        isPartial(effect),
-        timezone,
-        t,
-    );
+    const { starts_at, ends_at, further } = statedPeriods(data, timezone, t);
     if (effect === "stations_out" && !stations.length)
         throw new ApiError(t("chooseStations"), {
             fields: { stations_out: t("chooseStations") },
@@ -355,10 +350,10 @@ function Remarks({
 // The period as it stands on the form; without an end the outage goes on.
 type FormPeriod = { starts: string; ends: string; ahead: boolean };
 
-function formPeriod(state: PeriodState, partial: boolean): FormPeriod {
+function formPeriod(state: PeriodState): FormPeriod {
     const [first] = state.entries;
     if (!first) return { starts: "", ends: "", ahead: false };
-    const { starts_at, ends_at } = currentPeriod(first, state, partial);
+    const { starts_at, ends_at } = currentPeriod(first, state);
     const ahead = !!starts_at && isAhead(starts_at);
     return {
         starts: starts_at,
@@ -488,7 +483,7 @@ export function OutageFields({
     const [chosenEffect, setChosenEffect] = useState<Effect>();
     const effect = chosenEffect ?? candidate?.effect ?? opened.effect;
     const partial = isPartial(effect);
-    const period = formPeriod(periods, partial);
+    const period = formPeriod(periods);
     const [chosenKind, setChosenKind] = useState(opened.kind);
     const kind =
         chosenKind ??
@@ -540,7 +535,6 @@ export function OutageFields({
                     (period.ahead || stopHours.length > 1)
                 }
                 leftOut={requestsOne ? stopHours.slice(1) : []}
-                firstDay={ceilings?.rows.at(-1)?.first_day}
                 backdated={!candidate}
             />
             <Select

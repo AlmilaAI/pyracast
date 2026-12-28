@@ -269,7 +269,6 @@ test("some stations back from tomorrow: the page says what follows and keeps who
         await card
             .getByRole("checkbox", { name: `İstasyon ${number}`, exact: true })
             .uncheck();
-    await card.getByRole("radio", { name: "Yarın", exact: true }).check();
     await card.getByRole("button", { name: "Kaydet", exact: true }).click();
 
     await expect(page.getByRole("main").locator(".notice p")).toHaveText([

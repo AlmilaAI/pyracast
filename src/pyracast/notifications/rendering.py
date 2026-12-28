@@ -318,6 +318,42 @@ def _stated_end_text(prompt: OpenLossPrompt, timezone: str | None) -> str:
     return f"{since_day_text(end.date())} {end:%H:%M}"
 
 
+def _ran_over_partial_line(prompt: OpenLossPrompt, timezone: str | None) -> str:
+    by_day = prompt.stated_end is None or _ended_at_midnight(prompt, timezone)
+    moment = "" if by_day else _stated_end_text(prompt, timezone)
+    if prompt.effect == OutageEffect.REDUCED_CAPACITY:
+        if by_day:
+            return _("All panels count as in service again from today. Still out?")
+        return _("All panels count as in service again since %(moment)s. Still out?") % {
+            "moment": moment
+        }
+    if prompt.stations_out:
+        if by_day:
+            return ngettext(
+                "Inverter station %(numbers)s counts as in service again from today. Still out?",
+                "Inverter stations %(numbers)s count as in service again from today. Still out?",
+                len(prompt.stations_out),
+            ) % {"numbers": _station_numbers(prompt.stations_out)}
+        return ngettext(
+            "Inverter station %(numbers)s counts as in service again since %(moment)s. Still out?",
+            "Inverter stations %(numbers)s count as in service again since %(moment)s. Still out?",
+            len(prompt.stations_out),
+        ) % {"numbers": _station_numbers(prompt.stations_out), "moment": moment}
+    if prompt.stations_out_count is None:
+        raise ValueError("Invalid ran-over open-loss prompt.")
+    if by_day:
+        return ngettext(
+            "%(count)d inverter station counts as in service again from today. Still out?",
+            "%(count)d inverter stations count as in service again from today. Still out?",
+            prompt.stations_out_count,
+        ) % {"count": prompt.stations_out_count}
+    return ngettext(
+        "%(count)d inverter station counts as in service again since %(moment)s. Still out?",
+        "%(count)d inverter stations count as in service again since %(moment)s. Still out?",
+        prompt.stations_out_count,
+    ) % {"count": prompt.stations_out_count, "moment": moment}
+
+
 def _loss_line(
     prompt: OpenLossPrompt,
     units: DisplayUnits,
@@ -354,21 +390,8 @@ def _loss_line(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
         ) % {"day": day, "time": prompt.since_clock}
     if prompt.question == OpenLossQuestionKind.RAN_OVER:
-        if prompt.effect == OutageEffect.REDUCED_CAPACITY:
-            return _("All panels count as in service again from today. Still out?")
-        if prompt.stations_out:
-            return ngettext(
-                "Inverter station %(numbers)s counts as in service again from today. Still out?",
-                "Inverter stations %(numbers)s count as in service again from today. Still out?",
-                len(prompt.stations_out),
-            ) % {"numbers": _station_numbers(prompt.stations_out)}
-        if prompt.stations_out_count is None:
-            raise ValueError("Invalid ran-over open-loss prompt.")
-        return ngettext(
-            "%(count)d inverter station counts as in service again from today. Still out?",
-            "%(count)d inverter stations count as in service again from today. Still out?",
-            prompt.stations_out_count,
-        ) % {"count": prompt.stations_out_count}
+        return _ran_over_partial_line(prompt, timezone)
+    since = f"{day}{NBSP}{prompt.since_clock}" if prompt.since_clock else day
     counted = None if tomorrow_state is None else tomorrow_state.counts_loss(prompt)
     if prompt.effect == OutageEffect.STATIONS_OUT and counted is not None:
         template = (
@@ -376,14 +399,14 @@ def _loss_line(
             if counted
             else _("%(stations)s out since %(day)s, not counted as out for tomorrow. Still out?")
         )
-        return template % {"day": day, "stations": _station_subject(prompt)}
+        return template % {"day": since, "stations": _station_subject(prompt)}
     state = _loss_state(prompt, units)
     question = (
         _("%(state)s since %(day)s. Still out?")
         if prompt.effect == OutageEffect.STATIONS_OUT
         else _("%(state)s since %(day)s. Still so?")
     )
-    return question % {"day": day, "state": state}
+    return question % {"day": since, "state": state}
 
 
 def _loss_prompt(

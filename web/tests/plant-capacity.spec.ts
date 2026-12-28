@@ -1363,9 +1363,9 @@ test("the outage panel ceiling follows the capacity in force on the plant-local 
     await effectChoice(page, "reduced_capacity").check();
     const start = page.getByLabel("Start", { exact: true });
     const panels = page.getByLabel("Panel capacity still in service (MWp)");
-    await start.fill("2025-11-01");
+    await start.fill("2025-11-01T00:00");
     await expect(panels).toHaveAttribute("max", "121.08");
-    await start.fill("2026-12-10");
+    await start.fill("2026-12-10T00:00");
     await expect(panels).toHaveAttribute("max", "130.48");
 });
 

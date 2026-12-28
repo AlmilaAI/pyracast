@@ -1,7 +1,7 @@
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -134,9 +134,16 @@ def stated_before_its_end(row: PlantIncident, suffix: Sequence[IncidentRevision]
     )
 
 
+def _stated_at(revision: IncidentRevision) -> datetime:
+    """When the loss was stated: the proposal time for an approved request, else stored time."""
+    with decoding("incident_revision", revision.pk):
+        stated = decode_moment(decode_recorded(revision).get("stated_at"))
+    return stated or revision.created_at
+
+
 def _foretold(suffix: Sequence[IncidentRevision], ends_at: datetime, *, planned: bool) -> bool:
     """A report may be approved, and so stored, only after the end it foretold."""
-    return suffix[-1].created_at < ends_at or (planned and suffix[-1].revision == 1)
+    return _stated_at(suffix[-1]) < ends_at or (planned and suffix[-1].revision == 1)
 
 
 def _asked_since(now: datetime, zone: ZoneInfo) -> datetime:
@@ -181,7 +188,8 @@ def _concerned(
                 if _may_still_stand(row.starts_at, row.ends_at, row.created_at, lately):
                     concerned[row.pk] = row, frozenset()
             elif row.effect == OutageEffect.REDUCED_CAPACITY:
-                concerned[row.pk] = row, frozenset()
+                if _panels_back(lately, row.ends_at):
+                    concerned[row.pk] = row, frozenset()
             elif back := _stations_back(row.stations_out, lately, row.ends_at, now):
                 concerned[row.pk] = row, back
     return concerned
@@ -203,6 +211,14 @@ def stops_plant(outage: RecordedOutage) -> bool:
     return outage.effect == OutageEffect.PLANT_STOPPED
 
 
+def _panels_back(lately: Iterable[RecordedOutage], ended_at: datetime) -> bool:
+    return not any(
+        row.effect == OutageEffect.REDUCED_CAPACITY
+        and (row.ends_at is None or row.ends_at > ended_at)
+        for row in lately
+    )
+
+
 def _stations_back(
     stations: Iterable[int],
     lately: Iterable[RecordedOutage],
@@ -210,14 +226,17 @@ def _stations_back(
     now: datetime,
 ) -> frozenset[int]:
     """Of stations whose outage ended, those the forecast counts on from then: no other record
-    holds them, and the plant has not stood ever since."""
+    holds them or ended later, and the plant has not stood ever since."""
 
     def outages_at(moment: datetime) -> list[RecordedOutage]:
         return [row for row in lately if in_force((row.starts_at, row.ends_at), moment)]
 
     if all(any(map(stops_plant, outages_at(moment))) for moment in (ended_at, now)):
         return frozenset()
-    return frozenset(stations).difference(*(row.stations_out for row in outages_at(ended_at)))
+    superseded = (
+        row.stations_out for row in lately if row.ends_at is None or row.ends_at > ended_at
+    )
+    return frozenset(stations).difference(*superseded)
 
 
 def loss_state_key(snapshot: Mapping[str, Any]) -> tuple[object, ...]:
@@ -661,6 +680,8 @@ def _recorded_loss_prompts(
             return True
         if loss.ends_at <= asked_since:
             return False
+        if loss.effect == OutageEffect.REDUCED_CAPACITY:
+            return _panels_back(lately(), loss.ends_at)
         return loss.effect != OutageEffect.PLANT_STOPPED or (
             loss.planned
             and _may_still_stand(loss.starts_at, loss.ends_at, loss.recorded_at, lately())
@@ -713,7 +734,9 @@ def _recorded_loss_prompts(
                 since=started.date(),
                 question=state.kind,
                 since_clock=(
-                    started.strftime("%H:%M") if loss.effect == OutageEffect.PLANT_STOPPED else None
+                    started.strftime("%H:%M")
+                    if loss.effect == OutageEffect.PLANT_STOPPED or started.time() != time.min
+                    else None
                 ),
                 panels_mwp=loss.panels_mwp,
                 stations_out_count=len(stations) or None,

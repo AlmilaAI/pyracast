@@ -1304,9 +1304,6 @@ msgstr "Devre dışı olan istasyonları seçin."
 msgid "Choose the verified basis"
 msgstr "Doğrulanmış esası seçin"
 
-msgid "Choose tomorrow or an earlier day."
-msgstr "Yarını veya daha önceki bir günü seçin."
-
 msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."
 msgstr[0] "En çok %(days)s gün seçebilirsiniz."
@@ -1326,9 +1323,6 @@ msgstr "Neyin çalışmayacağını seçin."
 
 msgid "Choose who does not want our emails."
 msgstr "E-postalarımızı kimin istemediğini seçin."
-
-msgid "Choose whole days for stations out or less panel capacity."
-msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler seçin."
 
 msgid "Choose yes or no."
 msgstr "Evet veya hayır seçin."

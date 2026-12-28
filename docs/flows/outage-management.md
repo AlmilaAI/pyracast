@@ -6,9 +6,9 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
 - Every outage states one effect: full outage, inverter stations out (within the station count), some panels out
   (the rest stored in MWp, entered in `dc_power`), or effect unknown. The reason names an untitled outage and
   follows the effect until a person chooses it. Periods are half-open, from the production start date on. Full and
-  unknown-effect outages cannot overlap each other, except a planned and a recorded one; partial ones cover whole
-  plant days and may overlap anything.
-- One form records them all with one end: day and hour (some stations or panels: the last whole day), or not known.
+  unknown-effect outages cannot overlap each other, except a planned and a recorded one; partial ones carry their
+  own start and end times and may overlap anything.
+- One form records them all with one end: day and hour, or not known; a single press sets a whole plant day.
   Nothing is preselected. Without an end it goes on; the forecast follows the end that stands.
 - An outage may start up to 14 days ahead; it then needs an end and a known effect. Future times are whole plant
   hours, the end at most a year ahead. The end of an outage already running is an estimate, that of a job entered
@@ -24,7 +24,7 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
 - Once a stated end has come, mail, Forecast and Outages ask that day and the next whether it is over. Silence
   counts as over. Not asked: the planned end of a full outage
   entered ahead, stations another record holds, a plant that stood since.
-- Daily capacity in service loses the panels behind each station out by its inverter-power share (else
+- Capacity in service loses the panels behind each station out by its inverter-power share (else
   equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep
   records within the row's stations and panels. Training per effect:
   [conventions](../FORECAST_METHOD.md#conventions); forecast:
@@ -40,13 +40,13 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   measured production after a stated end the one above.
 - The meter never ends a partial outage; it raises a question despite the seven-day rest
   (`partial_contradictions.py`): two consecutive daylight hours above 1.05 times what is left, on a
-  completed day after the loss began and was last stated. The first is the suggested return.
-  Open station losses count together; limits the loss does not lower, shared meters and invalid readings
-  do not. “None” holds until the loss changes.
+  completed day across the hours the record covers after it was last stated. The first hour is the
+  suggested return. Open station losses count together per hour; limits the loss does not lower,
+  shared meters and invalid readings do not. “None” holds until the loss changes.
 - Every write adds an immutable revision.
-- An outage without an end is asked about from the day after recording or change until its return: full outages
-  by day and hour, partial losses by first whole day in service. Without a question due, Forecast still offers
-  the return and a stated end to move. The plant list marks questions for administrators only.
+- An outage without an end is asked about from the day after recording or change until its return,
+  by day and hour (proposing now). Without a question due, Forecast still offers the return and a
+  stated end to move. The plant list marks questions for administrators only.
 - Reporting only some stations back (`stations_back`) atomically gives those an ended record from the
   same start and leaves the rest open, answered. A proposed return covers all.
 - “Still so” appends an `OpenLossAnswer` without changing the forecast, resting the question seven plant days. Any

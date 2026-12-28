@@ -358,7 +358,6 @@ def _record_stations(
     actor, plant = _locked_for_edit(access, tenant_id, region_id, plant_id)
     zone = plant.region.timezone
     first = local_day(starts_at, zone)
-    until = None if ends_at is None else local_day(ends_at, zone)
     latest = cast(PlantCapacity, _load_capacity(plant))
     before = capacity_rows(latest)
     if (asked := in_force(before, first)) is None:
@@ -374,7 +373,11 @@ def _record_stations(
     after = _without_repeats(
         [
             _with_stations(row, stated)
-            if row == asked or (first < row.first_day and (until is None or row.first_day < until))
+            if row == asked
+            or (
+                first < row.first_day
+                and (ends_at is None or local_day_bounds(row.first_day, zone)[0] < ends_at)
+            )
             else row
             for row in before
         ]
