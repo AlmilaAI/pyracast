@@ -169,48 +169,39 @@ def sliced_power_steps(
     return tuple(result)
 
 
+def _allocate_capped(total: float, weights: Sequence[float], caps: Sequence[float]) -> list[float]:
+    """Distribute `total` across arbitrary unequal-length pieces up to `caps`."""
+    n = len(caps)
+    energies = [0.0] * n
+    if total <= 0.0 or fsum(caps) <= 0.0:
+        return energies
+    free = [i for i in range(n) if caps[i] > 0.0]
+    remaining = total
+    while free:
+        w_sum = fsum(weights[i] for i in free)
+        basis = weights if w_sum > 0.0 else caps
+        b_sum = w_sum if w_sum > 0.0 else fsum(caps[i] for i in free)
+        hit = [i for i in free if remaining * (basis[i] / b_sum) > caps[i]]
+        if not hit:
+            for i in free:
+                energies[i] = remaining * (basis[i] / b_sum)
+            break
+        for i in hit:
+            energies[i] = caps[i]
+        free = [i for i in free if i not in hit]
+        remaining = max(0.0, fsum([total, *(-energies[i] for i in range(n) if i not in free)]))
+    return energies
+
+
 def _split_quarter_interval(
     q_step: PowerInterval,
     overlaps: Sequence[tuple[datetime, datetime, float, float, float]],
 ) -> list[PowerInterval]:
     if q_step.power_mw is None:
         return [q_step]
-    target_energy = q_step.power_mw / 4.0
     caps = [limit * (seconds / 3600.0) for _, _, seconds, _, limit in overlaps]
     weights = [(seconds / 3600.0) * power for _, _, seconds, power, _ in overlaps]
-    if fsum(weights) <= 0.0:
-        weights = list(caps)
-    if fsum(weights) <= 0.0:
-        return [PowerInterval(s, e, 0.0) for s, e, _, _, _ in overlaps]
-    energies = [0.0] * len(overlaps)
-    fixed = [False] * len(overlaps)
-    remaining = target_energy
-    while True:
-        free = [i for i, is_fixed in enumerate(fixed) if not is_fixed]
-        if not free:
-            break
-        w_sum = fsum(weights[i] for i in free)
-        if w_sum <= 0.0:
-            w_sum = fsum(caps[i] for i in free)
-            share_weights = [caps[i] for i in free]
-        else:
-            share_weights = [weights[i] for i in free]
-        if w_sum <= 0.0:
-            break
-        clipped = False
-        for i, w in zip(free, share_weights, strict=True):
-            value = remaining * (w / w_sum)
-            if value > caps[i] > 0.0:
-                energies[i] = caps[i]
-                fixed[i] = True
-                clipped = True
-            else:
-                energies[i] = value
-        if not clipped:
-            break
-        remaining = max(
-            0.0, fsum([target_energy, *(-energies[i] for i in range(len(overlaps)) if fixed[i])])
-        )
+    energies = _allocate_capped(q_step.power_mw / 4.0, weights, caps)
     return [
         PowerInterval(s, e, energy / (seconds / 3600.0))
         for (s, e, seconds, _, _), energy in zip(overlaps, energies, strict=True)

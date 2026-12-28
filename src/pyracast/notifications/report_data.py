@@ -303,7 +303,7 @@ def _recorded_outages(plant_id: int, zones: Mapping[date, str], known_at: dateti
     )
 
 
-def _plant_back_at(
+def plant_back_at(
     overlays: Iterable[IncidentEvidence], known_at: datetime, before: datetime
 ) -> datetime | None:
     """When the plant that stands at `known_at` counts as running again; None from `before` on. A
@@ -397,7 +397,7 @@ def report_context(
         ],
     )
     if outages_read and tomorrow in issues:
-        back_at = _plant_back_at(
+        back_at = plant_back_at(
             chain.from_iterable(known.stops for known in known_by_day.values()),
             known_at,
             local_day_bounds(tomorrow, timezone)[1],

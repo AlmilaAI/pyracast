@@ -628,11 +628,10 @@ def test_quarter_payload_handles_polar_night_incomplete_flags_and_rejects_bad_ho
         )
 
 
-def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_per_quarter_caps_weights_and_fallbacks_in_unified_allocator() -> None:
     from math import fsum
 
+    from pyracast.forecast_method import quarters as qm
     from pyracast.plants import quarter_forecast as qf
 
     # copy_hourly_day_totals with incomplete hourly/daylight keeps None totals untouched.
@@ -670,7 +669,29 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
     )
     assert empty.shape == (0, 4)
 
-    # Sunrise split hour where lit quarters carry zero weight hits `combined.sum() <= 0.0` fallback.
+    # Validation rejects malformed quarter_caps_mw and quarter_weights.
+    one_hour = np.array([np.datetime64("2026-06-21T09:00:00", "s")])
+    one_energy = np.array([4.0], dtype=np.float64)
+    with pytest.raises(ValueError, match="Quarter caps"):
+        qm.quarter_energies(
+            site,
+            facts,
+            layout,
+            one_hour,
+            one_energy,
+            quarter_caps_mw=np.array([[11.0, 10.0, 10.0, 10.0]], dtype=np.float64),
+        )
+    with pytest.raises(ValueError, match="Quarter weights"):
+        qm.quarter_energies(
+            site,
+            facts,
+            layout,
+            one_hour,
+            one_energy,
+            quarter_weights=np.array([[-1.0, 1.0, 1.0, 1.0]], dtype=np.float64),
+        )
+
+    # Sunrise split hour where lit quarters carry zero weight falls back to quarter_weights.
     sunrise = np.array([np.datetime64("2026-06-21T02:00:00", "s")])
     sunrise_out = qf.capped_quarter_energies(
         site,
@@ -684,112 +705,56 @@ def test_capped_quarter_allocation_edge_cases_and_exact_ulp_fallback(
     )
     assert fsum(sunrise_out[0]) == pytest.approx(0.4)
 
-    # _normalize_capped_weights falls back to lit, then cap_q.
-    lit = np.array([True, True, False, False])
-    dark = np.array([False, False, False, False])
-    caps = np.array([2.0, 2.0, 2.0, 2.0])
-    np.testing.assert_allclose(
-        qf._normalize_capped_weights(np.zeros(4), caps, lit), [0.5, 0.5, 0.0, 0.0]
+    # Rounding bump when summed quarter caps fall slightly below hourly energy.
+    bumped = qf.capped_quarter_energies(
+        site,
+        facts,
+        layout,
+        one_hour,
+        np.array([8.0], dtype=np.float64),
+        np.array([10.0], dtype=np.float64),
+        quarter_caps_mw=np.array([[7.999999, 7.999999, 7.999999, 7.999999]], dtype=np.float64),
     )
-    np.testing.assert_allclose(
-        qf._normalize_capped_weights(np.zeros(4), caps, dark), [0.25, 0.25, 0.25, 0.25]
-    )
+    assert fsum(bumped[0]) == pytest.approx(8.0)
 
-    # _allocate_capped_quarters: zero energy, cap_sum < hour_energy, and cap clipping.
-    assert qf._allocate_capped_quarters(0.0, np.ones(4), caps, lit).tolist() == [0.0, 0.0, 0.0, 0.0]
-    scaled = qf._allocate_capped_quarters(
-        10.0, np.ones(4), np.array([2.0, 2.0, 2.0, 2.0]), np.ones(4, dtype=bool)
+    # Per-quarter caps with zero-cap quarters: masked weight fallbacks (active, lit, uniform).
+    all_lit = np.ones(4, dtype=np.bool_)
+    half_lit = np.array([True, True, False, False], dtype=np.bool_)
+    all_dark = np.zeros(4, dtype=np.bool_)
+    zero_first_caps = np.array([0.0, 8.0, 8.0, 8.0], dtype=np.float64)
+    q_active = qm._allocate_hour(3.0, np.array([0.5, 0.25, 0.25, 0.0]), all_lit, zero_first_caps)
+    assert q_active.tolist() == [0.0, 1.5, 1.5, 0.0]
+    q_lit_fallback = qm._allocate_hour(
+        1.5, np.array([1.0, 0.0, 0.0, 0.0]), half_lit, zero_first_caps
     )
-    assert fsum(scaled) == pytest.approx(10.0)
-    # Clip 1 quarter leaving 3 free, then clip 2 more leaving 1 free.
-    clipped_multi = qf._allocate_capped_quarters(
-        6.0,
-        np.array([10.0, 1.0, 1.0, 1.0]),
-        np.array([1.0, 2.5, 2.5, 2.5]),
-        np.ones(4, dtype=bool),
+    assert q_lit_fallback.tolist() == [0.0, 1.5, 0.0, 0.0]
+    q_uniform_fallback = qm._allocate_hour(
+        3.0, np.array([1.0, 0.0, 0.0, 0.0]), all_dark, zero_first_caps
     )
-    assert clipped_multi[0] == 1.0
-    assert fsum(clipped_multi) == 6.0
-    clipped_one = qf._allocate_capped_quarters(
-        5.0,
-        np.array([10.0, 10.0, 10.0, 1.0]),
-        np.array([1.0, 1.0, 1.0, 3.0]),
-        np.ones(4, dtype=bool),
-    )
-    assert clipped_one.tolist() == [1.0, 1.0, 1.0, 2.0]
-    # Clip all free quarters via floating overflow triggers `not any(free)` break.
-    tiny = np.array([1.0, 1.0, 1.0, 1.0])
-    assert (
-        qf._allocate_capped_quarters(4.0, tiny, tiny, np.ones(4, dtype=bool)).tolist() == [1.0] * 4
-    )
+    assert q_uniform_fallback.tolist() == [0.0, 1.0, 1.0, 1.0]
+    assert qm._allocate_hour(
+        1.0, np.ones(4) / 4.0, all_lit, np.zeros(4, dtype=np.float64)
+    ).tolist() == [0.0, 0.0, 0.0, 0.0]
 
-    # _repair_capped_residual: skips fixed/zero/dark and handles out-of-cap fallback.
-    bad = np.array([0.5, 1.0, 0.0, 0.2])
-    repaired = qf._repair_capped_residual(
-        bad,
-        2.0,
-        np.array([True, False, False, False]),
-        np.array([True, True, False, False]),
-        np.array([1.0, 1.2, 0.0, 1.0]),
+    # Per-quarter caps with ULP fallback covering zero-weight lit and dark fallbacks.
+    ulp_lit = qm._exact_ulp_allocate(
+        1.5,
+        np.array([1.0, 0.0, 0.0, 0.0]),
+        half_lit,
+        np.array([0.0, 2.0, 2.0, 2.0], dtype=np.float64),
     )
-    assert np.array_equal(repaired, bad)
-    # Residual repair when fsum(trial) != hour_energy still returns safely.
-    monkeypatch.setattr(qf, "fsum", lambda vals: 0.0 if len(vals) == 4 else 1.0)
-    assert np.array_equal(
-        qf._repair_capped_residual(
-            np.array([1.0, 1.0, 1.0, 1.0]),
-            1.0,
-            np.zeros(4, dtype=bool),
-            np.ones(4, dtype=bool),
-            np.array([2.0, 2.0, 2.0, 2.0]),
-        ),
-        np.array([1.0, 1.0, 1.0, 1.0]),
-    )
-    monkeypatch.undo()
-
-    # _exact_ulp_allocate_capped: zero weights, clipping, lit/dark fallbacks, and not-free break.
-    exact_zero_w = qf._exact_ulp_allocate_capped(
-        3.0, np.zeros(4), np.ones(4, dtype=bool), np.array([1.0, 1.0, 1.0, 1.0])
-    )
-    assert fsum(exact_zero_w) == 3.0
-    exact_clip_lit = qf._exact_ulp_allocate_capped(
+    assert ulp_lit.tolist() == [0.0, 1.5, 0.0, 0.0]
+    ulp_dark = qm._exact_ulp_allocate(
         3.0,
-        np.array([10.0, 0.0, 0.0, 0.0]),
-        np.array([True, True, False, False]),
-        np.array([1.0, 3.0, 3.0, 3.0]),
+        np.array([1.0, 0.0, 0.0, 0.0]),
+        all_dark,
+        np.array([0.0, 2.0, 2.0, 2.0], dtype=np.float64),
     )
-    assert exact_clip_lit[0] == 1.0
-    assert exact_clip_lit[1] == 2.0
-    assert exact_clip_lit[2] == 0.0
-    exact_clip_dark = qf._exact_ulp_allocate_capped(
-        3.0,
-        np.array([10.0, 0.0, 0.0, 0.0]),
-        np.array([True, False, False, False]),
-        np.array([1.0, 2.0, 2.0, 2.0]),
-    )
-    assert exact_clip_dark[0] == 1.0
-    assert fsum(exact_clip_dark) == 3.0
-    exact_all_capped = qf._exact_ulp_allocate_capped(
-        4.0,
-        np.array([10.0, 10.0, 10.0, 10.0]),
-        np.ones(4, dtype=bool),
-        np.array([0.5, 0.5, 0.5, 0.5]),
-    )
-    assert exact_all_capped.tolist() == [0.5, 0.5, 0.5, 0.5]
-    exact_clip_weighted = qf._exact_ulp_allocate_capped(
+    assert ulp_dark.tolist() == [0.0, 1.0, 1.0, 1.0]
+    ulp_clip = qm._exact_ulp_allocate(
         3.0,
         np.array([10.0, 1.0, 1.0, 0.0]),
-        np.array([True, True, True, False]),
-        np.array([1.0, 2.0, 2.0, 0.0]),
+        np.array([True, True, True, False], dtype=np.bool_),
+        np.array([1.0, 2.0, 2.0, 0.0], dtype=np.float64),
     )
-    assert exact_clip_weighted.tolist() == [1.0, 1.0, 1.0, 0.0]
-    # Trigger _allocate_capped_quarters fallback to _exact_ulp_allocate_capped (line 175).
-    monkeypatch.setattr(qf, "_repair_capped_residual", lambda q, *_a: q)
-    # 3.7 with weights [1, 2, 3, 4] leaves a 1-ULP fsum residual in IEEE 754.
-    ulp_res = qf._allocate_capped_quarters(
-        3.7,
-        np.array([1.0, 2.0, 3.0, 4.0]),
-        np.array([2.0, 2.0, 2.0, 2.0]),
-        np.ones(4, dtype=bool),
-    )
-    assert fsum(ulp_res) == 3.7
+    assert ulp_clip.tolist() == [1.0, 1.0, 1.0, 0.0]

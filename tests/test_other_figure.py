@@ -1159,3 +1159,73 @@ def test_return_hour_states_defensive_branches_and_subhour_helpers(
 
     monkeypatch.setattr(of, "return_hour_states", boom)
     assert safe_return_hour_states(issue, None, base_result, known_open, now) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_stop_reopened_after_stated_end_passes_without_production_gets_return_hour_choice(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.models import IncidentKind
+    from pyracast.incidents.operations import save_incident
+    from pyracast.method_forecasts.open_stop_runtime import check_open_stops
+    from tests.support.production_changes import edit, write
+
+    _publish(morning)
+    plant = morning.facts.plant
+    today_start, _ = local_day_bounds(TODAY, ZONE)
+    stated_start = today_start + 9 * HOUR
+    stated_end = today_start + 11 * HOUR
+    before_end = today_start + 8 * HOUR
+    after_end = today_start + 14 * HOUR + timedelta(minutes=30)
+
+    monkeypatch.setattr("django.utils.timezone.now", lambda: before_end)
+    row = save_incident(
+        Member(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Planned inverter job",
+        notes="",
+        starts_at=stated_start,
+        ends_at=stated_end,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert row.ends_at == stated_end
+
+    # Stated end passes with zero daylight readings; meter reopens the stop as continuing.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: after_end)
+    write(
+        morning.system,
+        plant,
+        [edit(today_start + h * HOUR, 0.0, minutes=60) for h in range(9, 14)],
+    )
+    Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=after_end)
+    check_open_stops(after_end)
+    reopened = PlantIncident.objects.get(pk=row.pk)
+    assert reopened.ends_at is None
+    assert reopened.planned is False
+
+    # Tomorrow's Forecast export offers the reopened stop as a return-hour choice.
+    client = Client()
+    client.force_login(morning.system.member)
+    response = client.get(
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{plant.pk}/forecast/export/?date={TOMORROW.isoformat()}",
+        HTTP_ACCEPT_LANGUAGE="en",
+    )
+    assert response.status_code == 200
+    wb = load_workbook(BytesIO(response.content), data_only=False)
+    assert "Table" in wb.sheetnames
+    sheet = wb["Forecast"]
+    assert sheet["A6"].value == "Full outage"
+    assert sheet["D6"].value == "Start of day"
+    assert sheet["C11"].value == 0
+    assert str(sheet["D11"].value).startswith("=ROUND(SUM('Table'!")

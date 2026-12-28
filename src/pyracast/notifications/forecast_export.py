@@ -10,7 +10,7 @@ from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import ForecastMailUpdateStatus
 from pyracast.notifications.presentation import present_report
-from pyracast.notifications.report_data import ReportContext, ReportDay, _plant_back_at
+from pyracast.notifications.report_data import ReportContext, ReportDay, plant_back_at
 from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import DisplayUnitsPayload
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -107,7 +107,7 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
         raw_context["assumed_state"] = assumed
     update = cast(Mapping[str, Any] | None, outlook.get("forecast_update")) or {}
     if target_date >= today and not update.get("showing_as_issued"):
-        back_at = _plant_back_at(known_stops, now, local_day_bounds(target_date, timezone_name)[1])
+        back_at = plant_back_at(known_stops, now, local_day_bounds(target_date, timezone_name)[1])
         if back_at is not None:
             raw_context["plant_back_at"] = back_at.isoformat()
 

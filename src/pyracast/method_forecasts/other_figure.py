@@ -401,24 +401,24 @@ def _has_subhour_edge(losses: Iterable[PartialOutage], start: datetime, end: dat
     return False
 
 
+@dataclass(frozen=True, slots=True)
+class _DayOpenOutages:
+    start: datetime
+    end: datetime
+    day: DayWithoutLosses | None
+    counted: tuple[PartialOutage, ...]
+    raw_losses: Sequence[Outage]
+    full_stops: tuple[IncidentEvidence, ...]
+    all_outages: tuple[Outage, ...]
+    open_outages: tuple[Outage, ...]
+
+
 def _day_open_outages(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
     known: KnownOutages,
     now: datetime,
-) -> (
-    tuple[
-        datetime,
-        datetime,
-        DayWithoutLosses | None,
-        tuple[PartialOutage, ...],
-        Sequence[Outage],
-        tuple[IncidentEvidence, ...],
-        tuple[Outage, ...],
-        tuple[Outage, ...],
-    ]
-    | None
-):
+) -> _DayOpenOutages | None:
     configuration = cast(PlantConfiguration, issue.configuration)
     start, end = local_day_bounds(issue.target_date, configuration.timezone)
     if now >= start:
@@ -454,7 +454,16 @@ def _day_open_outages(
     )
     if not (1 <= len(open_outages) <= MAX_RETURN_HOUR_OUTAGES):
         return None
-    return start, end, day, counted, raw_losses, full_stops, all_outages, open_outages
+    return _DayOpenOutages(
+        start=start,
+        end=end,
+        day=day,
+        counted=counted,
+        raw_losses=raw_losses,
+        full_stops=full_stops,
+        all_outages=all_outages,
+        open_outages=open_outages,
+    )
 
 
 def _matching_precomputed(
@@ -503,30 +512,43 @@ def return_hour_states(
     resolved = _day_open_outages(issue, version, known, now)
     if resolved is None:
         return None
-    start, end, day, counted, raw_losses, full_stops, all_outages, open_outages = resolved
 
     version_id = None if version is None else version.pk
     res_minutes = int(shown["resolution_minutes"])
-    all_key = tuple(sorted(_outage_key(row) for row in all_outages if _covers(row, start, end)))
-    open_key = tuple(_outage_key(row) for row in open_outages)
+    all_key = tuple(
+        sorted(
+            _outage_key(row)
+            for row in resolved.all_outages
+            if _covers(row, resolved.start, resolved.end)
+        )
+    )
+    open_key = tuple(_outage_key(row) for row in resolved.open_outages)
     reused = _matching_precomputed(
         precomputed,
         identity=(issue.pk, version_id, res_minutes, all_key, open_key),
         shown=shown,
         over_result=over_result,
-        start=start,
+        start=resolved.start,
     )
     if reused is not None:
         return reused
 
-    open_set = set(open_outages)
-    fixed = tuple(row for row in all_outages if row not in open_set)
-    full_mask = (1 << len(open_outages)) - 1
-    active_partials = frozenset(_as_partial(row) for row in raw_losses if _covers(row, start, end))
-    counted_partials = frozenset(row for row in counted if _covers(row, start, end))
-    day_stops = tuple(row for row in full_stops if _covers(row, start, end))
+    open_set = set(resolved.open_outages)
+    fixed = tuple(row for row in resolved.all_outages if row not in open_set)
+    full_mask = (1 << len(resolved.open_outages)) - 1
+    active_partials = frozenset(
+        _as_partial(row)
+        for row in resolved.raw_losses
+        if _covers(row, resolved.start, resolved.end)
+    )
+    counted_partials = frozenset(
+        row for row in resolved.counted if _covers(row, resolved.start, resolved.end)
+    )
+    day_stops = tuple(
+        row for row in resolved.full_stops if _covers(row, resolved.start, resolved.end)
+    )
     can_reuse_shown = active_partials == counted_partials and not (
-        day_stops and _has_subhour_edge(counted_partials, start, end)
+        day_stops and _has_subhour_edge(counted_partials, resolved.start, resolved.end)
     )
 
     stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None
@@ -534,7 +556,7 @@ def return_hour_states(
     quarter_states: list[dict[str, float]] = []
     mask_zero_result: Mapping[str, Any] | None = None
     all_active_result: Mapping[str, Any] | None = None
-    for mask in range(1 << len(open_outages)):
+    for mask in range(1 << len(resolved.open_outages)):
         if mask == 0 and over_result is not None:
             result: Mapping[str, Any] = over_result
         elif mask == full_mask and can_reuse_shown:
@@ -545,7 +567,7 @@ def return_hour_states(
                 stored = (base_result, base_steps)
             active = [
                 *fixed,
-                *(outage for bit, outage in enumerate(open_outages) if (mask >> bit) & 1),
+                *(outage for bit, outage in enumerate(resolved.open_outages) if (mask >> bit) & 1),
             ]
             mask_stops = tuple(
                 row for row in active if isinstance(row, IncidentEvidence) and row.stops_plant
@@ -562,14 +584,14 @@ def return_hour_states(
                 stops=mask_stops,
                 resolution_minutes=res_minutes,
                 now=now,
-                day=day,
+                day=resolved.day,
                 stored=stored,
             )
         if mask == 0:
             mask_zero_result = result
         if mask == full_mask:
             all_active_result = result
-        hourly, quarters = _hourly_energy_map(result, start)
+        hourly, quarters = _hourly_energy_map(result, resolved.start)
         if hourly is None:
             return None
         hourly_states.append(hourly)
@@ -583,7 +605,7 @@ def return_hour_states(
     ):
         return None
     return ReturnHourStates(
-        outages=tuple(_open_item(row) for row in open_outages),
+        outages=tuple(_open_item(row) for row in resolved.open_outages),
         hourly_states=tuple(hourly_states),
         quarter_states=tuple(quarter_states),
     )
@@ -600,9 +622,8 @@ def prepare_return_hour_states(
     resolved = _day_open_outages(issue, version, known, now)
     if resolved is None:
         return None
-    start, end, _, _, _, _, all_outages, open_outages = resolved
     base_result, _, base_steps = issued_day(issue, version, resolution_minutes)
-    day_stops = tuple(row for row in known.stops if row.overlaps(start, end))
+    day_stops = tuple(row for row in known.stops if row.overlaps(resolved.start, resolved.end))
     scenario = stops_laid_on(issue, version, base_result, base_steps, day_stops, now)
     shown = result_to_act_on(base_result, scenario)
     states = return_hour_states(issue, version, shown, known, now)
@@ -613,9 +634,13 @@ def prepare_return_hour_states(
         version_id=None if version is None else version.pk,
         resolution_minutes=int(shown["resolution_minutes"]),
         all_outages=tuple(
-            sorted(_outage_key(row) for row in all_outages if _covers(row, start, end))
+            sorted(
+                _outage_key(row)
+                for row in resolved.all_outages
+                if _covers(row, resolved.start, resolved.end)
+            )
         ),
-        open_outages=tuple(_outage_key(row) for row in open_outages),
+        open_outages=tuple(_outage_key(row) for row in resolved.open_outages),
         states=states,
     )
 
