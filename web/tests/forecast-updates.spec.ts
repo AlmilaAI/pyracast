@@ -57,15 +57,11 @@ function sampleForecast(
         energy = 18.5,
         state = "none",
         updatedAt = null,
-        asIssuedAvailable = false,
-        showingAsIssued = false,
         slotAt = "2026-11-10T05:40:00Z",
     }: {
         energy?: number;
         state?: "none" | "updated" | "updating" | "failed";
         updatedAt?: string | null;
-        asIssuedAvailable?: boolean;
-        showingAsIssued?: boolean;
         slotAt?: string;
     } = {},
 ) {
@@ -78,8 +74,6 @@ function sampleForecast(
         forecast_update: {
             state,
             updated_at: updatedAt,
-            as_issued_available: asIssuedAvailable,
-            showing_as_issued: showingAsIssued,
         },
         selection: {
             mode: "auto",
@@ -126,18 +120,6 @@ test.describe("Forecast update copy and offline contracts", () => {
                 readFile("messages/tr/workspace.json", "utf8").then(JSON.parse),
             ]);
 
-        expect(enForecast.Forecast.asIssuedHeading).toBe(
-            "Forecast made at {when}",
-        );
-        expect(trForecast.Forecast.asIssuedHeading).toBe("{when} tahmini");
-        expect(enForecast.Forecast.showAsIssued).toBe(
-            "Show the {when} forecast",
-        );
-        expect(trForecast.Forecast.showAsIssued).toBe(
-            "{when} tahminini göster",
-        );
-        expect(enForecast.Forecast.showCurrent).toBe("Show current forecast");
-        expect(trForecast.Forecast.showCurrent).toBe("Güncel tahmini göster");
         expect(enForecast.Forecast.updatedAt).toBe("Updated {when}");
         expect(trForecast.Forecast.updatedAt).toBe("Güncellendi {when}");
         expect(enForecast.Forecast.updating).toBe("Updating");
@@ -162,18 +144,6 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toBeUndefined();
         expect(enForecast.ForecastPerformance.outage).toBe("Outage");
         expect(trForecast.ForecastPerformance.outage).toBe("Kesinti");
-        expect(enForecast.ForecastPerformance.reasons.full_outage).toBe(
-            "Outage",
-        );
-        expect(trForecast.ForecastPerformance.reasons.full_outage).toBe(
-            "Kesinti",
-        );
-        expect(
-            enForecast.ForecastPerformance.reasons.outage_impact_unknown,
-        ).toBe("Outage effect unknown");
-        expect(
-            trForecast.ForecastPerformance.reasons.outage_impact_unknown,
-        ).toBe("Kesinti etkisi bilinmiyor");
         expect(enWorkspace.ForecastUpdates.largeUpdateConfirm).toBe(
             "This change updates the forecasts of {count, number} days from {first} to {last}.",
         );
@@ -220,22 +190,17 @@ test.describe("Forecast update copy and offline contracts", () => {
         );
     });
 
-    test("past forecast shows plain as-of toggle without chip and switches between current and as-issued", async ({
-        page,
-    }) => {
+    test("past forecasts always show the current version", async ({ page }) => {
         await setupPlantApp(page, { role: "viewer", language: "en" });
         const requests: string[] = [];
         await page.route("**/api/**/plants/*/forecast/**", (route) => {
             const url = new URL(route.request().url());
             requests.push(url.search);
-            const asIssued = url.searchParams.get("as_issued") === "true";
             return route.fulfill({
                 json: sampleForecast("2026-11-10", {
-                    energy: asIssued ? 24.0 : 18.5,
+                    energy: 18.5,
                     state: "updated",
                     updatedAt: "2026-11-11T09:15:00Z",
-                    asIssuedAvailable: true,
-                    showingAsIssued: asIssued,
                     slotAt: "2026-11-09T05:40:00Z",
                 }),
             });
@@ -243,79 +208,12 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         await page.goto(`${plantPath}/forecast/?date=2026-11-10`);
         await expect(page.locator(".day-totals")).toContainText("18.50");
-        // No "Updated" or "Updating" chip on past days, and no repeated Forecast data line beside the link.
         await expect(
-            page.locator(".tag", { hasText: /Updated|Updating/ }),
+            page.getByRole("button", { name: /Show the .* forecast/ }),
         ).toHaveCount(0);
-        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
-        const toggle = page.getByRole("button", {
-            name: "Show the 9 Nov, 08:40 forecast",
-        });
-        await expect(toggle).toBeVisible();
-        await toggle.click();
-
-        await expect(page.locator(".day-totals")).toContainText("24.00");
-        await expect(
-            page.getByText("Forecast made at 9 Nov, 08:40", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("button", { name: "Show current forecast" }),
-        ).toBeVisible();
-        expect(
-            requests.some((search) => search.includes("as_issued=true")),
-        ).toBe(true);
-
-        // Changing the date resets the as-issued choice back to current.
-        await page.getByLabel("Day", { exact: true }).fill("2026-11-09");
-        await expect(
-            page.getByRole("button", {
-                name: "Show the 9 Nov, 08:40 forecast",
-            }),
-        ).toBeVisible();
-        expect(requests.at(-1)).not.toContain("as_issued=true");
-    });
-
-    test("the forecast as issued opens again after a newer issue arrived", async ({
-        page,
-    }) => {
-        await setupPlantApp(page);
-        let slotAt = "2026-11-11T04:00:00Z";
-        await page.route("**/api/**/plants/*/forecast/**", (route) =>
-            route.fulfill({
-                json: sampleForecast("2026-11-12", {
-                    state: "updated",
-                    updatedAt: "2026-11-11T08:42:00Z",
-                    asIssuedAvailable: true,
-                    showingAsIssued: route
-                        .request()
-                        .url()
-                        .includes("as_issued"),
-                    slotAt,
-                }),
-            }),
+        expect(requests.every((query) => !query.includes("as_issued"))).toBe(
+            true,
         );
-        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
-        await page
-            .getByRole("button", { name: "Show the 07:00 forecast" })
-            .click();
-        await expect(page.getByText("Forecast made at 07:00")).toBeVisible();
-        await page
-            .getByRole("button", { name: "Show current forecast" })
-            .click();
-        await expect(
-            page.getByRole("button", { name: "Show the 07:00 forecast" }),
-        ).toBeVisible();
-        slotAt = "2026-11-11T07:00:00Z";
-        await page.clock.setFixedTime(new Date("2026-11-11T12:01:00Z"));
-        await page.evaluate(() =>
-            document.dispatchEvent(
-                new Event("visibilitychange", { bubbles: true }),
-            ),
-        );
-        await page
-            .getByRole("button", { name: "Show the 10:00 forecast" })
-            .click();
-        await expect(page.getByText("Forecast made at 10:00")).toBeVisible();
     });
 
     test("ahead forecast shows Updating, Updated and retrying warning without reloading", async ({
@@ -330,7 +228,6 @@ test.describe("Forecast update copy and offline contracts", () => {
         await page.route("**/api/**/plants/*/forecast/**", (route) => {
             const url = new URL(route.request().url());
             const date = url.searchParams.get("date") ?? "2026-11-12";
-            const asIssued = url.searchParams.get("as_issued") === "true";
             const currentState = dateState[date] ?? "updating";
             const apiState =
                 currentState === "retrying" ? "failed" : currentState;
@@ -349,8 +246,6 @@ test.describe("Forecast update copy and offline contracts", () => {
                     energy: currentState === "updated" ? 16.0 : 20.0,
                     state: apiState,
                     updatedAt,
-                    asIssuedAvailable: currentState === "updated",
-                    showingAsIssued: asIssued,
                     slotAt: "2026-11-11T05:40:00Z",
                 }),
             });
@@ -371,7 +266,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             page.getByRole("button", {
                 name: "Show the 08:40 forecast",
             }),
-        ).toBeVisible();
+        ).toHaveCount(0);
 
         await dateInput.fill("2026-11-11");
         await expect(page.locator(".section-heading .fine").first()).toHaveText(
@@ -387,20 +282,13 @@ test.describe("Forecast update copy and offline contracts", () => {
         );
     });
 
-    test("the updated forecast and the version as sent are two files with two names", async ({
-        page,
-    }) => {
+    test("an updated file bears its update time", async ({ page }) => {
         await setupPlantApp(page);
         await page.route("**/api/**/plants/*/forecast/?**", (route) =>
             route.fulfill({
                 json: sampleForecast("2026-11-12", {
                     state: "updated",
                     updatedAt: "2026-11-11T08:42:00Z",
-                    asIssuedAvailable: true,
-                    showingAsIssued: route
-                        .request()
-                        .url()
-                        .includes("as_issued"),
                     slotAt: "2026-11-11T05:40:00Z",
                 }),
             }),
@@ -415,16 +303,9 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(await fileName()).toContain(
             "-2026-11-12-20261111T1142-generation",
         );
-        await page
-            .getByRole("button", { name: "Show the 08:40 forecast" })
-            .click();
-        await expect(page.getByText("Forecast made at 08:40")).toBeVisible();
-        expect(await fileName()).toContain(
-            "-2026-11-12-20261111T0840-generation",
-        );
     });
 
-    test("permanent refusal shows figure time, falls back to selection fetched_at, and past days suppress warnings", async ({
+    test("permanent refusal shows figure time, falls back to selection fetched_at, and stays visible on past days", async ({
         page,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "en" });
@@ -476,33 +357,31 @@ test.describe("Forecast update copy and offline contracts", () => {
             }),
         ).toBeVisible();
 
-        // A past day in another year suppresses update warnings, renders the year, and keeps zero-power hourly rows.
+        // A failed update on a past day retains the year and zero-power values.
         await dateInput.fill("2025-11-11");
         await expect(page.locator(".section-heading .fine").first()).toHaveText(
             "Tuesday 11 November 2025",
         );
-        await expect(page.locator(".notice.warning")).toHaveCount(0);
-        await expect(
-            page.getByText("Prepared 10 Nov, 08:45", { exact: true }),
-        ).toBeVisible();
+        await expect(page.locator(".notice.warning")).toHaveText(
+            "Could not update; showing the 08:40 forecast.",
+        );
+        await expect(page.locator(".day-totals")).toContainText("0.00");
     });
 
-    test("failed update owns the displayed time on as-issued views and a pending second update keeps the last committed time", async ({
+    test("failed update owns the displayed time and a pending second update keeps the last committed time", async ({
         page,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "en" });
         await page.route("**/api/**/plants/*/forecast/**", (route) => {
             const url = new URL(route.request().url());
             const date = url.searchParams.get("date") ?? "2026-11-12";
-            const asIssuedFailed = date === "2026-11-12";
+            const failedDay = date === "2026-11-12";
             const base = sampleForecast(date, {
-                energy: asIssuedFailed ? 24.0 : 18.5,
-                state: asIssuedFailed ? "failed" : "updating",
-                updatedAt: asIssuedFailed
+                energy: failedDay ? 24.0 : 18.5,
+                state: failedDay ? "failed" : "updating",
+                updatedAt: failedDay
                     ? "2026-11-11T05:45:00Z" // issued_at (08:45)
                     : "2026-11-11T07:15:00Z", // last committed_at (10:15)
-                asIssuedAvailable: true,
-                showingAsIssued: asIssuedFailed,
                 slotAt: "2026-11-11T05:40:00Z", // slot_at (08:40)
             });
             base.issue = {
@@ -520,7 +399,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(page.locator(".day-totals .tag")).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Show current forecast" }),
-        ).toBeVisible();
+        ).toHaveCount(0);
 
         await page.getByLabel("Day", { exact: true }).fill("2026-11-13");
         await expect(page.locator(".day-totals .tag")).toHaveText([
@@ -532,10 +411,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             page.getByRole("button", {
                 name: "Show the 08:40 forecast",
             }),
-        ).toBeVisible();
+        ).toHaveCount(0);
     });
 
-    test("comparison marks outage hours inline without differences or explanation prose", async ({
+    test("comparison marks outage hours beside the difference", async ({
         page,
     }) => {
         await mockHourlyComparison(page, "en", "viewer", () => {
@@ -560,7 +439,7 @@ test.describe("Forecast update copy and offline contracts", () => {
                         hours: [
                             comparisonHour(methodDate, 11, 0, 1.5, {
                                 outage: true,
-                                scored: false,
+                                scored: true,
                             }),
                             comparisonHour(methodDate, 12, 11.0, 10.0),
                         ],
@@ -577,77 +456,9 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toHaveCount(0);
         const rows = page.locator(".comparison-hours tbody tr");
         await expect(rows.nth(0)).toContainText("0.000");
-        await expect(rows.nth(0).locator("td").last()).toHaveText("Outage");
+        await expect(rows.nth(0).locator("th")).toContainText("Outage");
+        await expect(rows.nth(0).locator("td").last()).toContainText("1.500");
         await expect(rows.nth(1).locator("td").last()).toHaveText("+1.000");
-    });
-
-    test("comparison shows concise outage reasons without prose or admin help text", async ({
-        page,
-    }) => {
-        let mode: "full" | "unknown-full-day" = "full";
-        await mockHourlyComparison(page, "en", "admin", () => {
-            const base = hourlyComparison();
-            const day = base.days.find((row) => row.date === methodDate)!;
-            return {
-                ...base,
-                start_date: methodDate,
-                end_date: methodDate,
-                requested_days: 1,
-                compared_days: mode === "full" ? 1 : 0,
-                compared_intervals: mode === "full" ? 1 : 0,
-                forecast_error_total_mwh: mode === "full" ? 1.0 : null,
-                forecast_error_average_mwh: mode === "full" ? 1.0 : null,
-                days: [
-                    {
-                        ...day,
-                        reason:
-                            mode === "full" ? null : "outage_impact_unknown",
-                        compared_intervals: mode === "full" ? 1 : 0,
-                        forecast_error_total_mwh: mode === "full" ? 1.0 : null,
-                        forecast_error_average_mwh:
-                            mode === "full" ? 1.0 : null,
-                        hours:
-                            mode === "unknown-full-day"
-                                ? []
-                                : [
-                                      comparisonHour(methodDate, 11, 0, 0.0, {
-                                          outage: true,
-                                          scored: false,
-                                      }),
-                                      comparisonHour(
-                                          methodDate,
-                                          12,
-                                          11.0,
-                                          10.0,
-                                      ),
-                                  ],
-                    },
-                ],
-            };
-        });
-
-        await page.goto(
-            `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
-        );
-        await expect(
-            page
-                .locator(".comparison-hours tbody tr")
-                .first()
-                .locator("td")
-                .last(),
-        ).toHaveText("Outage");
-        await expect(
-            page.getByText("Hours of a recorded full outage are not scored."),
-        ).toHaveCount(0);
-
-        mode = "unknown-full-day";
-        await page.reload();
-        await expect(
-            page.getByText("Outage effect unknown", { exact: true }),
-        ).toBeVisible();
-        await expect(
-            page.getByText(/Enter the stations out or the panel capacity/),
-        ).toHaveCount(0);
     });
 
     for (const role of ["admin", "viewer"] as const) {
@@ -1033,72 +844,6 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(pastHtml).not.toContain("Updating");
     });
 
-    test("as-issued view resets when the displayed issue changes on the same date", async ({
-        page,
-    }) => {
-        await setupPlantApp(page, { role: "admin", language: "tr" });
-        let forecastId = 101;
-        let slotAt = "2026-11-09T05:40:00Z";
-        const queries: string[] = [];
-        await page.route("**/api/**/plants/*/forecast/**", (route) => {
-            const url = new URL(route.request().url());
-            queries.push(url.search);
-            const asIssued = url.searchParams.get("as_issued") === "true";
-            const base = sampleForecast("2026-11-10", {
-                energy: asIssued ? 24.0 : 18.5,
-                state: "updated",
-                updatedAt: "2026-11-11T09:15:00Z",
-                asIssuedAvailable: true,
-                showingAsIssued: asIssued,
-                slotAt,
-            });
-            return route.fulfill({
-                json: {
-                    ...base,
-                    selection: {
-                        ...base.selection,
-                        forecast_id: forecastId,
-                        options: [
-                            {
-                                forecast_id: 101,
-                                fetched_at: "2026-11-09T05:45:00Z",
-                                slot_at: "2026-11-09T05:40:00Z",
-                            },
-                            {
-                                forecast_id: 102,
-                                fetched_at: "2026-11-10T05:45:00Z",
-                                slot_at: "2026-11-10T05:40:00Z",
-                            },
-                        ],
-                    },
-                },
-            });
-        });
-
-        await page.goto(`${plantPath}/forecast/?date=2026-11-10`);
-        await page
-            .getByRole("button", {
-                name: "9 Kas, 08:40 tahminini göster",
-                exact: true,
-            })
-            .click();
-        await expect(
-            page.getByText("9 Kas, 08:40 tahmini", { exact: true }),
-        ).toBeVisible();
-
-        // Choosing another issue on the same date resets as-issued to current.
-        forecastId = 102;
-        slotAt = "2026-11-10T05:40:00Z";
-        await page.getByLabel("Tahmin saati").selectOption("102");
-        await expect(
-            page.getByRole("button", {
-                name: "10 Kas, 08:40 tahminini göster",
-                exact: true,
-            }),
-        ).toBeVisible();
-        expect(queries.at(-1)).not.toContain("as_issued=true");
-    });
-
     test("outage card return, cancel, edit and open-loss return handle >31-day confirmation, errors and past-range receipts", async ({
         page,
     }) => {
@@ -1425,8 +1170,6 @@ test.describe("Forecast update copy and offline contracts", () => {
             forecast_update: {
                 state,
                 updated_at: updatedAt,
-                as_issued_available: state === "updated",
-                showing_as_issued: false,
                 late,
             },
             result: {
@@ -1476,8 +1219,8 @@ test.describe("Forecast update copy and offline contracts", () => {
         let phase: "updating" | "late" | "updated" = "updating";
         await page.route("**/api/**/plants/*/forecast/**", (route) =>
             route.fulfill({
-                json:
-                    phase === "updated"
+                json: {
+                    ...(phase === "updated"
                         ? fullDayForecast(
                               "2026-11-12",
                               40,
@@ -1490,7 +1233,18 @@ test.describe("Forecast update copy and offline contracts", () => {
                               "updating",
                               null,
                               phase === "late",
-                          ),
+                          )),
+                    day_outages: [
+                        {
+                            effect: "grid_limit",
+                            starts_at: "2026-11-12T01:00:00+03:00",
+                            ends_at: "2026-11-12T03:00:00+03:00",
+                            stations_out: [],
+                            available_dc_mw: null,
+                            grid_limit_mw: 5,
+                        },
+                    ],
+                },
             }),
         );
 
@@ -1532,13 +1286,12 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toBeVisible();
         await copyBtn.click();
         expect(
-            await page.evaluate(
-                () =>
-                    (
-                        window as Window & { __copied?: string[] }
-                    ).__copied?.[0]?.split("\n")[12],
+            await page.evaluate(() =>
+                (window as Window & { __copied?: string[] }).__copied?.[0]
+                    ?.split("\n")
+                    .filter((_, i) => [1, 2, 12].includes(i)),
             ),
-        ).toBe("50,000");
+        ).toEqual(["0,000", "0,000", "50,000"]);
 
         // A new renewal (late: false, same updated_at) locks the unlocked figure again and clears the override.
         phase = "updating";
@@ -1562,13 +1315,12 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(excelBtn).toBeEnabled();
         await copyBtn.click();
         expect(
-            await page.evaluate(
-                () =>
-                    (
-                        window as Window & { __copied?: string[] }
-                    ).__copied?.[1]?.split("\n")[12],
+            await page.evaluate(() =>
+                (window as Window & { __copied?: string[] }).__copied?.[1]
+                    ?.split("\n")
+                    .filter((_, i) => [1, 2, 12].includes(i)),
             ),
-        ).toBe("40,000");
+        ).toEqual(["0,000", "0,000", "40,000"]);
     });
 
     test("failing or offline reads count as late, refreshing holds ahead exports with notice, and past Excel is never held", async ({
@@ -1820,7 +1572,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(page.getByText("Güncellendi 15:01")).toBeVisible();
     });
 
-    test("disabled as-issued query never resets the wait timer across fourteen minutes of responses", async ({
+    test("repeated forecast reads never reset the wait timer across fourteen minutes of responses", async ({
         page,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "tr" });
@@ -1836,7 +1588,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             const date =
                 new URL(route.request().url()).searchParams.get("date") ??
                 "2026-11-12";
-            // Vary energy on every response so ForecastSection re-renders alongside the disabled as-issued query.
+            // Vary energy on every response so ForecastSection re-renders.
             return route.fulfill({
                 json: fullDayForecast(
                     date,

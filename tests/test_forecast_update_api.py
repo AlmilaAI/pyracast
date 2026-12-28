@@ -36,7 +36,7 @@ def _client_get(rp: ReplayPlant, path: str, query: dict[str, str] | None = None)
     return dict(resp.json())
 
 
-def test_forecast_api_as_issued_toggle_qp_interval_display_changed_and_saved_days(
+def test_forecast_api_and_saved_days_withhold_unadjustable_partial_losses(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -144,16 +144,10 @@ def test_forecast_api_as_issued_toggle_qp_interval_display_changed_and_saved_day
     past_read_at = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     rp.at(past_read_at)
     past_current = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
-    assert past_current["forecast_update"]["state"] == "updated"
-    assert past_current["forecast_update"]["as_issued_available"] is True
-    assert past_current["forecast_update"]["showing_as_issued"] is False
-    assert past_current["result"]["energy_mwh"] == pytest.approx(modified["60"]["energy_mwh"])
-
-    past_as_issued = _client_get(rp, "forecast/", {"date": FIRST.isoformat(), "as_issued": "true"})
-    assert past_as_issued["forecast_update"]["showing_as_issued"] is True
-    assert past_as_issued["result"]["energy_mwh"] == pytest.approx(
-        issue.payloads["60"]["energy_mwh"]
-    )
+    assert past_current["forecast_update"]["state"] == "updating"
+    assert past_current["result"]["energy_mwh"] is None
+    hours = [item["energy_mwh"] for item in past_current["result"]["intervals"]]
+    assert hours == [0] * 9 + [None] * 6 + [0] * 9
 
 
 def test_empty_capacity_revision_preserves_dirty_debt_until_a_valid_revision(

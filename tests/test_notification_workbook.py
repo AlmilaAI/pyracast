@@ -1167,12 +1167,12 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
             "issue": SimpleNamespace(issued_at=t0),
         }
     ) == (ForecastMailUpdateStatus.FAILED, t0.isoformat())
-    assert _made_at({}, {"as_issued_available": True, "updated_at": t0.isoformat()}) == t0
-    assert _made_at({}, {"as_issued_available": True, "updated_at": t0}) == t0
+    assert _made_at({}, {"updated_at": t0.isoformat()}) == t0
+    assert _made_at({}, {"updated_at": t0}) == t0
     assert (
         _made_at(
             {"issue": SimpleNamespace(slot_at=t0)},
-            {"as_issued_available": True, "updated_at": None},
+            {"updated_at": None},
         )
         == t0
     )

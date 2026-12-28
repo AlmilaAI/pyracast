@@ -264,10 +264,6 @@ def test_issue_version_uses_its_own_recorded_inputs_for_latest_usable_production
     assert status == 200
     assert current["forecast_basis"]["latest_usable_production_day"] == "2026-11-25"
 
-    status, as_issued = _api_get(rp, "forecast/", {"date": FIRST.isoformat(), "as_issued": "true"})
-    assert status == 200
-    assert as_issued["forecast_basis"]["latest_usable_production_day"] == "2026-11-26"
-
     # Legacy issues without a complete pre-exclusion meter pin must merge original stop revisions
     # when reading a MethodIssueVersion (even when the version's own revision list is empty).
     from copy import copy

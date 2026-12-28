@@ -306,6 +306,9 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
         key = f"-3/{resolution}/auto"
         value = after["forecast"][key]["retrospective"]
         assert value["resolution_minutes"] == 60
+        assert after["forecast"][key]["figure_stamp"]
+        assert before["forecast"][key]["figure_stamp"] is None
+        after["forecast"][key]["figure_stamp"] = None
         after["forecast"][key]["retrospective"] = None
     assert after["forecast"] == before["forecast"]
     past, live = after["days"].pop("forecast")[:5], before["days"].pop("forecast")[5:]

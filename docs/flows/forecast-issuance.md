@@ -60,7 +60,7 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
 - Buyers share leases and rate limits; [account refusals](hosted-weather.md#point-feeds) stop history
   work, not morning fallbacks.
-- Live issues (`origin='live'`) stay immutable for mail and as-issued views; later outage or
+- Live issues (`origin='live'`) stay immutable for mail recovery and internal scoring. Later outage or
   capacity edits append `MethodIssueVersion` (or `MethodIssueRefusal`) from recorded weather and
   pre-exclusion meters without provider calls (same-day meters bounded before local midnight).
   [Past-day estimates](retrospective-values.md) (`origin='retrospective'`) replace atomically. Both

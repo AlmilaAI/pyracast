@@ -935,6 +935,14 @@ def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_
     assert day_paired["plan_state"] == "paired"
     assert day_paired["plan_matches_forecast"] == {"kind": "other", "forecast_time": "15:00"}
     assert day_paired["lower_error"] == "forecast"
+    [manual] = read.read(
+        "performance",
+        start_date=local_day(-1).isoformat(),
+        end_date=local_day(-1).isoformat(),
+        forecast_time="09:50",
+    )["days"]
+    assert manual["hours"][0]["forecast_energy_mwh"] == 20
+    assert manual["plan_matches_forecast"] == {"kind": "other", "forecast_time": "15:00"}
 
 
 @pytest.mark.parametrize(

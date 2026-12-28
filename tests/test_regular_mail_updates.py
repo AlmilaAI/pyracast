@@ -2622,9 +2622,8 @@ def test_combined_wait_recheck_and_database_error_isolation(
 
     # Open-loss refresh DatabaseError propagates cleanly out of _refresh_open_losses.
     MethodSlotJob.objects.all().delete()
-    tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 60), zone)
     monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
-    save_incident(
+    loss = save_incident(
         WorkspaceMember(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -2639,6 +2638,7 @@ def test_combined_wait_recheck_and_database_error_isolation(
         available_dc_mw=None,
     )
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 60), zone, loss)
     prepare_delivery(delivery, SLOT)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == tomorrow_issue.pk

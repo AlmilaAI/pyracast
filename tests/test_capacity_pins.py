@@ -155,15 +155,11 @@ def test_capacity_correction_preserves_issued_figures_and_recorded_input_digests
         assert before_update == {
             "state": "none",
             "updated_at": None,
-            "as_issued_available": False,
-            "showing_as_issued": False,
             "late": False,
         }
         assert after_update == {
             "state": "updating",
             "updated_at": None,
-            "as_issued_available": False,
-            "showing_as_issued": False,
             "late": False,
         }
         assert after_body == before_body

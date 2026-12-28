@@ -4,10 +4,9 @@
 
 - Send daily at 09:00 or a later half hour. Updates run until plan filing, all day or never.
   Moving delivery earlier sends today's unsent mail immediately (`regular_plan.py`).
-- First approval opens Settings and enables unconfigured mail for the member who added the plant,
-  otherwise the company's administrator, never our address (`first_schedule.py`).
-  Require approval at the current location. Review visible To and Cc. Use Bcc for conflicts and
-  Bcc choices.
+- First approval opens Settings. Unconfigured mail goes to the plant's creator or company
+  administrator (`first_schedule.py`). Require current-location approval. Review To/Cc.
+  Bcc wins conflicts.
 - Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
   Resumption by hand or [offer](company-offers.md) shows coming days at once and mails at the next slot.
 - `pyracast preview_forecast_email` sends a preview whose stop link only explains the preview.
@@ -25,15 +24,16 @@
 - If outages are unreadable, send only tomorrow as issued, state when checks stopped and update
   after recovery. Concurrent emails wait once. Read partial-outage meter contradictions separately
   before delivery locks in a short transaction. Omit that line on lock contention or failure.
+- Before locking, check today's planned stops against completed meter hours.
+  Failed reads or changed plans retain stops. Describe only matching equipment assumptions.
 - For a company already told its [trial](company-offers.md) is ending, name the last email's day.
   If that day falls away, three days' emails or the next to leave announce continuation.
 - Late mail names its due time. Skip slots before the [restore cutoff](host-supervision-and-alerting.md#backups).
 
 ## Updated forecasts
 
-- Compare tomorrow with the last email that left or may have left. A change means at least 3% of the
-  day, or over 20% of a daylight hour and over 2% of AC capacity, or over 8% after that day's outage
-  records change. Hours under only an unknown effect count only toward the total.
+- Compare tomorrow with the last possible send. Require ≥3% daily or >20% of a daylight hour
+  and >2% of AC capacity, or >8% after outage changes. Unknown-only hours affect just totals.
   A complete forecast replaces an incomplete one or a notice.
 - All-day updates also compare hours from 90 minutes ahead against today's total and last email carrying today.
 - The three Turkish market windows start their last update by 12:25, 15:25 and 19:55. Each takes one
@@ -51,8 +51,8 @@
 
 - Match Forecast's figures, names, [display units](plant-details.md#display-units) and rounding.
   Show tomorrow first, zero for stopped hours and “—” for incomplete hours. Omit night hours.
-  Body tables stay hourly. Show each counted grid maximum at its recorded precision and its period, including zero export,
-  in the message and attachment. A limit creates no separate mailing.
+  Hourly bodies and attachments list grid maxima with recorded precision and duration, including
+  zero export. Limits trigger no separate mail.
 - Note saved, stale, incomplete, updating or failed figures. Repeat Forecast's warnings for late or
   implausible production, respecting file-only age in `production_record.py`.
 - Open or just ended outages prompt a question linking to Outages without titles or notes.

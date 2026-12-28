@@ -91,7 +91,6 @@ function ForecastExport({
                 query: selectedFigureQuery(
                     forecast,
                     result.resolution_minutes === 15 ? 15 : 60,
-                    forecast.forecast_update?.showing_as_issued,
                 ),
             });
             const fallback = forecastExportFilename(
@@ -184,7 +183,6 @@ export function ForecastSummary({
     trial = null,
     trialPending = false,
     pastDay,
-    onToggleAsIssued,
     onRefresh,
     onTrialConflict,
 }: {
@@ -198,7 +196,6 @@ export function ForecastSummary({
     trial?: ActiveTrialSummary | null;
     trialPending?: boolean;
     pastDay?: PastDayComparison;
-    onToggleAsIssued?: () => void;
     onRefresh?: () => void;
     onTrialConflict?: () => void;
 }) {
@@ -248,7 +245,6 @@ export function ForecastSummary({
         refreshing,
         readFailed,
         offline,
-        canToggleAsIssued: Boolean(onToggleAsIssued),
     });
     const [unlockedEpisode, setUnlockedEpisode] = useState<string | null>(null);
     if (unlockedEpisode !== null && !late) setUnlockedEpisode(null);
@@ -268,10 +264,7 @@ export function ForecastSummary({
               })
             : t("weatherData", { weather });
     } else if (line.kind !== "none") {
-        dataLine = t(
-            line.kind === "as_issued" ? "asIssuedHeading" : "preparedAt",
-            { when: formatWhen(line.at) },
-        );
+        dataLine = t("preparedAt", { when: formatWhen(line.at) });
     }
     const previousWhen = previousAt ? formatWhen(previousAt) : null;
 
@@ -410,21 +403,6 @@ export function ForecastSummary({
                     </Notice>
                 )
             )}
-            {version.asIssuedToggle && onToggleAsIssued && (
-                <p className="fine">
-                    <button
-                        type="button"
-                        className="text-button"
-                        onClick={onToggleAsIssued}
-                    >
-                        {version.asIssuedToggle.showingAsIssued
-                            ? t("showCurrent")
-                            : t("showAsIssued", {
-                                  when: formatWhen(version.asIssuedToggle.at),
-                              })}
-                    </button>
-                </p>
-            )}
             {dayOutages.length > 0 && (
                 <DayOutages
                     outages={dayOutages}
@@ -470,10 +448,7 @@ export function ForecastSummary({
             />
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
-                comingDay={
-                    forecast.date === plantDay(plant.timezone, 1) &&
-                    !forecast.forecast_update?.showing_as_issued
-                }
+                comingDay={forecast.date === plantDay(plant.timezone, 1)}
                 needsLongerFile={needsLongerFile(forecast)}
             />
             {time.kind === "warning" && (

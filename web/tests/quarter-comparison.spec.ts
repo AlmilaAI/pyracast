@@ -320,9 +320,7 @@ for (const language of ["en", "tr"] as const) {
         };
         quarters[9] = {
             ...quarters[9]!,
-            forecast_error_mwh: null,
             outage: true,
-            scored: false,
         };
         const units = {
             ...unlicensed800KwUnits,
@@ -355,10 +353,10 @@ for (const language of ["en", "tr"] as const) {
             missing,
         ]);
         await expect(row(2)).toHaveText([
-            "▸11:00–12:00",
+            tr ? "▸11:00–12:00 Kesinti" : "▸11:00–12:00 Outage",
             number("40.0"),
             number("50.0"),
-            tr ? "Kesinti" : "Outage",
+            number("+10.0"),
         ]);
         await expect(
             page.getByText(

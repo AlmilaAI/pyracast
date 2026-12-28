@@ -83,7 +83,6 @@ def _seed_contradiction(m: Morning, *, language: str = "tr") -> None:
         ),
     )
     m.configure(ISSUED, language=language)
-    m.publish(ISSUED, 50)
     yesterday = TODAY - timedelta(days=1)
     m.at(ISSUED - timedelta(days=5))
     outage = save_incident(
@@ -100,6 +99,9 @@ def _seed_contradiction(m: Morning, *, language: str = "tr") -> None:
         stations_out=[1, 2, 3, 4],
         available_dc_mw=None,
     )
+    from tests.support.pinned_losses import pinned
+
+    pinned(m.publish(ISSUED, 50), outage)
     PartialLossContradiction.objects.create(
         plant=outage.plant,
         incident=outage,

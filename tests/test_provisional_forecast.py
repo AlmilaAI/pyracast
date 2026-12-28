@@ -287,7 +287,7 @@ def test_a_revision_on_a_longer_record_loses_the_mark_its_first_issue_keeps(
     deliver_forecast_update(state, bypass_admission=True)
 
     assert _mark(_forecast(plant, FIRST)) is None
-    assert _mark(_forecast(plant, FIRST, as_issued="true")) == 9
+    assert plant.issue_on(FIRST).diagnostics["method"]["record_days"] == 9
 
 
 def _refused_with_the_stored_figures(plant: ReplayPlant, state: int) -> tuple[str, str]:

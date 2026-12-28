@@ -83,13 +83,25 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     context = delivery.prepared_message["report_context"]
     for row, source in zip(context["days"], (today, tomorrow), strict=True):
         assert source.payloads is not None
-        assert row["normal"] == source.payloads["60"]
+        if partial:
+            assert row["normal"]["quality_flags"] == ["outage_update_pending"]
+            assert row["normal"]["energy_mwh"] is None
+            hours = [item["energy_mwh"] for item in row["normal"]["intervals"]]
+            assert hours == [0] * 9 + [None] * 2 + [0] * 13
+        else:
+            assert row["normal"] == source.payloads["60"]
         assert row["issue_id"] == source.pk
         assert "series" not in row
         assert "report_intervals" not in row["normal"]
     message = mail.outbox[0]
     assert "Forecast data:" not in message.body
     sheet = attached_sheet(message)
+    if partial:
+        assert "Data is missing for part of the day" in message.body
+        assert "140.00 MWh" not in message.body
+        assert sheet["C7"].value is None
+        assert all(c.value not in (70, 80, 140, 160) for row_cells in sheet for c in row_cells)
+        return
     if effect == "plant_stopped":
         assert "If the outage ends: 140.00 MWh" in message.body
         workbook_text = sheet_text(sheet)
@@ -545,7 +557,8 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         intact = build_message(delivery)
         assert "Assumes:" not in intact.body
         assert intact.attachments
-        assert "140.00 MWh" in intact.body
+        assert "140.00 MWh" not in intact.body
+        assert "Data is missing for part of the day" in intact.body
         if isinstance(damaged, dict) and damaged.get("title") == []:
             assert link in intact.body
             assert "forecast_read_fault" not in caplog.text

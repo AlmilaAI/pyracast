@@ -343,6 +343,8 @@ class SeriesReads:
         )
         if edit_hourly_result is not None:
             edit_hourly_result(payloads["60"])
+            for step, interval in zip(steps, payloads["60"]["intervals"], strict=True):
+                step["power_mw"] = interval["mean_power_mw"]
         return MethodIssue.objects.create(
             plant=self.plant,
             capacity=capacity_of(self.plant),

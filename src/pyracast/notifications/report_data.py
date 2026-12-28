@@ -21,6 +21,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import (
     Assumption,
     PrecomputedReturnHours,
+    current_outage_figure,
     safe_day_outages,
     safe_other_figure,
     safe_return_hour_states,
@@ -28,6 +29,7 @@ from pyracast.method_forecasts.other_figure import (
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.display_units import (
     DisplayUnitsPayload,
     display_units_for,
@@ -257,6 +259,8 @@ def _issued_day(
         known_at,
         tuple(row for row in known.stops if row.overlaps(*bounds)),
         version=version,
+        losses=known.losses,
+        replay=current_outage_figure,
     )
     row["normal"] = cast(dict[str, object], normal)
     row["served_minutes"] = cast(int, normal["resolution_minutes"])
@@ -343,6 +347,7 @@ def report_context(
     outages_read: bool = True,
     contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
     precomputed_return_hours: PrecomputedReturnHours | None = None,
+    plan_answers: Mapping[int, tuple[IncidentEvidence, ...]] | None = None,
 ) -> dict[str, object]:
     """Without `outages_read` each day keeps the outages its forecast was issued with."""
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -377,6 +382,19 @@ def report_context(
             },
             known_at,
         )
+        if plan_answers is not None:
+            # A missing reading or a revision made since the read leaves the plan in force.
+            recorded = KnownOutages(
+                tuple(
+                    part
+                    for stop in recorded.stops
+                    for part in plan_answers.get(stop.revision_id, (stop,))
+                ),
+                recorded.losses,
+                recorded.orders,
+            )
+        elif plant is not None:
+            recorded = answered_outages(plant, recorded, known_at, {})
         known_by_day = dict.fromkeys((today, tomorrow), recorded)
     else:
         known_by_day = {day: KnownOutages(issued_overlays(issue)) for day, issue in issues.items()}

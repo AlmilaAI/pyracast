@@ -735,7 +735,6 @@ def test_forecast_saved_days_and_comparison_parity_across_plan_and_mixed_quarter
 def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> None:
     from pyracast.plants.issue_choice import (
         chosen_days,
-        chosen_retrospective_day,
         scored_day_actuals,
     )
     from pyracast.plants.production import NativeProductionDay
@@ -744,7 +743,10 @@ def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> N
     today = local_day(0)
     yesterday = local_day(-1)
     assert chosen_days(read.plant, today, yesterday, now=NOW) == {}
-    assert chosen_retrospective_day(read.plant, today, now=NOW) is None
+    assert (
+        chosen_days(read.plant, today, today, now=NOW, include_retrospective=True)[today].issue
+        is None
+    )
     assert (
         scored_day_actuals(
             NativeProductionDay(yesterday, (), None, False, ()),

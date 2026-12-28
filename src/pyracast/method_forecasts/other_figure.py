@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from itertools import pairwise
 from math import fsum, isclose
 from typing import Any, cast
 
@@ -15,18 +16,20 @@ from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timelin
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS, OutageEffect
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.capacity import Row
-from pyracast.plants.incident_forecasts import KnownOutages, issue_power_intervals
+from pyracast.plants.capacity import Row, in_force, plant_capacity
+from pyracast.plants.incident_forecasts import KnownOutages, counted_losses, issue_power_intervals
 from pyracast.plants.incident_policy import for_meter
+from pyracast.plants.intervals import Span, merge_spans, overlaps_any
 from pyracast.plants.issued_forecasts import capacity_for_source
 from pyracast.plants.layout import dated_layouts, method_cap_mw
 from pyracast.plants.method_outlook import issued_day, result_to_act_on, stops_laid_on
-from pyracast.plants.models import MethodIssue, MethodIssueVersion, PlantConfiguration
+from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval
 from pyracast.shared_correction.part_out import HourPart
 from pyracast.stored_data import decoding
 
 from .part_out import (
+    WHOLE_PLANT,
     DayWithoutLosses,
     forecast_parts,
     has_split_hours,
@@ -226,6 +229,30 @@ def forecast_under_outages(
     day: DayWithoutLosses | None = None,
     stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None,
 ) -> dict[str, Any]:
+    result, scenario = _under_outages(
+        issue,
+        version,
+        losses=losses,
+        stops=stops,
+        resolution_minutes=resolution_minutes,
+        now=now,
+        day=day,
+        stored=stored,
+    )
+    return dict(result_to_act_on(result, scenario))
+
+
+def _under_outages(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    *,
+    losses: tuple[PartialOutage, ...],
+    stops: tuple[IncidentEvidence, ...],
+    resolution_minutes: int,
+    now: datetime,
+    day: DayWithoutLosses | None = None,
+    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Read-only forecast of `issue` under a trial set of partial losses and full stops.
     Writes nothing and leaves the stored forecast untouched."""
     configuration = cast(PlantConfiguration, issue.configuration)
@@ -243,7 +270,8 @@ def forecast_under_outages(
     parts: tuple[HourPart, ...] | None = None
     if day is not None and losses != counted:
         result, steps, parts = _with_losses(issue, version, day, losses, result, steps)
-    day_stops = tuple(row for row in stops if row.stops_plant and _covers(row, start, end))
+    day_stops = tuple(row for row in stops if _covers(row, start, end))
+    scenario = None
     if day_stops:
         hourly_for_stops = steps
         steps_override: tuple[PowerInterval, ...] | None = None
@@ -273,8 +301,256 @@ def forecast_under_outages(
                 recorded=False,
             ),
         )
-        result = scenario["result"]
-    return dict(result)
+    return dict(result), scenario
+
+
+def _level(
+    rows: tuple[PartialOutage, ...], moment: datetime
+) -> tuple[frozenset[int], float | None, float | None]:
+    active = [
+        row
+        for row in rows
+        if row.starts_at <= moment and (row.back_at is None or row.back_at > moment)
+    ]
+    return (
+        frozenset(n for row in active for n in row.stations),
+        min((row.panels_mw for row in active if row.panels_mw is not None), default=None),
+        min((row.grid_limit_mw for row in active if row.grid_limit_mw is not None), default=None),
+    )
+
+
+def _changed_spans(
+    counted: tuple[PartialOutage, ...],
+    current: tuple[PartialOutage, ...],
+    start: datetime,
+    end: datetime,
+) -> tuple[list[Span], list[Span]]:
+    edges = {start, end}
+    for row in (*counted, *current):
+        for edge in (row.starts_at, row.back_at):
+            if edge is not None and start < edge < end:
+                edges.add(edge)
+    equipment, grid = [], []
+    for a, b in pairwise(sorted(edges)):
+        before, after = _level(counted, a), _level(current, a)
+        if before[:2] != after[:2]:
+            equipment.append((a, b))
+        elif before[2] != after[2]:
+            grid.append((a, b))
+    return equipment, grid
+
+
+_QUARTER = timedelta(minutes=15)
+
+
+def _intersections(changed: Sequence[Span], windows: Sequence[Span]) -> list[Span]:
+    return [
+        (max(left, start), min(right, end))
+        for left, right in changed
+        for start, end in windows
+        if left < end and start < right
+    ]
+
+
+def _limited_energy(
+    start: datetime,
+    end: datetime,
+    windows: tuple[Span, ...],
+    zeros: list[Span],
+    changed: list[Span],
+    quarters: Mapping[datetime, float | None],
+) -> float | None:
+    # As in _grid_hour, a boundary quarter carries its entire energy in its lit part.
+    # A wholly dark quarter adjacent to it retains the stored energy.
+    if not zeros:
+        return None
+    kept = []
+    while start < end:
+        stop = start + _QUARTER
+        lit = _intersections([(start, stop)], windows)
+        if not lit or _intersections(lit, zeros) != lit:
+            energy = quarters.get(start)
+            if energy is None or overlaps_any(changed, start, stop):
+                return None
+            kept.append(energy)
+        start = stop
+    return fsum(kept)
+
+
+def _apply_known_limits(
+    result: dict[str, Any],
+    spans: list[Span],
+    windows: tuple[Span, ...],
+    zeros: list[Span],
+    quarters: Mapping[datetime, float | None],
+    daylight_hours: Sequence[Span],
+) -> None:
+    pending = False
+    missing: list[Span] = []
+    removed = []
+    for row in result["intervals"]:
+        start, end = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
+        if not overlaps_any(spans, start, end):
+            continue
+        if row["energy_mwh"] is None or not row.get("complete", True):
+            missing.append((start, end))
+            continue
+        energy = _limited_energy(start, end, windows, zeros, spans, quarters)
+        if energy is None:
+            pending = True
+            missing.append((start, end))
+            row.update(
+                energy_mwh=None,
+                partial_energy_mwh=None,
+                mean_power_mw=None,
+                coverage_fraction=0.0,
+                complete=False,
+            )
+        else:
+            removed.append(row["energy_mwh"] - energy)
+            row.update(
+                energy_mwh=energy,
+                partial_energy_mwh=energy,
+                mean_power_mw=energy * 3600 / (end - start).total_seconds(),
+            )
+    for summary in (result, result.get("daylight")):
+        if not summary:
+            continue
+        if missing and (summary is result or _intersections(missing, daylight_hours)):
+            summary.update(
+                energy_mwh=None, partial_energy_mwh=None, coverage_fraction=None, complete=False
+            )
+        elif removed:
+            for key in ("energy_mwh", "partial_energy_mwh"):
+                if summary.get(key) is not None:
+                    summary[key] = max(0.0, summary[key] - fsum(removed))
+    result["quality_flags"].append("outage_update_pending" if pending else "outage_adjusted")
+
+
+def current_outage_figure(
+    plant: Plant,
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    result: dict[str, Any],
+    steps: tuple[PowerInterval, ...],
+    known: KnownOutages,
+    now: datetime,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    source = version or issue
+    with decoding("method_issue", issue.pk):
+        stages = (
+            {WHOLE_PLANT: source.whole_plant} if hasattr(source, "whole_plant") else source.stages
+        )
+        day = DayWithoutLosses.recorded(stages)
+    configuration = cast(PlantConfiguration, issue.configuration)
+    start, end = steps[0].start, steps[-1].end
+    counted = (
+        day.losses
+        if day
+        else for_meter(
+            partial_outages(counted_losses(plant.pk, source)), configuration.measurement_basis
+        )
+    )
+    current = for_meter(partial_outages(known.losses or ()), configuration.measurement_basis)
+    equipment, grid = (
+        _changed_spans(counted, current, start, end) if known.losses is not None else ([], [])
+    )
+    stops = tuple(row for row in known.stops if row.overlaps(start, end))
+    if (equipment or grid) and day is not None:
+        pinned = capacity_for_source(issue, version)
+        latest = in_force(plant_capacity(plant)[1], issue.target_date)
+        if (
+            latest is not None
+            and pinned.limits == latest.limits
+            and pinned.arrays == latest.arrays
+            and pinned.stations == latest.stations
+            and pinned.inverter_station_count == latest.inverter_station_count
+        ):
+            adjusted, scenario = _under_outages(
+                issue,
+                version,
+                losses=current,
+                stops=stops,
+                resolution_minutes=result["resolution_minutes"],
+                now=now,
+                day=day,
+                stored=(result, steps),
+            )
+            for shown in (adjusted, scenario["result"] if scenario else None):
+                if shown is not None:
+                    shown["quality_flags"] = list(
+                        dict.fromkeys(
+                            [
+                                *result["quality_flags"],
+                                *shown.get("quality_flags", ()),
+                                "outage_adjusted",
+                            ]
+                        )
+                    )
+            return adjusted, scenario
+    scenario = stops_laid_on(issue, version, result, steps, stops, now) if stops else None
+    if equipment or grid:
+        windows = tuple(
+            (datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"]))
+            for row in result.get("daylight", {}).get("windows", ())
+        )
+        if "windows" not in result.get("daylight", {}):
+            windows = ((start, end),)
+        # A new equipment loss cannot reduce a whole zero hour. A previously reduced
+        # zero, or a dark quarter of a nonzero hour, gives no such guarantee.
+        uncertain = [
+            (step.start, step.end)
+            for step in steps
+            if step.power_mw != 0
+            or step.end - step.start != timedelta(hours=1)
+            or any(
+                loss.starts_at < step.end and (loss.back_at is None or loss.back_at > step.start)
+                for loss in counted
+            )
+        ]
+        changed = merge_spans(
+            [*_intersections(equipment, uncertain), *_intersections(grid, windows)]
+        )
+        if not changed:
+            return result, scenario
+        zeros = merge_spans(
+            (loss.starts_at, loss.back_at or end) for loss in current if loss.grid_limit_mw == 0
+        )
+        quarters = {}
+        if zeros and result["resolution_minutes"] == 60 and "15" in (source.payloads or {}):
+            quarter_result, _, _ = issued_day(issue, version, 15)
+            quarters = {
+                datetime.fromisoformat(row["start"]): row["energy_mwh"]
+                for row in quarter_result["intervals"]
+            }
+        daylight_hours = [
+            (step.start, step.end) for step in steps if overlaps_any(windows, step.start, step.end)
+        ]
+        _apply_known_limits(result, changed, windows, zeros, quarters, daylight_hours)
+        if scenario:
+            unresolved = changed
+            for stop in stops:
+                if stop.stops_plant:
+                    unresolved = [
+                        (left, right)
+                        for a, b in unresolved
+                        for left, right in (
+                            (a, min(b, stop.starts_at)),
+                            (max(a, stop.ends_at or end), b),
+                        )
+                        if left < right
+                    ]
+            unaffected = {
+                q: value
+                for q, value in quarters.items()
+                if not any(stop.stops_plant and stop.overlaps(q, q + _QUARTER) for stop in stops)
+            }
+            _apply_known_limits(
+                scenario["result"], unresolved, windows, zeros, unaffected, daylight_hours
+            )
+            if scenario["status"] != "unknown_impact":
+                result = scenario["result"]
+    return result, scenario
 
 
 def other_figure(
@@ -287,6 +563,8 @@ def other_figure(
     """`shown` is the forecast, full stops included. `known` holds the records that last beyond
     `now` or touch the day; an end stated since the forecast counts, though it moves no figure. None
     where nothing else would read differently, or the day's loss is not in the forecast yet."""
+    if "outage_update_pending" in shown.get("quality_flags", ()):
+        return None
     configuration = cast(PlantConfiguration, issue.configuration)
     with decoding("method_issue", issue.pk):
         day = DayWithoutLosses.recorded((version or issue).stages)
@@ -296,7 +574,10 @@ def other_figure(
         configuration.measurement_basis,
     )
     start, end = local_day_bounds(issue.target_date, configuration.timezone)
-    if day is None and any(_covers(row, start, end) for row in losses):
+    if day is None and (
+        "outage_adjusted" in shown.get("quality_flags", ())
+        or any(_covers(row, start, end) for row in losses)
+    ):
         return None
     full_stops = tuple(row for row in known.stops if row.stops_plant)
     base_result, _, base_steps = issued_day(issue, version, shown["resolution_minutes"])
@@ -657,15 +938,9 @@ def return_hours_available(
     known: KnownOutages,
     other: Mapping[str, Any] | None,
     now: datetime,
-    *,
-    as_issued: bool = False,
 ) -> bool:
     """Single server rule for whether page and file offer return-hour choices for this day."""
-    if (
-        as_issued
-        or not isinstance(other, Mapping)
-        or other.get("assumption") != Assumption.OUTAGE_OVER
-    ):
+    if not isinstance(other, Mapping) or other.get("assumption") != Assumption.OUTAGE_OVER:
         return False
     resolved = _day_open_outages(issue, version, known, now)
     if resolved is None:
@@ -698,11 +973,9 @@ def safe_return_hours_available(
     known: KnownOutages,
     other: Mapping[str, Any] | None,
     now: datetime,
-    *,
-    as_issued: bool = False,
 ) -> bool:
     try:
-        return return_hours_available(issue, version, shown, known, other, now, as_issued=as_issued)
+        return return_hours_available(issue, version, shown, known, other, now)
     except Exception as error:
         log_failure(
             logger,
@@ -733,7 +1006,15 @@ def day_outages(
         )
     with decoding("method_issue", issue.pk):
         day = DayWithoutLosses.recorded((version or issue).stages)
-    if day is not None:
+    losses = (
+        for_meter(
+            partial_outages(known.losses),
+            cast(PlantConfiguration, issue.configuration).measurement_basis,
+        )
+        if known.losses is not None
+        else (day.losses if day else ())
+    )
+    if losses:
         items.extend(
             DayOutage(
                 _partial_effect(loss).value,
@@ -743,7 +1024,7 @@ def day_outages(
                 loss.panels_mw,
                 loss.grid_limit_mw,
             )
-            for loss in day.losses
+            for loss in losses
             if loss.starts_at < day_end and (loss.back_at is None or loss.back_at > day_start)
         )
     far = datetime.max.replace(tzinfo=UTC)

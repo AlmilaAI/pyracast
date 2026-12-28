@@ -178,17 +178,6 @@ def test_forecast_projects_the_public_figure_and_outage(
         assert set(scenario) == SCENARIO_KEYS
         _assert_result_keys(scenario["result"])
         assert {row["mean_power_mw"] for row in scenario["result"]["intervals"]} == {0}
-    if offset == -1:
-        as_issued = series_reads.read(
-            "forecast",
-            date=local_day(offset).isoformat(),
-            resolution_minutes=str(resolution),
-            as_issued="true",
-        )
-        frozen_scenario = as_issued["outage_scenario"]
-        assert set(frozen_scenario) == SCENARIO_KEYS
-        _assert_result_keys(frozen_scenario["result"])
-        assert {row["mean_power_mw"] for row in frozen_scenario["result"]["intervals"]} == {35}
     _assert_public_values(outlook)
 
 

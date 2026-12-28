@@ -1699,7 +1699,6 @@ export interface components {
                 components["schemas"]["ErrorCostPairOutput"] | null;
             compared_difference:
                 components["schemas"]["ErrorCostPairOutput"] | null;
-            outage_plan: components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_plan:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             /** Format: date-time */
@@ -2058,7 +2057,6 @@ export interface components {
             compared_difference:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             outage_hours: number;
-            outage_plan: components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_hours: number;
             no_forecast_plan:
                 components["schemas"]["ErrorCostPairOutput"] | null;
@@ -2262,8 +2260,6 @@ export interface components {
             state: components["schemas"]["ForecastUpdateOutputStateEnum"];
             /** Format: date-time */
             updated_at: string | null;
-            as_issued_available: boolean;
-            showing_as_issued: boolean;
             /** @default false */
             late?: boolean;
         };
@@ -2276,6 +2272,12 @@ export interface components {
          */
         ForecastUpdateOutputStateEnum:
             "none" | "updated" | "updating" | "failed";
+        /**
+         * @description * `updating` - updating
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        ForecastUpdateStateEnum: "updating" | "failed";
         /**
          * @description * `none` - Do not send again
          *     * `plan` - Send again until 15:30
@@ -2337,12 +2339,11 @@ export interface components {
         GridLevelEnum: "transmission" | "distribution";
         /**
          * @description * `compared` - compared
-         *     * `outage` - outage
          *     * `no_forecast` - no_forecast
          *     * `not_calculated` - not_calculated
          * @enum {string}
          */
-        GroupEnum: "compared" | "outage" | "no_forecast" | "not_calculated";
+        GroupEnum: "compared" | "no_forecast" | "not_calculated";
         HistoryProgressOutput: {
             basis: components["schemas"]["ProgressBasisEnum"];
             meter_days: number;
@@ -2353,6 +2354,7 @@ export interface components {
             start: string;
             /** Format: date-time */
             end: string;
+            outage: boolean;
             group: components["schemas"]["GroupEnum"];
             reason:
                 | (
@@ -3419,6 +3421,7 @@ export interface components {
             forecast_slot_at: string | null;
             /** Format: date-time */
             forecast_updated_at: string | null;
+            forecast_update_state?: components["schemas"]["ForecastUpdateStateEnum"];
             forecast_calculated_afterwards: boolean;
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
@@ -3452,8 +3455,8 @@ export interface components {
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
-         *     * `outage_impact_unknown` - Outage Impact Unknown
-         *     * `full_outage` - Full Outage
+         *     * `forecast_update_failed` - Forecast Update Failed
+         *     * `forecast_updating` - Forecast Updating
          *     * `curtailed` - Curtailed
          * @enum {string}
          */
@@ -3464,8 +3467,8 @@ export interface components {
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
-            | "outage_impact_unknown"
-            | "full_outage"
+            | "forecast_update_failed"
+            | "forecast_updating"
             | "curtailed";
         PerformanceHour: {
             /** Format: date-time */
@@ -7925,6 +7928,7 @@ export interface operations {
         parameters: {
             query?: {
                 month?: string;
+                whole_tl?: boolean;
             };
             header?: never;
             path: {
@@ -8162,7 +8166,6 @@ export interface operations {
     tenants_regions_plants_forecast_retrieve: {
         parameters: {
             query: {
-                as_issued?: boolean;
                 date: string;
                 forecast_id?: number;
                 /**
@@ -8334,7 +8337,6 @@ export interface operations {
     tenants_regions_plants_forecast_export_retrieve: {
         parameters: {
             query: {
-                as_issued?: boolean;
                 date: string;
                 expected_stamp?: string;
                 forecast_id?: number;
@@ -8434,7 +8436,6 @@ export interface operations {
     tenants_regions_plants_forecast_return_hours_retrieve: {
         parameters: {
             query: {
-                as_issued?: boolean;
                 date: string;
                 expected_stamp?: string;
                 forecast_id?: number;

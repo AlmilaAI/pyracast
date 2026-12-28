@@ -42,7 +42,9 @@ def test_saved_forecasts_fetch_issued_options_and_picks_once_per_range(
     assert len(statements) <= 39
 
 
-@pytest.mark.parametrize("damaged_input", ["payload", "steps"])
+@pytest.mark.parametrize(
+    "damaged_input", ["payload", "steps", "empty", "non_object", "missing_end", "reversed"]
+)
 def test_damaged_issue_refuses_only_its_day_and_logs_the_record(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture, damaged_input: str
 ) -> None:
@@ -53,6 +55,19 @@ def test_damaged_issue_refuses_only_its_day_and_logs_the_record(
         issue.steps[0]["power_mw"] = -1
         stored_again(issue)
         series_reads.outage()
+    elif damaged_input != "payload":
+        revision = series_reads.outage().revisions.get()
+        assert issue.steps
+        assert issue.inputs
+        if damaged_input == "empty":
+            issue.steps = []
+        elif damaged_input == "non_object":
+            issue.steps[0] = None
+        elif damaged_input == "missing_end":
+            del issue.steps[-1]["end"]
+        else:
+            issue.steps[-1]["end"] = issue.steps[0]["start"]
+        stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision.pk]})
 
     series_reads.client.raise_request_exception = False
     response = series_reads.client.get(series_reads.path("days"))

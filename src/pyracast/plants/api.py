@@ -1,5 +1,4 @@
 import logging
-from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -34,12 +33,7 @@ from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.epias import TIMEZONE
 from pyracast.error_cost import Direction
-from pyracast.incidents.evidence import (
-    plant_incident_revisions,
-    select_incidents_from_revisions,
-    select_pinned_incidents_from_revisions,
-)
-from pyracast.incidents.models import IncidentRevision, IncidentStatus, PlantIncident
+from pyracast.incidents.models import IncidentStatus, PlantIncident
 from pyracast.market_rules.catalog import RULES
 from pyracast.market_rules.rates import day_rates as resolve_day_rates
 from pyracast.market_rules.register import history as market_rule_history
@@ -65,6 +59,7 @@ from pyracast.method_forecasts.issue_basis import (
     forecast_basis_with_latest_production,
 )
 from pyracast.method_forecasts.other_figure import (
+    current_outage_figure,
     safe_day_outages,
     safe_other_figure,
     safe_return_hour_states,
@@ -73,6 +68,7 @@ from pyracast.method_forecasts.other_figure import (
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
+from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
 from pyracast.notifications.forecast_export import (
     forecast_return_hour_trial,
     forecast_workbook,
@@ -88,8 +84,6 @@ from pyracast.plants.error_cost_month import (
     DayRatesLookup,
     ErrorCostDayRates,
     MarketHourPrice,
-    OutageHistory,
-    OutageRecord,
     PlanPublicationEvidence,
     UsedRule,
     error_cost_payload,
@@ -117,6 +111,7 @@ from pyracast.plants.regime_api import RegimeOperationInput
 from pyracast.plants.registration import register_plant
 from pyracast.plants.serializers import (
     CapacityOperationInput,
+    ErrorCostDisplayQuery,
     ErrorCostOutput,
     ErrorCostQuery,
     ObservationImportOutput,
@@ -220,46 +215,6 @@ def _read_day_rates() -> DayRatesLookup:
         return cache[day]
 
     return lookup
-
-
-class _RevisionOutageHistory:
-    def __init__(self, revisions: Mapping[int, tuple[IncidentRevision, ...]]) -> None:
-        self._revisions = revisions
-        self._by_id = {rev.pk: rev for rows in revisions.values() for rev in rows}
-
-    def active_in(
-        self, start: datetime, end: datetime, known_at: datetime
-    ) -> tuple[OutageRecord, ...]:
-        return tuple(
-            OutageRecord(
-                kind=item.kind,
-                effect=item.effect.value,
-                stations_out=item.stations_out,
-                available_dc_mw=item.available_dc_mw,
-                grid_limit_mw=item.grid_limit_mw,
-            )
-            for item in select_incidents_from_revisions(self._revisions, start, end, known_at)
-        )
-
-    def pinned_in(
-        self, start: datetime, end: datetime, revision_ids: Sequence[int]
-    ) -> tuple[OutageRecord, ...]:
-        return tuple(
-            OutageRecord(
-                kind=item.kind,
-                effect=item.effect.value,
-                stations_out=item.stations_out,
-                available_dc_mw=item.available_dc_mw,
-                grid_limit_mw=item.grid_limit_mw,
-            )
-            for item in select_pinned_incidents_from_revisions(
-                self._by_id, revision_ids, start, end
-            )
-        )
-
-
-def _read_outage_history(plant_id: int, known_at: datetime) -> OutageHistory:
-    return _RevisionOutageHistory(plant_incident_revisions(plant_id, known_at))
 
 
 def _read_plan_publication(
@@ -492,8 +447,10 @@ class PerformanceView(ScopedView[Plant]):
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
+            failed_replacements=failed_replacements,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             reduced_states=reduced_states,
             **data.validated_data,
         )
@@ -519,8 +476,10 @@ class PerformanceExportView(ScopedView[Plant]):
         query.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
+            failed_replacements=failed_replacements,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             **query.validated_data,
         )
         return HttpResponse(
@@ -536,22 +495,23 @@ class PerformanceExportView(ScopedView[Plant]):
 
 
 class ErrorCostView(ScopedView[Plant]):
-    @extend_schema(parameters=[ErrorCostQuery], responses=ErrorCostOutput)
+    @extend_schema(parameters=[ErrorCostDisplayQuery], responses=ErrorCostOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
         scope = self.heavy_read_scope()
-        query = ErrorCostQuery(data=request.query_params)
+        query = ErrorCostDisplayQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         result = plant_month_error_cost(
             *scope,
             month=query.validated_data.get("month"),
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             market_prices_read=_read_market_prices,
             day_rates_read=_read_day_rates,
-            outage_history_read=_read_outage_history,
             plan_publication_read=_read_plan_publication,
         )
-        return Response(ErrorCostOutput(error_cost_payload(result)).data)
+        payload = error_cost_payload(result, whole_tl=query.validated_data["whole_tl"])
+        return Response(ErrorCostOutput(payload).data)
 
 
 class ErrorCostExportView(ScopedView[Plant]):
@@ -567,9 +527,9 @@ class ErrorCostExportView(ScopedView[Plant]):
             month=query.validated_data.get("month"),
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             market_prices_read=_read_market_prices,
             day_rates_read=_read_day_rates,
-            outage_history_read=_read_outage_history,
             plan_publication_read=_read_plan_publication,
         )
         return HttpResponse(
@@ -611,6 +571,7 @@ class PlantForecastView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            failed_replacements=failed_replacements,
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
             return_hours_available=safe_return_hours_available,
@@ -618,13 +579,13 @@ class PlantForecastView(ScopedView[Plant]):
             forecast_basis=forecast_basis_payload,
             readings=outlook_readings,
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             official_plan_read=OFFICIAL_PLAN_READ,
             refresh_state=lambda plant, day, at: day_refresh_state(plant, day, morning_of(at), at),
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
             mode=values.get("selection_mode", "auto"),
-            as_issued=values["as_issued"],
         )
         result["last_mail"] = _last_mail(
             cast(int, result["region_id"]), cast(str, result["timezone"])
@@ -651,17 +612,18 @@ class PlantForecastReturnHoursView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            failed_replacements=failed_replacements,
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,
             include_export_details=True,
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
             mode=values.get("selection_mode", "auto"),
-            as_issued=values["as_issued"],
         )
         trial = forecast_return_hour_trial(
             result, values.get("return_at"), getattr(request, "LANGUAGE_CODE", "en") or "en"
@@ -690,6 +652,7 @@ class PlantForecastExportView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            failed_replacements=failed_replacements,
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,
@@ -697,12 +660,12 @@ class PlantForecastExportView(ScopedView[Plant]):
             include_export_details=True,
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
+            replay=current_outage_figure,
             official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
             mode=values.get("selection_mode", "auto"),
-            as_issued=values["as_issued"],
         )
         content, filename = forecast_workbook(result)
         return HttpResponse(
@@ -789,6 +752,7 @@ class PlantExportView(ScopedView[Plant]):
                 *scope,
                 official_plan_read=OFFICIAL_PLAN_READ,
                 pending_calls=due_call_keys,
+                replay=current_outage_figure,
                 outages_reader=_export_outages,
                 market_code_reader=_export_market_code,
                 **query.validated_data,
@@ -821,6 +785,7 @@ class PlantDaysView(ScopedView[Plant]):
                     forecast_basis=forecast_basis_with_latest_production(),
                     other_figure=safe_other_figure,
                     pending_calls=due_call_keys,
+                    replay=current_outage_figure,
                     official_plan_read=OFFICIAL_PLAN_READ,
                 )
             ).data

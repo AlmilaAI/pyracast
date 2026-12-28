@@ -122,7 +122,7 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
     if (assumed := outlook.get("assumed_state")) is not None:
         raw_context["assumed_state"] = assumed
     update = cast(Mapping[str, Any] | None, outlook.get("forecast_update")) or {}
-    if target_date >= today and not update.get("showing_as_issued"):
+    if target_date >= today:
         back_at = plant_back_at(known_stops, now, local_day_bounds(target_date, timezone_name)[1])
         if back_at is not None:
             raw_context["plant_back_at"] = back_at.isoformat()
@@ -139,12 +139,11 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
 
 
 def _made_at(outlook: Mapping[str, Any], update: Mapping[str, Any]) -> datetime | None:
-    if update.get("as_issued_available") and not update.get("showing_as_issued"):
-        raw = update.get("updated_at")
-        if isinstance(raw, str):
-            return datetime.fromisoformat(raw)
-        if isinstance(raw, datetime):
-            return raw
+    raw = update.get("updated_at")
+    if isinstance(raw, str) and raw:
+        return datetime.fromisoformat(raw)
+    if isinstance(raw, datetime):
+        return raw
     issue = outlook.get("issue")
     for attr in ("slot_at", "issued_at"):
         moment = getattr(issue, attr, None)

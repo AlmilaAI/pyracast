@@ -78,6 +78,7 @@ class ReportDay:
     outage_unknown: bool = False
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     update_status: str = ""
+    outage_pending: bool = False
     update_as_of: datetime | None = None
     daylight: tuple[tuple[datetime, datetime], ...] = ()
     limit_mw: float | None = None
@@ -183,7 +184,7 @@ class Figure:
 
 def figure(day: ReportDay) -> Figure:
     if day.total is None:
-        return Figure(None, "incomplete" if day.coverage else "missing", "")
+        return Figure(None, "incomplete" if day.coverage or day.outage_pending else "missing", "")
     if not day.has_outage:
         return Figure(day.total, "", "")
     if day.outage_status == "unknown_impact":
@@ -428,6 +429,8 @@ def day_from_payloads(
         outage_partial=cast(float, alternative.get("partial_energy_mwh", 0)),
         outage_coverage=cast(float | None, alternative.get("coverage_fraction")),
         has_outage=outage is not None,
+        outage_pending="outage_update_pending"
+        in cast(list[str], (normal or {}).get("quality_flags", ())),
         intervals=intervals,
         quarter_intervals=quarter_intervals,
         outage_status=outage_status,

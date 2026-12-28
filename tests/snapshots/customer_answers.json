@@ -1187,7 +1187,6 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1206,7 +1205,6 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1225,7 +1223,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1244,7 +1241,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1263,7 +1259,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1282,7 +1277,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1301,7 +1295,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -1320,7 +1313,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             }
           ],
@@ -1358,7 +1350,6 @@
           },
           "not_calculated_hours": 90,
           "outage_hours": 0,
-          "outage_plan": null,
           "plan_mode": "no_plan",
           "plant_id": 1,
           "production_basis": "none",
@@ -1597,8 +1588,6 @@
                 "Pyracast KÜPST (TL)",
                 "KÜPST difference (TL)",
                 "Outage hours",
-                "Outage plan imbalance (TL)",
-                "Outage plan KÜPST (TL)",
                 "No-forecast hours",
                 "No-forecast plan imbalance (TL)",
                 "No-forecast plan KÜPST (TL)",
@@ -1616,8 +1605,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1635,8 +1622,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1654,8 +1639,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1673,8 +1656,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1692,8 +1673,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1711,8 +1690,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1730,8 +1707,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1749,8 +1724,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -1769,6 +1742,7 @@
                 "End",
                 "Group",
                 "Reason",
+                "Outage",
                 "Actual (MWh)",
                 "KGÜP (MWh)",
                 "Pyracast (MWh)",
@@ -1820,7 +1794,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales."
+                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales. Past forecasts include recorded outages."
               ],
               [
                 "Not calculated",
@@ -2233,9 +2207,7 @@
             }
           ],
           "forecast_update": {
-            "as_issued_available": false,
             "late": false,
-            "showing_as_issued": false,
             "state": "none",
             "updated_at": null
           },
@@ -4795,7 +4767,6 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4814,7 +4785,6 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4833,7 +4803,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4852,7 +4821,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4871,7 +4839,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4890,7 +4857,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4909,7 +4875,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             },
             {
@@ -4928,7 +4893,6 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "outage_plan": null,
               "provisional_production": false
             }
           ],
@@ -4966,7 +4930,6 @@
           },
           "not_calculated_hours": 90,
           "outage_hours": 0,
-          "outage_plan": null,
           "plan_mode": "no_plan",
           "plant_id": 1,
           "production_basis": "none",
@@ -5205,8 +5168,6 @@
                 "Pyracast KÜPST (TL)",
                 "KÜPST difference (TL)",
                 "Outage hours",
-                "Outage plan imbalance (TL)",
-                "Outage plan KÜPST (TL)",
                 "No-forecast hours",
                 "No-forecast plan imbalance (TL)",
                 "No-forecast plan KÜPST (TL)",
@@ -5224,8 +5185,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5243,8 +5202,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5262,8 +5219,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5281,8 +5236,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5300,8 +5253,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5319,8 +5270,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5338,8 +5287,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5357,8 +5304,6 @@
                 null,
                 null,
                 0,
-                null,
-                null,
                 0,
                 null,
                 null,
@@ -5377,6 +5322,7 @@
                 "End",
                 "Group",
                 "Reason",
+                "Outage",
                 "Actual (MWh)",
                 "KGÜP (MWh)",
                 "Pyracast (MWh)",
@@ -5428,7 +5374,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales."
+                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales. Past forecasts include recorded outages."
               ],
               [
                 "Not calculated",
@@ -5841,9 +5787,7 @@
             }
           ],
           "forecast_update": {
-            "as_issued_available": false,
             "late": false,
-            "showing_as_issued": false,
             "state": "none",
             "updated_at": null
           },

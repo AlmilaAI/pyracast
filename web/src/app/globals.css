@@ -3552,6 +3552,10 @@ details details {
     color: inherit;
     text-align: left;
 }
+.error-cost-day-coverage {
+    grid-column: 1 / -1;
+    overflow-wrap: anywhere;
+}
 .error-cost-day-row:hover {
     background: var(--teal-65);
 }

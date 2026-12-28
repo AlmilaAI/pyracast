@@ -42,7 +42,6 @@ from pyracast.plants.capacity import StorageSpec
 from pyracast.plants.error_cost_month import (
     ErrorCostDayRates,
     MarketHourPrice,
-    OutageRecord,
     _classify_hour,
     parse_month,
     quantize_kurus,
@@ -332,7 +331,7 @@ def test_parse_month_rejects_invalid_and_future_months() -> None:
             parse_month(bad, today)
 
 
-def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesReads) -> None:
+def test_outage_marks_do_not_double_count_or_suppress_plan_cost(series_reads: SeriesReads) -> None:
     read = series_reads
     _seed_licensed_regime(read, seller=SellerKind.AGGREGATOR, scheme=SchemeKind.YEKDEM)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
@@ -366,7 +365,6 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
         available_dc_mw=None,
     )
 
-    # Day -2 (Nov 7): partial outage entered AFTER 09:00 D-1 (the Plant C trap -> NO saving!)
     d_late_outage = _seed_day_data(read, mapping, -2, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
     start_late, end_late = local_day_bounds(d_late_outage, MARKET_ZONE.key)
     late_inc = create_incident(
@@ -384,10 +382,8 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
         available_dc_mw=40.0,
     )
 
-    # Day -3 (Nov 6): no forecast -> Group 3 (plan cost shown, no difference)
     d_no_fc = _seed_day_data(read, mapping, -3, actual_mwh=8, plan_mwh=10, forecast_mwh=None)
 
-    # Day -4 (Nov 5): grid outage -> Group 1 (not_calculated: grid_outage)
     d_grid = _seed_day_data(read, mapping, -4, actual_mwh=6, plan_mwh=10, forecast_mwh=10.0)
     start_grid, end_grid = local_day_bounds(d_grid, MARKET_ZONE.key)
     create_incident(
@@ -405,7 +401,6 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
         available_dc_mw=40.0,
     )
 
-    # Day -5 (Nov 4): partial outage entered before 09:00 D-1 and unchanged -> Group 4 (compared)
     d_timely = _seed_day_data(read, mapping, -5, actual_mwh=7, plan_mwh=8, forecast_mwh=7.5)
     start_timely, end_timely = local_day_bounds(d_timely, MARKET_ZONE.key)
     timely_inc = create_incident(
@@ -422,18 +417,18 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
         stations_out=[],
         available_dc_mw=50.0,
     )
-    # Backdate revision 1 before 09:00 D-1 (Nov 3 08:00 Istanbul).
     before_gate = datetime.combine(
         d_timely - timedelta(days=1), time(8, 0), MARKET_ZONE
     ).astimezone(UTC)
     timely_inc.revisions.update(created_at=before_gate)
 
-    # Day -6 (Nov 3): price late (SMF missing) -> Group 1 (missing_price)
     d_late_price = _seed_day_data(
         read, mapping, -6, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5, skip_smf=True
     )
 
     body = read.read("error-cost", month="2026-11")
+    screen = read.read("error-cost", month="2026-11", whole_tl="true")
+    assert "." not in screen["compared_plan"]["imbalance_tl"]
     assert body["month"] == "2026-11"
     assert body["is_partial_month"] is True
     assert body["has_fixed_support"] is True
@@ -441,10 +436,14 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
 
     by_day = {row["date"]: row for row in body["days"]}
 
-    # Both the marked reading and the one-minute grid limit exclude a whole hour.
+    # Only the marked reading blocks both prices.
     normal_row = by_day[d_normal.isoformat()]
-    assert normal_row["not_calculated_by_reason"] == {"curtailed": 2}
+    assert normal_row["not_calculated_by_reason"] == {"curtailed": 1}
     assert normal_row["compared_hours"] == len(normal_row["hours"]) - 2
+    [technical] = [h for h in normal_row["hours"] if h["outage"]]
+    assert technical["group"] == "no_forecast"
+    assert technical["plan_imbalance_tl"] is not None
+    assert technical["forecast_energy_mwh"] is None
     zero_hour = next(
         h
         for h in normal_row["hours"]
@@ -453,31 +452,26 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
     assert zero_hour["group"] == "compared"
     assert zero_hour["actual_energy_mwh"] == 0.0
 
-    # Day -2 (late partial outage): ALL daylight hours in Group 2 (outage), 0 compared -> NO saving!
     late_row = by_day[d_late_outage.isoformat()]
     assert late_row["compared_hours"] == 0
     assert late_row["outage_hours"] == len(late_row["hours"])
     assert late_row["compared_plan"] is None
     assert late_row["compared_forecast"] is None
-    assert late_row["outage_plan"] is not None
+    assert late_row["no_forecast_plan"] is not None
 
-    # Day -3 (no forecast): ALL daylight hours in Group 3 (no_forecast)
     nofc_row = by_day[d_no_fc.isoformat()]
     assert nofc_row["compared_hours"] == 0
     assert nofc_row["no_forecast_hours"] == len(nofc_row["hours"])
     assert nofc_row["no_forecast_plan"] is not None
 
-    # Day -4 (grid outage): ALL daylight hours in Group 1 (grid_outage)
     grid_row = by_day[d_grid.isoformat()]
     assert grid_row["compared_hours"] == 0
     assert grid_row["not_calculated_by_reason"] == {"grid_outage": len(grid_row["hours"])}
 
-    # Day -5 (timely partial outage): stays in Group 4 (compared)
     timely_row = by_day[d_timely.isoformat()]
-    assert timely_row["compared_hours"] == len(timely_row["hours"])
-    assert timely_row["outage_hours"] == 0
+    assert timely_row["no_forecast_hours"] == len(timely_row["hours"])
+    assert timely_row["outage_hours"] == len(timely_row["hours"])
 
-    # Day -6 (SMF missing): ALL daylight hours in Group 1 (missing_price)
     late_price_row = by_day[d_late_price.isoformat()]
     assert late_price_row["compared_hours"] == 0
     assert late_price_row["not_calculated_by_reason"] == {
@@ -485,20 +479,14 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
     }
 
     # Conservation invariant across the month
-    total_hours = (
-        body["compared_hours"]
-        + body["outage_hours"]
-        + body["no_forecast_hours"]
-        + body["not_calculated_hours"]
-    )
+    total_hours = body["compared_hours"] + body["no_forecast_hours"] + body["not_calculated_hours"]
     assert total_hours == sum(
-        d["compared_hours"] + d["outage_hours"] + d["no_forecast_hours"] + d["not_calculated_hours"]
+        d["compared_hours"] + d["no_forecast_hours"] + d["not_calculated_hours"]
         for d in body["days"]
     )
     assert sum(body["not_calculated_by_reason"].values()) == body["not_calculated_hours"]
 
     # Now mutate outages and verify dynamic recalculation on next opening:
-    # 1. Cancel the late outage -> Day -2 moves back to Group 4 (compared)!
     finish_incident(
         WorkspaceMember(read.system.member),
         read.system.tenant.pk,
@@ -508,7 +496,6 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
         expected_revision=late_inc.revision,
         cancel=True,
     )
-    # 2. Change size of the timely outage AFTER 09:00 D-1 -> Day -5 moves to Group 2 (outage)!
     timely_updated = save_incident(
         WorkspaceMember(read.system.member),
         read.system.tenant.pk,
@@ -531,7 +518,6 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
     assert after_by_day[d_timely.isoformat()]["compared_hours"] == 0
     assert after_by_day[d_timely.isoformat()]["outage_hours"] == len(timely_row["hours"])
 
-    # 3. Cancel timely outage after 09:00 D-1 -> state still differs from 09:00 D-1 -> Group 2
     finish_incident(
         WorkspaceMember(read.system.member),
         read.system.tenant.pk,
@@ -543,8 +529,8 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
     )
     body_after_cancel = read.read("error-cost", month="2026-11")
     cancel_by_day = {row["date"]: row for row in body_after_cancel["days"]}
-    assert cancel_by_day[d_timely.isoformat()]["compared_hours"] == 0
-    assert cancel_by_day[d_timely.isoformat()]["outage_hours"] == len(timely_row["hours"])
+    assert cancel_by_day[d_timely.isoformat()]["compared_hours"] == len(timely_row["hours"])
+    assert cancel_by_day[d_timely.isoformat()]["outage_hours"] == 0
 
 
 def test_meter_correction_rate_move_and_excel_match_screen_to_the_kurus(
@@ -875,17 +861,6 @@ def test_clock_change_hours_keyed_by_utc_start_do_not_collide() -> None:
     second_02 = datetime(2026, 10, 25, 2, 0, tzinfo=berlin, fold=1).astimezone(UTC)
     assert first_02 != second_02
 
-    class _NoOutages:
-        def active_in(
-            self, start: datetime, end: datetime, known_at: datetime
-        ) -> tuple[OutageRecord, ...]:
-            return ()
-
-        def pinned_in(
-            self, start: datetime, end: datetime, revision_ids: Any
-        ) -> tuple[OutageRecord, ...]:
-            return ()
-
     day_rates = ErrorCostDayRates(
         quarter_hour=False,
         formula="stepped",
@@ -921,8 +896,6 @@ def test_clock_change_hours_keyed_by_utc_start_do_not_collide() -> None:
         eligible=True,
         day_rates=day_rates,
         market_price=prices[first_02],
-        outage_history=_NoOutages(),
-        now=NOW,
         standalone_2027=False,
     )
     row_b = _classify_hour(
@@ -943,8 +916,6 @@ def test_clock_change_hours_keyed_by_utc_start_do_not_collide() -> None:
         eligible=True,
         day_rates=day_rates,
         market_price=prices[second_02],
-        outage_history=_NoOutages(),
-        now=NOW,
         standalone_2027=False,
     )
     assert row_a.start != row_b.start
@@ -970,17 +941,6 @@ def test_market_rates_missing_day_and_tolerance_lookup() -> None:
 
 
 def test_classify_hour_quarter_hour_missing_rates_and_missing_plan() -> None:
-    class _NoOutages:
-        def active_in(
-            self, start: datetime, end: datetime, known_at: datetime
-        ) -> tuple[OutageRecord, ...]:
-            return ()
-
-        def pinned_in(
-            self, start: datetime, end: datetime, revision_ids: Any
-        ) -> tuple[OutageRecord, ...]:
-            return ()
-
     start = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
     interval = ComparedInterval(
         start,
@@ -1003,8 +963,6 @@ def test_classify_hour_quarter_hour_missing_rates_and_missing_plan() -> None:
             eligible=True,
             day_rates=qh,
             market_price=None,
-            outage_history=_NoOutages(),
-            now=NOW,
             standalone_2027=False,
         ).reason
         == "quarter_hour"
@@ -1016,8 +974,6 @@ def test_classify_hour_quarter_hour_missing_rates_and_missing_plan() -> None:
             eligible=True,
             day_rates=missing_rates,
             market_price=None,
-            outage_history=_NoOutages(),
-            now=NOW,
             standalone_2027=False,
         ).reason
         == "rate_missing"
@@ -1041,8 +997,6 @@ def test_classify_hour_quarter_hour_missing_rates_and_missing_plan() -> None:
             eligible=True,
             day_rates=complete,
             market_price=MarketHourPrice(Decimal("2000"), Decimal("2500"), Direction.SHORT),
-            outage_history=_NoOutages(),
-            now=NOW,
             standalone_2027=False,
         ).reason
         == "missing_plan"
@@ -1065,7 +1019,6 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         OFFICIAL_PLAN_READ,
         _read_day_rates,
         _read_market_prices,
-        _read_outage_history,
         _read_plan_publication,
     )
     from pyracast.plants.error_cost_month import _eligible_on, plant_month_error_cost
@@ -1172,8 +1125,10 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         data_only=True,
     )
     about_nov = _about_map(wb_nov)
-    assert "TL imbalance" in str(about_nov["Outage hours"])
-    assert "TL imbalance" in str(about_nov["No forecast"])
+    assert about_nov["Outage hours"] == "11 hours"
+    assert about_nov["Plan only without a forecast"] == "11 hours"
+    for heading in ("No-forecast plan imbalance (TL)", "No-forecast plan KÜPST (TL)"):
+        assert isinstance(about_nov[heading], int | float)
     assert "aggregator" in str(about_nov["Who is billed"])
     assert "Not calculated" in about_nov
 
@@ -1252,7 +1207,6 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         pending_calls=due_call_keys,
         market_prices_read=_read_market_prices,
         day_rates_read=_read_day_rates,
-        outage_history_read=_read_outage_history,
         plan_publication_read=_read_plan_publication,
     )
     after_res = replace(
@@ -1277,7 +1231,7 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_cancelling_late_outage_keeps_pinned_forecast_in_outage_group(
+def test_cancelled_loss_without_whole_day_keeps_only_plan_cost_until_replaced(
     series_reads: SeriesReads,
 ) -> None:
     """Finding 1: cancelling a late outage before forecast replacement must not create a saving."""
@@ -1290,7 +1244,6 @@ def test_cancelling_late_outage_keeps_pinned_forecast_in_outage_group(
     _seed_licensed_regime(read)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
 
-    # Day -2 (Nov 7): unversioned issue pins a late partial outage entered AFTER 09:00 D-1
     day = _seed_day_data(read, mapping, -2, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
     day_start, day_end = local_day_bounds(day, MARKET_ZONE.key)
     late_inc = create_incident(
@@ -1311,7 +1264,6 @@ def test_cancelling_late_outage_keeps_pinned_forecast_in_outage_group(
     issue = MethodIssue.objects.get(plant=read.plant, target_date=day)
     issue = stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [late_rev_id]})
 
-    # Day -3 (Nov 6): MethodIssueVersion pins a late partial outage entered AFTER 09:00 D-1
     day_v = _seed_day_data(read, mapping, -3, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
     day_v_start, day_v_end = local_day_bounds(day_v, MARKET_ZONE.key)
     late_inc_v = create_incident(
@@ -1351,8 +1303,9 @@ def test_cancelling_late_outage_keeps_pinned_forecast_in_outage_group(
     by_day = {d["date"]: d for d in body["days"]}
     for target in (day, day_v):
         day_row = by_day[target.isoformat()]
-        assert day_row["compared_hours"] == 0
-        assert day_row["outage_hours"] == len(day_row["hours"])
+        assert day_row["no_forecast_hours"] == len(day_row["hours"])
+        assert day_row["outage_hours"] == 0
+        assert all(h["forecast_energy_mwh"] is None for h in day_row["hours"])
     assert body["compared_difference"] is None
 
     # Once replacement forecast clears incident_revision_ids -> hours move back to compared
@@ -1399,7 +1352,6 @@ def test_month_without_forecasts_still_excludes_rejected_false_zeros_and_keeps_f
     )
     StopDecision.objects.filter(candidate=card).update(still_standing=False)
 
-    # Day -2 (Nov 7): timely full stop entered BEFORE 09:00 D-1 -> must stay Outage, not No forecast
     d_stop = _seed_day_data(read, mapping, -2, actual_mwh=0, plan_mwh=10, forecast_mwh=None)
     stop_start, stop_end = local_day_bounds(d_stop, MARKET_ZONE.key)
     stop_inc = create_incident(
@@ -1433,7 +1385,7 @@ def test_month_without_forecasts_still_excludes_rejected_false_zeros_and_keeps_f
 
     stop_row = by_day[d_stop.isoformat()]
     assert stop_row["outage_hours"] == len(stop_row["hours"])
-    assert stop_row["no_forecast_hours"] == 0
+    assert stop_row["no_forecast_hours"] == len(stop_row["hours"])
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1520,3 +1472,87 @@ def test_manual_readings_never_claim_settlement_output_and_exact_diff_rounding(
         CostPair(Decimal("80.496"), Decimal("10.00")),
     )
     assert diff == {"imbalance_tl": "-0.01", "kupst_tl": "0.00"}
+    assert _diff_payload(
+        CostPair(Decimal("1.00"), Decimal("2.495")),
+        CostPair(Decimal("2.495"), Decimal("1.00")),
+        whole_tl=True,
+    ) == {"imbalance_tl": "1", "kupst_tl": "-1"}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("kind", [IncidentKind.GRID, IncidentKind.MAINTENANCE, IncidentKind.FAULT])
+@pytest.mark.parametrize(
+    ("limit", "duration", "expected"), [(25, timedelta(minutes=1), 9.5), (0, HOUR, 0)]
+)
+def test_dispatch_blocks_both_costs_but_a_technical_limit_does_not(
+    series_reads: SeriesReads, kind: IncidentKind, limit: int, duration: timedelta, expected: float
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.plants.models import MethodIssue
+    from tests.support.invariants import stored_again
+
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
+    day = _seed_day_data(read, mapping, -1, forecast_mwh=9.5)
+    noon = plan_day_start(read, -1) + 12 * HOUR
+    record = create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=kind,
+        title="",
+        notes="",
+        starts_at=noon - duration,
+        ends_at=noon,
+        effect=OutageEffect.GRID_LIMIT,
+        grid_limit_mw=limit,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    if limit:
+        issue = MethodIssue.objects.get(plant=read.plant, target_date=day)
+        revision = IncidentRevision.objects.get(incident=record).pk
+        stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
+    [compared] = read.compare(-1, -1)
+    [marked] = [hour for hour in compared["hours"] if hour["outage"]]
+    assert marked["forecast_energy_mwh"] == expected
+    assert marked["scored"]
+    assert not marked["curtailed"]
+    body = read.read("error-cost", month="2026-11")
+    [target] = [row for row in body["days"] if row["date"] == day.isoformat()]
+    [hour] = [row for row in target["hours"] if row["outage"]]
+    assert datetime.fromisoformat(hour["end"]) == noon
+    assert hour["forecast_energy_mwh"] == expected
+    blocked = kind == IncidentKind.GRID
+    assert hour["reason"] == ("grid_outage" if blocked else None)
+    assert target["compared_hours"] == len(target["hours"]) - int(blocked)
+    for key in ("plan_imbalance_tl", "plan_kupst_tl", "forecast_imbalance_tl", "forecast_kupst_tl"):
+        assert (hour[key] is None) is blocked
+
+
+@pytest.mark.django_db(transaction=True)
+def test_settled_costs_keep_their_basis_across_a_meter_gap(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    config = read.plant.current_configuration
+    assert config is not None
+    conn = provider(read.system, read.plant)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    day = local_day(-10)
+    _seed_market_day(
+        day, ptf=Decimal("2000"), smf=Decimal("2500"), direction=BalanceDirection.SHORT
+    )
+    official_day(read, mapping, -10, energy=dict.fromkeys(range(24), 10))
+    read.issue(-10, issued_at=plan_day_start(read, -10) - 16 * HOUR, power_mw=10)
+    acquisition(
+        (config, conn),
+        EpiasSourceKind.SETTLEMENT_INJECTION,
+        day=day,
+        values=["8"] * 11 + [None] + ["8"] * 12,
+    )
+    body = read.read("error-cost", month="2026-10")
+    assert body["compared_hours"] > 0
+    assert body["not_calculated_by_reason"]["missing_output"] >= 1
+    assert body["production_basis"] == "settled"

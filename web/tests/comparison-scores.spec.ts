@@ -363,23 +363,25 @@ for (const language of ["en", "tr"] as const) {
             const base = hourlyComparison();
             const scoredDay = {
                 date: day,
+                forecast_calculated_afterwards: true,
+                forecast_update_state: "failed" as const,
                 reason: null,
                 forecast_slot_at: "2026-11-10T06:50:00Z",
                 provisional_production: "none" as const,
                 plan_state: "paired" as const,
-                compared_intervals: 2,
+                compared_intervals: 3,
                 forecast_error_total_mwh: 3,
-                forecast_error_average_mwh: 1.5,
-                plan_error_total_mwh: 5,
-                plan_error_average_mwh: 2.5,
+                forecast_error_average_mwh: 1,
+                plan_error_total_mwh: 6,
+                plan_error_average_mwh: 2,
                 lower_error: "forecast" as const,
                 hours: [
                     comparisonHour(day, 10, 21, 20, { planned: 18 }),
                     comparisonHour(day, 11, 18, 20, { planned: 23 }),
                     comparisonHour(day, 12, 0, 0, {
-                        planned: 20,
+                        planned: 1,
                         outage: true,
-                        scored: false,
+                        scored: true,
                     }),
                     comparisonHour(day, 13, 15, null, {
                         planned: 16,
@@ -393,16 +395,16 @@ for (const language of ["en", "tr"] as const) {
                 end_date: day,
                 requested_days: 2,
                 compared_days: 1,
-                compared_intervals: 2,
+                compared_intervals: 3,
                 plan_state: "paired" as const,
                 all_provisional: false,
                 forecast_error_total_mwh: 3,
-                forecast_error_average_mwh: 1.5,
-                plan_error_total_mwh: 5,
-                plan_error_average_mwh: 2.5,
+                forecast_error_average_mwh: 1,
+                plan_error_total_mwh: 6,
+                plan_error_average_mwh: 2,
                 lower_error: "forecast" as const,
                 days: [
-                    missingPerformanceDay("2026-11-10", "full_outage"),
+                    missingPerformanceDay("2026-11-10", "forecast_updating"),
                     scoredDay,
                 ],
             };
@@ -423,25 +425,29 @@ for (const language of ["en", "tr"] as const) {
                 copy.lowerError,
             );
             await expect(fcRow.locator("td")).toHaveText(
-                tr ? ["3,00", "1,50"] : ["3.00", "1.50"],
+                tr ? ["3,00", "1,00"] : ["3.00", "1.00"],
             );
             await expect(planRow).not.toHaveClass(/comparison-lower-error/);
             await expect(planRow.locator("td")).toHaveText(
-                tr ? ["5,00", "2,50"] : ["5.00", "2.50"],
+                tr ? ["6,00", "2,00"] : ["6.00", "2.00"],
             );
 
             // The day's row repeats the averages of its card and names the hours they rest on; a full-outage day shows Outage/Kesinti.
             const listRows = page.locator(".comparison-list-table tbody tr");
             await expect(listRows.nth(0).locator("th .fine")).toHaveText(
-                tr ? "2/4 saat" : "2 of 4 hours",
+                tr
+                    ? ["3/4 saat", "Tahmin güncellenemedi.", "· Kesinti"]
+                    : ["3 of 4 hours", "Forecast update failed.", "· Outage"],
             );
             await expect(
                 listRows.nth(0).locator("td").nth(0).locator("strong"),
-            ).toContainText(tr ? "1,50" : "1.50");
+            ).toContainText(tr ? "1,00" : "1.00");
             await expect(listRows.nth(0).locator("td").nth(1)).toHaveText(
-                tr ? "2,50" : "2.50",
+                tr ? "2,00" : "2.00",
             );
-            await expect(listRows.nth(1).locator("td")).toHaveText(copy.outage);
+            await expect(listRows.nth(1).locator("td")).toHaveText(
+                tr ? "Tahmin güncelleniyor" : "Forecast updating",
+            );
 
             if (width === 390) {
                 await listRows.nth(0).getByRole("button").tap();
@@ -450,8 +456,8 @@ for (const language of ["en", "tr"] as const) {
                 page.locator(".comparison-day .comparison-error-card tbody td"),
             ).toHaveText(
                 tr
-                    ? ["3,00", "1,50", "5,00", "2,50"]
-                    : ["3.00", "1.50", "5.00", "2.50"],
+                    ? ["3,00", "1,00", "6,00", "2,00"]
+                    : ["3.00", "1.00", "6.00", "2.00"],
             );
 
             // Open hourly table: one muted note explains small numbers; no repeated Fark/Difference in rows;
@@ -472,7 +478,7 @@ for (const language of ["en", "tr"] as const) {
             ).toHaveText(copy.outage);
             await expect(
                 hourRows.nth(2).locator("td .comparison-hour-difference"),
-            ).toHaveCount(0);
+            ).toHaveCount(2);
             await expect(hourRows.nth(3).locator("td").nth(0)).toContainText(
                 "—",
             );

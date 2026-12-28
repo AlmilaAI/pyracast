@@ -132,8 +132,6 @@ function dayForecast(
         forecast_update: {
             state: "none",
             updated_at: null,
-            as_issued_available: false,
-            showing_as_issued: false,
         },
         refresh_state: "none",
     };
@@ -398,8 +396,6 @@ browserTest(
             fc.forecast_update = {
                 state: "updated",
                 updated_at: "2026-11-14T08:30:00Z",
-                as_issued_available: true,
-                showing_as_issued: false,
             };
             return fc;
         };
@@ -408,23 +404,11 @@ browserTest(
         let holdReturnHours = false;
         const { returnHoursCalls } = await setupPage(page, {
             lang: "en",
-            forecastBody: (url) => {
+            forecastBody: () => {
                 if (failForecast)
                     return { status: 500, json: { code: "error" } };
                 const baseForecast = forecastFor(currentStamp);
-                const asIssued = url.includes("as_issued=true");
-                return {
-                    json: asIssued
-                        ? {
-                              ...baseForecast,
-                              return_hours_available: false,
-                              forecast_update: {
-                                  ...baseForecast.forecast_update,
-                                  showing_as_issued: true,
-                              },
-                          }
-                        : baseForecast,
-                };
+                return { json: baseForecast };
             },
             returnHoursHandler: async (url) => {
                 if (holdReturnHours) {
@@ -446,7 +430,7 @@ browserTest(
             exportHandler: () => ({ status: 409, json: { code: "conflict" } }),
         });
 
-        // 1. Open, pick 11:00, switch to as-issued and back -> discarded trial stays closed.
+        // 1. Open, pick 11:00, close the trial -> discarded trial stays closed.
         const toggle = page.getByRole("button", { name: /Try another hour/ });
         await toggle.click();
         await page
@@ -455,13 +439,7 @@ browserTest(
         await expect(
             page.getByText("Trial 25.00 MWh · Only you see this."),
         ).toBeVisible();
-        await page
-            .getByRole("button", { name: /Show the .* forecast/ })
-            .click();
-        await expect(toggle).toHaveCount(0);
-        await page
-            .getByRole("button", { name: "Show current forecast" })
-            .click();
+        await toggle.click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
         // 2. Re-open, Excel returns 409 while forecast refresh fails -> stamp retires & cache clears.

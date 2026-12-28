@@ -761,3 +761,20 @@ def test_an_email_whose_first_scheduling_failed_leaves_by_ten_past_nine(
         _dispatch(m, SLOT, SLOT)
     (left,) = _dispatch(m, SLOT + MINUTE, SLOT + timedelta(minutes=30))
     assert left < "09:10"
+
+
+@pytest.mark.parametrize("unavailable", [locked, revoked])
+def test_a_planned_stop_today_cannot_hold_mail_on_observations(
+    morning: Morning, unavailable: Callable[[str], AbstractContextManager[None]]
+) -> None:
+    morning.configure(SLOT - timedelta(hours=3))
+    morning.publish(ISSUED)
+    morning.outage(
+        SLOT - timedelta(hours=2), since=SLOT - timedelta(hours=1), until=SLOT + timedelta(hours=1)
+    )
+    delivery = morning.regular()
+    with unavailable("plants_productionobservation"):
+        assert process_notification(delivery.pk, SLOT)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert len(mail.outbox) == 1

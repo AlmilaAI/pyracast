@@ -134,10 +134,14 @@ def decode_recorded(revision: IncidentRevision) -> dict[str, Any]:
     return revision.snapshot
 
 
-def _evidence(revision: IncidentRevision) -> IncidentEvidence:
+def _evidence(revision: IncidentRevision, *, loss_only: bool = False) -> IncidentEvidence:
     with decoding("incident_revision", revision.pk):
+        data = decode_recorded(revision)
+        if loss_only:
+            # A damaged historical title or note cannot change the losses a forecast counted.
+            data = {**data, "title": "", "notes": ""}
         return _decode_evidence(
-            decode_recorded(revision),
+            data,
             incident_id=revision.incident_id,
             revision_id=revision.pk,
             revision=revision.revision,
@@ -342,10 +346,10 @@ def select_pinned_incidents_from_revisions(
     start: datetime,
     end: datetime,
 ) -> tuple[IncidentEvidence, ...]:
-    """Pinned revisions active in [start, end), evaluated on each revision's own snapshot."""
+    """Loss evidence without free text, from pinned snapshots active in [start, end)."""
     _require_aware_range(start, end, start)
     return tuple(
-        _evidence(revision)
+        _evidence(revision, loss_only=True)
         for revision_id in dict.fromkeys(revision_ids)
         if (revision := revisions_by_id.get(revision_id)) is not None
         and _active_within(revision, start, end)

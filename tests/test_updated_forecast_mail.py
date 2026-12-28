@@ -1001,7 +1001,11 @@ def test_replacement_identifies_the_prior_mail_and_preserves_the_lead_when_a_pro
     m.configure(NOW, language=language)
     loss = m.outage(NOW + HOUR, effect="reduced_capacity", since=YESTERDAY)
     reconcile_forecast_updates(SLOT - HOUR)
-    row = m.change()
+    worked_into(m.publish(SLOT - HOUR), loss)
+    prior = m.sent()
+    worked_into(m.publish(CHANGE, 45), loss)
+    row = m.update(CHANGE)
+    assert row.predecessor_id == prior.pk
 
     def fail_once(message: EmailMessage) -> None:
         raise NotSentError
@@ -1172,8 +1176,9 @@ def test_a_production_read_fault_does_not_replace_figures_with_an_error_notice(
     assert "Latest usable production" not in str(mail.outbox[0].body)
 
 
+@pytest.mark.parametrize("ready", [True, False])
 def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, ready: bool
 ) -> None:
     from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity
 
@@ -1222,6 +1227,18 @@ def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
     assert row.forecast_update_waited_at is not None
     deadline = row.preparation_deadline
     rp.at(deadline + 2 * MINUTE)
+    if not ready:
+        # Past the wait deadline, a missing total still cannot replace a sent forecast.
+        assert not process_notification(row.pk, deadline + 2 * MINUTE)
+        row.refresh_from_db()
+        assert (row.status, row.last_error) == ("retry", "mail_preparation_failed")
+        assert row.preparation_deadline == deadline
+        assert row.attempts == 1
+        assert row.prepared_message is None
+        assert len(mail.outbox) == 1
+        return
+    for job in ForecastUpdateState.objects.filter(plant=rp.plant):
+        deliver_forecast_update(job.pk, bypass_admission=True)
     assert process_notification(row.pk, deadline + 2 * MINUTE)
     row.refresh_from_db()
     assert row.preparation_deadline == deadline

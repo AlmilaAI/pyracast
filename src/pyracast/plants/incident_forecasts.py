@@ -21,7 +21,11 @@ from pyracast.incidents.evidence import (
 from pyracast.incidents.evidence import (
     has_incident_revisions as has_incident_revisions,
 )
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.evidence import (
+    pinned_revisions,
+    select_incidents,
+    select_pinned_incidents_from_revisions,
+)
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import (
     stored_figure,
@@ -30,7 +34,7 @@ from pyracast.plants.forecasting import (
 from pyracast.plants.incident_policy import impact_unknown
 from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.layout import method_cap_mw
-from pyracast.plants.models import PlantConfiguration
+from pyracast.plants.models import MethodIssue, MethodIssueVersion, PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
 from pyracast.plants.quarter_forecast import copy_hourly_day_totals
@@ -187,6 +191,56 @@ def _scenario_envelope(
     }
 
 
+def _counted_ids(source: MethodIssue | MethodIssueVersion) -> list[int]:
+    if hasattr(source, "whole_plant"):
+        whole = source.whole_plant
+    else:
+        whole = source.stages.get("whole_plant") if isinstance(source.stages, dict) else None
+    if whole is not None:
+        return []
+    if isinstance(source, MethodIssueVersion):
+        raw = source.incident_revision_ids
+    elif hasattr(source, "loss_ids"):
+        raw = source.loss_ids
+    else:
+        raw = (
+            source.inputs.get("incident_revision_ids") if isinstance(source.inputs, dict) else None
+        )
+    return [key for key in raw if isinstance(key, int)] if isinstance(raw, list) else []
+
+
+def load_counted_losses(plant_id: int, sources: Iterable[MethodIssue | MethodIssueVersion]) -> None:
+    """Older figures without whole-plant steps still name the losses they counted.
+    Pins cover the entire call, including training, so intersect them with each target."""
+    held = [(source, ids) for source in sources if (ids := _counted_ids(source))]
+    if not held:
+        return
+    revisions = pinned_revisions(plant_id, {key for _, ids in held for key in ids})
+    for source, ids in held:
+        steps = source.steps
+        # The per-day decoder reports bad steps. One unreadable day must not abort the batch.
+        if not isinstance(steps, list) or not steps:
+            continue
+        try:
+            start = stored_instant(steps[0]["start"])
+            end = stored_instant(steps[-1]["end"])
+        except LookupError, TypeError, ValueError, OverflowError:
+            continue
+        if start >= end:
+            continue
+        vars(source)["counted_losses"] = select_pinned_incidents_from_revisions(
+            revisions, ids, start, end
+        )
+
+
+def counted_losses(
+    plant_id: int, source: MethodIssue | MethodIssueVersion
+) -> tuple[IncidentEvidence, ...]:
+    if not hasattr(source, "counted_losses"):
+        load_counted_losses(plant_id, [source])
+    return getattr(source, "counted_losses", ())
+
+
 @dataclass(frozen=True)
 class KnownOutages:
     """`stops` are laid over a forecast that already holds its `losses` of stations or panels; None
@@ -194,6 +248,16 @@ class KnownOutages:
 
     stops: tuple[IncidentEvidence, ...] = ()
     losses: tuple[IncidentEvidence, ...] | None = None
+    orders: tuple[IncidentEvidence, ...] = ()
+
+    def during(self, start: datetime, end: datetime) -> KnownOutages:
+        return KnownOutages(
+            tuple(row for row in self.stops if row.overlaps(start, end)),
+            None
+            if self.losses is None
+            else tuple(row for row in self.losses if row.overlaps(start, end)),
+            tuple(row for row in self.orders if row.overlaps(start, end)),
+        )
 
 
 def known_outages(
@@ -205,7 +269,9 @@ def known_outages(
     losses: list[IncidentEvidence] = []
     for row in select_incidents(plant_id, start, end, known_at):
         (stops if row.stops_plant or row.effect_unknown else losses).append(row)
-    return KnownOutages(tuple(stops), tuple(losses))
+    return KnownOutages(
+        tuple(stops), tuple(losses), tuple(row for row in (*stops, *losses) if row.kind == "grid")
+    )
 
 
 def overlay_records(

@@ -242,6 +242,7 @@ def test_a_tenth_of_an_hour_is_mailed_when_the_outage_changed_and_not_when_it_wa
     effect = "reduced_capacity"
     outage = m.outage(at("08:45"), effect=effect, since=YESTERDAY)
     worked_into(today(m, at("08:45")), outage)
+    worked_into(m.publish(at("08:45")), outage)
 
     def edited() -> None:
         row = m.outage(
@@ -253,6 +254,7 @@ def test_a_tenth_of_an_hour_is_mailed_when_the_outage_changed_and_not_when_it_wa
             until=until,
         )
         worked_into(today(m, at("14:00"), 45), row)
+        worked_into(m.publish(at("14:00")), row)
 
     assert day_of(m, steps={"14:00": edited}) == ["09:00", *expected]
 

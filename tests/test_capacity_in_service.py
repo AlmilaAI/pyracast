@@ -379,7 +379,11 @@ def test_a_late_entry_applies_from_the_faults_first_day_like_one_entered_that_da
     assert entered_late == expected
     assert issued_hours(late_issues) == issued_hours(on_time_issues)
     assert frozen(late, earlier) == issued_before
-    assert comparison(late, scored_day) == scored
+    [pending] = comparison(late, scored_day)
+    assert pending["reason"] == "forecast_updating"
+    assert pending["compared_intervals"] == 0
+    assert pending["forecast_error_total_mwh"] is None
+    assert pending["forecast_slot_at"] == scored[0]["forecast_slot_at"]
     exported_inputs(late, day_ahead)
     exported_inputs(late, MORNING)
 

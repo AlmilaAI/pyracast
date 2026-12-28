@@ -178,8 +178,6 @@ browserTest(
                         forecast_update: {
                             state: "none",
                             updated_at: null,
-                            as_issued_available: false,
-                            showing_as_issued: false,
                             late: false,
                         },
                         refresh_state: "none",
@@ -267,7 +265,7 @@ browserTest(
 );
 
 browserTest(
-    "the forecast workbook download forwards 15-minute, manual, and as-issued parameters",
+    "the forecast workbook download forwards the quarter-hour resolution, manual selection and current stamp",
     async ({ page }) => {
         await mockPublishedForecast(page, "en");
         await page.route("**/api/tenants/**/plants/*/forecast/?*", (route) =>
@@ -298,8 +296,6 @@ browserTest(
                     forecast_update: {
                         state: "updated",
                         updated_at: "2026-11-10T07:00:00Z",
-                        as_issued_available: true,
-                        showing_as_issued: true,
                         late: false,
                     },
                     refresh_state: "none",
@@ -364,7 +360,7 @@ browserTest(
         ]);
         expect(file.suggestedFilename()).toBe("pyracast-quarter-forecast.xlsx");
         expect(queries).toEqual([
-            `?date=${methodDate}&resolution_minutes=15&as_issued=true&forecast_id=7&expected_stamp=3333333333333333`,
+            `?date=${methodDate}&resolution_minutes=15&forecast_id=7&expected_stamp=3333333333333333`,
         ]);
     },
 );
