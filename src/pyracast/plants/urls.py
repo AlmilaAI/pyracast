@@ -25,6 +25,7 @@ from pyracast.plants.api import (
     PlantExportView,
     PlantForecastExportView,
     PlantForecastIntervalView,
+    PlantForecastReturnHoursView,
     PlantForecastView,
     PlantsView,
     PlantView,
@@ -94,5 +95,6 @@ urlpatterns = [
     path("<int:plant_id>/export/", PlantExportView.as_view()),
     path("<int:plant_id>/forecast/", PlantForecastView.as_view()),
     path("<int:plant_id>/forecast/export/", PlantForecastExportView.as_view()),
+    path("<int:plant_id>/forecast/return-hours/", PlantForecastReturnHoursView.as_view()),
     path("<int:plant_id>/days/", PlantDaysView.as_view()),
 ]

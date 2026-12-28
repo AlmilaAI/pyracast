@@ -1135,7 +1135,8 @@ def test_return_hour_states_defensive_branches_and_subhour_helpers(
         is None
     )
 
-    # return_hour_states returns None when an interval is incomplete or mask 0 == shown.
+    # return_hour_states returns None when an interval is incomplete, mask 0 == shown,
+    # daylight is incomplete/empty, or a mask result lacks complete hourly energy.
     bad_shown = {
         **base_result,
         "intervals": [
@@ -1148,6 +1149,63 @@ def test_return_hour_states_defensive_branches_and_subhour_helpers(
         return_hour_states(issue, None, base_result, known_open, now, over_result=base_result)
         is None
     )
+    assert (
+        return_hour_states(issue, None, base_result, known_open, now, over_result=bad_shown) is None
+    )
+    incomplete_dl = {**base_result, "daylight": {"complete": False, "windows": []}}
+    assert of.daylight_hour_starts(incomplete_dl, ()) == ()
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            incomplete_dl,
+            known_open,
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is False
+    )
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            base_result,
+            known_open,
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is False
+    )
+    # _can_reuse_shown is False when an uncounted partial loss differs from the counted ones.
+    other_loss = replace(loss_ev, stations_out=(5,))
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            with_stop,
+            KnownOutages(losses=(other_loss,), stops=(stop,)),
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is True
+    )
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            base_result,
+            KnownOutages(),
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is False
+    )
+    # _sunlit_base returns None when base_result has no sunlit windows.
+    from unittest.mock import patch
+
+    empty_base = {**base_result, "daylight": {"complete": True, "windows": []}}
+    with patch.object(of, "issued_day", return_value=(empty_base, None, ())):
+        assert return_hour_states(issue, None, base_result, known_open, now) is None
 
     # prepare_return_hour_states returns None when return_hour_states yields None.
     monkeypatch.setattr(of, "return_hour_states", lambda *_a, **_kw: None)
@@ -1229,3 +1287,344 @@ def test_stop_reopened_after_stated_end_passes_without_production_gets_return_ho
     assert sheet["D6"].value == "Start of day"
     assert sheet["C11"].value == 0
     assert str(sheet["D11"].value).startswith("=ROUND(SUM('Table'!")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_unchanged(
+    morning: Morning,
+) -> None:
+    from io import BytesIO
+    from math import fsum
+
+    from django.contrib.auth.models import User
+    from openpyxl import load_workbook
+
+    from pyracast.accounts.models import Membership, WorkspaceRole
+    from pyracast.notifications.models import NotificationDelivery
+    from pyracast.plants.display_units import plant_display_units
+
+    morning.configure(SLOT - 3 * HOUR, language="tr")
+    morning.at(SLOT)
+    row = _publish(morning)
+    configuration = row.configuration
+    assert configuration is not None
+    stop = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="fault",
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=MORNING,
+        ends_at=None,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(stop)
+
+    other_user = User.objects.create_user(username="colleague-viewer")
+    Membership.objects.create(
+        user=other_user, tenant=morning.system.tenant, role=WorkspaceRole.VIEWER
+    )
+    client_a = Client()
+    client_a.force_login(morning.system.member)
+    client_b = Client()
+    client_b.force_login(other_user)
+
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+    forecast_url = f"{scope}/plants/{row.plant_id}/forecast/?date={TOMORROW.isoformat()}"
+    return_url = f"{scope}/plants/{row.plant_id}/forecast/return-hours/?date={TOMORROW.isoformat()}"
+    export_url = f"{scope}/plants/{row.plant_id}/forecast/export/?date={TOMORROW.isoformat()}"
+
+    b_before = client_b.get(forecast_url).json()
+    revisions_before = IncidentRevision.objects.count()
+    deliveries_before = NotificationDelivery.objects.count()
+    mail.outbox.clear()
+
+    a_forecast = client_a.get(forecast_url).json()
+    assert a_forecast["return_hours_available"] is True
+    assert a_forecast["day_outages"] == [
+        {
+            "effect": "plant_stopped",
+            "starts_at": MORNING.astimezone(UTC).isoformat(),
+            "ends_at": None,
+            "stations_out": [],
+            "available_dc_mw": None,
+        }
+    ]
+
+    rh_resp = client_a.get(
+        f"{return_url}&expected_stamp={a_forecast['figure_stamp']}",
+        HTTP_ACCEPT_LANGUAGE="tr",
+    )
+    assert rh_resp.status_code == 200
+    trial = rh_resp.json()["trial"]
+    assert trial is not None
+    assert len(trial["outages"]) == 1
+    assert len(trial["choices"]) > 1
+    assert trial["outages"][0]["choice"] == "0"
+
+    # Compare every server-evaluated choice against the workbook's Table sheet to the digit.
+    xlsx_resp = client_a.get(export_url, HTTP_ACCEPT_LANGUAGE="tr")
+    assert xlsx_resp.status_code == 200
+    wb = load_workbook(BytesIO(xlsx_resp.content), data_only=False)
+    table = wb["Tablo"]
+    units = plant_display_units(morning.facts.plant, today=TODAY)
+    scale = float(units.scale)
+
+    def _cell_float(row_num: int, col_num: int) -> float:
+        raw = table.cell(row=row_num, column=col_num).value
+        assert isinstance(raw, int | float)
+        return float(raw)
+
+    lit_count = len(trial["choices"]) - 1
+    excel_hours_s0 = [_cell_float(idx + 2, 4) for idx in range(lit_count)]
+    excel_hours_s1 = [_cell_float(idx + 2, 5) for idx in range(lit_count)]
+    daylight_windows = trial["result"]["daylight"]["windows"]
+    lit_starts = [
+        row["start"]
+        for row in trial["result"]["intervals"]
+        if any(
+            datetime.fromisoformat(row["start"]) < datetime.fromisoformat(w["end"])
+            and datetime.fromisoformat(row["end"]) > datetime.fromisoformat(w["start"])
+            for w in daylight_windows
+        )
+    ]
+    assert len(lit_starts) == lit_count
+
+    for choice_idx in range(len(trial["choices"])):
+        choice_resp = client_a.get(
+            f"{return_url}&expected_stamp={a_forecast['figure_stamp']}&return_at={choice_idx}",
+            HTTP_ACCEPT_LANGUAGE="tr",
+        )
+        assert choice_resp.status_code == 200
+        chosen = choice_resp.json()["trial"]
+        assert chosen["outages"][0]["choice"] == str(choice_idx)
+        by_start = {row["start"]: row["energy_mwh"] for row in chosen["result"]["intervals"]}
+        threshold = 0 if choice_idx == 0 else choice_idx - 1
+        page_hours = [by_start[start] * scale for start in lit_starts]
+        excel_hours = [
+            excel_hours_s1[h_idx] if threshold > h_idx else excel_hours_s0[h_idx]
+            for h_idx in range(lit_count)
+        ]
+        assert [units.round_hourly(v / scale) for v in page_hours] == [
+            units.round_hourly(v / scale) for v in excel_hours
+        ]
+        assert units.round_summary(
+            chosen["result"]["daylight"]["energy_mwh"]
+        ) == units.round_summary(fsum(excel_hours) / scale)
+        plan_lines = chosen["plan_column"].splitlines()
+        assert len(plan_lines) == 24
+        assert all("," in line for line in plan_lines)
+
+    # Invalid return_at index returns 400.
+    bad_resp = client_a.get(f"{return_url}&return_at=99")
+    assert bad_resp.status_code == 400
+
+    # Record, mail and another user's page remain completely unchanged.
+    assert IncidentRevision.objects.count() == revisions_before
+    assert NotificationDelivery.objects.count() == deliveries_before
+    assert mail.outbox == []
+    b_after = client_b.get(forecast_url).json()
+    assert b_after["result"] == b_before["result"]
+    assert b_after["other_figure"] == b_before["other_figure"]
+    assert b_after["figure_stamp"] == b_before["figure_stamp"]
+
+    # Stale stamp after outage changes returns 409 Conflict.
+    stop.ends_at = START + 11 * HOUR
+    stop.revision += 1
+    stop.save(update_fields=["ends_at", "revision"])
+    _revise(stop)
+    stale_resp = client_a.get(f"{return_url}&expected_stamp={a_forecast['figure_stamp']}")
+    assert stale_resp.status_code == 409
+
+    # Once ended with a stated end, return hours are no longer offered.
+    after_forecast = client_a.get(forecast_url).json()
+    assert after_forecast["return_hours_available"] is False
+    assert client_a.get(return_url).json()["trial"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_without_outage_forecast_offers_no_trial_and_day_outages_filters_accurately(
+    morning: Morning,
+) -> None:
+    morning.configure(SLOT - 3 * HOUR, language="tr")
+    morning.at(SLOT)
+    row = _publish(morning)
+    client = Client()
+    client.force_login(morning.system.member)
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+    url = f"{scope}/plants/{row.plant_id}/forecast/?date={TOMORROW.isoformat()}"
+
+    plain = client.get(url).json()
+    assert plain["return_hours_available"] is False
+    assert plain["day_outages"] == []
+    assert (
+        client.get(
+            f"{scope}/plants/{row.plant_id}/forecast/return-hours/?date={TOMORROW.isoformat()}"
+        ).json()["trial"]
+        is None
+    )
+
+    # Add: stop that ended today (must NOT appear on tomorrow), unknown-effect outage (must NOT
+    # appear in day_outages), planned stop tomorrow 10-13, and partial loss returning at 11:00.
+    configuration = row.configuration
+    assert configuration is not None
+    ended_today = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="fault",
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=MORNING,
+        ends_at=MORNING + 2 * HOUR,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(ended_today)
+    unknown = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="other",
+        effect=OutageEffect.UNKNOWN,
+        starts_at=START + 6 * HOUR,
+        ends_at=START + 8 * HOUR,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(unknown)
+    planned_stop = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="maintenance",
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=START + 10 * HOUR,
+        ends_at=START + 13 * HOUR,
+        planned=True,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(planned_stop)
+    _with_losses(row, PartialOutage(MORNING, START + 11 * HOUR, frozenset((1, 2, 3, 4)), None))
+
+    body = client.get(url).json()
+    assert body["return_hours_available"] is False
+    assert [(o["effect"], o["stations_out"]) for o in body["day_outages"]] == [
+        ("stations_out", [1, 2, 3, 4]),
+        ("plant_stopped", []),
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_return_hours_available_and_day_outages_error_fallbacks(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.other_figure import (
+        safe_day_outages,
+        safe_return_hours_available,
+    )
+
+    morning.configure(SLOT - 3 * HOUR, language="en")
+    morning.at(SLOT)
+    row = _publish(morning, PartialOutage(MORNING, None, frozenset((1, 2)), None))
+    known = known_outages(row.plant_id, SLOT, END, SLOT)
+
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(module, "return_hours_available", boom)
+    assert (
+        safe_return_hours_available(row, None, {}, known, {"assumption": "outage_over"}, SLOT)
+        is False
+    )
+    monkeypatch.setattr(module, "day_outages", boom)
+    assert safe_day_outages(row, None, known, START, END, scenario=None) == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_hourly_fallback_stamp_matches_return_hours_and_export(morning: Morning) -> None:
+    morning.configure(SLOT - 3 * HOUR, language="tr")
+    morning.at(SLOT)
+    row = _publish(morning)
+    Plant.objects.filter(pk=row.plant_id).update(forecast_interval_minutes=15)
+    configuration = row.plant.current_configuration
+    assert configuration is not None
+    stop = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="fault",
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=MORNING,
+        ends_at=None,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(stop)
+
+    client = Client()
+    client.force_login(morning.system.member)
+    base = (
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{row.plant_id}/forecast"
+    )
+    # Plant defaults to 15-minute reads, but this day only has hourly data -> falls back to 60 min.
+    fc_resp = client.get(f"{base}/?date={TOMORROW.isoformat()}")
+    assert fc_resp.status_code == 200
+    fc = fc_resp.json()
+    assert fc["result"]["resolution_minutes"] == 60
+    assert fc["return_hours_available"] is True
+    stamp = fc["figure_stamp"]
+    assert stamp
+
+    # Both 60-minute and 15-minute requests against the unchanged fallback day accept the stamp.
+    rh_60 = client.get(
+        f"{base}/return-hours/?date={TOMORROW.isoformat()}&resolution_minutes=60"
+        f"&expected_stamp={stamp}"
+    )
+    assert rh_60.status_code == 200, rh_60.content
+    assert rh_60.json()["trial"] is not None
+
+    rh_15 = client.get(
+        f"{base}/return-hours/?date={TOMORROW.isoformat()}&resolution_minutes=15"
+        f"&expected_stamp={stamp}"
+    )
+    assert rh_15.status_code == 200, rh_15.content
+
+    export_60 = client.get(
+        f"{base}/export/?date={TOMORROW.isoformat()}&resolution_minutes=60&expected_stamp={stamp}"
+    )
+    assert export_60.status_code == 200, export_60.content
+
+
+def test_return_hour_trial_uses_fsum_on_half_up_rounding_boundary() -> None:
+    from pyracast.notifications.forecast_export import forecast_return_hour_trial
+    from pyracast.plants.display_units import display_units_for
+
+    units = display_units_for(20.0, "licensed")
+    hours = [f"2026-04-20T0{h}:00:00+00:00" for h in range(3, 10)]
+    state0 = dict.fromkeys(hours, 10.035)
+    state1 = dict.fromkeys(hours, 0.0)
+    outlook = {
+        "date": "2026-04-20",
+        "timezone": "Europe/Istanbul",
+        "result": {
+            "resolution_minutes": 60,
+            "intervals": [
+                {"start": h, "end": f"2026-04-20T{int(h[11:13]) + 1:02d}:00:00+00:00"}
+                for h in hours
+            ],
+            "daylight": {"status": "normal", "windows": []},
+        },
+        "return_hours": {
+            "outages": [{"effect": "plant_stopped", "stations_out": [], "available_dc_mw": None}],
+            "hours": hours,
+            "hourly_states": [state0, state1],
+            "quarter_states": [],
+        },
+        "export_meta": {"display_units": units.as_dict()},
+    }
+    trial = forecast_return_hour_trial(outlook, return_at=(0,), language="tr")
+    assert trial is not None
+    # Naive float addition of 7 * 10.035 yields 70.24499999999999 (-> 70.24); fsum yields 70.25.
+    assert units.round_summary(trial["result"]["energy_mwh"]) == 70.25  # type: ignore[index]
+
+    # Empty hours in return_hours returns None cleanly.
+    empty_outlook = {**outlook, "return_hours": {**outlook["return_hours"], "hours": []}}  # type: ignore[dict-item]
+    assert forecast_return_hour_trial(empty_outlook, return_at=None, language="tr") is None

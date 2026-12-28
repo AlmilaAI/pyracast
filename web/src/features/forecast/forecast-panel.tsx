@@ -1,10 +1,10 @@
 "use client";
 import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
-import { useFormat } from "@/lib/format/use-format";
 import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
+import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import { ContactText } from "@/ui/contact-email";
 import type { Performance } from "./comparison-figures";
@@ -17,6 +17,11 @@ import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
+    ReturnHourTrial,
+    useReturnHourTrial,
+    type ReturnHourTrialData,
+} from "./panel/return-hour-trial";
+import {
     chartIntervals,
     daylightIntervals,
     forecastIntervals,
@@ -25,6 +30,76 @@ import {
     quarterHourGroups,
     shownDay,
 } from "./panel/model";
+
+function ForecastMissing({
+    forecast,
+    afterTotal,
+    pastDay,
+}: {
+    forecast: Forecast;
+    afterTotal?: ReactNode;
+    pastDay: ReturnType<typeof resolvePastDayComparison>;
+}) {
+    const t = useTranslations("Forecast");
+    const freshness = useTranslations("Enums.Freshness");
+    const format = useFormat();
+    return (
+        <>
+            <ForecastHeading date={forecast.date}>
+                {forecast.forecasts_off_since ? (
+                    <p>
+                        <ContactText
+                            text={t("offSince", {
+                                day: format.weekdayDay(
+                                    forecast.forecasts_off_since,
+                                    forecast.date,
+                                ),
+                                contact: contactEmail,
+                            })}
+                        />
+                    </p>
+                ) : forecast.forecast_reasons.length ? (
+                    <ForecastWait reasons={forecast.forecast_reasons} />
+                ) : (
+                    <>
+                        <p>{freshness("missing")}</p>
+                        {forecast.readings_unavailable && (
+                            <p className="fine">{t("waitUnavailable")}</p>
+                        )}
+                    </>
+                )}
+            </ForecastHeading>
+            {afterTotal}
+            <PastDayHours state={pastDay} />
+        </>
+    );
+}
+
+function trialChoiceSummary(trial: ReturnHourTrialData): string {
+    const labelOf = new Map(trial.choices.map((c) => [c.value, c.label]));
+    if (trial.outages.length === 1)
+        return labelOf.get(trial.outages[0]!.choice) ?? "";
+    return trial.outages
+        .map((o) => `${o.label}: ${labelOf.get(o.choice) ?? ""}`)
+        .join(", ");
+}
+
+function intervalTimeBounds(
+    isQuarter: boolean,
+    figure: { start?: string | null; end?: string | null },
+    allRows: Interval[],
+    rows: Interval[],
+    hourGroups?: ReturnType<typeof quarterHourGroups>,
+): Array<readonly [string, string]> {
+    if (!isQuarter) return rows.map((row) => [row.start, row.end] as const);
+    return [
+        ...(typeof figure.start === "string" && typeof figure.end === "string"
+            ? ([[figure.start, figure.end]] as const)
+            : []),
+        ...allRows.map((row) => [row.start, row.end] as const),
+        ...(hourGroups ?? []).map((group) => [group.start, group.end] as const),
+    ];
+}
 
 export function ForecastPanel({
     forecast,
@@ -48,49 +123,50 @@ export function ForecastPanel({
     onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
-    const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const day = shownDay(forecast);
     const pastDay = resolvePastDayComparison(comparison, forecast.date);
-    if (day.kind === "none")
+    const figure =
+        day.kind === "none"
+            ? null
+            : day.kind === "issued"
+              ? day.result
+              : day.value;
+    const isQuarter = figure?.resolution_minutes === 15;
+    const trial = useReturnHourTrial({
+        forecast,
+        issued: day.kind === "issued",
+        resolutionMinutes: isQuarter ? 15 : 60,
+        onRefresh,
+    });
+
+    if (day.kind === "none" || !figure) {
         return (
-            <>
-                <ForecastHeading date={forecast.date}>
-                    {forecast.forecasts_off_since ? (
-                        <p>
-                            <ContactText
-                                text={t("offSince", {
-                                    day: format.weekdayDay(
-                                        forecast.forecasts_off_since,
-                                        forecast.date,
-                                    ),
-                                    contact: contactEmail,
-                                })}
-                            />
-                        </p>
-                    ) : forecast.forecast_reasons.length ? (
-                        <ForecastWait reasons={forecast.forecast_reasons} />
-                    ) : (
-                        <>
-                            <p>{freshness("missing")}</p>
-                            {forecast.readings_unavailable && (
-                                <p className="fine">{t("waitUnavailable")}</p>
-                            )}
-                        </>
-                    )}
-                </ForecastHeading>
-                {afterTotal}
-                <PastDayHours state={pastDay} />
-            </>
+            <ForecastMissing
+                forecast={forecast}
+                afterTotal={afterTotal}
+                pastDay={pastDay}
+            />
         );
-    const figure = day.kind === "issued" ? day.result : day.value;
-    const other =
-        day.kind === "issued" ? (forecast.other_figure ?? null) : null;
-    const otherName = other && t(OTHER_FIGURE[other.assumption]);
+    }
+
+    const displayForecast: Forecast = trial.data
+        ? {
+              ...forecast,
+              other_figure: {
+                  assumption: "outage_over",
+                  result: trial.data.result,
+              },
+          }
+        : forecast;
     const intervals: Interval[] = figure.intervals ?? [];
     const allRows =
-        day.kind === "issued" ? forecastIntervals(forecast) : intervals;
-    const isQuarter = figure.resolution_minutes === 15;
+        day.kind === "issued" ? forecastIntervals(displayForecast) : intervals;
+    const other =
+        day.kind === "issued" ? (displayForecast.other_figure ?? null) : null;
+    const otherName = trial.data
+        ? t("trial")
+        : other && t(OTHER_FIGURE[other.assumption]);
     const hourGroups = isQuarter
         ? quarterHourGroups(
               allRows,
@@ -106,34 +182,36 @@ export function ForecastPanel({
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
         : chartIntervals(allRows, intervals);
-    const timeBounds: Array<readonly [string, string]> = isQuarter
-        ? [
-              ...(typeof figure.start === "string" &&
-              typeof figure.end === "string"
-                  ? ([[figure.start, figure.end]] as const)
-                  : []),
-              ...allRows.map((row) => [row.start, row.end] as const),
-              ...(hourGroups ?? []).map(
-                  (group) => [group.start, group.end] as const,
-              ),
-          ]
-        : rows.map((row) => [row.start, row.end] as const);
-    const time = format.intervals(forecast.timezone, timeBounds);
+    const time = format.intervals(
+        forecast.timezone,
+        intervalTimeBounds(isQuarter, figure, allRows, rows, hourGroups),
+    );
     const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
+
     return (
         <>
             {day.kind === "issued" ? (
                 <ForecastSummary
-                    forecast={forecast}
+                    forecast={displayForecast}
                     retrying={retrying}
                     refreshing={refreshing}
                     readFailed={readFailed}
                     productionFromFiles={productionFromFiles}
-                    result={forecastResult(forecast) ?? day.result}
+                    result={forecastResult(displayForecast) ?? day.result}
                     otherName={otherName}
+                    trial={
+                        trial.data
+                            ? {
+                                  planText: trial.data.plan_column,
+                                  choiceSummary: trialChoiceSummary(trial.data),
+                              }
+                            : null
+                    }
+                    trialPending={trial.pending}
                     pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
                     onRefresh={onRefresh}
+                    onTrialConflict={trial.retire}
                 />
             ) : (
                 <RetrospectiveSummary
@@ -145,6 +223,22 @@ export function ForecastPanel({
                     )}
                     productionFromFiles={productionFromFiles}
                     pastDay={pastDay}
+                />
+            )}
+            {trial.allowed && (
+                <ReturnHourTrial
+                    open={trial.open}
+                    retired={trial.retired}
+                    refreshing={refreshing}
+                    pending={trial.pending}
+                    failed={trial.failed}
+                    shell={trial.shell}
+                    choices={trial.choices}
+                    trial={trial.data}
+                    onToggle={trial.toggle}
+                    onSelect={trial.select}
+                    onRetry={trial.retry}
+                    onRefresh={onRefresh}
                 />
             )}
             {afterTotal}

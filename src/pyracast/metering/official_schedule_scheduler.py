@@ -13,6 +13,7 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.epias import TIMEZONE
 from pyracast.metering.market_admission import job_retry_at, shared_provider_pause_until
+from pyracast.metering.market_calls import UNIT_NOT_LISTED
 from pyracast.metering.market_priority import FIRST_PLAN_TIME
 from pyracast.metering.models import (
     EpiasJobError,
@@ -378,9 +379,18 @@ def _missed_job() -> Q:
     return Q(status__in=MISSED_STATUSES) & _unarchived_without_mapping_change()
 
 
+def expected_unit_absence() -> Q:
+    activity = complete_receipts().filter(
+        mapping_id=OuterRef("mapping_id"), target_date__lte=OuterRef("target_date")
+    )
+    return Q(
+        ~Exists(activity), status=EpiasJobStatus.AWAITING_PUBLICATION, last_error=UNIT_NOT_LISTED
+    )
+
+
 def settled_collection_jobs(
     mapping_ids: Collection[int], first: date, last: date
-) -> Iterable[tuple[int, date, str, bool]]:
+) -> Iterable[tuple[int, date, str, bool, bool]]:
     resumable = _resumable_jobs(OfficialScheduleJob.objects.filter(pk=OuterRef("pk")))
     return (
         OfficialScheduleJob.objects.filter(
@@ -389,15 +399,15 @@ def settled_collection_jobs(
             mapping_id__in=mapping_ids,
             target_date__range=(first, last),
         )
-        .annotate(missed=_missed_job())
-        .values_list("mapping_id", "target_date", "status", "missed")
+        .annotate(missed=_missed_job(), absent=expected_unit_absence())
+        .values_list("mapping_id", "target_date", "status", "missed", "absent")
     )
 
 
 def missed_schedule_jobs(plant_id: int, today: date) -> QuerySet[OfficialScheduleJob]:
     first = today - (HISTORY_DAYS - 1) * DAY
     days = collection_days(plant_id, first, today)
-    return _jobs_for_collection_days(days).filter(_missed_job())
+    return _jobs_for_collection_days(days).filter(_missed_job()).exclude(expected_unit_absence())
 
 
 @transaction.atomic
@@ -408,7 +418,7 @@ def retry_missed_official_schedules(actor: User, plant_id: int, *, now: datetime
     return jobs.filter(pk__in=locked).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
-        repair_requested=True,
+        repair_requested_at=now,
         last_error="",
         dispatched_at=None,
         available_at=now,
@@ -492,7 +502,7 @@ def queue_official_schedule_backfill(
     reset = existing.filter(pk__in=retry).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
-        repair_requested=True,
+        repair_requested_at=now,
         last_error="",
         dispatched_at=None,
         retry_until=None,
@@ -507,7 +517,7 @@ def queue_official_schedule_backfill(
         )
     ]
     for job in new:
-        job.repair_requested = True
+        job.repair_requested_at = now
     OfficialScheduleJob.objects.bulk_create(new, ignore_conflicts=True)
     return reset + len(new)
 
@@ -547,5 +557,6 @@ def request_official_schedule_recheck(
     job.dispatched_at = None
     job.retry_until = None
     job.recheck_requested_at = now
+    job.repair_requested_at = None
     job.save()
     return True

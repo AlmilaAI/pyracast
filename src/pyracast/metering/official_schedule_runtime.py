@@ -30,6 +30,7 @@ from pyracast.metering.market_admission import (
     refused_call,
     request_scope,
 )
+from pyracast.metering.market_calls import UNIT_NOT_LISTED
 from pyracast.metering.market_priority import (
     ExtraLiveDue,
     delivery_days_open,
@@ -112,6 +113,7 @@ def _save_outcome(
 
 def _succeed(job: OfficialScheduleJob) -> None:
     job.response_changed_at = None
+    job.repair_requested_at = None
     _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
 
 
@@ -242,18 +244,17 @@ def _daily_plan_not_ready(job: OfficialScheduleJob, now: datetime, error: EpiasE
     )
 
 
-def _had_no_unit(job: OfficialScheduleJob, now: datetime, error: Exception | None) -> bool:
-    """A unit in no organization on a past day has no plan, though the plant's own list names it.
-
-    Today's list may still change, so there it stays a failure.
-    """
-    return (
-        isinstance(error, UnitsNotListedError) and job.target_date < now.astimezone(TIMEZONE).date()
-    )
+def _absence_reason(job: OfficialScheduleJob, now: datetime, error: Exception | None) -> str | None:
+    if (
+        not isinstance(error, UnitsNotListedError)
+        or job.target_date >= now.astimezone(TIMEZONE).date()
+    ):
+        return None
+    return UNIT_NOT_LISTED if error.catalogue_after_day_end else EpiasJobError.UNPUBLISHED_DATA
 
 
 def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
-    answered = _had_no_unit(lease.job, now, error) or (
+    answered = _absence_reason(lease.job, now, error) is not None or (
         isinstance(error, EpiasError) and _daily_plan_not_ready(lease.job, now, error)
     )
     if not finish_permit(lease.token, now, None if answered else error):
@@ -297,6 +298,9 @@ def _finish_private(
         job.last_call = job.last_call_status = ""
         _succeed(job)
         return True
+    if absence := _absence_reason(job, now, error):
+        _save_outcome(job, EpiasJobStatus.AWAITING_PUBLICATION, absence)
+        return False
     retryable = (
         not isinstance(error, EpiasError)
         or error.retryable
@@ -317,7 +321,7 @@ def _finish_private(
             reason = EpiasJobError.RESPONSE_CHANGED
             retryable = False
             job.response_changed_at = now
-        elif error is None or _had_no_unit(job, now, error):
+        elif error is None:
             reason = EpiasJobError.UNPUBLISHED_DATA
         elif isinstance(error, EpiasError) and str(error) == "epias_official_schedule_partial":
             reason = EpiasJobError.PARTIAL_DATA
@@ -377,13 +381,14 @@ def run_official_schedule_job(
         clock,
         lambda checked_at: _lease_row(lease, checked_at) is not None,
         recheck_requested_at=lease.job.recheck_requested_at,
-        refresh=lease.job.recheck_requested_at is not None and lease.job.attempts == 1,
+        refresh=lease.job.attempts == 1 and lease.job.recheck_requested_at is not None,
         repair=bool(
-            lease.job.repair_requested
+            lease.job.repair_requested_at
             or lease.job.automatic_returns
             or lease.job.attempts > 1
             or lease.job.response_changed_at
         ),
+        repair_requested_at=lease.job.repair_requested_at,
         purpose="repair"
         if lease.job.recheck_requested_at
         else "daily"
@@ -413,7 +418,7 @@ def run_official_schedule_job(
             )
     except Exception as failed:
         error = failed
-        if not _had_no_unit(lease.job, clock.now(), failed):
+        if _absence_reason(lease.job, clock.now(), failed) is None:
             call, status = refused_call(failed)
             log_failure(
                 logger,
@@ -454,7 +459,7 @@ def _following_day(job_id: int, clock: Clock) -> int | None:
     served = (
         OfficialScheduleJob.objects.filter(
             pk=job_id,
-            last_error__in=("", *PUBLICATION_GAPS),
+            last_error__in=("", *PUBLICATION_GAPS, UNIT_NOT_LISTED),
             retry_until__isnull=True,
             recheck_requested_at__isnull=True,
         )
