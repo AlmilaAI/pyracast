@@ -1,8 +1,12 @@
 """Which model runs of the weather centres are read, and when."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import IntEnum, StrEnum
+
+from pyracast.openmeteo.series import Model
+from pyracast.update_clock import MORNING_UTC
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
@@ -24,6 +28,24 @@ class Source(IntEnum):
     CLOUD_LAYERS = 3
     ICON = 4
     WEATHERNEXT = 5
+    IFS = 6
+    AIFS = 7
+    GFS = 8
+
+
+CENTRE_SOURCES: tuple[Source, ...] = (
+    Source.ENSEMBLE,
+    Source.MET_OFFICE,
+    Source.CLOUD_LAYERS,
+    Source.ICON,
+    Source.WEATHERNEXT,
+)
+HOSTED_MODELS: Mapping[Source, Model] = {
+    Source.IFS: Model.ECMWF_IFS025,
+    Source.AIFS: Model.ECMWF_AIFS025_SINGLE,
+    Source.GFS: Model.GFS_GLOBAL,
+}
+HOSTED_SOURCES: tuple[Source, ...] = tuple(HOSTED_MODELS)
 
 
 class Road(StrEnum):
@@ -42,6 +64,9 @@ ROADS = {
     Source.CLOUD_LAYERS: (Road.AWS,),
     Source.ICON: (Road.DWD,),
     Source.WEATHERNEXT: (Road.GOOGLE, Road.PAID),
+    Source.IFS: (Road.AWS,),
+    Source.AIFS: (Road.AWS,),
+    Source.GFS: (Road.AWS,),
 }
 
 
@@ -116,8 +141,25 @@ def bid_run(day: date) -> Run:
     return _run(Source.WEATHERNEXT, day, BID_RUN_HOURS_BEFORE_DAY)
 
 
+def ifs_runs(day: date) -> tuple[Run, Run]:
+    """IFS 18 UTC of the evening before and 00 UTC of the morning."""
+    return _run(Source.IFS, day, 30), _run(Source.IFS, day, 24)
+
+
+def aifs_runs(day: date) -> tuple[Run, Run]:
+    """AIFS 18 UTC of the evening before and 00 UTC of the morning."""
+    return _run(Source.AIFS, day, 30), _run(Source.AIFS, day, 24)
+
+
+def gfs_evening_run(day: date) -> Run:
+    """GFS 18 UTC of the evening before; GFS 00 UTC stays with the morning look."""
+    return _run(Source.GFS, day, 30)
+
+
 def last_use(run: Run) -> datetime:
     """Until when a run is asked for that its source does not keep."""
-    if run == bid_run(run.day):
+    if run == bid_run(run.day) or (run.source in HOSTED_SOURCES and run.starts_at.hour == 0):
         return datetime.combine(run.day - DAY, LAST_USE_FOR_THE_BID_UTC, UTC)
+    if run.source in HOSTED_SOURCES:
+        return datetime.combine(run.day - DAY, MORNING_UTC)
     return last_look(run.day)

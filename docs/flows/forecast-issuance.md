@@ -26,9 +26,10 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
 - Gather for 90 quiet seconds, three minutes maximum. Skip gathering at the last safe pre-bid start.
   Protect 08:30–09:20 and 12:10–12:25 plus a lease beforehand. Outages lead, then bids until
   15:10 (plan filers first until sale closes). Publish days independently.
-- From midnight only today renews, nearest open [gate](../MARKET.md#clock) first, without email.
-  Keep the evening's training days and weather gates. The last daylight plan deadline stops
-  weather renewals. Meter corrections still pass.
+- From midnight only today renews, nearest open [gate](../MARKET.md#clock) first, without email,
+  including 18 UTC IFS, AIFS and GFS arrivals; by day 00 UTC IFS and AIFS renew today, and tomorrow
+  only with nothing lost. Keep evening training days and weather gates. The last daylight plan
+  deadline stops weather renewals; meter corrections still pass.
 - Recheck under the plant lock before publishing. New weather or changed production triggers
   renewal. A replacement for a withdrawn run counts even at the same start time.
 - A renewal with older weather or a missing source or correction waits unless production,

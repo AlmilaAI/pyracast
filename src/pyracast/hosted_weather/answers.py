@@ -4,9 +4,7 @@ from typing import cast
 from django.db import IntegrityError, transaction
 
 from pyracast.db import violated_constraint
-from pyracast.forecast_method.contract import Site
-from pyracast.forecast_method.weather_selection import daylight_starts
-from pyracast.openmeteo.series import HOUR, HourWindow, Model, ModelSeries, Point
+from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 
 from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256, evidence_values
 from .coordination import Clock
@@ -25,7 +23,7 @@ from .models import (
 )
 from .plan import DAY, HistoryItem, Kind
 from .rows import SeriesMismatchError, row_sha256, row_values
-from .selection import metadata_valid, usable_response
+from .selection import row_daylight_mask, same_grid, strict_coverage_gain, usable_response
 from .store import insert_run
 
 
@@ -54,48 +52,8 @@ def compatible(row: HostedRun, item: HostedRunRecheck) -> bool:
     )
 
 
-def _daylight_mask(row: HostedRun) -> int:
-    if not metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m):
-        return 0
-    site = Site(float(row.latitude), float(row.longitude), row.elevation_m)
-    hours = tuple(row.first_hour + i * HOUR for i in range(row.hour_count))
-    daylight = daylight_starts(site, hours)
-    evidence = row.evidence
-    return (
-        sum(1 << i for i, t in enumerate(hours) if t in daylight)
-        & int(evidence.ghi_mask, 16)
-        & int(evidence.dni_mask, 16)
-        & int(evidence.dhi_mask, 16)
-        & int(evidence.temperature_2m_mask, 16)
-    )
-
-
 def usable_run(row: HostedRun) -> bool:
-    return bool(_daylight_mask(row))
-
-
-def _same_grid(a: HostedRun, b: HostedRun) -> bool:
-    return (a.cell_latitude, a.cell_longitude, a.elevation_m, a.evidence.domain_evidence) == (
-        b.cell_latitude,
-        b.cell_longitude,
-        b.elevation_m,
-        b.evidence.domain_evidence,
-    )
-
-
-def _strict_gain(candidate: HostedRun, incumbent: HostedRun) -> bool:
-    if not _same_grid(candidate, incumbent):
-        return False
-    old, new = _daylight_mask(incumbent), _daylight_mask(candidate)
-    return (
-        old != new
-        and old & new == old
-        and all(
-            was is None or value == was
-            for field in VALUE_ARRAYS
-            for was, value in zip(getattr(incumbent, field), getattr(candidate, field), strict=True)
-        )
-    )
+    return bool(row_daylight_mask(row))
 
 
 def _candidate(item: HostedRunRecheck, series: ModelSeries, version: int) -> HostedRun:
@@ -171,7 +129,7 @@ def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -
     usable = usable_response(Point(float(item.latitude), float(item.longitude)), series)
     matching = [row for row in rows if compatible(row, item)]
     for row in matching:
-        if candidate.sha256 == row.sha256 and _same_grid(candidate, row):
+        if candidate.sha256 == row.sha256 and same_grid(candidate, row):
             if hasattr(row, "withdrawal"):
                 attempt.quality_decision = QualityDecision.WITHDRAWN_REPEAT
                 attempt.outcome = AttemptOutcome.WITHDRAWN_REPEAT
@@ -196,8 +154,18 @@ def _admit(attempt: WeatherPurchaseAttempt, series: ModelSeries, clock: Clock) -
                 generation__gt=attempt.generation, stored_run__isnull=False
             ).values_list("stored_run_id", flat=True)
         )
-        incumbents = [r for r in matching if r.pk in newer and not hasattr(r, "withdrawal")]
-    if any(not _strict_gain(candidate, row) for row in incumbents):
+        older = set(
+            item.attempts.filter(
+                generation__lte=attempt.generation, stored_run__isnull=False
+            ).values_list("stored_run_id", flat=True)
+        )
+        incumbents = [
+            r
+            for r in matching
+            if not hasattr(r, "withdrawal")
+            and (r.pk in newer or (r.pk not in older and r.fetched_at >= attempt.reserved_at))
+        ]
+    if any(not strict_coverage_gain(candidate, row) for row in incumbents):
         _retain(attempt, candidate, ConflictKind.UNORDERED_NAMED_CONFLICT)
         attempt.quality_decision = QualityDecision.WITHHELD_CONFLICT
         attempt.outcome = AttemptOutcome.WITHHELD_CONFLICT

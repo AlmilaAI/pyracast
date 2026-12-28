@@ -48,7 +48,7 @@ from pyracast.plants.morning_work import (
 from pyracast.plants.plan_source import MARKET_ZONE, MarketGate, files_plan, gate_window
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.stored_data import log_fault
-from pyracast.update_clock import bid_finish_end, morning_of
+from pyracast.update_clock import bid_finish_end, is_refresh_slot, morning_of
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import SAME_DAY_ONLY, covers
 from pyracast.weather_centres.runs import Source, bid_run
@@ -389,7 +389,10 @@ def refresh_plans(
         for pk, p in sites.items()
         if pk in plans
     }
-    candidates = {d: {m: target_candidates(m, morning, d).ordered for m in Member} for d in days}
+    candidate_slot = now if is_refresh_slot(now) else morning
+    candidates = {
+        d: {m: target_candidates(m, candidate_slot, d).ordered for m in Member} for d in days
+    }
     hours = {h for runs in candidates.values() for cycles in runs.values() for h in cycles}
     pinned = {
         pin["id"]

@@ -36,5 +36,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0005_fault_reason"),
     ("change_requests", "0003_fault_reason"),
     ("plants", "0003_plant_stop_judgement_dispatched_at"),
+    ("weather_centres", "0005_hosted_run_states"),
     ("method_forecasts", "0003_keptpast_finished_at"),
 )

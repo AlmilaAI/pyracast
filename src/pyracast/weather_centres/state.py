@@ -1,23 +1,36 @@
 """PostgreSQL state for weather-centre asking cadence, backoff, road waits and concurrency."""
 
 import json
-from collections.abc import Mapping
+import logging
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import reduce
+from operator import or_
 
-from django.db import connection
-from django.db.models import Value
-from django.db.models.functions import Coalesce
+from django.db import DatabaseError, connection
+from django.db.models import Q, Value
+from django.db.models.functions import Coalesce, Greatest
+
+from pyracast.db import limited_transaction
+from pyracast.hosted_weather.contracts import contract_sha256
+from pyracast.hosted_weather.models import HostedRunRecheck, WeatherService
+from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import Road as OpenMeteoRoad
+from pyracast.openmeteo.series import Model
 
 from .models import CentreRunState
 from .point_history import WeatherPoint
-from .runs import Road, Run, Source
-from .schedule import BROKEN_WAITS
+from .runs import HOSTED_MODELS, Road, Run, Source
+from .schedule import BROKEN_WAITS, GAP_AFTER
 
+logger = logging.getLogger(__name__)
 # How long a dispatcher's queued claim holds before another dispatcher may re-queue a lost message.
 DISPATCH_COOL = timedelta(seconds=30)
 RENEWAL_REFUSAL_LIMIT = 3
 _BROKEN_WAIT_SECONDS = [int(wait.total_seconds()) for wait in BROKEN_WAITS]
+_ARRIVAL_WRITE_LIMIT = timedelta(milliseconds=200)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +98,7 @@ def _parse_box_refusals(raw: object) -> frozenset[WeatherPoint]:
 
 
 def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, RunState]]:
-    """Loads WeatherNext boxes and active run states in one query."""
+    """Loads WeatherNext boxes and run states from `since` onward in one statement."""
     boxes: set[datetime] = set()
     states: dict[Run, RunState] = {}
     with connection.cursor() as cursor:
@@ -126,6 +139,89 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
                     else frozenset(),
                 )
     return boxes, states
+
+
+def store_is_open(now: datetime) -> bool:
+    """Whether the public store road is enabled and not paused by a 429/503 wait."""
+    return (
+        WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value, in_use=True)
+        .filter(Q(rate_limited_until__isnull=True) | Q(rate_limited_until__lte=now))
+        .exists()
+    )
+
+
+def load_active_hosted_claims(
+    run: Run, points: Collection[WeatherPoint], now: datetime
+) -> dict[WeatherPoint, datetime]:
+    """Points whose HostedRunRecheck currently has a live morning or history claim."""
+    model = HOSTED_MODELS[run.source]
+    contract = contract_sha256(Mode.PAID, model, "single_run")
+    point_filter = reduce(
+        or_,
+        (
+            Q(latitude=coordinate_decimal(lat), longitude=coordinate_decimal(lon))
+            for lat, lon in points
+        ),
+    )
+    rows = HostedRunRecheck.objects.filter(
+        point_filter,
+        mode=Mode.PAID.value,
+        model=model.value,
+        kind="single_run",
+        first_hour=run.starts_at,
+        contract_sha256=contract,
+        active_claim_token__isnull=False,
+    ).values_list("latitude", "longitude", "active_claim_expires_at")
+    active: dict[WeatherPoint, datetime] = {}
+    for lat, lon, expires_at in rows:
+        if expires_at is None or expires_at > now:
+            active[(float(lat), float(lon))] = expires_at or (now + timedelta(seconds=60))
+    return active
+
+
+def record_store_wait(until: datetime) -> None:
+    """Shares a store-road 429/503 wait with morning and history buyers via WeatherService."""
+    WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(
+        rate_limited_until=Greatest(Coalesce("rate_limited_until", Value(until)), Value(until))
+    )
+
+
+_HOSTED_ARRIVAL_SOURCES: Mapping[Model, Source] = {
+    Model.ICON_GLOBAL: Source.ICON,
+    **{model: source for source, model in HOSTED_MODELS.items()},
+}
+
+
+def record_hosted_arrival(model: Model, starts_at: datetime, at: datetime) -> None:
+    """Marks a complete live hosted run held in CentreRunState so silence clears."""
+    if at - starts_at >= GAP_AFTER:
+        return
+    source = _HOSTED_ARRIVAL_SOURCES[model]
+    try:
+        with limited_transaction(_ARRIVAL_WRITE_LIMIT), connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO weather_centres_centrerunstate (
+                    source, starts_at, first_seen_at, held_at, broken_answers,
+                    road_waits, point_refusals, last_error
+                )
+                VALUES (%s, %s, %s, %s, 0, '{}'::jsonb, '{}'::jsonb, '')
+                ON CONFLICT (source, starts_at) DO UPDATE SET
+                    first_seen_at = COALESCE(
+                        weather_centres_centrerunstate.first_seen_at, EXCLUDED.first_seen_at
+                    ),
+                    held_at = COALESCE(
+                        weather_centres_centrerunstate.held_at, EXCLUDED.held_at
+                    )
+                """,
+                [int(source), starts_at, at, at],
+            )
+    except DatabaseError:
+        logger.warning(
+            "hosted_arrival_not_recorded source=%s run=%s",
+            source.name,
+            starts_at.isoformat(),
+        )
 
 
 def save_box_refusals(run: Run, points: set[WeatherPoint]) -> None:

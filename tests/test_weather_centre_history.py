@@ -35,7 +35,7 @@ from pyracast.weather_centres.reading import paid_clouds
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.cloud_layers import HOURS
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE
-from pyracast.weather_centres.reads import newest_runs_in_time, source_states
+from pyracast.weather_centres.reads import newest_arrived_runs, source_states
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -163,7 +163,7 @@ def test_new_point_cuts_the_held_box_and_reads_four_sources_without_changing_pin
     pins = pins_of(before, DAY)
     held = {run.pk: bytes(run.content or b"") for reading in before for run in reading.runs}
     states = source_states()
-    newest = {row.pk for row in newest_runs_in_time(Source)}
+    newest = {row.pk for row in newest_arrived_runs(Source)}
 
     approve(B)
     assert point_history.missing_history_points(NOW, {A, B}) == {B}
@@ -193,7 +193,7 @@ def test_new_point_cuts_the_held_box_and_reads_four_sources_without_changing_pin
         assert replay_at_new_point.runs
         assert replay_at_new_point.by_day == {}
     assert source_states() == states
-    assert {row.pk for row in newest_runs_in_time(Source)} == newest
+    assert {row.pk for row in newest_arrived_runs(Source)} == newest
 
 
 def test_a_late_run_is_a_gap_and_uses_the_evening_box_while_other_sources_finish(

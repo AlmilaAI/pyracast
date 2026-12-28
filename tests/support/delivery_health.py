@@ -11,6 +11,7 @@ from pyracast.orchestration.delivery_health import (
     _weather_conditions,
     check,
     listed,
+    silent_weather_sources,
 )
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
@@ -31,6 +32,8 @@ def health_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
     item, window = check(key), Window(now, lag)
     if item.scope == "weather":
         return weather_counts({key: _weather_conditions(window)[key]}, now)[key]
+    if item.scope == "weather_centres":
+        return len(silent_weather_sources(now))
     rows = listed(item, window)
     if item.customers_only:
         rows = rows.exclude(SILENT[item.scope](window.customers))

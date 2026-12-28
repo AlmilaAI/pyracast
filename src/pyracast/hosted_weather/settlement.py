@@ -4,7 +4,7 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 
-from pyracast.openmeteo.access import OPEN_FILES
+from pyracast.openmeteo.access import OPEN_FILES, Road
 from pyracast.openmeteo.client import ExchangeOutcome, OpenMeteoError, RefusalReasonClass
 from pyracast.openmeteo.series import ModelSeries
 
@@ -19,6 +19,7 @@ from .models import (
     AttemptStatus,
     RecheckCause,
     WeatherPurchaseAttempt,
+    WeatherService,
 )
 from .rechecks import ABSENCE, defer_faulty_item, observe
 from .rows import SeriesMismatchError
@@ -52,6 +53,7 @@ def classify_fault(error: OpenMeteoError) -> AttemptOutcome:
 
 def _fault(
     attempt: WeatherPurchaseAttempt,
+    service: WeatherService,
     now: datetime,
     error: OpenMeteoError,
     backoff: datetime | None,
@@ -71,9 +73,13 @@ def _fault(
         return
     attempt.retry_after_until = until
     if error.status_code == 503:
-        item = attempt.item
-        item.retry_after_until = max(item.retry_after_until or until, until)
-        item.save(update_fields=("retry_after_until",))
+        if Road(service.mode) in OPEN_FILES:
+            service.rate_limited_until = max(service.rate_limited_until or until, until)
+            service.save(update_fields=("rate_limited_until",))
+        else:
+            item = attempt.item
+            item.retry_after_until = max(item.retry_after_until or until, until)
+            item.save(update_fields=("retry_after_until",))
 
 
 @transaction.atomic(durable=True)
@@ -92,7 +98,7 @@ def settle_acquisition_attempt(
     now = sample()
     if isinstance(response, OpenMeteoError):
         attempt.received_at = now
-        _fault(attempt, now, response, backoff)
+        _fault(attempt, receipt.service, now, response, backoff)
         result = ExchangeOutcome(
             response.status_code,
             response.reported_cost,

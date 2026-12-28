@@ -12,6 +12,10 @@ from django.urls import reverse
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
 
+from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
+from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
+from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import Point
@@ -20,13 +24,18 @@ from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import content
 from pyracast.weather_centres.reading.child import MOST_ICON_SECONDS, MOST_SECONDS, ReadRun
 from pyracast.weather_centres.runs import (
+    HOSTED_MODELS,
+    HOSTED_SOURCES,
     Road,
     Run,
     Source,
+    aifs_runs,
     cloud_run,
     ensemble_run,
     evening_run,
+    gfs_evening_run,
     icon_run,
+    ifs_runs,
     last_look,
     morning_run,
     weathernext_runs,
@@ -117,6 +126,50 @@ def roads(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Roads]:
 
 
 def keep(run: Run, *, gap: str = "", before_look: timedelta = 5 * MINUTE) -> None:
+    if run.source in HOSTED_SOURCES:
+        model = HOSTED_MODELS[run.source]
+        hours = 72
+        zeros = [0.0] * hours
+        full_mask = "f" * 18
+        at = min(timezone.now(), run.starts_at + timedelta(hours=2))
+        hosted = HostedRun.objects.create(
+            latitude=coordinate_decimal(38.81),
+            longitude=coordinate_decimal(29.94),
+            mode=Mode.PAID.value,
+            model=model.value,
+            kind="single_run",
+            first_hour=run.starts_at,
+            hour_count=hours,
+            version=1,
+            cell_latitude=38.81,
+            cell_longitude=29.94,
+            elevation_m=900.0,
+            run_time=run.starts_at,
+            ghi=zeros,
+            dni=zeros,
+            dhi=zeros,
+            temperature_2m=zeros,
+            wind_speed_10m=zeros,
+            request={},
+            fetched_at=at,
+            sha256="0" * 64,
+        )
+        HostedRunEvidence.objects.create(
+            run=hosted,
+            contract_version=CONTRACT_VERSION,
+            contract_sha256=contract_sha256(Mode.PAID, model, "single_run"),
+            contract={},
+            domain_evidence={},
+            provenance_sha256="0" * 64,
+            received_at=at,
+            ghi_mask=full_mask,
+            dni_mask=full_mask,
+            dhi_mask=full_mask,
+            temperature_2m_mask=full_mask,
+            wind_speed_10m_mask=full_mask,
+        )
+        HostedRunAvailability.objects.create(run=hosted, available_at=at - MINUTE)
+        return
     row = collection._row(run, Road.AWS, answer(run, before_look=before_look))
     if gap:
         row = CentreRun(source=run.source, starts_at=run.starts_at, day=run.day, gap=gap)
@@ -139,7 +192,10 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
     found = runs_from(NIGHT)
 
-    assert found[:6] == [
+    assert found[:9] == [
+        ifs_runs(DAY)[0],
+        aifs_runs(DAY)[0],
+        gfs_evening_run(DAY),
         ensemble_run(DAY),
         evening_run(DAY),
         cloud_run(DAY),
@@ -147,7 +203,7 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
         weathernext_runs(DAY)[1],
         Run(Source.WEATHERNEXT, datetime(2026, 12, 23, 6, tzinfo=UTC)),
     ]
-    assert found[6:9] == [morning_run(before), ensemble_run(before), evening_run(before)]
+    assert found[9:12] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 4
     assert [run.source for run in found].count(Source.WEATHERNEXT) == 6
@@ -259,10 +315,10 @@ def test_run_is_sent_once_and_again_after_a_pause() -> None:
     for _ in range(2):
         assert collection.dispatch_centre_run(actor, now=NIGHT) == 1
     first, second = (Run.of_job(call.args[0]) for call in actor.send.call_args_list)
-    assert (first, second) == (ensemble_run(DAY), evening_run(DAY))
+    assert (first, second) == (ifs_runs(DAY)[0], aifs_runs(DAY)[0])
 
     for later, run in (
-        (NIGHT + timedelta(minutes=6), ensemble_run(DAY)),
+        (NIGHT + timedelta(minutes=6), ifs_runs(DAY)[0]),
         (MORNING, morning_run(DAY)),
         (MORNING + timedelta(seconds=30), morning_run(DAY)),
     ):
@@ -274,10 +330,11 @@ def test_run_is_sent_once_and_again_after_a_pause() -> None:
 def test_question_for_the_next_run_costs_the_same_with_more_runs_kept(
     django_assert_num_queries: DjangoAssertNumQueries,
 ) -> None:
-    for run in [None, *runs_from(NIGHT)[:4]]:
+    for index, run in enumerate([None, *runs_from(NIGHT)[:4]]):
         if run:
             keep(run)
-        with django_assert_num_queries(6):
+        # 8 while the 3 hosted runs remain due (store check + held_named_runs), 6 once dispatched.
+        with django_assert_num_queries(8 if index < 3 else 6):
             assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
 
 
@@ -608,6 +665,9 @@ def test_german_run_comes_before_the_days_before_and_asks_every_minute_in_its_wi
     at: Callable[[datetime], None], roads: Callable[..., Roads]
 ) -> None:
     for run in (
+        ifs_runs(DAY)[0],
+        aifs_runs(DAY)[0],
+        gfs_evening_run(DAY),
         morning_run(DAY),
         ensemble_run(DAY),
         evening_run(DAY),

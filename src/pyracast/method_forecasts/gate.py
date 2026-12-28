@@ -74,9 +74,26 @@ def previous_run(member: Member, slot: datetime) -> datetime | None:
     return None if cycle is None else cycle_at(gate_run(member, slot).date() - DAY, cycle)
 
 
+def _refresh_cycles(member: Member, slot: datetime, target: date) -> tuple[datetime, ...]:
+    """Newer hosted cycles allowed on a renewal slot: 18 UTC before dawn, 00 UTC by day."""
+    day = morning_reference(slot).date()
+    runs: list[datetime] = []
+    if target == day + DAY and member in (Member.IFS025, Member.AIFS025, Member.GFS):
+        evening = cycle_at(day, 18)
+        if evening <= slot:
+            runs.append(evening)
+    if target in (day, day + DAY) and member in (Member.IFS025, Member.AIFS025):
+        runs.append(cycle_at(day, 0))
+    return tuple(runs)
+
+
 def target_candidates(member: Member, slot: datetime, target: date) -> TargetRuns:
     if is_refresh_slot(slot):
-        return target_candidates(member, morning_reference(slot), target)
+        base = target_candidates(member, morning_reference(slot), target)
+        extra = tuple(run for run in _refresh_cycles(member, slot, target) if run > base.gate)
+        if not extra:
+            return base
+        return TargetRuns(extra[0], (*extra[1:], *base.ordered))
     gate = gate_run(member, slot)
     floor = cycle_at(target - 2 * DAY, 0)
     if gate <= floor:
