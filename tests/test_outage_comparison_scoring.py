@@ -714,3 +714,92 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_score(
     assert comp3["reason"] is None
     assert comp3["compared_intervals"] == 11
     assert comp3["forecast_error_total_mwh"] == 0
+
+
+def test_disjoint_pending_hours_leave_the_common_morning_comparable(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.incidents.operations import finish_incident
+    from tests.support.invariants import stored_again
+
+    read = series_reads
+    start, _ = local_day_bounds(local_day(-1), read.system.region.timezone)
+    read.meter(-1, energy_mwh=10)
+    first = read.issue(-1, issued_at=start - 16 * HOUR, power_mw=10)
+    second = read.issue(-1, issued_at=start - 15 * HOUR, power_mw=15)
+    scope = (
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+    )
+    losses = [
+        save_incident(
+            *scope,
+            kind="maintenance",
+            title="",
+            notes="",
+            starts_at=start + h * HOUR,
+            ends_at=start + (h + 1) * HOUR,
+            effect="grid_limit",
+            grid_limit_mw=20,
+            stations_out=[],
+            available_dc_mw=None,
+        )
+        for h in (11, 15)
+    ]
+    ids = [IncidentRevision.objects.get(incident=loss).pk for loss in losses]
+    stored_again(second, inputs={**second.inputs, "incident_revision_ids": ids})
+    finish_incident(
+        *scope, incident_id=losses[1].pk, expected_revision=losses[1].revision, cancel=True
+    )
+    [day] = read.compare(-1, -1)
+    assert datetime.fromisoformat(day["forecast_slot_at"]) == first.slot_at
+    assert day["compared_intervals"] == len(day["hours"]) - 2
+    assert sum(h["forecast_energy_mwh"] is None for h in day["hours"]) == 1
+
+    stored_again(second, inputs={**second.inputs, "incident_revision_ids": ids[:1]})
+    [complete] = read.compare(-1, -1)
+    assert datetime.fromisoformat(complete["forecast_slot_at"]) == second.slot_at
+    assert complete["compared_intervals"] == len(complete["hours"])
+
+
+def test_an_export_limit_still_marks_ac_generation_after_a_basis_change(
+    series_reads: SeriesReads,
+) -> None:
+    from copy import copy
+
+    from pyracast.plants.models import Plant
+
+    read = series_reads
+    start, _ = local_day_bounds(local_day(-1), read.system.region.timezone)
+    save_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="maintenance",
+        title="",
+        notes="",
+        starts_at=start + 11 * HOUR,
+        ends_at=start + 12 * HOUR,
+        effect="grid_limit",
+        grid_limit_mw=2,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    config = copy(read.plant.current_configuration)
+    assert config is not None
+    config.pk = None
+    config.revision += 1
+    config.measurement_basis = MeasurementBasis.AC_GENERATION
+    config.save(force_insert=True)
+    Plant.objects.filter(pk=read.plant.pk).update(current_configuration=config)
+    read.plant.current_configuration = config
+    read.meter(-1, energy_mwh=9)
+    read.issue(-1, issued_at=start - 16 * HOUR, power_mw=10)
+    [day] = read.compare(-1, -1)
+    [marked] = [h for h in day["hours"] if h["outage"]]
+    assert marked["forecast_energy_mwh"] == 10
+    assert marked["scored"]

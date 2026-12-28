@@ -17,7 +17,9 @@
 - For past plant days, Comparison, Forecast, saved days and `best_selection` use `past_days`
   (`src/pyracast/plants/issue_choice.py`). Only [morning](forecast-issuance.md) forecasts from
   D−1 until first daylight covering every scored interval at that day's resolution compete.
-  Minimize summed absolute energy errors to 1 Wh. Newest wins ties. Never fall back further.
+  If no candidate covers all scored intervals, retry without intervals awaiting an outage update
+  in any candidate. Compare on the same remaining intervals. Other gaps still disqualify a candidate.
+  Minimize summed absolute energy errors to 1 Wh. Newest wins ties.
   Manual reads offer later rounds.
 - Past plan days (`Europe/Istanbul`, licensed on `D` or linked by official KGÜP on `D`,
   `src/pyracast/plants/plan_source.py`) compare hourly. The original slot and live issue must precede

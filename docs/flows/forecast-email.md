@@ -25,6 +25,9 @@
 - If outages are unreadable, send only tomorrow as issued, state when checks stopped and update
   after recovery. Concurrent emails wait once. Read partial-outage meter contradictions separately
   before delivery locks in a short transaction. Omit that line on lock contention or failure.
+- Check today's planned stops against completed meter hours before taking delivery locks.
+  If the reading fails or the plan changes, retain the recorded plan. Describe equipment in service
+  only when the stored assumptions still match the figures.
 - For a company already told its [trial](company-offers.md) is ending, name the last email's day.
   If that day falls away, three days' emails or the next to leave announce continuation.
 - Late mail names its due time. Skip slots before the [restore cutoff](host-supervision-and-alerting.md#backups).

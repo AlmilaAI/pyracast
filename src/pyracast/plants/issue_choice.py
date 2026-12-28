@@ -31,7 +31,6 @@ from pyracast.plants.forecast_selection import (
     manual_selection,
 )
 from pyracast.plants.incident_forecasts import KnownOutages, load_counted_losses
-from pyracast.plants.incident_policy import for_meter
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issued_forecasts import (
     IssueOptions,
@@ -280,6 +279,7 @@ class PastDay:
     known: KnownOutages = field(default_factory=KnownOutages)
     figures: Mapping[int, Figure] = field(default_factory=dict)
     sources: Mapping[int, MethodIssue] = field(default_factory=dict)
+    updating: tuple[IntervalKey, ...] = ()
 
     @property
     def marks(self) -> Overlays:
@@ -299,12 +299,9 @@ def _adjusted_candidates(
 ) -> tuple[tuple[ForecastOption, ...], set[IntervalKey]]:
     adjusted = []
     updating: set[IntervalKey] = set()
-    available: set[IntervalKey] = set()
     for option in options:
         figure = figures[option.forecast_id]
         values = decimal_interval_values(figure.intervals, resolution_minutes=minutes)
-        if values:
-            available.update(values)
         if figure.updating:
             original = option.intervals if minutes == 60 else option.quarter_intervals
             updating.update(set(original or ()) - set(values or ()))
@@ -313,7 +310,7 @@ def _adjusted_candidates(
             if minutes == 60
             else replace(option, quarter_intervals=values)
         )
-    return tuple(adjusted), updating - available
+    return tuple(adjusted), updating
 
 
 def past_days(
@@ -379,11 +376,6 @@ def past_days(
         current = records[day]
         if not current.losses and day not in found.loss_days:
             current = replace(current, losses=None)
-        if current.losses and plant.current_configuration:
-            current = replace(
-                current,
-                losses=for_meter(current.losses, plant.current_configuration.measurement_basis),
-            )
         planned = plan_hours.get(day, {})
         plan_day = plans.filed(day)
         resolution = day_selection_resolution(measured, mornings, plan_day=plan_day)
@@ -402,17 +394,23 @@ def past_days(
             for option in mornings
             if option.forecast_id in issues
         }
-        excluded: set[IntervalKey] = set()
+        pending: set[IntervalKey] = set()
         if figures:
-            mornings, excluded = _adjusted_candidates(mornings, figures, resolution)
-        scored_actuals = scored_day_actuals(
+            mornings, pending = _adjusted_candidates(mornings, figures, resolution)
+        actuals = scored_day_actuals(
             measured,
-            tuple(excluded),
+            (),
             zone_name=plant.region.timezone,
             resolution_minutes=resolution,
             compatible_plan_intervals=planned,
         )
-        pick = pick_past_day(mornings, scored_actuals, mode=mode, resolution_minutes=resolution)
+        pick = pick_past_day(mornings, actuals, mode=mode, resolution_minutes=resolution)
+        excluded: tuple[IntervalKey, ...] = ()
+        if pick.forecast_id is None and pending:
+            # Prefer full coverage. Only a pending update can relax the common scoring keys.
+            excluded = tuple(pending.intersection(actuals))
+            common = {key: value for key, value in actuals.items() if key not in pending}
+            pick = pick_past_day(mornings, common, mode=mode, resolution_minutes=resolution)
         judged[day] = PastDay(
             options=options,
             pool=pool,
@@ -423,6 +421,7 @@ def past_days(
             known=current,
             figures=figures,
             sources={key: issues[key] for key in figures},
+            updating=excluded,
             plan_day=plan_day,
             linked=plans.linked(day),
             plan_hours=planned,

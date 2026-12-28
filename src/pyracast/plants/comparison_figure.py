@@ -42,7 +42,6 @@ class Figure:
     resolution_minutes: int | None = None
     forecast_version_id: int | None = None
     committed_at: datetime | None = None
-    has_outage_overlay: bool = False
     has_unknown_outage: bool = False
     provisional_record_days: int | None = None
     calculated_afterwards: bool = False
@@ -106,7 +105,6 @@ def comparison_figure(
         resolution_minutes=cast(int, result["resolution_minutes"]),
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
-        has_outage_overlay=bool(overlays or losses),
         has_unknown_outage=any(row.effect_unknown for row in overlays),
         updating="outage_update_pending" in result["quality_flags"],
         adjusted="outage_adjusted" in result["quality_flags"],

@@ -871,7 +871,7 @@ def _build_compared_day(
     scored_keys = set(
         scored_day_actuals(
             production,
-            (),
+            day.updating if forecast_time is None else (),
             zone_name=zone.key,
             resolution_minutes=resolution_minutes,
             compatible_plan_intervals=plan_map.keys() if plan_state == "paired" else None,

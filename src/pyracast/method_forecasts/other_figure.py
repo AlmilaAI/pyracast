@@ -428,6 +428,8 @@ def current_outage_figure(
                     ]
             if unresolved:
                 _withhold(scenario["result"], unresolved)
+            else:
+                scenario["result"]["quality_flags"].append("outage_adjusted")
             if scenario["status"] != "unknown_impact":
                 result = scenario["result"]
     return result, scenario
@@ -454,7 +456,10 @@ def other_figure(
         configuration.measurement_basis,
     )
     start, end = local_day_bounds(issue.target_date, configuration.timezone)
-    if day is None and any(_covers(row, start, end) for row in losses):
+    if day is None and (
+        "outage_adjusted" in shown.get("quality_flags", ())
+        or any(_covers(row, start, end) for row in losses)
+    ):
         return None
     full_stops = tuple(row for row in known.stops if row.stops_plant)
     base_result, _, base_steps = issued_day(issue, version, shown["resolution_minutes"])

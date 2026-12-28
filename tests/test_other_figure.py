@@ -1907,3 +1907,44 @@ def test_a_changed_limit_replays_from_whole_power_until_renewed(
     assert sum(shown()) == 100
     issue.refresh_from_db()
     assert issue.payloads == stored
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancelled_station_loss_does_not_describe_tomorrows_mail(morning: Morning) -> None:
+    from pyracast.method_forecasts.assumed_state import AssumedState
+    from pyracast.notifications.preparation import ProductionDays, compose
+
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, OPEN)
+    loss = PlantIncident.objects.get()
+    loss.cancelled_at = SLOT
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    prepared = compose(
+        morning.regular(),
+        SLOT,
+        production=ProductionDays(
+            {(row.pk, None): None}, assumed_state=AssumedState(24, 28, 90, False)
+        ),
+    )
+    days = cast(list[dict[str, Any]], prepared.context["days"])
+    assert days[1]["normal"]["energy_mwh"] == 100
+    assert "assumed_state" not in prepared.context
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_stop_cannot_offer_cancelled_reduced_power_as_whole(morning: Morning) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, PLANNED)
+    loss = PlantIncident.objects.get()
+    revision = IncidentRevision.objects.get(incident=loss).pk
+    stored_again(row, inputs={**row.inputs, "incident_revision_ids": [revision]}, stages={})
+    loss.cancelled_at = SLOT - 2 * HOUR
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    _stop(morning, START + 9 * HOUR, START + 11 * HOUR)
+    page = _page(morning)
+    assert page["outage_scenario"]["result"]["energy_mwh"] == 0
+    assert page["other_figure"] is None

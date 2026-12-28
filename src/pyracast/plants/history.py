@@ -204,11 +204,11 @@ def plant_outlook(
         )
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
-        plants: QuerySet[Plant] = Plant.objects.filter(pk=plant_id, region=region)
+        plants: QuerySet[Plant] = with_latest_capacity(
+            Plant.objects.filter(pk=plant_id, region=region)
+        )
         if target_date < today or include_export_details:
-            plants = with_latest_regime(
-                with_latest_capacity(plants.select_related("current_configuration"))
-            )
+            plants = with_latest_regime(plants.select_related("current_configuration"))
         plant = plants.get()
         plant.region = region
         if resolution_minutes is not None:

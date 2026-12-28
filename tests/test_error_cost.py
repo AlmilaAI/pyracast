@@ -1525,3 +1525,29 @@ def test_one_minute_of_dispatch_blocks_both_costs_but_a_technical_limit_does_not
     assert target["compared_hours"] == len(target["hours"]) - int(blocked)
     for key in ("plan_imbalance_tl", "plan_kupst_tl", "forecast_imbalance_tl", "forecast_kupst_tl"):
         assert (hour[key] is None) is blocked
+
+
+@pytest.mark.django_db(transaction=True)
+def test_settled_costs_keep_their_basis_across_a_meter_gap(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    config = read.plant.current_configuration
+    assert config is not None
+    conn = provider(read.system, read.plant)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    day = local_day(-10)
+    _seed_market_day(
+        day, ptf=Decimal("2000"), smf=Decimal("2500"), direction=BalanceDirection.SHORT
+    )
+    official_day(read, mapping, -10, energy=dict.fromkeys(range(24), 10))
+    read.issue(-10, issued_at=plan_day_start(read, -10) - 16 * HOUR, power_mw=10)
+    acquisition(
+        (config, conn),
+        EpiasSourceKind.SETTLEMENT_INJECTION,
+        day=day,
+        values=["8"] * 11 + [None] + ["8"] * 12,
+    )
+    body = read.read("error-cost", month="2026-10")
+    assert body["compared_hours"] > 0
+    assert body["not_calculated_by_reason"]["missing_output"] >= 1
+    assert body["production_basis"] == "settled"

@@ -265,7 +265,7 @@ browserTest(
 );
 
 browserTest(
-    "the forecast workbook download forwards 15-minute, manual, and as-issued parameters",
+    "the forecast workbook download forwards the quarter-hour resolution, manual selection and current stamp",
     async ({ page }) => {
         await mockPublishedForecast(page, "en");
         await page.route("**/api/tenants/**/plants/*/forecast/?*", (route) =>

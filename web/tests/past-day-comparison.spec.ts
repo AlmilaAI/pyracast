@@ -245,7 +245,7 @@ test("past day with a full stop totals the compared hours with it and keeps the 
     ]);
 });
 
-test("chosen time, best and as-issued views keep the forecast table and total without requesting performance", async ({
+test("chosen time and best views keep the forecast table and total without requesting performance", async ({
     page,
 }) => {
     await page.clock.setFixedTime(clockNow);

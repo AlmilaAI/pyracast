@@ -347,6 +347,7 @@ def report_context(
     outages_read: bool = True,
     contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
     precomputed_return_hours: PrecomputedReturnHours | None = None,
+    plan_answers: Mapping[int, tuple[IncidentEvidence, ...]] | None = None,
 ) -> dict[str, object]:
     """Without `outages_read` each day keeps the outages its forecast was issued with."""
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -381,7 +382,18 @@ def report_context(
             },
             known_at,
         )
-        if plant is not None:
+        if plan_answers is not None:
+            # A missing reading or a revision made since the read leaves the plan in force.
+            recorded = KnownOutages(
+                tuple(
+                    part
+                    for stop in recorded.stops
+                    for part in plan_answers.get(stop.revision_id, (stop,))
+                ),
+                recorded.losses,
+                recorded.orders,
+            )
+        elif plant is not None:
             recorded = answered_outages(plant, recorded, known_at, {})
         known_by_day = dict.fromkeys((today, tomorrow), recorded)
     else:

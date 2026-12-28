@@ -816,11 +816,8 @@ def month_error_cost(
     has_calculated = (compared_hours + no_forecast_hours) > 0
     if not has_calculated:
         production_basis: ProductionBasis = "none"
-    elif (
-        not is_partial_month
-        and not any(day.provisional_production for day in built_days)
-        and all(day.all_settled_production for day in built_days)
-        and reason_totals["missing_output"] == 0
+    elif not any(day.provisional_production for day in built_days) and all(
+        day.all_settled_production for day in built_days
     ):
         production_basis = "settled"
     else:

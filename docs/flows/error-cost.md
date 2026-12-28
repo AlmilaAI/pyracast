@@ -5,7 +5,8 @@
   stored PTF, SMF and direction and the market rules in force on each Istanbul day. The first KGÜP stands in for sales.
 - Each daylight hour counts once. Compare both references on the same hours. If only the forecast is missing or
   awaiting renewal, show the plan cost separately. Missing output, first plan, price, direction or rate leaves
-  the hour unpriced. Quarter-hour settlement stops both sums.
+  the hour unpriced. Only priced hours determine the output basis. A missing reading reduces
+  coverage. Quarter-hour settlement stops both sums.
 - An outage marks the day and hour independently. A curtailed reading or any overlap with a `grid` record
   prevents pricing both references because instructed MWh are unknown. A technical export limit from a fault or
   maintenance still allows comparison and pricing.
