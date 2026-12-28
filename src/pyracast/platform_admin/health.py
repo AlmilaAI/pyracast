@@ -781,6 +781,12 @@ def _check_detail(report: HealthReport, key: str) -> str:
     return ""
 
 
+def _check_since(report: HealthReport, key: str) -> datetime | None:
+    if key == "weather_history_stopped":
+        return report.weather_stopped_since
+    return report.since.get(key)
+
+
 def _placed_checks(report: HealthReport, placement: ConsolePlacement) -> list[HealthCheck]:
     checks = [
         *_machinery_checks(report, placement),
@@ -794,7 +800,7 @@ def _placed_checks(report: HealthReport, placement: ConsolePlacement) -> list[He
             and (seen := _console_seen(report, key)) + (silent := report.silent_counts.get(key, 0))
         ),
     ]
-    dated = [replace(row, since=report.since.get(row.key)) for row in checks]
+    dated = [replace(row, since=_check_since(report, row.key)) for row in checks]
     return _one_market_row(dated)
 
 

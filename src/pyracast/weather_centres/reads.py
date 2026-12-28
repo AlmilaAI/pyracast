@@ -1,11 +1,12 @@
 """What the forecast reads of the stored runs."""
 
+import json
 import logging
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 from django.db import DatabaseError, connection
@@ -13,7 +14,6 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
     Expression,
-    ExpressionWrapper,
     F,
     IntegerField,
     Min,
@@ -27,14 +27,13 @@ from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
 from pyracast.db import limited_transaction
-from pyracast.hosted_weather.models import WeatherService
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
-from .models import CentreRun, CentreRunState
+from .models import CentreRun
 from .runs import (
     CENTRE_SOURCES,
     DAY,
@@ -286,13 +285,11 @@ def _expected_columns(now: datetime, sources: Collection[Source]) -> _ExpectedCo
     return src_col, starts_col, cycle_col, lim_col, dec_col, first_col, fb_col
 
 
-def silent_sources_sql(
-    now: datetime, sources: Collection[Source] = tuple(Source)
+def _silence_ctes_sql(
+    now: datetime, sources: Collection[Source]
 ) -> tuple[sql.Composable, list[Any]]:
-    """Pure-SQL query returning one `source` row for each silent source among `sources`."""
+    """Shared CTEs computing arrival runs, silence thresholds, and silent sources in one read."""
     expected = _expected_columns(now, sources)
-    if not expected[0]:
-        return sql.SQL("SELECT NULL::smallint AS source WHERE FALSE"), []
     runs_sql, runs_params = _arrival_runs_sql(sources)
     icon_branch = (
         sql.SQL(
@@ -310,9 +307,9 @@ def silent_sources_sql(
         else sql.SQL("")
     )
     icon_params: list[Any] = [int(Source.ICON), int(Source.ICON)] if Source.ICON in sources else []
-    statement = sql.SQL(
+    ctes = sql.SQL(
         """
-        WITH expected AS (
+        expected AS (
             SELECT * FROM UNNEST(
                 %s::smallint[],
                 %s::timestamptz[],
@@ -352,27 +349,29 @@ def silent_sources_sql(
             FROM ranked
             WHERE rn <= %s
             GROUP BY source, cycle
+        ),
+        silent_src AS (
+            SELECT DISTINCT l.source
+            FROM latest l
+            JOIN expected e
+              ON e.source = l.source
+             AND l.latest_at < e.starts_at
+            LEFT JOIN cycle_stats s
+              ON s.source = e.source
+             AND s.cycle = e.cycle
+            WHERE e.dec_passed
+               OR (COALESCE(s.valid_cnt, 0) >= %s AND s.desc_delays[2] <= e.lim)
+               OR (
+                   COALESCE(s.valid_cnt, 0) BETWEEN 2 AND %s - 1
+                   AND e.first_ok
+                   AND s.desc_delays[2] <= e.lim
+               )
+               OR (COALESCE(s.valid_cnt, 0) = 1 AND e.first_ok AND s.desc_delays[1] <= e.lim)
+               OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
         )
-        SELECT DISTINCT l.source
-        FROM latest l
-        JOIN expected e
-          ON e.source = l.source
-         AND l.latest_at < e.starts_at
-        LEFT JOIN cycle_stats s
-          ON s.source = e.source
-         AND s.cycle = e.cycle
-        WHERE e.dec_passed
-           OR (COALESCE(s.valid_cnt, 0) >= %s AND s.desc_delays[2] <= e.lim)
-           OR (
-               COALESCE(s.valid_cnt, 0) BETWEEN 2 AND %s - 1
-               AND e.first_ok
-               AND s.desc_delays[2] <= e.lim
-           )
-           OR (COALESCE(s.valid_cnt, 0) = 1 AND e.first_ok AND s.desc_delays[1] <= e.lim)
-           OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
         """
     ).format(runs=runs_sql, icon_branch=icon_branch)
-    return statement, [
+    return ctes, [
         *expected,
         *runs_params,
         *icon_params,
@@ -381,6 +380,16 @@ def silent_sources_sql(
         HABIT_RUNS,
         HABIT_RUNS,
     ]
+
+
+def silent_sources_sql(
+    now: datetime, sources: Collection[Source] = tuple(Source)
+) -> tuple[sql.Composable, list[Any]]:
+    """Pure-SQL query returning one `source` row for each silent source among `sources`."""
+    if not sources:
+        return sql.SQL("SELECT NULL::smallint AS source WHERE FALSE"), []
+    ctes_sql, params = _silence_ctes_sql(now, sources)
+    return sql.SQL("WITH {ctes} SELECT source FROM silent_src").format(ctes=ctes_sql), params
 
 
 def silent_sources(now: datetime, sources: Collection[Source] = tuple(Source)) -> list[Source]:
@@ -443,113 +452,167 @@ def _active_road_waits(
     return tuple(waits)
 
 
+type _PendingEvidence = tuple[datetime, str, datetime | None, tuple[tuple[Road, datetime], ...]]
+
+
+def _pick_pending_evidence(
+    raw_rows: Sequence[Mapping[str, Any]],
+    now: datetime,
+    last_starts: datetime | None,
+) -> _PendingEvidence | None:
+    """Picks the most relevant unresolved hold or refusal among bounded unheld runs, so a newly
+    queued untried run never hides an active road wait or refusal on an earlier run."""
+    candidates: list[tuple[tuple[int, int, datetime], _PendingEvidence]] = []
+    for row in raw_rows:
+        starts_at = datetime.fromisoformat(row["starts_at"]).astimezone(UTC)
+        last_error = str(row["last_error"] or "")
+        waits = _active_road_waits(row["road_waits"] or {}, now)
+        if not waits and (not last_error or (last_starts is not None and starts_at < last_starts)):
+            continue
+        asked_raw = row["last_asked_at"]
+        last_asked_at = (
+            datetime.fromisoformat(asked_raw).astimezone(UTC) if asked_raw is not None else None
+        )
+        rank = (int(bool(waits)), int(last_error != "not_ready"), starts_at)
+        candidates.append((rank, (starts_at, last_error, last_asked_at, waits)))
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
+
+
 def watched_source_states(
     now: datetime, sources: Collection[Source] = watched_sources()
 ) -> list[WatchedSourceState]:
     """The last usable run, arrival, silence state and unresolved hold/refusal evidence for each
-    watched source, reusing the same arrival evidence as silence."""
+    watched source, read atomically in one query sharing the silence calculation's arrival CTE."""
     ordered = tuple(dict.fromkeys(sources))
     if not ordered:
         return []
-    silent_set = set(silent_sources(now, ordered))
-    arrivals: dict[Source, tuple[datetime, datetime]] = {}
-    centre = [source for source in ordered if source in CENTRE_SOURCES]
-    if centre:
-        for source_id, starts_at, published_at in (
-            CentreRun.objects.filter(PRIMARY_ARRIVAL, gap="", source__in=centre)
-            .order_by("source", "-starts_at", "published_at")
-            .distinct("source")
-            .values_list("source", "starts_at", "published_at")
-        ):
-            arrivals[Source(source_id)] = (starts_at, cast(datetime, published_at))
-
-    cutoff = now - _SOURCE_DETAIL_WINDOW
-    state_sources = [
-        source for source in ordered if source in HOSTED_SOURCES or source == Source.ICON
-    ]
-    pending: dict[
-        Source, tuple[datetime, str, datetime | None, tuple[tuple[Road, datetime], ...]]
-    ] = {}
-    held_filter = (
-        Q(source__in=state_sources, held_at__isnull=False)
-        & (Q(source=Source.ICON) | Q(first_seen_at__isnull=False))
-        if state_sources
-        else Q(pk__in=[])
-    )
-    unheld_filter = Q(source__in=ordered, held_at__isnull=True, starts_at__gte=cutoff)
-    rows = (
-        CentreRunState.objects.filter(held_filter | unheld_filter)
-        .annotate(is_held=ExpressionWrapper(Q(held_at__isnull=False), output_field=BooleanField()))
-        .order_by("source", "is_held", "-starts_at")
-        .distinct("source", "is_held")
-        .values_list(
-            "source",
-            "is_held",
-            "starts_at",
-            "first_seen_at",
-            "held_at",
-            "last_error",
-            "last_asked_at",
-            "road_waits",
-        )
-    )
-    for (
-        source_id,
-        is_held,
-        starts_at,
-        first_seen_at,
-        held_at,
-        last_error,
-        last_asked_at,
-        waits,
-    ) in rows:
-        source = Source(source_id)
-        if is_held:
-            arrived = cast(datetime, first_seen_at or held_at)
-            prev = arrivals.get(source)
-            if prev is None or starts_at > prev[0]:
-                arrivals[source] = (starts_at, arrived)
-        else:
-            pending[source] = (
-                starts_at,
-                last_error or "",
-                last_asked_at,
-                _active_road_waits(waits, now),
+    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered)
+    icon_latest_branch = (
+        sql.SQL(
+            """
+            UNION ALL
+            (
+                SELECT
+                    s.source,
+                    s.starts_at,
+                    COALESCE(s.first_seen_at, s.held_at) AS arrived_at,
+                    1 AS priority
+                FROM weather_centres_centrerunstate s
+                WHERE s.source = %s
+                  AND s.held_at IS NOT NULL
+                ORDER BY s.starts_at DESC
+                LIMIT 1
             )
-
-    store_disabled = False
-    store_paused_until: datetime | None = None
-    if any(source in HOSTED_SOURCES for source in ordered):
-        for in_use, limited_until in WeatherService.objects.filter(
-            mode=OpenMeteoRoad.STORE.value
-        ).values_list("in_use", "rate_limited_until")[:1]:
-            store_disabled = not in_use
-            if limited_until is not None and limited_until > now:
-                store_paused_until = limited_until
+            """
+        )
+        if Source.ICON in ordered
+        else sql.SQL("")
+    )
+    icon_latest_params: list[Any] = [int(Source.ICON)] if Source.ICON in ordered else []
+    source_ids = [int(source) for source in ordered]
+    statement = sql.SQL(
+        """
+        WITH {ctes},
+        arrived AS (
+            SELECT DISTINCT ON (source) source, starts_at, arrived_at
+            FROM (
+                (
+                    SELECT DISTINCT ON (source)
+                        source,
+                        starts_at,
+                        starts_at + delay AS arrived_at,
+                        0 AS priority
+                    FROM runs
+                    ORDER BY source, starts_at DESC
+                )
+                {icon_latest_branch}
+            ) AS all_arrived
+            ORDER BY source, starts_at DESC, priority ASC
+        ),
+        unheld AS (
+            SELECT
+                source,
+                jsonb_agg(
+                    jsonb_build_object(
+                        'starts_at', starts_at,
+                        'last_error', last_error,
+                        'last_asked_at', last_asked_at,
+                        'road_waits', road_waits
+                    )
+                    ORDER BY starts_at DESC
+                ) AS rows
+            FROM weather_centres_centrerunstate
+            WHERE source = ANY(%s::smallint[])
+              AND held_at IS NULL
+              AND starts_at >= %s
+            GROUP BY source
+        ),
+        store_svc AS (
+            SELECT in_use, rate_limited_until
+            FROM hosted_weather_weatherservice
+            WHERE mode = %s
+            LIMIT 1
+        )
+        SELECT
+            w.source,
+            a.starts_at,
+            a.arrived_at,
+            (sl.source IS NOT NULL) AS is_silent,
+            COALESCE(u.rows, '[]'::jsonb) AS unheld_rows,
+            (SELECT in_use FROM store_svc) AS store_in_use,
+            (SELECT rate_limited_until FROM store_svc) AS store_rate_limited_until
+        FROM UNNEST(%s::smallint[]) WITH ORDINALITY AS w(source, ord)
+        LEFT JOIN arrived a ON a.source = w.source
+        LEFT JOIN silent_src sl ON sl.source = w.source
+        LEFT JOIN unheld u ON u.source = w.source
+        ORDER BY w.ord
+        """
+    ).format(ctes=ctes_sql, icon_latest_branch=icon_latest_branch)
+    params = [
+        *ctes_params,
+        *icon_latest_params,
+        source_ids,
+        now - _SOURCE_DETAIL_WINDOW,
+        OpenMeteoRoad.STORE.value,
+        source_ids,
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute(statement, params)
+        fetched = cursor.fetchall()
 
     result: list[WatchedSourceState] = []
-    for source in ordered:
-        last_run = arrivals.get(source)
-        last_starts = last_run[0] if last_run is not None else None
-        last_arrived = last_run[1] if last_run is not None else None
-        issue = pending.get(source)
-        if issue is not None and (last_starts is None or issue[0] > last_starts):
+    for (
+        source_id,
+        last_starts,
+        last_arrived,
+        is_silent,
+        unheld_json,
+        store_in_use,
+        store_limited,
+    ) in fetched:
+        source = Source(source_id)
+        issue = _pick_pending_evidence(json.loads(unheld_json), now, last_starts)
+        if issue is not None:
             pending_starts, last_error, last_asked_at, road_waits = issue
         else:
             pending_starts, last_error, last_asked_at, road_waits = None, "", None, ()
         hosted = source in HOSTED_SOURCES
+        store_disabled = hosted and store_in_use is False
+        store_paused = (
+            store_limited if hosted and store_limited is not None and store_limited > now else None
+        )
         result.append(
             WatchedSourceState(
                 source=source,
                 last_starts_at=last_starts,
                 last_arrived_at=last_arrived,
-                silent=source in silent_set,
+                silent=bool(is_silent),
                 pending_starts_at=pending_starts,
                 last_error=last_error,
                 last_asked_at=last_asked_at,
                 road_waits=road_waits,
-                store_paused_until=store_paused_until if hosted else None,
-                store_disabled=store_disabled if hosted else False,
+                store_paused_until=store_paused,
+                store_disabled=store_disabled,
             )
         )
     return result

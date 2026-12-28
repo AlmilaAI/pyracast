@@ -63,6 +63,7 @@ from pyracast.weather_centres.runs import (
     ifs_runs,
 )
 from pyracast.weather_centres.state import (
+    claim_dispatch,
     claim_try,
     record_hosted_arrival,
     record_outcome,
@@ -496,7 +497,8 @@ def test_mixed_weather_counts_exclude_closed_refusals_from_console_only(
             resolution_reference=f"accepted:{idx}",
         )
 
-    # Machine report still counts returning closed refusals; console stays healthy.
+    # Watchdog records the closed-refusal alarm at `at`; console stays healthy.
+    _record_at(at)
     report = delivery_health(at)
     assert report.counts["weather_history_stopped"] == 1
     assert report.alarms["weather_history_stopped"] == 1
@@ -509,25 +511,51 @@ def test_mixed_weather_counts_exclude_closed_refusals_from_console_only(
     assert settings_filtered.context["health_filter"].count == 0
     assert "refused and accepted again 3 times" in settings_filtered.content.decode()
 
-    # Add an open stopped point -> machine report counts 2, console counts 1.
+    # Ten minutes later, add an open stopped point -> console shows count 1 and the point's own
+    # stopped_at onset, never inheriting the earlier closed-refusal HealthFault onset.
+    later = at + timedelta(minutes=10)
+    _dispatched(later)
+    monkeypatch.setattr(timezone, "now", lambda: later)
     feed = weather_feed(plant, "stopped", stop_reason="request_refused")
-    mixed_report = delivery_health(at)
+    feed.stopped_at = later
+    feed.save(update_fields=["stopped_at"])
+    mixed_report = delivery_health(later)
     assert mixed_report.counts["weather_history_stopped"] == 2
     for url in ("/admin/", "/admin/operations/"):
         checks = {c.key: c for c in client.get(url).context["health_summary"].checks}
         assert checks["weather_history_stopped"].count == 1
+        assert checks["weather_history_stopped"].since == later
     assert (
         client.get("/admin/settings/?issue=weather_history_stopped").context["health_filter"].count
         == 1
     )
 
-    # Clear the stopped point and open an account refusal -> machine report 2, console 1.
+    # Clear the stopped point and open an account refusal at `later` -> console shows count 1 and
+    # the open incident's own opened_at onset.
     feed.delete()
-    deny_access(at)
-    account_report = delivery_health(at)
+    deny_access(later)
+    account_report = delivery_health(later)
     assert account_report.counts["weather_history_stopped"] == 2
-    checks_account = {c.key: c for c in client.get("/admin/").context["health_summary"].checks}
-    assert checks_account["weather_history_stopped"].count == 1
+    for url in ("/admin/", "/admin/operations/"):
+        checks_account = {c.key: c for c in client.get(url).context["health_summary"].checks}
+        assert checks_account["weather_history_stopped"].count == 1
+        assert checks_account["weather_history_stopped"].since == later
+
+    # Resolve the open account refusal and pause admission (no owner timestamp) -> count 1, no
+    # fabricated onset inherited from the closed-refusal HealthFault.
+    WeatherIncident.objects.filter(service=paid, status="open").update(
+        status="resolved",
+        resolved_at=later + MINUTE,
+        resolution_evidence_kind=REQUEST_ACCEPTED,
+        resolution_evidence_at=later + MINUTE,
+        resolution_reference="accepted:open",
+    )
+    paid.admission_paused = True
+    paid.save(update_fields=["admission_paused"])
+    for url in ("/admin/", "/admin/operations/"):
+        checks_paused = {c.key: c for c in client.get(url).context["health_summary"].checks}
+        assert checks_paused["weather_history_stopped"].count == 1
+        assert checks_paused["weather_history_stopped"].since is None
 
 
 def test_paused_and_reopened_market_and_official_scopes_return_to_warnings(
@@ -727,3 +755,102 @@ def test_watched_source_states_handles_empty_expired_waits_disabled_store_and_un
     settings_html = client.get("/admin/settings/").content.decode()
     assert "Public store is off." in settings_html
     assert "run not published yet." in settings_html
+
+
+def test_watched_source_states_uses_single_snapshot_and_keeps_active_hold_over_queued_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.weather_centres.reads import silent_sources, watched_sources
+    from pyracast.weather_centres.runs import bid_run, weathernext_runs
+
+    now = datetime(2026, 12, 28, 9, 15, tzinfo=UTC)
+    assert silent_sources(now, ()) == []
+    wn_older = weathernext_runs(TOMORROW)[0]
+    wn_newer = bid_run(TOMORROW)
+    assert wn_older.starts_at < wn_newer.starts_at
+
+    # 1. Real writer records an active Google road wait and HTTP 503 refusal on the older run.
+    assert claim_try(wn_older, now - timedelta(minutes=5)) is not None
+    hold_until = now + timedelta(minutes=20)
+    record_outcome(
+        wn_older,
+        now=now - timedelta(minutes=4),
+        next_ask=hold_until,
+        broken_answers=1,
+        last_error="http_503",
+        first_seen_at=None,
+        held_at=None,
+        road_waits={Road.GOOGLE: hold_until},
+        point_refusals={},
+    )
+    # 2. Dispatcher queues the newer run before it has been tried.
+    assert claim_dispatch(wn_newer, now - MINUTE)
+
+    # Single SQL query reads silence, last arrival, bounded unheld evidence, and store status in
+    # one MVCC snapshot so a concurrent arrival cannot render as arrived and Silent together.
+    with CaptureQueriesContext(connection) as queries:
+        states = watched_source_states(now, watched_sources())
+    assert len(queries) == 1
+    wn_state = next(item for item in states if item.source == Source.WEATHERNEXT)
+    assert wn_state.pending_starts_at == wn_older.starts_at
+    assert wn_state.last_error == "http_503"
+    assert wn_state.road_waits == ((Road.GOOGLE, hold_until),)
+
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    client, _ = verified_admin()
+    html = client.get("/admin/settings/").content.decode()
+    assert "HTTP 503" in html
+    assert "google (" in html
+
+    # Even if the newer run is tried and gets not_ready, the active road hold stays visible.
+    assert claim_try(wn_newer, now) is not None
+    record_outcome(
+        wn_newer,
+        now=now,
+        next_ask=now + timedelta(minutes=5),
+        broken_answers=0,
+        last_error="not_ready",
+        first_seen_at=None,
+        held_at=None,
+        road_waits={},
+        point_refusals={},
+    )
+    (wn_after,) = watched_source_states(now, [Source.WEATHERNEXT])
+    assert wn_after.pending_starts_at == wn_older.starts_at
+    assert wn_after.road_waits == ((Road.GOOGLE, hold_until),)
+
+    # Once the newer run arrives and the older road wait expires, the superseded older
+    # unheld error is no longer surfaced as current evidence.
+    CentreRun.objects.create(
+        source=Source.WEATHERNEXT,
+        starts_at=wn_newer.starts_at,
+        day=wn_newer.day,
+        part=0,
+        road=Road.GOOGLE.value,
+        gap="",
+        published_at=now + MINUTE,
+        first_seen_at=now + MINUTE,
+        read_at=now + MINUTE,
+        layout={},
+        sha256="0" * 64,
+        content=b"x",
+    )
+    record_outcome(
+        wn_newer,
+        now=now + MINUTE,
+        next_ask=None,
+        broken_answers=0,
+        last_error="",
+        first_seen_at=now + MINUTE,
+        held_at=now + MINUTE,
+        road_waits={},
+        point_refusals={},
+    )
+    (wn_settled,) = watched_source_states(hold_until + MINUTE, [Source.WEATHERNEXT])
+    assert wn_settled.last_starts_at == wn_newer.starts_at
+    assert wn_settled.pending_starts_at is None
+    assert wn_settled.last_error == ""
+    assert wn_settled.road_waits == ()

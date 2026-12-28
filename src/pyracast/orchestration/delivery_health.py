@@ -1008,7 +1008,9 @@ def _weather_conditions(window: Window) -> dict[str, Q]:
 
 def _counts_with_details(
     window: Window,
-) -> tuple[dict[str, int], dict[str, int], dict[str, int], int, tuple[Source, ...]]:
+) -> tuple[
+    dict[str, int], dict[str, int], dict[str, int], int, datetime | None, tuple[Source, ...]
+]:
     weather_split = weather_count_split(_weather_conditions(window), window.now)
     raw: dict[str, Any] = dict(weather_split.counts)
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
@@ -1030,12 +1032,13 @@ def _counts_with_details(
         },
         {item.key: int(raw[f"silent_{item.key}"]) for item in CHECKS if item.customers_only},
         weather_split.closed_refusal_alert,
+        weather_split.open_stopped_since,
         silent_sources_found,
     )
 
 
 def _counts(window: Window) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
-    counts, internal, silent, _, _ = _counts_with_details(window)
+    counts, internal, silent, _, _, _ = _counts_with_details(window)
     return counts, internal, silent
 
 
@@ -1124,6 +1127,9 @@ class HealthReport:
     # Console-only split from the same weather aggregate: recently closed refusals stay in
     # `counts["weather_history_stopped"]` for the public report, excluded from live warnings.
     closed_weather_refusals: int = 0
+    # Earliest known onset from an open weather incident or stopped point feed, never from closed
+    # refusals recorded in HealthFault.
+    weather_stopped_since: datetime | None = None
     # Watched sources currently silent, read in the same weather_centres aggregate.
     silent_weather_sources: tuple[Source, ...] = ()
 
@@ -1222,7 +1228,9 @@ def delivery_health(
 ) -> HealthReport:
     """A caller that goes on reading about the listed plants passes its `window`."""
     window = window or Window(now, lag)
-    counts, internal, silent, closed_weather_refusals, silent_weather = _counts_with_details(window)
+    counts, internal, silent, closed_weather_refusals, weather_stopped_since, silent_weather = (
+        _counts_with_details(window)
+    )
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
@@ -1234,5 +1242,6 @@ def delivery_health(
         heavy_statement=heavy_share(),
         since=standing_since(),
         closed_weather_refusals=closed_weather_refusals,
+        weather_stopped_since=weather_stopped_since,
         silent_weather_sources=silent_weather,
     )
