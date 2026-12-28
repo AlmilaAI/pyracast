@@ -238,6 +238,8 @@ def may_start(
         return False
     if file_rank is not None:
         return not customer_work_held(now, file_rank)
+    if resource == Resource.COMPUTATION and forward_update_active(now):
+        return False
     live = live_priority if admission is None else admission.live_priority
     return not live(now, market=False)
 
@@ -304,13 +306,19 @@ def ready_forecast_updates(
     )
 
 
-def may_prepare_past(now: datetime) -> bool:
+def forward_update_active(now: datetime) -> bool:
     forward = ForecastUpdateLane.FORWARD
+    return (
+        forecast_updates_in_flight(now, forward).exists()
+        or ready_forecast_updates(now, forward).exists()
+    )
+
+
+def may_prepare_past(now: datetime) -> bool:
     return (
         past_schedule.available(now)
         and not live_priority(now, market=False)
-        and not forecast_updates_in_flight(now, forward).exists()
-        and not ready_forecast_updates(now, forward).exists()
+        and not forward_update_active(now)
     )
 
 
