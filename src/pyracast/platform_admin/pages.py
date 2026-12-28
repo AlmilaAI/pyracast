@@ -22,7 +22,7 @@ from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
     attention_context,
     history_budget,
-    weather_counts,
+    weather_count_split,
 )
 from pyracast.method_forecasts.weather_resumption import PASSING_STOPS, is_probing
 from pyracast.notifications.operations import recipient_limit, set_recipient_limit
@@ -226,7 +226,11 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             item["resumes"] = item["spend"].extension_stop_reason in PASSING_STOPS
     context["set_aside_rows"] = set_aside_rows(context.get("set_aside_spans", []))
     if issue in attention_conditions(now):
-        count = len(points) + weather_counts({}, now).get(issue, 0)
+        split = weather_count_split({}, now)
+        service_count = split.counts.get(issue, 0)
+        if issue == "weather_history_stopped":
+            service_count = max(0, service_count - split.closed_refusal_alert)
+        count = len(points) + service_count
         silent = sum(point.silent for point in points) if check(issue).customers_only else 0
         context["health_filter"] = presented_with_silent(issue, count - silent, silent)
     if form is None:
@@ -243,7 +247,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     context.update(
         **weather_history_notices(request),
         weather_history_form=form,
-        collected_sources=collected_sources(),
+        collected_sources=collected_sources(now),
         weather_budget=budget,
         weather_calls_used=number_format(budget.calls_used, force_grouping=True),
         weather_month_limit=number_format(budget.calls_per_month, force_grouping=True),

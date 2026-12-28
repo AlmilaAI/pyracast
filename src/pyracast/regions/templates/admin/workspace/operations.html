@@ -13,6 +13,45 @@
     {% include "admin/workspace/health.html" %}
   </section>
 
+  {% if diagnostic_checks or history_checks %}
+  <section class="panel" aria-labelledby="history-checks-title">
+    <div class="panel-head">
+      <h2 id="history-checks-title">{% translate "Recent history and diagnostics" %}</h2>
+    </div>
+    {% if diagnostic_checks %}
+      <h3>{% translate "Diagnostics" %}</h3>
+      <ul class="health-checks">
+        {% for check in diagnostic_checks %}
+          <li class="health-check">
+            <div class="health-check-heading">
+              <strong>{{ check.label }}</strong>
+              <span class="health-check-count">{{ check.count }}</span>
+            </div>
+            {% if check.since %}<p class="row-meta">{% blocktranslate with since=check.since|date:"j M Y, H:i" %}Since {{ since }}{% endblocktranslate %}</p>{% endif %}
+            <p class="row-meta">{{ check.help }}</p>
+            {% if check.action_url %}<a class="text-link" href="{{ check.action_url }}">{{ check.action_label }}<span class="visually-hidden"> · {{ check.label }}</span></a>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if history_checks %}
+      <h3>{% translate "Recorded outcomes" %}</h3>
+      <ul class="health-checks">
+        {% for check in history_checks %}
+          <li class="health-check">
+            <div class="health-check-heading">
+              <strong>{{ check.label }}</strong>
+              <span class="health-check-count">{{ check.count }}</span>
+            </div>
+            <p class="row-meta">{{ check.help }}</p>
+            {% if check.action_url %}<a class="text-link" href="{{ check.action_url }}">{{ check.action_label }}<span class="visually-hidden"> · {{ check.label }}</span></a>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if health_filter %}<div class="panel-head"><p>{{ health_filter.label }}</p><a class="text-link" href="{% url 'admin:workspace_operations' %}">{% translate "Show all operations" %}</a></div>{% endif %}
   {% if work_window == "recent" %}<div class="panel-head"><a class="text-link" href="{% url 'admin:workspace_operations' %}{{ window_links.all }}">{% translate "Show all work" %}</a></div>
   {% elif work_window == "all" %}<div class="panel-head"><p>{% translate "All work." %}</p><a class="text-link" href="{% url 'admin:workspace_operations' %}{{ window_links.recent }}">{% translate "Show recent and open work" %}</a></div>{% endif %}

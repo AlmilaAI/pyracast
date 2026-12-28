@@ -56,4 +56,5 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
 - A failure warns in the log. Every watched source (ensemble, Met Office, cloud layers, ICON,
   WeatherNext, IFS, AIFS, GFS), once it brought a run, raises `weather_centre_silent` past the
   second latest of its last 14 arrivals by an hour or past the 08:40 or 12:10 deadline, one alarm
-  per source, clearing on arrival. Console Settings lists each centre source's last run and counts.
+  per source, clearing on arrival. Console Settings lists each watched source's last usable run,
+  arrival and active hold or refusal evidence, and flags silent sources by name.

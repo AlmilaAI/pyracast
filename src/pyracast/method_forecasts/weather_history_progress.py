@@ -93,7 +93,13 @@ def history_budget(now: datetime) -> WeatherHistoryBudget:
     return WeatherHistoryBudget(entry, repair, guard, used, next_month_start(now))
 
 
-def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
+@dataclass(frozen=True, slots=True)
+class WeatherCountSplit:
+    counts: dict[str, int]
+    closed_refusal_alert: int
+
+
+def weather_count_split(conditions: dict[str, Q], now: datetime) -> WeatherCountSplit:
     # The service row makes the incident count independent of whether any feeds remain.
     points = current_point_feeds().order_by().values("mode")
     counts = {
@@ -113,15 +119,20 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
     service = paid if paid.in_use else services[Road.FREE]
     result = {name: int(getattr(service, name)) for name in conditions}
     condition = weather_credential_condition(service)
+    closed_refusal_alert = int(service.closings >= RETURNING_REFUSALS)
     result["weather_history_stopped"] = (
         result.get("weather_history_stopped", 0)
         + int(service.open_incidents)
-        + int(service.closings >= RETURNING_REFUSALS)
+        + closed_refusal_alert
         + int(bool(condition))
     )
     closed = service.open_incidents or condition
     result["weather_without_access"] = int(bool(closed and weather_refusal(Mode.PAID)))
-    return result
+    return WeatherCountSplit(result, closed_refusal_alert)
+
+
+def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
+    return weather_count_split(conditions, now).counts
 
 
 def attention_conditions(now: datetime) -> dict[str, Q]:

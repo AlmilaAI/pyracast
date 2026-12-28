@@ -5,20 +5,18 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from django.db import DatabaseError, connection
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
-    Count,
-    Exists,
     Expression,
+    ExpressionWrapper,
     F,
     IntegerField,
     Min,
-    OuterRef,
     Q,
     QuerySet,
     Subquery,
@@ -29,17 +27,20 @@ from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
 from pyracast.db import limited_transaction
+from pyracast.hosted_weather.models import WeatherService
 from pyracast.hosted_weather.points import rounded_point
+from pyracast.openmeteo.access import Road as OpenMeteoRoad
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
-from .models import CentreRun
+from .models import CentreRun, CentreRunState
 from .runs import (
     CENTRE_SOURCES,
     DAY,
     HOSTED_SOURCES,
     LAST_LOOK_BEFORE_DAY,
+    Road,
     Run,
     Source,
     aifs_runs,
@@ -80,11 +81,6 @@ FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
 PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(starts_at__hour=6))
 # The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
 SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
-
-
-def _runs_of_the_morning() -> QuerySet[CentreRun]:
-    """Keep only morning runs in correction history."""
-    return CentreRun.objects.exclude(_AFTER_MORNING)
 
 
 def versioned_runs() -> QuerySet[CentreRun]:
@@ -139,17 +135,6 @@ def runs_by_day(
                 continue
         chosen[run.day] = run
     return chosen
-
-
-def _first_parts_with_values() -> QuerySet[CentreRun]:
-    kept = _runs_of_the_morning().filter(gap="")
-    earlier_part = kept.filter(
-        source=OuterRef("source"),
-        starts_at=OuterRef("starts_at"),
-        day=OuterRef("day"),
-        part__lt=OuterRef("part"),
-    )
-    return kept.filter(~Exists(earlier_part))
 
 
 type Cycle = tuple[Source, int]
@@ -429,47 +414,145 @@ def silent_condition(now: datetime, sources: Collection[Source] = CENTRE_SOURCES
     return Q(_SilentSource(*silent_sources_sql(now, sources)))
 
 
-@dataclass(frozen=True)
-class SourceState:
+_SOURCE_DETAIL_WINDOW = timedelta(days=3)
+
+
+@dataclass(frozen=True, slots=True)
+class WatchedSourceState:
     source: Source
-    last: CentreRun | None
-    days: int
-    days_late: int
-    days_missing: int
+    last_starts_at: datetime | None
+    last_arrived_at: datetime | None
+    silent: bool
+    pending_starts_at: datetime | None = None
+    last_error: str = ""
+    last_asked_at: datetime | None = None
+    road_waits: tuple[tuple[Road, datetime], ...] = ()
+    store_paused_until: datetime | None = None
+    store_disabled: bool = False
 
 
-def source_states() -> list[SourceState]:
-    """The last run of each centre source, the days it is held for, those with a run that came
-    after the last look and those without any run."""
-    asked = dict(
-        _runs_of_the_morning()
-        .values("source")
-        .annotate(days=Count("day", distinct=True))
-        .values_list("source", "days")
-    )
-    days = {
-        source: (held, late)
-        for source, held, late in _first_parts_with_values()
-        .values("source")
-        .annotate(
-            held=Count("day", distinct=True),
-            late=Count("day", distinct=True, filter=~CAME_IN_TIME),
-        )
-        .values_list("source", "held", "late")
-    }
-    last = {
-        run.source: run
-        for run in _runs_of_the_morning()
-        .filter(gap="")
-        .defer("content", "layout")
-        .order_by("source", "-starts_at", "part")
-        .distinct("source")
-    }
-    return [
-        SourceState(source, last.get(source), held, late, asked.get(source, 0) - held)
-        for source in CENTRE_SOURCES
-        for held, late in (days.get(source, (0, 0)),)
+def _active_road_waits(
+    raw: Mapping[str, object], now: datetime
+) -> tuple[tuple[Road, datetime], ...]:
+    waits = [
+        (Road(name), until)
+        for name, value in raw.items()
+        if (until := datetime.fromisoformat(str(value)).astimezone(UTC)) > now
     ]
+    waits.sort(key=lambda pair: (pair[1], pair[0].value))
+    return tuple(waits)
+
+
+def watched_source_states(
+    now: datetime, sources: Collection[Source] = watched_sources()
+) -> list[WatchedSourceState]:
+    """The last usable run, arrival, silence state and unresolved hold/refusal evidence for each
+    watched source, reusing the same arrival evidence as silence."""
+    ordered = tuple(dict.fromkeys(sources))
+    if not ordered:
+        return []
+    silent_set = set(silent_sources(now, ordered))
+    arrivals: dict[Source, tuple[datetime, datetime]] = {}
+    centre = [source for source in ordered if source in CENTRE_SOURCES]
+    if centre:
+        for source_id, starts_at, published_at in (
+            CentreRun.objects.filter(PRIMARY_ARRIVAL, gap="", source__in=centre)
+            .order_by("source", "-starts_at", "published_at")
+            .distinct("source")
+            .values_list("source", "starts_at", "published_at")
+        ):
+            arrivals[Source(source_id)] = (starts_at, cast(datetime, published_at))
+
+    cutoff = now - _SOURCE_DETAIL_WINDOW
+    state_sources = [
+        source for source in ordered if source in HOSTED_SOURCES or source == Source.ICON
+    ]
+    pending: dict[
+        Source, tuple[datetime, str, datetime | None, tuple[tuple[Road, datetime], ...]]
+    ] = {}
+    held_filter = (
+        Q(source__in=state_sources, held_at__isnull=False)
+        & (Q(source=Source.ICON) | Q(first_seen_at__isnull=False))
+        if state_sources
+        else Q(pk__in=[])
+    )
+    unheld_filter = Q(source__in=ordered, held_at__isnull=True, starts_at__gte=cutoff)
+    rows = (
+        CentreRunState.objects.filter(held_filter | unheld_filter)
+        .annotate(is_held=ExpressionWrapper(Q(held_at__isnull=False), output_field=BooleanField()))
+        .order_by("source", "is_held", "-starts_at")
+        .distinct("source", "is_held")
+        .values_list(
+            "source",
+            "is_held",
+            "starts_at",
+            "first_seen_at",
+            "held_at",
+            "last_error",
+            "last_asked_at",
+            "road_waits",
+        )
+    )
+    for (
+        source_id,
+        is_held,
+        starts_at,
+        first_seen_at,
+        held_at,
+        last_error,
+        last_asked_at,
+        waits,
+    ) in rows:
+        source = Source(source_id)
+        if is_held:
+            arrived = cast(datetime, first_seen_at or held_at)
+            prev = arrivals.get(source)
+            if prev is None or starts_at > prev[0]:
+                arrivals[source] = (starts_at, arrived)
+        else:
+            pending[source] = (
+                starts_at,
+                last_error or "",
+                last_asked_at,
+                _active_road_waits(waits, now),
+            )
+
+    store_disabled = False
+    store_paused_until: datetime | None = None
+    if any(source in HOSTED_SOURCES for source in ordered):
+        for in_use, limited_until in WeatherService.objects.filter(
+            mode=OpenMeteoRoad.STORE.value
+        ).values_list("in_use", "rate_limited_until")[:1]:
+            store_disabled = not in_use
+            if limited_until is not None and limited_until > now:
+                store_paused_until = limited_until
+
+    result: list[WatchedSourceState] = []
+    for source in ordered:
+        last_run = arrivals.get(source)
+        last_starts = last_run[0] if last_run is not None else None
+        last_arrived = last_run[1] if last_run is not None else None
+        issue = pending.get(source)
+        if issue is not None and (last_starts is None or issue[0] > last_starts):
+            pending_starts, last_error, last_asked_at, road_waits = issue
+        else:
+            pending_starts, last_error, last_asked_at, road_waits = None, "", None, ()
+        hosted = source in HOSTED_SOURCES
+        result.append(
+            WatchedSourceState(
+                source=source,
+                last_starts_at=last_starts,
+                last_arrived_at=last_arrived,
+                silent=source in silent_set,
+                pending_starts_at=pending_starts,
+                last_error=last_error,
+                last_asked_at=last_asked_at,
+                road_waits=road_waits,
+                store_paused_until=store_paused_until if hosted else None,
+                store_disabled=store_disabled if hosted else False,
+            )
+        )
+    return result
 
 
 def _values(run: CentreRun) -> Values:
