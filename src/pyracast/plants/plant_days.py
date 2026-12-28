@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
@@ -9,15 +9,22 @@ from django.utils import timezone
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
-from pyracast.plants.day_overlays import Overlays, overlays_by_day
+from pyracast.plants.day_overlays import Overlays, known_by_day
 from pyracast.plants.display_units import DisplayUnits, DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecast_selection import ForecastSelection, SelectionRule
 from pyracast.plants.forecasting import require_resolution, stored_figure
 from pyracast.plants.history import PendingCallsReader, day_outlook
+from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG, KnownOutages
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
-from pyracast.plants.method_outlook import Issue, display_changed
+from pyracast.plants.method_outlook import (
+    Issue,
+    OtherFigureReader,
+    display_changed,
+    result_to_act_on,
+)
 from pyracast.plants.models import MethodIssueOrigin, Plant
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
@@ -48,7 +55,7 @@ class ForecastRow:
 
 @dataclass(frozen=True)
 class Affected:
-    status: Literal["estimated", "planned", "unknown_impact"]
+    status: Literal["outage_over", "outage_goes_on", "no_outage", "unknown_impact"]
     total_mwh: float | None
     partial: bool
 
@@ -79,6 +86,8 @@ class ForecastDay:
     resolution_minutes: int | None = None
     updated_at: datetime | None = None
     calculated_afterwards: bool = False
+    outage_unknown: bool = False
+    full_stop: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +136,7 @@ def plant_days(
     resolution_minutes: int | None = None,
     assumed_state: Explanation | None = None,
     forecast_basis: Explanation | None = None,
+    other_figure: OtherFigureReader | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
 ) -> PlantDays:
@@ -171,9 +181,10 @@ def plant_days(
             include_retrospective=True,
         )
         overlays: dict[date, Overlays] = {}
+        all_known = KnownOutages()
         if has_incidents and has_incidents[0]:
             with stored_data("plant", plant.pk, today, "days"):
-                overlays = overlays_by_day(plant, selections, now, native_by_day)
+                overlays, all_known = known_by_day(plant, selections, now, native_by_day)
         units = plant_display_units(plant, today=today)
         return PlantDays(
             tenant_id=tenant_id,
@@ -193,14 +204,37 @@ def plant_days(
                     chosen,
                     assumed_state,
                     forecast_basis,
+                    other_figure=other_figure,
                     resolution_minutes=requested,
                     units=units,
                     overlays=overlays.get(day, ()),
+                    known=_day_known(day, today, now, region.timezone, overlays, all_known),
                 )
                 for day, chosen in selections.items()
             ),
             production=production,
         )
+
+
+def _day_known(
+    day: date,
+    today: date,
+    now: datetime,
+    zone: str,
+    overlays: dict[date, Overlays],
+    all_known: KnownOutages,
+) -> KnownOutages:
+    if day < today:
+        return KnownOutages(overlays.get(day, ()))
+    start, end = local_day_bounds(day, zone)
+    window_start = min(now, start) if now < start else start
+    stops = tuple(row for row in all_known.stops if row.overlaps(window_start, end))
+    losses = (
+        None
+        if all_known.losses is None
+        else tuple(row for row in all_known.losses if row.overlaps(window_start, end))
+    )
+    return KnownOutages(stops, losses)
 
 
 def _forecast_day(
@@ -212,9 +246,11 @@ def _forecast_day(
     assumed_state: Explanation | None,
     forecast_basis: Explanation | None,
     *,
+    other_figure: OtherFigureReader | None = None,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     units: DisplayUnits | None = None,
     overlays: Overlays | None = None,
+    known: KnownOutages | None = None,
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
@@ -245,11 +281,19 @@ def _forecast_day(
         )
     ):
         updated_at = chosen.version.committed_at
+    other: dict[str, Any] | None = None
+    if other_figure is not None and chosen.issue is not None and outlook["result"] is not None:
+        acted = result_to_act_on(
+            cast(dict[str, Any], outlook["result"]),
+            cast(dict[str, Any] | None, outlook["outage_scenario"]),
+        )
+        other = other_figure(chosen.issue, chosen.version, acted, known or KnownOutages(), now)
     return _projected(
         day,
         outlook,
         assumed_state(chosen) if assumed_state else None,
         forecast_basis(chosen) if forecast_basis else None,
+        other=other,
         updated_at=updated_at,
         calculated_afterwards=chosen.issue is not None
         and chosen.issue.origin == MethodIssueOrigin.RETROSPECTIVE,
@@ -262,6 +306,7 @@ def _projected(
     assumed_state: dict[str, object] | None,
     forecast_basis: dict[str, object] | None,
     *,
+    other: dict[str, Any] | None = None,
     updated_at: datetime | None = None,
     calculated_afterwards: bool = False,
 ) -> ForecastDay:
@@ -269,7 +314,21 @@ def _projected(
     scenario: dict[str, Any] | None = outlook["outage_scenario"]
     issue: Issue | None = outlook.get("issue")
     selection: ForecastSelection | None = outlook.get("selection") if issue is not None else None
-    total, partial = _energy(result)
+    acted = result_to_act_on(result, scenario) if result is not None else None
+    other_result: dict[str, Any] | None = other["result"] if other is not None else None
+    total, partial = _energy(acted)
+    outage_unknown = bool(
+        scenario is not None
+        and (
+            scenario.get("status") == "unknown_impact"
+            or UNKNOWN_IMPACT_FLAG in (scenario["result"].get("quality_flags") or ())
+        )
+    )
+    full_stop = bool(
+        scenario is not None
+        and scenario.get("status") in {"estimated", "planned"}
+        and acted is scenario["result"]
+    )
     return ForecastDay(
         date=day,
         timezone=outlook["timezone"],
@@ -279,8 +338,8 @@ def _projected(
         unavailable_reason=outlook["unavailable_reason"],
         total_mwh=total,
         partial=partial,
-        affected=_affected(scenario),
-        rows=_forecast_rows(result, scenario),
+        affected=_affected(other, outage_unknown=outage_unknown),
+        rows=_forecast_rows(acted, other_result),
         issue=issue,
         assumed_state=assumed_state,
         forecast_basis=forecast_basis,
@@ -289,6 +348,8 @@ def _projected(
         resolution_minutes=cast(int, result["resolution_minutes"]) if result is not None else None,
         updated_at=updated_at,
         calculated_afterwards=calculated_afterwards,
+        outage_unknown=outage_unknown,
+        full_stop=full_stop,
     )
 
 
@@ -314,7 +375,7 @@ def _forecast_windows(result: dict[str, Any] | None) -> tuple[DaylightWindow, ..
     return tuple(DaylightWindow(_instant(row["start"]), _instant(row["end"])) for row in windows)
 
 
-def _energy(result: dict[str, Any] | None) -> tuple[float | None, bool]:
+def _energy(result: Mapping[str, Any] | None) -> tuple[float | None, bool]:
     if result is None:
         return None, False
     daylight: dict[str, Any] | None = result.get("daylight")
@@ -330,24 +391,23 @@ def _instant(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp).astimezone(UTC)
 
 
-def _affected(scenario: dict[str, Any] | None) -> Affected | None:
-    if scenario is None:
-        return None
-    total, partial = _energy(scenario["result"])
-    return Affected(status=scenario["status"], total_mwh=total, partial=partial)
+def _affected(other: dict[str, Any] | None, *, outage_unknown: bool = False) -> Affected | None:
+    if other is not None:
+        total, partial = _energy(other["result"])
+        return Affected(status=other["assumption"], total_mwh=total, partial=partial)
+    if outage_unknown:
+        return Affected(status="unknown_impact", total_mwh=None, partial=False)
+    return None
 
 
 def _forecast_rows(
-    result: dict[str, Any] | None, scenario: dict[str, Any] | None
+    acted: Mapping[str, Any] | None, other_result: Mapping[str, Any] | None
 ) -> tuple[ForecastRow, ...]:
-    if result is None:
+    if acted is None:
         return ()
     affected = (
-        {
-            row["start"]: stored_figure(row.get("energy_mwh"))
-            for row in scenario["result"]["intervals"]
-        }
-        if scenario is not None
+        {row["start"]: stored_figure(row.get("energy_mwh")) for row in other_result["intervals"]}
+        if other_result is not None
         else {}
     )
     rows = tuple(
@@ -357,7 +417,7 @@ def _forecast_rows(
             mwh=stored_figure(row.get("energy_mwh")),
             affected_mwh=affected.get(row["start"]),
         )
-        for row in result["intervals"]
+        for row in acted["intervals"]
     )
     return rows if any(row.mwh is not None or row.affected_mwh is not None for row in rows) else ()
 

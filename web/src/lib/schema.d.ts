@@ -628,6 +628,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/return-hours/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_forecast_return_hours_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/": {
         parameters: {
             query?: never;
@@ -1239,11 +1255,20 @@ export interface components {
             role: components["schemas"]["RecipientRoleEnum"];
         };
         AffectedDayOutput: {
-            status: components["schemas"]["OutageScenarioStatusEnum"];
+            status: components["schemas"]["AffectedDayStatusEnum"];
             /** Format: double */
             total_mwh: number | null;
             partial: boolean;
         };
+        /**
+         * @description * `outage_over` - outage_over
+         *     * `outage_goes_on` - outage_goes_on
+         *     * `no_outage` - no_outage
+         *     * `unknown_impact` - unknown_impact
+         * @enum {string}
+         */
+        AffectedDayStatusEnum:
+            "outage_over" | "outage_goes_on" | "no_outage" | "unknown_impact";
         ApprovalInput: {
             review_fingerprint: string;
         };
@@ -1618,6 +1643,14 @@ export interface components {
             message: string;
         };
         /**
+         * @description * `plant_stopped` - plant_stopped
+         *     * `stations_out` - stations_out
+         *     * `reduced_capacity` - reduced_capacity
+         * @enum {string}
+         */
+        CountedOutageEffectEnum:
+            "plant_stopped" | "stations_out" | "reduced_capacity";
+        /**
          * @description * `add` - add
          *     * `correct` - correct
          *     * `delete` - delete
@@ -1654,6 +1687,16 @@ export interface components {
             forecast_calculated_afterwards: boolean;
             provisional_production: boolean;
             hours: components["schemas"]["HourErrorCostOutput"][];
+        };
+        DayOutageOutput: {
+            effect: components["schemas"]["CountedOutageEffectEnum"];
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string | null;
+            stations_out: number[];
+            /** Format: double */
+            available_dc_mw: number | null;
         };
         /**
          * @description * `configuration_unavailable` - Configuration Unavailable
@@ -2084,6 +2127,10 @@ export interface components {
             /** Format: date-time */
             updated_at: string | null;
             calculated_afterwards: boolean;
+            /** @default false */
+            outage_unknown?: boolean;
+            /** @default false */
+            full_stop?: boolean;
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
             issue?: components["schemas"]["IssueOutput"] | null;
@@ -3603,6 +3650,9 @@ export interface components {
             outage_scenario?:
                 components["schemas"]["OutageScenarioOutput"] | null;
             other_figure?: components["schemas"]["OtherFigureOutput"] | null;
+            /** @default false */
+            return_hours_available?: boolean;
+            day_outages?: components["schemas"]["DayOutageOutput"][];
             retrospective?:
                 components["schemas"]["RetrospectiveValueOutput"] | null;
             figure_stamp?: string | null;
@@ -4633,6 +4683,24 @@ export interface components {
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
+        };
+        ReturnHourChoiceOutput: {
+            value: string;
+            label: string;
+        };
+        ReturnHourOutageOutput: {
+            choice: string;
+            label: string;
+        };
+        ReturnHourTrialOutput: {
+            outages: components["schemas"]["ReturnHourOutageOutput"][];
+            choices: components["schemas"]["ReturnHourChoiceOutput"][];
+            result: components["schemas"]["PlantForecastResultOutput"];
+            plan_column: string | null;
+        };
+        ReturnHoursEnvelopeOutput: {
+            figure_stamp: string | null;
+            trial: components["schemas"]["ReturnHourTrialOutput"] | null;
         };
         RevertIntervalOutput: {
             /** Format: date-time */
@@ -8195,6 +8263,107 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_forecast_return_hours_retrieve: {
+        parameters: {
+            query: {
+                as_issued?: boolean;
+                date: string;
+                expected_stamp?: string;
+                forecast_id?: number;
+                /**
+                 * @description * `15` - 15
+                 *     * `60` - 60
+                 */
+                resolution_minutes?: 15 | 60;
+                return_at?: string;
+                /**
+                 * @description * `auto` - auto
+                 *     * `best` - best
+                 */
+                selection_mode?: "auto" | "best";
+            };
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnHoursEnvelopeOutput"];
                 };
             };
             /** @description The request input was refused. */

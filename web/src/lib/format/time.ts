@@ -231,7 +231,7 @@ export function throughDay(locale: string, date: string, today: string) {
     return label + "'" + suffix[Number(date.slice(5, 7)) - 1];
 }
 
-function turkishClockDative(clock: string): string {
+export function turkishClockDative(clock: string): string {
     const [hourText, minuteText] = clock.split(":");
     const hour = Number(hourText);
     const minute = Number(minuteText);
@@ -243,6 +243,22 @@ function turkishClockDative(clock: string): string {
     if (ones === 6) return "'ya";
     if (ones === 9) return "'a";
     return "'e";
+}
+
+export function turkishClockLocative(clock: string): string {
+    const [hourText, minuteText] = clock.split(":");
+    const hour = Number(hourText);
+    const minute = Number(minuteText);
+    const spoken = minute === 0 ? hour : minute;
+    if (spoken === 0) return "'da";
+    const ones = spoken % 10;
+    if (ones === 0) {
+        if (spoken === 40) return "'ta";
+        return spoken === 20 || spoken === 50 ? "'de" : "'da";
+    }
+    if (ones === 3 || ones === 4 || ones === 5) return "'te";
+    if (ones === 6 || ones === 9) return "'da";
+    return "'de";
 }
 
 export function formatRestoreDeadline(

@@ -328,6 +328,7 @@ SPECTACULAR_SETTINGS = {
         "SiteAttentionEnum": "pyracast.plants.sites.SiteAttention",
         "IncidentKindEnum": "pyracast.incidents.models.IncidentKind",
         "OutageEffectEnum": "pyracast.incidents.models.OutageEffect",
+        "CountedOutageEffectEnum": "pyracast.plants.serializers.COUNTED_OUTAGE_EFFECTS",
         "OutageCandidateKindEnum": "pyracast.incidents.models.OutageCandidateKind",
         "OutageCandidateStatusEnum": "pyracast.incidents.models.OutageCandidateStatus",
         "OpenLossQuestionKindEnum": "pyracast.incidents.open_losses.OpenLossQuestionKind",
@@ -349,6 +350,7 @@ SPECTACULAR_SETTINGS = {
         "PerformanceDayReasonEnum": "pyracast.plants.day_reason.DayReason",
         "DaylightStatusEnum": ["normal", "polar_day", "polar_night"],
         "OutageScenarioStatusEnum": "pyracast.plants.forecasting.SCENARIO_STATUSES",
+        "AffectedDayStatusEnum": "pyracast.plants.serializers.AFFECTED_DAY_STATUSES",
         "UnavailableReasonEnum": [
             "configuration_unavailable",
             "forecast_unavailable",

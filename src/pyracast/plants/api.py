@@ -64,11 +64,19 @@ from pyracast.method_forecasts.issue_basis import (
     forecast_basis_payload,
     forecast_basis_with_latest_production,
 )
-from pyracast.method_forecasts.other_figure import safe_other_figure, safe_return_hour_states
+from pyracast.method_forecasts.other_figure import (
+    safe_day_outages,
+    safe_other_figure,
+    safe_return_hour_states,
+    safe_return_hours_available,
+)
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
-from pyracast.notifications.forecast_export import forecast_workbook
+from pyracast.notifications.forecast_export import (
+    forecast_return_hour_trial,
+    forecast_workbook,
+)
 from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, local_day
@@ -123,12 +131,14 @@ from pyracast.plants.serializers import (
     PlantForecastQuery,
     PlantOutput,
     PlantRegistrationInput,
+    PlantReturnHoursQuery,
     PlantRevisionInput,
     ProductionChangesPreviewInput,
     ProductionChangesPreviewOutput,
     ProductionCommitInput,
     ProductionHistoryOutput,
     ProductionQuery,
+    ReturnHoursEnvelopeOutput,
 )
 from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
@@ -586,6 +596,8 @@ class PlantForecastView(ScopedView[Plant]):
             *scope,
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
+            return_hours_available=safe_return_hours_available,
+            day_outages=safe_day_outages,
             forecast_basis=forecast_basis_payload,
             readings=outlook_readings,
             pending_calls=due_call_keys,
@@ -605,6 +617,43 @@ class PlantForecastView(ScopedView[Plant]):
         if retry_at := update.get("retry_at"):
             response["Retry-After"] = max(0, ceil((retry_at - timezone.now()).total_seconds()))
         return response
+
+
+class PlantForecastReturnHoursView(ScopedView[Plant]):
+    @extend_schema(
+        parameters=[PlantReturnHoursQuery],
+        responses={
+            200: ReturnHoursEnvelopeOutput,
+            409: {"$ref": "#/components/schemas/Error"},
+        },
+    )
+    def get(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PlantReturnHoursQuery(data=request.query_params)
+        data.is_valid(raise_exception=True)
+        values = data.validated_data
+        result = plant_outlook(
+            *scope,
+            other_figure=safe_other_figure,
+            return_hours=safe_return_hour_states,
+            include_export_details=True,
+            expected_stamp=values.get("expected_stamp"),
+            pending_calls=due_call_keys,
+            official_plan_read=OFFICIAL_PLAN_READ,
+            target_date=values["date"],
+            resolution_minutes=values.get("resolution_minutes"),
+            forecast_id=values.get("forecast_id"),
+            mode=values.get("selection_mode", "auto"),
+            as_issued=values["as_issued"],
+        )
+        trial = forecast_return_hour_trial(
+            result, values.get("return_at"), getattr(request, "LANGUAGE_CODE", "en") or "en"
+        )
+        return Response(
+            ReturnHoursEnvelopeOutput(
+                {"figure_stamp": result.get("figure_stamp"), "trial": trial}
+            ).data
+        )
 
 
 class PlantForecastExportView(ScopedView[Plant]):
@@ -750,6 +799,7 @@ class PlantDaysView(ScopedView[Plant]):
                     *self.heavy_read_scope(),
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_with_latest_production(),
+                    other_figure=safe_other_figure,
                     pending_calls=due_call_keys,
                     official_plan_read=OFFICIAL_PLAN_READ,
                 )
