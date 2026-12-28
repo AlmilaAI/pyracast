@@ -120,6 +120,24 @@ def _follow_states(seen: Observation, now: datetime) -> None:
         for row in HealthFault.objects.filter(ended_at__isnull=True)
     }
     states = set(seen.states)
+    # Reconcile legacy empty-detail rows (such as pre-source-detail weather silence) in place
+    # so an upgrade or restore never emits a false recovery alongside a duplicate beginning.
+    for state in list(open_rows):
+        if state.key not in seen.by_detail or state.detail or state.key in seen.unread:
+            continue
+        candidates = sorted(
+            candidate
+            for candidate in states - open_rows.keys()
+            if candidate.key == state.key
+            and candidate.region_id == state.region_id
+            and candidate.detail
+        )
+        if candidates:
+            adopted = candidates[0]
+            row = open_rows.pop(state)
+            row.detail = adopted.detail
+            row.save(update_fields=("detail",))
+            open_rows[adopted] = row
     over = [
         row.pk
         for state, row in open_rows.items()

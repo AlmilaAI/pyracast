@@ -12,10 +12,12 @@ from django.db.models.functions import Coalesce
 from .models import CentreRunState
 from .point_history import WeatherPoint
 from .runs import Road, Run, Source
+from .schedule import BROKEN_WAITS
 
 # How long a dispatcher's queued claim holds before another dispatcher may re-queue a lost message.
 DISPATCH_COOL = timedelta(seconds=30)
 RENEWAL_REFUSAL_LIMIT = 3
+_BROKEN_WAIT_SECONDS = [int(wait.total_seconds()) for wait in BROKEN_WAITS]
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +119,14 @@ def save_road_wait(run: Run, road: Road, until: datetime) -> None:
         )
 
 
-def claim_dispatch(run: Run, now: datetime) -> bool:
+def clear_dispatch(run: Run) -> None:
+    """Clears the short dispatch claim without disturbing persisted network waits or backoff."""
+    CentreRunState.objects.filter(source=run.source, starts_at=run.starts_at).update(
+        dispatched_at=None
+    )
+
+
+def claim_dispatch(run: Run, now: datetime, *, allow_waiting: bool = False) -> bool:
     """Claims a dispatch slot atomically so two dispatchers never queue the same run at once."""
     with connection.cursor() as cursor:
         cursor.execute(
@@ -128,13 +137,14 @@ def claim_dispatch(run: Run, now: datetime) -> bool:
             VALUES (%s, %s, NULL, %s, NULL, 0, '', NULL, NULL, '{}'::jsonb, '{}'::jsonb)
             ON CONFLICT (source, starts_at) DO UPDATE
             SET dispatched_at = EXCLUDED.dispatched_at
-            WHERE (weather_centres_centrerunstate.next_ask_at IS NULL
+            WHERE (%s
+                   OR weather_centres_centrerunstate.next_ask_at IS NULL
                    OR weather_centres_centrerunstate.next_ask_at <= %s)
               AND (weather_centres_centrerunstate.dispatched_at IS NULL
                    OR weather_centres_centrerunstate.dispatched_at <= %s)
             RETURNING id
             """,
-            [int(run.source), run.starts_at, now, now, now - DISPATCH_COOL],
+            [int(run.source), run.starts_at, now, allow_waiting, now, now - DISPATCH_COOL],
         )
         return cursor.fetchone() is not None
 
@@ -147,7 +157,7 @@ def claim_try(run: Run, now: datetime) -> ClaimedTry | None:
             INSERT INTO weather_centres_centrerunstate
                 (source, starts_at, next_ask_at, dispatched_at, last_asked_at, broken_answers,
                  last_error, first_seen_at, held_at, road_waits, point_refusals)
-            VALUES (%s, %s, %s + INTERVAL '1 minute', NULL, %s, 1, 'interrupted',
+            VALUES (%s, %s, %s + make_interval(secs => %s), NULL, %s, 1, 'interrupted',
                     NULL, NULL, '{}'::jsonb, '{}'::jsonb)
             ON CONFLICT (source, starts_at) DO UPDATE
             SET broken_answers = weather_centres_centrerunstate.broken_answers + 1,
@@ -155,20 +165,26 @@ def claim_try(run: Run, now: datetime) -> ClaimedTry | None:
                 dispatched_at = NULL,
                 held_at = NULL,
                 last_error = 'interrupted',
-                next_ask_at = %s + (
-                    CASE LEAST(weather_centres_centrerunstate.broken_answers + 1, 5)
-                        WHEN 1 THEN INTERVAL '1 minute'
-                        WHEN 2 THEN INTERVAL '2 minutes'
-                        WHEN 3 THEN INTERVAL '4 minutes'
-                        WHEN 4 THEN INTERVAL '8 minutes'
-                        ELSE INTERVAL '15 minutes'
-                    END
+                next_ask_at = %s + make_interval(
+                    secs => (%s::int[])[
+                        LEAST(weather_centres_centrerunstate.broken_answers + 1, %s)
+                    ]
                 )
             WHERE weather_centres_centrerunstate.next_ask_at IS NULL
                OR weather_centres_centrerunstate.next_ask_at <= %s
             RETURNING broken_answers, road_waits, point_refusals
             """,
-            [int(run.source), run.starts_at, now, now, now, now],
+            [
+                int(run.source),
+                run.starts_at,
+                now,
+                _BROKEN_WAIT_SECONDS[0],
+                now,
+                now,
+                _BROKEN_WAIT_SECONDS,
+                len(_BROKEN_WAIT_SECONDS),
+                now,
+            ],
         )
         row = cursor.fetchone()
     if row is None:

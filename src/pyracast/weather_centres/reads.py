@@ -29,6 +29,7 @@ from .runs import (
     ensemble_run,
     evening_run,
     icon_run,
+    later_runs,
     morning_run,
     weathernext_runs,
 )
@@ -179,9 +180,9 @@ def newest_runs_in_time(sources: Collection[Source]) -> QuerySet[CentreRun]:
 
 
 def newest_arrived_runs(sources: Collection[Source]) -> QuerySet[CentreRun]:
-    """The newest non-gap primary-day run of each source, including late and pre-bid arrivals."""
+    """The newest non-gap arrival of each source, including late, pre-bid and 06 UTC runs."""
     latest = (
-        CentreRun.objects.exclude(FOR_TODAY)
+        CentreRun.objects.exclude(FOR_TODAY & ~Q(starts_at__hour=6))
         .filter(gap="", source__in=sources)
         .order_by("source", "-starts_at", "part")
         .distinct("source")
@@ -201,7 +202,9 @@ def _expected_runs(source: Source, now: datetime) -> list[Run]:
         return [cloud_run(day) for day in days]
     if source == Source.ICON:
         return [icon_run(day) for day in days]
-    return [run for day in days for run in (*weathernext_runs(day), bid_run(day))]
+    return [
+        run for day in days for run in (*weathernext_runs(day), bid_run(day), later_runs(day)[1])
+    ]
 
 
 def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source)) -> Q:
@@ -257,6 +260,7 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                       AND gap = ''
                       AND NOT (
                           source = %s
+                          AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int <> 6
                           AND starts_at > (day::timestamp AT TIME ZONE 'UTC') - INTERVAL '1 day'
                       )
                     GROUP BY source, starts_at
@@ -294,9 +298,9 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                   ON s.source = e.source
                  AND s.cycle = e.cycle
                 WHERE e.dec_passed
-                   OR (COALESCE(s.valid_cnt, 0) >= 14 AND s.desc_delays[2] <= e.lim)
+                   OR (COALESCE(s.valid_cnt, 0) >= %s AND s.desc_delays[2] <= e.lim)
                    OR (
-                       COALESCE(s.valid_cnt, 0) BETWEEN 2 AND 13
+                       COALESCE(s.valid_cnt, 0) BETWEEN 2 AND %s - 1
                        AND e.first_ok
                        AND s.desc_delays[2] <= e.lim
                    )
@@ -315,6 +319,8 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                 source_ids,
                 int(Source.WEATHERNEXT),
                 GAP_AFTER,
+                HABIT_RUNS,
+                HABIT_RUNS,
                 HABIT_RUNS,
             ],
             output_field=BooleanField(),

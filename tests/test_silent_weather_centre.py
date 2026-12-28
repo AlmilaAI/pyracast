@@ -34,6 +34,7 @@ from pyracast.weather_centres.runs import (
     cloud_run,
     ensemble_run,
     evening_run,
+    later_runs,
     morning_run,
     weathernext_runs,
 )
@@ -330,3 +331,100 @@ def test_backfilled_archive_row_inside_last_14_never_shrinks_habit_or_silence_sa
     threshold = target.starts_at + normal + HOUR
     assert KEY not in delivery_health(threshold - timedelta(seconds=1)).alarms
     assert delivery_health(threshold).alarms[KEY] == 1
+
+
+def test_legacy_empty_detail_silence_fault_reconciles_without_false_recovery() -> None:
+    # Finding 4: an open pre-WX4 HealthFault with empty detail must be adopted by the first
+    # source-specific state without emitting a false recovery or duplicate beginning notice.
+    t0 = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
+    for back in range(1, 15):
+        _keep_at_delay(ensemble_run(TOMORROW - back * DAY), timedelta(hours=7))
+    legacy = HealthFault.objects.create(
+        key=KEY,
+        region=None,
+        detail="",
+        began_at=t0 - HOUR,
+        began_notice=42,
+        told_at=t0 - HOUR,
+    )
+
+    dispatched(t0)
+    window = Window(t0, DISPATCH_LAG)
+    seen = observation(delivery_health(t0, window=window), window)
+    assert record(seen, t0) == []
+    legacy.refresh_from_db()
+    assert (legacy.detail, legacy.ended_at) == ("ensemble", None)
+
+    # Arrival of the run now emits the single genuine recovery notice.
+    _keep_at_delay(ensemble_run(TOMORROW), timedelta(hours=12))
+    t1 = t0 + 15 * MINUTE
+    dispatched(t1)
+    window1 = Window(t1, DISPATCH_LAG)
+    notices = record(observation(delivery_health(t1, window=window1), window1), t1)
+    assert [(n.ended, n.faults) for n in notices] == [(True, {KEY: 0})]
+    acknowledge(notices[0].number, t1, ended=True)
+
+    # A legacy empty-detail fault whose source already recovered before upgrade emits its real end.
+    legacy2 = HealthFault.objects.create(
+        key=KEY,
+        region=None,
+        detail="",
+        began_at=t0 - HOUR,
+        began_notice=99,
+        told_at=t0 - HOUR,
+    )
+    t2 = t1 + 15 * MINUTE
+    dispatched(t2)
+    window2 = Window(t2, DISPATCH_LAG)
+    recovered = record(observation(delivery_health(t2, window=window2), window2), t2)
+    assert [(n.ended, n.faults) for n in recovered] == [(True, {KEY: 0})]
+    legacy2.refresh_from_db()
+    assert legacy2.ended_at == t2
+
+
+def test_weathernext_06z_raises_and_resolves_silence() -> None:
+    # Finding 5: WeatherNext 06 UTC stores only TOMORROW (FOR_TODAY), yet must raise silence when
+    # missing past its learnt +5 h (+1 h = +6 h) habit and clear an open silence alarm on arrival.
+    for back in range(1, 15):
+        run_06 = later_runs(TOMORROW - back * DAY)[1]
+        pub = run_06.starts_at + timedelta(hours=5)
+        CentreRun.objects.create(
+            source=Source.WEATHERNEXT,
+            starts_at=run_06.starts_at,
+            day=run_06.day - DAY,
+            part=0,
+            road="google",
+            gap="",
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            read_at=pub + 2 * MINUTE,
+            layout={"points": [[SITE.latitude, SITE.longitude]]},
+            sha256="0" * 64,
+            content=b"x",
+        )
+    _keep_at_delay(weathernext_runs(TOMORROW)[0], timedelta(hours=6, minutes=40))
+    _keep_at_delay(bid_run(TOMORROW), timedelta(hours=6, minutes=40))
+
+    target_06 = later_runs(TOMORROW)[1]
+    assert KEY not in delivery_health(target_06.starts_at + timedelta(hours=5, minutes=59)).alarms
+    assert delivery_health(target_06.starts_at + timedelta(hours=7)).alarms[KEY] == 1
+
+    # Arrival of 06 UTC clears both its own silence and an open silence from a missed 00 UTC run.
+    CentreRun.objects.filter(starts_at=bid_run(TOMORROW).starts_at).delete()
+    assert delivery_health(target_06.starts_at + timedelta(hours=7)).alarms[KEY] == 1
+    pub_late = target_06.starts_at + timedelta(hours=7, minutes=5)
+    CentreRun.objects.create(
+        source=Source.WEATHERNEXT,
+        starts_at=target_06.starts_at,
+        day=target_06.day - DAY,
+        part=0,
+        road="google",
+        gap="",
+        published_at=pub_late,
+        first_seen_at=pub_late + MINUTE,
+        read_at=pub_late + 2 * MINUTE,
+        layout={"points": [[SITE.latitude, SITE.longitude]]},
+        sha256="0" * 64,
+        content=b"x",
+    )
+    assert KEY not in delivery_health(target_06.starts_at + timedelta(hours=7, minutes=10)).alarms

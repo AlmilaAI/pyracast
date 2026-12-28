@@ -17,6 +17,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY, point_answer
 from pyracast.openmeteo.public_store.objects import Limits, StoreObjects
@@ -783,7 +784,7 @@ def test_road_waits_and_dispatch_contention_edge_cases(
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([first_run, second_run]))
     attempts: list[Run] = []
 
-    def claim_second(candidate: Run, at: datetime) -> bool:
+    def claim_second(candidate: Run, at: datetime, *, allow_waiting: bool = False) -> bool:
         attempts.append(candidate)
         return candidate == second_run
 
@@ -1225,3 +1226,307 @@ def test_gap_only_run_never_marks_held_at_and_partial_box_or_renewal_waits_prope
         source=wn_evening.source, starts_at=wn_evening.starts_at
     )
     assert evening_state.next_ask_at == now + timedelta(seconds=600)
+
+
+def test_reserved_met_office_window_is_polled_even_with_slow_habit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 1: 14 previous Met Office 00Z arrivals at +6h30 must not cause a clean NOT_READY at
+    # 08:45 Istanbul (05:45 UTC) to skip the reserved 08:46-08:49 window.
+    for back in range(1, 15):
+        run = morning_run(DAY - back * ONE_DAY)
+        (row,) = keep(SITE, run)
+        pub = run.starts_at + timedelta(hours=6, minutes=30)
+        CentreRun.objects.filter(pk=row.pk).update(
+            published_at=pub, first_seen_at=pub + MINUTE, read_at=pub + 2 * MINUTE
+        )
+    now = datetime(2026, 12, 24, 5, 45, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - ONE_DAY)
+    target = morning_run(DAY)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([target]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True)),
+    )
+
+    asked_minutes: list[int] = []
+    for minute in (45, 46, 47, 48, 49):
+        now = datetime(2026, 12, 24, 5, minute, tzinfo=UTC)
+        if collection.next_run(now) == target:
+            asked_minutes.append(minute)
+            deliver(target)
+    assert asked_minutes == [45, 46, 47, 48, 49]
+
+    # Provider-imposed Retry-After on AWS still pauses the reserved window.
+    CentreRunState.objects.all().delete()
+    now = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        MagicMock(
+            side_effect=OpenMeteoError(
+                "provider_request_failed", retryable=True, status_code=429, retry_after_seconds=600
+            )
+        ),
+    )
+    deliver(target)
+    assert collection.next_run(datetime(2026, 12, 24, 5, 48, tzinfo=UTC)) is None
+
+
+def test_failed_today_renewal_never_blocks_local_box_extraction_for_new_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 2: Google 429 (2 h wait) on today's renewal at 05:00 UTC must not stop a point
+    # approved at 05:10 UTC from receiving tomorrow's rows locally from the cached WeatherNextBox.
+    now = datetime(2026, 12, 24, 5, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    point_a = (38.81, 29.94)
+    point_b = (39.50, 32.50)
+    open_point_feed(*point_a, "Europe/Istanbul", now - ONE_DAY)
+    run = weathernext_runs(DAY)[0]
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    pub = run.starts_at + timedelta(hours=7)
+    box = WeatherNextBox.objects.create(
+        starts_at=run.starts_at,
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        downloaded_bytes=16,
+        content=b"box",
+    )
+    CentreRun.objects.create(
+        source=run.source,
+        starts_at=run.starts_at,
+        day=run.day,
+        part=0,
+        road=Road.GOOGLE.value,
+        gap="",
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        read_at=pub + 2 * MINUTE,
+        layout={"points": [list(point_a)]},
+        sha256="0" * 64,
+        content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+    )
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        MagicMock(
+            side_effect=OpenMeteoError(
+                "provider_request_failed",
+                retryable=True,
+                status_code=429,
+                retry_after_seconds=7200,
+            )
+        ),
+    )
+    deliver(run)
+    close_old_connections()
+    state_before = CentreRunState.objects.get(source=run.source, starts_at=run.starts_at)
+    assert state_before.next_ask_at == now + timedelta(hours=2)
+
+    # Approve point B at 05:10 UTC; dispatch and deliver cut locally with zero network calls.
+    now = datetime(2026, 12, 24, 5, 10, tzinfo=UTC)
+    open_point_feed(*point_b, "Europe/Istanbul", now)
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    assert Run.of_job(actor.send.call_args.args[0]) == run
+
+    monkeypatch.setattr(collection, "read_apart", pytest.fail)
+    monkeypatch.setattr(
+        collection,
+        "cut_box",
+        lambda _b, pts: ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in pts]},
+            content=packed(np.array([120.0, 220.0], dtype=np.float64), 16),
+        ),
+    )
+    deliver(run)
+    assert box.pk == run.starts_at
+    stored = [
+        pt
+        for layout in CentreRun.objects.filter(
+            source=run.source, starts_at=run.starts_at, day=run.day, gap=""
+        ).values_list("layout", flat=True)
+        for pt in layout["points"]
+    ]
+    assert list(point_b) in stored
+    state_after = CentreRunState.objects.get(source=run.source, starts_at=run.starts_at)
+    assert state_after.next_ask_at == state_before.next_ask_at
+    assert state_after.road_waits == state_before.road_waits
+    assert collection.next_run(now) is None
+
+
+def test_dispatcher_enforces_one_second_timeout_under_exclusive_feed_lock() -> None:
+    # Finding 3: an ACCESS EXCLUSIVE lock on hosted_weather_weatherfeed must cancel dispatch at
+    # QUERY_LIMIT (1 s) instead of blocking past it.
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
+    started = monotonic()
+    with locked("hosted_weather_weatherfeed"):
+        assert collection.dispatch_centre_run(MagicMock(), now=now) == 0
+    elapsed = monotonic() - started
+    assert 0.8 <= elapsed < 2.5
+
+
+def test_cloud_archive_respects_paused_paid_road_after_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 6: a 2-hour 503 Retry-After from hosted cloud archive must not be retried after 1 h.
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - timedelta(days=10))
+    old_clouds = cloud_run(DAY - timedelta(days=5))
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True)),
+    )
+    paid_calls = 0
+
+    def fake_ask_open_road(*_a: object, **_kw: object) -> ReadRun:
+        nonlocal paid_calls
+        paid_calls += 1
+        raise OpenMeteoError(
+            "provider_request_failed", retryable=True, status_code=503, retry_after_seconds=7200
+        )
+
+    monkeypatch.setattr(collection, "configured_access", lambda: MagicMock(mode=Mode.PAID))
+    monkeypatch.setattr(collection, "ask_open_road", fake_ask_open_road)
+    deliver(old_clouds)
+    assert paid_calls == 1
+    close_old_connections()
+
+    # One hour later (OLD_STEP): AWS is checked, hosted road stays paused.
+    now += HOUR
+    deliver(old_clouds)
+    assert paid_calls == 1
+
+    # Two hours after the 503: hosted road opens again.
+    now += HOUR
+    deliver(old_clouds)
+    assert paid_calls == 2
+
+
+def test_expired_weathernext_bid_run_with_outside_box_point_settles_gap_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 7: past last_use (11:40 UTC) with a cached box, inside-box points are kept and
+    # outside-box points settle as Gap.MISSING instead of looping every 5 minutes.
+    now = datetime(2026, 12, 24, 13, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    point_in = (38.81, 29.94)
+    point_out = (50.0, 10.0)
+    open_point_feed(*point_in, "Europe/Istanbul", now - ONE_DAY)
+    open_point_feed(*point_out, "Europe/Istanbul", now - ONE_DAY)
+    run = bid_run(DAY)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(collection, "past_work", lambda *_a, **_kw: iter(()))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    pub = run.starts_at + timedelta(hours=7)
+    WeatherNextBox.objects.create(
+        starts_at=run.starts_at,
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        downloaded_bytes=16,
+        content=b"box",
+    )
+    CentreRun.objects.create(
+        source=run.source,
+        starts_at=run.starts_at,
+        day=run.day,
+        part=0,
+        road=Road.GOOGLE.value,
+        gap="",
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        read_at=pub + 2 * MINUTE,
+        layout={"points": [list(point_in)]},
+        sha256="0" * 64,
+        content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+    )
+    CentreRun.objects.create(
+        source=run.source,
+        starts_at=run.starts_at,
+        day=run.day - ONE_DAY,
+        part=0,
+        road=Road.GOOGLE.value,
+        gap="",
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        read_at=pub + 2 * MINUTE,
+        layout={"points": [list(point_in)]},
+        sha256="0" * 64,
+        content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+    )
+    monkeypatch.setattr(collection, "cut_box", lambda _b, _pts: None)
+    deliver(run)
+    gap_row = CentreRun.objects.get(
+        source=run.source, starts_at=run.starts_at, day=run.day, gap="missing"
+    )
+    assert gap_row.layout == {"points": [list(point_out)]}
+    assert collection.next_run(now + timedelta(minutes=5)) is None
+
+
+def test_mail_guard_refuses_superseded_evening_met_office_when_morning_is_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 8: at 05:46 UTC with Met Office 00Z already stored, 18Z reserve is superseded and
+    # must neither be dispatched nor read.
+    now = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(SITE.latitude, SITE.longitude, "Europe/Istanbul", now - ONE_DAY)
+    morning = morning_run(DAY)
+    evening = evening_run(DAY)
+    keep(SITE, morning)
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    for other in (
+        ensemble_run(DAY),
+        cloud_run(DAY),
+        icon_run(DAY),
+        weathernext_runs(DAY)[0],
+        weathernext_runs(DAY)[1],
+    ):
+        keep(SITE, other)
+
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 0
+    monkeypatch.setattr(collection, "read_apart", pytest.fail)
+    deliver(evening)
+
+
+def test_store_objects_keeps_third_attempt_for_stalled_downloads() -> None:
+    # Finding 9: two read timeouts followed by a valid 206 must still succeed on attempt 3.
+    calls = 0
+
+    def two_stalls_then_ok(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            raise httpx.ReadTimeout("stalled")
+        return httpx.Response(
+            206,
+            content=b"0123456789abcdef",
+            headers={"Content-Range": "bytes 0-15/16", "ETag": '"v1"'},
+        )
+
+    limits = Limits(
+        requests=10,
+        bytes=1024,
+        part_bytes=1024,
+        seconds=60.0,
+        part_seconds=math.inf,
+        pause=lambda: None,
+        stalled_after_seconds=5.0,
+    )
+    with httpx.Client(
+        base_url="https://store.example", transport=httpx.MockTransport(two_stalls_then_ok)
+    ) as client:
+        body = StoreObjects(client, limits).part("file.bin", 0, 16)
+    assert calls == 3
+    assert body == b"0123456789abcdef"

@@ -185,10 +185,13 @@ class StoreObjects:
             attempt += 1
             try:
                 self._count_request()
+            except OpenMeteoError:
+                if last_error is not None and last_error.status_code is not None:
+                    raise last_error from None
+                raise
+            try:
                 return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
-                if error.status_code is None and last_error is not None:
-                    raise last_error from None
                 last_error = error
                 if (
                     not self._may_pass(error)
