@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import IntEnum, StrEnum
+from functools import lru_cache
 
 from pyracast.openmeteo.series import Model
 from pyracast.update_clock import MORNING_UTC
@@ -102,6 +103,7 @@ class Run:
         return (midnight - self.starts_at) // HOUR + hour
 
 
+@lru_cache(maxsize=4096)
 def _run(source: Source, day: date, hours_before: int) -> Run:
     return Run(source, datetime.combine(day, time(), UTC) - hours_before * HOUR)
 

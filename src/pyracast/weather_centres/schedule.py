@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from pyracast.update_clock import BID_SALE_QUIET_START_UTC, MORNING_UTC
 
@@ -22,6 +22,9 @@ from .runs import (
     morning_run,
     weathernext_runs,
 )
+
+# First evening on the shared watch. Never charge an unseen source for earlier cycles.
+WATCH_FROM = datetime(2026, 12, 28, 18, tzinfo=UTC)
 
 # Used only before 14 arrivals exist for a (source, cycle) pair; no other source hours live in code.
 FIRST_DELAY: Mapping[Source, timedelta] = {

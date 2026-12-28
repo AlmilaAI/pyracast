@@ -154,10 +154,8 @@ from pyracast.update_clock import (
     morning_of,
 )
 from pyracast.weather_centres.reads import (
-    console_silent_sources_sql,
     newest_arrived_runs,
     silent_condition,
-    silent_sources,
     silent_sources_sql,
     watched_sources,
 )
@@ -913,28 +911,18 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
 )
 
 
-def silent_weather_sources(now: datetime) -> list[int]:
-    return [
-        int(source) for source in silent_sources(now, watched_sources(sources_of(PRESENT_VERSION)))
-    ]
-
-
 def _scope_counts(
     scope: Scope, checks: Sequence[Check], window: Window
 ) -> tuple[sql.Composable, tuple[Any, ...]]:
     if scope == "weather_centres":
         watched = watched_sources(sources_of(PRESENT_VERSION))
-        watchdog_sql, watchdog_params = silent_sources_sql(window.now, watched)
-        console_sql, console_params = console_silent_sources_sql(window.now, watched)
+        sources_sql, source_params = silent_sources_sql(window.now, watched)
         return (
             sql.SQL(
-                "SELECT jsonb_build_object("
-                "'weather_centre_silent', (SELECT COUNT(*) FROM ({}) AS _w), "
-                "'silent_weather_sources', COALESCE("
-                "(SELECT jsonb_agg(source ORDER BY source) FROM ({}) AS _c), '[]'::jsonb)"
-                ")"
-            ).format(watchdog_sql, console_sql),
-            (*watchdog_params, *console_params),
+                "SELECT jsonb_build_object('silent_weather_sources', "
+                "COALESCE(jsonb_agg(source ORDER BY source), '[]'::jsonb)) FROM ({}) AS sources"
+            ).format(sources_sql),
+            tuple(source_params),
         )
     conditions = [item.condition(window) for item in checks]
     annotations: dict[str, Any] = {
@@ -1022,9 +1010,8 @@ def _counts_with_details(
         cursor.execute(statement, params)
         for (row,) in cursor.fetchall():
             raw.update(json.loads(row))
-    silent_sources_found = tuple(
-        Source(source_id) for source_id in raw.get("silent_weather_sources", ())
-    )
+    silent_sources_found = tuple(Source(source_id) for source_id in raw["silent_weather_sources"])
+    raw["weather_centre_silent"] = len(silent_sources_found)
     return (
         {item.key: int(raw[item.key]) for item in CHECKS},
         {
@@ -1136,7 +1123,6 @@ class HealthReport:
     weather_stopped_since: datetime | None = None
     # Watched sources currently silent by durable arrival evidence, read in the same aggregate.
     silent_weather_sources: tuple[Source, ...] = ()
-    console_weather_centre_silent: int | None = None
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -1251,5 +1237,4 @@ def delivery_health(
         closed_weather_refusals=closed_weather_refusals,
         weather_stopped_since=weather_stopped_since,
         silent_weather_sources=silent_weather,
-        console_weather_centre_silent=len(silent_weather),
     )
