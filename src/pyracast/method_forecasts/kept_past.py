@@ -36,7 +36,7 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.old_readings import at_age, last_reading
 
 from . import issue, past_codec
-from .assemble import history_digest, meter_digest
+from .assemble import WeatherSelection, history_digest
 from .calculation import Calculation
 from .gate import horizons
 from .inputs import (
@@ -101,9 +101,7 @@ def _key(row: KeptPast, tenant: int) -> bytes:
 
 
 def kept_weather_for(prepared: Prepared, day: date) -> KeptWeather:
-    selection = prepared.weather_selection
-    if selection is None:
-        raise ValueError("Prepared weather selection is required to keep a past.")
+    selection = cast(WeatherSelection, prepared.weather_selection)
     zone = prepared.plant.timezone
     full_key = selection.digest(zone)
     full_sha = cast(str, prepared.manifest["history_sha256"])
@@ -149,10 +147,7 @@ def _effective_power(
     eff_dc: list[tuple[datetime, float]] = []
     eff_ac: list[tuple[datetime, float]] = []
     for moment in sorted({*base_keys, *ac_keys, *dc_keys}):
-        bi = bisect_right(base_keys, moment) - 1
-        if bi < 0:
-            continue
-        _, base_dc, base_cap = base[bi]
+        _, base_dc, base_cap = base[bisect_right(base_keys, moment) - 1]
         ai = bisect_right(ac_keys, moment) - 1
         ac_override = ac_changes[ai][1] if ai >= 0 else None
         ac = base_cap if ac_override is None else min(base_cap, ac_override)
@@ -170,22 +165,13 @@ def _selection(prepared: PreparedCall, day: date) -> bytes:
     # A replay can be pinned to a subset of the rows now visible. Compare the actual
     # effect on the learnt period, including dated facts, layout, effective AC/DC by the
     # minute, learnt readings, hours left out, weather and weather centres.
+    selection = cast(WeatherSelection, prepared.weather_selection)
     plant, inverter_ac = prepared.plant_for(day)
     panel_dc = prepared.panel_dc_for(day)
     last = day - timedelta(days=METER_LAG_DAYS)
     _, end = local_day_bounds(last, plant.timezone)
-    if prepared.weather_selection is not None:
-        weather: object = prepared.weather_selection.digest(plant.timezone, up_to=last)
-    elif isinstance(prepared, Prepared):
-        history = prepared.inputs.history
-        weather = prepared.manifest["history_sha256"]
-        if history and history[-1].day > last:
-            weather = history_digest(tuple(run for run in history if run.day <= last))
-    else:
-        raise TypeError("Weather selection is required.")
-    meter = prepared.manifest["meter_sha256"]
-    if prepared.meter and prepared.meter[-1].start >= end:
-        meter = meter_digest(tuple(hour for hour in prepared.meter if hour.start < end))
+    weather = selection.digest(plant.timezone, up_to=last)
+    meter = prepared.meter_digest_before(end)
     eff_dc, eff_ac = _effective_power(
         plant.facts_by_date, inverter_ac, panel_dc, last, plant.timezone
     )
@@ -452,8 +438,6 @@ class Candidate:
         day = self.source.day
         recorded = prepared.recorded
         if recorded is not None:
-            if recorded.version != OPEN_BLEND_V7 or not recorded.corrected or not recorded.is_known:
-                raise WithheldError("full_record_required")
             calculation = recorded
             old = recorded.old_readings
         else:
@@ -466,17 +450,10 @@ class Candidate:
             or past.record_days < MIN_METER_DAYS
         ):
             raise WithheldError("full_record_required")
-        if prepared.weather_selection is None:
-            raise WithheldError("weather_evidence")
-        selection_digest = prepared.weather_selection.digest(prepared.plant.timezone)
+        selection = cast(WeatherSelection, prepared.weather_selection)
+        selection_digest = selection.digest(prepared.plant.timezone)
         history_sha = kept_weather.history_sha256(selection_digest, prepared.first_weather_day)
         if history_sha is None:
-            raise WithheldError("weather_evidence")
-        if (
-            isinstance(prepared, Prepared)
-            and "history_sha256" in prepared.manifest
-            and prepared.manifest["history_sha256"] != history_sha
-        ):
             raise WithheldError("weather_evidence")
         after = horizons(prepared.slot_at, prepared.plant.timezone)[1]
         dates = set(past.starts.astype("datetime64[D]").astype(object))
@@ -527,7 +504,7 @@ class PastChangedError(Exception):
 @dataclass
 class Trial:
     candidates: dict[date, Candidate] = field(default_factory=dict)
-    full_reason: str | None = None
+    changed: bool = False
 
     @overload
     def begin(
@@ -569,8 +546,8 @@ class Trial:
         group: dict[date, Candidate] = {}
         try:
             known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
-            if self.full_reason is not None:
-                state = self.full_reason
+            if self.changed:
+                state = "changed"
             else:
                 with storage():
                     state = _approval_state()
@@ -614,15 +591,7 @@ class Trial:
                     manifest={**prepared.manifest, "history_sha256": history_sha},
                     days=work,
                 )
-            full = load_weather_history(prepared)
-            actual_sha = full.manifest["history_sha256"]
-            for day in list(work.applied):
-                if group[day].history_sha256 != actual_sha:
-                    del work.applied[day]
-                    group[day].used = None
-                    group[day].ready = None
-                    work.source[day] = "weather_evidence"
-            return replace(full, days=work)
+            return replace(load_weather_history(prepared), days=work)
         return replace(prepared, days=work)
 
     def finish(self, prepared: PreparedCall) -> None:
@@ -650,5 +619,5 @@ class Trial:
                 break
         self.candidates.clear()
         if not valid:
-            self.full_reason = "changed"
+            self.changed = True
             raise PastChangedError

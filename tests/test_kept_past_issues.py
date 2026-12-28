@@ -981,6 +981,30 @@ def test_unserved_damaged_or_older_kept_past_prepares_group_in_full(
     assert _past_sources(plant) == {TODAY: "damaged", TOMORROW: "kept", AFTER: "kept"}
     assert _figures(plant) == expected
 
+    # Kept past with mismatched KeptWeather digest falls back with weather_evidence.
+    _clear_issues()
+    row = KeptPast.objects.filter(target_date=TODAY, prepared_at__isnull=False).earliest("pk")
+    key = kept_past._key(row, plant.region.tenant_id)
+    stored = past_codec.decode(bytes(row.body), key)
+    stale_weather = past_codec.KeptWeather(stored.weather.first_day, (("other", "digest"),))
+    KeptPast.objects.filter(pk=row.pk).update(
+        body=past_codec.encode(past_codec.StoredPast(stored.past, stale_weather), key)
+    )
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "weather_evidence", TOMORROW: "kept", AFTER: "kept"}
+    assert _figures(plant) == expected
+
+    # Passing PreparedEvidence directly to full calculation refuses with TypeError.
+    from pyracast.method_forecasts import inputs
+
+    site = past_preparation._site(plant.pk, REFERENCE)
+    assert site is not None
+    evidence = inputs.prepare_evidence(site, REFERENCE, {}, target_days=(TOMORROW,))
+    assert not hasattr(evidence, "inputs")
+    assert not hasattr(evidence, "record_for")
+    with pytest.raises(TypeError):
+        issue.forecast(issue.SERVED[0], evidence, (TOMORROW,))
+
 
 def _with_stations(plant: Plant, member: User, count: int) -> None:
     from dataclasses import replace

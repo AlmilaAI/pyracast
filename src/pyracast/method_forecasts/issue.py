@@ -118,23 +118,26 @@ def _forecast_day(calculation: Calculation, prepared: PreparedCall, day: date) -
     )
 
 
+def _full(prepared: PreparedCall) -> Prepared:
+    if not isinstance(prepared, Prepared):
+        raise TypeError("Full preparation required.")
+    return prepared
+
+
 def _whole_plant_day(calculation: Calculation, prepared: PreparedCall, day: date) -> DayForecast:
     if not calculation.corrected:
-        if not isinstance(prepared, Prepared):
-            raise TypeError("Full preparation required for uncorrected forecast.")
-        return base_forecast(prepared.record_for(day), day)
+        return base_forecast(_full(prepared).record_for(day), day)
     version = calculation.version
     # Only v7 was measured without a centre run for the day after tomorrow.
     after_tomorrow = horizons(prepared.slot_at, prepared.plant.timezone)[1]
     work = prepared.days if version == OPEN_BLEND_V7 else None
     if work and day in work.applied:
         return work.applied[day][1]
-    if not isinstance(prepared, Prepared):
-        raise TypeError("Full preparation required when no kept past applies.")
+    full = _full(prepared)
     return centre_forecast(
         version,
-        prepared.record_for(day),
-        prepared.centre(day, version),
+        full.record_for(day),
+        full.centre(day, version),
         day,
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
@@ -151,10 +154,8 @@ def at_the_age_of_the_readings(
         return calculation
     if prepared.days and day in prepared.days.applied:
         return prepared.days.applied[day][0]
-    if not isinstance(prepared, Prepared):
-        raise TypeError("Full preparation required to measure age of readings.")
     old = old_readings(
-        prepared.record_for(day), day, last_readable(prepared, day), prepared.unlearnt_hours
+        _full(prepared).record_for(day), day, last_readable(prepared, day), prepared.unlearnt_hours
     )
     return replace(calculation, old_readings=old)
 
@@ -478,10 +479,8 @@ class _Issuance:
         work = self.prepared.days
         if work and work.applied.keys() == set(self.prepared.target_days):
             return dict.fromkeys(work.applied, MIN_METER_DAYS)
-        if not isinstance(self.prepared, Prepared):
-            raise TypeError("Full preparation required to count record days.")
         try:
-            return record_days(self.prepared.record_for(max(self.prepared.target_days)))
+            return record_days(_full(self.prepared).record_for(max(self.prepared.target_days)))
         except OperationalError:
             raise
         except Exception as error:

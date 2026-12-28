@@ -4,12 +4,17 @@ Most of a forecast's work is the plant's past, which rarely changes during the d
 and a background preparation keep it (`src/pyracast/method_forecasts/kept_past.py`); an issue then adds only
 the weather, the power in service and the age of the readings.
 
-- Every issue uses a kept past once one plant of the release has been judged equal; until then, or when no
-  matching past stands, the full calculation runs and keeps what it made.
-- A kept past counts only while one question over every row it is made from (`past_inputs.py`), the rows the
-  issue chose and the code of the release give the same answer, and is asked again inside the transaction
-  that publishes. A column the calculation reads anew belongs in that question: `tests/test_past_inputs.py`
-  fails without it. A filter in the question must not be narrower than the calculation's own.
+- Every live issue and every corrected version 7 outage update (`forecast_update_runtime.py`) uses a kept
+  past once one plant of the release has been judged equal; until then, or when any day in a group cannot be
+  served, the group is prepared in full and keeps what it made. When every day in a group is served from
+  kept pasts, weather history arrays are not loaded.
+- At selection, outages and capacity are judged by their effect on the learnt period; every other past input
+  and the release build must match. Inside the transaction that publishes — before the first issue or
+  updated version is written — the full question over every row (`past_inputs.py`), including outages,
+  capacity and newer readings, is asked again; a failure rolls back and recalculates in full once without
+  spending an attempt. A column the calculation reads anew belongs in that question:
+  `tests/test_past_inputs.py` fails without it. A filter in the question must not be narrower than the
+  calculation's own.
 - Missing, damaged, locked or different: the full calculation runs, without an error or a spent attempt.
 - Each release prepares every plant anew, one plant judged first. Five plants a day are compared to the
   bit. While a judgement is open, reuse waits (`past_judging`); if cut off, the same plant or any plant

@@ -1,4 +1,5 @@
 import json
+from bisect import bisect_left
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -152,6 +153,7 @@ class _Prepared:
     arrivals: dict[str, datetime]
     missing_points: set[date]
     _sources: dict[tuple[date, Source], SourceReading]
+    _meter_digests: dict[datetime, str]
     _shared: SharedWork | None
     days: DayCalculations | None
     weather_selection: WeatherSelection | None
@@ -293,12 +295,28 @@ class _Prepared:
         whole_from = self._whole_from(day)
         return self.panel_dc if whole_from is None else self._panel_dc_until(whole_from)
 
+    @cached_property
+    def _meter_starts(self) -> tuple[datetime, ...]:
+        return tuple(sorted(hour.start for hour in self.meter))
+
+    def meter_digest_before(self, end: datetime) -> str:
+        """Reuse the manifest's meter digest when no reading reaches `end`; cache narrower cuts."""
+        starts = self._meter_starts
+        if not starts or starts[-1] < end:
+            return cast(str, self.manifest["meter_sha256"])
+        if end not in self._meter_digests:
+            cutoff = bisect_left(starts, end)
+            self._meter_digests[end] = meter_digest(self.meter[:cutoff])
+        return self._meter_digests[end]
+
     def _is_read_from(self, first: date, day: date) -> bool:
         """Whether the forecast of `day` learns from a reading of `first` or a later day."""
         zone = self.plant.timezone
         start, _ = local_day_bounds(first, zone)
         end, _ = local_day_bounds(day - timedelta(days=METER_LAG_DAYS - 1), zone)
-        return any(start <= hour.start < end for hour in self.meter)
+        starts = self._meter_starts
+        index = bisect_left(starts, start)
+        return index < len(starts) and starts[index] < end
 
     def _inverter_ac_until(self, day: date) -> tuple[InverterAcInService, ...]:
         start, _ = local_day_bounds(day, self.plant.timezone)
@@ -341,6 +359,7 @@ class PreparedEvidence(_Prepared):
     _shared: SharedWork | None = field(default=None, compare=False, repr=False)
     days: DayCalculations | None = field(default=None, compare=False, repr=False)
     stops_known_at: datetime | None = field(default=None, compare=False, repr=False)
+    _meter_digests: dict[datetime, str] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -369,6 +388,7 @@ class Prepared(_Prepared):
     weather_selection: WeatherSelection | None = field(default=None, compare=False, repr=False)
     history_start: date | None = field(default=None, compare=False, repr=False)
     stops_known_at: datetime | None = field(default=None, compare=False, repr=False)
+    _meter_digests: dict[datetime, str] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def plant(self) -> PlantFacts:
@@ -390,7 +410,7 @@ class Prepared(_Prepared):
     def meter(self) -> tuple[MeterHour, ...]:
         return self.inputs.meter
 
-    @property
+    @cached_property
     def first_weather_day(self) -> date | None:
         if self.weather_selection is not None:
             return self.weather_selection.first_history_day
@@ -1071,6 +1091,7 @@ def load_weather_history(evidence: PreparedEvidence) -> Prepared:
         weather_selection=evidence.weather_selection,
         history_start=evidence.history_start,
         stops_known_at=evidence.stops_known_at,
+        _meter_digests=evidence._meter_digests,
     )
 
 

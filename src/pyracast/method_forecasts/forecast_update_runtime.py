@@ -853,13 +853,12 @@ def deliver_forecast_update(  # noqa: C901
                         "weather_missing",
                     )
 
-            full_reason: str | None = None
-            while True:
+            for past_changed in (False, True):
                 shared = SharedWork()
                 assembled: dict[int, _Recalculated] = {}
                 trials: list[kept_past.Trial] = []
                 for group in groups:
-                    trial = kept_past.Trial(full_reason=full_reason)
+                    trial = kept_past.Trial(changed=past_changed)
                     assembled |= _recalculate(
                         group,
                         due,
@@ -942,9 +941,7 @@ def deliver_forecast_update(  # noqa: C901
                             mark_background_served(locked.pk, committed_at)
                     break
                 except kept_past.PastChangedError:
-                    if full_reason is not None:
-                        raise
-                    full_reason = "changed"
+                    continue
         except _PermanentRefusalError as refusal:
             _record_refusal(plant, state_id, token, claimed_fp, call_issues, due, refusal)
             return

@@ -2,7 +2,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from math import isfinite
@@ -135,6 +135,9 @@ class WeatherSelection:
     days: tuple[date, ...]
     targets: tuple[SelectedTargetRun, ...]
     history: tuple[SelectedHistoryRun, ...]
+    _digests: dict[tuple[str, date | None], str] = field(
+        default_factory=dict, compare=False, repr=False, hash=False
+    )
 
     @property
     def target_ids(self) -> set[int]:
@@ -149,31 +152,37 @@ class WeatherSelection:
         return self.history[0].day if self.history else None
 
     def digest(self, zone: str, *, up_to: date | None = None) -> str:
-        return _digest(
-            {
-                "timezone": zone,
-                "history": [
-                    {
-                        "day": entry.day,
-                        "member": entry.member.value,
-                        "kind": entry.kind,
-                        "runs": [
-                            [
-                                row.id,
-                                row.version,
-                                row.first_hour,
-                                row.hour_count,
-                                row.sha256,
-                                row.usable_mask,
-                            ]
-                            for row in entry.runs
-                        ],
-                    }
-                    for entry in self.history
-                    if up_to is None or entry.day <= up_to
-                ],
-            }
+        limit = (
+            None if up_to is None or not self.history or self.history[-1].day <= up_to else up_to
         )
+        key = (zone, limit)
+        if key not in self._digests:
+            self._digests[key] = _digest(
+                {
+                    "timezone": zone,
+                    "history": [
+                        {
+                            "day": entry.day,
+                            "member": entry.member.value,
+                            "kind": entry.kind,
+                            "runs": [
+                                [
+                                    row.id,
+                                    row.version,
+                                    row.first_hour,
+                                    row.hour_count,
+                                    row.sha256,
+                                    row.usable_mask,
+                                ]
+                                for row in entry.runs
+                            ],
+                        }
+                        for entry in self.history
+                        if limit is None or entry.day <= limit
+                    ],
+                }
+            )
+        return self._digests[key]
 
 
 def select_weather(
