@@ -1206,17 +1206,16 @@ def _retry_unpublished_hosted(
     for row_id in unpublished.values():
         try:
             publish_availability(row_id, clock=timezone.now)
-            handled += 1
-            continue
         except DatabaseError:
-            pass
-        _record_road_error(
-            attempt,
-            run,
-            Road.AWS,
-            OpenMeteoError("availability_not_published", retryable=True),
-            timezone.now(),
-        )
+            _record_road_error(
+                attempt,
+                run,
+                Road.AWS,
+                OpenMeteoError("availability_not_published", retryable=True),
+                timezone.now(),
+            )
+        else:
+            handled += 1
     return [point for point in points if point not in unpublished], handled
 
 
