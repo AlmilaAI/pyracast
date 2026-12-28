@@ -5,7 +5,8 @@ from datetime import date, datetime
 from functools import lru_cache, reduce
 from operator import and_, or_
 
-from django.db.models import Max, Q, QuerySet
+from django.db.models import BooleanField, Max, Q, QuerySet
+from django.db.models.expressions import RawSQL
 
 from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.weather_selection import (
@@ -446,15 +447,13 @@ def held_named_runs(
     if not wanted or not points:
         return {}
     run_filter = reduce(or_, (Q(model=model.value, first_hour=hour) for model, hour in wanted))
-    point_filter = reduce(
-        or_,
-        (
-            Q(
-                latitude=coordinate_decimal(p.latitude),
-                longitude=coordinate_decimal(p.longitude),
-            )
-            for p in points
-        ),
+    # Keep both coordinates paired without planning an OR branch for every plant.
+    pairs = [(coordinate_decimal(p.latitude), coordinate_decimal(p.longitude)) for p in points]
+    latitudes, longitudes = zip(*pairs, strict=True)
+    point_filter = RawSQL(
+        "(latitude, longitude) IN (SELECT * FROM unnest(%s::numeric[], %s::numeric[]))",
+        (list(latitudes), list(longitudes)),
+        output_field=BooleanField(),
     )
     rows = (
         _eligible_runs(mode, now, published=published)

@@ -95,12 +95,15 @@ def past_work(
     held: Mapping[Run, Coverage],
     *,
     boxes: Collection[datetime] | None = None,
+    live: Collection[WeatherPoint] = (),
 ) -> Iterator[tuple[Run, set[WeatherPoint]]]:
     today = now.astimezone(UTC).date()
     tomorrow = today + DAY
     inside = points_in_box(points)
     if boxes is not None and now >= last_look(tomorrow):
-        yield from work_on_day(tomorrow, points, inside, held, boxes=boxes, clouds=False)
+        yield from work_on_day(tomorrow, points, inside, held, boxes=boxes, clouds=False, live=live)
+    if not points:
+        return
     for back in range(HISTORY_DAYS):
         yield from work_on_day(today - back * DAY, points, inside, held, boxes=boxes)
 
@@ -113,6 +116,7 @@ def work_on_day(
     *,
     boxes: Collection[datetime] | None,
     clouds: bool = True,
+    live: Collection[WeatherPoint] = (),
 ) -> Iterator[tuple[Run, set[WeatherPoint]]]:
     empty = Coverage()
     if clouds:
@@ -121,6 +125,9 @@ def work_on_day(
         if not cover.archive_gap and (missing := points - cover.points - cover.gaps):
             yield run, missing
 
+    archive = boxes if inside else None
+    if live:
+        inside = inside | points_in_box(live)
     if day < FIRST_WEATHERNEXT_DAY or not inside:
         return
     dawn, evening = weathernext_runs(day)
@@ -128,13 +135,13 @@ def work_on_day(
     missing = inside - early.in_time - reserve.in_time
     if not early.archive_gap:
         uncovered = missing - early.points - early.gaps
-        download = boxes is not None and dawn.starts_at not in boxes
+        download = archive is not None and dawn.starts_at not in archive
         if uncovered or download:
             yield dawn, uncovered
         missing &= early.points | early.gaps
     if not reserve.archive_gap:
         uncovered = missing - reserve.points - reserve.gaps
-        download = boxes is not None and evening.starts_at not in boxes and early.archive_gap
+        download = archive is not None and evening.starts_at not in archive and early.archive_gap
         if uncovered or download:
             yield evening, uncovered
 

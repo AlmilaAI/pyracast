@@ -74,7 +74,6 @@ from tests.support.centre_weather import keep, weather_hour, weathernext_light
 from tests.support.clouded_morning import SITE, clouded_plant
 from tests.support.hosted_weather import seed_hosted_run
 from tests.support.method_email import local_mail as local_mail
-from tests.support.method_issues import open_point_feed
 from tests.support.morning_history import (
     AFTER,
     DAY,
@@ -85,7 +84,7 @@ from tests.support.morning_history import (
 )
 from tests.support.notifications import confirmed_save
 from tests.support.public_store import whole
-from tests.support.weather_centres import deliver
+from tests.support.weather_centres import deliver, live_point_feed
 from tests.support.weathernext import LIGHT
 from tests.support.weathernext_files import WeatherNextFiles, globe, serve
 
@@ -213,7 +212,7 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
     published = DAWN_TIME - 5 * MINUTE
     monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
     monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
-    open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
+    live_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
     files = _both_day_files(
         monkeypatch,
         DAWN_TOMORROW,
@@ -274,7 +273,7 @@ def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
     monkeypatch.setattr(weathernext_files, "_now", lambda _: clock[0])
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 1)
-    open_point_feed(*first, "Europe/Istanbul", DAWN_TIME)
+    live_point_feed(*first, "Europe/Istanbul", DAWN_TIME)
     files = _both_day_files(
         monkeypatch,
         DAWN_TOMORROW,
@@ -286,7 +285,7 @@ def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
     deliver(DAWN_TOMORROW)
     others = [run.job for run in collection._wanted(DAWN_TIME, set()) if run != DAWN_TOMORROW]
 
-    open_point_feed(*later, "Europe/Istanbul", asked_at)
+    live_point_feed(*later, "Europe/Istanbul", asked_at)
     clock[0] = asked_at
     assert collection.next_run(asked_at, without=others) == DAWN_TOMORROW
     collection.deliver_centre_run(DAWN_TOMORROW.job, paid_meter=centre_run_meter)
@@ -318,7 +317,7 @@ def test_a_point_whose_past_is_being_loaded_gets_the_run_with_the_others(
     monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
     monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
     for point in points:
-        open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
+        live_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
     loading = WeatherFeed.objects.filter(latitude=coordinate_decimal(points[0][0]))
     assert loading.update(
         status=WeatherFeedStatus.COLLECTING,
@@ -350,7 +349,7 @@ def test_a_point_refused_for_today_is_not_asked_for_again(
     clock = [DAWN_TIME]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
     monkeypatch.setattr(weathernext_files, "_now", lambda _: clock[0])
-    open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
+    live_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
     files = _both_day_files(
         monkeypatch,
         DAWN_TOMORROW,
@@ -389,7 +388,7 @@ def test_today_failure_preserves_tomorrow_bytes(
     published = DAWN_TIME - 5 * MINUTE
     monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
     monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
-    open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
+    live_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
 
     # Baseline: tomorrow only, without today's fetch.
     _both_day_files(
@@ -923,7 +922,7 @@ def test_a_later_run_keeps_the_day_of_its_start_across_midnight_and_restart(
     monkeypatch.setattr(weathernext_files, "_now", lambda _: at)
     _run_child_in_process(monkeypatch)
     point = (39.0, 35.0)
-    open_point_feed(*point, "Europe/Istanbul", at)
+    live_point_feed(*point, "Europe/Istanbul", at)
     cell = _cell(*point)
     other = tuple(value + 35 if value else 0 for value in LIGHT)
     files = _both_day_files(
@@ -987,7 +986,7 @@ def test_midnight_files_retry_only_today_until_the_last_plan_gate(
     clock = [arrival]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
     monkeypatch.setattr(weathernext_files, "_now", lambda _: clock[0])
-    open_point_feed(*point, "Europe/Istanbul", arrival)
+    live_point_feed(*point, "Europe/Istanbul", arrival)
     _run_child_in_process(monkeypatch)
     files = _both_day_files(
         monkeypatch,

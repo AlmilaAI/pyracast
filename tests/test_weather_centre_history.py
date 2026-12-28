@@ -9,10 +9,11 @@ import httpx
 import numpy as np
 import pytest
 from django.conf import LazySettings
-from django.db import IntegrityError, connection
+from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecast_method.contract import Site
 from pyracast.hosted_weather.capacity import capacity
 from pyracast.hosted_weather.models import Usage, WeatherReceipt, WeatherService, WeatherUsage
@@ -29,6 +30,12 @@ from pyracast.openmeteo.client import (
     open_client,
 )
 from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
+from pyracast.plants.models import Plant
+from pyracast.regions.models import RegionStatus
+from pyracast.regions.operations import correct_location
+from pyracast.regions.review import set_review_status
+from pyracast.trash import trash_region
 from pyracast.weather_centres import collection, point_history
 from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading import paid_clouds
@@ -49,8 +56,9 @@ from pyracast.weather_centres.runs import (
 from pyracast.weather_centres.values import packed
 from tests.support.centre_weather import keep, stored_run
 from tests.support.method_issues import open_point_feed
+from tests.support.plant_operations import make_plant, replace_capacity_rows
 from tests.support.retrospective import retrospective_plant
-from tests.support.weather_centres import deliver
+from tests.support.weather_centres import deliver, live_plant
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -582,6 +590,7 @@ def test_a_young_unreadable_cloud_file_can_still_supply_the_plant(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     approve(A)
+    live_plant(*A)
     tomorrow = cloud_run(DAY + timedelta(days=1))
     store.gaps[tomorrow] = "invalid_provider_schema"
     deliver(tomorrow)
@@ -765,6 +774,7 @@ def test_history_turn_continues_past_a_due_live_run(
 ) -> None:
     approve(A)
     older = cloud_run(DAY - timedelta(days=1))
+    live_plant(*A)
     live = morning_run(DAY + timedelta(days=1))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
@@ -889,6 +899,7 @@ def test_an_already_dispatched_archive_run_gets_its_turn(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     approve(A)
+    live_plant(*A)
     live = morning_run(DAY + timedelta(days=1))
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
 
@@ -923,3 +934,151 @@ def test_history_turn_propagates_an_unexpected_write_failure(
 
     assert store.asked == {CLOUDS: 1}
     assert not CentreRun.objects.exists()
+
+
+def test_live_targets_use_the_layout_on_each_local_day(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    today_only = live_plant(*A)
+    tomorrow_only = live_plant(*B)
+    future = live_plant(38, 34)
+    unsupported = live_plant(38, 35)
+
+    def change(plant: Plant, *, starts: int, fault: bool = False) -> None:
+        capacity = latest_capacity(plant.pk)
+        assert capacity is not None
+        (row,) = capacity_rows(capacity)
+        first = DAY + timedelta(days=starts)
+        rows: tuple[Row, ...]
+        if fault:
+            rows = (row, replace(row, entry=2, first_day=first, export_limit_mw=None))
+        else:
+            rows = (replace(row, first_day=first),)
+        replace_capacity_rows(plant, rows)
+
+    change(today_only, starts=1, fault=True)
+    change(tomorrow_only, starts=1)
+    change(future, starts=4)
+    change(unsupported, starts=0, fault=True)
+    today_only.region.delivery_ends_at = NOW - timedelta(hours=15)
+    today_only.region.save(update_fields=("delivery_ends_at",))
+    now = NOW.replace(hour=20, minute=59)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    assert collection._points(now).live == {A, B}
+    now += timedelta(minutes=1)
+    assert collection._points(now).live == {B}
+    live_plant(41.0001, 39.0001)
+    run = cloud_run(DAY + timedelta(days=2))
+    deliver(run)
+    assert store.asked == {run: 1}
+    assert CentreRun.objects.get().layout["points"] == [list(B)]
+
+
+@pytest.mark.parametrize("change", ["suspended", "moved", "trashed", "internal", "zone"])
+def test_queued_cloud_and_grid_jobs_recheck_the_approved_site(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    with monkeypatch.context() as clock:
+        system, _ = make_plant(clock, mounting_type="tracking")
+    region = system.region
+    now = NOW.replace(hour=18)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    run = cloud_run(DAY + timedelta(days=2))
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    queued = Run.of_job(actor.send.call_args.args[0])
+    if change == "moved":
+        correct_location(
+            Platform(system.admin),
+            region.pk,
+            expected_revision=region.revision,
+            latitude=38.5,
+            longitude=32.0,
+            reason="Correct the pin",
+        )
+        region.refresh_from_db()
+        with transaction.atomic():
+            set_review_status(region, RegionStatus.APPROVED)
+    elif change == "suspended":
+        with transaction.atomic():
+            set_review_status(region, RegionStatus.SUSPENDED)
+    elif change == "trashed":
+        trash_region(Member(system.member), system.tenant.pk, region.pk)
+    elif change == "internal":
+        system.tenant.is_internal = True
+        system.tenant.save(update_fields=("is_internal",))
+    else:
+        region.timezone = "UTC"
+        region.save(update_fields=("timezone",))
+    approve(A)
+    deliver(queued)
+    deliver(run)
+    deliver(ensemble_run(run.day))
+    deliver(morning_run(DAY + timedelta(days=1)))
+    assert not store.asked
+    assert not CentreRun.objects.exists()
+    assert collection.next_run(now) == collection.next_run(now, past_only=True)
+    deliver(CLOUDS)
+    assert CentreRun.objects.get().layout["points"] == [list(A)]
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_after_last_look_new_live_points_get_both_days_from_public_files(
+    store: Store, monkeypatch: pytest.MonkeyPatch, history: bool
+) -> None:
+    now = last_look(DAY) + timedelta(minutes=31)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    if history:
+        approve(A)
+    plant = live_plant(*B)
+    weather_feed(plant, status="stopped")
+    others = [r.job for r in collection._wanted(now, ()) if r != DAWN]
+    assert collection.next_run(now, without=others) == DAWN
+    if not history:
+        assert collection.next_run(now, past_only=True) is None
+    collection.deliver_centre_run(DAWN.job, paid_meter=centre_run_meter)
+    held = CentreRun.objects.filter(starts_at=DAWN.starts_at)
+    assert held.get(day=DAY).layout["points"] == ([list(A), list(B)] if history else [list(B)])
+    assert held.get(day=DAY - timedelta(days=1)).layout["points"] == [list(B)]
+    assert store.asked == {DAWN: 2}
+    late = (40.0, 32.0)
+    live_plant(*late)
+    assert collection.next_run(now, without=others) == DAWN
+    deliver(DAWN)
+    deliver(DAWN)
+    assert store.asked == {DAWN: 3}
+    assert list(held.filter(part=1).values_list("layout__points", flat=True)) == [[list(late)]] * 2
+    assert collection.next_run(now, without=others) != DAWN
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_archive_stopped_during_public_failure_cannot_open_a_metered_road(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plant = live_plant(*A)
+    approve(A)
+    run = cloud_run(DAY - timedelta(days=3))
+    calls = []
+
+    def fail(
+        asked: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
+    ) -> ReadRun:
+        calls.append((asked, road, points))
+        weather_feed(plant, status="stopped")
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    monkeypatch.setattr(collection, "read_apart", fail)
+    reserve = MagicMock(side_effect=AssertionError("No archive fallback"))
+    monkeypatch.setattr(collection, "ask_open_road", reserve)
+    deliver(run)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=2))
+    for stale in (run, DAWN, morning_run(DAY), ensemble_run(DAY)):
+        collection.deliver_centre_run(stale.job, paid_meter=centre_run_meter)
+    assert calls == [(run, Road.AWS, [A])]
+    assert not CentreRun.objects.exists()
+    assert not WeatherNextBox.objects.exists()
+    assert not WeatherReceipt.objects.exists()
+    assert collection.next_run(NOW, past_only=True) is None
+    reserve.assert_not_called()

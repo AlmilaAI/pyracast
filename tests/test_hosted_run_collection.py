@@ -21,6 +21,8 @@ from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunWithdrawal,
     QualityDecision,
+    WeatherFeed,
+    WeatherReceipt,
     WeatherService,
     WithdrawalReplacementState,
 )
@@ -29,7 +31,7 @@ from pyracast.hosted_weather.plan import (
     forward_boundary,
     forward_published_items,
 )
-from pyracast.hosted_weather.selection import evaluate_held_weather
+from pyracast.hosted_weather.selection import evaluate_held_weather, held_named_runs
 from pyracast.method_forecasts import inputs
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -79,7 +81,7 @@ from tests.support.public_store import (
     recorded_store,
     served,
 )
-from tests.support.weather_centres import deliver
+from tests.support.weather_centres import deliver, live_plant, live_point_feed
 from tests.support.weather_loads import (
     ENTRY_START,
     WeatherKey,
@@ -88,6 +90,7 @@ from tests.support.weather_loads import (
     missing_keys,
     new_load,
     weather_answer,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as scenario
 from tests.support.weather_roads import STORE, asked, centre_keeps, weather_roads
@@ -172,8 +175,8 @@ def test_hosted_runs_stored_by_collector_match_morning_rows_byte_for_byte(
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
 
     # Open two plant points covered by the recorded S3 fixture so one batch reads both.
-    open_point_feed(39.0, 35.0, "Europe/Istanbul", now - DAY)
-    open_point_feed(36.8, 30.4, "Europe/Istanbul", now - DAY)
+    live_point_feed(39.0, 35.0, "Europe/Istanbul", now - DAY)
+    live_point_feed(36.8, 30.4, "Europe/Istanbul", now - DAY)
 
     store = recorded_store()
     with served(store) as address:
@@ -192,6 +195,11 @@ def test_hosted_runs_stored_by_collector_match_morning_rows_byte_for_byte(
     by_point_collector = {
         (float(r.latitude), float(r.longitude)): _snapshot_row(r) for r in collected_rows
     }
+
+    assert (
+        held_named_runs([(Model.ECMWF_IFS025, run_at)], [Point(39.0, 30.4), Point(36.8, 35.0)], now)
+        == {}
+    )
 
     # State row recorded arrival once all points were stored.
     state = CentreRunState.objects.get(source=Source.IFS, starts_at=run_at)
@@ -308,7 +316,7 @@ def test_history_at_1225_buys_nothing_when_hosted_runs_held_and_plans_missing(
     """When collector pre-stored IFS/AIFS 18 & 00, 12:25 history sees them ready (0 buys)."""
     day = date(2026, 12, 3)
     noon = datetime(2026, 12, 3, 9, 25, tzinfo=UTC)
-    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", noon - 5 * DAY)
+    live_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", noon - 5 * DAY)
 
     ifs_00 = datetime(2026, 12, 3, 0, tzinfo=UTC)
     prestored = (
@@ -374,7 +382,7 @@ def test_half_run_refused_content_provider_rewrite_412_429_and_withdrawn_repeat(
     clock = [now]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
-    open_point_feed(39.0, 35.0, "Europe/Istanbul", now - DAY)
+    live_point_feed(39.0, 35.0, "Europe/Istanbul", now - DAY)
 
     # 1. Half run (missing daylight): NOT stored, NOT_READY -> broken_answers=0, retried.
     partial = deepcopy(entry["payload"])
@@ -492,10 +500,11 @@ def test_hosted_mail_protection_gfs_skip_store_off_and_crash_restart(
     """08:30-09:20 blocks 00 UTC; missing 18 UTC stops at 08:40; GFS 18 skipped when GFS 00 held;
     store off skips all hosted runs; crash mid-read backs off cleanly and next worker succeeds."""
     day = date(2026, 12, 25)
-    open_point_feed(
+    live_point_feed(
         POINT.latitude, POINT.longitude, "Europe/Istanbul", datetime(2026, 12, 20, tzinfo=UTC)
     )
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 0)
 
     def _wanted_at(moment: datetime) -> list[Run]:
         found: list[Run] = []
@@ -743,7 +752,7 @@ def test_hosted_edge_cases_partial_upgrade_dedup_road_wait_and_two_workers(
     now = run_at + timedelta(hours=7)
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
-    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", now - DAY)
+    live_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", now - DAY)
 
     hold_run(Member.IFS025, run_at, now - MINUTE, missing=12)
     assert collection.next_run(now) == ifs_run
@@ -886,7 +895,7 @@ def test_met_office_dispatch_never_touches_locked_hosted_table_at_0846(
     day = date(2026, 12, 25)
     monkeypatch.setattr(timezone, "now", lambda: at)
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
-    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", at - DAY)
+    live_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", at - DAY)
 
     actor = MagicMock()
     with locked("hosted_weather_hostedrunavailability"):
@@ -915,7 +924,7 @@ def test_collector_shares_active_item_claims_and_enforces_competing_answer_rule(
     now = datetime(2026, 12, 3, 7, 30, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
-    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", now - DAY)
+    live_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", now - DAY)
 
     window = HourWindow(run_at, run_at + 3 * DAY)
     item = HistoryItem(Model.ECMWF_IFS025, "single_run", run_at, window)
@@ -1008,7 +1017,7 @@ def test_failed_availability_publication_backs_off_and_retries_locally_without_s
     clock = [run_at + timedelta(hours=7)]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
-    open_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", clock[0] - DAY)
+    live_point_feed(POINT.latitude, POINT.longitude, "Europe/Istanbul", clock[0] - DAY)
 
     payload = _store_payload_for(Model.ECMWF_IFS025, POINT, run_at)
     s3_calls = 0
@@ -1079,8 +1088,8 @@ def test_refused_or_withdrawn_point_never_blocks_healthy_points_in_same_batch(
 
     point_a = Point(38.0, 34.0)
     point_b = Point(39.0, 35.0)
-    open_point_feed(point_a.latitude, point_a.longitude, "Europe/Istanbul", now - DAY)
-    open_point_feed(point_b.latitude, point_b.longitude, "Europe/Istanbul", now - DAY)
+    live_point_feed(point_a.latitude, point_a.longitude, "Europe/Istanbul", now - DAY)
+    live_point_feed(point_b.latitude, point_b.longitude, "Europe/Istanbul", now - DAY)
 
     good_a = _store_payload_for(Model.ECMWF_IFS025, point_a, run_at)
     bad_b = _store_payload_for(Model.ECMWF_IFS025, point_b, run_at)
@@ -1222,7 +1231,7 @@ def test_store_429_wait_survives_handoff_to_morning_and_wins_across_batch(
 
     # 2. Failed point 1 followed by 20-minute 429 on point 2 preserves the full 20-minute wait.
     point_2 = Point(38.0, 34.0)
-    open_point_feed(point_2.latitude, point_2.longitude, "Europe/Istanbul", at_0835 - DAY)
+    live_point_feed(point_2.latitude, point_2.longitude, "Europe/Istanbul", at_0835 - DAY)
     WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(rate_limited_until=None)
     run_00 = Run(Source.IFS, datetime(2026, 12, 3, 0, tzinfo=UTC))
     at_1000 = datetime(2026, 12, 3, 7, 0, tzinfo=UTC)
@@ -1257,15 +1266,12 @@ def test_morning_store_batch_skips_points_already_covered_overnight(
     open_point_feed(
         point_missing.latitude, point_missing.longitude, "Europe/Istanbul", REFERENCE - DAY
     )
-    open_point_feed(point_held.latitude, point_held.longitude, "Europe/Istanbul", REFERENCE - DAY)
+    live_point_feed(point_held.latitude, point_held.longitude, "Europe/Istanbul", REFERENCE - DAY)
 
     # Pre-store IFS 18 for point_held ONLY.
     payload_held = _store_payload_for(Model.ECMWF_IFS025, point_held, GATE_IFS)
     monkeypatch.setattr(timezone, "now", lambda: GATE_IFS + timedelta(hours=7))
     monkeypatch.setattr(collection, "read_runs_apart", lambda *_a: [deepcopy(payload_held)])
-    monkeypatch.setattr(
-        collection, "_points", lambda *_a: [(point_held.latitude, point_held.longitude)]
-    )
     deliver(Run(Source.IFS, GATE_IFS))
 
     # Open pending MorningOpportunities for both points at REFERENCE.
@@ -1303,8 +1309,9 @@ def test_hosted_00_utc_cutoff_follows_daylight_plan_gate(
     3 Dec at 39N, 35E) instead of a fixed 20:00 Istanbul cutoff."""
     day = date(2026, 12, 3)
     ifs_00 = ifs_runs(day + DAY)[1]
-    open_point_feed(39.0, 35.0, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
+    live_point_feed(39.0, 35.0, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 0)
 
     # On 3 Dec at (39.0, 35.0), _last_plan_gate is 13:30 UTC (16:30 Istanbul).
     gate_at = collection._last_plan_gate((39.0, 35.0), day)
@@ -1324,3 +1331,43 @@ def test_hosted_00_utc_cutoff_follows_daylight_plan_gate(
             found_after.append(r)
         assert ifs_00 not in found_after
         assert collection._prepare_primary_work(ifs_00, after_gate) is None
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_public_store_dispatch_and_availability_without_history(
+    monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    now = datetime(2026, 12, 24, 1, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    plant = live_plant(39.0049996, 35.005)
+    live_plant(39.005, 35.005)
+    if stopped:
+        weather_feed(plant, status="stopped")
+    run = ifs_runs(now.date() + DAY)[0]
+    point = Point(39.01, 35.01)
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    actor.send.assert_called_once_with(run.job)
+    requested = []
+
+    def store(
+        model: Model, points: list[Point], at: datetime, hours: int, seconds: float
+    ) -> list[dict[str, object]]:
+        requested.append((model, points, at, hours))
+        return [_store_payload_for(model, point, at)]
+
+    monkeypatch.setattr(collection, "read_runs_apart", store)
+    deliver(run)
+    model = Model.ECMWF_IFS025
+    assert requested == [(model, [point], run.starts_at, 73)]
+    row = HostedRun.objects.get()
+    assert row.mode == Mode.PAID
+    assert row.availability.available_at == now
+    assert held_named_runs([(model, run.starts_at)], [point], now) == {
+        (model, run.starts_at): {point: row.pk}
+    }
+    assert collection.next_run(now, past_only=True) is None
+    assert list(WeatherFeed.objects.values_list("status", flat=True)) == (
+        ["stopped"] if stopped else []
+    )
+    assert not WeatherReceipt.objects.exists()

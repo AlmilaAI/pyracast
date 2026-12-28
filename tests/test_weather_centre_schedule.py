@@ -1,8 +1,9 @@
 """PostgreSQL proofs for learnt weather-centre cadence, waits, concurrency and mail safety."""
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from time import monotonic
 from unittest.mock import MagicMock
 
@@ -15,8 +16,17 @@ from pytest_django import DjangoAssertNumQueries
 
 from pyracast.accounts.models import Tenant
 from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
-from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunAvailability,
+    HostedRunEvidence,
+    WeatherFeedStatus,
+    WeatherHistoryStop,
+    WeatherPointSpend,
+    WeatherReceipt,
+)
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.method_forecasts import weather_history_delivery
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
@@ -50,12 +60,19 @@ from pyracast.weather_centres.state import claim_try, parse_road_waits
 from pyracast.weather_centres.values import packed
 from tests.support.centre_weather import keep
 from tests.support.domain import make_system
-from tests.support.method_issues import open_point_feed
 from tests.support.notifications import confirmed_save
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
 from tests.support.shared_correction import SITE
-from tests.support.weather_centres import ENSEMBLE_RUN, CentreStores, deliver, opened
+from tests.support.weather_centres import (
+    ENSEMBLE_RUN,
+    CentreStores,
+    deliver,
+    live_plant,
+    live_point_feed,
+    opened,
+)
+from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -143,7 +160,7 @@ def _simulate_run(
 def test_source_moving_two_hours_earlier_is_held_within_15_min_then_2_min(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
     usual = timedelta(hours=7)
     earlier = timedelta(hours=5)
     _seed_arrivals(Source.ENSEMBLE, [DAY - back * ONE_DAY for back in range(1, 15)], usual)
@@ -166,7 +183,7 @@ def test_source_moving_two_hours_earlier_is_held_within_15_min_then_2_min(
 def test_source_moving_two_and_a_half_hours_later_is_not_given_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", datetime(2026, 12, 1, tzinfo=UTC))
     usual = timedelta(hours=7)
     _seed_arrivals(Source.ENSEMBLE, [DAY - back * ONE_DAY for back in range(1, 15)], usual)
 
@@ -191,7 +208,7 @@ def test_broken_backoff_grows_across_restarts_and_never_holds_up_other_runs(
     start = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     clock = [start]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", start)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", start)
     broken_run = ensemble_run(DAY)
     healthy_run = evening_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([broken_run, healthy_run]))
@@ -249,7 +266,7 @@ def test_worker_killed_twice_grows_wait_in_table_without_holding_up_others(
     start = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     clock = [start]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", start)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", start)
     run = ensemble_run(DAY)
     monkeypatch.setattr(collection, "read_apart", MagicMock(side_effect=SystemExit))
 
@@ -272,7 +289,7 @@ def test_http_429_and_503_retry_after_is_kept_by_run_and_road_across_restarts(
     start = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     clock = [start]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", start)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", start)
     run = ensemble_run(DAY)
     asked: list[tuple[datetime, Road]] = []
 
@@ -373,7 +390,7 @@ def test_two_dispatchers_and_two_workers_at_once_ask_only_once(
 ) -> None:
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now)
     run = ensemble_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -439,7 +456,7 @@ def test_held_is_judged_from_stored_rows_never_from_state_table(
 ) -> None:
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now)
     run = ensemble_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -467,7 +484,7 @@ def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast
 ) -> None:
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - timedelta(days=400))
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now - timedelta(days=400))
 
     # Populate 13 months (~395 days) of stored CentreRun & WeatherNextBox rows with no state rows.
     rows: list[CentreRun] = []
@@ -717,7 +734,7 @@ def test_road_waits_and_dispatch_contention_edge_cases(
 ) -> None:
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now)
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
 
     # 1. 503 without Retry-After uses broken_wait for that road.
@@ -875,7 +892,7 @@ def test_failing_azure_road_never_suppresses_healthy_aws_in_morning_window(
     # 08:44 Istanbul (05:37..05:44 UTC). Healthy AWS must still be asked throughout 08:46-08:49.
     now = datetime(2026, 12, 24, 5, 37, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now)
     run = morning_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -907,7 +924,7 @@ def test_road_wait_survives_crash_on_subsequent_road(monkeypatch: pytest.MonkeyP
     # The persisted wait must survive so the next worker skips Azure after 1 minute.
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now)
     run = ensemble_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -1053,7 +1070,7 @@ def test_newly_approved_point_receives_already_collected_bid_run(
     monkeypatch.setattr(timezone, "now", lambda: now)
     point_a = (38.81, 29.94)
     point_b = (39.50, 32.50)
-    open_point_feed(*point_a, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(*point_a, "Europe/Istanbul", now - ONE_DAY)
     run = bid_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(collection, "past_work", lambda *_a, **_kw: iter(()))
@@ -1085,7 +1102,7 @@ def test_newly_approved_point_receives_already_collected_bid_run(
     assert collection.next_run(now) is None
 
     # Approve point B: bid_run becomes due even after last_use because the box is held locally.
-    open_point_feed(*point_b, "Europe/Istanbul", now)
+    live_point_feed(*point_b, "Europe/Istanbul", now)
     assert collection.next_run(now) == run
 
     def fake_cut(_box: WeatherNextBox, pts: list[tuple[float, float]]) -> ReadRun:
@@ -1126,7 +1143,7 @@ def test_newly_approved_point_receives_already_collected_bid_run(
     # After last_use without a local box, direct delivery for a newly added point C does nothing.
     now = last_use(run) + MINUTE
     WeatherNextBox.objects.filter(pk=run.starts_at).delete()
-    open_point_feed(40.10, 31.20, "Europe/Istanbul", now)
+    live_point_feed(40.10, 31.20, "Europe/Istanbul", now)
     assert collection.next_run(now) is None
     monkeypatch.setattr(collection, "read_apart", pytest.fail)
     deliver(run)
@@ -1139,7 +1156,7 @@ def test_held_at_waits_for_deferred_morning_protection_renewal(
     # today's protected renewal; held_at must stay None until today's renewal is stored at 09:21.
     now = datetime(2026, 12, 24, 5, 35, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now)
     run = weathernext_runs(DAY)[0]
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -1191,7 +1208,7 @@ def test_gap_only_run_never_marks_held_at_and_partial_box_or_renewal_waits_prope
     past_look = datetime(2026, 12, 24, 6, 30, tzinfo=UTC)
     now = past_look
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now - ONE_DAY)
     icon = icon_run(DAY)
     deliver(icon)
     assert CentreRun.objects.filter(
@@ -1208,7 +1225,7 @@ def test_gap_only_run_never_marks_held_at_and_partial_box_or_renewal_waits_prope
     now = paid_opens - timedelta(minutes=30)
     point_a = (38.81, 29.94)
     point_b = (50.0, 10.0)
-    open_point_feed(*point_b, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(*point_b, "Europe/Istanbul", now - ONE_DAY)
     pub = wn.starts_at + timedelta(hours=6, minutes=40)
     WeatherNextBox.objects.create(
         starts_at=wn.starts_at,
@@ -1315,7 +1332,7 @@ def test_reserved_met_office_window_is_polled_even_with_slow_habit(
         )
     now = datetime(2026, 12, 24, 5, 45, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now - ONE_DAY)
     target = morning_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([target]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -1358,7 +1375,7 @@ def test_failed_today_renewal_never_blocks_local_box_extraction_for_new_point(
     monkeypatch.setattr(timezone, "now", lambda: now)
     point_a = (38.81, 29.94)
     point_b = (39.50, 32.50)
-    open_point_feed(*point_a, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(*point_a, "Europe/Istanbul", now - ONE_DAY)
     run = weathernext_runs(DAY)[0]
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
@@ -1403,7 +1420,7 @@ def test_failed_today_renewal_never_blocks_local_box_extraction_for_new_point(
 
     # Approve point B at 05:10 UTC; dispatch and deliver cut locally with zero network calls.
     now = datetime(2026, 12, 24, 5, 10, tzinfo=UTC)
-    open_point_feed(*point_b, "Europe/Istanbul", now)
+    live_point_feed(*point_b, "Europe/Istanbul", now)
     actor = MagicMock()
     assert collection.dispatch_centre_run(actor, now=now) == 1
     assert Run.of_job(actor.send.call_args.args[0]) == run
@@ -1436,12 +1453,11 @@ def test_failed_today_renewal_never_blocks_local_box_extraction_for_new_point(
     assert collection.next_run(now) is None
 
 
-def test_dispatcher_enforces_one_second_timeout_under_exclusive_feed_lock() -> None:
-    # Finding 3: an ACCESS EXCLUSIVE lock on hosted_weather_weatherfeed must cancel dispatch at
-    # QUERY_LIMIT (1 s) instead of blocking past it.
+@pytest.mark.parametrize("table", ["hosted_weather_weatherfeed", "plants_plantcapacityrow"])
+def test_dispatcher_enforces_one_second_timeout_under_exclusive_feed_lock(table: str) -> None:
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     started = monotonic()
-    with locked("hosted_weather_weatherfeed"):
+    with locked(table):
         assert collection.dispatch_centre_run(MagicMock(), now=now) == 0
     elapsed = monotonic() - started
     assert 0.8 <= elapsed < 2.5
@@ -1453,7 +1469,7 @@ def test_cloud_archive_respects_paused_paid_road_after_reconnect(
     # Finding 6: a 2-hour 503 Retry-After from hosted cloud archive must not be retried after 1 h.
     now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(38.81, 29.94, "Europe/Istanbul", now - timedelta(days=10))
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", now - timedelta(days=10))
     old_clouds = cloud_run(DAY - timedelta(days=5))
     monkeypatch.setattr(
         collection,
@@ -1495,8 +1511,8 @@ def test_expired_weathernext_bid_run_with_outside_box_point_settles_gap_once(
     monkeypatch.setattr(timezone, "now", lambda: now)
     point_in = (38.81, 29.94)
     point_out = (50.0, 10.0)
-    open_point_feed(*point_in, "Europe/Istanbul", now - ONE_DAY)
-    open_point_feed(*point_out, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(*point_in, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(*point_out, "Europe/Istanbul", now - ONE_DAY)
     run = bid_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
     monkeypatch.setattr(collection, "past_work", lambda *_a, **_kw: iter(()))
@@ -1553,7 +1569,7 @@ def test_mail_guard_refuses_superseded_evening_met_office_when_morning_is_held(
     # must neither be dispatched nor read.
     now = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    open_point_feed(SITE.latitude, SITE.longitude, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(SITE.latitude, SITE.longitude, "Europe/Istanbul", now - ONE_DAY)
     morning = morning_run(DAY)
     evening = evening_run(DAY)
     keep(SITE, morning)
@@ -1615,7 +1631,7 @@ def test_box_refused_point_never_starves_other_runs_and_new_point_still_cuts_at_
     monkeypatch.setattr(timezone, "now", lambda: now)
     refused_point = (38.81, 29.94)
     new_point = (39.50, 32.50)
-    open_point_feed(*refused_point, "Europe/Istanbul", now - ONE_DAY)
+    live_point_feed(*refused_point, "Europe/Istanbul", now - ONE_DAY)
     wn = weathernext_runs(DAY)[0]
     other = ensemble_run(DAY)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([wn, other]))
@@ -1679,8 +1695,8 @@ def test_box_refused_point_never_starves_other_runs_and_new_point_still_cuts_at_
     # without disturbing next_ask_at so wn is not locally due on the next tick.
     refused_later = (40.20, 31.10)
     now += MINUTE
-    open_point_feed(*new_point, "Europe/Istanbul", now)
-    open_point_feed(*refused_later, "Europe/Istanbul", now)
+    live_point_feed(*new_point, "Europe/Istanbul", now)
+    live_point_feed(*refused_later, "Europe/Istanbul", now)
     monkeypatch.setattr(
         collection,
         "cut_box",
@@ -1743,3 +1759,60 @@ def test_box_refused_point_never_starves_other_runs_and_new_point_still_cuts_at_
     monkeypatch.setattr(collection, "_from_the_paid_service", fake_paid)
     deliver(wn)
     assert paid_asked == [sorted([refused_point, refused_later])]
+
+
+def test_google_wait_outlives_reserve_opening_when_history_stops_during_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = weathernext_runs(DAY)[0]
+    opens = schedule.reserve_from(run, schedule.habit_of(run.source, ()))
+    now = opens - MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    plant = live_plant(38.81, 29.94)
+    feed = weather_feed(plant)
+    lease = weather_history_delivery._claim_after_expiry(feed.pk, timezone.now)
+    assert lease is not None
+    assert lease.feed.status == WeatherFeedStatus.COLLECTING
+    started, stopped = Event(), Event()
+    reserve = MagicMock(side_effect=AssertionError("No hosted fallback"))
+    monkeypatch.setattr(collection, "ask_open_road", reserve)
+    reads_at = []
+
+    def throttle(*args: object, **kwargs: object) -> ReadRun:
+        reads_at.append(now)
+        if len(reads_at) == 1:
+            started.set()
+            assert stopped.wait(5)
+        raise OpenMeteoError(
+            "provider_request_failed", retryable=True, status_code=429, retry_after_seconds=600
+        )
+
+    def worker() -> None:
+        try:
+            deliver(run)
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(collection, "read_apart", throttle)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(worker)
+        try:
+            assert started.wait(5)
+            weather_history_delivery._stop(
+                lease, timezone.now, WeatherHistoryStop.PROVIDER_UNAVAILABLE
+            )
+        finally:
+            stopped.set()
+        pending.result(timeout=5)
+    until = now + 10 * MINUTE
+    assert CentreRunState.objects.get().next_ask_at == until
+    now = opens
+    deliver(run)
+    assert reads_at == [opens - MINUTE]
+    now = until
+    deliver(run)
+    assert reads_at == [opens - MINUTE, until]
+    assert CentreRunState.objects.get().next_ask_at == until + 10 * MINUTE
+    reserve.assert_not_called()
+    assert not WeatherReceipt.objects.exists()
+    assert WeatherPointSpend.objects.get().entry_calls == 0

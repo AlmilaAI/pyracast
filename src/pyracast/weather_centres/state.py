@@ -97,6 +97,15 @@ def _parse_box_refusals(raw: object) -> frozenset[WeatherPoint]:
     return frozenset(points)
 
 
+def box_refusals(run: Run) -> frozenset[WeatherPoint]:
+    raw = (
+        CentreRunState.objects.filter(source=run.source, starts_at=run.starts_at)
+        .values_list("point_refusals", flat=True)
+        .first()
+    )
+    return _parse_box_refusals(raw)
+
+
 def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, RunState]]:
     """Loads WeatherNext boxes and run states from `since` onward in one statement."""
     boxes: set[datetime] = set()
