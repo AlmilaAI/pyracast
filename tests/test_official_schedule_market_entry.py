@@ -238,15 +238,41 @@ def test_a_changed_unit_stays_on_the_provider_failure_path(
         pytest.param({"total": 1, "hasNext": True}, EpiasJobError.RESPONSE_CHANGED, id="has-next"),
         pytest.param({"total": 1, "totalPages": 2}, EpiasJobError.RESPONSE_CHANGED, id="two-pages"),
         pytest.param({"total": 2}, EpiasJobError.RESPONSE_CHANGED, id="short-total"),
+        pytest.param({"total": 1, "next": "page2"}, EpiasJobError.RESPONSE_CHANGED, id="next-link"),
         pytest.param(
-            {"total": 1, "hasNext": False, "totalPages": 1}, UNIT_NOT_LISTED, id="complete-omission"
+            {"total": 1, "totalElements": 2}, EpiasJobError.RESPONSE_CHANGED, id="short-elements"
         ),
+        pytest.param(
+            {"total": 1, "number": 2, "size": 1}, EpiasJobError.RESPONSE_CHANGED, id="second-page"
+        ),
+        pytest.param(
+            {"total": 1, "pageNumber": 1}, EpiasJobError.RESPONSE_CHANGED, id="second-page-index"
+        ),
+        pytest.param(
+            {"total": 1, "totalPages": 0}, EpiasJobError.RESPONSE_CHANGED, id="zero-pages"
+        ),
+        pytest.param({"total": 1, "size": 0}, EpiasJobError.RESPONSE_CHANGED, id="short-size"),
+        pytest.param({"totalElements": 1}, EpiasJobError.RESPONSE_CHANGED, id="missing-total"),
+        pytest.param(
+            {
+                "total": 1,
+                "totalElements": 1,
+                "number": 1,
+                "pageNumber": 0,
+                "size": 1,
+                "hasNext": False,
+                "totalPages": 1,
+            },
+            UNIT_NOT_LISTED,
+            id="complete-omission",
+        ),
+        pytest.param(None, UNIT_NOT_LISTED, id="unpaged-omission"),
     ],
 )
 def test_bulk_catalogue_requires_a_complete_answer_for_absence(
     market: tuple[System, Plant, MarketHistory],
     monkeypatch: pytest.MonkeyPatch,
-    page: dict[str, object],
+    page: dict[str, object] | None,
     reason: str,
 ) -> None:
     system, plant, provider = market
@@ -268,19 +294,25 @@ def test_bulk_catalogue_requires_a_complete_answer_for_absence(
                         "eic": MOVED_UNIT.uevcb_eic,
                     }
                 ],
-                "page": page,
+                **({"page": page} if page is not None else {}),
             },
         )
 
+    now = NOW
     with httpx.Client(transport=httpx.MockTransport(reply)) as http:
         api = EpiasClient(http, username="fixture-user", password="fixture-pass")  # noqa: S106
         monkeypatch.setattr(provider, "bulk_schedule_units", api.bulk_schedule_units)
-        assert not run_official_schedule_job(job.pk, now=NOW)
-
-    job.refresh_from_db()
-    assert job.last_error == reason
+        for _ in range(len(RETURN_PAUSES) + 1):
+            assert not run_official_schedule_job(job.pk, now=now)
+            job.refresh_from_db()
+            assert job.last_error == reason
+            if job.status != EpiasJobStatus.PENDING:
+                break
+            now = job.available_at
     requested = 0 if reason == UNIT_NOT_LISTED else 1
     assert schedule_progress(plant, day, day).requested == requested
+    assert schedule_steps([plant.pk], now)[plant.pk].missed == requested
+    assert retry_missed_official_schedules(system.admin, plant.pk, now=now) == requested
     assert provider.requests == []
 
 
