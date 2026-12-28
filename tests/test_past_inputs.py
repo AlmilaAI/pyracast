@@ -14,6 +14,7 @@ from django.utils import timezone
 from pyracast import slow_statements
 from pyracast.forecast_method.contract import Member
 from pyracast.incidents.models import StopDecision, StopVerdict
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import inputs, issue, kept_past, past_build
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.past_build import BUILD, calculation_build, calculation_files
@@ -116,8 +117,59 @@ def _newer_reading(morning: Morning) -> None:
     morning.meter_day(TODAY - timedelta(days=1))
 
 
+def _tomorrow_outage(morning: Morning) -> None:
+    from pyracast.incidents.models import IncidentKind, OutageEffect, PlantIncident
+
+    config = morning.plant.current_configuration
+    assert config is not None
+    start, _ = local_day_bounds(TOMORROW, morning.plant.region.timezone)
+    PlantIncident.objects.create(
+        plant=morning.plant,
+        kind=IncidentKind.MAINTENANCE,
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=start + timedelta(hours=10),
+        ends_at=start + timedelta(hours=13),
+        created_by=morning.system.member,
+        declared_configuration=config,
+    )
+
+
+def _tomorrow_capacity(morning: Morning) -> None:
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import capacity_rows, latest_capacity, record_capacity
+    from pyracast.plants.models import CapacityOrigin
+
+    current = latest_capacity(morning.plant.pk)
+    assert current is not None
+    existing = list(capacity_rows(current))
+    record_capacity(
+        morning.plant,
+        [
+            *existing,
+            replace(
+                existing[-1],
+                entry=existing[-1].entry + 1,
+                first_day=TOMORROW,
+                dc_capacity_mw=120.0,
+            ),
+        ],
+        actor=morning.system.member,
+        origin=CapacityOrigin(current.origin),
+        revision=current.revision + 1,
+        recorded_at=REFERENCE,
+    )
+
+
 @pytest.mark.parametrize(
-    "change", [_stop_judged_later, _market_connection_ended_later, _newer_reading]
+    "change",
+    [
+        _stop_judged_later,
+        _market_connection_ended_later,
+        _newer_reading,
+        _tomorrow_outage,
+        _tomorrow_capacity,
+    ],
 )
 def test_what_the_calculation_reads_past_its_moment_stops_the_publication(
     morning: Morning, change: Callable[[Morning], None]
@@ -129,8 +181,11 @@ def test_what_the_calculation_reads_past_its_moment_stops_the_publication(
     change(morning)
     after = question.fingerprint()
     assert after != before
-    # A reading after the last one learnt from leaves the kept past as it is.
-    assert (after.past == before.past) == (change is _newer_reading)
+    # Readings after the learning window, outages and capacity rows leave Fingerprint.past
+    # equal (judged by effect on the learnt period) while always stopping publication.
+    assert (after.past == before.past) == (
+        change in (_newer_reading, _tomorrow_outage, _tomorrow_capacity)
+    )
 
 
 def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morning) -> None:
@@ -183,7 +238,7 @@ def test_a_change_to_the_calculation_alone_changes_the_build(
     assert (calculation_build() == BUILD) == same
 
 
-def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
+def test_one_changed_bit_stops_its_plant_and_the_operator_can_stop_all(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
     from dataclasses import replace
@@ -195,13 +250,13 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
 
     first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
     other = replace(first, diagnostics=replace(first.diagnostics, blend_mwh=-0.0))
-    assert not kept_past.approved()
-    kept_past.approve(morning.plant.pk)
-    assert kept_past.approved()
-    assert kept_past.compare(morning.plant.pk, first, first) == ""
+    assert not kept_past.approved(morning.plant.pk)
+    kept_past.approve(kept_past.begin_judge(morning.plant.pk))
+    assert kept_past.approved(morning.plant.pk)
+    assert kept_past.compare(kept_past.begin_judge(morning.plant.pk), first, first) == ""
     caplog.set_level("CRITICAL")
     assert (
-        kept_past.compare(morning.plant.pk, first, other, morning=TODAY)
+        kept_past.compare(kept_past.begin_judge(morning.plant.pk), first, other, morning=TODAY)
         == "day.diagnostics.blend_mwh"
     )
     assert any(
@@ -217,16 +272,16 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
     assert kept_past.first_difference(based[0], based[2]) == "day.uncapped_mw"
     KeptPast.objects.all().delete()
     connection.close()
-    kept_past.approve(morning.plant.pk + 1)
-    assert not kept_past.approved()
-    assert health_count("past_difference", REFERENCE) == 1
+    kept_past.approve(kept_past.begin_judge(morning.plant.pk + 1))
+    assert not kept_past.approved(morning.plant.pk)
+    assert health_count("past_difference", timezone.now()) == 1
     # A manually inserted cursor with model defaults (last_item_id=0) also stops reuse.
-    ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).delete()
-    assert kept_past.approved()
+    other_plant = morning.plant.pk + 1
+    assert kept_past.approved(other_plant)
     ServiceCursor.objects.create(scope=kept_past.PAST_DIFFERENCE, updated_at=REFERENCE)
-    assert not kept_past.approved()
-    assert kept_past._approval_state(lock=True) == kept_past.PAST_DIFFERENCE
-    assert health_count("past_difference", REFERENCE) == 1
+    assert not kept_past.approved(other_plant)
+    assert kept_past._approval_state(other_plant, lock=True) == kept_past.PAST_DIFFERENCE
+    assert health_count("past_difference", timezone.now()) == 2
 
 
 def test_a_replacement_under_the_same_identity_is_refused_before_publication(
@@ -250,7 +305,7 @@ def test_a_replacement_under_the_same_identity_is_refused_before_publication(
     candidate = kept_past.Candidate(
         source, fingerprint, bytes(row.selection), plant.region.tenant_id, ready=REFERENCE, used=row
     )
-    kept_past.approve(plant.pk)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
     assert candidate.current()
     KeptPast.objects.filter(pk=row.pk).update(body=b"changed")
     assert not candidate.current()
@@ -281,3 +336,18 @@ def test_a_build_that_cannot_be_read_leaves_the_kept_past_unused(
 def test_values_of_another_shape_differ(left: object, right: object) -> None:
     assert kept_past.first_difference(left, left) == ""
     assert kept_past.first_difference(left, right) == "day"
+
+
+def test_effective_power_empty_when_no_learnt_days_precede_cutoff() -> None:
+    assert kept_past._effective_power(
+        (), (), (), TODAY, TODAY - timedelta(days=1), "Europe/Istanbul"
+    ) == (b"", b"")
+
+
+def test_trial_may_serve_falls_back_when_approval_table_is_locked() -> None:
+    from pyracast.accounts.models import ServiceCursor
+    from tests.support.refused_tables import locked
+
+    kept_past.approve(kept_past.begin_judge(1))
+    with locked(ServiceCursor._meta.db_table):
+        assert not kept_past.Trial().may_serve(1)

@@ -4,22 +4,26 @@ from collections.abc import Callable
 from compression import zstd
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import numpy as np
 import pytest
 
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.weather_centres.reading import roads, weathernext_files
+from pyracast.weather_centres.reading import order, roads, weathernext_files
 from pyracast.weather_centres.reading.content import Content
+from pyracast.weather_centres.reading.weathernext_files import BAD_INIT_TIME
 from pyracast.weather_centres.runs import Road, bid_run, last_use
 from pyracast.weather_centres.values import MISSING_LIGHT
-from tests.support.public_store import StoredObject
+from tests.support.public_store import StoredObject, whole
 from tests.support.weathernext import LIGHT
 from tests.support.weathernext_files import (
     NOTE,
     Cell,
     WeatherNextFiles,
     globe,
+    init_time_note,
+    root_note,
     serve,
 )
 
@@ -274,3 +278,259 @@ def test_implausible_generations_are_refused(files: WeatherNextFiles, generation
     files.generations[files.hour(1)] = generation
     with pytest.raises(OpenMeteoError, match="invalid_provider_schema"):
         _read()
+
+
+def _hour_requests(files: WeatherNextFiles) -> list[httpx.Request]:
+    hours = {f"/{files.hour(number)}" for number in range(1, 25)}
+    return [request for request in files.requests if request.url.path in hours]
+
+
+@pytest.mark.parametrize(
+    ("units", "value"),
+    [
+        ("days since 2026-12-24 00:00:00", 0),
+        ("days since 2026-12-25 00:00:00", -1),
+        ("hours since 2026-12-25 00:00:00", -24),
+        (
+            "seconds since 1970-01-01T00:00:00Z",
+            int((RUN.starts_at - timedelta(days=1)).timestamp()),
+        ),
+    ],
+)
+def test_a_run_whose_embedded_init_time_is_yesterday_is_refused_before_bulk_data(
+    files: WeatherNextFiles, units: str, value: int
+) -> None:
+    files.write_init_time(init_time_note(units), value)
+
+    with pytest.raises(OpenMeteoError) as caught:
+        _read()
+    assert (caught.value.code, caught.value.retryable) == (BAD_INIT_TIME, True)
+    asked = _hour_requests(files)
+    assert len(asked) == 1
+    assert not any("If-Match" in req.headers for req in asked)
+
+
+@pytest.mark.parametrize(
+    ("units", "value"),
+    [
+        ("days since 2026-12-25 00:00:00", 0),
+        ("days since 2026-12-25", 0),
+        ("hours since 1970-01-01 00:00:00", int(RUN.starts_at.timestamp()) // 3600),
+        ("seconds since 1970-01-01T00:00:00Z", int(RUN.starts_at.timestamp())),
+        ("nanoseconds since 2026-12-25 00:00:00+00:00", 0),
+        ("microseconds since 2026-12-25 00:00:00.000001", -1),
+    ],
+)
+def test_a_genuine_init_time_is_accepted_across_cf_time_units(
+    files: WeatherNextFiles, units: str, value: int
+) -> None:
+    note = init_time_note(units)
+    assert note["fill_value"] == 0
+    assert "_FillValue" not in note["attributes"]
+    files.write_init_time(note, value)
+
+    assert _read().values[0].tolist() == list(LIGHT)
+
+
+def _spoil_init_time(files: WeatherNextFiles, case: str) -> None:
+    valid = init_time_note(f"days since {RUN.starts_at:%Y-%m-%d %H:%M:%S}")
+    match case:
+        case "missing_root":
+            del files.objects[files.root_zarr]
+        case "bad_root_json":
+            files.objects[files.root_zarr] = whole(b"{not-json")
+        case "root_not_dict":
+            files.write_root_note([])
+        case "missing_consolidated":
+            files.write_root_note({"zarr_format": 3})
+        case "missing_metadata":
+            files.write_root_note({"consolidated_metadata": {}})
+        case "missing_init_node":
+            files.write_root_note({"consolidated_metadata": {"metadata": {}}})
+        case "missing_attributes":
+            files.write_root_note(root_note(valid | {"attributes": None}))
+        case "wrong_shape":
+            files.write_root_note(root_note(valid | {"shape": [1]}))
+        case "wrong_dtype":
+            files.write_root_note(root_note(valid | {"data_type": "float64"}))
+        case "wrong_standard_name":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"standard_name": "time"}})
+            )
+        case "wrong_calendar":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"calendar": "360_day"}})
+            )
+        case "unhashable_calendar":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"calendar": []}})
+            )
+        case "dict_calendar":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"calendar": {}}})
+            )
+        case "cf_fill_value":
+            note = init_time_note("days since 2026-12-25")
+            files.write_init_time(
+                note | {"attributes": note["attributes"] | {"_FillValue": 0}},
+                0,
+            )
+        case "cf_fill_value_base64":
+            files.write_root_note(
+                root_note(
+                    valid | {"attributes": valid["attributes"] | {"_FillValue": "AAAAAAAAAAA="}}
+                )
+            )
+        case "scale_factor":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"scale_factor": 2}})
+            )
+        case "sub_microsecond_origin":
+            files.write_init_time(init_time_note("days since 2026-12-25 00:00:00.000000500"), 0)
+        case "microsecond_origin_mismatch":
+            files.write_init_time(init_time_note("days since 2026-12-25 00:00:00.000001"), 0)
+        case "non_string_units":
+            files.write_root_note(
+                root_note(valid | {"attributes": valid["attributes"] | {"units": 42}})
+            )
+        case "bad_units":
+            files.write_root_note(
+                root_note(
+                    valid
+                    | {"attributes": valid["attributes"] | {"units": "fortnights since 2026-12-25"}}
+                )
+            )
+        case "invalid_date":
+            files.write_root_note(
+                root_note(
+                    valid | {"attributes": valid["attributes"] | {"units": "days since 2026-02-30"}}
+                )
+            )
+        case "non_utc_offset":
+            files.write_root_note(
+                root_note(
+                    valid
+                    | {
+                        "attributes": valid["attributes"]
+                        | {"units": "days since 2026-12-25 00:00:00+03:00"}
+                    }
+                )
+            )
+        case "missing_scalar":
+            del files.objects[files.init_time]
+        case "oversized_scalar":
+            files.objects[files.init_time] = whole(b"x" * 100)
+        case "corrupt_zstd":
+            files.objects[files.init_time] = whole(b"not-zstd")
+        case "wrong_decompressed_size":
+            files.objects[files.init_time] = whole(zstd.compress(bytes(4)))
+        case "truncated_zstd":
+            files.objects[files.init_time] = whole(zstd.compress(bytes(8))[:-2])
+        case "trailing_bytes":
+            files.objects[files.init_time] = whole(zstd.compress(bytes(8)) + b"x")
+        case "sub_microsecond":
+            files.write_init_time(init_time_note("nanoseconds since 2026-12-25 00:00:00"), 500)
+        case "overflow":
+            files.write_init_time(init_time_note("days since 2026-12-25 00:00:00"), 10**12)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing_root",
+        "bad_root_json",
+        "root_not_dict",
+        "missing_consolidated",
+        "missing_metadata",
+        "missing_init_node",
+        "missing_attributes",
+        "wrong_shape",
+        "wrong_dtype",
+        "wrong_standard_name",
+        "wrong_calendar",
+        "unhashable_calendar",
+        "dict_calendar",
+        "cf_fill_value",
+        "cf_fill_value_base64",
+        "scale_factor",
+        "sub_microsecond_origin",
+        "microsecond_origin_mismatch",
+        "non_string_units",
+        "bad_units",
+        "invalid_date",
+        "non_utc_offset",
+        "missing_scalar",
+        "oversized_scalar",
+        "corrupt_zstd",
+        "wrong_decompressed_size",
+        "truncated_zstd",
+        "trailing_bytes",
+        "sub_microsecond",
+        "overflow",
+    ],
+)
+def test_unreadable_or_missing_init_time_is_refused_as_bad_init_time(
+    files: WeatherNextFiles, case: str
+) -> None:
+    _spoil_init_time(files, case)
+
+    with pytest.raises(OpenMeteoError) as caught:
+        _read()
+    assert (caught.value.code, caught.value.retryable) == (BAD_INIT_TIME, True)
+    asked = _hour_requests(files)
+    assert len(asked) == 1
+    assert not any("If-Match" in req.headers for req in asked)
+
+
+@pytest.mark.parametrize("target", ["root", "scalar"])
+def test_transient_store_error_on_init_time_keeps_request_failed(
+    monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    files = WeatherNextFiles(RUN, {CELL: LIGHT})
+    blocked = files.root_zarr if target == "root" else files.init_time
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.removeprefix("/") == blocked:
+            return httpx.Response(503)
+        return files(request)
+
+    monkeypatch.setattr(
+        roads,
+        "store_client",
+        lambda address, _params: httpx.Client(
+            base_url=address, transport=httpx.MockTransport(answer)
+        ),
+    )
+
+    with pytest.raises(OpenMeteoError) as caught:
+        _read()
+    assert (caught.value.code, caught.value.retryable, caught.value.status_code) == (
+        FAILED,
+        True,
+        503,
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["cf_fill_value", "sub_microsecond_origin", "unhashable_calendar"],
+)
+def test_reader_boundary_refuses_missing_rounded_and_malformed_init_time_before_bulk_reads(
+    files: WeatherNextFiles, case: str
+) -> None:
+    _spoil_init_time(files, case)
+
+    answer = order.answered(
+        {
+            "job": RUN.job,
+            "road": Road.GOOGLE.value,
+            "points": [list(point) for point in PLAIN],
+            "seconds": 60,
+            "wait": False,
+        }
+    )
+
+    assert answer == {"failure": BAD_INIT_TIME}
+    asked = _hour_requests(files)
+    assert len(asked) == 1
+    assert not any("If-Match" in req.headers for req in asked)

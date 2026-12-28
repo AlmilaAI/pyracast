@@ -73,12 +73,7 @@ from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
-from .reads import (
-    CAME_IN_TIME,
-    WEATHERNEXT_AFTER_MORNING,
-    habits_by_cycle,
-    same_at_every_shared_point,
-)
+from .reads import CAME_IN_TIME, FOR_TODAY, habits_by_cycle, same_at_every_shared_point
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
@@ -313,16 +308,20 @@ def _renewal_points(
 
 
 def _load_centre_runs(
-    now: datetime, first: date
+    now: datetime, first: date, tomorrow: date
 ) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
     today_start = morning_of(now).date()
-    live_only = (
-        Q(source=Source.ICON)
-        | WEATHERNEXT_AFTER_MORNING
-        | Q(source=Source.WEATHERNEXT, day__lt=FIRST_WEATHERNEXT_DAY)
-    )
+    # ICON is live-only. WeatherNext history starts with the first genuine archived run.
+    first_weathernext = min(FIRST_WEATHERNEXT_DAY, today_start)
     rows = (
-        CentreRun.objects.filter(~live_only | Q(day__gte=today_start), day__gte=first)
+        CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
+        .exclude(
+            Q(source=Source.ICON, starts_at__lt=icon_run(tomorrow).starts_at)
+            | Q(
+                source=Source.WEATHERNEXT,
+                starts_at__lt=weathernext_runs(first_weathernext)[1].starts_at,
+            )
+        )
         .annotate(
             in_time=CAME_IN_TIME,
             raw_points=Case(
@@ -505,12 +504,12 @@ def _due_runs_with_mode(
     if not active_points:
         return []
     today = now.astimezone(UTC).date()
+    tomorrow = today + DAY
     first = today - (max(HISTORY_DAYS, point_history.HISTORY_DAYS) - 1) * DAY
-    on_record, point_rows, earlier = _load_centre_runs(now, first)
+    on_record, point_rows, earlier = _load_centre_runs(now, first, tomorrow)
     in_time = {run for run, came in on_record.items() if came}
     evening, afternoon = later_runs(morning_of(now).date() + DAY)
     since = datetime.combine(first - 2 * DAY, time(), UTC)
-    tomorrow = today + DAY
     morning_held = morning_run(tomorrow) in in_time
     boxes, states = load_boxes_and_states(since)
     hosted_pairs = _hosted_query_pairs(

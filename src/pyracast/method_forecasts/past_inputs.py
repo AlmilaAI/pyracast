@@ -41,7 +41,8 @@ def _readings(first: str, last: str, start: str, end: str) -> tuple[str, str]:
 # (even a same-id rewrite invalidates it). Binary records distinguish nulls, field
 # boundaries and every floating point bit. Two independent sums retain 128 bits per row
 # without cancellation or bigint overflow.
-_SOURCES = (
+# Core past rows whose change always invalidates a kept past.
+_PAST_SOURCES = (
     """p.id, p.region_id, p.current_configuration_id, p.parameters_revision,
        p.forecast_interval_minutes, r.*, t.*
        FROM plants_plant p JOIN regions_region r ON r.id=p.region_id
@@ -56,14 +57,6 @@ _SOURCES = (
     """v.*, w.* FROM plants_plantfactsvalidity v
        LEFT JOIN hosted_weather_hostedrunwithdrawal w ON w.run_id=v.source_run_id
        AND w.withdrawn_at<=%(known)s WHERE v.plant_id=%(plant)s AND v.confirmed_at<=%(known)s""",
-    """c.*, r.* FROM plants_plantcapacity c
-       LEFT JOIN plants_plantcapacityrow r ON r.capacity_id=c.id WHERE c.plant_id=%(plant)s""",
-    *(
-        f"""a.* FROM plants_plantcapacity{kind} a
-            JOIN plants_plantcapacityrow r ON r.id=a.row_id
-            JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s"""
-        for kind in ("array", "station")
-    ),
     """e.*, e.created_at<=%(cutoff)s FROM plants_plantevent e WHERE e.plant_id=%(plant)s
        AND e.action IN ('epias_connected','epias_disconnected')""",
     """c.* FROM metering_epiasconnection c WHERE c.plant_id=%(plant)s""",
@@ -74,8 +67,6 @@ _SOURCES = (
        JOIN metering_epiasconnection c ON c.id=e.connection_id
        WHERE c.plant_id=%(plant)s AND e.effective_at<=%(cutoff)s AND e.known_at<=%(cutoff)s""",
     *_readings("first", "last", "start", "end"),
-    """i.*, r.*, r.created_at<=%(cutoff)s FROM incidents_plantincident i
-       LEFT JOIN incidents_incidentrevision r ON r.incident_id=i.id WHERE i.plant_id=%(plant)s""",
     """s.*, s.withdrawn_at<=%(cutoff)s, s.decided_at<=%(cutoff)s FROM incidents_stopdecision s
        WHERE s.plant_id=%(plant)s""",
     """c.*, c.reviewed_at<=%(cutoff)s FROM incidents_outagecandidate c
@@ -100,6 +91,21 @@ _SOURCES = (
        AND c.gap='' AND c.published_at<=%(known)s AND (c.read_at<=%(known)s OR c.part=0)""",
 )
 
+# Capacity and outage rows are judged by their effect on the learnt period when selecting a kept
+# past, and still checked in full at publication.
+_EFFECT_SOURCES = (
+    """c.*, r.* FROM plants_plantcapacity c
+       LEFT JOIN plants_plantcapacityrow r ON r.capacity_id=c.id WHERE c.plant_id=%(plant)s""",
+    """a.* FROM plants_plantcapacityarray a
+       JOIN plants_plantcapacityrow r ON r.id=a.row_id
+       JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s""",
+    """a.* FROM plants_plantcapacitystation a
+       JOIN plants_plantcapacityrow r ON r.id=a.row_id
+       JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s""",
+    """i.*, r.*, r.created_at<=%(cutoff)s FROM incidents_plantincident i
+       LEFT JOIN incidents_incidentrevision r ON r.incident_id=i.id WHERE i.plant_id=%(plant)s""",
+)
+
 
 # Newer readings do not enter the past, but they can show that a stop has ended.
 _NEWER_READINGS = _readings("next", "newest", "end", "newest_end")
@@ -107,7 +113,7 @@ _NEWER_READINGS = _readings("next", "newest", "end", "newest_end")
 
 def _statement() -> str:
     selects = []
-    for index, source in enumerate((*_SOURCES, *_NEWER_READINGS)):
+    for index, source in enumerate((*_PAST_SOURCES, *_EFFECT_SOURCES, *_NEWER_READINGS)):
         columns, tables = " ".join(source.split()).split(" FROM ", 1)
         selects.append(
             f"SELECT {index} AS source, encode(sha256(record_send(ROW({columns}))), 'hex') AS h "  # noqa: S608
@@ -129,7 +135,7 @@ QUESTION = _statement()
 @dataclass(frozen=True)
 class Fingerprint:
     past: bytes
-    newer_readings: bytes
+    publication: bytes
 
 
 @dataclass(frozen=True)
@@ -174,6 +180,9 @@ class PastInputs:
         with connection.cursor() as cursor:
             cursor.execute(QUESTION, self.parameters())
             rows = cursor.fetchall()
-        past = [row for row in rows if row[0] < len(_SOURCES)]
-        newer = [row for row in rows if row[0] >= len(_SOURCES)]
-        return Fingerprint(*(sha256(repr(part).encode()).digest() for part in (past, newer)))
+        past = [row for row in rows if row[0] < len(_PAST_SOURCES)]
+        publication = [row for row in rows if row[0] >= len(_PAST_SOURCES)]
+        return Fingerprint(
+            sha256(repr(past).encode()).digest(),
+            sha256(repr(publication).encode()).digest(),
+        )

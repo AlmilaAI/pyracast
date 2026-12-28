@@ -365,27 +365,49 @@ def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
 
 
 def test_stored_past_binds_the_inputs_and_reproduces_every_hour() -> None:
-    from pyracast.method_forecasts.past_codec import DamagedPastError, decode, encode
+    from pyracast.method_forecasts.past_codec import (
+        DamagedPastError,
+        KeptWeather,
+        StoredPast,
+        decode,
+        encode,
+    )
 
     past, at_issue = _past_and_issue()
+    weather = KeptWeather(date(2025, 1, 1), (("sel", "hist"),))
+    stored = StoredPast(past, weather)
     plant = _record(14).inputs.plant
     key = b"first selection"
-    body = encode(past, key)
+    body = encode(stored, key)
     restored = decode(body, key)
-    assert apply_day(restored, at_issue, plant) == apply_day(past, at_issue, plant)
+    assert restored.weather == weather
+    assert apply_day(restored.past, at_issue, plant) == apply_day(past, at_issue, plant)
+    assert weather.history_sha256("sel", date(2025, 1, 1)) == "hist"
+    assert weather.history_sha256("other", date(2025, 1, 1)) is None
+    assert weather.history_sha256("sel", date(2025, 1, 2)) is None
     with pytest.raises(DamagedPastError):
         decode(body, b"other selection")
     with pytest.raises(DamagedPastError):
         decode(body[:-1], key)
+    # An older bare DayPast encoded without weather evidence is refused as damaged.
+    bare = encode(past, key)  # type: ignore[arg-type]
+    with pytest.raises(DamagedPastError):
+        decode(bare, key)
     for other in (
         "text",
-        replace(past, starts=past.starts.astype("datetime64[ms]")),
-        replace(past, starts=np.zeros((1, 1, 1, 1), "datetime64[s]")),
+        StoredPast(replace(past, starts=past.starts.astype("datetime64[ms]")), weather),
+        StoredPast(replace(past, starts=np.zeros((1, 1, 1, 1), "datetime64[s]")), weather),
     ):
         with pytest.raises(ValueError):  # noqa: PT011 -- A type or a shape beyond the known ones.
             decode(encode(other, key), key)  # type: ignore[arg-type]
-    assert decode(encode(replace(past, record_days=np.int64(9)), key), key).record_days == 9  # type: ignore[arg-type]
-    big = replace(past, starts=np.zeros(3 << 20, "datetime64[s]"))
+    assert (
+        decode(
+            encode(StoredPast(replace(past, record_days=np.int64(9)), weather), key),  # type: ignore[arg-type]
+            key,
+        ).past.record_days
+        == 9
+    )
+    big = StoredPast(replace(past, starts=np.zeros(3 << 20, "datetime64[s]")), weather)
     with pytest.raises(ValueError, match="too large"):
         encode(big, key)
     trailing = body[32:] + b"more"

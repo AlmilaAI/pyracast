@@ -30,9 +30,14 @@ from pyracast.openmeteo.client import (
 )
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, point_history
-from pyracast.weather_centres.models import CentreRun, WeatherNextBox
+from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextBox
 from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
-from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE, box_cell
+from pyracast.weather_centres.reading.weathernext_files import (
+    BAD_INIT_TIME,
+    BOX_SHAPE,
+    WRITTEN_LATE,
+    box_cell,
+)
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
 from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
 from tests.support.method_issues import open_point_feed
@@ -1005,3 +1010,69 @@ def test_unusable_renewal_points_are_settled_for_their_own_day(
     assert CentreRun.objects.filter(day=DAY, gap="").count() == int(cycle == 12)
     others = [r.job for r in collection._wanted(EVENING + 12 * MINUTE, ()) if r != run]
     assert collection.next_run(EVENING + 12 * MINUTE, without=others) != run
+
+
+def test_bad_weathernext_init_time_writes_nothing_and_retries_until_genuine(
+    service: WeatherNextService,
+    files: Files,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Keep a prior usable run intact while a later run's files carry a mismatched init_time.
+    service.notes = [note_of(EVENING_RUN)]
+    at(EVENING)
+    files.there = True
+    deliver(EVENING_RUN)
+    kept = CentreRun.objects.get(starts_at=EVENING_RUN.starts_at, day=DAY)
+
+    at(DAWN)
+    bad = True
+
+    def checked(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
+        if run == DAWN_RUN and bad:
+            raise OpenMeteoError(BAD_INIT_TIME, retryable=True)
+        return files(run, road, points, **options)
+
+    monkeypatch.setattr(collection, "read_apart", checked)
+    # Try repeatedly on live and archive/past; neither writes a row, box, arrival or gap.
+    for moment in (DAWN, DAWN + 5 * MINUTE, datetime.combine(DAY, time(12), UTC)):
+        at(moment)
+        deliver(DAWN_RUN)
+        assert not WeatherNextBox.objects.filter(pk=DAWN_RUN.starts_at).exists()
+        assert not CentreRun.objects.filter(starts_at=DAWN_RUN.starts_at).exists()
+        state = CentreRunState.objects.get(source=Source.WEATHERNEXT, starts_at=DAWN_RUN.starts_at)
+        assert state.last_error == BAD_INIT_TIME
+        assert state.held_at is None
+        assert state.first_seen_at is None
+        assert state.broken_answers >= 1
+    assert CentreRun.objects.get(pk=kept.pk).sha256 == kept.sha256
+
+    # Also prove renewal does not settle BAD_INIT_TIME into a permanent unreadable gap.
+    earlier = DAY - timedelta(days=1)
+    at(EVENING + 15 * MINUTE)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING + 15 * MINUTE)
+    renewal = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at.replace(hour=6))
+
+    def bad_renewal(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
+        if run == renewal and options.get("day") == earlier and bad:
+            raise OpenMeteoError(BAD_INIT_TIME, retryable=True)
+        return files(run, road, points, **options)
+
+    monkeypatch.setattr(collection, "read_apart", bad_renewal)
+    for offset in (0, 5, 15, 35):
+        at(EVENING + (15 + offset) * MINUTE)
+        deliver(renewal)
+    assert not CentreRun.objects.filter(starts_at=renewal.starts_at).exists()
+    renewal_state = CentreRunState.objects.get(
+        source=Source.WEATHERNEXT, starts_at=renewal.starts_at
+    )
+    assert renewal_state.last_error == BAD_INIT_TIME
+    assert renewal_state.point_refusals == {}
+
+    # Once a genuine run arrives after backoff, it is stored cleanly.
+    bad = False
+    monkeypatch.setattr(collection, "read_apart", checked)
+    at(datetime.combine(DAY, time(13), UTC))
+    deliver(DAWN_RUN)
+    assert WeatherNextBox.objects.filter(pk=DAWN_RUN.starts_at).exists()
+    assert CentreRun.objects.filter(starts_at=DAWN_RUN.starts_at, day=DAY, gap="").exists()

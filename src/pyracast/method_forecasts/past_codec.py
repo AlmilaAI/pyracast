@@ -4,7 +4,7 @@ import json
 import struct
 import zlib
 from collections.abc import Mapping
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import date
 from enum import StrEnum
 from hashlib import sha256
@@ -25,9 +25,34 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.last_days import LastDays
 from pyracast.shared_correction.repaired_base import BasePast, SimilarHours, _LevelledRecord
 
+
+@dataclass(frozen=True)
+class KeptWeather:
+    """Weather history evidence stored beside DayPast so reuse never unpacks history arrays."""
+
+    first_day: date | None
+    digests: tuple[tuple[str, str], ...]
+
+    def history_sha256(self, selection_digest: str, first_day: date | None) -> str | None:
+        if first_day != self.first_day:
+            return None
+        for key, digest in self.digests:
+            if key == selection_digest:
+                return digest
+        return None
+
+
+@dataclass(frozen=True)
+class StoredPast:
+    past: DayPast
+    weather: KeptWeather
+
+
 _RECORDS = {
     cls.__name__: cls
     for cls in (
+        StoredPast,
+        KeptWeather,
         DayPast,
         Site,
         CentreVersion,
@@ -71,7 +96,7 @@ def _pack(value: Any, arrays: bytearray) -> Any:
     return value
 
 
-def encode(past: DayPast, key: bytes) -> bytes:
+def encode(past: StoredPast, key: bytes) -> bytes:
     arrays = bytearray()
     header = json.dumps(_pack(past, arrays), separators=(",", ":"), allow_nan=False).encode()
     plain = _LENGTH.pack(len(header)) + header + arrays
@@ -85,14 +110,46 @@ class DamagedPastError(ValueError):
     pass
 
 
-def decode(data: bytes, key: bytes) -> DayPast:
+def decode(data: bytes, key: bytes) -> StoredPast:
     try:
         return _decode(data, key)
     except (ValueError, TypeError, LookupError, struct.error, zlib.error) as error:
         raise DamagedPastError("damaged") from error
 
 
-def _decode(data: bytes, key: bytes) -> DayPast:
+def _unpack_array(values: list[Any], plain: bytes, pos: int) -> tuple[np.ndarray[Any, Any], int]:
+    kind, shape = values
+    if kind not in _TYPES or len(shape) > 3 or any(n < 0 or n > _LIMIT for n in shape):
+        raise ValueError("Invalid array")
+    result = np.ndarray(tuple(shape), dtype=kind, buffer=plain, offset=pos)
+    return result, pos + result.nbytes
+
+
+class _Unpacker:
+    def __init__(self, plain: bytes, pos: int) -> None:
+        self.plain = plain
+        self.pos = pos
+
+    def unpack(self, item: Any) -> Any:
+        if not isinstance(item, list):
+            return item
+        tag, *values = item
+        if tag == "array":
+            result, self.pos = _unpack_array(values, self.plain, self.pos)
+            return result
+        if tag == "day":
+            return date.fromordinal(*values)
+        if tag in _ENUMS:
+            return _ENUMS[tag](*values)
+        parts = tuple(map(self.unpack, values))
+        if tag == "tuple":
+            return parts
+        if tag == "map":
+            return dict(parts)
+        return _RECORDS[tag](*parts)
+
+
+def _decode(data: bytes, key: bytes) -> StoredPast:
     checksum, body = data[:32], data[32:]
     if len(data) > 2 * _LIMIT or sha256(key + body).digest() != checksum:
         raise ValueError("Invalid past")
@@ -101,31 +158,8 @@ def _decode(data: bytes, key: bytes) -> DayPast:
     if not stream.eof or stream.unused_data:
         raise ValueError("Invalid compressed size")
     pos = _LENGTH.size + _LENGTH.unpack_from(plain)[0]
-
-    def unpack(item: Any) -> Any:
-        nonlocal pos
-        if not isinstance(item, list):
-            return item
-        tag, *values = item
-        if tag == "array":
-            kind, shape = values
-            if kind not in _TYPES or len(shape) > 3 or any(n < 0 or n > _LIMIT for n in shape):
-                raise ValueError("Invalid array")
-            result = np.ndarray(tuple(shape), dtype=kind, buffer=plain, offset=pos)
-            pos += result.nbytes
-            return result
-        if tag == "day":
-            return date.fromordinal(*values)
-        if tag in _ENUMS:
-            return _ENUMS[tag](*values)
-        parts = tuple(map(unpack, values))
-        if tag == "tuple":
-            return parts
-        if tag == "map":
-            return dict(parts)
-        return _RECORDS[tag](*parts)
-
-    past = unpack(json.loads(plain[_LENGTH.size : pos]))
-    if not isinstance(past, DayPast) or pos != len(plain):
+    unpacker = _Unpacker(plain, pos)
+    past = unpacker.unpack(json.loads(plain[_LENGTH.size : pos]))
+    if not isinstance(past, StoredPast) or unpacker.pos != len(plain):
         raise ValueError("Invalid past size")
     return past

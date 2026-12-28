@@ -1269,7 +1269,7 @@ test("Turkish inbox shows all three post-undo outcomes for a member revert propo
 
 test("Turkish member can withdraw and an opened outcome is marked read at 320px", async ({
     page,
-}, testInfo) => {
+}) => {
     await member(page, "tr");
     await page.setViewportSize({ width: 320, height: 844 });
     let item = {
@@ -1364,11 +1364,9 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
     await expect(inbox).toBeVisible();
     await expect(inbox).toHaveAccessibleDescription("1 okunmamış");
     expect(seen).toBe(0);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-        path: testInfo.outputPath("inbox-member-tr-320.png"),
-        fullPage: true,
-    });
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
     await page
         .locator(".inbox-card")
         .filter({ hasText: "Onaylandı" })

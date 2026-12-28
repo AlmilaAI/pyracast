@@ -803,10 +803,10 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
     MethodIssueRefusal.objects.filter(plant=rp.plant).delete()
     st.delete()
 
-    # (c) prepare_counterfactual_call ValueError -> INPUTS_MISMATCHED.
+    # (c) prepare_counterfactual_evidence ValueError -> INPUTS_MISMATCHED.
     st = _requeue(t2 + timedelta(minutes=4))
     with patch.object(
-        runtime_mod, "prepare_counterfactual_call", side_effect=ValueError("bad pin")
+        runtime_mod, "prepare_counterfactual_evidence", side_effect=ValueError("bad pin")
     ):
         deliver_forecast_update(st.pk, bypass_admission=True)
     st.refresh_from_db()
