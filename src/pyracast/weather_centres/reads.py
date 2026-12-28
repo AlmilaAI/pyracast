@@ -19,7 +19,6 @@ from django.db.models import (
     Min,
     Q,
     QuerySet,
-    Subquery,
 )
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, ExtractHour
@@ -144,9 +143,7 @@ def watched_sources(centre_sources: Collection[Source] = CENTRE_SOURCES) -> tupl
     return tuple(dict.fromkeys((*centre_sources, Source.ICON, *HOSTED_SOURCES)))
 
 
-def _arrival_runs_sql(
-    sources: Collection[Source], *, durable_hosted: bool = False
-) -> tuple[sql.Composable, list[Any]]:
+def _arrival_runs_sql(sources: Collection[Source]) -> tuple[sql.Composable, list[Any]]:
     """Compiles the arrival-runs CTE from `PRIMARY_ARRIVAL` and `CentreRunState`."""
     centre = [s for s in sources if s in CENTRE_SOURCES]
     hosted = [s for s in sources if s in HOSTED_SOURCES]
@@ -166,7 +163,6 @@ def _arrival_runs_sql(
         branches.append(sql.SQL(centre_sql))
         params.extend(centre_params)
     if hosted:
-        held_clause = sql.SQL("") if durable_hosted else sql.SQL(" AND held_at IS NOT NULL")
         branches.append(
             sql.SQL(
                 """
@@ -178,9 +174,9 @@ def _arrival_runs_sql(
                 FROM weather_centres_centrerunstate
                 WHERE source = ANY(%s::smallint[])
                   AND first_seen_at IS NOT NULL
-                  {held_clause}
+                  AND held_at IS NOT NULL
                 """
-            ).format(held_clause=held_clause)
+            )
         )
         params.append([int(source) for source in hosted])
     return sql.SQL(" UNION ALL ").join(branches), params
@@ -218,16 +214,37 @@ def habits_by_cycle(sources: Collection[Source] = tuple(Source)) -> dict[Cycle, 
     return {key: habit_of(key[0], values) for key, values in delays.items()}
 
 
+_PRIMARY_ARRIVAL_SQL = sql.SQL(
+    "(source <> %s OR starts_at <= (day - INTERVAL '1 day')"
+    " OR EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC') = 6)"
+)
+
+
 def newest_arrived_runs(sources: Collection[Source]) -> QuerySet[CentreRun]:
     """The newest non-gap arrival of each centre source, including late, pre-bid and 06 UTC runs."""
-    centre = [s for s in sources if s in CENTRE_SOURCES]
-    latest = (
-        CentreRun.objects.filter(PRIMARY_ARRIVAL, gap="", source__in=centre)
-        .order_by("source", "-starts_at", "part")
-        .distinct("source")
-        .values("pk")
+    centre = [int(s) for s in sources if s in CENTRE_SOURCES]
+    return CentreRun.objects.filter(
+        pk__in=RawSQL(
+            """
+            SELECT r.id
+            FROM UNNEST(%s::smallint[]) AS s(source)
+            CROSS JOIN LATERAL (
+                SELECT id
+                FROM weather_centres_centrerun
+                WHERE source = s.source
+                  AND gap = ''
+                  AND (
+                      source <> %s
+                      OR starts_at <= (day - INTERVAL '1 day')
+                      OR EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC') = 6
+                  )
+                ORDER BY starts_at DESC, part ASC
+                LIMIT 1
+            ) AS r
+            """,
+            [centre, int(Source.WEATHERNEXT)],
+        )
     )
-    return CentreRun.objects.filter(pk__in=Subquery(latest))
 
 
 def _expected_runs(source: Source, now: datetime) -> list[Run]:
@@ -291,30 +308,17 @@ def _expected_columns(now: datetime, sources: Collection[Source]) -> _ExpectedCo
 def _silence_ctes_sql(
     now: datetime, sources: Collection[Source], *, durable_hosted: bool = False
 ) -> tuple[sql.Composable, list[Any]]:
-    """Shared CTEs computing arrival runs, silence thresholds, and silent sources in one read."""
+    """Shared CTEs computing latest arrivals and silence thresholds via bounded index scans."""
     expected = _expected_columns(now, sources)
-    runs_sql, runs_params = _arrival_runs_sql(sources, durable_hosted=durable_hosted)
+    centre_ids = [int(s) for s in sources if s in CENTRE_SOURCES]
+    hosted_ids = [int(s) for s in sources if s in HOSTED_SOURCES]
+    icon_ids = [int(Source.ICON)] if Source.ICON in sources else []
+    held_clause = sql.SQL("") if durable_hosted else sql.SQL("AND held_at IS NOT NULL")
     icon_pred = (
-        sql.SQL("(s.first_seen_at IS NOT NULL OR s.held_at IS NOT NULL)")
+        sql.SQL("(first_seen_at IS NOT NULL OR held_at IS NOT NULL)")
         if durable_hosted
-        else sql.SQL("s.held_at IS NOT NULL")
+        else sql.SQL("held_at IS NOT NULL")
     )
-    icon_branch = (
-        sql.SQL(
-            """
-            UNION ALL
-            SELECT s.source, MAX(s.starts_at) AS latest_at
-            FROM weather_centres_centrerunstate s
-            WHERE s.source = %s
-              AND {icon_pred}
-              AND EXISTS (SELECT 1 FROM runs r WHERE r.source = %s)
-            GROUP BY s.source
-            """
-        ).format(icon_pred=icon_pred)
-        if Source.ICON in sources
-        else sql.SQL("")
-    )
-    icon_params: list[Any] = [int(Source.ICON), int(Source.ICON)] if Source.ICON in sources else []
     ctes = sql.SQL(
         """
         expected AS (
@@ -328,25 +332,103 @@ def _silence_ctes_sql(
                 %s::boolean[]
             ) AS t(source, starts_at, cycle, lim, dec_passed, first_ok, fb_ok)
         ),
-        runs AS MATERIALIZED ({runs}),
+        latest_centre AS MATERIALIZED (
+            SELECT s.source, r.starts_at, r.arrived_at
+            FROM UNNEST(%s::smallint[]) AS s(source)
+            CROSS JOIN LATERAL (
+                SELECT starts_at, MIN(published_at) AS arrived_at
+                FROM weather_centres_centrerun
+                WHERE source = s.source
+                  AND gap = ''
+                  AND {primary}
+                GROUP BY starts_at
+                ORDER BY starts_at DESC
+                LIMIT 1
+            ) AS r
+        ),
+        latest_hosted AS MATERIALIZED (
+            SELECT s.source, r.starts_at, r.first_seen_at AS arrived_at
+            FROM UNNEST(%s::smallint[]) AS s(source)
+            CROSS JOIN LATERAL (
+                SELECT starts_at, first_seen_at
+                FROM weather_centres_centrerunstate
+                WHERE source = s.source
+                  AND first_seen_at IS NOT NULL
+                  {held_clause}
+                ORDER BY starts_at DESC
+                LIMIT 1
+            ) AS r
+        ),
+        latest_icon_state AS MATERIALIZED (
+            SELECT s.source, r.starts_at, COALESCE(r.first_seen_at, r.held_at) AS arrived_at
+            FROM UNNEST(%s::smallint[]) AS s(source)
+            CROSS JOIN LATERAL (
+                SELECT starts_at, first_seen_at, held_at
+                FROM weather_centres_centrerunstate
+                WHERE source = s.source
+                  AND {icon_pred}
+                ORDER BY starts_at DESC
+                LIMIT 1
+            ) AS r
+        ),
         latest AS (
-            SELECT source, MAX(latest_at) AS latest_at
+            SELECT source, MAX(starts_at) AS latest_at
             FROM (
-                SELECT source, MAX(starts_at) AS latest_at
-                FROM runs
-                GROUP BY source
-                {icon_branch}
+                SELECT source, starts_at FROM latest_centre
+                UNION ALL
+                SELECT source, starts_at FROM latest_hosted
+                UNION ALL
+                SELECT i.source, i.starts_at
+                FROM latest_icon_state i
+                WHERE EXISTS (SELECT 1 FROM latest_centre c WHERE c.source = i.source)
             ) AS all_latest
             GROUP BY source
         ),
-        ranked AS (
-            SELECT
-                source,
-                cycle,
-                delay,
-                ROW_NUMBER() OVER (PARTITION BY source, cycle ORDER BY starts_at DESC) AS rn
-            FROM runs
-            WHERE delay >= INTERVAL '0' AND delay < %s
+        missing_expected AS MATERIALIZED (
+            SELECT e.*
+            FROM latest l
+            JOIN expected e
+              ON e.source = l.source
+             AND l.latest_at < e.starts_at
+        ),
+        missing_cycles AS (
+            SELECT DISTINCT source, cycle
+            FROM missing_expected
+            WHERE NOT dec_passed
+        ),
+        recent_delays AS (
+            SELECT c.source, c.cycle, r.delay
+            FROM missing_cycles c
+            CROSS JOIN LATERAL (
+                SELECT MIN(published_at) - starts_at AS delay
+                FROM weather_centres_centrerun
+                WHERE source = c.source
+                  AND gap = ''
+                  AND {primary}
+                  AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
+                GROUP BY starts_at
+                HAVING MIN(published_at) - starts_at >= INTERVAL '0'
+                   AND MIN(published_at) - starts_at < %s
+                ORDER BY starts_at DESC
+                LIMIT %s
+            ) AS r
+            WHERE c.source = ANY(%s::smallint[])
+            UNION ALL
+            SELECT c.source, c.cycle, r.delay
+            FROM missing_cycles c
+            CROSS JOIN LATERAL (
+                SELECT first_seen_at - starts_at AS delay
+                FROM weather_centres_centrerunstate
+                WHERE source = c.source
+                  AND first_seen_at IS NOT NULL
+                  {held_clause}
+                  AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
+                  AND first_seen_at - starts_at >= INTERVAL '0'
+                  AND first_seen_at - starts_at < %s
+                ORDER BY starts_at DESC
+                LIMIT %s
+            ) AS r
+            WHERE c.source = ANY(%s::smallint[])
         ),
         cycle_stats AS (
             SELECT
@@ -354,16 +436,12 @@ def _silence_ctes_sql(
                 cycle,
                 COUNT(*) AS valid_cnt,
                 ARRAY_AGG(delay ORDER BY delay DESC) AS desc_delays
-            FROM ranked
-            WHERE rn <= %s
+            FROM recent_delays
             GROUP BY source, cycle
         ),
         silent_src AS (
-            SELECT DISTINCT l.source
-            FROM latest l
-            JOIN expected e
-              ON e.source = l.source
-             AND l.latest_at < e.starts_at
+            SELECT DISTINCT e.source
+            FROM missing_expected e
             LEFT JOIN cycle_stats s
               ON s.source = e.source
              AND s.cycle = e.cycle
@@ -378,13 +456,20 @@ def _silence_ctes_sql(
                OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
         )
         """
-    ).format(runs=runs_sql, icon_branch=icon_branch)
+    ).format(primary=_PRIMARY_ARRIVAL_SQL, held_clause=held_clause, icon_pred=icon_pred)
     return ctes, [
         *expected,
-        *runs_params,
-        *icon_params,
+        centre_ids,
+        int(Source.WEATHERNEXT),
+        hosted_ids,
+        icon_ids,
+        int(Source.WEATHERNEXT),
         GAP_AFTER,
         HABIT_RUNS,
+        centre_ids,
+        GAP_AFTER,
+        HABIT_RUNS,
+        hosted_ids,
         HABIT_RUNS,
         HABIT_RUNS,
     ]
@@ -495,28 +580,6 @@ def watched_source_states(
     if not ordered:
         return []
     ctes_sql, ctes_params = _silence_ctes_sql(now, ordered, durable_hosted=True)
-    icon_latest_branch = (
-        sql.SQL(
-            """
-            UNION ALL
-            (
-                SELECT
-                    s.source,
-                    s.starts_at,
-                    COALESCE(s.first_seen_at, s.held_at) AS arrived_at,
-                    1 AS priority
-                FROM weather_centres_centrerunstate s
-                WHERE s.source = %s
-                  AND (s.first_seen_at IS NOT NULL OR s.held_at IS NOT NULL)
-                ORDER BY s.starts_at DESC
-                LIMIT 1
-            )
-            """
-        )
-        if Source.ICON in ordered
-        else sql.SQL("")
-    )
-    icon_latest_params: list[Any] = [int(Source.ICON)] if Source.ICON in ordered else []
     source_ids = [int(source) for source in ordered]
     statement = sql.SQL(
         """
@@ -524,16 +587,11 @@ def watched_source_states(
         arrived AS (
             SELECT DISTINCT ON (source) source, starts_at, arrived_at
             FROM (
-                (
-                    SELECT DISTINCT ON (source)
-                        source,
-                        starts_at,
-                        starts_at + delay AS arrived_at,
-                        0 AS priority
-                    FROM runs
-                    ORDER BY source, starts_at DESC
-                )
-                {icon_latest_branch}
+                SELECT source, starts_at, arrived_at, 0 AS priority FROM latest_centre
+                UNION ALL
+                SELECT source, starts_at, arrived_at, 0 AS priority FROM latest_hosted
+                UNION ALL
+                SELECT source, starts_at, arrived_at, 1 AS priority FROM latest_icon_state
             ) AS all_arrived
             ORDER BY source, starts_at DESC, priority ASC
         ),
@@ -575,10 +633,9 @@ def watched_source_states(
         LEFT JOIN unheld u ON u.source = w.source
         ORDER BY w.ord
         """
-    ).format(ctes=ctes_sql, icon_latest_branch=icon_latest_branch)
+    ).format(ctes=ctes_sql)
     params = [
         *ctes_params,
-        *icon_latest_params,
         source_ids,
         now - _SOURCE_DETAIL_WINDOW,
         OpenMeteoRoad.STORE.value,
