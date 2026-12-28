@@ -113,7 +113,7 @@ def test_figures_from_the_kept_past_equal_the_full_calculation(
 ) -> None:
     caplog.set_level("INFO")
     prepared_row = _prepare_at_night(monkeypatch)
-    assert (prepared_row.due_at, prepared_row.lease_expires_at) == (None, None)
+    assert (prepared_row.due_at, prepared_row.dispatched_at) == (None, None)
     assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 8
     # Without weather for the days ahead no forecast can judge the pasts yet.
     assert not kept_past.approved()
