@@ -113,6 +113,7 @@ def _save_outcome(
 
 def _succeed(job: OfficialScheduleJob) -> None:
     job.response_changed_at = None
+    job.repair_requested_at = None
     _save_outcome(job, EpiasJobStatus.SUCCEEDED, "")
 
 
@@ -381,14 +382,14 @@ def run_official_schedule_job(
         clock,
         lambda checked_at: _lease_row(lease, checked_at) is not None,
         recheck_requested_at=lease.job.recheck_requested_at,
-        refresh=lease.job.attempts == 1
-        and (lease.job.recheck_requested_at is not None or lease.job.repair_requested),
+        refresh=lease.job.attempts == 1 and lease.job.recheck_requested_at is not None,
         repair=bool(
-            lease.job.repair_requested
+            lease.job.repair_requested_at
             or lease.job.automatic_returns
             or lease.job.attempts > 1
             or lease.job.response_changed_at
         ),
+        repair_requested_at=lease.job.repair_requested_at,
         purpose="repair"
         if lease.job.recheck_requested_at
         else "daily"

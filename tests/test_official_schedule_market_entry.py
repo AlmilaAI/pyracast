@@ -1,13 +1,14 @@
 from collections.abc import Sequence
 from datetime import date
 
+import httpx
 import pytest
 from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.background.clock import Clock
-from pyracast.epias import EpiasCall, EpiasError, EpiasScheduleUnit, OfficialKgupDay
-from pyracast.metering import official_schedules
+from pyracast.epias import AUTH_URL, EpiasClient, EpiasScheduleUnit, OfficialKgupDay
+from pyracast.metering import official_acquisition, official_schedules
 from pyracast.metering.market_calls import UNIT_NOT_LISTED
 from pyracast.metering.models import (
     EpiasJobError,
@@ -16,6 +17,9 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_models import CONTRACT, OfficialRequest
+from pyracast.metering.official_publication_runtime import run_official_publication
+from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
     run_official_schedule_discovery,
@@ -42,7 +46,7 @@ from tests.support.domain import NOW, System
 from tests.support.job_states import await_official_schedule_publication
 from tests.support.metering import connect
 from tests.support.official_schedule import automatic_mapping
-from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, JobProvider
+from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, JobProvider, refused
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -212,31 +216,125 @@ def test_a_plant_entering_tomorrow_can_start_collection(
     assert run_official_schedule_job(job.pk, now=next_day)
 
 
-@pytest.mark.parametrize(
-    ("fault", "reason"),
-    [
-        ("changed-unit", EpiasJobError.PROVIDER_FAILURE),
-        ("incomplete-catalogue", EpiasJobError.RESPONSE_CHANGED),
-    ],
-)
-def test_a_catalogue_fault_stays_on_the_provider_failure_path(
+def test_a_changed_unit_stays_on_the_provider_failure_path(
     market: tuple[System, Plant, MarketHistory],
-    fault: str,
-    reason: EpiasJobError,
 ) -> None:
     system, plant, provider = market
     day = ENTRY - DAY
     mapping = automatic_mapping(system, plant, day, NOW, unit=UNIT)
-    if fault == "changed-unit":
-        provider.changed_days.add(day)
-    else:
-        provider.refusals["unit_check"] = EpiasError(
-            "invalid_epias_pagination", call=EpiasCall.UNIT_CHECK, received=True
-        )
+    provider.changed_days.add(day)
     job = mapping.collection_jobs.create(target_date=day, available_at=NOW)
 
     for _ in range(len(RETURN_PAUSES) + 1):
         assert not run_official_schedule_job(job.pk, now=job.available_at)
         job.refresh_from_db()
-    assert (job.status, job.last_error) == (EpiasJobStatus.FAILED, reason)
+    assert (job.status, job.last_error) == (EpiasJobStatus.FAILED, EpiasJobError.PROVIDER_FAILURE)
     assert provider.requests == []
+
+
+@pytest.mark.parametrize(
+    ("page", "reason"),
+    [
+        pytest.param({"total": 1, "hasNext": True}, EpiasJobError.RESPONSE_CHANGED, id="has-next"),
+        pytest.param({"total": 1, "totalPages": 2}, EpiasJobError.RESPONSE_CHANGED, id="two-pages"),
+        pytest.param({"total": 2}, EpiasJobError.RESPONSE_CHANGED, id="short-total"),
+        pytest.param(
+            {"total": 1, "hasNext": False, "totalPages": 1}, UNIT_NOT_LISTED, id="complete-omission"
+        ),
+    ],
+)
+def test_bulk_catalogue_requires_a_complete_answer_for_absence(
+    market: tuple[System, Plant, MarketHistory],
+    monkeypatch: pytest.MonkeyPatch,
+    page: dict[str, object],
+    reason: str,
+) -> None:
+    system, plant, provider = market
+    day = ENTRY - DAY
+    mapping = automatic_mapping(system, plant, day, NOW, unit=UNIT)
+    job = mapping.collection_jobs.create(target_date=day, available_at=NOW)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text="TGT-1-fixture")
+        assert request.url.path.endswith("/uevcb-list-bulk")
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": MOVED_UNIT.uevcb_id,
+                        "orgId": UNIT.organization_id,
+                        "eic": MOVED_UNIT.uevcb_eic,
+                    }
+                ],
+                "page": page,
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        api = EpiasClient(http, username="fixture-user", password="fixture-pass")  # noqa: S106
+        monkeypatch.setattr(provider, "bulk_schedule_units", api.bulk_schedule_units)
+        assert not run_official_schedule_job(job.pk, now=NOW)
+
+    job.refresh_from_db()
+    assert job.last_error == reason
+    requested = 0 if reason == UNIT_NOT_LISTED else 1
+    assert schedule_progress(plant, day, day).requested == requested
+    assert provider.requests == []
+
+
+def test_collection_refreshes_a_catalogue_saved_before_pagination_validation(
+    market: tuple[System, Plant, MarketHistory],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, provider = market
+    day = ENTRY - DAY
+    mapping = automatic_mapping(system, plant, day, NOW, unit=UNIT)
+    old = OfficialPublications(provider, official_acquisition.Acquisition(Clock(NOW)))
+    with monkeypatch.context() as patch:
+        patch.setattr(official_acquisition, "CATALOGUE_CONTRACT", CONTRACT)
+        assert old.bulk_schedule_units((UNIT.organization_id,), day)[0][1].id == MOVED_UNIT.uevcb_id
+
+    provider.entry = day
+    job = mapping.collection_jobs.create(target_date=day, available_at=NOW)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    assert mapping.receipts.filter(target_date=day, completeness="complete").exists()
+
+
+@pytest.mark.parametrize("failed_call", ["plant_list", "organization_list"])
+def test_one_backfill_refreshes_every_outstanding_catalogue_after_a_failure(
+    market: tuple[System, Plant, MarketHistory],
+    failed_call: str,
+) -> None:
+    system, plant, provider = market
+    day = ENTRY - DAY
+    mapping = automatic_mapping(system, plant, day, NOW, unit=UNIT)
+    job = mapping.collection_jobs.create(target_date=day, available_at=NOW)
+    assert not run_official_schedule_job(job.pk, now=NOW)
+    job.refresh_from_db()
+    assert job.last_error == UNIT_NOT_LISTED
+
+    repair_at = NOW + DAY
+    assert queue_official_schedule_backfill(system.admin, plant.pk, day, day, now=repair_at) == 1
+    provider.entry = day
+    provider.calls.clear()
+    provider.refusals[failed_call] = refused(failed_call, 503)
+    assert not run_official_schedule_job(job.pk, now=repair_at)
+    job.refresh_from_db()
+    request = OfficialRequest.objects.get(
+        product=failed_call, target_date=day, status=EpiasJobStatus.PENDING
+    )
+    assert job.status == EpiasJobStatus.PENDING
+
+    del provider.refusals[failed_call]
+    retry_at = max(job.available_at, request.available_at)
+    assert run_official_publication(request.pk, now=retry_at, client=provider)
+    assert run_official_schedule_job(job.pk, now=retry_at)
+    assert mapping.receipts.filter(target_date=day, completeness="complete").exists()
+    assert provider.requests == [day]
+    assert provider.calls.count((failed_call, day)) == 2
+    assert provider.calls.count(("unit_check", day)) == 1
+    if failed_call == "organization_list":
+        assert provider.calls.count(("plant_list", day)) == 1
+        assert provider.calls.count(("units_by_plant", day)) == 1

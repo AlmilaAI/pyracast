@@ -418,7 +418,7 @@ def retry_missed_official_schedules(actor: User, plant_id: int, *, now: datetime
     return jobs.filter(pk__in=locked).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
-        repair_requested=True,
+        repair_requested_at=now,
         last_error="",
         dispatched_at=None,
         available_at=now,
@@ -502,7 +502,7 @@ def queue_official_schedule_backfill(
     reset = existing.filter(pk__in=retry).update(
         status=EpiasJobStatus.PENDING,
         attempts=0,
-        repair_requested=True,
+        repair_requested_at=now,
         last_error="",
         dispatched_at=None,
         retry_until=None,
@@ -517,7 +517,7 @@ def queue_official_schedule_backfill(
         )
     ]
     for job in new:
-        job.repair_requested = True
+        job.repair_requested_at = now
     OfficialScheduleJob.objects.bulk_create(new, ignore_conflicts=True)
     return reset + len(new)
 
@@ -557,5 +557,6 @@ def request_official_schedule_recheck(
     job.dispatched_at = None
     job.retry_until = None
     job.recheck_requested_at = now
+    job.repair_requested_at = None
     job.save()
     return True

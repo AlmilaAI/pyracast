@@ -132,6 +132,7 @@ class SchedulePublication:
     purpose: str = "daily"
     months: PlanMonths | None = None
     retry_at: datetime | None = None
+    repair_requested_at: datetime | None = None
 
     def lock_permit(self) -> bool:
         return owns_permit(self.token, self.clock.now())
@@ -940,7 +941,7 @@ def collect_official_schedule(
             publication.token,
             publication.refresh,
             publication.repair,
-            observed_since=publication.recheck_requested_at,
+            observed_since=publication.recheck_requested_at or publication.repair_requested_at,
         )
         if publication
         else Acquisition(Clock(timezone.now()), refresh=refresh)

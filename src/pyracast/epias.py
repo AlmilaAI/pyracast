@@ -618,9 +618,14 @@ def _catalog_rows(payload: dict[str, object]) -> list[object]:
     items = payload.get("items")
     if not isinstance(items, list) or len(items) > 100_000:
         raise EpiasError("invalid_epias_schema")
-    page = payload.get("page")
-    if page is not None and _integer(_object(page).get("total")) != len(items):
-        raise EpiasError("invalid_epias_pagination")
+    if (page := payload.get("page")) is not None:
+        metadata = _object(page)
+        if (
+            _integer(metadata.get("total")) != len(items)
+            or metadata.get("hasNext")
+            or _integer(metadata.get("totalPages", 1)) > 1
+        ):
+            raise EpiasError("invalid_epias_pagination")
     return items
 
 

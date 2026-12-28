@@ -57,6 +57,7 @@ from pyracast.metering.official_schedule_policy import (
 )
 
 logger = logging.getLogger(__name__)
+CATALOGUE_CONTRACT = "catalogue_complete_v2"
 GAPS = ("epias_official_schedule_partial", "unpublished_data")
 IDENTITY = "epias_schedule_identity_mismatch"
 CONFLICT = "epias_revision_conflict"
@@ -161,6 +162,8 @@ def abandon(row: OfficialRequest, now: datetime) -> None:
 def _reusable_result(row: OfficialRequest, repair: bool, observed_since: datetime | None) -> bool:
     if row.status != "succeeded":
         return not repair
+    if row.resource_id is None and row.contract_version != CATALOGUE_CONTRACT:
+        return False
     return (
         observed_since is None
         or OfficialAttempt.objects.filter(
@@ -322,6 +325,7 @@ def _store(
     editions = OfficialEdition.objects.filter(scope_key=row.scope_key)
     latest = editions.order_by("-edition_number").first()
     digest = evidence.content_hash
+    contract = CONTRACT if resource is not None else CATALOGUE_CONTRACT
     if (
         evidence.revision
         and editions.filter(provider_revision_token=evidence.revision)
@@ -334,12 +338,14 @@ def _store(
         latest.content_sha256,
         latest.provider_revision_token,
         latest.coherence_proof,
-    ) == (digest, evidence.revision, evidence.proof):
+        latest.contract_version,
+    ) == (digest, evidence.revision, evidence.proof, contract):
         edition = latest
     else:
         edition = OfficialEdition.objects.create(
             resource=resource,
             product=row.product,
+            contract_version=contract,
             scope_key=row.scope_key,
             target_date=row.target_date,
             edition_number=latest.edition_number + 1 if latest else 1,
@@ -355,6 +361,7 @@ def _store(
             retrieved_at=evidence.retrieved_at,
             attempt=attempt,
         )
+    row.contract_version = contract
     OfficialReceipt.objects.create(edition=edition, attempt=attempt, observed_at=now)
     OfficialIncident.objects.filter(scope_key=row.scope_key, status="open").update(
         status="resolved", resolved_at=now, resolved_by_attempt=attempt, resolved_by_edition=edition
