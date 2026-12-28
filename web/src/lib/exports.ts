@@ -334,6 +334,11 @@ export function outagesExport(
                 "number",
                 (row) => recordedCell(row.available_dc_mw, displayUnits.scale),
             ],
+            [
+                "grid_limit_mw",
+                "number",
+                (row) => recordedCell(row.grid_limit_mw, displayUnits.scale),
+            ],
             ["notes", "text", (row) => row.notes],
         ],
         outages,

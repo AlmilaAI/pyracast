@@ -428,6 +428,17 @@ function lossState(
             ? format.date(row.starts_at, timezone)
             : format.time(row.starts_at, timezone)
     ).replaceAll(" ", "\u00a0");
+    if (row.effect === "grid_limit")
+        return row.grid_limit_mw === 0
+            ? t("noExportState", { since })
+            : t("gridState", {
+                  since,
+                  power: format.recordedQuantityScaled(
+                      row.grid_limit_mw,
+                      units.ac_power,
+                      units.scale,
+                  ),
+              });
     if (row.effect === "plant_stopped") return t("stoppedState", { since });
     return row.effect === "stations_out"
         ? t("stationsState", {
@@ -520,6 +531,7 @@ function ranOverQuestion(
     const time = format.time(row.ends_at, timezone).replaceAll(" ", "\u00a0");
     if (row.effect === "plant_stopped")
         return t("countedRunningQuestion", { time });
+    if (row.effect === "grid_limit") return t("gridEndQuestion", { time });
     if (row.effect === "reduced_capacity")
         return t("countedBackPanelsQuestion", { time });
     return inline
@@ -539,6 +551,7 @@ function askedQuestion(row: OutageRow) {
 }
 
 function confirmLabel(row: OutageRow, question: OpenLossQuestion) {
+    if (row.effect === "grid_limit") return "limitLifted";
     if (question === "meter_contradiction") return "allReturned";
     if (question === "ran_over")
         return row.effect === "plant_stopped"
@@ -554,6 +567,7 @@ function stillLabel(row: OutageRow, question: OpenLossQuestion) {
             return row.stations_out.length > 1 ? "noneReturned" : "stillOut";
         return "stillSo";
     }
+    if (row.effect === "grid_limit") return "stillSo";
     if (question === "ran_over") return "stillOut";
     return row.effect === "stations_out" ? "stillOut" : "stillSo";
 }

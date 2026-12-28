@@ -166,6 +166,7 @@ class IncidentChange(models.Model):
     effect = models.CharField(max_length=20, choices=OutageEffect, blank=True)
     stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
     available_dc_mw = models.FloatField(null=True)
+    grid_limit_mw = models.FloatField(null=True)
     applied_revision = models.ForeignKey(
         "incidents.IncidentRevision", on_delete=models.PROTECT, null=True
     )
@@ -218,6 +219,7 @@ class IncidentChange(models.Model):
                     effect="",
                     stations_out=[],
                     available_dc_mw__isnull=True,
+                    grid_limit_mw__isnull=True,
                 )
                 | Q(action__in=INCIDENT_EDITS) & effect_shape(),
                 name="%(class)s_effect_shape_chk",

@@ -1,38 +1,36 @@
 # The forecast method
 
-A plant's hourly generation, estimated from several Open-Meteo weather models and fitted to its own meter
-readings. `src/pyracast/forecast_method/` holds the calculation; when and from which data a forecast is issued
-is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
+`src/pyracast/forecast_method/` estimates hourly generation from Open-Meteo models and plant
+readings. [Forecast issuance](flows/forecast-issuance.md) covers timing and inputs.
 
 ## Conventions
-- The method is a pure calculation: it imports no other part of Pyracast, reads no clock and gives the same
-  result for the same inputs. A change to a released figure requires a new version. Past issues keep theirs.
-  A change that leaves every figure bit for bit equal registers no version.
-- It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
-  horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
-  Others are refused by [one named status](flows/forecast-issuance.md).
-- Days are plant-local, so daylight-saving days have 23 or 25 hours; the plant facts apply per day.
-- Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
-  method calculates hourly, delivery follows the plant's, and market periods follow the contract.
-- The DC of a past day is the capacity in service: the capacity rows scaled by that day's recorded partial
-  outages (`pyracast.incidents.capacity_in_service`); a forecast day is of the whole plant,
-  [less what is out](#a-part-of-the-plant-out). Meter
-  hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
-  are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
-  `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (the known one) and `inverter_capacity_mw` on `ac_generation`.
-- Meter hours of an unrecorded [proven stop](flows/full-stops.md), dim hours beside it included, are left out
-  once a later reading shows production, unless a battery or another source feeds the meter
-  (`src/pyracast/method_forecasts/standing_hours.py`). Zeros of a plant that a person says was running are
-  left out at once, and only that answer recomputes. An hour corrected to production is learnt.
-- `measurement_basis` is not dated, so changing the meter point re-caps the whole history.
-- All arrays share one power cap; clipping per inverter (around 1%) is not modelled.
-- Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
-- A day that lacks members or history returns no hours and a status naming why
-  (`src/pyracast/forecast_method/open_blend.py`). No forecast is issued from the physical chain alone: the
-  meter history must reach the level thresholds (`pyracast.forecast_method.levels.MIN_METER_DAYS`,
-  `MIN_METER_HOURS`, with the `METER_LAG_DAYS` lag). The analog and
-  low-sun boundary is `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE` of the target day's cap, for that
-  day and its history; each historical day keeps its own cap for fitting, clipping, censoring and inversion.
+- The calculation has no clock or Pyracast dependencies. Identical inputs give identical figures.
+  Only changes affecting released figures require a new version. Past issues keep theirs.
+- Dated layouts (`pyracast.forecast_method.contract.DatedLayout`) support fixed and horizontal
+  single-axis arrays (`pyracast.forecast_method.contract.PanelArray`). Other layouts receive
+  [one refusal status](flows/forecast-issuance.md).
+- Days follow plant time, including 23- and 25-hour daylight-saving days. Each reading
+  retains its 15-, 30- or 60-minute interval. Calculation is hourly. Plant settings determine
+  delivery intervals and contracts determine market periods.
+- Historical DC reflects equipment in service (`pyracast.incidents.capacity_in_service`).
+  Forecast the whole plant [then apply losses](#a-part-of-the-plant-out).
+  Learn from equipment losses and unknown effects. For net export, exclude hours overlapping a
+  grid limit even with positive production, but retain readings for age. Exclude full stops, planned ones only
+  during hours without production.
+- After production resumes, exclude unrecorded [proven stops](flows/full-stops.md) and adjacent
+  dim hours unless storage or another source feeds the meter
+  (`src/pyracast/method_forecasts/standing_hours.py`). A confirmed running plant's false zeros
+  are excluded immediately and trigger recomputation. Corrections to positive production count.
+- `pyracast.plants.layout.method_cap_mw` caps all arrays together each day. Net export uses
+  the lower known export or inverter limit. AC generation uses inverter capacity.
+  Changing the undated `measurement_basis` recaps all history. Individual inverter clipping
+  (around 1%) is unmodelled.
+- Night power is zero. Missing daylight estimates stay missing. Insufficient members or history
+  yield a status without hours (`src/pyracast/forecast_method/open_blend.py`).
+  Issuance requires `pyracast.forecast_method.levels.MIN_METER_DAYS` and `MIN_METER_HOURS`
+  after `METER_LAG_DAYS`. The analog and low-sun boundary uses the target cap times
+  `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE` throughout history. Fitting, clipping,
+  censoring and inversion use each day's own cap.
 
 ## Levels and blend
 - Each weather model gets its own level fitted against meter energy; their mean has equal weights. An
@@ -45,14 +43,20 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 - An issued day records its hours after each step (`pyracast.forecast_method.contract.DayStages`).
 
 ## A part of the plant out
-An hour with a recorded partial loss keeps as much of the whole plant's forecast W as of its base, so a plant cut at
-its cap loses less than its panels: `min(R, W × L / B)`, B the mean of `min(u, cap)`, L of `min(f × u, R)`
-(`src/pyracast/shared_correction/part_out.py`).
+For whole-plant forecast W and uncapped base steps u, let `B = mean(min(u, cap))`.
+Let f be the panel share in service and R the cap. With stations out, reduce R to at most
+the remaining inverter AC or, if unknown, the remaining station share of the cap.
 
-- u are the base's steps before the cap; f is the share of panels in service; R the cap, with stations out at most
-  the inverter AC in service or, with none on record, their share off the cap.
-- Where the cap cuts nothing or the base is under 1 % of it, it is `min(R, f × W)`.
-- Other hours stay bit for bit. Full outages are laid over the result.
+- Equipment leaves `P = min(R, W × mean(min(f × u, R)) / B)`
+  (`src/pyracast/shared_correction/part_out.py`). Without clipping or with B below 1% of
+  the cap, use `min(R, f × W)`.
+- On net export, allocate the equipment forecast to quarters before applying any grid
+  limits. Keep an hour or quarter exactly when no limit overlaps its daylight. This
+  includes any energy the equipment forecast allocated to a dark quarter.
+- In each affected quarter spread each equipment piece over its lit seconds. Clip the
+  power to the equipment capacity and the lowest grid maximum in force on each span.
+  Take the lesser of the original energy and the sum delivered. Sum the four quarters
+  for the hour. Issue, return trials and stop replay use the same delivered pieces.
 - The issue keeps the whole plant's day (`stages["whole_plant"]`) for
   [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows).
 

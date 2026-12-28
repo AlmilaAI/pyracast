@@ -16,6 +16,7 @@ type IncidentKind = components["schemas"]["IncidentKindEnum"];
 const EFFECT_FIELDS = {
     stations_out: "stations_out",
     available_dc_mw: "reduced_capacity",
+    grid_limit_mw: "grid_limit",
 } as const satisfies Record<string, Effect>;
 
 // Outage fields that forecast calculations read; updates changing only other fields do not change forecasts.
@@ -25,6 +26,7 @@ const FORECAST_FIELDS = [
     "ends_at",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
 ] as const;
 
 const INCIDENT_FIELDS = [
@@ -35,6 +37,7 @@ const INCIDENT_FIELDS = [
     "effect",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
     "notes",
 ] as const;
 
@@ -111,7 +114,7 @@ export function IncidentProposal({
         if (value === null || value === undefined)
             return name === "ends_at" ? t("ongoing") : MISSING;
         if (typeof value === "number")
-            return name === "available_dc_mw"
+            return name === "available_dc_mw" || name === "grid_limit_mw"
                 ? format.recordedScaled(value, units.scale)
                 : format.recorded(value);
         if (typeof value !== "string") return value.join(", ") || MISSING;
@@ -148,11 +151,15 @@ export function IncidentProposal({
                                 ? t("starts")
                                 : field === "ends_at"
                                   ? t("ends")
-                                  : field === "available_dc_mw"
-                                    ? t("available_dc_mw", {
-                                          unit: units.dc_power,
+                                  : field === "grid_limit_mw"
+                                    ? t("grid_limit_mw", {
+                                          unit: units.ac_power,
                                       })
-                                    : t(field);
+                                    : field === "available_dc_mw"
+                                      ? t("available_dc_mw", {
+                                            unit: units.dc_power,
+                                        })
+                                      : t(field);
                         return (
                             <div key={field}>
                                 <dt>{fieldLabel}</dt>

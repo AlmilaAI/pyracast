@@ -1646,10 +1646,14 @@ export interface components {
          * @description * `plant_stopped` - plant_stopped
          *     * `stations_out` - stations_out
          *     * `reduced_capacity` - reduced_capacity
+         *     * `grid_limit` - grid_limit
          * @enum {string}
          */
         CountedOutageEffectEnum:
-            "plant_stopped" | "stations_out" | "reduced_capacity";
+            | "plant_stopped"
+            | "stations_out"
+            | "reduced_capacity"
+            | "grid_limit";
         /**
          * @description * `add` - add
          *     * `correct` - correct
@@ -1697,6 +1701,8 @@ export interface components {
             stations_out: number[];
             /** Format: double */
             available_dc_mw: number | null;
+            /** Format: double */
+            grid_limit_mw?: number;
         };
         /**
          * @description * `configuration_unavailable` - Configuration Unavailable
@@ -2120,6 +2126,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            day_outages?: components["schemas"]["DayOutageOutput"][];
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
@@ -2415,6 +2422,8 @@ export interface components {
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
+            grid_limit_mw?: number | null;
+            /** Format: double */
             available_dc_mw?: number | null;
             id: number;
             revision: number;
@@ -2460,6 +2469,8 @@ export interface components {
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
+            grid_limit_mw?: number | null;
+            /** Format: double */
             available_dc_mw?: number | null;
             stations?: components["schemas"]["StatedStationsInput"];
             /** @default false */
@@ -2479,6 +2490,8 @@ export interface components {
             ends_at?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
+            /** Format: double */
+            grid_limit_mw?: number | null;
             /** Format: double */
             available_dc_mw?: number | null;
         };
@@ -2518,6 +2531,8 @@ export interface components {
             readonly stations_out: number[];
             /** Format: double */
             readonly available_dc_mw: number | null;
+            /** Format: double */
+            readonly grid_limit_mw: number | null;
             declared_configuration_id: number;
             readonly status: components["schemas"]["IncidentStatusEnum"];
             /** Format: date-time */
@@ -2561,6 +2576,8 @@ export interface components {
             readonly stations_out: number[];
             /** Format: double */
             readonly available_dc_mw: number | null;
+            /** Format: double */
+            readonly grid_limit_mw: number | null;
             declared_configuration_id: number;
             readonly status: components["schemas"]["IncidentStatusEnum"];
             /** Format: date-time */
@@ -2628,6 +2645,8 @@ export interface components {
             ends_at?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
+            /** Format: double */
+            grid_limit_mw?: number | null;
             /** Format: double */
             available_dc_mw?: number | null;
             stations?: components["schemas"]["StatedStationsInput"];
@@ -3134,6 +3153,8 @@ export interface components {
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
+            grid_limit_mw?: number | null;
+            /** Format: double */
             available_dc_mw?: number | null;
             stations?: components["schemas"]["StatedStationsInput"];
             /** @default false */
@@ -3184,11 +3205,16 @@ export interface components {
          * @description * `plant_stopped` - Plant stopped
          *     * `stations_out` - Inverter stations out
          *     * `reduced_capacity` - Less panel capacity in service
+         *     * `grid_limit` - Grid limit
          *     * `unknown` - Effect unknown
          * @enum {string}
          */
         OutageEffectEnum:
-            "plant_stopped" | "stations_out" | "reduced_capacity" | "unknown";
+            | "plant_stopped"
+            | "stations_out"
+            | "reduced_capacity"
+            | "grid_limit"
+            | "unknown";
         /**
          * @description * `yellow` - Yellow
          *     * `red` - Red
@@ -5058,6 +5084,8 @@ export interface components {
             readonly stations_out: number[];
             /** Format: double */
             readonly available_dc_mw: number | null;
+            /** Format: double */
+            readonly grid_limit_mw: number | null;
             declared_configuration_id: number;
             readonly status: components["schemas"]["IncidentStatusEnum"];
             /** Format: date-time */

@@ -17,6 +17,9 @@ and `src/pyracast/plants/`.
 - Incoming solar energy (kWh/m²) is never electrical generation (MWh).
 
 ## Plant power limit
+- A temporary [grid maximum](FORECAST_METHOD.md#a-part-of-the-plant-out) in AC MW can be zero.
+  It clips net export after equipment losses and leaves provider data, panel DC, inverter AC and
+  the permanent method cap intact.
 - Forecasts and their outage scenarios clip at `pyracast.plants.layout.method_cap_mw`
   ([FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None`, and
   on `ac_generation` an unknown inverter capacity or an export limit below it.

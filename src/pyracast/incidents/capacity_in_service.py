@@ -33,7 +33,13 @@ WHOLE_HOUR = gettext_lazy("Choose a whole hour.")
 
 def partial_outages(evidence: Iterable[IncidentEvidence]) -> tuple[PartialOutage, ...]:
     return tuple(
-        PartialOutage(row.starts_at, row.ends_at, frozenset(row.stations_out), row.available_dc_mw)
+        PartialOutage(
+            row.starts_at,
+            row.ends_at,
+            frozenset(row.stations_out),
+            row.available_dc_mw,
+            grid_limit_mw=row.grid_limit_mw,
+        )
         for row in evidence
         if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS
     )

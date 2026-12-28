@@ -28,7 +28,7 @@ from pyracast.metering.models import (
     MeterWithdrawal,
     carries_reading,
 )
-from pyracast.plants.incident_policy import excludes_meter_hours
+from pyracast.plants.incident_policy import excludes_meter_hours, for_meter
 from pyracast.plants.intervals import (
     SUPPORTED_INTERVAL_MINUTES,
     merge_spans,
@@ -853,7 +853,7 @@ def select_configuration_meter(
     )
     outages = meter_outages(
         plant_id,
-        tuple(row for row in incidents if excludes_meter_hours(row)),
+        tuple(row for row in for_meter(incidents, active_basis) if excludes_meter_hours(row)),
         cutoff,
         configurations[-1].timezone,
         capacity=capacity,

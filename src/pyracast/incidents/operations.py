@@ -26,6 +26,8 @@ from pyracast.incidents.capacity_in_service import (
 from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
+    EQUIPMENT_EFFECTS,
+    GRID_LIMIT_KINDS,
     PARTIAL_EFFECTS,
     WHOLE_PLANT_EFFECTS,
     ContradictionResolution,
@@ -55,7 +57,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.stop_checks import open_loss_changed
@@ -80,6 +82,7 @@ def _snapshot(row: PlantIncident, *, stated_at: datetime | None = None) -> dict[
         "effect": row.effect,
         "stations_out": list(row.stations_out),
         "available_dc_mw": row.available_dc_mw,
+        "grid_limit_mw": row.grid_limit_mw,
         "declared_configuration_id": row.declared_configuration_id,
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
         **({"stated_at": stated_at.isoformat()} if stated_at is not None else {}),
@@ -102,7 +105,11 @@ def lock_incident_plant(
 
 def partial_outage(row: PlantIncident) -> PartialOutage:
     return PartialOutage(
-        row.starts_at, row.ends_at, frozenset(row.stations_out), row.available_dc_mw
+        row.starts_at,
+        row.ends_at,
+        frozenset(row.stations_out),
+        row.available_dc_mw,
+        grid_limit_mw=row.grid_limit_mw,
     )
 
 
@@ -141,6 +148,7 @@ INCIDENT_VALUES = frozenset(
         "effect",
         "stations_out",
         "available_dc_mw",
+        "grid_limit_mw",
     }
 )
 PLANNING_DAYS = 14
@@ -154,11 +162,13 @@ def _recorded_values(row: PlantIncident) -> dict[str, Any]:
 
 
 def _validate(values: dict[str, Any], now: datetime, zone: ZoneInfo) -> None:
+    values.setdefault("grid_limit_mw", None)
     if values.keys() != INCIDENT_VALUES:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED)
     _validate_period(values, now, zone)
     _validate_text(values)
     _validate_effect(values)
+    _validate_grid_limit(values)
 
 
 def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -> None:
@@ -274,6 +284,22 @@ def _validate_effect(values: dict[str, Any]) -> None:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="available_dc_mw")
 
 
+def _validate_grid_limit(values: Mapping[str, Any]) -> None:
+    limit = values["grid_limit_mw"]
+    if values["effect"] != OutageEffect.GRID_LIMIT:
+        if limit is not None:
+            raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="grid_limit_mw")
+        return
+    if values["kind"] not in GRID_LIMIT_KINDS:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="kind")
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int | float)
+        or not 0 <= limit < float("inf")
+    ):
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="grid_limit_mw")
+
+
 def _validate_end(start: datetime, end: datetime) -> None:
     if end.utcoffset() is None:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="ends_at")
@@ -288,6 +314,7 @@ FORECAST_AFFECTING_INCIDENT_FIELDS = (
     "effect",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
 )
 
 
@@ -321,7 +348,7 @@ def _write(
         starts.add(previous[0])
         effects.add(previous[3])
     partial_changed = forecast_changed and bool(effects.intersection(PARTIAL_EFFECTS))
-    if partial_changed:
+    if forecast_changed and effects.intersection(EQUIPMENT_EFFECTS):
         # Losses are weighed together, so what is out in one record decides about the others too.
         PartialLossContradiction.objects.filter(plant=plant, resolved_at__isnull=True).update(
             resolved_at=now,
@@ -340,7 +367,7 @@ def _write(
             plant.forecast_updates_dirty_since = now
         if wake and actor is not None:
             request_forward_forecast_update(plant.pk)
-    if forecast_changed and effects.intersection(WHOLE_PLANT_EFFECTS):
+    if forecast_changed and effects.intersection((*WHOLE_PLANT_EFFECTS, OutageEffect.GRID_LIMIT)):
         whole_plant_record_changed(plant.pk, min(starts), now)
     return row
 
@@ -445,6 +472,11 @@ def prepare_incident(
     now = timezone.now()
     zone = ZoneInfo(plant.region.timezone)
     _validate(values, now, zone)
+    if values["effect"] == OutageEffect.GRID_LIMIT and (
+        plant.current_configuration is None
+        or plant.current_configuration.measurement_basis != MeasurementBasis.NET_EXPORT
+    ):
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="effect")
     if values["starts_at"] != row.starts_at:
         _refuse_start_before_production(
             values["starts_at"], plant.current_configuration or configuration, zone
@@ -500,6 +532,7 @@ def _create(
     *,
     wake: bool = True,
 ) -> PlantIncident:
+    values.setdefault("grid_limit_mw", None)
     previous = _replay(actor, plant, key, values)
     if previous is not None:
         return previous

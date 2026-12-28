@@ -14,6 +14,7 @@ from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
+from pyracast.plants.incident_policy import for_meter
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import Plant, plant_is_update_eligible
 from pyracast.regions.delivery import last_shown_day
@@ -112,6 +113,7 @@ def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
         effect=OutageEffect(row.effect),
         stations_out=tuple(row.stations_out),
         available_dc_mw=row.available_dc_mw,
+        grid_limit_mw=row.grid_limit_mw,
         declared_configuration_id=row.declared_configuration_id,
         cancelled_at=row.cancelled_at,
         planned=row.planned,
@@ -186,8 +188,8 @@ def _partial_change_span(
         return capacity.row.dc_capacity_mw, cap_mw, capacity.part_in_service(cap_mw)
 
     try:
-        before_tl = capacity_timeline(before_rows, partial_outages(before), zone)
-        after_tl = capacity_timeline(after_rows, partial_outages(after), zone)
+        before_tl = capacity_timeline(before_rows, partial_outages(for_meter(before, basis)), zone)
+        after_tl = capacity_timeline(after_rows, partial_outages(for_meter(after, basis)), zone)
         before_slices = before_tl.slices(start, end)
         after_slices = after_tl.slices(start, end)
     except ValueError:
@@ -252,6 +254,8 @@ def incident_forecast_impact(  # noqa: C901
     before_rows = tuple(before_capacity) if before_capacity is not None else cap_rows
     zone = plant.region.timezone
     basis = config.measurement_basis
+    before_incidents = for_meter(before_incidents, basis)
+    after_incidents = for_meter(after_incidents, basis)
     today = now.astimezone(ZoneInfo(zone)).date()
 
     issues = list(

@@ -258,8 +258,10 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     assert outages["A2"].value == "=SUM(A1:A2) inverter trip"
     assert outages["A2"].data_type == "s"
     assert outages["A2"].number_format == "@"
-    assert outages["I2"].value == "+49 123 check breaker"
-    assert outages["I2"].data_type == "s"
+    assert outages["I1"].value == "Grid limit (MW AC)"
+    assert outages["I2"].value is None
+    assert outages["J2"].value == "+49 123 check breaker"
+    assert outages["J2"].data_type == "s"
 
     # Plant sheet carries facts, forecast note, capacity steps, and licence/sales history.
     plant_sheet = wb["Plant"]

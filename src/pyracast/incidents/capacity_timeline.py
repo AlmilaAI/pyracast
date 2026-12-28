@@ -29,6 +29,7 @@ class PartialOutage:
     recorded_by_system: bool = False
     # Read from the production data; a person's open record stays open until a person ends it.
     inferred_return_at: datetime | None = None
+    grid_limit_mw: float | None = None
 
     def __post_init__(self) -> None:
         if self.inferred_return_at is None:
@@ -134,7 +135,11 @@ class CapacityInService:
         if self.stations_out:
             ac_mw = self.inverter_ac_mw
             limit_mw = self._left_by_stations(cap_mw) if ac_mw is None else min(cap_mw, ac_mw)
-        return PartInService(self.dc_mw / self.row.dc_capacity_mw, limit_mw)
+        grid = min(
+            (loss.grid_limit_mw for loss in self.losses if loss.grid_limit_mw is not None),
+            default=None,
+        )
+        return PartInService(self.dc_mw / self.row.dc_capacity_mw, limit_mw, grid)
 
     def _checked_weights(self) -> dict[int, float]:
         weights = _station_weights(self.row)

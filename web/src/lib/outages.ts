@@ -6,7 +6,9 @@ type Period = components["schemas"]["PeriodInput"];
 
 // A partial effect leaves part of the plant in service and changes the forecast itself.
 export const isPartial = (effect: Effect | "" | undefined) =>
-    effect === "stations_out" || effect === "reduced_capacity";
+    effect === "grid_limit" ||
+    effect === "stations_out" ||
+    effect === "reduced_capacity";
 
 // While it stays open, a loss that changes the forecast is checked with the plant.
 export const isCheckedLoss = (effect: Effect | "" | undefined) =>

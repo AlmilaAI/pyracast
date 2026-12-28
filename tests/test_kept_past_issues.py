@@ -1429,6 +1429,90 @@ def test_outage_update_takes_kept_past_without_reading_weather_history(
     assert latest_v2[AFTER] == "selection"
 
 
+def test_grid_limit_updates_reuse_the_past_and_match_full_calculation(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.test import Client
+
+    from pyracast.method_forecasts import forecast_update_runtime
+    from pyracast.orchestration import background
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    monkeypatch.setattr(background, "make_broker", lambda **_: StubBroker())
+    client = Client()
+    client.force_login(User.objects.get(username=_MEMBER_TOMORROW))
+    scope = f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}/plants/{plant.pk}"
+    url = f"{scope}/outages/"
+    original = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    assert original.payloads
+
+    def deliver(number: int, source: str) -> dict[date, MethodIssueVersion]:
+        jobs = ForecastUpdateState.objects.filter(plant=plant).order_by("pk")
+        for job_id in jobs.values_list("pk", flat=True):
+            forecast_update_runtime.deliver_forecast_update(job_id, bypass_admission=True)
+        assert not jobs.exists()
+        rows = MethodIssueVersion.objects.filter(plant=plant, version_number=number).select_related(
+            "issue"
+        )
+        versions = {row.issue.target_date: row for row in rows}
+        assert {day: row.diagnostics.get("past") for day, row in versions.items()} == dict.fromkeys(
+            (TODAY, TOMORROW, AFTER), source
+        )
+        return versions
+
+    def check_update(number: int) -> float:
+        # Roll back the full calculation so both paths see the same pending jobs and revisions.
+        with transaction.atomic():
+            KeptPast.objects.filter(plant=plant).delete()
+            full = deliver(number, "missing")
+            transaction.set_rollback(True)
+        kept = deliver(number, "kept")
+        for day, row in kept.items():
+            assert row.incident_revision_ids == full[day].incident_revision_ids
+            assert row.inputs == full[day].inputs
+            assert row.steps == full[day].steps
+            assert row.stages == full[day].stages
+            assert set(row.payloads) == {"15", "60"}
+            assert row.payloads == full[day].payloads
+        return float(kept[TOMORROW].payloads["60"]["energy_mwh"])
+
+    now = REFERENCE + 40 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    payload = {
+        "kind": "grid",
+        "title": "",
+        "effect": "grid_limit",
+        "starts_at": (now - 10 * MINUTE).isoformat(),
+        "grid_limit_mw": 1,
+    }
+    created = client.post(url, payload, content_type="application/json")
+    assert created.status_code == 201, created.content
+    limited = check_update(1)
+
+    now += MINUTE
+    detail = f"{url}{created.json()['id']}/"
+    changed = client.put(
+        detail,
+        payload | {"expected_revision": 1, "grid_limit_mw": 0},
+        content_type="application/json",
+    )
+    assert changed.status_code == 200, changed.content
+    stopped = check_update(2)
+
+    now += MINUTE
+    ended = client.post(
+        f"{detail}resolve/",
+        {"expected_revision": 2, "ends_at": now.isoformat()},
+        content_type="application/json",
+    )
+    assert ended.status_code == 200, ended.content
+    restored = check_update(3)
+    assert 0 <= stopped < limited < restored
+    assert restored == original.payloads["60"]["energy_mwh"]
+
+
 def test_outage_update_rolls_back_before_first_version_and_recalculates_in_full_once(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:

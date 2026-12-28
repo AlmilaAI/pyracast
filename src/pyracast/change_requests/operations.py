@@ -238,7 +238,14 @@ def submit_incident(
             "action": action,
             "incident": incident_id,
             "expected_revision": expected_revision,
-            "values": values,
+            # Older proposals had no grid field. A blank retry has the same identity.
+            "values": values
+            if values is None
+            else {
+                name: value
+                for name, value in values.items()
+                if name != "grid_limit_mw" or value is not None
+            },
             "ends_at": ends_at,
             "reason": reason,
         }

@@ -272,6 +272,14 @@ for (const language of ["tr", "en"] as const) {
                 plant,
                 titles.map((title, index) => ({
                     ...outage,
+                    ...(index >= 2
+                        ? {
+                              kind: "grid",
+                              effect: "grid_limit",
+                              available_dc_mw: null,
+                              grid_limit_mw: index === 2 ? 0 : 24.999,
+                          }
+                        : { grid_limit_mw: null }),
                     title,
                     ends_at: index === 1 ? "2026-08-06T12:30:00Z" : null,
                     notes: index ? "" : '=HYPERLINK("x")\nline two',
@@ -283,7 +291,13 @@ for (const language of ["tr", "en"] as const) {
         );
         expect(rows.slice(1).map((row) => row[0])).toEqual(titles);
         expect(rows[1]?.[4]).toBeNull();
-        expect(rows[1]?.[8]).toBe('=HYPERLINK("x")\nline two');
+        expect(rows.slice(1).map((row) => row[8])).toEqual([
+            null,
+            null,
+            0,
+            24.999,
+        ]);
+        expect(rows[1]?.[9]).toBe('=HYPERLINK("x")\nline two');
     });
 
     test(`the plant settings sample lists name and value under each other in ${language}`, async () => {

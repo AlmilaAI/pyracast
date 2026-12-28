@@ -88,7 +88,7 @@ def test_a_repeated_hour_stays_a_date_and_names_its_offset() -> None:
 
 def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_cell() -> None:
     sheet = _sheet("outages-tr")
-    typed = [sheet.cell(row, 1) for row in range(2, 6)] + [sheet["I2"]]
+    typed = [sheet.cell(row, 1) for row in range(2, 6)] + [sheet["J2"]]
     assert [cell.value for cell in typed] == [
         "=1+1",
         "+90 555",
@@ -99,5 +99,6 @@ def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_ce
     assert {cell.data_type for cell in typed} == {"s"}
     assert {cell.number_format for cell in typed} == {"@"}
     assert sheet["E2"].value is None
+    assert [sheet[f"I{row}"].value for row in range(2, 6)] == [None, None, 0, 24.999]
     retrospective = _sheet("retrospective-tr")
     assert retrospective["D2"].number_format == "#,##0.000"

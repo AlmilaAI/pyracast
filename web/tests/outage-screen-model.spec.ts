@@ -39,6 +39,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         effect,
         stations_out: [],
         available_dc_mw: null,
+        grid_limit_mw: null,
         status,
         declared_configuration_id: 31,
         created_at: "2026-11-09T08:10:00Z",

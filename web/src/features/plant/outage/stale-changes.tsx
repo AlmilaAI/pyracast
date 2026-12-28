@@ -22,6 +22,7 @@ const FIELD_LABELS = {
     effect: "capacityImpact",
     stations_out: "stationsLegend",
     available_dc_mw: "availablePanelDCCapacityMW",
+    grid_limit_mw: "gridLimit",
     notes: "notes",
 } as const satisfies Record<OutageField, string>;
 
@@ -57,6 +58,12 @@ export function StaleChanges({
         if (field === "effect") return label("OutageEffect", outage.effect);
         if (field === "stations_out")
             return outage.stations_out.join(", ") || MISSING;
+        if (field === "grid_limit_mw")
+            return format.recordedQuantityScaled(
+                outage.grid_limit_mw,
+                units.ac_power,
+                units.scale,
+            );
         const value = outage.available_dc_mw;
         return value === null
             ? MISSING

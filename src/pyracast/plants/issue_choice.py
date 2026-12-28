@@ -15,7 +15,7 @@ from pyracast.plants.compared_hours import (
     common_interval_minutes,
     curtailed_hours,
 )
-from pyracast.plants.day_overlays import Overlays, overlays_by_day
+from pyracast.plants.day_overlays import Overlays, known_by_day
 from pyracast.plants.false_zeros import without_false_zeros
 from pyracast.plants.forecast_selection import (
     ForecastOption,
@@ -131,6 +131,7 @@ def scored_day_actuals(
     zone_name: str,
     resolution_minutes: int,
     compatible_plan_intervals: Collection[IntervalKey] | None = None,
+    limits: Overlays = (),
 ) -> dict[IntervalKey, Decimal]:
     """Exact Decimal actual MWh over daylight intervals at `resolution_minutes`, without outages
     and curtailed hours.
@@ -158,7 +159,7 @@ def scored_day_actuals(
             (s_start.astimezone(UTC), s_end.astimezone(UTC) if s_end is not None else None)
             for s_start, s_end in excluded_spans
         ),
-        *curtailed_hours(norm_slots, day_start),
+        *curtailed_hours(norm_slots, day_start, limits),
     )
     step = timedelta(minutes=resolution_minutes)
     actuals: dict[IntervalKey, Decimal] = {}
@@ -270,6 +271,7 @@ class PastDay:
     plan_day: bool
     linked: bool
     plan_hours: Mapping[IntervalKey, Decimal]
+    limits: Overlays = ()
 
     @property
     def picked(self) -> ForecastOption | None:
@@ -298,7 +300,16 @@ def past_days(
     if production is None:
         read = native_production_days(plant, min(days), max(days), now)
         production = {row.date: row for row in read.days}
-    overlays = overlays_by_day(plant, days, now, production) if found.has_incidents else {}
+    overlays: dict[date, Overlays] = {}
+    limits: Overlays = ()
+    if found.has_incidents:
+        overlays, known = known_by_day(plant, days, now, production)
+        if (
+            known.losses
+            and plant.current_configuration
+            and plant.current_configuration.measurement_basis == "net_export"
+        ):
+            limits = tuple(row for row in known.losses if row.grid_limit_mw is not None)
     production = without_false_zeros(plant, production, found.false_zeros, overlays)
     plan_hours = plans.hours(days) if with_plan_hours else {}
 
@@ -309,6 +320,8 @@ def past_days(
         mornings = tuple(option for option in pool if option.of_the_morning)
         measured = production.get(day) or NativeProductionDay(day, (), None, False, ())
         stops = overlays.get(day, ())
+        bounds = local_day_bounds(day, plant.region.timezone)
+        restricted = tuple(row for row in limits if row.overlaps(*bounds))
         planned = plan_hours.get(day, {})
         plan_day = plans.filed(day)
         resolution = day_selection_resolution(measured, mornings, plan_day=plan_day)
@@ -318,6 +331,7 @@ def past_days(
             zone_name=plant.region.timezone,
             resolution_minutes=resolution,
             compatible_plan_intervals=planned,
+            limits=restricted,
         )
         pick = pick_past_day(mornings, scored_actuals, mode=mode, resolution_minutes=resolution)
         judged[day] = PastDay(
@@ -327,6 +341,7 @@ def past_days(
             resolution_minutes=resolution,
             production=measured,
             overlays=stops,
+            limits=restricted,
             plan_day=plan_day,
             linked=plans.linked(day),
             plan_hours=planned,

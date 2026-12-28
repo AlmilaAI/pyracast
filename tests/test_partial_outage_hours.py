@@ -916,3 +916,43 @@ def test_change_request_approved_after_estimated_end_keeps_ran_over_question(
     past_outage = PlantIncident.objects.exclude(pk=approved.pk).get(plant=read.plant)
     past_states = open_loss_states_for_incidents(read.plant, [past_outage], _at(TODAY, 12, 10))
     assert past_outage.pk not in past_states
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_grid_limit_question_agrees_on_page_and_in_saved_mail(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, ended: bool
+) -> None:
+    from pyracast.notifications.presentation import open_loss_prompts
+    from pyracast.notifications.report_data import serialize_open_loss_prompt
+
+    read = _plant_10(series_reads, monkeypatch)
+    response = _post_outage(
+        read,
+        kind="grid",
+        effect="grid_limit",
+        stations_out=[],
+        starts_at=_at(TODAY, 9).isoformat(),
+        ends_at=_at(TOMORROW, 10).isoformat() if ended else None,
+        grid_limit_mw=0,
+    )
+    assert response.status_code == 201, response.json()
+    morning = _at(TOMORROW, 11)
+    monkeypatch.setattr(timezone, "now", lambda: morning)
+    [row] = read.read("outages")["results"]
+    expected = "ran_over" if ended else "still_so"
+    assert row["open_loss_question"] == expected
+    [prompt] = open_loss_prompts_known_at(read.plant.pk, morning, ZONE)
+    stored = serialize_open_loss_prompt(prompt)
+    assert stored["question"] == expected
+    assert stored["grid_limit_mw"] == 0
+    with translation.override("en"):
+        shown = format_open_loss_prompt(
+            open_loss_prompts([stored]),
+            display_units_for(14.0, "licensed"),
+            ForecastMail("", "", "", "", "", ""),
+            timezone=ZONE,
+            today=TOMORROW,
+        )
+    lines = shown["text_loss_lines"]
+    assert isinstance(lines, list)
+    assert ("Has the grid limit been lifted?" if ended else "No export") in lines[0]

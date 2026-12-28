@@ -2,13 +2,13 @@
 import { useLocale, useTranslations } from "next-intl";
 import {
     formatClock,
+    shiftDay,
     formatShortDay,
     plantDay,
     turkishClockDative,
     turkishClockLocative,
 } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { addDays, dayAfter } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import { usePlantUnits } from "@/ui/plant-units";
 import styles from "./day-outages.module.css";
@@ -61,75 +61,80 @@ export function formatDayOutageLines(
     },
 ): string[] {
     if (!outages.length) return [];
-    const today = plantDay(timezone, 0, new Date(asOf));
+    const nowDate = new Date(asOf);
+    const today = plantDay(timezone, 0, nowDate);
+    const tomorrow = plantDay(timezone, 1, nowDate);
+    const yesterday = plantDay(timezone, -1, nowDate);
     const isTr = locale.startsWith("tr");
     const dayWord = (day: string) =>
         day === today
             ? t("dayTodayWord")
-            : day === dayAfter(today)
+            : day === tomorrow
               ? t("dayTomorrowWord")
-              : day === addDays(today, -1)
+              : day === yesterday
                 ? t("dayYesterdayWord")
                 : formatShortDay(locale, day, today, "long");
 
-    return [
-        ...new Set(
-            outages.map((item) => {
-                const subject =
-                    item.effect === "plant_stopped"
-                        ? t("dayOutageFull")
-                        : item.effect === "stations_out"
-                          ? t("dayOutageStations", {
-                                count: item.stations_out.length,
-                                numbers: formatStationNumbers(
-                                    item.stations_out,
-                                    locale,
-                                ),
-                            })
-                          : t("dayOutagePanels", {
-                                panels:
-                                    item.available_dc_mw != null
-                                        ? format.panelPower(
-                                              item.available_dc_mw,
-                                              units,
-                                          )
-                                        : "",
-                            });
-                const startDay = plantDay(
-                    timezone,
-                    0,
-                    new Date(item.starts_at),
-                );
-                const startClock = formatClock(item.starts_at, timezone);
-                let when: string;
-                if (!item.ends_at) {
-                    const since = `${dayWord(startDay)} ${startClock}${isTr ? `${turkishClockLocative(startClock)}n` : ""}`;
-                    when = t("dayOutageOpen", { since });
-                } else {
-                    const endDay = plantDay(
-                        timezone,
-                        0,
-                        new Date(item.ends_at),
-                    );
-                    const endClock = formatClock(item.ends_at, timezone);
-                    if (startClock === "00:00" && endClock === "00:00") {
-                        when =
-                            endDay === dayAfter(startDay)
-                                ? dayWord(startDay)
-                                : `${dayWord(startDay)} – ${dayWord(addDays(endDay, -1))}`;
-                    } else if (startDay === endDay) {
-                        when = `${dayWord(startDay)} ${startClock}–${endClock}`;
-                    } else if (startDay < date && endClock !== "00:00") {
-                        const until = `${dayWord(endDay)} ${endClock}${isTr ? turkishClockDative(endClock) : ""}`;
-                        when = t("dayOutageUntil", { until });
-                    } else {
-                        when = `${dayWord(startDay)} ${startClock} – ${dayWord(endDay)} ${endClock}`;
-                    }
-                }
-                return `${subject}: ${when}`;
-            }),
-        ),
-    ];
+    const lines = new Set<string>();
+    for (const item of outages) {
+        const subject =
+            item.effect === "plant_stopped"
+                ? t("dayOutageFull")
+                : item.effect === "stations_out"
+                  ? t("dayOutageStations", {
+                        count: item.stations_out.length,
+                        numbers: formatStationNumbers(
+                            item.stations_out,
+                            locale,
+                        ),
+                    })
+                  : item.effect === "grid_limit"
+                    ? item.grid_limit_mw === 0
+                        ? t("noExport")
+                        : t("gridLimit", {
+                              power: format.recordedQuantityScaled(
+                                  item.grid_limit_mw,
+                                  units.ac_power,
+                                  units.scale,
+                              ),
+                          })
+                    : t("dayOutagePanels", {
+                          panels:
+                              item.available_dc_mw != null
+                                  ? format.panelPower(
+                                        item.available_dc_mw,
+                                        units,
+                                    )
+                                  : "",
+                      });
+        const startDay = plantDay(timezone, 0, new Date(item.starts_at));
+        const startClock = formatClock(item.starts_at, timezone);
+        let when: string;
+        if (!item.ends_at) {
+            const since = `${dayWord(startDay)} ${startClock}${isTr ? `${turkishClockLocative(startClock)}n` : ""}`;
+            when = t("dayOutageOpen", { since });
+        } else {
+            const endDay = plantDay(timezone, 0, new Date(item.ends_at));
+            const endClock = formatClock(item.ends_at, timezone);
+            if (startClock === "00:00" && endClock === "00:00") {
+                when =
+                    endDay === shiftDay(startDay, 1)
+                        ? dayWord(startDay)
+                        : `${dayWord(startDay)} – ${dayWord(shiftDay(endDay, -1))}`;
+            } else if (startDay === endDay) {
+                when = `${dayWord(startDay)} ${startClock}–${endClock}`;
+            } else if (startDay < date && endClock !== "00:00") {
+                const until = `${dayWord(endDay)} ${endClock}${isTr ? turkishClockDative(endClock) : ""}`;
+                when = t("dayOutageUntil", { until });
+            } else {
+                when = `${dayWord(startDay)} ${startClock} – ${dayWord(endDay)} ${endClock}`;
+            }
+        }
+        lines.add(`${subject}: ${when}`);
+    }
+    if (outages.some((item) => item.effect === "grid_limit"))
+        lines.add(t("gridCheck"));
+    return [...lines];
 }
 
 export function DayOutages({

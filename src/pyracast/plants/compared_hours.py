@@ -11,6 +11,7 @@ from pyracast.plants.intervals import Span, tile_exact
 from pyracast.plants.models import ObservationQuality
 
 if TYPE_CHECKING:
+    from pyracast.incidents.evidence import IncidentEvidence
     from pyracast.plants.production import NativeSlot
 
 
@@ -113,7 +114,9 @@ def actual_interval_decimal(
     return total, provisional
 
 
-def curtailed_hours(slots: Sequence[NativeSlot], day_start: datetime) -> tuple[Span, ...]:
+def curtailed_hours(
+    slots: Sequence[NativeSlot], day_start: datetime, limits: Sequence[IncidentEvidence] = ()
+) -> tuple[Span, ...]:
     """The hours of the day with a reading marked as curtailed, whole even when only a quarter is:
     the hours left out are then the same at 15 and at 60 minutes."""
     hour = timedelta(hours=1)
@@ -123,6 +126,11 @@ def curtailed_hours(slots: Sequence[NativeSlot], day_start: datetime) -> tuple[S
         for slot in slots
         if slot.effective is not None and slot.effective["quality"] == ObservationQuality.CURTAILED
     }
+    if limits:
+        hours = {first + (slot.starts_at.astimezone(UTC) - first) // hour * hour for slot in slots}
+        starts.update(
+            start for start in hours if any(row.overlaps(start, start + hour) for row in limits)
+        )
     return tuple((start, start + hour) for start in sorted(starts))
 
 

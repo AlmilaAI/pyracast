@@ -19,13 +19,13 @@ import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
 import { needsLongerFile, planColumn } from "../day-forecast";
 import { DayOutages } from "./day-outages";
-import { forecastQuery } from "./return-hour-trial";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
 import { OldProductionRecordNotice } from "./old-production-record";
 import {
     dayFigure,
+    selectedFigureQuery,
     forecastDataLine,
     forecastUpdateState,
     shownForecastTime,
@@ -88,12 +88,10 @@ function ForecastExport({
                     region_id: plant.regionId,
                     plant_id: forecast.plant_id ?? plant.id,
                 },
-                query: forecastQuery(
+                query: selectedFigureQuery(
                     forecast,
                     result.resolution_minutes === 15 ? 15 : 60,
-                    forecast.forecast_update?.showing_as_issued
-                        ? { as_issued: true }
-                        : undefined,
+                    forecast.forecast_update?.showing_as_issued,
                 ),
             });
             const fallback = forecastExportFilename(
@@ -304,9 +302,7 @@ export function ForecastSummary({
     const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
     const dayOutages = forecast.day_outages ?? [];
     const hasPartialDayOutage = dayOutages.some(
-        (item) =>
-            item.effect === "stations_out" ||
-            item.effect === "reduced_capacity",
+        (item) => item.effect !== "plant_stopped",
     );
     return (
         <>

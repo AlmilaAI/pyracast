@@ -186,6 +186,7 @@ def _create_outage(
     notes: str = "",
     stations_out: list[int] | None = None,
     available_dc_mw: float | None = None,
+    grid_limit_mw: float | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "kind": kind,
@@ -196,6 +197,7 @@ def _create_outage(
         "effect": effect,
         "stations_out": stations_out or [],
         "available_dc_mw": available_dc_mw,
+        "grid_limit_mw": grid_limit_mw,
     }
     response = fixture.client.post(fixture.url(), payload, content_type="application/json")
     assert response.status_code == 201, response.content
@@ -482,8 +484,15 @@ def test_the_notices_ask_the_database_no_more_for_more_outages(
 
     _create_outage(f, starts_at=_day(6, 10), ends_at=_day(6, 11))
     one = asked()
-    for hour in range(12, 17):
-        _create_outage(f, starts_at=_day(6, hour), ends_at=_day(6, hour + 1))
+    for hour in range(12, 21):
+        _create_outage(
+            f,
+            kind="maintenance",
+            effect="grid_limit",
+            grid_limit_mw=25,
+            starts_at=_day(6, hour),
+            ends_at=_day(6, hour + 1),
+        )
     assert asked() == one
 
 
@@ -939,3 +948,52 @@ def test_failing_dbp_computation_logs_and_leaves_list_whole(
     assert outage["id"] in rows
     assert "dbp_notice" not in rows[outage["id"]]
     assert any("dbp_notice_failed" in record.message for record in caplog.records)
+
+
+def test_dispatch_never_adds_to_technical_loss(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    site = _six_stations("dispatch")
+    instruction = _create_outage(site, kind="grid", effect="grid_limit", grid_limit_mw=0)
+    fault = _create_outage(site, kind="fault", effect="grid_limit", grid_limit_mw=30)
+    records = _list_by_id(site)
+    assert records[instruction["id"]].get("dbp_notice") is None
+    notice = records[fault["id"]]["dbp_notice"]
+    assert notice["certainty"] == "required"
+    assert notice["overlaps"] is False
+    assert _rows(notice["rows"]) == [(START_2027, None, 30, 30)]
+    _create_outage(site, kind="maintenance", effect="stations_out", stations_out=[1, 2, 3, 4])
+    assert _rows(_notice(site, fault)["rows"]) == [(START_2027, None, 20, 40)]
+
+
+def test_grid_proposal_keeps_zero_through_approval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _make_plant("grid_proposal")
+    proposer = User.objects.create_user(username="grid_proposer")
+    Membership.objects.create(user=proposer, tenant=f.system.tenant)
+    tenant, admin = f.system.tenant.pk, Member(f.system.member)
+    request = submit_incident(
+        Member(proposer),
+        tenant,
+        f.system.region.pk,
+        f.plant.pk,
+        action="create",
+        idempotency_key=uuid4(),
+        values={
+            "kind": "grid",
+            "title": "",
+            "notes": "",
+            "starts_at": _day(6, 10),
+            "ends_at": _day(6, 13),
+            "effect": "grid_limit",
+            "stations_out": [],
+            "available_dc_mw": None,
+            "grid_limit_mw": 0,
+        },
+    )
+    detail = request_detail(admin, tenant, request.pk)
+    assert not PlantIncident.objects.filter(plant=f.plant).exists()
+    approve_request(admin, tenant, request.pk, review_fingerprint=detail["review_fingerprint"])
+    record = PlantIncident.objects.get(plant=f.plant)
+    assert record.grid_limit_mw == 0
+    assert record.planned is False
+    assert _list_by_id(f)[record.pk]["grid_limit_mw"] == 0

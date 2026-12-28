@@ -349,6 +349,23 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
         curtailed_hour=11,
     )
 
+    noon = local_day_bounds(d_normal, MARKET_ZONE.key)[0] + 12 * HOUR
+    create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.FAULT,
+        title="",
+        notes="",
+        starts_at=noon + timedelta(minutes=20),
+        ends_at=noon + timedelta(minutes=21),
+        effect=OutageEffect.GRID_LIMIT,
+        grid_limit_mw=25,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
     # Day -2 (Nov 7): partial outage entered AFTER 09:00 D-1 (the Plant C trap -> NO saving!)
     d_late_outage = _seed_day_data(read, mapping, -2, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
     start_late, end_late = local_day_bounds(d_late_outage, MARKET_ZONE.key)
@@ -424,10 +441,10 @@ def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesRe
 
     by_day = {row["date"]: row for row in body["days"]}
 
-    # Day -1: compared hours + 1 curtailed hour; hour 10:00 (real zero) is compared!
+    # Both the marked reading and the one-minute grid limit exclude a whole hour.
     normal_row = by_day[d_normal.isoformat()]
-    assert normal_row["not_calculated_by_reason"] == {"curtailed": 1}
-    assert normal_row["compared_hours"] == len(normal_row["hours"]) - 1
+    assert normal_row["not_calculated_by_reason"] == {"curtailed": 2}
+    assert normal_row["compared_hours"] == len(normal_row["hours"]) - 2
     zero_hour = next(
         h
         for h in normal_row["hours"]

@@ -6,7 +6,7 @@ import { forecastIssue } from "./support/forecast-series";
 import { instant } from "./support/test";
 import { savedDatabase } from "./support/worker-database";
 import { loadScript, SCOPE } from "./support/worker-script";
-import { defaultDisplayUnits } from "./support/workspace";
+import { defaultDisplayUnits, unlicensed800KwUnits } from "./support/workspace";
 
 const WORKER = "../public/app/sw.js";
 const NOW = instant.getTime();
@@ -43,6 +43,7 @@ const STALE_PHRASES = [
 async function renderOfflineDay(
     language: "en" | "tr",
     overrides: Record<string, unknown>,
+    displayUnits = defaultDisplayUnits,
 ) {
     const database = savedDatabase({
         records: {
@@ -63,7 +64,7 @@ async function renderOfflineDay(
                     openedAt: NOW - 2 * HOUR,
                     attemptedAt: NOW - 3 * HOUR,
                     refreshedAt: NOW - 3 * HOUR,
-                    displayUnits: defaultDisplayUnits,
+                    displayUnits,
                 },
             ],
             days: [
@@ -291,4 +292,38 @@ test("fresh full-stop offline record suppresses whole-plant-in-service assumptio
     });
     expect(fullStopPartial).toContain("Apart from the recorded full outage");
     expect(fullStopPartial).toContain("60 MWp of panel capacity in service");
+});
+
+test("saved grid limits retain zero export and the lifting time", async () => {
+    for (const language of ["tr", "en"] as const) {
+        for (const units of [defaultDisplayUnits, unlicensed800KwUnits]) {
+            const html = await renderOfflineDay(
+                language,
+                {
+                    day_outages: [0, 24.999, 0.004].map((grid_limit_mw) => ({
+                        effect: "grid_limit",
+                        starts_at: "2026-11-11T10:00:00Z",
+                        ends_at: "2026-11-11T13:00:00Z",
+                        grid_limit_mw,
+                    })),
+                },
+                units,
+            );
+            expect(html).toContain(
+                language === "tr" ? "Veriş yok" : "No export",
+            );
+            expect(html).not.toContain(
+                language === "tr"
+                    ? "Şebeke sınırı Veriş yok"
+                    : "Grid limit No export",
+            );
+            const label = language === "tr" ? "Şebeke sınırı" : "Grid limit";
+            for (const amount of [24.999, 0.004]) {
+                expect(html).toContain(
+                    `${label} ${(amount * units.scale).toLocaleString(language)} ${units.scale === 1 ? "MW" : "kW"} AC`,
+                );
+            }
+            expect(html).toContain("13:00");
+        }
+    }
 });

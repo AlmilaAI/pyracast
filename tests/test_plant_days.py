@@ -105,6 +105,7 @@ FORECAST_DAY = {
     "partial",
     "affected",
     "outage_unknown",
+    "day_outages",
     "full_stop",
     "rows",
     "updated_at",
@@ -224,6 +225,7 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "partial": partial,
         "affected": affected,
         "outage_unknown": outage_unknown,
+        "day_outages": read["day_outages"],
         "full_stop": bool(
             scenario is not None
             and scenario["status"] in {"estimated", "planned"}
@@ -496,10 +498,20 @@ def test_an_outage_day_carries_its_affected_figures(
         assert affected[9] > outage["rows"][9]["mwh"]
         assert outage["outage_unknown"] is False
         assert outage["full_stop"] is True
+        assert outage["day_outages"] == [
+            {
+                "effect": "plant_stopped",
+                "starts_at": (start + timedelta(hours=9, minutes=15)).astimezone(UTC).isoformat(),
+                "ends_at": None,
+                "stations_out": [],
+                "available_dc_mw": None,
+            }
+        ]
     else:
         assert outage["affected"]["total_mwh"] is None
         assert outage["outage_unknown"] is True
         assert outage["full_stop"] is False
+        assert outage["day_outages"] == []
         assert affected[10] is None
     assert days[TODAY - timedelta(days=2)]["affected"] is None
     assert {row["affected_mwh"] for row in days[TODAY - timedelta(days=2)]["rows"]} == {None}
@@ -536,6 +548,7 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "partial": False,
         "affected": None,
         "outage_unknown": False,
+        "day_outages": [],
         "full_stop": False,
         "rows": [],
         "updated_at": None,
@@ -971,6 +984,9 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
             "issued_at",
             "weather_arrived_at",
             "status",
+            "effect",
+            "stations_out",
+            "available_dc_mw",
             "starts_at",
             "ends_at",
         }

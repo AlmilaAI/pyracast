@@ -41,6 +41,8 @@ from pyracast.notifications.report_notes import (
     assumed_state_line,
     back_in_service_lines,
     figure_columns,
+    grid_lines,
+    grid_text,
     other_figure_name,
     panels_text,
     since_day_text,
@@ -174,7 +176,7 @@ def _previous_total(
 
 
 def _notes(day: ReportDay, shown: Figure, units: DisplayUnits, space: str) -> list[str]:
-    notes = []
+    notes = [line.replace(NBSP, space) for line in grid_lines(day, units)]
     if shown.outage == "included":
         notes.append(
             _("Includes the planned full outage.")
@@ -221,6 +223,8 @@ def _station_subject(prompt: OpenLossPrompt) -> str:
 
 
 def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
+    if prompt.grid_limit_mw is not None:
+        return grid_text(prompt.grid_limit_mw, units)
     if prompt.effect == OutageEffect.STATIONS_OUT:
         return _("%(stations)s out") % {"stations": _station_subject(prompt)}
     if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
@@ -319,6 +323,8 @@ def _stated_end_text(prompt: OpenLossPrompt, timezone: str | None) -> str:
 
 
 def _ran_over_partial_line(prompt: OpenLossPrompt, timezone: str | None) -> str:
+    if prompt.effect == OutageEffect.GRID_LIMIT:
+        return _("Has the grid limit been lifted?")
     by_day = prompt.stated_end is None or _ended_at_midnight(prompt, timezone)
     moment = "" if by_day else _stated_end_text(prompt, timezone)
     if prompt.effect == OutageEffect.REDUCED_CAPACITY:

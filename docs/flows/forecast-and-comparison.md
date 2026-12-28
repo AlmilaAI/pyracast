@@ -11,28 +11,27 @@
 - Missing current or future forecasts show ordered prerequisites.
 - While a plant's [delivery is off](forecast-email.md#settings), the last visible day is the later of
   the first day off and yesterday.
-- Today and later keep `live_selection` over live options, intraday too, and show update state
-  (`Updating`, `Updated`, or the failure with the shown time); while updating, copy and Excel wait for
-  the new figure (with an override once late or unreachable), and only scheduled retries send
-  `Retry-After`.
-- Past days (`D < plant today`) in Comparison, Forecast, saved days and `best_selection` share one
-  selection (`past_days` in `src/pyracast/plants/issue_choice.py`): only
-  [morning](forecast-issuance.md) day-before forecasts (`>= D − 1` in plant time, before first
-  daylight) covering every scored interval at the day's resolution compete by smallest absolute energy error sum (1 Wh; newest wins
-  ties; no older fallback; manual reads offer later rounds). Forecast shows Comparison's hours on past days, except chosen or as-issued versions.
+- Today and later use `live_selection`, including intraday issues. Show `Updating`, `Updated` or
+  failure with the displayed time. Copy and Excel wait during updates unless late or unreachable.
+  Only scheduled retries send `Retry-After`.
+- For past plant days, Comparison, Forecast, saved days and `best_selection` use `past_days`
+  (`src/pyracast/plants/issue_choice.py`). Only [morning](forecast-issuance.md) forecasts from
+  D−1 until first daylight covering every scored interval at that day's resolution compete.
+  Minimize summed absolute energy errors to 1 Wh. Newest wins ties. Never fall back further.
+  Manual reads offer later rounds. Forecast uses Comparison's hours except for chosen or
+  as-issued versions.
 - Past plan days (`Europe/Istanbul`, licensed on `D` or linked by official KGÜP on `D`;
   `src/pyracast/plants/plan_source.py`) compare hourly using day-before forecasts committed and updated before 15:30 on D−1, without fallback (`no_forecast_before_1530`).
 - A past day without a [holding live forecast](retrospective-values.md) shows its estimate, marked as
   calculated afterwards, else an older live forecast.
-- Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
-  unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
-  frozen scenario. An outage of
-  unknown effect changes no forecast.
-- Beside an outage day's forecast stands at most one other figure, shared by page, mail,
-  saved days and files (`src/pyracast/method_forecasts/other_figure.py`): “If the outage ends” while an open one runs,
-  “If the outage goes on” where one ends by day's end, else “Without an outage”. Plans stay in the first two.
-  Forecast lists each outage counted that day and, where the file offers return-hour choices, loads
-  `/forecast/return-hours/` on demand for a local trial without writing, mailing or recalculating.
+- Apply coherent committed `MethodIssueVersion` rows (latest before 15:30 for past plans).
+  Overlay full stops and unknown effects at read time. Unknown effects preserve figures.
+  `as_issued=true` returns the immutable `MethodIssue` and frozen scenario.
+- Page, mail, saved days and files share one alternative at most
+  (`src/pyracast/method_forecasts/other_figure.py`). Show “If the outage ends” for open outages,
+  “If the outage goes on” for those ending by day's end, otherwise “Without an outage”.
+  The first two retain plans. Forecast lists counted outages and loads `/forecast/return-hours/`
+  on demand for the file's return-hour choices. Trials neither write, mail nor recalculate.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
   loss and omits the basis line.
@@ -46,7 +45,9 @@
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
   workbooks (`src/pyracast/plants/comparison_workbook.py`); a row's difference is that of its shown figures. Comparison
   shows every role only interval energy errors (`MWh`/`kWh`, never daily errors or costs).
-- Intervals in full stops or unknown-effect outages (`outage=true`) and hours with a reading marked curtailed
+- Online and saved days show the grid maxima counted by the issue. A trial lift leaves the plan
+  untouched. The selected planning column includes all 24 hours, with zero at night.
+- Intervals in full stops or unknown-effect outages (`outage=true`) and hours with a grid limit or a reading marked curtailed
   (`curtailed=true`, the whole hour even for one quarter) stay visible
   without differences and leave scored sums and the closest forecast's choice; so do
   [false zeros](full-stops.md), shown as missing production. Partial unknown-effect days compare normally. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else

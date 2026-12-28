@@ -1,17 +1,19 @@
-# Solar plants on the Turkish power market: who files what, when, and what an error costs
+# Turkish solar market deadlines and error costs
 
-Read 27 December 2026. Correct the page when a rule changes. D = delivery day, H = start of the delivery hour, Turkish local time, every day of the year. What a plant earns, who uses a forecast and the trade's words: [PLANTS.md](PLANTS.md).
+Reviewed 27 December 2026. D means delivery day and H the hour's start, every day in Turkish local time.
+[PLANTS.md](PLANTS.md) covers earnings, users and terminology.
 
 ## The day of each kind of plant
 | Plant | Sells | Files plan and capacity | Can still correct on D | Carries the error |
 |---|---|---|---|---|
-| Licensed, sells itself | Own desk: day-ahead offers by D-1 12:30, bilateral notices by 17:00, intraday from 18:00 | Itself, D-1 15:30 | Sale until H−60 min, plan until H−30 min | The plant; in a balance group the group nets part of the imbalance |
-| Licensed up to 100 MW, through an aggregator | The aggregator, same hours | The aggregator, same hours | The aggregator, same hours; the plant tells it every fault at once | The aggregator; the plant as their contract says |
-| Unlicensed on distribution, first ten years | Nobody: the surplus is bought at a set price. No aggregator may take it | Incumbent supplier, pooled | Nobody at the plant | Supplier; deviation may be deducted from the owner |
-| Unlicensed on distribution, after ten years | Not by itself; an aggregator may take the surplus | Supplier or aggregator, pooled | Nobody at the plant | As above, or the aggregator |
-| Unlicensed on transmission | As its ten-year row | The owner, D-1 15:30 | Unknown: the text gives updates to licence holders | The owner: deviation beyond its band |
+| Licensed, sells directly | Desk offers by D-1 12:30, bilateral notices by 17:00, intraday from 18:00 | Plant, D-1 15:30 | Sales H−60 min, plan H−30 min | Plant, subject to balance-group netting |
+| Licensed up to 100 MW through aggregator | Aggregator, same hours | Aggregator, same hours | Aggregator, same hours. Report every fault immediately | Aggregator, plant per contract |
+| Unlicensed distribution, first ten years | Fixed-price surplus purchase, aggregation prohibited | Incumbent supplier, pooled | Nobody onsite | Supplier, possible owner deduction |
+| Unlicensed distribution, later | No direct sale. An aggregator may take the surplus | Supplier or aggregator, pooled | Nobody onsite | As above or aggregator |
+| Unlicensed transmission | Same ten-year rules | Owner, D-1 15:30 | Unclear, updates specify licence holders | Owner beyond deviation band |
 
-A plant in YEKDEM or YEKA keeps the day of its row [DUY] 69, [AGG] 2, 5, 8, 9, [LÜY] 24(5). When an aggregator wants a plant's forecast is in no public source: promise no hour.
+YEKDEM and YEKA follow their row [DUY] 69, [AGG] 2, 5, 8, 9, [LÜY] 24(5).
+Aggregator forecast deadlines are unpublished. Confirm them before promising a time.
 
 ## Clock
 | Time | Event | Source |
@@ -27,16 +29,36 @@ A plant in YEKDEM or YEKA keeps the day of its row [DUY] 69, [AGG] 2, 5, 8, 9, [
 | **H − 30 min** | Last KGÜP update, with or without a trade; earlier frozen by an instruction or a place on the constraint list | [DUY] 69(1), 71(3) |
 | Next month, 11th / 15th | Preliminary / final settlement, the final on the next working day | [DUY] 132/A |
 
-The regulation still prints 11:30, 16:00 and two hours for offers, notices and gate; EPİAŞ moved them. From 1 January 2027, when TEİAŞ's own systems keep its reserve purchase from ending by 10:30, EPİAŞ moves offers to as late as 14:15 and final prices to 15:45; 15:30 stays [DUY] 50(2).
+EPİAŞ superseded the printed offer, notice and gate deadlines (11:30, 16:00 and two hours).
+From 1 January 2027, if TEİAŞ system delays prevent reserve procurement by 10:30, offers may
+close as late as 14:15 and final prices follow by 15:45. The 15:30 deadline stands [DUY] 50(2).
 
 Trade and money are hourly. Only the balancing market turns to 15 minutes, not before 1 January 2028 [DEC5].
 
+## A temporary export limit
+A site records the confirmed maximum AC MW still allowed at the connection. A YAT instruction can
+describe a change in output ([DUY 73](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=74)).
+Percentage control can refer to power then available ([Grid annex E.18.3](https://www.epias.com.tr/wp-content/uploads/2017/05/TE%C4%B0A%C5%9E_duyuru.pdf#page=10)).
+Neither a reduction, a percentage, a public notice nor a meter reading establishes that maximum.
+The limit alone establishes neither instructed energy nor a revised EAK.
+
+For fault and maintenance notices count the lower of otherwise available AC and the technical
+ceiling. Leave dispatch instructions out of this calculation even during a fault. The filer still
+checks whether the news itself calls for disclosure, including changes and cancellations
+([DBP] §§3–4 and annex 1, [EPDK guide, example 20](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
+
 ## When capacity is lost
-1. At once: a plant behind an aggregator tells it, and does so for every size, because the aggregator counts its portfolio and files from there [TR] 7(6). A plant on transmission tells TEİAŞ of a forced loss [GRID] 56; a balancing unit (solar by choice) phones the operator, then enters it on TPYS [DUY] 71/A.
-2. From 1 January 2027: notice on EPİAŞ's inside-information platform (DBP, web form) **within one hour**, nights and holidays too: MW, start, expected end, cause, then every change. Due from 30 MW at one plant or 50 MW over a portfolio; below that only if it is inside information. Until it is out, no trade on the news; the text prints no exemption for buying back the lost output [DBP] [TR] 7, 8.
-3. Then, if less will come than was sold, buy back intraday, for hours whose gate is open: this alone lowers the imbalance.
-4. Lower the KGÜP, traded or not, for hours more than 30 minutes ahead: this alone lowers the deviation.
-5. Tomorrow's offers, EAK and KGÜP carry the loss too.
+1. If represented, report every loss immediately to the aggregator for portfolio filing [TR] 7(6).
+   Transmission plants report forced losses to TEİAŞ [GRID] 56. Balancing units (optional for solar)
+   phone the operator then enter the loss on TPYS [DUY] 71/A.
+2. From 1 January 2027 file on EPİAŞ’s inside information platform (DBP web form) **within one hour**, including nights and holidays.
+   Report MW, start, expected end, cause and subsequent changes. Thresholds are 30 MW per plant or
+   50 MW per portfolio. Below them, report inside information. Trading on undisclosed news is prohibited
+   with no stated buyback exemption [DBP] [TR] 7, 8.
+3. Only intraday buybacks before gate closure reduce imbalance on oversold hours.
+4. Check TPYS before revising KGÜP. Instructions or constraint listings can freeze it before H−30
+   ([DUY 69, 69/A and 71(3)](https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm)).
+5. Include the loss in tomorrow's offers, EAK and KGÜP.
 
 ## Other filings
 | What | Who | When | Source |

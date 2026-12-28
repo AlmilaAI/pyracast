@@ -2,12 +2,12 @@
 
 ## Settings
 
-- An enabled plant sends daily at 09:00 or a later half hour, with updates off, until the plan is
-  due, or all day. Moving the time earlier sends today's unsent email at once (`regular_plan.py`).
-- First approval enables mail, unless configured, for the member who added the plant, else the
-  company's administrator, never our address (`first_schedule.py`). Before it, Settings offers no form.
-  Only plants approved at their current location send. Visible To and Cc require review; Bcc choices and
-  conflicts use Bcc.
+- Send daily at 09:00 or a later half hour. Updates run until plan filing, all day or never.
+  Moving delivery earlier sends today's unsent mail immediately (`regular_plan.py`).
+- First approval opens Settings and enables unconfigured mail for the member who added the plant,
+  otherwise the company's administrator, never our address (`first_schedule.py`).
+  Require approval at the current location. Review visible To and Cc. Use Bcc for conflicts and
+  Bcc choices.
 - Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
   Resumption by hand or [offer](company-offers.md) shows coming days at once and mails at the next slot.
 - `pyracast preview_forecast_email` sends a preview whose stop link only explains the preview.
@@ -16,17 +16,15 @@
 
 ## The daily email
 
-- This morning's unfinished forecast holds mail for up to six minutes. Use the newest forecast begun
-  by send time, or the saved one with a note. Without tomorrow's total, explain what's missing or
-  when an update can follow. Without figures, omit the file.
-- Skip a [provisional](forecast-and-comparison.md) tomorrow or a slot with no settled forecast started
-  by send time as `provisional_forecast`. Send if tomorrow settles before the last window closes.
+- Wait up to six minutes for unfinished morning forecasts. Use the newest forecast begun by
+  send time or flag the saved one. Explain missing totals or the next update. Without figures, omit the file.
+- Skip a [provisional](forecast-and-comparison.md) forecast for tomorrow and slots without a
+  settled forecast started by send time (`provisional_forecast`). Send if tomorrow settles before the last window closes.
 - Retry mail proven unsent at most ten minutes apart until cutoff, refusal or eight consecutive worker
   deaths. Never repeat an [uncertain send](../ARCHITECTURE.md#background-work).
-- If outages cannot be read, send tomorrow as issued without today, name when checks stopped and
-  update after reading. Emails due together wait once. Open partial-outage meter contradictions are read
-  in a separate short transaction before delivery locks; if unreadable or locked, mail leaves on time
-  without that line.
+- If outages are unreadable, send only tomorrow as issued, state when checks stopped and update
+  after recovery. Concurrent emails wait once. Read partial-outage meter contradictions separately
+  before delivery locks in a short transaction. Omit that line on lock contention or failure.
 - For a company already told its [trial](company-offers.md) is ending, name the last email's day.
   If that day falls away, three days' emails or the next to leave announce continuation.
 - Late mail names its due time. Skip slots before the [restore cutoff](host-supervision-and-alerting.md#backups).
@@ -53,7 +51,8 @@
 
 - Match Forecast's figures, names, [display units](plant-details.md#display-units) and rounding.
   Show tomorrow first, zero for stopped hours and “—” for incomplete hours. Omit night hours.
-  Body tables stay hourly.
+  Body tables stay hourly. Show each counted grid maximum at its recorded precision and its period, including zero export,
+  in the message and attachment. A limit creates no separate mailing.
 - Note saved, stale, incomplete, updating or failed figures. Repeat Forecast's warnings for late or
   implausible production, respecting file-only age in `production_record.py`.
 - Open or just ended outages prompt a question linking to Outages without titles or notes.

@@ -502,6 +502,7 @@ def partial_losses(
             row.effect,
             row.stations_out,
             row.available_dc_mw,
+            row.grid_limit_mw,
             max(start, row.starts_at),
             min(end, row.ends_at or end),
         )
