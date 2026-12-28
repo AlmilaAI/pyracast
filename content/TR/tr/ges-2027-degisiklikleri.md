@@ -155,7 +155,7 @@ YEKDEM'e başvurduysanız lisansınızı 2027 Nihai YEK Listesi'nde kontrol edin
 
 Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmuz sonuna kadar EPDK'ya elektronik imzayla gönderin.
 
-- Üretim şirketiyseniz ve santralinizin tüm kurulu gücü işletmeye geçmediyse ilerleme raporu verin. Üretim lisansınız sona erdirilir veya iptal edilirse bu yükümlülük kalkar. Kabulü tamamlanmamış yardımcı kaynak üniteleriniz için ayrı ilerleme raporu verin.
+- Üretim şirketiyseniz ve santralinizin tüm kurulu gücü işletmeye geçmediyse ilerleme raporu verin. Kabulü tamamlanmamış yardımcı kaynak üniteleriniz için ayrı ilerleme raporu verin.
 - Elektrik fiyatını toplayıcı lisansı sahipleri ve ilgili dönemde piyasada faaliyet gösteren tedarik şirketleri bildirir. Yalnızca üretim lisansınız varsa bu bildirimi yapmazsınız.
 
 Üretim lisansınız varsa ve bir tesisinizin mekanik kurulu gücü 100 MW'ı aşıyorsa bağımsız denetim raporu gerekir. Önceki yılın raporunu 15 Mayıs'a kadar EPDK'ya elektronik imzayla gönderin.
