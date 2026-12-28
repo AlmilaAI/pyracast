@@ -81,7 +81,11 @@ from pyracast.method_forecasts.forecast_update_reconcile import (
     overdue_forecast_update_region_ids,
 )
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
-from pyracast.method_forecasts.kept_past import PAST_DIFFERENCE
+from pyracast.method_forecasts.kept_past import (
+    PAST_DIFFERENCE,
+    PAST_JUDGING,
+    PAST_JUDGING_ALARM,
+)
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
@@ -515,7 +519,14 @@ CHECKS: tuple[Check, ...] = (
     Check(
         PAST_DIFFERENCE,
         "forecast_past",
-        lambda _: Q(scope=PAST_DIFFERENCE, workspace_id=0, last_item_id__gt=0),
+        lambda window: (
+            Q(scope=PAST_DIFFERENCE, workspace_id=0)
+            | Q(
+                scope=PAST_JUDGING,
+                workspace_id=0,
+                updated_at__lte=window.now - PAST_JUDGING_ALARM,
+            )
+        ),
     ),
     Check(
         "forecast_version_failed",

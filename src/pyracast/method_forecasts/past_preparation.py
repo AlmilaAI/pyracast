@@ -1,8 +1,11 @@
 import logging
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from time import monotonic
 
-from django.db.models import Q
+from django.db.models import Case, F, Q, Value, When
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from pyracast.background.admission import try_admission_lock
@@ -18,8 +21,9 @@ from pyracast.shared_correction.centre_base import ENSEMBLE, WEATHERNEXT
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
     DayMembers,
+    DayPast,
     WithheldError,
-    prepare_day_past,
+    past_maker,
 )
 from pyracast.shared_correction.old_readings import last_reading
 from pyracast.update_clock import MORNING_UTC
@@ -28,6 +32,7 @@ from . import issue, kept_past
 from .background_admission import BackgroundKind, may_claim_background, may_prepare_past
 from .gate import horizons
 from .inputs import (
+    DayCalculations,
     Prepared,
     SharedWork,
     WeatherSite,
@@ -40,7 +45,7 @@ from .models import KeptPast
 from .past_build import BUILD
 from .past_codec import DamagedPastError
 from .past_inputs import PastInputs
-from .past_schedule import DAY, ORDINARY, WITH_CENTRES
+from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_look
 
 logger = logging.getLogger(__name__)
 # A preparation that fails or is cut off leaves the place to the other plants meanwhile.
@@ -87,34 +92,26 @@ def _site(plant_id: int, now: datetime) -> WeatherSite | None:
     return WeatherSite(base, facts, capacity, slot, Mode.PAID, configuration.measurement_basis)
 
 
-def _make(candidate: Candidate, prepared: Prepared, members: DayMembers) -> None:
+def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
     day = candidate.source.day
-    record = prepared.record_for(day)
-    if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
-        raise WithheldError("short_record")
-    last = last_reading(record, day, prepared.unlearnt_hours)
-    past = prepare_day_past(
-        OPEN_BLEND_V7, record, prepared.centre(day, OPEN_BLEND_V7), day, members, last_read=last
-    )
-    if past.latest.with_centres is None:
-        raise WithheldError("short_record")
-    candidate.keep(past, last)
-
-
-def _judge(candidate: Candidate, prepared: Prepared) -> bool:
     started = monotonic()
     answer = candidate.applied(prepared)
-    apply_seconds = monotonic() - started
     if answer is None:
-        return False
-    calculation = issue.at_the_age_of_the_readings(issue.SERVED[0], prepared, candidate.source.day)
+        return None
+    kept_past.begin_judge(candidate.plant)
+    applied = issue.forecast(
+        answer[0], replace(prepared, days=DayCalculations(applied={day: answer})), (day,)
+    ).days[0]
+    apply_seconds = monotonic() - started
+    calculation = issue.at_the_age_of_the_readings(issue.SERVED[0], prepared, day)
     start = monotonic()
-    full = issue.forecast(calculation, prepared, (candidate.source.day,)).days[0]
+    full = issue.forecast(calculation, prepared, (day,)).days[0]
     seconds = monotonic() - start
-    difference = kept_past.compare(candidate.plant, full, answer[1])
+    morning = candidate.source.site.slot.date()
+    difference = kept_past.compare(candidate.plant, full, applied, morning=morning)
     logger.info(
         "past_judge morning=%s plant=%s day=%s comparison=%s apply_s=%.4f full_s=%.4f",
-        candidate.source.site.slot.date(),
+        morning,
         candidate.plant,
         full.day,
         difference or "equal",
@@ -124,24 +121,22 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool:
     return not difference
 
 
-def _ensure(candidate: Candidate, prepared: Prepared, members: DayMembers) -> None:
+def _has_valid(candidate: Candidate, members: DayMembers) -> bool:
     with storage():
         row = candidate.rows().filter(members=members_key(members)).first()
-    if (
+    if not (
         row
         and row.prepared_at
         and row.build == BUILD
-        and (row.inputs == candidate.fingerprint.past and row.selection == candidate.selection)
+        and row.inputs == candidate.fingerprint.past
+        and row.selection == candidate.selection
     ):
-        try:
-            kept_past.restore(row, candidate.tenant)
-        except DamagedPastError:
-            pass
-        else:
-            candidate.ready = row.prepared_at
-            return
-    _make(candidate, prepared, members)
-    candidate.ready = timezone.now()
+        return False
+    try:
+        kept_past.restore(row, candidate.tenant)
+    except DamagedPastError:
+        return False
+    return True
 
 
 def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple[DayMembers, ...]]]:
@@ -170,29 +165,42 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
 
 
 def prepare_plant(plant_id: int, now: datetime) -> bool:
-    start = monotonic()
     judge = kept_past.judge_due(plant_id, now)
     for candidate, prepared, members in _read(plant_id, now):
-        source = candidate.source
-        morning = source.site.slot.date()
+        make: Callable[[DayMembers], DayPast] | None = None
+        last: date | None = None
         for variant in members:
             if not may_prepare_past(timezone.now()):
                 return False
-            _ensure(candidate, prepared, variant)
-        logger.info(
-            "past_ready morning=%s plant=%s day=%s prepare_s=%.4f",
-            morning,
-            plant_id,
-            source.day,
-            monotonic() - start,
-        )
+            if _has_valid(candidate, variant):
+                continue
+            if make is None:
+                day = candidate.source.day
+                record = prepared.record_for(day)
+                if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
+                    raise WithheldError("short_record")
+                last = last_reading(record, day, prepared.unlearnt_hours)
+                make = past_maker(
+                    OPEN_BLEND_V7,
+                    record,
+                    prepared.centre(day, OPEN_BLEND_V7),
+                    day,
+                    last_read=last,
+                )
+            past = make(variant)
+            if past.latest.with_centres is None:
+                raise WithheldError("short_record")
+            candidate.keep(past, last)
         if not judge:
             continue
         if not may_prepare_past(timezone.now()):
             return False
-        if _judge(candidate, prepared):
+        matched = _judge(candidate, prepared)
+        if matched is None:
+            continue
+        if matched:
             kept_past.approve(plant_id)
-            judge = False
+        judge = False
     return True
 
 
@@ -218,31 +226,39 @@ def _claim(pk: int, now: datetime) -> KeptPast | None:
 
 
 def _release(claimed: KeptPast) -> None:
-    """The lease ends now, from which the next turn of the plant is counted."""
     with storage():
         KeptPast.objects.filter(pk=claimed.pk, lease_expires_at=claimed.lease_expires_at).update(
-            lease_expires_at=timezone.now(), dispatched_at=None
+            lease_expires_at=None, dispatched_at=None
         )
 
 
-def _due_again(claimed: KeptPast, due_at: datetime | None) -> None:
-    """Unless a change since the claim has asked for the plant anew."""
+def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
+    """Clear `due_at` unless a change since the claim has asked for the plant anew."""
     with storage():
-        KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=due_at)
+        if done:
+            ended = timezone.now()
+            next_due = (
+                F("due_at")
+                if crossed_full_look(now, ended)
+                else Greatest(F("due_at"), Value(ended + BETWEEN))
+            )
+            KeptPast.objects.filter(pk=claimed.pk).update(
+                finished_at=ended,
+                due_at=Case(
+                    When(Q(due_at=claimed.due_at) | Q(due_at__isnull=True), then=Value(None)),
+                    default=next_due,
+                ),
+            )
+        else:
+            KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)
 
 
 def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
     try:
         done = prepare_plant(claimed.plant_id, now)
-    except WithheldError as reason:
+    except WithheldError:
         done = True
-        logger.info(
-            "past_withheld morning=%s plant=%s reason=%s",
-            now.astimezone(ZONE).date(),
-            claimed.plant_id,
-            reason,
-        )
-    _due_again(claimed, None if done else now)
+    _settle(claimed, now, done=done)
 
 
 def deliver_past(pk: int) -> None:

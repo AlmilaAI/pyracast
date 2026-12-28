@@ -3,12 +3,38 @@
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
+import psycopg
 import pytest
 from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.db import connection
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
+from psycopg import sql
 
-from pyracast.method_forecasts import issue, kept_past, past_preparation, past_schedule
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.models import ServiceCursor
+from pyracast.background.deadlines import LEASE
+from pyracast.forecast_method.contract import DayDiagnostics, DayForecast
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunWithdrawal,
+    WithdrawalReplacementState,
+)
+from pyracast.incidents import capacity_in_service
+from pyracast.incidents import operations as incident_operations
+from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.operations import create_incidents
+from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts import (
+    centre_weather,
+    issue,
+    kept_light,
+    kept_past,
+    past_preparation,
+    past_schedule,
+    runtime,
+)
 from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
 from pyracast.method_forecasts.background_candidates import (
     ranked_background_candidates,
@@ -19,7 +45,8 @@ from pyracast.method_forecasts.past_build import BUILD
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
+from pyracast.update_clock import window_checks
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     cloud_run,
@@ -29,14 +56,18 @@ from pyracast.weather_centres.runs import (
     weathernext_runs,
 )
 from tests.support.centre_weather import keep
-from tests.support.clouded_morning import SITE, clouded_plant, updated
+from tests.support.clouded_morning import SITE, clouded_plant, share_of_light, updated
+from tests.support.concurrency import committed_elsewhere, paused_in, short_lock_timeout
+from tests.support.delivery_health import health_count
 from tests.support.morning_history import (
     AFTER,
+    DAY,
     HOUR,
     REFERENCE,
     TODAY,
     TOMORROW,
     run_morning_schedule,
+    seed_meter_days,
 )
 from tests.support.prepared_rows import prepared
 from tests.support.refused_tables import locked
@@ -47,6 +78,11 @@ RECORD_DAYS = 31
 MINUTE = timedelta(minutes=1)
 # After the recorded weather of the seeded days has come.
 NIGHT = REFERENCE - 90 * MINUTE
+
+
+@pytest.fixture(autouse=True)
+def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(past_schedule, "_last", None)
 
 
 @pytest.fixture
@@ -66,7 +102,6 @@ def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
         return plant.pk
 
     pk = prepared("kept_past_issues", build)
-    settings.PYRACAST_KEPT_PAST = "shadow"
     return Plant.objects.select_related("region__tenant", "current_configuration").get(pk=pk)
 
 
@@ -85,92 +120,122 @@ def _prepare_at_night(monkeypatch: pytest.MonkeyPatch, now: datetime = NIGHT) ->
     return KeptPast.objects.get(pk=candidate.job_id)
 
 
-def _logged(caplog: pytest.LogCaptureFixture) -> list[dict[str, str]]:
-    return [
-        dict(part.split("=", 1) for part in message.split()[1:])
-        for message in caplog.messages
-        if message.startswith("past_issue ")
-    ]
-
-
-def _states(caplog: pytest.LogCaptureFixture) -> dict[date, str]:
-    return {date.fromisoformat(line["day"]): line["comparison"] for line in _logged(caplog)}
+def _past_sources(plant: Plant, *, reference_at: datetime = REFERENCE) -> dict[date, str | None]:
+    rows = MethodIssue.objects.filter(plant=plant, reference_at=reference_at)
+    return {row.target_date: row.diagnostics.get("past") for row in rows}
 
 
 def _figures(plant: Plant) -> list[object]:
     rows = MethodIssue.objects.filter(plant=plant).order_by("slot_at", "target_date")
     return [
-        (row.target_date, row.status, row.version, row.steps, row.stages, row.inputs)
+        (
+            row.target_date,
+            row.status,
+            row.version,
+            row.steps,
+            row.stages,
+            (row.payloads or {}).get("60", {}).get("intervals"),
+            row.inputs,
+            {
+                key: value
+                for key, value in row.diagnostics.items()
+                if key not in ("compute_seconds", "past")
+            },
+        )
         for row in rows
     ]
+
+
+def _clear_issues() -> None:
+    MethodIssue.objects.all().delete()
+    MethodCheck.objects.all().delete()
+    MethodSlotJob.objects.all().delete()
+
+
+def _run_renewal(plant: Plant, monkeypatch: pytest.MonkeyPatch, renewal: datetime) -> MethodSlotJob:
+    monkeypatch.setattr(timezone, "now", lambda: renewal)
+    actors = register_actors(StubBroker())
+    assert not dict(phases(actors, renewal))["method"]().error
+    job = MethodSlotJob.objects.get(plant=plant, slot_at__gt=REFERENCE)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    return job
 
 
 def test_figures_from_the_kept_past_equal_the_full_calculation(
     plant: Plant,
     monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level("INFO")
     prepared_row = _prepare_at_night(monkeypatch)
-    assert (prepared_row.due_at, prepared_row.dispatched_at) == (None, None)
+    assert (
+        prepared_row.due_at,
+        prepared_row.dispatched_at,
+        prepared_row.lease_expires_at,
+        prepared_row.finished_at,
+    ) == (None, None, None, NIGHT)
     assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 8
     # Without weather for the days ahead no forecast can judge the pasts yet.
     assert not kept_past.approved()
 
-    figures, states = {}, {}
-    for mode in ("off", "shadow", "on"):
-        if mode == "on":
-            settings.PYRACAST_KEPT_PAST = "shadow"
-            caplog.clear()
-            monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
-            KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=REFERENCE)
-            past_preparation.deliver_past(prepared_row.pk)
-            assert sum("past_judge" in message for message in caplog.messages) == 1
-            assert kept_past.approved()
-        settings.PYRACAST_KEPT_PAST = mode
-        caplog.clear()
-        run_morning_schedule(plant, monkeypatch)
-        figures[mode] = _figures(plant)
-        states[mode] = _states(caplog)
-        MethodIssue.objects.all().delete()
-        MethodCheck.objects.all().delete()
-        MethodSlotJob.objects.all().delete()
-    assert [row[:2] for row in figures["off"]] == [  # type: ignore[index]
+    run_morning_schedule(plant, monkeypatch)
+    full_figures = _figures(plant)
+    full_states = _past_sources(plant)
+
+    renewal = REFERENCE + 3 * HOUR
+    late = keep(SITE, morning_run(TOMORROW), share=lambda _: 0.2)
+    CentreRun.objects.filter(pk__in=[row.pk for row in late]).update(
+        published_at=renewal - 10 * MINUTE, read_at=renewal - 10 * MINUTE
+    )
+    assert _run_renewal(plant, monkeypatch, renewal).status == "succeeded"
+    full_with_renewal = _figures(plant)
+    _clear_issues()
+
+    caplog.clear()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=REFERENCE)
+    past_preparation.deliver_past(prepared_row.pk)
+    assert sum("past_judge" in message for message in caplog.messages) == 1
+    assert kept_past.approved()
+
+    run_morning_schedule(plant, monkeypatch)
+    kept_figures = _figures(plant)
+    kept_states = _past_sources(plant)
+
+    assert _run_renewal(plant, monkeypatch, renewal).status == "succeeded"
+    kept_with_renewal = _figures(plant)
+    renewal_row = MethodIssue.objects.get(plant=plant, slot_at__gt=REFERENCE, target_date=TOMORROW)
+
+    assert [row[:2] for row in full_figures] == [  # type: ignore[index]
         (day, "issued") for day in (TODAY, TOMORROW, AFTER)
     ]
-    assert figures["off"] == figures["shadow"] == figures["on"]
-    assert states["off"] == {}
-    assert states["shadow"] == {TODAY: "equal", TOMORROW: "equal", AFTER: "miss"}
-    # A day answered by the kept past is not among the calculated ones.
-    assert states["on"] == {}
+    assert full_figures == kept_figures
+    assert full_with_renewal == kept_with_renewal
+    assert full_states == {TODAY: "not_approved", TOMORROW: "not_approved", AFTER: "not_approved"}
+    assert kept_states == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+    assert renewal_row.diagnostics.get("past") == "kept"
 
 
 def test_an_outage_of_the_day_is_computed_in_full_and_keeps_the_past(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_morning_schedule(plant, monkeypatch)
     KeptPast.objects.all().delete()
-    caplog.set_level("INFO")
-    caplog.clear()
     rows = list(MethodIssue.objects.filter(target_date__gt=TODAY).order_by("target_date"))
-    updated(rows, rows[0].capacity)
+    again = updated(rows, rows[0].capacity)
     assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 2
-    calls = {fields["call"] for fields in _logged(caplog) if fields["state"] == "missing"}
-    assert calls == {"full"}
+    assert {item.diagnostics.get("past") for item in again.values()} == {"full"}
 
 
 def test_a_past_that_is_gone_before_the_publication_leads_to_a_full_calculation(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Of the morning and of the renewal after it."""
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
-    settings.PYRACAST_KEPT_PAST = "on"
     expected = _figures(plant)
-    MethodIssue.objects.all().delete()
-    MethodCheck.objects.all().delete()
-    MethodSlotJob.objects.all().delete()
+    _clear_issues()
     used: list[set[date]] = []
     verify = kept_past.Trial.verify
 
@@ -182,8 +247,11 @@ def test_a_past_that_is_gone_before_the_publication_leads_to_a_full_calculation(
 
     monkeypatch.setattr(kept_past.Trial, "verify", emptied_meanwhile)
     run_morning_schedule(plant, monkeypatch)
+    morning_job = MethodSlotJob.objects.get(plant=plant)
+    assert (morning_job.status, morning_job.attempts) == ("succeeded", 0)
     assert used == [{TOMORROW, AFTER}, set(), set()]
     assert _figures(plant) == expected
+    assert _past_sources(plant) == {TODAY: "changed", TOMORROW: "changed", AFTER: "changed"}
 
     used.clear()
     renewal = REFERENCE + 3 * HOUR
@@ -191,13 +259,8 @@ def test_a_past_that_is_gone_before_the_publication_leads_to_a_full_calculation(
     CentreRun.objects.filter(pk__in=[row.pk for row in late]).update(
         published_at=renewal - 10 * MINUTE, read_at=renewal - 10 * MINUTE
     )
-    monkeypatch.setattr(timezone, "now", lambda: renewal)
-    actors = register_actors(StubBroker())
-    assert not dict(phases(actors, renewal))["method"]().error
-    job = MethodSlotJob.objects.get(plant=plant, slot_at__gt=REFERENCE)
-    assert deliver_method_issue(job.pk)
-    job.refresh_from_db()
-    assert job.status == "succeeded"
+    job = _run_renewal(plant, monkeypatch, renewal)
+    assert (job.status, job.attempts) == ("succeeded", 0)
     assert used == [{TOMORROW}, set()]
 
 
@@ -244,25 +307,37 @@ def test_preparation_stops_for_live_work_and_goes_on_later(
 
 
 def test_a_record_too_short_for_the_weather_centres_is_not_kept(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    caplog.set_level("INFO")
     short = SimpleNamespace(latest=SimpleNamespace(with_centres=None))
-    monkeypatch.setattr(past_preparation, "prepare_day_past", lambda *_, **__: short)
+    monkeypatch.setattr(past_preparation, "past_maker", lambda *_, **__: lambda _m: short)
     assert _prepare_at_night(monkeypatch).due_at is None
-    assert caplog.messages[-1].endswith("reason=short_record")
     assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
 
 
 def test_a_kept_past_that_cannot_answer_says_why(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from pyracast.shared_correction.centre_version import OPEN_BLEND_V7, prepare_day_past
+    from pyracast.shared_correction.old_readings import last_reading
+
     run_morning_schedule(plant, monkeypatch)
     now = REFERENCE + HOUR
     monkeypatch.setattr(timezone, "now", lambda: now)
     KeptPast.objects.all().delete()
     *_, (source, prepared_inputs, _) = past_preparation._read(plant.pk, now)
-    past_preparation._make(source, prepared_inputs, past_schedule.WITH_CENTRES)
+    day = source.source.day
+    record = prepared_inputs.record_for(day)
+    last = last_reading(record, day, prepared_inputs.unlearnt_hours)
+    past = prepare_day_past(
+        OPEN_BLEND_V7,
+        record,
+        prepared_inputs.centre(day, OPEN_BLEND_V7),
+        day,
+        past_schedule.WITH_CENTRES,
+        last_read=last,
+    )
+    source.keep(past, last)
 
     def reason() -> str:
         assert source.applied(prepared_inputs) is None
@@ -278,13 +353,530 @@ def test_a_kept_past_that_cannot_answer_says_why(
         patch.setattr(issue, "stands_above_level", lambda _: True)
         assert reason() == "full_record_required"
     assert source.applied(prepared_inputs)
+    KeptPast.objects.all().delete()
+    assert reason() == "missing"
+
+
+def test_an_unknown_build_runs_in_full_without_reading_or_writing_pasts(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kept_past, "BUILD", b"")
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: None, TOMORROW: None, AFTER: None}
+    assert not KeptPast.objects.exists()
+    assert [row[1] for row in _figures(plant)] == ["issued"] * 3  # type: ignore[index]
 
 
 def test_a_locked_past_costs_no_figure_and_no_day(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    caplog.set_level("INFO")
+    # Unapproved: begin() does not read KeptPast; finish() skips the locked write cleanly.
     with locked(KeptPast._meta.db_table):
         run_morning_schedule(plant, monkeypatch)
-    assert {fields["state"] for fields in _logged(caplog)} == {"locked"}
+    assert _past_sources(plant) == {
+        TODAY: "not_approved",
+        TOMORROW: "not_approved",
+        AFTER: "not_approved",
+    }
     assert [row[1] for row in _figures(plant)] == ["issued"] * 3  # type: ignore[index]
+
+    # Approved: begin() hits the lock and records it on each full issue.
+    _clear_issues()
+    kept_past.approve(plant.pk)
+    with locked(KeptPast._meta.db_table):
+        run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "locked", TOMORROW: "locked", AFTER: "locked"}
+    assert [row[1] for row in _figures(plant)] == ["issued"] * 3  # type: ignore[index]
+
+
+def test_judge_matches_full_calculation_with_a_partial_loss_ending_within_an_hour(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    KeptPast.objects.all().delete()
+    _clear_issues()
+    member = User.objects.get(username="member-tomorrow")
+    start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 30 * MINUTE)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((start + 13 * HOUR, start + 15 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(incident_operations, "check_whole_days", lambda *_: None)
+        patch.setattr(incident_operations, "_refuse_part_of_hour", lambda *_: None)
+        patch.setattr(capacity_in_service, "is_whole_plant_hour", lambda *_: True)
+        create_incidents(
+            WorkspaceMember(member),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            periods=((start + 10 * HOUR, start + 11 * HOUR + 30 * MINUTE),),
+            kind="maintenance",
+            title="",
+            notes="",
+            effect=OutageEffect.REDUCED_CAPACITY,
+            stations_out=[],
+            available_dc_mw=75.0,
+        )
+
+    run_morning_schedule(plant, monkeypatch)
+    full_figures = _figures(plant)
+    tomorrow_row = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    assert len(tomorrow_row.inputs["incident_revision_ids"]) == 2
+    assert tomorrow_row.stages is not None
+    assert tomorrow_row.payloads is not None
+    whole_plant = tomorrow_row.stages["whole_plant"]
+    assert whole_plant["losses"][0]["ends_at"] == (start + 11 * HOUR + 30 * MINUTE).isoformat()
+    hourly = {
+        datetime.fromisoformat(item["start"]): item["mean_power_mw"]
+        for item in tomorrow_row.payloads["60"]["intervals"]
+    }
+    whole_11 = whole_plant["whole_mw"][11]
+    assert 0.0 < hourly[start + 11 * HOUR] < whole_11
+    _clear_issues()
+    KeptPast.objects.all().delete()
+
+    caplog.set_level("INFO")
+    caplog.clear()
+    after_morning = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: after_morning)
+    row = _prepare_at_night(monkeypatch, now=after_morning)
+    assert row.finished_at == after_morning
+    assert kept_past.approved()
+    assert any("past_judge " in m and "comparison=equal" in m for m in caplog.messages)
+
+    run_morning_schedule(plant, monkeypatch)
+    assert _figures(plant) == full_figures
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+
+
+def test_reading_arriving_between_preparation_and_publication_matches_full_calculation(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = User.objects.get(username="member-tomorrow")
+    yesterday = TODAY - DAY
+    y_start, y_end = local_day_bounds(yesterday, plant.region.timezone)
+    ProductionObservation.objects.filter(
+        plant=plant, starts_at__gte=y_start, starts_at__lt=y_end
+    ).delete()
+
+    # Prepare before yesterday's reading arrives (after the 05:00 Istanbul full look).
+    early_look = REFERENCE - 45 * MINUTE
+    _prepare_at_night(monkeypatch, now=early_look)
+    assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 8
+    kept_past.approve(plant.pk)
+
+    # Yesterday's reading arrives after preparation and before the 08:30 morning cutoff.
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 20 * MINUTE)
+    seed_meter_days(plant, member, yesterday, yesterday, share=share_of_light)
+
+    run_morning_schedule(plant, monkeypatch)
+    with_kept = _figures(plant)
+    # Tomorrow and the day after learn from yesterday (recomputed); today does not (reused).
+    assert _past_sources(plant) == {TOMORROW: "inputs", AFTER: "inputs", TODAY: "kept"}
+
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    ServiceCursor.objects.filter(scope__startswith="past").delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert with_kept == _figures(plant)
+
+
+def test_judge_difference_stops_all_plants_and_running_issue_goes_out_in_full(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+    kept_past.approve(plant.pk)
+
+    verify = kept_past.Trial.verify
+    tripped = False
+
+    def judge_finds_difference(trial: kept_past.Trial) -> None:
+        nonlocal tripped
+        if not tripped and any(one.used for one in trial.candidates.values()):
+            tripped = True
+            first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
+            other = DayForecast(
+                TOMORROW, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None
+            )
+            diff = committed_elsewhere(lambda: kept_past.compare(plant.pk + 1, first, other))
+            assert diff == "day.diagnostics.blend_mwh"
+            assert not kept_past.approved()
+        verify(trial)
+
+    monkeypatch.setattr(kept_past.Trial, "verify", judge_finds_difference)
+    run_morning_schedule(plant, monkeypatch)
+    job = MethodSlotJob.objects.get(plant=plant)
+    assert tripped
+    assert not kept_past.approved()
+    assert (job.status, job.attempts) == ("succeeded", 0)
+    assert _figures(plant) == expected
+    assert _past_sources(plant) == {TODAY: "changed", TOMORROW: "changed", AFTER: "changed"}
+
+    # A subsequent issue sees past_difference right in begin() and calculates in full.
+    _clear_issues()
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {
+        TODAY: "past_difference",
+        TOMORROW: "past_difference",
+        AFTER: "past_difference",
+    }
+    assert _figures(plant) == expected
+
+
+def test_weather_withdrawal_into_history_refusal_does_not_strand_morning_job(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+    _clear_issues()
+
+    owner = User.objects.earliest("pk")
+    now = [window_checks(REFERENCE)[-1]]
+    store = runtime._store
+    withdrawn = False
+
+    def withdraw_before_publish(
+        lease: runtime.Lease, rows: list[MethodIssue], attempt: runtime.CheckAttempt
+    ) -> None:
+        nonlocal withdrawn
+        if not withdrawn:
+            withdrawn = True
+            assert any(one.used for one in lease.trial.candidates.values())
+            now[0] += timedelta(seconds=1)
+            history_ids = list(
+                HostedRun.objects.filter(kind="fixed_24h")
+                .exclude(withdrawal__isnull=False)
+                .values_list("pk", flat=True)
+            )
+            run_ids = list(dict.fromkeys([max(attempt.weather_ids), *history_ids]))
+            HostedRunWithdrawal.objects.bulk_create(
+                [
+                    HostedRunWithdrawal(
+                        run_id=run_id,
+                        actor=owner,
+                        withdrawn_at=now[0],
+                        reason="corrupt",
+                        replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
+                    )
+                    for run_id in run_ids
+                ],
+                ignore_conflicts=True,
+            )
+        store(lease, rows, attempt)
+
+    monkeypatch.setattr(timezone, "now", lambda: now[0])
+    monkeypatch.setattr(runtime, "_store", withdraw_before_publish)
+    actors = register_actors(StubBroker())
+    dict(phases(actors, now[0]))["method"]()
+    job = MethodSlotJob.objects.get(plant=plant, slot_at=REFERENCE)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert withdrawn
+    assert (job.status, job.phase, job.attempts) == ("retry", "catch_up", 0)
+    statuses = list(
+        MethodIssue.objects.filter(plant=plant)
+        .order_by("target_date")
+        .values_list("status", flat=True)
+    )
+    assert statuses == ["short_meter_history"] * 3
+    assert _past_sources(plant) == {TODAY: None, TOMORROW: None, AFTER: None}
+
+
+def test_weather_withdrawal_during_renewal_discards_trial_state(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+    owner = User.objects.earliest("pk")
+    renewal = REFERENCE + 3 * HOUR
+    late = keep(SITE, morning_run(TOMORROW), share=lambda _: 0.2)
+    CentreRun.objects.filter(pk__in=[row.pk for row in late]).update(
+        published_at=renewal - 10 * MINUTE, read_at=renewal - 10 * MINUTE
+    )
+
+    compute = runtime._compute_refresh
+    seen: list[kept_past.Trial] = []
+
+    def withdraw_after_compute(
+        lease: runtime.Lease, *args: object, **kwargs: object
+    ) -> runtime.RefreshResult:
+        result = compute(lease, *args, **kwargs)  # type: ignore[arg-type]
+        seen.append(lease.trial)
+        HostedRunWithdrawal.objects.create(
+            run_id=max(result.weather_ids),
+            actor=owner,
+            withdrawn_at=renewal,
+            reason="corrupt",
+            replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
+        )
+        return result
+
+    monkeypatch.setattr(runtime, "_compute_refresh", withdraw_after_compute)
+    job = _run_renewal(plant, monkeypatch, renewal)
+    assert (job.status, job.last_error) == ("retry", "weather_withdrawn")
+    (trial,) = seen
+    assert not trial.candidates
+    assert not MethodIssue.objects.filter(plant=plant, slot_at__gt=REFERENCE).exists()
+
+
+def test_failed_judge_write_stops_reuse_even_after_another_plant_matches(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    prepared_row = _prepare_at_night(monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+    kept_past.approve(plant.pk + 1)
+    assert kept_past.approved()
+
+    real_compare = kept_past.compare
+
+    def locked_difference(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        other = DayForecast(applied.day, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        with (
+            psycopg.connect(**connection.get_connection_params()) as holder,
+            short_lock_timeout(),
+        ):
+            table = sql.Identifier(ServiceCursor._meta.db_table)
+            holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+            try:
+                return real_compare(plant_id, full, other, morning=morning)
+            finally:
+                holder.rollback()
+
+    caplog.set_level("INFO")
+    caplog.clear()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
+    monkeypatch.setattr(kept_past, "compare", locked_difference)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=REFERENCE)
+    past_preparation.deliver_past(prepared_row.pk)
+
+    assert any("past_difference " in m for m in caplog.messages)
+    assert any("past_unavailable " in m for m in caplog.messages)
+    assert not ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).exists()
+    assert ServiceCursor.objects.filter(
+        scope=kept_past.PAST_JUDGING, workspace_id=0, last_item_id=plant.pk
+    ).exists()
+    assert not kept_past.approved()
+
+    # Another plant matching equal within the lease cannot clear the first plant's pending judgment.
+    kept_past.begin_judge(plant.pk + 1)
+    kept_past.approve(plant.pk + 1)
+    assert not kept_past.approved()
+
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {
+        TODAY: "past_judging",
+        TOMORROW: "past_judging",
+        AFTER: "past_judging",
+    }
+    assert _figures(plant) == expected
+
+    # A clean judgment clears past_judging; a real difference writes the switch.
+    kept_past.approve(plant.pk)
+    assert kept_past.approved()
+
+    def clean_difference(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        other = DayForecast(applied.day, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        return real_compare(plant_id, full, other, morning=morning)
+
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
+    monkeypatch.setattr(kept_past, "compare", clean_difference)
+    monkeypatch.setattr(kept_past, "judge_due", lambda *_: True)
+    caplog.clear()
+    assert past_preparation.prepare_plant(plant.pk, REFERENCE + HOUR)
+    assert not kept_past.approved()
+    assert ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).exists()
+    assert not ServiceCursor.objects.filter(scope=kept_past.PAST_JUDGING).exists()
+    assert sum("past_judge " in m for m in caplog.messages) == 1
+
+
+def test_interrupted_judgement_settles_on_retry_and_alarms_after_one_hour(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared_row = _prepare_at_night(monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
+    _clear_issues()
+
+    now = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    for other_id in range(plant.pk + 1, plant.pk + 6):
+        kept_past.approve(other_id)
+    assert kept_past.approved()
+    assert not kept_past.judge_due(plant.pk, now)
+
+    # Simulate a kill between begin_judge and compare while today's five samples are full.
+    kept_past.begin_judge(plant.pk)
+    assert not kept_past.approved()
+    assert health_count("past_difference", now) == 0
+    assert health_count("past_difference", now + kept_past.PAST_JUDGING_ALARM - MINUTE) == 0
+    assert health_count("past_difference", now + kept_past.PAST_JUDGING_ALARM) == 1
+
+    # The named plant is due again regardless of today's sample count and settles on retry.
+    assert kept_past.judge_due(plant.pk, now)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=now)
+    past_preparation.deliver_past(prepared_row.pk)
+    assert kept_past.approved()
+    assert not ServiceCursor.objects.filter(scope=kept_past.PAST_JUDGING).exists()
+    assert health_count("past_difference", now + kept_past.PAST_JUDGING_ALARM) == 0
+
+
+def test_stale_judgement_of_suspended_plant_is_settled_by_next_plant_after_lease(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared_row = _prepare_at_night(monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
+    _clear_issues()
+
+    started = REFERENCE + HOUR
+    suspended_id = plant.pk + 99
+    monkeypatch.setattr(timezone, "now", lambda: started)
+    for other_id in range(plant.pk + 1, plant.pk + 6):
+        kept_past.approve(other_id)
+    kept_past.begin_judge(suspended_id)
+    assert not kept_past.approved()
+
+    # Within the lease, another plant is neither forced to judge nor allowed to clear the row.
+    before_lease = started + LEASE - MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: before_lease)
+    assert not kept_past.judge_due(plant.pk, before_lease)
+    kept_past.approve(plant.pk)
+    assert not kept_past.approved()
+
+    # Once the lease has passed, the next plant judges and clears the orphaned past_judging row.
+    after_lease = started + LEASE
+    monkeypatch.setattr(timezone, "now", lambda: after_lease)
+    assert kept_past.judge_due(plant.pk, after_lease)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=after_lease)
+    past_preparation.deliver_past(prepared_row.pk)
+    assert kept_past.approved()
+    assert not ServiceCursor.objects.filter(scope=kept_past.PAST_JUDGING).exists()
+
+
+def test_committed_difference_cannot_precede_publication_of_kept_figures(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+    kept_past.approve(plant.pk)
+
+    issues_when_difference_committed: list[int] = []
+
+    def write_difference() -> str:
+        first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
+        other = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        diff = kept_past.compare(plant.pk + 1, first, other, morning=TODAY)
+        issues_when_difference_committed.append(MethodIssue.objects.filter(plant=plant).count())
+        return diff
+
+    _, diff = paused_in(
+        monkeypatch,
+        runtime,
+        "_publish",
+        lambda: run_morning_schedule(plant, monkeypatch),
+        write_difference,
+        require_blocking=True,
+    )
+    assert diff == "day.diagnostics.blend_mwh"
+    assert issues_when_difference_committed == [2]
+    assert not kept_past.approved()
+    assert _past_sources(plant) == {
+        TOMORROW: "kept",
+        AFTER: "kept",
+        TODAY: "past_difference",
+    }
+    assert _figures(plant) == expected
+
+
+def test_kept_morning_issue_does_not_unpack_historical_centre_weather(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+    kept_past.approve(plant.pk)
+
+    with kept_light._lock:
+        kept_light._runs.clear()
+        kept_light._bytes = 0
+
+    unpacked_days: list[date] = []
+    real_stored = centre_weather.SourceReading._stored
+
+    def trace_stored(self: centre_weather.SourceReading, runs: list[CentreRun]) -> object:
+        unpacked_days.extend(run.day for run in runs)
+        return real_stored(self, runs)
+
+    monkeypatch.setattr(centre_weather.SourceReading, "_stored", trace_stored)
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+    assert unpacked_days
+    assert all(day >= TODAY - DAY for day in unpacked_days)
+    assert _figures(plant) == expected
+
+
+def test_abandoned_full_calculation_is_not_counted_when_sibling_past_changes(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+    kept_past.approve(plant.pk)
+    KeptPast.objects.filter(target_date=TOMORROW).delete()
+
+    verify = kept_past.Trial.verify
+    emptied = False
+
+    def drop_sibling_before_verify(trial: kept_past.Trial) -> None:
+        nonlocal emptied
+        if not emptied and AFTER in trial.candidates:
+            emptied = True
+            KeptPast.objects.filter(target_date=AFTER).delete()
+        verify(trial)
+
+    monkeypatch.setattr(kept_past.Trial, "verify", drop_sibling_before_verify)
+    run_morning_schedule(plant, monkeypatch)
+    assert emptied
+    assert MethodIssue.objects.filter(plant=plant).count() == 3
+    assert _past_sources(plant) == {TODAY: "changed", TOMORROW: "changed", AFTER: "changed"}
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT coalesce(diagnostics->>'past', 'unrecorded') AS past,"
+            " count(*) AS issues,"
+            " round(sum((diagnostics->>'compute_seconds')::numeric), 2) AS seconds"
+            " FROM plants_methodissue"
+            " WHERE origin = 'live' AND reference_at = %s AND status = 'issued'"
+            " GROUP BY 1 ORDER BY 2 DESC, 1",
+            [REFERENCE],
+        )
+        summary = cursor.fetchall()
+    assert len(summary) == 1
+    assert summary[0][:2] == ("changed", 3)
+    assert summary[0][2] >= 0
+    assert _figures(plant) == expected

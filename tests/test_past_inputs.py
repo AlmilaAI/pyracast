@@ -31,6 +31,11 @@ from tests.support.morning import morning as morning
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+@pytest.fixture(autouse=True)
+def silent_kept_past() -> None:
+    pass
+
+
 def _columns(reads: CaptureQueriesContext) -> set[tuple[str, str]]:
     # Let PostgreSQL resolve aliases, predicates, subqueries and expanded stars.
     queries = {
@@ -178,9 +183,12 @@ def test_a_change_to_the_calculation_alone_changes_the_build(
     assert (calculation_build() == BUILD) == same
 
 
-def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning: Morning) -> None:
+def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
     from dataclasses import replace
 
+    from pyracast.accounts.models import ServiceCursor
     from pyracast.forecast_method.contract import DayDiagnostics, DayForecast
     from pyracast.method_forecasts.models import KeptPast
     from tests.support.delivery_health import health_count
@@ -191,7 +199,15 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     kept_past.approve(morning.plant.pk)
     assert kept_past.approved()
     assert kept_past.compare(morning.plant.pk, first, first) == ""
-    assert kept_past.compare(morning.plant.pk, first, other) == "day.diagnostics.blend_mwh"
+    caplog.set_level("CRITICAL")
+    assert (
+        kept_past.compare(morning.plant.pk, first, other, morning=TODAY)
+        == "day.diagnostics.blend_mwh"
+    )
+    assert any(
+        f"past_difference morning={TODAY} plant={morning.plant.pk}" in message
+        for message in caplog.messages
+    )
     steps = np.array([1.0, np.nan])
     based = [
         BasedDay(TOMORROW, "issued", (), (), first.diagnostics, None, uncapped_mw=mw)
@@ -203,6 +219,13 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     connection.close()
     kept_past.approve(morning.plant.pk + 1)
     assert not kept_past.approved()
+    assert health_count("past_difference", REFERENCE) == 1
+    # A manually inserted cursor with model defaults (last_item_id=0) also stops reuse.
+    ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).delete()
+    assert kept_past.approved()
+    ServiceCursor.objects.create(scope=kept_past.PAST_DIFFERENCE, updated_at=REFERENCE)
+    assert not kept_past.approved()
+    assert kept_past._approval_state(lock=True) == kept_past.PAST_DIFFERENCE
     assert health_count("past_difference", REFERENCE) == 1
 
 

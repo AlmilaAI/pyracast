@@ -726,6 +726,7 @@ def _publish(
 
 def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None:
     if not rows:
+        lease.trial.candidates.clear()
         return
     with transaction.atomic():
         if current := lease.current(attempt):
@@ -765,7 +766,6 @@ def _compute_group(
     started = _compute_start(elapsed)
     cutoff = lease.started_at if is_refresh_slot(site.slot) else site.slot
     prepared = lease.trial.begin(site, prepared, cutoff)
-    computing = time.monotonic()
     rows = issue.compute_rows(
         site,
         cast(PlantConfiguration, lease.configuration),
@@ -774,7 +774,7 @@ def _compute_group(
         retry_database_errors=is_refresh_slot(site.slot),
         label=label,
     )
-    lease.trial.finish(prepared, time.monotonic() - computing)
+    lease.trial.finish(prepared)
     return rows
 
 
@@ -1035,7 +1035,7 @@ def _deliver(lease: Lease, prepared: Preparation, elapsed: Callable[[], float]) 
                     return
                 job.save(update_fields=("check_retry",))
                 changed.facts.plant = job.plant
-                lease = replace(lease, job=job, facts=changed.facts)
+                lease = replace(lease, job=job, facts=changed.facts, trial=Trial())
                 refreshed = True
             site = _site(job, lease.facts, lease.capacity, prepared.mode, lease.configuration)
             override = _without_withdrawn(base, site, now)
@@ -1357,6 +1357,7 @@ def _refresh_days(
                 )
             retry = "method_error"
         except WeatherChangedError:
+            lease.trial.candidates.clear()
             retry = "weather_withdrawn"
     if retry:
         _retry_refresh(lease, retry)

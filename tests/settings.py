@@ -5,7 +5,6 @@ from typing import cast
 # a local .env changes test results. PG*, the RabbitMQ URL and the live-test gates stay untouched.
 os.environ.update(
     PYRACAST_DEBUG="0",
-    PYRACAST_KEPT_PAST="off",
     PYRACAST_HOSTS="localhost,127.0.0.1",
     PYRACAST_CSRF_ORIGINS="",
     PYRACAST_PUBLIC_ORIGIN="http://127.0.0.1:3000",
