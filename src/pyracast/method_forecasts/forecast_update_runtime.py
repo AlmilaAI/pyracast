@@ -8,7 +8,7 @@ from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from django.db import OperationalError, transaction
+from django.db import OperationalError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -105,20 +105,34 @@ def _claim_state(
     with transaction.atomic():
         if lane == ForecastUpdateLane.BACKGROUND and not bypass_admission:
             lock_admission()
-        now = timezone.now()
-        row = (
-            ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
-            .select_related("plant__region__tenant", "plant__current_configuration")
+        target = (
+            ForecastUpdateState.objects.select_related(
+                "plant__region__tenant", "plant__current_configuration"
+            )
             .annotate(customer_rank=plant_rank("plant"))
             .filter(
                 eligible_update_plant("plant__"),
                 Q() if lane is None else Q(lane=lane),
                 pk=state_id,
             )
-            .first()
         )
+        row = target.select_for_update(of=("self",), skip_locked=True).first()
+        if row is None and lane == ForecastUpdateLane.FORWARD:
+            # Reconciliation keeps the reservation on an unchanged target. Skipping its only
+            # message would block the entire forward lane until the reservation expires.
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW lock_timeout")
+                previous = cursor.fetchone()
+                cursor.execute("SET LOCAL lock_timeout = '250ms'")
+                row = (
+                    target.filter(dispatched_at__isnull=False)
+                    .select_for_update(of=("self",))
+                    .first()
+                )
+                cursor.execute("SELECT set_config('lock_timeout', %s, true)", previous)
         if row is None:
             return None
+        now = timezone.now()
         if (
             row.status == ForecastUpdateStatus.RUNNING
             and row.lease_expires_at is not None
