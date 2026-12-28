@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from django.conf import LazySettings
 from django.core import mail
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
@@ -50,7 +50,12 @@ from pyracast.plants.models import (
 )
 from pyracast.update_clock import GATHER_QUIET, morning_of
 from pyracast.weather_centres import collection, point_history
-from pyracast.weather_centres.models import CentreRun, WeatherNextBox
+from pyracast.weather_centres.models import (
+    CentreRun,
+    CentreRunState,
+    WeatherNextBox,
+    WeatherNextRenewal,
+)
 from pyracast.weather_centres.reading import child, order, weathernext_files
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.weathernext_files import WRITTEN_LATE, _cell
@@ -239,6 +244,7 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
         bytes(tomorrow_row.content or b""), tomorrow_row.layout["shape"], 1
     ).tolist() == [list(tomorrow_vals)]
     requested_paths = {req.url.path for req in files.requests}
+    assert files.requests[0].url.path.endswith("/c/6/0/0")
     # Tomorrow uses leads 31..54 (chunks 30..53); today uses leads 7..30 (chunks 6..29).
     assert any(path.endswith("/c/6/0/0") for path in requested_paths)
     assert any(path.endswith("/c/29/0/0") for path in requested_paths)
@@ -285,12 +291,16 @@ def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
     deliver(DAWN_TOMORROW)
     others = [run.job for run in collection._wanted(DAWN_TIME, set()) if run != DAWN_TOMORROW]
 
+    initial_requests = len(files.requests)
     live_point_feed(*later, "Europe/Istanbul", asked_at)
     clock[0] = asked_at
     assert collection.next_run(asked_at, without=others) == DAWN_TOMORROW
     collection.deliver_centre_run(DAWN_TOMORROW.job, paid_meter=centre_run_meter)
 
     today = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at, day=TODAY)
+    assert len(files.requests) == initial_requests
+    assert today.get(part=1).read_at == asked_at
+    assert today.get(part=1).published_at == today.get(part=0).published_at
     assert [row.layout["points"] for row in today.order_by("part")] == [[[*first]], [[*later]]]
     reading = read_source(
         Source.WEATHERNEXT,
@@ -375,7 +385,7 @@ def test_a_point_refused_for_today_is_not_asked_for_again(
 
 
 @pytest.mark.parametrize(
-    "failure", ["not_ready", "late", "bad_light", "out_of_time", "update_window"]
+    "failure", ["not_ready", "late", "bad_light", "out_of_time", "update_window", "after_commit"]
 )
 def test_today_failure_preserves_tomorrow_bytes(
     monkeypatch: pytest.MonkeyPatch, failure: str
@@ -466,23 +476,29 @@ def test_today_failure_preserves_tomorrow_bytes(
             return real_read(run, road, points, seconds=seconds, wait=wait, day=day)
 
         monkeypatch.setattr(collection, "read_apart", slow_on_today)
-    elif failure == "update_window":
-        real_read = child.read_apart
+    elif failure in ("update_window", "after_commit"):
+        prepare_points = collection._renewal_work
+        keep_rows = collection._keep
 
-        def enter_update_window(
-            run: Run,
-            road: Road,
-            points: list[tuple[float, float]],
-            *,
-            seconds: float,
-            wait: bool = False,
-            day: date | None = None,
-        ) -> ReadRun:
-            result = real_read(run, road, points, seconds=seconds, wait=wait, day=day)
+        def before_read(run: Run, now: datetime) -> tuple[collection.Points, int]:
+            work = prepare_points(run, now)
             clock[0] = datetime.combine(TODAY, time(5, 35), UTC)
-            return result
+            return work
 
-        monkeypatch.setattr(collection, "read_apart", enter_update_window)
+        def after_commit(
+            run: Run, rows: list[CentreRun], part: int, started: float, *, asked: int
+        ) -> bool:
+            kept = keep_rows(run, rows, part, started, asked=asked)
+            if rows[0].day == TODAY:
+                transaction.on_commit(
+                    lambda: clock.__setitem__(0, datetime.combine(TODAY, time(5, 35), UTC))
+                )
+            return kept
+
+        if failure == "update_window":
+            monkeypatch.setattr(collection, "_renewal_work", before_read)
+        else:
+            monkeypatch.setattr(collection, "_keep", after_commit)
 
     # Seed bid_run and morning dawn for today so fallback is verified.
     bid = keep(Site(*point, 0.0), bid_run(TODAY), weathernext_runs(TODAY)[0])[0]
@@ -509,6 +525,10 @@ def test_today_failure_preserves_tomorrow_bytes(
     today_rows = CentreRun.objects.filter(
         source=Source.WEATHERNEXT, starts_at=DAWN_TOMORROW.starts_at, day=TODAY
     )
+    if failure == "after_commit":
+        assert today_rows.get().read_at == DAWN_TIME
+        assert tomorrow.read_at == datetime.combine(TODAY, time(5, 35), UTC)
+        return
     assert list(today_rows.values_list("gap", flat=True)) == (
         ["unreadable"] if failure in ("late", "bad_light") else []
     )
@@ -1093,3 +1113,107 @@ def test_no_weather_cycle_can_replace_a_forecast_that_kept_the_ensemble(
         job.refresh_from_db()
         assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "knows_less")
         assert MethodIssue.objects.get(plant=plant, target_date=TOMORROW) == shown
+
+
+@pytest.mark.parametrize("cycle", [0, 18])
+def test_only_a_changed_refused_hour_is_downloaded_again(
+    cycle: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = bid_run(TOMORROW) if cycle == 0 else DAWN_TOMORROW
+    clock = REFRESH_TIME if cycle == 0 else DAWN_TIME
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: clock)
+    first, bad, late = (39.0, 35.0), (38.29, 34.96), (39.5, 32.5)
+    cells = [_cell(*point) for point in (first, bad, late)]
+    for point in first, bad:
+        live_point_feed(*point, "Europe/Istanbul", clock)
+    _run_child_in_process(monkeypatch)
+    noon = 9
+    wrong = list(LIGHT)
+    wrong[noon] = 1600
+    files = _both_day_files(
+        monkeypatch,
+        run,
+        dict.fromkeys([*cells, _cell(35.8, 25.6), _cell(42.3, 45.0)], LIGHT),
+        {cells[0]: LIGHT, cells[1]: tuple(wrong), cells[2]: LIGHT},
+        published_at=clock - MINUTE,
+    )
+    path = f"{files._folder}/c/{run.hours_to(noon + 1, day=TODAY) - 1}/0/0"
+    rows = CentreRun.objects.filter(starts_at=run.starts_at, day=TODAY).order_by("part")
+    deliver(run)
+    initial = rows.get()
+    assert initial.layout["points"] == [list(first)]
+    assert len(WeatherNextRenewal.objects.get().content) == 24 * 66 * 195 * 4
+    first_reads = len(files.requests)
+    connection.close()
+    live_point_feed(*late, "Europe/Istanbul", clock)
+    deliver(run)
+    assert len(files.requests) == first_reads
+    assert rows.get(part=1).layout["points"] == [list(late)]
+    assert rows.get(part=1).downloaded_bytes == 0
+    assert list(CentreRunState.objects.get().point_refusals.values()) == [1]
+    clock += MINUTE
+    deliver(run)
+    probes = [r for r in files.requests[first_reads:] if "/0/0" in r.url.path]
+    assert len(probes) == 24
+    assert {r.headers["Range"] for r in probes} == {"bytes=0-63"}
+    assert list(CentreRunState.objects.get().point_refusals.values()) == [2]
+    before = len(files.requests)
+    clock += 2 * MINUTE
+    files.replace(path, globe(dict.fromkeys(cells, LIGHT[noon])))
+    files.generations[path] = int(clock.timestamp() * 1_000_000)
+    deliver(run)
+    bulk = [r for r in files.requests[before:] if "/0/0" in r.url.path and "If-Match" in r.headers]
+    assert [(r.url.path, r.headers["If-Match"]) for r in bulk] == [(f"/{path}", '"written-anew"')]
+    assert rows.get(part=2).layout["points"] == [list(bad)]
+    assert rows.get(part=2).published_at == clock
+    assert rows.get(part=0).sha256 == initial.sha256
+    assert not CentreRunState.objects.get().point_refusals
+    assert CentreRunState.objects.get().held_at == clock
+
+
+@pytest.mark.parametrize("missing", [30, 53])
+def test_staggered_primary_never_repeats_the_committed_day(
+    missing: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = DAWN_TIME
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: clock)
+    point = (39.0, 35.0)
+    live_point_feed(*point, "Europe/Istanbul", clock)
+    _run_child_in_process(monkeypatch)
+    files = _both_day_files(
+        monkeypatch,
+        DAWN_TOMORROW,
+        dict.fromkeys((_cell(35.8, 25.6), _cell(*point), _cell(42.3, 45.0)), LIGHT),
+        {_cell(*point): LIGHT},
+        published_at=clock - MINUTE,
+    )
+    path = f"{files._folder}/c/{missing}/0/0"
+    held = files.objects.pop(path)
+    deliver(DAWN_TOMORROW)
+    assert CentreRun.objects.get().day == TODAY
+    assert CentreRunState.objects.get().held_at is None
+    reads = len(files.requests)
+    connection.close()
+    deliver(DAWN_TOMORROW)
+    assert len(files.requests) == reads
+    files.objects[path] = held
+    clock += MINUTE
+    deliver(DAWN_TOMORROW)
+    assert CentreRun.objects.get(day=TOMORROW).read_at == clock
+    ranges: dict[str, int] = {}
+    for request in files.requests:
+        if "/0/0" not in request.url.path:
+            continue
+        key = request.url.path
+        start, end = map(int, request.headers["Range"][6:].split("-"))
+        if start:
+            assert start == ranges.get(key, 64)
+            ranges[key] = end + 1
+    assert len(ranges) == 48
+    assert files.probes == 48 + missing - 29
+    assert files.failed_ranges == [(path, 404)]
+    assert files.bulk_bytes == {
+        (key[1:], files.objects[key[1:]].etag): end - 64 for key, end in ranges.items()
+    }

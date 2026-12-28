@@ -9,7 +9,7 @@ from functools import partial
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import django
 import pytest
@@ -56,6 +56,8 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import ForecastUpdates, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Correct, assumed_array_for_mounting, capacity_rows
@@ -81,7 +83,10 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import morning_of
-from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres import collection
+from pyracast.weather_centres.collection import _dispatch as dispatch_weather
+from pyracast.weather_centres.models import CentreRun, WeatherNextBox
+from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.runs import (
     bid_run,
     cloud_run,
@@ -114,6 +119,7 @@ from tests.support.morning_history import (
 from tests.support.notifications import confirmed_save
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
+from tests.support.weather_centres import deliver
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -2229,3 +2235,57 @@ def test_a_meter_correction_still_reaches_today_after_the_last_plan_gate(
     assert deliver_method_issue(job.pk)
     before, after = _day_issues(plant, TODAY)
     assert before.inputs["meter_sha256"] != after.inputs["meter_sha256"]
+
+
+def test_night_issue_pins_today_while_the_primary_is_still_downloading(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    night = datetime.combine(TOMORROW, time(1, 20), UTC)
+    dawn = weathernext_runs(AFTER)[0]
+    point = stored_run(SITE, bid_run(TOMORROW), 0.2)
+    waiting, release = Event(), Event()
+    reads: list[date | None] = []
+    monkeypatch.setattr(timezone, "now", lambda: night)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([dawn]))
+
+    def read(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        assert not connection.in_atomic_block
+        reads.append(day)
+        if day == TOMORROW:
+            return ReadRun(night, night, 100, point.layout, bytes(point.content or b""))
+        waiting.set()
+        assert release.wait(30)
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    def worker() -> None:
+        try:
+            deliver(dawn)
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    actor = MagicMock()
+    monkeypatch.setattr(collection, "_dispatch", dispatch_weather)
+    assert collection.next_run(night) == dawn, collection._points(night)
+    assert collection.dispatch_centre_run(actor, now=night) == 1
+    actor.send.assert_called_once_with(dawn.job)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(worker)
+        try:
+            assert waiting.wait(10)
+            row = CentreRun.objects.get(source=dawn.source, starts_at=dawn.starts_at, day=TOMORROW)
+            assert not WeatherNextBox.objects.filter(pk=dawn.starts_at).exists()
+            deliver(dawn)
+            deliver(weathernext_runs(AFTER)[1])
+            assert reads == [TOMORROW, None]
+            assert not _dispatch_method(night + 89 * SECOND, monkeypatch)
+            assert _dispatch_method(night + 90 * SECOND, monkeypatch) == 1
+            assert deliver_method_issue(_refresh_jobs(plant)[-1].pk)
+            after = _day_issues(plant, TOMORROW)[-1]
+            assert after.inputs["centre_runs"]["target"]["weathernext"]["id"] == row.pk
+            assert after.slot_at == night + 90 * SECOND
+        finally:
+            release.set()
+            future.result(timeout=10)
+    assert not CentreRun.objects.filter(starts_at=dawn.starts_at, day=AFTER).exists()

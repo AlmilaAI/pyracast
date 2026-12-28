@@ -11,6 +11,7 @@ from operator import or_
 from django.db import DatabaseError, connection
 from django.db.models import Q, Value
 from django.db.models.functions import Coalesce, Greatest
+from psycopg import sql
 
 from pyracast.db import limited_transaction
 from pyracast.hosted_weather.contracts import contract_sha256
@@ -39,7 +40,11 @@ class RunState:
     dispatched_at: datetime | None
     last_asked_at: datetime | None
     last_error: str
-    box_refused: frozenset[WeatherPoint] = frozenset()
+    box_refused: frozenset[WeatherPoint]
+    renewal_next_ask_at: datetime | None
+    waits: Mapping[Road, datetime]
+    refusals: Mapping[str, int]
+    cached_day: date | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +109,9 @@ def box_refusals(starts: Collection[datetime]) -> dict[datetime, frozenset[Weath
     return {start: _parse_box_refusals(raw) for start, raw in rows if raw}
 
 
-def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, RunState]]:
+def load_boxes_and_states(
+    since: datetime, now: datetime, today: date
+) -> tuple[set[datetime], dict[Run, RunState]]:
     """Loads WeatherNext boxes and run states from `since` onward in one statement."""
     boxes: set[datetime] = set()
     states: dict[Run, RunState] = {}
@@ -112,16 +119,19 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
         cursor.execute(
             """
             SELECT 0, NULL::smallint, starts_at, NULL::timestamptz, NULL::timestamptz,
-                   NULL::timestamptz, NULL::text, NULL::jsonb
+                   NULL::timestamptz, NULL::text, NULL::jsonb, NULL::timestamptz,
+                   NULL::jsonb, NULL::date
             FROM weather_centres_weathernextbox
             WHERE starts_at >= %s
             UNION ALL
-            SELECT 1, source, starts_at, next_ask_at, dispatched_at, last_asked_at, last_error,
-                   point_refusals
-            FROM weather_centres_centrerunstate
-            WHERE starts_at >= %s
+            SELECT 1, source, s.starts_at, next_ask_at, dispatched_at, last_asked_at, last_error,
+                   point_refusals, renewal_next_ask_at, road_waits, r.day
+            FROM weather_centres_centrerunstate s
+            LEFT JOIN weather_centres_weathernextrenewal r
+              ON source = %s AND r.starts_at = s.starts_at AND r.day = %s
+            WHERE s.starts_at >= %s
             """,
-            [since, since],
+            [since, int(Source.WEATHERNEXT), today, since],
         )
         for (
             kind,
@@ -132,6 +142,9 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
             last_asked,
             last_error,
             point_refusals,
+            renewal_next,
+            waits,
+            cached_day,
         ) in cursor.fetchall():
             if kind == 0:
                 boxes.add(starts_at)
@@ -141,6 +154,10 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
                     dispatched_at=dispatched,
                     last_asked_at=last_asked,
                     last_error=last_error or "",
+                    renewal_next_ask_at=renewal_next,
+                    waits=parse_road_waits(waits, now),
+                    cached_day=cached_day,
+                    refusals=_parse_refusals(point_refusals),
                     box_refused=_parse_box_refusals(point_refusals)
                     if point_refusals
                     else frozenset(),
@@ -270,7 +287,9 @@ def clear_dispatch(run: Run) -> None:
     )
 
 
-def claim_dispatch(run: Run, now: datetime, *, allow_waiting: bool = False) -> bool:
+def claim_dispatch(
+    run: Run, now: datetime, *, primary: bool = True, renewal: bool = False, local: bool = False
+) -> bool:
     """Claims a dispatch slot atomically so two dispatchers never queue the same run at once."""
     with connection.cursor() as cursor:
         cursor.execute(
@@ -282,47 +301,52 @@ def claim_dispatch(run: Run, now: datetime, *, allow_waiting: bool = False) -> b
             ON CONFLICT (source, starts_at) DO UPDATE
             SET dispatched_at = EXCLUDED.dispatched_at
             WHERE (%s
-                   OR weather_centres_centrerunstate.next_ask_at IS NULL
-                   OR weather_centres_centrerunstate.next_ask_at <= %s)
+                   OR (%s AND (weather_centres_centrerunstate.next_ask_at IS NULL
+                               OR weather_centres_centrerunstate.next_ask_at <= %s))
+                   OR (%s AND (weather_centres_centrerunstate.renewal_next_ask_at IS NULL
+                               OR weather_centres_centrerunstate.renewal_next_ask_at <= %s)))
               AND (weather_centres_centrerunstate.dispatched_at IS NULL
                    OR weather_centres_centrerunstate.dispatched_at <= %s)
             RETURNING id
-            """,
-            [int(run.source), run.starts_at, now, allow_waiting, now, now - DISPATCH_COOL],
-        )
-        return cursor.fetchone() is not None
-
-
-def claim_try(run: Run, now: datetime) -> ClaimedTry | None:
-    """Atomically claims one worker attempt and records crash-safe failure backoff before I/O."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO weather_centres_centrerunstate
-                (source, starts_at, next_ask_at, dispatched_at, last_asked_at, broken_answers,
-                 last_error, first_seen_at, held_at, road_waits, point_refusals)
-            VALUES (%s, %s, %s + make_interval(secs => %s), NULL, %s, 1, 'interrupted',
-                    NULL, NULL, '{}'::jsonb, '{}'::jsonb)
-            ON CONFLICT (source, starts_at) DO UPDATE
-            SET broken_answers = weather_centres_centrerunstate.broken_answers + 1,
-                last_asked_at = EXCLUDED.last_asked_at,
-                dispatched_at = NULL,
-                held_at = NULL,
-                last_error = 'interrupted',
-                next_ask_at = %s + make_interval(
-                    secs => (%s::int[])[
-                        LEAST(weather_centres_centrerunstate.broken_answers + 1, %s)
-                    ]
-                )
-            WHERE weather_centres_centrerunstate.next_ask_at IS NULL
-               OR weather_centres_centrerunstate.next_ask_at <= %s
-            RETURNING broken_answers, road_waits, point_refusals
             """,
             [
                 int(run.source),
                 run.starts_at,
                 now,
-                _BROKEN_WAIT_SECONDS[0],
+                local,
+                primary,
+                now,
+                renewal,
+                now,
+                now - DISPATCH_COOL,
+            ],
+        )
+        return cursor.fetchone() is not None
+
+
+def claim_try(run: Run, now: datetime, *, renewal: bool = False) -> ClaimedTry | None:
+    prefix = "renewal_" if renewal else ""
+    query = sql.SQL("""
+        INSERT INTO weather_centres_centrerunstate AS s
+            (source, starts_at, {due}, last_asked_at, {broken}, last_error,
+             road_waits, point_refusals)
+        VALUES (%s, %s, %s, %s, 1, 'interrupted', '{{}}'::jsonb, '{{}}'::jsonb)
+        ON CONFLICT (source, starts_at) DO UPDATE
+        SET {broken} = s.{broken} + 1, last_asked_at = EXCLUDED.last_asked_at,
+            dispatched_at = NULL, held_at = NULL, last_error = 'interrupted',
+            {due} = %s + make_interval(secs => (%s::int[])[LEAST(s.{broken} + 1, %s)])
+        WHERE s.{due} IS NULL OR s.{due} <= %s
+        RETURNING {broken}, road_waits, point_refusals
+    """).format(
+        due=sql.Identifier(prefix + "next_ask_at"), broken=sql.Identifier(prefix + "broken_answers")
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            query,
+            [
+                int(run.source),
+                run.starts_at,
+                now + BROKEN_WAITS[0],
                 now,
                 now,
                 _BROKEN_WAIT_SECONDS,
@@ -352,6 +376,7 @@ def record_outcome(
     held_at: datetime | None,
     road_waits: Mapping[Road, datetime],
     point_refusals: Mapping[str, int],
+    renewal: bool = False,
 ) -> None:
     """Stores the finished attempt's schedule, error, provenance timestamps and waits."""
     active_waits = {
@@ -360,10 +385,11 @@ def record_outcome(
         if until > now
     }
     active_refusals = {key: count for key, count in point_refusals.items() if count > 0}
+    prefix = "renewal_" if renewal else ""
     updates: dict[str, object] = {
-        "next_ask_at": next_ask,
+        prefix + "next_ask_at": next_ask,
         "dispatched_at": None,
-        "broken_answers": broken_answers,
+        prefix + "broken_answers": broken_answers,
         "last_error": last_error[:64],
         "held_at": held_at,
         "road_waits": active_waits,

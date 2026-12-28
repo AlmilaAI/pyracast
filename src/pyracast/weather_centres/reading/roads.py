@@ -26,10 +26,10 @@ from pyracast.provider_retry import retry_after_within_a_day
 
 from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
-from .content import Content
+from .content import Content, RenewalSlice
 from .ensemble import read_ensemble
 from .icon import read_icon
-from .light import screen
+from .light import RefusedLightError, screen
 from .met_office import read_met_office
 from .weathernext_files import PART_BYTES, read_weathernext_files
 
@@ -83,7 +83,7 @@ def limits(seconds: float) -> Limits:
 def _limits_for(run: Run, road: Road, seconds: float) -> Limits:
     if run.source == Source.WEATHERNEXT:
         # A run takes some 400 MB: every hour's globe is read from the South Pole to the points.
-        return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES)
+        return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES, pause=None)
     if run.source == Source.ICON:
         return replace(
             limits(seconds),
@@ -136,6 +136,7 @@ def read_run(
     *,
     seconds: float,
     day: date | None = None,
+    cached: RenewalSlice | None = None,
 ) -> tuple[Content, int]:
     """The run's values and the bytes read for them."""
     token_address = TOKEN_ADDRESSES.get((run.source, road))
@@ -155,11 +156,21 @@ def read_run(
                         places = SharedObjects(store, _limits_for(run, road, seconds))
                         content = read_icon(objects, places, run, points)
                 case Source.WEATHERNEXT:
-                    content = read_weathernext_files(objects, run, points, day=day)
+                    content = read_weathernext_files(objects, run, points, day=day, cached=cached)
                 case _:
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:
             raise OpenMeteoError(NOT_READY, retryable=True) from None
     if content.published_at is None:
         raise unreadable()
-    return screen(run, content, day=day), objects.bytes
+    try:
+        return screen(run, content, day=day), objects.bytes
+    except RefusedLightError as error:
+        if content.renewal is None:
+            raise
+        # Keep even an entirely refused slice for version checks on the next attempt.
+        return replace(
+            content,
+            values=content.values[:0],
+            layout={**content.layout, "points": [], "refused_light": error.summary},
+        ), objects.bytes

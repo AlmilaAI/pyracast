@@ -161,7 +161,8 @@ def test_an_hour_is_read_in_parts_of_one_version_no_further_than_the_point(
 
     first, *parts = [request for request in files.requests if request.url.path == f"/{noon}"]
     assert "If-Match" not in first.headers
-    assert {request.headers["If-Match"] for request in parts} == {'"written anew"'}
+    assert parts[0].headers["Range"].startswith("bytes=64-")
+    assert {request.headers["If-Match"] for request in parts} == {'"written-anew"'}
     assert 1 < len(parts) < files.objects[noon].size / 100_000
 
 
@@ -198,6 +199,9 @@ def test_an_hour_replaced_between_two_reads_is_refused(files: WeatherNextFiles) 
 
     assert _failure() == FAILED
     assert len(asked) == 3
+    assert files.probes == 24
+    assert files.failed_ranges == [(noon, 412)]
+    assert files.bulk_bytes[noon, '"recorded"'] == weathernext_files.PART_BYTES
 
 
 @pytest.mark.parametrize(

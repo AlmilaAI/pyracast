@@ -375,13 +375,13 @@ def test_a_slow_google_road_leaves_time_for_the_paid_road_outside_the_update_win
     monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
 
     def timeout() -> None:
-        elapsed[0] = MOST_SECONDS
-        at(start + timedelta(seconds=MOST_SECONDS))
+        elapsed[0] += 25 if road else MOST_SECONDS
+        at(start + timedelta(seconds=elapsed[0]))
 
     files.before_answer = timeout
     deliver(DAWN_RUN)
 
-    assert files.asked == [DAWN_RUN]
+    assert files.asked == [DAWN_RUN] * (2 if road else 1)
     assert [row.road for row in CentreRun.objects.all()] == ([road] if road else [])
     assert bool(service.requests) == bool(road)
 
@@ -1086,7 +1086,7 @@ def test_failed_public_read_reserves_only_the_authorized_live_remainder(
     live_plant(41.27, 32.68)
     live_plant(35.2, 33.3)
     deliver(DAWN_RUN)
-    assert files.asked == [DAWN_RUN]
+    assert files.asked == [DAWN_RUN, DAWN_RUN]
     [request] = [r for r in service.requests if r.url.path == "/v1/ensemble"]
     assert request.url.params["latitude"] == "39.05"
     assert request.url.params["longitude"] == "35.05"
@@ -1130,3 +1130,85 @@ def test_bid_keeps_public_points_beside_unreachable_unfunded_points(
     ]
     assert not service.requests
     assert not WeatherReceipt.objects.exists()
+
+
+@pytest.mark.parametrize("run", [DAWN_RUN, BID_RUN])
+@pytest.mark.parametrize("spent", [100, 155])
+def test_slow_first_day_leaves_the_second_due_for_a_full_turn(
+    at: Callable[[datetime], None],
+    files: Files,
+    monkeypatch: pytest.MonkeyPatch,
+    run: Run,
+    spent: int,
+) -> None:
+    start = _on_the_25th("01:10" if run == DAWN_RUN else "07:10")
+    at(start)
+    elapsed = [0.0]
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
+    files.there = True
+
+    def slow() -> None:
+        elapsed[0] += spent
+        at(start + timedelta(seconds=elapsed[0]))
+
+    files.before_answer = slow
+    deliver(run)
+    state = CentreRunState.objects.get()
+    assert CentreRun.objects.get().day == (DAY - timedelta(days=1) if run == DAWN_RUN else DAY)
+    assert state.held_at is state.next_ask_at is state.renewal_next_ask_at is None
+    assert state.broken_answers == state.renewal_broken_answers == 0
+    others = [r.job for r in collection._wanted(start, ()) if r != run]
+    assert collection.next_run(timezone.now(), without=others) == run
+    deliver(run)
+    assert set(CentreRun.objects.values_list("day", flat=True)) == {DAY, DAY - timedelta(days=1)}
+    assert len(files.asked) == 2
+    assert files.seconds == MOST_SECONDS
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_midnight_rechecks_held_public_points_after_a_primary_failure(
+    at: Callable[[datetime], None],
+    files: Files,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = _on_the_25th("07:10")
+    at(start)
+    files.there = True
+    first = files(BID_RUN, Road.GOOGLE, [(39.05, 35.05)], day=DAY, seconds=100)
+    row = collection._row(BID_RUN, Road.GOOGLE, first)
+    row.read_at = start
+    row.save()
+    live_plant(41.27, 32.68)
+
+    def read(run: Run, road: Road, points: collection.Points, **options: Any) -> ReadRun:
+        if not options.get("day"):
+            raise OpenMeteoError(BAD_INIT_TIME, retryable=True)
+        return files(run, road, points, **options)
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    deliver(BID_RUN)
+    assert CentreRun.objects.get(day=DAY - timedelta(days=1)).layout["points"] == [[39.05, 35.05]]
+    state = CentreRunState.objects.get()
+    assert state.broken_answers == 1
+    assert state.renewal_broken_answers == 0
+    assert state.next_ask_at == start + MINUTE
+    assert state.held_at is None
+    assert not state.road_waits
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_reserve_stops_when_a_note_consumes_the_turn(
+    service: WeatherNextService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = 0.0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+
+    def spend_turn() -> None:
+        nonlocal elapsed
+        elapsed = MOST_SECONDS
+
+    service.before_answer = spend_turn
+    deliver(DAWN_RUN)
+    assert len(service.requests) == 1
+    assert not WeatherReceipt.objects.filter(exchange_kind=ExchangeKind.ENSEMBLE).exists()
+    assert not CentreRun.objects.exists()

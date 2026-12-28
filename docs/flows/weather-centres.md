@@ -14,8 +14,7 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
   the newest eligible run covering its point and pins the lowest-numbered usable part for replay.
 - A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`).
   Late runs can renew that day. Later forecasts learn from the run available that morning.
-- Missing runs remain eligible after a lost message. `collect_centre_run` reads one at a time,
-  sharing tries, backoffs, per-road 429/503 waits and renewal refusals in PostgreSQL
+- Lost messages leave runs eligible. One reader persists retries, road waits and point refusals
   (`src/pyracast/weather_centres/state.py`). Cadence learns from the last 14 arrivals per source
   and cycle (`src/pyracast/weather_centres/schedule.py`). From 08:30 to 09:20 Istanbul only runs
   the 09:00 mail lacks may start. Reserve the final four minutes for a missing midnight
@@ -31,19 +30,22 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
   An issue without pins uses its original cutoff. A slow reading leaves a live day to the base. Damaged rows
   affect only the versions that read their source.
 - WeatherNext uses the open copy of Google's files first. The reader checks embedded `init_time`,
-  units and the sun, taking the latest generation of the value files as publication time. A live run without generation headers uses its reading
-  time. The archive needs a verifiable publication time. A run written after its forecast day began leaves
-  a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
-  retention. The Türkiye box supplies new points even after the last look. Unreachable
+  units and sunlight. Publication follows the latest value file generation. Only live runs
+  can use read time when generation is unknown. Archives skip backfills and leave gaps
+  for runs written after the forecast day began. Public retention varies.
+  The Türkiye box supplies new points even after the last look. Unreachable
   points without reserve access leave public parts usable. An on-time evening run suffices
   for history. Live forecasts still seek dawn and use evening where dawn refuses a point.
-  Tomorrow's run and today's renewal share a turn outside history batches.
-- At 00 UTC WeatherNext reads tomorrow first, then today at points supplied by those files.
-  Yesterday's 18 UTC also renews today. Read until the last daylight plan deadline. Three refusals
-  for a renewal point are tracked across restarts before recording a gap. Track each target day
-  separately.
-- The 06 and 12 UTC runs renew tomorrow, even across midnight. Only 12 UTC also supplies
-  the following day for correction history.
+- After Istanbul midnight, yesterday's 18 UTC WeatherNext run commits today's hours before
+  starting tomorrow's work, so desks can trade sooner.
+  At 00 UTC, read tomorrow first and renew today only at points those public files supplied.
+  Each day retries independently. A throttle pauses the same road for both days.
+- Until the last daylight plan deadline, cut new points from today's unrounded Türkiye slice.
+  Recheck refused points against the source, downloading only hours whose strong object tag
+  changed. Three refusals of a point for that day settle a gap. Only committed parts supply a
+  forecast. These renewals leave arrival history and silence unchanged.
+- Both 06 and 12 UTC renew tomorrow across midnight. Only 12 UTC reads the following day
+  first for correction history.
 - The hosted WeatherNext note must name the wanted run before and after the answer. Values
   at shared points must differ from other runs of that day. Receipts limit hosted readings and leave
   the public road open. The midnight run stays out of correction history.
