@@ -43,6 +43,7 @@ from pyracast.method_forecasts.background_admission import (
     may_start,
 )
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.forecast_update_observation import Observation, observe
 from pyracast.method_forecasts.forecast_update_reconcile import (
     reconcile_forecast_updates,
     reconcile_forward_plant,
@@ -53,7 +54,7 @@ from pyracast.method_forecasts.forecast_update_runtime import (
 )
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.retrospective_throttle import customer_work_held
-from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.runtime import deliver_method_issue, lock_plant_for_forecast
 from pyracast.notifications.models import (
     DEFAULT_SEND_TIME,
     ForecastUpdates,
@@ -1180,3 +1181,119 @@ def test_multi_period_submission_and_partial_return_wake_once(
         ends_at=t1,
     )
     assert reconcile_calls == 1
+
+
+def test_stale_reconcile_holding_lock_retries_after_evicting_newer_wake(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_stale_lock")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    start1, _ = local_day_bounds(FIRST, ZONE)
+    rp.at(t0)
+
+    a_observed = threading.Event()
+    b_observed = threading.Event()
+    a_locked = threading.Event()
+    b_done = threading.Event()
+    a_thread_id: int | None = None
+    a_observe_calls = 0
+    original_observe = observe
+    original_lock = lock_plant_for_forecast
+    errors: list[BaseException] = []
+
+    def sequenced_observe(plant: Plant, now: datetime) -> Observation:
+        nonlocal a_observe_calls
+        result = original_observe(plant, now)
+        if threading.get_ident() != a_thread_id:
+            if a_observed.is_set():
+                b_observed.set()
+            return result
+        a_observe_calls += 1
+        if a_observe_calls == 1:
+            a_observed.set()
+            assert b_observed.wait(timeout=10)
+        elif a_observe_calls == 2:
+            # Thread A holds the plant row lock with stale `seen_A`; let Thread B hit nowait.
+            a_locked.set()
+            assert b_done.wait(timeout=10)
+        return result
+
+    def sequenced_lock(*args: object, **kwargs: object) -> Plant | None:
+        if threading.get_ident() != a_thread_id:
+            assert a_locked.wait(timeout=10)
+        return original_lock(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(reconcile_mod, "observe", sequenced_observe)
+    monkeypatch.setattr(reconcile_mod, "lock_plant_for_forecast", sequenced_lock)
+
+    def run_edit(starts_at: datetime, ends_at: datetime, mw: float, *, as_a: bool = False) -> None:
+        nonlocal a_thread_id
+        if as_a:
+            a_thread_id = threading.get_ident()
+        try:
+            if not as_a:
+                assert a_observed.wait(timeout=10)
+            save_incident(
+                WorkspaceMember(rp.system.member),
+                rp.system.tenant.pk,
+                rp.system.region.pk,
+                rp.plant.pk,
+                kind="grid",
+                title=f"Loss {mw}",
+                notes="",
+                starts_at=starts_at,
+                ends_at=ends_at,
+                effect="reduced_capacity",
+                stations_out=[],
+                available_dc_mw=mw,
+            )
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            if not as_a:
+                b_done.set()
+            connections.close_all()
+
+    t_a = threading.Thread(
+        target=run_edit,
+        args=(start1 + 8 * HOUR, start1 + 10 * HOUR, 60.0),
+        kwargs={"as_a": True},
+    )
+    t_b = threading.Thread(target=run_edit, args=(start1 + 10 * HOUR, start1 + 12 * HOUR, 40.0))
+    t_a.start()
+    t_b.start()
+    t_a.join(timeout=15)
+    t_b.join(timeout=15)
+    assert errors == []
+
+    sent = _pop_method_state_ids(server)
+    assert len(sent) == 1
+    deliver_forecast_update(sent[0], lane=ForecastUpdateLane.FORWARD)
+    latest = (
+        MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST))
+        .order_by("version_number")
+        .last()
+    )
+    assert latest is not None
+    assert len(latest.incident_revision_ids) == 2
+
+
+def test_reconcile_forward_plant_stops_retrying_after_two_stale_observations(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_stale_cap")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=t0)
+    calls = 0
+
+    def always_changing(plant: Plant, now: datetime) -> Observation:
+        nonlocal calls
+        calls += 1
+        seen = observe(plant, now)
+        return replace(seen, dirty=t0 + timedelta(seconds=calls))
+
+    monkeypatch.setattr(reconcile_mod, "observe", always_changing)
+    assert reconcile_forward_plant(rp.plant.pk, t0) is False
+    assert calls == 4
