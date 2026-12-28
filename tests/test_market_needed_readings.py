@@ -13,7 +13,13 @@ from pyracast.metering.collection_models import (
     MeterRequirement,
     MeterSubscription,
 )
-from pyracast.metering.market_priority import covered_by_settlement, past_plan_turn
+from pyracast.metering.market_priority import (
+    METER,
+    PLAN,
+    covered_by_settlement,
+    leading,
+    past_plan_turn,
+)
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -21,8 +27,6 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
 )
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
-from pyracast.method_forecasts.background_admission import Resource
-from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
@@ -123,7 +127,11 @@ def turn() -> bool:
 
 
 def offered() -> list[int]:
-    return [row.job_id for row in ranked_background_candidates(NOW, Resource.MARKET)]
+    plans = list(OfficialScheduleJob.objects.values_list("pk", flat=True))
+    seen: list[int] = []
+    while (choice := leading(NOW, skipped={PLAN: plans, METER: seen})) and choice.kind == METER:
+        seen.append(choice.work_id)
+    return seen
 
 
 def test_a_day_of_a_complete_settled_month_waits_behind_every_other_reading(

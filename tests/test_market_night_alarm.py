@@ -32,6 +32,7 @@ from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from tests.support.customer_ranks import mail_to
 from tests.support.delivery_health import alarm_count
+from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import FixtureMeter
 from tests.support.metering import FixtureClient, connect, day_data, shorten_meter_history
 from tests.support.plant_operations import make_plant
@@ -80,10 +81,15 @@ class Night:
         )
 
     def cycle(self) -> None:
+        from pyracast.metering.acquisition import acquire_meter_period
+
         self.dispatch()
         while not self.broker.queues["epias"].empty():
             message = Message.decode(self.broker.queues["epias"].get_nowait())
-            self.actors[message.actor_name].fn(*message.args, **message.kwargs)
+            if message.actor_name == METER:
+                acquire_meter_period(message.args[0], now=self.clock)
+            else:
+                self.actors[message.actor_name].fn(*message.args, **message.kwargs)
             self.broker.queues["epias"].task_done()
 
     def serve(self, cycles: int, look: Callable[[], None] = lambda: None) -> None:
@@ -144,6 +150,7 @@ def _connect_plants(monkeypatch: pytest.MonkeyPatch) -> None:
 def night(monkeypatch: pytest.MonkeyPatch) -> Night:
     """Eight plants whose reads of this night take the market account longer than the lag."""
     shorten_meter_history(monkeypatch)
+    leave_out_prices(monkeypatch)
     prepared("eight plants of one market account", lambda: _connect_plants(monkeypatch))
     served = Night()
     monkeypatch.setattr(timezone, "now", lambda: served.clock)

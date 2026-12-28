@@ -258,8 +258,8 @@ def test_a_full_market_queue_leaves_acquisition_and_projection_due_until_it_drai
     assert command.dispatch_epias(actors, now=NEXT_NIGHT) == 2
     messages = [Message.decode(data) for data in broker.queues[METERING.queue].queue]
     assert [(message.actor_name, message.args) for message in messages] == [
-        (METER_ACQUISITION.actor, (urgent.pk,)),
         (METERING.actor, (job.pk,)),
+        (METER_ACQUISITION.actor, (urgent.pk,)),
     ]
 
 

@@ -18,7 +18,11 @@ from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterReq
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
-from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
+from tests.support.job_states import (
+    background_meter_competing,
+    complete_meter_requirements,
+    fail_meter_requirements,
+)
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connected, day_data, run_admitted_epias_job
 from tests.support.metering_settlement import SETTLEMENT, link_settlement, month_data
@@ -68,13 +72,14 @@ def fail_repairs(target: date) -> None:
             competing=[(METER, req.pk) for req in target_reqs],
             expect_next=(METER, target_reqs[0].pk),
         )
+    bg_competing, bg_next = background_meter_competing(at, after=target_reqs)
     fail_meter_requirements(
         target_reqs,
         now=at,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
 
 
@@ -85,13 +90,14 @@ def fail(days: Iterable[date]) -> None:
     )
     if pending_reqs:
         at = max([NOW, *(req.available_at for req in pending_reqs)])
+        bg_competing, bg_next = background_meter_competing(at, after=pending_reqs)
         fail_meter_requirements(
             pending_reqs,
             now=at,
             mode="sent_failure",
             extra_live_due=lambda *_: False,
-            competing=(),
-            expect_next=None,
+            competing=bg_competing,
+            expect_next=bg_next,
         )
     EpiasCollectionJob.objects.filter(target_date__in=list(days)).update(
         status="failed", attempts=3, last_error="attempts_exhausted"
@@ -273,17 +279,21 @@ def settlement(month: date) -> EpiasCollectionJob:
 
 def fail_months(months: Iterable[date]) -> None:
     months = tuple(months)
-    fail_meter_requirements(
+    settlement_reqs = list(
         MeterRequirement.objects.filter(
             period__collection__source_kind="settlement_injection",
             period__period_start__in=months,
             status="pending",
-        ),
+        )
+    )
+    bg_competing, bg_next = background_meter_competing(NOW, after=settlement_reqs)
+    fail_meter_requirements(
+        settlement_reqs,
         now=NOW,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     EpiasCollectionJob.objects.filter(
         source_kind="settlement_injection", target_date__in=list(months)
@@ -462,7 +472,7 @@ def test_withdrawing_a_complete_edition_resets_an_exhausted_repair_budget(
         monkeypatch.setattr(
             acquisition, "get_epias_client", partial(FixtureMeter, partial(answer, energy))
         )
-        acquisition.acquire_meter_period(recheck.pk, admit=lambda *_: True, now=recheck_at)
+        acquisition.acquire_meter_period(recheck.pk, now=recheck_at)
         period.refresh_from_db()
         assert period.latest_receipt is not None
         assert period.latest_receipt.edition is not None

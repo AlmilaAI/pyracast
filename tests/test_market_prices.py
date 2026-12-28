@@ -30,6 +30,7 @@ from pyracast.metering.market_prices import (
 )
 from pyracast.metering.market_priority import (
     DIRECTORY,
+    METER,
     PLAN,
     PRICE,
     due_requirements,
@@ -221,13 +222,16 @@ def test_tomorrow_is_collected_once_the_provisional_prices_are_final() -> None:
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
 def test_a_late_day_waits_from_the_evening_until_the_morning_collection_has_ended() -> None:
-    market = Market(published_through=TODAY)
+    PlantConfiguration.objects.update(production_start=TODAY)
+    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+    assert market.visit_all(at("13:00")) == [True, True]
     assert market.visit(at("19:59")) is True
     market.published_through = TOMORROW
 
     assert market.visit(at("20:05")) is None
     assert market.visit(at("08:59", TOMORROW)) is None
-    assert market.visit(at("09:00", TOMORROW)) is True
+    assert market.visit(at("09:15", TOMORROW)) is None
+    assert market.visit(at("09:21", TOMORROW)) is True
     assert len(values(TOMORROW)) == 24
 
 
@@ -332,8 +336,11 @@ def test_a_repeated_message_sends_nothing() -> None:
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
 def test_a_turn_reached_after_the_evening_close_is_given_back() -> None:
-    market = Market(published_through=TOMORROW)
-    watch_market_prices(at("19:59"))
+    PlantConfiguration.objects.update(production_start=TODAY)
+    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+    assert market.visit_all(at("13:00")) == [True, True]
+    market.asked.clear()
+    market.published_through = TOMORROW
     work = reserve(at("19:59"))
     assert work is not None
     assert not collect_market_price(work[1], now=at("20:01"), client=market.client())
@@ -488,10 +495,12 @@ def test_waiting_meter_reads_give_way_to_tomorrow_but_not_to_history(
 
     later = moment + timedelta(minutes=1)
     assert due_requirements(later).filter(background=True).exists()
-    # Daily SMF precedes the long background reading queue, then SMF history waits behind it too.
+    # Recent SMF precedes meter history, then unserved meter history takes the next turn.
     assert reserve(later) == (PRICE, smf_feed.pk)
     assert collect_market_price(smf_feed.pk, now=later, client=market.client())
-    assert reserve(later + timedelta(minutes=1)) is None
+    next_work = reserve(later + timedelta(minutes=1))
+    assert next_work is not None
+    assert next_work[0] == METER
 
 
 @pytest.mark.django_db(transaction=True)
@@ -938,9 +947,10 @@ def test_a_day_missing_an_hour_in_either_smf_or_direction_is_not_stored(
         market.marginal_edit = edit
     else:
         market.direction_edit = edit
-    # At 09:00 the morning email quiet window (08:30-09:10) holds SMF; day-ahead runs alone.
-    assert market.visit_all(at("09:00")) == [True]
-    assert market.visit(at("09:11")) is True
+    # Morning protection (08:30-09:20) holds both price feeds until 09:20 has passed.
+    assert market.visit_all(at("09:00")) == []
+    assert market.visit_all(at("09:20")) == []
+    assert market.visit_all(at("09:21")) == [True, True]
     assert smf_values(YESTERDAY) == []
     assert direction_values(YESTERDAY) == []
     assert len(smf_values(YESTERDAY - timedelta(days=1))) == 24
@@ -948,7 +958,7 @@ def test_a_day_missing_an_hour_in_either_smf_or_direction_is_not_stored(
 
     market.marginal_edit = lambda rows: None
     market.direction_edit = lambda rows: None
-    assert market.visit(at("09:17")) is True
+    assert market.visit(at("09:27")) is True
     assert len(smf_values(YESTERDAY)) == 24
     assert len(direction_values(YESTERDAY)) == 24
 
@@ -958,7 +968,7 @@ def test_a_day_missing_an_hour_in_either_smf_or_direction_is_not_stored(
 def test_a_direction_failure_stores_no_smf_and_records_the_call() -> None:
     market = Market(published_through=TODAY, balancing_through=YESTERDAY)
     market.direction_refusal = httpx.Response(503, headers={"Retry-After": "120"})
-    assert market.visit_all(at("09:11")) == [True, False]
+    assert market.visit_all(at("09:21")) == [True, False]
     assert not MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).exists()
     assert not SystemDirection.objects.exists()
     account = MarketAccount.objects.get()
@@ -969,14 +979,14 @@ def test_a_direction_failure_stores_no_smf_and_records_the_call() -> None:
 @pytest.mark.usefixtures("plant_connected")
 def test_a_corrected_smf_or_direction_adds_a_publication_and_keeps_the_old_one() -> None:
     market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
-    assert market.visit_all(at("09:11")) == [True, True]
+    assert market.visit_all(at("09:21")) == [True, True]
     first_smf = smf_values(YESTERDAY)
     first_dir = direction_values(YESTERDAY)
 
     market.balancing_through = TODAY
     market.marginal_prices[YESTERDAY, 4] = 3111.5
     market.directions[YESTERDAY, 7] = DIRECTIONS["surplus"]
-    assert market.visit_all(at("09:11", TOMORROW)) == [True, True]
+    assert market.visit_all(at("09:21", TOMORROW)) == [True, True]
 
     corrected_smf = smf_values(YESTERDAY)
     corrected_dir = direction_values(YESTERDAY)
@@ -1067,7 +1077,7 @@ def test_smf_history_reaches_the_first_plan_day_and_follows_backfilled_plans(
     market = Market(published_through=TODAY, balancing_through=YESTERDAY)
 
     # Without any plan held, SMF reads only yesterday and the day before, ignoring production_start.
-    assert market.visit_all(at("09:11")) == [True, True]
+    assert market.visit_all(at("09:21")) == [True, True]
     assert market.marginal_asked == [(YESTERDAY - timedelta(days=1), YESTERDAY)]
     assert market.direction_asked == [(YESTERDAY - timedelta(days=1), YESTERDAY)]
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
@@ -1079,7 +1089,7 @@ def test_smf_history_reaches_the_first_plan_day_and_follows_backfilled_plans(
     first_plan = date(2026, 9, 25)
     _plan_snapshot(system, plant, first_plan)
     market.balancing_through = TODAY
-    moment = at("09:11", TOMORROW)
+    moment = at("09:21", TOMORROW)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
@@ -1097,7 +1107,7 @@ def test_smf_history_reaches_the_first_plan_day_and_follows_backfilled_plans(
     day_after = TOMORROW + timedelta(days=1)
     market.published_through = day_after
     market.balancing_through = TOMORROW
-    moment = at("09:11", day_after)
+    moment = at("09:21", day_after)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
@@ -1111,12 +1121,12 @@ def test_smf_history_reaches_the_first_plan_day_and_follows_backfilled_plans(
 @pytest.mark.usefixtures("plant_connected")
 def test_smf_raises_no_false_alarm_in_the_morning_or_before_15_00() -> None:
     market = Market(published_through=TOMORROW, balancing_through=YESTERDAY - timedelta(days=1))
-    assert market.visit_all(at("09:11")) == [True, True]
+    assert market.visit_all(at("09:21")) == [True, True]
     assert len(smf_values(YESTERDAY - timedelta(days=1))) == 24
     assert smf_values(YESTERDAY) == []
 
     # Before 15:00, day before yesterday is what SMF expects: no false alarm.
-    assert missing_prices(at("09:17")) == 0
+    assert missing_prices(at("09:27")) == 0
     assert missing_prices(at("13:59")) == 0
     # Collect tomorrow's day-ahead prices at 14:02 so only SMF yesterday stays missing at 15:00.
     assert market.visit(at("14:02")) is True
@@ -1144,7 +1154,7 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     dec_16 = date(2026, 12, 16)
 
     market = Market(published_through=nov_15, balancing_through=nov_15 - timedelta(days=1))
-    moment = at("09:11", nov_15)
+    moment = at("09:21", nov_15)
     while market.visit(moment):
         moment += timedelta(minutes=1)
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
@@ -1159,7 +1169,7 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     market.directions[oct_12, 11] = DIRECTIONS["balanced"]
     market.marginal_asked.clear()
     market.direction_asked.clear()
-    moment = at("09:11", nov_16)
+    moment = at("09:21", nov_16)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
@@ -1181,7 +1191,7 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     market.published_through = nov_17
     market.balancing_through = nov_16
     market.marginal_asked.clear()
-    moment = at("09:11", nov_17)
+    moment = at("09:21", nov_17)
     while market.visit(moment):
         moment += timedelta(minutes=1)
     assert market.marginal_asked == [(nov_15, nov_16)]
@@ -1190,7 +1200,7 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     market.published_through = dec_16
     market.balancing_through = dec_16 - timedelta(days=1)
     market.marginal_asked.clear()
-    moment = at("09:11", dec_16)
+    moment = at("09:21", dec_16)
     while market.visit(moment):
         moment += timedelta(minutes=1)
     assert (date(2026, 11, 1), date(2026, 11, 30)) in market.marginal_asked
@@ -1213,7 +1223,7 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
     nov_15 = date(2026, 11, 15)
     market.published_through = nov_15
     market.balancing_through = nov_15 - timedelta(days=1)
-    moment = at("09:11", nov_15)
+    moment = at("09:21", nov_15)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
@@ -1224,7 +1234,7 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
         rows[:] = [row for row in rows if row["date"] != "2026-10-20T23:00:00+03:00"]
 
     market.direction_edit = drop_one_oct_hour
-    moment = at("09:11", nov_16)
+    moment = at("09:21", nov_16)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
@@ -1313,3 +1323,24 @@ def test_the_16th_does_not_re_read_an_unheld_previous_month() -> None:
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
     assert smf_feed.settled_month == date(2026, 10, 1)
     assert missing_prices(at("15:00", nov_16)) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_day_ahead_rereads_during_price_hours_and_skips_reserved_future_feed() -> None:
+    PlantConfiguration.objects.update(production_start=TODAY)
+    market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
+    assert market.visit_all(at("14:02")) == [True, True]
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
+    MarketPriceFeed.objects.filter(pk=feed.pk).update(available_at=at("14:05"))
+    market.asked.clear()
+    # During PRICE_HOURS when TOMORROW is already held, a due feed still re-reads (TODAY, TOMORROW).
+    assert market.visit(at("14:05")) is True
+    assert market.asked == [(TODAY, TOMORROW)]
+
+    # A stale reservation on a feed whose available_at is in the future claims nothing.
+    MarketPriceFeed.objects.filter(pk=feed.pk).update(available_at=at("14:30"))
+    MarketAccount.objects.update_or_create(
+        pk=1, defaults={"kind": PRICE, "work_id": feed.pk, "reserved_until": at("14:20")}
+    )
+    assert collect_market_price(feed.pk, now=at("14:10"), client=market.client()) is False

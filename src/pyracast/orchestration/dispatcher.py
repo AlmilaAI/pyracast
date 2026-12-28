@@ -52,7 +52,6 @@ from pyracast.method_forecasts.background_admission import (
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
-from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
 from pyracast.notifications.outbox import requested_mail
@@ -69,7 +68,6 @@ from pyracast.orchestration.kinds import (
     FORECAST_UPDATE_FORWARD,
     KEPT_PAST,
     MARKET_KINDS,
-    METER_ACQUISITION,
     METERING,
     METHOD_ISSUE,
     MORNING_WEATHER,
@@ -179,6 +177,33 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         raise ItemsFailedError(failed)
 
 
+def _publish_projections(
+    actors: Mapping[str, Actor[[int], None]],
+    now: datetime,
+    *,
+    include_background: bool | Callable[[], bool],
+    admission: CycleAdmission,
+) -> int:
+    published = 0
+    withdrawn_editions = admission.withdrawn_editions
+    for job_id in pending_epias_ids(
+        now,
+        limit=10,
+        include_background=include_background,
+        classify=admission.projection_priorities,
+        withdrawn_editions=withdrawn_editions,
+    ):
+        if not reserve_epias_dispatch(job_id, now, withdrawn_editions()):
+            continue
+        try:
+            actors[METERING.actor].send(job_id)
+        except Exception:
+            release_epias_dispatch(job_id, now)
+            raise
+        published += 1
+    return published
+
+
 def _publish_market(
     actors: Mapping[str, Actor[[int], None]],
     now: datetime,
@@ -189,32 +214,23 @@ def _publish_market(
     if queue_full(actors[METERING.actor], logger):
         return 0
     live_due = morning_opportunity_open if extra_live_due is None else extra_live_due
-    published = 0
-    if chosen := reserve(now, extra_live_due=live_due):
-        kind, work_id = chosen
-        actors[kind].send(work_id)
-        published += 1
-    withdrawn_editions = (admission or CycleAdmission(now)).withdrawn_editions
+    active_admission = admission or CycleAdmission(now)
 
     def allow_background() -> bool:
         if admission is not None:
             return admission.background_projections_allowed(now, extra_live_due=live_due)
         return background_projections_allowed(now, extra_live_due=live_due)
 
-    for job_id in pending_epias_ids(
+    # Ready projections enter the single-threaded epias queue ahead of any meter batch.
+    published = _publish_projections(
+        actors,
         now,
-        limit=10,
         include_background=allow_background,
-        classify=projection_priorities if admission is None else admission.projection_priorities,
-        withdrawn_editions=withdrawn_editions,
-    ):
-        if not reserve_epias_dispatch(job_id, now, withdrawn_editions()):
-            continue
-        try:
-            actors[METERING.actor].send(job_id)
-        except Exception:
-            release_epias_dispatch(job_id, now)
-            raise
+        admission=active_admission,
+    )
+    if chosen := reserve(now, extra_live_due=live_due):
+        kind, work_id = chosen
+        actors[kind].send(work_id)
         published += 1
     return published
 
@@ -263,7 +279,6 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
     return {
         BackgroundKind.PRODUCTION_IMPORT: actors[PRODUCTION_IMPORT.actor],
         BackgroundKind.WEATHER: actors[WEATHER_FEED.actor],
-        BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
         BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
         BackgroundKind.KEPT_PAST: actors[KEPT_PAST.actor],
@@ -393,7 +408,9 @@ def _wait_publishing_mail(
 def _publish_market_turn(actors: Mapping[str, Actor[[int], None]]) -> None:
     if queue_full(actors[METERING.actor], logger):
         return
-    if chosen := reserve(timezone.now(), extra_live_due=morning_opportunity_open):
+    now = timezone.now()
+    _publish_projections(actors, now, include_background=False, admission=CycleAdmission(now))
+    if chosen := reserve(now, extra_live_due=morning_opportunity_open):
         kind, work_id = chosen
         actors[kind].send(work_id)
 
@@ -408,7 +425,6 @@ def _publish_between_cycles(
             lambda: reconcile_pending_proposals(timezone.now()),
         ),
         ("production_reconcile_between_cycles_failed", reconcile_production),
-        # Before the refill, so live work takes the market account first.
         ("market_turn_between_cycles_failed", partial(_publish_market_turn, actors)),
     ):
         try:

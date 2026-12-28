@@ -1423,25 +1423,29 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     assert health_count("open_market_incidents", NOW) == 1
     assert MeterRequirement.objects.filter(period=period).count() == 1
     assert client.post(check).status_code == 302
-    from tests.support.job_states import fail_meter_requirements
+    from tests.support.job_states import background_meter_competing, fail_meter_requirements
 
     assert MeterRequirement.objects.filter(period=period).count() == 1
+    first_reqs = list(MeterRequirement.objects.filter(period=period, status="pending"))
+    bg_1, bg_1_next = background_meter_competing(NOW, after=first_reqs)
     fail_meter_requirements(
-        MeterRequirement.objects.filter(period=period, status="pending"),
+        first_reqs,
         now=NOW,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_1,
+        expect_next=bg_1_next,
     )
     assert client.post(check).status_code == 302
+    second_reqs = list(MeterRequirement.objects.filter(period=period, status="pending"))
+    bg_2, bg_2_next = background_meter_competing(NOW, after=second_reqs)
     fail_meter_requirements(
-        MeterRequirement.objects.filter(period=period, status="pending"),
+        second_reqs,
         now=NOW,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_2,
+        expect_next=bg_2_next,
     )
     assert client.post(check).status_code == 302
     assert MeterRequirement.objects.filter(period=period, reason="incident_recheck").count() == 1

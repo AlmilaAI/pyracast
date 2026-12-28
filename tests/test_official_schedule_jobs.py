@@ -233,7 +233,7 @@ def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
     assert measured.requirement_id
     during_pause = NOW + timedelta(seconds=(retry_after or 900) - 1)
     assert measured.background
-    assert reserve(during_pause, METER, background_meter_id=measured.requirement_id) is None
+    assert reserve(during_pause, METER) is None
     assert (
         claim_epias_job(measured.pk, during_pause, admit_background=allow_background_production)
         is None
@@ -243,7 +243,7 @@ def test_a_refused_plan_pauses_measured_collection_for_the_shared_account(
     provider.error = None
     plan.refresh_from_db()
     assert run_official_schedule_job(plan.pk, now=plan.available_at)
-    assert reserve(plan.available_at, METER, background_meter_id=measured.requirement_id) == (
+    assert reserve(plan.available_at, METER) == (
         METER,
         measured.requirement_id,
     )
@@ -330,14 +330,14 @@ def test_one_reservation_prevents_competing_history_publication_until_expiry(
     assert measured.requirement_id
     reading = (METER, measured.requirement_id)
     reserved, competing = behind_open_transaction(
-        lambda: reserve(NOW, METER, background_meter_id=measured.requirement_id),
+        lambda: reserve(NOW, METER),
         lambda: reserve_official_schedule_jobs(NOW),
     )
     assert reserved == reading
     assert competing == []
     expired = NOW + DISPATCH_RESERVATION
     assert reserve_official_schedule_jobs(expired) == []
-    assert reserve(expired, METER, background_meter_id=measured.requirement_id) == reading
+    assert reserve(expired, METER) == reading
 
     MeterRequirement.objects.filter(background=True).update(available_at=NOW + DAY)
     later = expired + DISPATCH_RESERVATION
@@ -359,14 +359,12 @@ def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
         connection=feed, target_date=TODAY - DAY, source_kind="realtime_generation"
     )
     assert delayed.requirement_id
-    assert reserve(
-        opening - timedelta(minutes=6), METER, background_meter_id=delayed.requirement_id
-    ) == (
+    assert reserve(opening - timedelta(minutes=6), METER) == (
         METER,
         delayed.requirement_id,
     )
     for instant in (opening - timedelta(minutes=4), opening, morning, closing):
-        assert reserve(instant, METER, background_meter_id=delayed.requirement_id) is None
+        assert reserve(instant, METER) is None
         assert (
             claim_epias_job(delayed.pk, instant, admit_background=allow_background_production)
             is None
@@ -375,9 +373,9 @@ def test_historical_meter_jobs_yield_to_the_morning_and_a_due_catch_up(
     slot = MethodSlotJob.objects.create(
         plant=plant, slot_at=morning, available_at=catch_up, phase=SlotPhase.CATCH_UP
     )
-    assert reserve(catch_up, METER, background_meter_id=delayed.requirement_id) is None
+    assert reserve(catch_up, METER) is None
     slot.delete()
-    assert reserve(catch_up, METER, background_meter_id=delayed.requirement_id) == (
+    assert reserve(catch_up, METER) == (
         METER,
         delayed.requirement_id,
     )

@@ -63,13 +63,14 @@ def ready_projection(
 def claim_market_job(
     job_id: int, now: datetime, *, admit_background: ProductionAdmission | None = None
 ) -> Claim | None:
+    del admit_background
     clock = Clock(now)
     identifier = (
         EpiasCollectionJob.objects.filter(pk=job_id)
         .values_list("requirement_id", flat=True)
         .first()
     )
-    return claim_requirement(identifier, clock, admit=admit_background) if identifier else None
+    return claim_requirement(identifier, clock) if identifier else None
 
 
 def run_meter_job(
@@ -92,9 +93,8 @@ def run_meter_job(
             install_store(patch)
         if fetch is not None:
             patch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(fetch))
-        acquisition.acquire_meter_period(
-            req.pk, admit=admit_background or (lambda *_: False), now=at
-        )
+        if not req.background or admit_background is None or admit_background(req.pk, at):
+            acquisition.acquire_meter_period(req.pk, now=at)
         return project(job_id, now=clock.now())
 
 
