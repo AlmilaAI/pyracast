@@ -412,7 +412,6 @@ def test_judge_matches_full_calculation_with_a_partial_loss_ending_within_an_hou
         available_dc_mw=None,
     )
     with monkeypatch.context() as patch:
-        patch.setattr(incident_operations, "check_whole_days", lambda *_: None)
         patch.setattr(incident_operations, "_refuse_part_of_hour", lambda *_: None)
         patch.setattr(capacity_in_service, "is_whole_plant_hour", lambda *_: True)
         create_incidents(
