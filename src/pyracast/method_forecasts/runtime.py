@@ -33,6 +33,7 @@ from pyracast.incidents.models import (
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start, latest_capacity
+from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     FAILED_VERSIONS,
@@ -666,6 +667,7 @@ def _wake_forecast_updates_if_behind(
         Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(
             forecast_updates_dirty_since=now
         )
+        request_forward_forecast_update(plant_id)
 
 
 def _publish(
@@ -726,6 +728,7 @@ def _publish(
 
 def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None:
     if not rows:
+        lease.trial.candidates.clear()
         return
     with transaction.atomic():
         if current := lease.current(attempt):
@@ -765,7 +768,6 @@ def _compute_group(
     started = _compute_start(elapsed)
     cutoff = lease.started_at if is_refresh_slot(site.slot) else site.slot
     prepared = lease.trial.begin(site, prepared, cutoff)
-    computing = time.monotonic()
     rows = issue.compute_rows(
         site,
         cast(PlantConfiguration, lease.configuration),
@@ -774,7 +776,7 @@ def _compute_group(
         retry_database_errors=is_refresh_slot(site.slot),
         label=label,
     )
-    lease.trial.finish(prepared, time.monotonic() - computing)
+    lease.trial.finish(prepared)
     return rows
 
 
@@ -1035,7 +1037,7 @@ def _deliver(lease: Lease, prepared: Preparation, elapsed: Callable[[], float]) 
                     return
                 job.save(update_fields=("check_retry",))
                 changed.facts.plant = job.plant
-                lease = replace(lease, job=job, facts=changed.facts)
+                lease = replace(lease, job=job, facts=changed.facts, trial=Trial())
                 refreshed = True
             site = _site(job, lease.facts, lease.capacity, prepared.mode, lease.configuration)
             override = _without_withdrawn(base, site, now)
@@ -1357,6 +1359,7 @@ def _refresh_days(
                 )
             retry = "method_error"
         except WeatherChangedError:
+            lease.trial.candidates.clear()
             retry = "weather_withdrawn"
     if retry:
         _retry_refresh(lease, retry)

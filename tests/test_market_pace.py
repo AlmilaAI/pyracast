@@ -481,7 +481,13 @@ def test_live_work_takes_the_place_between_cycles_before_a_past_reading(
     live = reading(AT.date() - timedelta(days=1), background=False)
     actors = {
         name: MagicMock()
-        for name in ("send_outbound_mail", "send_outreach_mail", "collect_epias", METER)
+        for name in (
+            "send_outbound_mail",
+            "send_outreach_mail",
+            "update_forecast_forward",
+            "collect_epias",
+            METER,
+        )
     }
 
     _publish_between_cycles(actors, MagicMock())

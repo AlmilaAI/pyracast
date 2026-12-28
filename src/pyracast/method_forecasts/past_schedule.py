@@ -13,7 +13,8 @@ from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHER
 from pyracast.shared_correction.centre_version import DayMembers
 from pyracast.update_clock import in_bid_closing_quiet, in_morning_protection
 
-from .kept_past import FULL_LOOKS, ZONE, enabled, members_key, storage
+from . import kept_past
+from .kept_past import FULL_LOOKS, ZONE, members_key, storage
 from .models import KeptPast
 
 logger = logging.getLogger(__name__)
@@ -23,7 +24,7 @@ WITH_CENTRES = DayMembers(
     ORDINARY, (*(m for m in Member if m != Member.GFS), ENSEMBLE, MET_OFFICE, WEATHERNEXT)
 )
 # The market's history arrives day by day: every reading wakes its plant, which waits its turn.
-_BETWEEN = "1 hour"
+BETWEEN = timedelta(hours=1)
 _last: datetime | None = None
 
 _WAKE = """
@@ -106,17 +107,25 @@ WHERE r.status='approved' AND r.approved_revision=r.revision AND r.deleted_at IS
 ON CONFLICT (plant_id,target_date,members) DO UPDATE SET due_at=
     CASE WHEN %(look)s THEN excluded.due_at
     ELSE greatest(excluded.due_at,
-        method_forecasts_keptpast.lease_expires_at+%(between)s::interval) END
+        method_forecasts_keptpast.finished_at+%(between)s::interval) END
 """
+
+
+def crossed_full_look(since: datetime, now: datetime) -> bool:
+    day = since.astimezone(ZONE).date()
+    last = now.astimezone(ZONE).date()
+    while day <= last:
+        if any(since < datetime.combine(day, time(hour), ZONE) <= now for hour in FULL_LOOKS):
+            return True
+        day += DAY
+    return False
 
 
 def fleet_look(now: datetime, previous: datetime | None) -> None:
     local = now.astimezone(ZONE)
     today = local.date()
     since = previous or now
-    look = previous is None or any(
-        since < datetime.combine(today, time(hour), ZONE) <= now for hour in FULL_LOOKS
-    )
+    look = previous is None or crossed_full_look(since, now)
     with connection.cursor() as cursor:
         cursor.execute(
             _WAKE,
@@ -128,13 +137,11 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
                 "late": local.hour >= FULL_LOOKS[0],
                 "since": since,
                 "look": look,
-                "between": _BETWEEN,
+                "between": f"{int(BETWEEN.total_seconds())} seconds",
                 "now": now,
                 "members": members_key(WITH_CENTRES),
             },
         )
-        if look or cursor.rowcount:
-            logger.info("past_wake morning=%s plants=%s full=%s", today, cursor.rowcount, look)
 
 
 def wake(now: datetime) -> None:
@@ -167,5 +174,7 @@ def waiting(now: datetime) -> QuerySet[KeptPast]:
 
 def available(now: datetime) -> bool:
     return (
-        enabled() and not in_morning_protection(now, LEASE) and not in_bid_closing_quiet(now, LEASE)
+        kept_past.enabled()
+        and not in_morning_protection(now, LEASE)
+        and not in_bid_closing_quiet(now, LEASE)
     )

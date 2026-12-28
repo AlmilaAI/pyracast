@@ -57,7 +57,9 @@ def issue_figures(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, 
         "steps": row.steps,
         "inputs": inputs,
         "diagnostics": {
-            key: value for key, value in row.diagnostics.items() if key != "compute_seconds"
+            key: value
+            for key, value in row.diagnostics.items()
+            if key not in ("compute_seconds", "past")
         },
     }
 

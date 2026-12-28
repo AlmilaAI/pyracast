@@ -554,7 +554,9 @@ def _issue_snapshot(plant: Plant) -> list[dict[str, Any]]:
                 for key, value in row.inputs.items()
             },
             "diagnostics": {
-                key: value for key, value in row.diagnostics.items() if key != "compute_seconds"
+                key: value
+                for key, value in row.diagnostics.items()
+                if key not in ("compute_seconds", "past")
             },
         }
         for row in rows

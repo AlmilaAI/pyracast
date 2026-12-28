@@ -369,6 +369,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
         limit_mw=80.0,
     )
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant=plant).delete()
 
     with CaptureQueriesContext(connection) as versioned_queries:
         versioned_map = current_forward_days(
@@ -1448,6 +1449,7 @@ def test_trim_rendered_mail_preserves_all_figure_identity_columns(
     )
     stop_rev = stop.revisions.get().pk
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant=plant).delete()
 
     assert process_notification(delivery.pk, SLOT)
     assert trim_rendered_mail(SLOT + timedelta(days=91), 10) == 1
@@ -1997,6 +1999,7 @@ def test_forecast_api_mime_and_xlsx_agree_for_unknown_cancelled_quarter_and_dst(
         cancel=True,
     )
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant=plant).delete()
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
 
     # Read Forecast API for TOMORROW and TODAY at SLOT.

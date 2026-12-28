@@ -268,6 +268,15 @@ def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(collection, "_dispatch", lambda _actor, _now: 0)
 
 
+@pytest.fixture(autouse=True)
+def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the tests of the kept past read, wake or prepare it."""
+    from pyracast.method_forecasts import kept_past, past_schedule
+
+    monkeypatch.setattr(kept_past, "enabled", lambda: False)
+    monkeypatch.setattr(past_schedule, "_last", None)
+
+
 @pytest.fixture
 def restored_logging() -> Iterator[None]:
     # Request it before `capsys`: the handlers it rebuilds must bind the streams capsys restores.

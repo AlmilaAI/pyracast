@@ -2,7 +2,7 @@ import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
-from threading import Barrier, Event, Lock
+from threading import Event
 from unittest.mock import MagicMock
 
 import httpx
@@ -62,7 +62,7 @@ from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.orchestration.background import dispatch_background
-from pyracast.orchestration.dispatcher import _publish_between_cycles
+from pyracast.orchestration.dispatcher import _publish_between_cycles, _publish_market_turn
 from pyracast.orchestration.kinds import _worker_turn_waiting
 from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, Plant
 from pyracast.regions.customer_order import CustomerRank
@@ -739,56 +739,54 @@ def test_half_published_yesterday_neither_blocks_while_waiting_nor_is_forgotten_
 
 def test_two_workers_never_read_the_same_piece_twice(monkeypatch: pytest.MonkeyPatch) -> None:
     install_store(monkeypatch)
+    now = _ist(NIGHT_DAY, "08:40")
+    clock = _SimClock(now)
+    _install_clock(monkeypatch, clock)
     feed = MeterCollection.objects.create(
         source_kind=EpiasSourceKind.REALTIME_GENERATION,
         eic="40W000000000096A",
         provider_plant_id=96,
         opened_at=MIDNIGHT - 90 * DAY,
     )
-    now = timezone.now()
+    days = [YESTERDAY - offset * DAY for offset in (0, 1, 2, 3, 10, 11, 12, 13)]
     pieces = [
         MeterRequirement.objects.create(
             period=MeterPeriod.objects.create(
                 collection=feed,
-                period_start=YESTERDAY - offset * DAY,
-                period_end=YESTERDAY - offset * DAY,
+                period_start=day,
+                period_end=day,
             ),
             check_key=f"nightly:{NIGHT_DAY.isoformat()}" if offset < 4 else "initial",
             reason=CheckReason.NIGHTLY if offset < 4 else CheckReason.INITIAL,
             background=offset >= 4,
-            scheduled_for=now,
-            available_at=now,
+            scheduled_for=MIDNIGHT,
+            available_at=MIDNIGHT,
+            retry_until=_ist(NIGHT_DAY, "09:00") if offset < 4 else None,
         )
-        for offset in range(8)
+        for offset, day in enumerate(days)
     ]
 
-    lock = Lock()
-    in_flight = 0
-    max_in_flight = 0
+    first_read = Event()
+    finish_first_read = Event()
     fetched: list[date] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        nonlocal in_flight, max_in_flight
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
-        with lock:
-            in_flight += 1
-            max_in_flight = max(max_in_flight, in_flight)
-            body = json.loads(request.content)
-            fetched.append(datetime.fromisoformat(body["startDate"]).astimezone(TIMEZONE).date())
-        try:
-            rows = _meter_rows(body)
-            return httpx.Response(
-                200,
-                json={
-                    "items": rows,
-                    "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
-                },
-                headers=STATED_ALLOWANCE,
-            )
-        finally:
-            with lock:
-                in_flight -= 1
+        body = json.loads(request.content)
+        fetched.append(datetime.fromisoformat(body["startDate"]).astimezone(TIMEZONE).date())
+        if not first_read.is_set():
+            first_read.set()
+            assert finish_first_read.wait(timeout=5)
+        rows = _meter_rows(body)
+        return httpx.Response(
+            200,
+            json={
+                "items": rows,
+                "page": {"number": 1, "size": body["page"]["size"], "total": len(rows)},
+            },
+            headers=STATED_ALLOWANCE,
+        )
 
     def make_client() -> EpiasClient:
         return EpiasClient(
@@ -799,29 +797,40 @@ def test_two_workers_never_read_the_same_piece_twice(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(acquisition, "get_epias_client", make_client)
 
-    gate = Barrier(2)
-
     def worker(start_id: int) -> None:
         try:
-            gate.wait(timeout=5)
             acquisition.deliver_meter_period(start_id)
         finally:
             connections.close_all()
 
     assert reserve(now) == (METER, pieces[0].pk)
-    with ThreadPoolExecutor(2) as pool:
-        f1 = pool.submit(worker, pieces[0].pk)
-        f2 = pool.submit(worker, pieces[1].pk)
-        f1.result(timeout=15)
-        f2.result(timeout=15)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(worker, pieces[0].pk)
+        try:
+            assert first_read.wait(timeout=5)
+            acquisition.deliver_meter_period(pieces[0].pk)
+            assert fetched == days[:1]
+        finally:
+            finish_first_read.set()
+        first.result(timeout=15)
 
-    assert max_in_flight == 1
-    assert len(fetched) == 8
-    assert len(set(fetched)) == 8
-    assert (
-        MeterRequirement.objects.filter(pk__in=[p.pk for p in pieces], status="completed").count()
-        == 8
-    )
+    statuses = MeterRequirement.objects.filter(pk__in=[p.pk for p in pieces]).order_by("pk")
+    assert fetched == days[:4]
+    assert list(statuses.values_list("status", flat=True)) == ["completed"] * 4 + ["pending"] * 4
+
+    meter_actor = MagicMock()
+    actors = {"collect_epias": MagicMock(), METER: meter_actor}
+    clock.advance((_ist(NIGHT_DAY, "09:09:59") - now).total_seconds())
+    _publish_market_turn(actors)
+    meter_actor.send.assert_not_called()
+
+    clock.advance(2)
+    _publish_market_turn(actors)
+    meter_actor.send.assert_called_once_with(pieces[4].pk)
+    acquisition.deliver_meter_period(pieces[4].pk)
+
+    assert sorted(fetched, reverse=True) == days
+    assert list(statuses.values_list("status", flat=True)) == ["completed"] * 8
 
 
 def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
@@ -914,7 +923,13 @@ def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
     )
     actors = {
         name: MagicMock()
-        for name in ("send_outbound_mail", "send_outreach_mail", "collect_epias", METER)
+        for name in (
+            "send_outbound_mail",
+            "send_outreach_mail",
+            "update_forecast_forward",
+            "collect_epias",
+            METER,
+        )
     }
     _publish_between_cycles(actors, MagicMock())
     actors["send_outbound_mail"].send.assert_called_once_with(mail.pk)

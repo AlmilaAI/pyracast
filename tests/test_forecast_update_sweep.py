@@ -203,6 +203,8 @@ def test_reconcile_reclaims_expired_lease_updates_running_and_clears_reverted_wo
     save_at = LIVE_SLOT + timedelta(hours=1)
     start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     inc = rp.outage(start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0)
+    # Model a dirty plant before any state row exists (e.g., meter-driven or lock-contended wake).
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
 
     # Dirty plant before sweep shows up as oldest_due with lane=="sweep" and localized label.
     summary_dirty = forecast_update_summary(save_at + timedelta(minutes=1))

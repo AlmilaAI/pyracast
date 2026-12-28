@@ -999,8 +999,9 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
     day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     old_edit_at = later_slot + timedelta(minutes=5)
     rp.outage(day0_start, None, recorded_at=old_edit_at, effect="reduced_capacity", panels_mw=60.0)
-    # Clear dirty_since to model a pre-release record before catch-up activation.
+    # Clear dirty_since and states to model a pre-release record before catch-up activation.
     Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
 
     activation_at = later_slot + timedelta(hours=2)
     rp.at(activation_at)

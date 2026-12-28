@@ -29,12 +29,17 @@ def check_broker_url(**_kwargs: Any) -> list[CheckMessage]:
     return [] if broker_url() else [Error(MISSING_URL, id="background.E001")]
 
 
-def _bounded(url: str) -> str:
+def _bounded(
+    url: str,
+    *,
+    socket_timeout: int = BROKER_SOCKET_SECONDS,
+    call_timeout: int = BROKER_CALL_SECONDS,
+) -> str:
     parts = urlsplit(url)
     parameters = {
-        "socket_timeout": str(BROKER_SOCKET_SECONDS),
-        "stack_timeout": str(BROKER_CALL_SECONDS),
-        "blocked_connection_timeout": str(BROKER_CALL_SECONDS),
+        "socket_timeout": str(socket_timeout),
+        "stack_timeout": str(call_timeout),
+        "blocked_connection_timeout": str(call_timeout),
         "heartbeat": str(BROKER_HEARTBEAT_SECONDS),
         "connection_attempts": "1",
         **dict(parse_qsl(parts.query, keep_blank_values=True)),
@@ -52,12 +57,19 @@ class DeclareClosingBroker(RabbitmqBroker):
             del self.connection
 
 
-def make_broker() -> RabbitmqBroker:
+def make_broker(
+    *,
+    socket_timeout: int = BROKER_SOCKET_SECONDS,
+    call_timeout: int = BROKER_CALL_SECONDS,
+) -> RabbitmqBroker:
     configured = broker_url()
     if not configured:
         raise ImproperlyConfigured(MISSING_URL)
     # Semicolons separate failover nodes.
-    urls = ";".join(_bounded(url) for url in configured.split(";"))
+    urls = ";".join(
+        _bounded(url, socket_timeout=socket_timeout, call_timeout=call_timeout)
+        for url in configured.split(";")
+    )
     return DeclareClosingBroker(url=urls, confirm_delivery=True)
 
 

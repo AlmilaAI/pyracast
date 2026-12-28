@@ -180,6 +180,7 @@ def test_empty_capacity_revision_preserves_dirty_debt_until_a_valid_revision(
         actor=rp.system.admin,
         recorded_at=now,
     )
+    ForecastUpdateState.objects.filter(plant=rp.plant).delete()
     impact = incident_forecast_impact(rp.plant, (), (), now)
     assert impact.updating_days == 0
     query = {"date": FIRST.isoformat()}
