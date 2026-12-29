@@ -1,71 +1,57 @@
 # Working agreement
 
-Pyracast forecasts solar plant output by the hour or quarter-hour, compares it with metered production, detects outages and mails a daily forecast.
-Start at `docs/README.md`: it indexes the stack reference and the area guides. Read `docs/IRRADIANCE.md` when changing provider data or reference-path calculations, and `docs/FORECAST_METHOD.md` when changing the forecast method.
-Before work that touches market hours, plans, money or mails, read `docs/MARKET.md` for the rule and `docs/PLANTS.md` for the people; a rule neither names is researched first and added there.
 Write code, documents and commits in English; explain progress and decisions to the owner in Turkish.
+
+## Start here
+
+- [docs/README.md](docs/README.md) indexes all guides; read only what your change touches.
+- Read `docs/IRRADIANCE.md` (provider/reference data), `docs/FORECAST_METHOD.md` (forecast calculations) and `docs/MARKET.md` + `docs/PLANTS.md` (market hours, plans, money, mails — research and record missing rules there first).
+- Verification and test rules: `.agents/skills/verify/SKILL.md` and `.agents/skills/writing-tests/SKILL.md`.
 
 ## Engineering
 
-- Use CPython 3.15.2 and uv. Lock stable compatible dependencies; commit the lockfile. Verify upgrades deliberately; never silently downgrade Python or use prereleases.
-- Prefer small cohesive functions, explicit boundaries, type hints and idiomatic framework features. Add abstractions only for actual needs.
-- Keep HTTP, persistence and queue details outside calculations. Validate external input; preserve units, missingness and provenance.
-- Base an alarm, a count or a guarantee on state that its own event writes and only its resolution clears, not on a field that retries, requeues or administrator actions also rewrite, and not on timing.
-- Keep views focused on access, input validation and serialization; place reusable selection and preparation policies in application functions. Use typed values at boundaries and avoid generic service or repository layers without a concrete need.
-- Give frontend components one workflow to own. Group state that changes together, use discriminated unions for mutually exclusive async states and derive values instead of keeping duplicate state.
-- CI runs on Ubuntu, the production system. Use focused local checks for fast feedback and run long or resource-intensive verification in CI. Do not infer OS or live-provider support from mocks or metadata.
-- Every text a person reads (screen, mail, file, legal page) helps that reader decide or act, or the law demands it. Leave out what the layout or a clear name already says, how things work inside and what is not offered; in doubt, leave it out.
-- Keep comments only for non-obvious contracts, units, external limits or hazards. No narrative comments, boilerplate docstrings or commented-out code.
-- Keep one short source of truth per decision; update existing documents instead of creating routine reports or speculative plans.
-- A change that makes a statement in a document false fixes or deletes it in the same pull request; `docs/README.md` says what belongs in a document.
+- Use CPython 3.15.2 and uv; commit `uv.lock`; never silently downgrade Python or allow prereleases.
+- Small cohesive functions, explicit typed boundaries, idiomatic framework features; add abstractions only for concrete needs.
+- Keep HTTP, persistence and queues outside calculations. Validate external input; preserve units, missingness and provenance.
+- Base alarms, counts and guarantees on state written by their own event and cleared only by resolution — never on retried/requeued/admin fields or timing.
+- Keep views thin (access, validation, serialization); put reusable selection and preparation policies in typed application functions.
+- Frontend components own one workflow; group co-changing state, use discriminated unions for mutually exclusive async states and derive values.
+- CI runs on Ubuntu (production); do not infer OS or live-provider support from mocks or metadata.
+- User-facing copy (screen, mail, file, legal page) must help readers decide/act or satisfy law; omit what layout/names say, internals and unoffered features.
+- Comment only non-obvious contracts, units, limits or hazards; no narrative comments, boilerplate docstrings or commented-out code.
+
+## Documentation
+
+- Keep one authoritative explanation per decision and link to it elsewhere.
+- Document entry points, behavior, invariants and verification per `docs/README.md`; cut before adding.
+- Update or remove invalidated claims in the same PR; prefer checked references to copied values and preserve operational safeguards.
 
 ## Workflow
 
-- Find symbols with `rg` and use the shared code graph for callers and related tests. Read only the lines needed for the task. IDE navigation is optional when requested and available.
-- Do not read virtual environments, caches, htmlcov, build output or data directories as source context, and never read credentials, secrets or backups (`secrets/`, `.env*` except examples, `.dev/backups/`, Terraform variables, plans and state). The direct-read hook refuses both for file and IDE reads; it is an accident guard, not a boundary: shell and search stay open.
-- For unknown or version-sensitive APIs, run `ctx7 library <name> <question>`, then `ctx7 docs <id> <question>`. Treat results as leads and verify important claims in current primary documentation. If Context7 is unavailable or its quota is exhausted, report the limitation and continue with official documentation.
-- Before changing a function used elsewhere, refresh with `uv run --locked python scripts/agent_graph.py update`, then run `uv run --locked python scripts/agent_graph.py query callers_of <fn>` and `uv run --locked python scripts/agent_graph.py query tests_for <fn>`. Missing edges do not prove absence of callers.
-- Use the shared graph wrapper in every client; it keeps graph data in a per-user cache outside the repo, passes the same `CRG_HOME` to updates and queries, and honors an external absolute `CRG_HOME` override. Read the underlying CLI's `--help` when flags are unclear.
-- Context7 and Code Review Graph are CLI-only: no Context7 MCP/setup; no graph MCP/install/daemon/watch/embed/wiki commands.
-- Make the smallest complete change. Bug fixes include a regression test that fails before the fix. Test observable behavior at the relevant boundary.
-- Complete authorized work autonomously; resolve routine choices from evidence. Preserve other writers' changes and escalate only missing authority or consequential unresolved choices.
-- Commit verified work on a `pr/*` branch. Land temporary branches before removing them locally and remotely. Keep only `main` after integration. From an agent shell, a push to anything but a `pr/*` branch, a pull request merge, or adding it to the merge queue, or a workflow dispatch needs `PYRACAST_ORCHESTRATOR_PUSH=1`; the shell hook refuses it otherwise.
-- Write each commit subject and pull request title as one plain sentence that says what changes, at most 72 characters including the ` (#N)` the squash adds; add a body only when the reason is not obvious. Never mention an AI model, assistant or tool in a commit message, a pull request, a code comment or a document: no `Co-Authored-By` line for a model and no "Generated with" line.
-- Before each push run only the static gate and single tests by name. Work in a draft pull request: each push runs the static gate and the changed tests hosted. Mark it ready only when the change is ready for full verification. CI verifies ready pull requests and merge queue groups, never `main` again, and every push that changes a ready pull request's tree starts a full run. When its `CI result` passed, add it to the merge queue by the [landing rule](docs/flows/developer-quality-gate.md#landing-a-pull-request).
-- After a change that ships lands, verify that a Release run deployed it or a newer commit that contains it: a landing during a release goes out with the newest commit of `main`. When Release refuses an unproven commit, dispatch CI on `main`, then Release.
-- `uv run --locked python scripts/check.py` is the full local gate. For focused checks, use `--static-only`, `--tests-only` or pytest arguments after `--` (add `--no-cov` when selecting tests; the floor applies to the whole suite). Use `--changed-coverage [--base REF] -- TEST_PATH ...` to check changed Python files (default base `origin/main`). See `docs/flows/developer-quality-gate.md` for stages, skips and modes. Never lower the measured coverage floor or weaken checks to obtain green.
-- Use `uv sync --locked` for reproducible setup and `uv build --no-sources` for packaging. Shared quality settings live in `pyproject.toml`. Read `.agents/skills/verify/SKILL.md` for verification and `.agents/skills/writing-tests/SKILL.md` when choosing test boundaries; every client uses these same skill files.
-- Verify affected tenant boundaries, authorization, transactions, concurrency, retries and numerical invariants. Use real PostgreSQL for database guarantees.
-- Report actual checks, skips and limitations concisely. Keep credentials and local MCP configuration out of tracked files.
+- Find symbols with `rg`; read only needed lines. Before changing shared functions, run `uv run --locked python scripts/agent_graph.py update`, then `query callers_of <fn>` and `query tests_for <fn>` (missing edges do not prove absence). Keep Code Review Graph (`CRG_HOME` via wrapper) and Context7 (`ctx7 library` / `ctx7 docs`) CLI-only — no MCP, install, daemon, watch, embed or wiki commands; verify Context7 leads in primary docs.
+- Never read venvs, caches, `htmlcov`, build/data dirs, credentials, secrets or backups (`secrets/`, `.env*` except examples, `.dev/backups/`, Terraform vars/plans/state).
+- Make the smallest complete change with a failing-first regression test for bug fixes, testing observable behavior at the boundary. Resolve routine choices from evidence; preserve other writers' changes; escalate only missing authority or consequential choices.
+- Work on `pr/*` branches; remove temporary branches locally and remotely after landing. Pushing outside `pr/*`, merging, queuing or dispatching workflows from an agent shell requires `PYRACAST_ORCHESTRATOR_PUSH=1`.
+- Commit subjects and PR titles: one plain sentence, <=72 characters including ` (#N)`; add a body only when non-obvious.
+- Never mention or credit any AI model, assistant or tool in commits, PRs, code comments or product docs (no `Co-Authored-By` or "Generated with"). Keep customer names, secrets, local MCP config and open security findings out of tracked files.
+- Before pushing: run `uv run --locked python scripts/check.py --static-only` and targeted tests (`--no-cov`, or `--changed-coverage -- TEST_PATH ...`). Work in a draft PR; mark ready for full CI, land via the [landing rule](docs/flows/developer-quality-gate.md#landing-a-pull-request), and for any shipping change verify Release deployed it or a newer commit (if Release refuses an unproven commit, dispatch CI on `main`, then Release).
+- Never lower coverage floors or weaken checks. Verify tenant isolation, auth, transactions, concurrency and retries on real PostgreSQL, and numerical invariants independently. Use `uv sync --locked` and `uv build --no-sources`; report checks, skips and limitations concisely.
 
 ## Agent allocation
 
-The orchestrator runs in `agy`, where most work stays; call other model families where their strength changes the
-result. Before the first line: close knowledge gaps (primary sources, current best practice, ready tools and open
-source), start from who at the plant uses the result and which decision it serves, and weigh every point of the
-order—replace it with a clearly better way or refuse what makes no sense with its reason.
+The orchestrator runs in `agy`. Before coding: close knowledge gaps from primary sources, start from the plant user's decision, and challenge or replace flawed parts of the order.
 
-Match the process to difficulty and risk, not diff size:
+| Risk | Process |
+| --- | --- |
+| **Simple** (one right answer) | Build, verify, ship. |
+| **Normal** | Short plan with edge cases, build, test, one `gpt-6.3-astra` review. |
+| **Hard** (money, forecast method, mail, migrations, tenancy, sign-in, release, new design) | Research, independent Claude Opus 5.6 + `gpt-6.3-astra` opinions, decision, plan, build, `gpt-6.3-astra` review, rehearsal, release, production proof. |
 
-- **Simple** (one right answer): do it, check it, ship it.
-- **Normal**: short plan with edge cases, build, test, one review by `gpt-6.3-astra`.
-- **Hard** (money, forecast method, mail, migrations, tenancy, sign-in, release or a new design): research,
-  independent opinions from Opus and `gpt-6.3-astra`, decision, plan, build, review by `gpt-6.3-astra`,
-  rehearsal, release and proof in production.
-
-Model roles (choose effort from `medium`, `high` or at most `xhigh`; never use `max` effort on any model):
-
-- **Gemini Helium**: simple and mechanical work, look-ups, reading logs.
+Model roles (effort `medium`, `high` or at most `xhigh`; never `max`):
+- **Gemini Helium**: mechanical tasks, lookups, log reading.
 - **Gemini Neon**: planning, building, research, browser work.
-- **GPT Astra 6.3** (`gpt-6.3-astra`, generally `high`, up to `xhigh` when critical): always consult for
-  important decisions, architecture and development design; always assign both normal/medium and
-  important/hard reviews, plus algorithms, statistics and concurrency.
-- **GPT Sol 6.2** (`gpt-6.2-sol`): reserve only for very simple tasks.
-- **Claude Opus 5.6**: hardest decisions, product and design ideas, final Turkish texts.
+- **GPT Astra 6.3** (`gpt-6.3-astra`, `high`–`xhigh`): key decisions, architecture/design, all normal/hard reviews, algorithms, statistics, concurrency.
+- **GPT Sol 6.2** (`gpt-6.2-sol`): very simple tasks only.
+- **Claude Opus 5.6**: hardest decisions, product/design ideas, final Turkish copy.
 
-Nobody reads their own change, and none reads a change twice; a finding is a lead to fix, solve better or refuse with
-evidence, and the orchestrator reads the final diff and decides. Rehearse migrations, mail changes and bulk changes of
-production data on a masked production copy with a way back. Never credit any AI in commits, pull requests, code
-comments or product documents, and keep customer names, secrets and open security findings out of the public
-repository. Leave what later sessions need as one short current page. A spent limit or missing model family never
-pauses work: continue with another model.
+Rules: nobody reviews their own change; none reviews a change twice; treat findings as leads while the orchestrator decides on the final diff. Rehearse migrations, mail changes and bulk production data changes on a masked copy with rollback. Keep handoff notes as one short current page. If a model limit is spent, continue with another model.
