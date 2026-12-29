@@ -1,5 +1,5 @@
 from bisect import bisect_left
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
@@ -8,7 +8,7 @@ from itertools import accumulate
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import Max, Q
+from django.db.models import Max, Q, QuerySet
 from django.db.models.functions import TruncDate
 
 from pyracast.incidents.evidence import (
@@ -115,7 +115,6 @@ class _Stored:
     version: str
     reserve: bool
     calculated: bool
-    keeps_whole_plant: bool
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -154,15 +153,10 @@ class _Days:
     with_other_rows: frozenset[date]
 
 
-def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
-    rows = MethodIssue.objects.filter(
-        plant=plant, target_date__in={slot.target_date for slot in slots}
-    )
-    visible = rows.customer_visible()
-    held = frozenset(holding(visible).values_list("target_date", flat=True))
-    estimates: dict[Slot, _Stored] = {}
-    renewable: dict[date, _Stored] = {}
-    for day, at, *pins in (
+def _stored_rows(
+    visible: QuerySet[MethodIssue], held: Collection[date]
+) -> QuerySet[MethodIssue, tuple[Any, ...]]:
+    return (
         visible.filter(status=MethodIssueStatus.ISSUED)
         .exclude(target_date__in=held)
         .annotate(
@@ -174,7 +168,6 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
             zeros=KeyTransform("false_zeros", "inputs"),
             stands_in=reserve(),
             calculated=Q(origin=MethodIssueOrigin.RETROSPECTIVE),
-            keeps_whole_plant=Q(stages__isnull=False, stages__has_key=WHOLE_PLANT),
         )
         .order_by("calculated", "slot_at", "pk")
         .values_list(
@@ -194,9 +187,19 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
             "version",
             "stands_in",
             "calculated",
-            "keeps_whole_plant",
         )
-    ):
+    )
+
+
+def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
+    rows = MethodIssue.objects.filter(
+        plant=plant, target_date__in={slot.target_date for slot in slots}
+    )
+    visible = rows.customer_visible()
+    held = frozenset(holding(visible).values_list("target_date", flat=True))
+    estimates: dict[Slot, _Stored] = {}
+    renewable: dict[date, _Stored] = {}
+    for day, at, *pins in _stored_rows(visible, held):
         row = _Stored(*pins)
         if row.calculated:
             estimates[Slot(day, at)] = row
@@ -209,6 +212,35 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
     }
     others = rows.filter(present_version.of_another_version()).values_list("target_date", flat=True)
     return _Days(held, sources, frozenset(others))
+
+
+def _partial_loss_days(
+    intervals: Sequence[IncidentInterval],
+    bounds: Mapping[date, tuple[datetime, datetime]],
+) -> frozenset[date]:
+    partial = tuple(loss for loss in intervals if loss.takes_a_part)
+    if not partial:
+        return frozenset()
+    return frozenset(
+        day
+        for day, (target_start, target_end) in bounds.items()
+        if any(loss.overlaps(target_start, target_end) for loss in partial)
+    )
+
+
+def _whole_plant_issues(plant_id: int, issue_ids: Collection[int]) -> QuerySet[MethodIssue, int]:
+    return MethodIssue.objects.filter(
+        plant_id=plant_id,
+        pk__in=issue_ids,
+        stages__isnull=False,
+        stages__has_key=WHOLE_PLANT,
+    ).values_list("pk", flat=True)
+
+
+def _whole_plant_issue_ids(plant_id: int, issue_ids: Collection[int]) -> frozenset[int]:
+    if not issue_ids:
+        return frozenset()
+    return frozenset(_whole_plant_issues(plant_id, issue_ids))
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,11 +364,22 @@ def _classify_sources(
         intervals = ()
     answered = [zeros.asked for zeros in false_zeros(plant.pk, start, now, now)]
     corrections = _corrections(plant, stored, start, now)
+    bounds = {day: local_day_bounds(day, zone) for day in {slot.target_date for slot in stored}}
+    partial_days = _partial_loss_days(intervals, bounds)
+    # Read `stages ? 'whole_plant'` only for calculated issues whose target day hits a partial loss.
+    whole_plant_ids = _whole_plant_issue_ids(
+        plant.pk,
+        {
+            row.pk
+            for slot, row in stored.items()
+            if row.calculated and slot.target_date in partial_days
+        },
+    )
     results = {}
     for slot, row in stored.items():
         learnt_before = slot_day(slot.slot_at, zone)
         slot_start, _ = local_day_bounds(learnt_before, zone)
-        target_start, target_end = local_day_bounds(slot.target_date, zone)
+        _, target_end = bounds[slot.target_date]
         end = max(slot_start, target_end)
         current = _overlap(intervals, start, end)
         previous = reads[slot]
@@ -345,9 +388,7 @@ def _classify_sources(
             previous = None if past is None else _overlap(past, start, end)
         explained = tuple(asked for asked in answered if asked[0] < slot_start)
         # A forecast with a loss that keeps no whole plant has pushed it through the calculation.
-        laid_over = row.keeps_whole_plant or not any(
-            loss.takes_a_part and loss.overlaps(target_start, target_end) for loss in intervals
-        )
+        laid_over = slot.target_date not in partial_days or row.pk in whole_plant_ids
         fresh = previous == current and row.answered == explained and laid_over
         corrected_at = corrections.made_after(row, learnt_before)
         state = _source_state(row, up_to_date=fresh and corrected_at is None)

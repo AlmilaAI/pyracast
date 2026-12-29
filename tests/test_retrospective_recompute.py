@@ -8,9 +8,10 @@ from typing import Any
 import pytest
 from django.conf import LazySettings
 from django.core import mail
-from django.db import IntegrityError, OperationalError, connections, transaction
+from django.db import IntegrityError, OperationalError, connection, connections, transaction
 from django.db.models import QuerySet
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from openpyxl import load_workbook
 from psycopg.errors import CheckViolation, LockNotAvailable
@@ -32,6 +33,7 @@ from pyracast.method_forecasts.retrospective import (
     selection_preview,
     start_retrospective,
 )
+from pyracast.method_forecasts.retrospective_freshness import SlotState, classify_slots
 from pyracast.method_forecasts.retrospective_runtime import (
     compute_retrospective,
     deliver_retrospective_unit,
@@ -340,6 +342,185 @@ def test_an_estimate_that_keeps_no_whole_plant_is_calculated_again_once(site: Mo
     assert "whole_plant" in (MethodIssue.objects.get(target_date=OCTOBER).stages or {})
     reconcile(site.now)
     assert RetrospectiveRequest.objects.count() == 1
+
+
+def test_whole_plant_stages_check_is_omitted_for_unaffected_days_and_scoped_to_partial_losses(
+    site: Morning,
+) -> None:
+    stopped = OCTOBER - 2 * STEP
+    unaffected = OCTOBER - STEP
+    affected = OCTOBER
+    whole_stop = incident(site.system, site.plant, midnight(stopped), midnight(stopped + STEP))
+    partial = outage(site, affected, [1], end=affected + STEP)
+    whole_rev = whole_stop.revisions.get().pk
+    partial_rev = partial.revisions.get().pk
+    site.now += HOUR
+    stamp = site.now.isoformat()
+
+    stopped_issue = estimate(
+        site,
+        stopped,
+        pins={
+            "as_of": stamp,
+            "meter_known_by": stamp,
+            "incident_revision_ids": [whole_rev],
+            "facts_sha256": "a" * 64,
+        },
+    )
+    unaffected_issue = estimate(
+        site,
+        unaffected,
+        pins={
+            "as_of": stamp,
+            "meter_known_by": stamp,
+            "incident_revision_ids": [whole_rev],
+            "facts_sha256": "a" * 64,
+        },
+    )
+    affected_issue = estimate(
+        site,
+        affected,
+        pins={
+            "as_of": stamp,
+            "meter_known_by": stamp,
+            "incident_revision_ids": sorted([whole_rev, partial_rev]),
+            "facts_sha256": "a" * 64,
+        },
+    )
+    stored_again(stopped_issue, stages=None)
+    stored_again(unaffected_issue, stages={"analog": [1.0]})
+
+    capacity = capacity_of(site.plant)
+    with CaptureQueriesContext(connection) as unaffected_queries:
+        unaffected_results = classify_slots(
+            site.plant,
+            site.facts,
+            capacity,
+            (day_ahead_slot(stopped), day_ahead_slot(unaffected)),
+            site.now,
+        )
+    assert [a.state for a in unaffected_results] == [SlotState.CURRENT, SlotState.CURRENT]
+    assert not any('"stages"' in query["sql"] for query in unaffected_queries)
+
+    for stages_value, expected in (
+        (None, SlotState.STALE),
+        ({"analog": [1.0]}, SlotState.STALE),
+        ({"whole_plant": None}, SlotState.CURRENT),
+        ({"whole_plant": {}}, SlotState.CURRENT),
+    ):
+        stored_again(affected_issue, stages=stages_value)
+        with CaptureQueriesContext(connection) as mixed_queries:
+            results = classify_slots(
+                site.plant,
+                site.facts,
+                capacity,
+                (day_ahead_slot(unaffected), day_ahead_slot(affected)),
+                site.now,
+            )
+        assert [a.state for a in results] == [SlotState.CURRENT, expected]
+        stages_queries = [q["sql"] for q in mixed_queries if '"stages"' in q["sql"]]
+        assert len(stages_queries) == 1
+        assert '"diagnostics"' not in stages_queries[0]
+        assert f'"plants_methodissue"."id" IN ({affected_issue.pk})' in stages_queries[0]
+        assert '"stages" ?' in stages_queries[0]
+
+
+def test_whole_plant_scoping_preserves_version_reserve_held_and_json_null_distinctions(
+    site: Morning,
+) -> None:
+    days = tuple(OCTOBER + offset * STEP for offset in range(5))
+    partial = outage(site, days[0], [1], end=days[-1] + STEP)
+    partial_rev = partial.revisions.get().pk
+    site.now += HOUR
+    stamp = site.now.isoformat()
+    capacity = capacity_of(site.plant)
+
+    old_version = held_issue(
+        site.facts,
+        day=days[0],
+        slot=day_ahead_slot(days[0]).slot_at,
+        issued_at=site.now,
+        version="open-blend-v6",
+        inputs={
+            "as_of": stamp,
+            "meter_known_by": stamp,
+            "incident_revision_ids": [partial_rev],
+            "facts_sha256": "a" * 64,
+        },
+    )
+    stored_again(old_version, stages={"analog": [1.0]})
+    [old_stale] = classify_slots(
+        site.plant, site.facts, capacity, (day_ahead_slot(days[0]),), site.now
+    )
+    assert old_stale.state == SlotState.STALE
+    assert old_stale.by_an_earlier_method
+    assert old_stale.source_version == "open-blend-v6"
+
+    stored_again(old_version, stages={"whole_plant": None})
+    [old_other] = classify_slots(
+        site.plant, site.facts, capacity, (day_ahead_slot(days[0]),), site.now
+    )
+    assert old_other.state == SlotState.OTHER_VERSION
+    assert old_other.by_an_earlier_method
+    assert old_other.source_version == "open-blend-v6"
+
+    for day, reserve_value in ((days[1], VERSION), (days[2], None)):
+        slot = day_ahead_slot(day)
+        held_issue(
+            site.facts,
+            day=day,
+            slot=slot.slot_at,
+            origin=MethodIssueOrigin.LIVE,
+            issued_at=slot.slot_at,
+            diagnostics={"reserve_for": reserve_value},
+        )
+        with CaptureQueriesContext(connection) as reserve_queries:
+            [assessment] = classify_slots(site.plant, site.facts, capacity, (slot,), site.now)
+        assert assessment.state == SlotState.OTHER_VERSION
+        assert assessment.reserve
+        assert not any('"stages"' in query["sql"] for query in reserve_queries)
+
+    held_slot = day_ahead_slot(days[3])
+    held_issue(
+        site.facts,
+        day=days[3],
+        slot=held_slot.slot_at,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=held_slot.slot_at,
+        diagnostics={},
+    )
+    with CaptureQueriesContext(connection) as held_queries:
+        [held_assessment] = classify_slots(site.plant, site.facts, capacity, (held_slot,), site.now)
+    assert held_assessment.state == SlotState.HELD_LIVE
+    assert not any('"stages"' in query["sql"] for query in held_queries)
+
+    meter_slot = day_ahead_slot(days[4])
+    meter_issue = held_issue(
+        site.facts,
+        day=days[4],
+        slot=meter_slot.slot_at,
+        issued_at=site.now,
+        inputs={
+            "as_of": stamp,
+            "incident_revision_ids": [partial_rev],
+            "facts_sha256": "a" * 64,
+        },
+    )
+    stored_again(meter_issue, stages={"whole_plant": {}})
+    [missing_cutoff] = classify_slots(site.plant, site.facts, capacity, (meter_slot,), site.now)
+    assert missing_cutoff.state == SlotState.CURRENT
+
+    stored_again(
+        meter_issue,
+        inputs={
+            "as_of": stamp,
+            "meter_known_by": None,
+            "incident_revision_ids": [partial_rev],
+            "facts_sha256": "a" * 64,
+        },
+    )
+    [json_null_cutoff] = classify_slots(site.plant, site.facts, capacity, (meter_slot,), site.now)
+    assert json_null_cutoff.state == SlotState.STALE
 
 
 @pytest.mark.parametrize("change", ["capacity", "facts", "prepin", "damaged"])
