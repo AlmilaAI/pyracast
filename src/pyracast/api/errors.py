@@ -35,6 +35,7 @@ from pyracast.errors import (
     ForbiddenError,
     retryable_database_code,
 )
+from pyracast.log_redact import format_error_summary, sanitize_text, summarize_error
 
 logger = logging.getLogger("pyracast.api")
 
@@ -94,19 +95,36 @@ def log_server_error(
     error: BaseException | None,
     *,
     code: str = "server_error",
+    level: int = logging.ERROR,
+    include_frames: bool = True,
 ) -> str:
     request_id = uuid4().hex
-    # The path is client controlled: escape it so it cannot forge further log lines.
-    path = getattr(request, "path", "-").encode("unicode_escape").decode("ascii")
-    logger.error(
-        "api_%s request_id=%s method=%s path=%s view=%s",
-        code,
-        request_id,
-        getattr(request, "method", "-"),
-        path,
-        view,
-        exc_info=error,
-    )
+    # The path is client controlled: redact and escape it so it cannot leak secrets or forge lines.
+    raw_path = getattr(request, "path", "-")
+    path = sanitize_text(raw_path).encode("unicode_escape").decode("ascii")
+    method = getattr(request, "method", "-")
+    if error is None:
+        logger.log(
+            level,
+            "api_%s request_id=%s method=%s path=%s view=%s",
+            code,
+            request_id,
+            method,
+            path,
+            view,
+        )
+    else:
+        summary = format_error_summary(summarize_error(error), include_frames=include_frames)
+        logger.log(
+            level,
+            "api_%s request_id=%s method=%s path=%s view=%s %s",
+            code,
+            request_id,
+            method,
+            path,
+            view,
+            summary,
+        )
     return request_id
 
 
@@ -169,7 +187,14 @@ def _domain(error: DomainError) -> ApiError:
 def _database(error: DatabaseError, request: HttpRequest | None, view: str) -> ApiError | None:
     code = retryable_database_code(error)
     if code == ErrorCode.REQUEST_TIMEOUT:
-        request_id = log_server_error(request, view, error, code="request_timeout")
+        request_id = log_server_error(
+            request,
+            view,
+            error,
+            code="request_timeout",
+            level=logging.WARNING,
+            include_frames=False,
+        )
         return coded(code, 503, request_id=request_id)
     return None if code is None else coded(code, 503, retry_after=1)
 

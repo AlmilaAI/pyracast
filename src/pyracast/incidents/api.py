@@ -15,6 +15,7 @@ from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, access_of, authorize
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
+from pyracast.background.failures import log_failure
 from pyracast.change_requests.queries import (
     OwnPendingOutage,
     outage_proposal,
@@ -471,8 +472,8 @@ def _safe_dbp_notices(
 ) -> dict[int, DbpNotice]:
     try:
         return dbp_notices_for_list(plant, rows, now=now, proposed_at=outages_proposed_at)
-    except Exception:
-        logger.exception("dbp_notice_failed plant_id=%s", plant.pk)
+    except Exception as error:
+        log_failure(logger, "dbp_notice_failed", error, plant_id=plant.pk)
         return {}
 
 

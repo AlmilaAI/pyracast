@@ -9,6 +9,8 @@ from importlib.metadata import distribution
 from pathlib import Path
 from zoneinfo import TZPATH
 
+from pyracast.log_redact import format_error_summary, summarize_error
+
 _ROOT = Path(__file__).resolve().parents[1]
 # The settings are read through Django, which no import shows.
 _ENTRIES = ("settings.py", "method_forecasts/kept_past.py", "method_forecasts/past_preparation.py")
@@ -80,8 +82,10 @@ def known_build() -> bytes:
     """Empty where it cannot be read, which leaves every past unused."""
     try:
         return calculation_build()
-    except OSError, ImportError, SyntaxError, ValueError:
-        logging.getLogger(__name__).exception("forecast_build_unavailable")
+    except (OSError, ImportError, SyntaxError, ValueError) as error:
+        logging.getLogger(__name__).error(
+            "forecast_build_unavailable %s", format_error_summary(summarize_error(error))
+        )
         return b""
 
 

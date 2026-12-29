@@ -12,7 +12,7 @@ from django.utils import timezone
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import log_failure
+from pyracast.background.failures import log_failure, log_retry, log_yield
 from pyracast.epias import (
     TIMEZONE,
     EpiasClient,
@@ -20,6 +20,7 @@ from pyracast.epias import (
     EpiasError,
     EpiasPrice,
     kgup_day_bounds,
+    response_changed,
 )
 from pyracast.metering import market_admission
 from pyracast.metering.client import get_epias_client
@@ -193,6 +194,12 @@ class PriceBatch:
     directions: Mapping[date, tuple[EpiasDirection, ...]] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class _FinishResult:
+    succeeded: bool
+    deferred: bool = False
+
+
 def _days_back(newest: date, first: date) -> Iterator[date]:
     return (newest - offset * DAY for offset in range((newest - first).days + 1))
 
@@ -359,11 +366,11 @@ def _store(series: str, batch: PriceBatch, seen_at: datetime) -> None:
 
 
 @transaction.atomic
-def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> bool:
+def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _FinishResult:
     now = clock.now()
     error = result if isinstance(result, Exception) else None
     if not market_admission.finish_permit(claim.token, now, error):
-        return False
+        return _FinishResult(False)
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
     if not isinstance(result, Exception):
         _store(feed.series, result, now)
@@ -374,7 +381,16 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> bool:
     feed.available_at = _next_check(claim, feed, now, error)
     feed.answered_at = now if error is None else None
     feed.save(update_fields=("available_at", "answered_at", "settled_month"))
-    return error is None
+    return _FinishResult(error is None, deferred=error is not None)
+
+
+def _log_price_failure(last_day: date, error: Exception, *, deferred: bool) -> None:
+    if type(error) is EpiasError and str(error) == "market_account_unavailable":
+        log_yield(logger, "market_price_collection_failed", error, last_day=last_day)
+    elif deferred and type(error) is EpiasError and error.retryable and not response_changed(error):
+        log_retry(logger, "market_price_collection_failed", error, last_day=last_day)
+    else:
+        log_failure(logger, "market_price_collection_failed", error, last_day=last_day)
 
 
 def _fetch(client: EpiasClient, claim: Claim, clock: Clock) -> PriceBatch:
@@ -414,12 +430,12 @@ def collect_market_price(
         with market_admission.request_scope(claim.token, clock, lambda: True):
             batch = _fetch(client or get_epias_client(), claim, clock)
     except Exception as error:
-        log_failure(logger, "market_price_collection_failed", error, last_day=claim.last)
-        _finish(claim, clock, error)
+        result = _finish(claim, clock, error)
+        _log_price_failure(claim.last, error, deferred=result.deferred)
         if not isinstance(error, EpiasError):
             raise
         return False
-    return _finish(claim, clock, batch)
+    return _finish(claim, clock, batch).succeeded
 
 
 def deliver_market_price(feed_id: int, *, extra_live_due: ExtraLiveDue | None = None) -> None:

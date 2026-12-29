@@ -13,7 +13,7 @@ from django.utils import timezone
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import log_failure
+from pyracast.background.failures import log_failure, log_retry, log_yield
 from pyracast.eic import is_eic
 from pyracast.epias import (
     EpiasClient,
@@ -310,6 +310,16 @@ def _refused(refresh: DirectoryRefresh, error: Exception, now: datetime) -> None
         refresh.finished_at = now
 
 
+def _log_directory_failure(scope: DirectoryScope, error: Exception, *, deferred: bool) -> None:
+    if deferred:
+        if isinstance(error, EpiasError) and str(error) == "market_account_unavailable":
+            log_yield(logger, "market_directory_refresh_failed", error, scope=scope)
+        else:
+            log_retry(logger, "market_directory_refresh_failed", error, scope=scope)
+    else:
+        log_failure(logger, "market_directory_refresh_failed", error, scope=scope)
+
+
 @transaction.atomic
 def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
     if not market_admission.owns_permit(claim.token, clock.now(), lock=True):
@@ -345,18 +355,23 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
         refresh.status = DirectoryRefreshStatus.SUCCEEDED
         refresh.last_error = refresh.last_call = refresh.last_call_status = ""
     else:
-        log_failure(logger, "market_directory_refresh_failed", result, scope=claim.scope)
         _refused(refresh, result, now)
     refresh.lease_token = refresh.lease_expires_at = None
     refresh.save()
-    if not market_admission.finish_permit(
+    persisted = market_admission.finish_permit(
         claim.token,
         max(clock.now(), timezone.now()),
         result if isinstance(result, Exception) else None,
-    ):
+    )
+    if not persisted:
         transaction.set_rollback(True)
-        return False
-    return isinstance(result, Download)
+    if isinstance(result, Exception):
+        _log_directory_failure(
+            claim.scope,
+            result,
+            deferred=persisted and refresh.status == DirectoryRefreshStatus.PENDING,
+        )
+    return persisted and isinstance(result, Download)
 
 
 def run_market_directory_refresh(
