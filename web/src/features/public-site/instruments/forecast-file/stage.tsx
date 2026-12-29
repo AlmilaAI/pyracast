@@ -436,12 +436,14 @@ export function ForecastFileStage() {
                         <p className={styles.verdictDetail}>
                             {validation.detail}
                         </p>
-                        {validation.multiColumnExtracted && (
-                            <p className={styles.verdictNote}>
-                                Çok sütunlu tablo algılandı; son sütundaki MWh
-                                değerleri karşılaştırıldı.
-                            </p>
-                        )}
+                        {validation.multiColumnExtracted &&
+                            validation.comparedColumn !== null && (
+                                <p className={styles.verdictNote}>
+                                    {validation.skippedRightColumns > 0
+                                        ? `Çok sütunlu tablo algılandı; yalnız ${validation.comparedColumn}. sütundaki değerler karşılaştırıldı, sağındaki ${validation.skippedRightColumns} dolu ancak sayısal olmayan sütun atlandı.`
+                                        : `Çok sütunlu tablo algılandı; yalnız ${validation.comparedColumn}. sütundaki MWh değerleri karşılaştırıldı.`}
+                                </p>
+                            )}
                     </div>
 
                     {showLocalePrompt && (

@@ -5,7 +5,12 @@ import {
 } from "@/lib/forecast-file-metadata";
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
-import { instrumentSlugs, kupstPath } from "@/lib/content/paths";
+import { allBlocksOf } from "@/lib/content/impact";
+import {
+    instrumentSlugs,
+    kupstPath,
+    type InstrumentName,
+} from "@/lib/content/paths";
 import type { RuleData } from "@/lib/market-rules";
 import {
     guideListPath,
@@ -267,12 +272,26 @@ function buildFeaturedCards(
     return cards;
 }
 
+function hasCalculatorBlock(
+    article: GuideArticle | undefined,
+    instrument: InstrumentName,
+    legacyKind: "kupst" | "imbalance",
+): boolean {
+    if (!article) return false;
+    return allBlocksOf(article).some(
+        (block) =>
+            (block.tag === "instrument" && block.name === instrument) ||
+            (block.tag === "calc" && block.inputs.kind === legacyKind),
+    );
+}
+
 function buildCalculators(articles: readonly GuideArticle[]): CalculatorLink[] {
     const bySlug = new Map(
         articles.map((article) => [article.meta.slug, article]),
     );
     const items: CalculatorLink[] = [];
-    if (bySlug.has(instrumentSlugs["kupst-instrument"])) {
+    const kupst = bySlug.get(instrumentSlugs["kupst-instrument"]);
+    if (hasCalculatorBlock(kupst, "kupst-instrument", "kupst")) {
         items.push({
             label: "KÜPST hesaplayıcı",
             href: kupstPath,
@@ -280,7 +299,10 @@ function buildCalculators(articles: readonly GuideArticle[]): CalculatorLink[] {
         });
     }
     const imbalance = bySlug.get(instrumentSlugs["imbalance-instrument"]);
-    if (imbalance) {
+    if (
+        imbalance &&
+        hasCalculatorBlock(imbalance, "imbalance-instrument", "imbalance")
+    ) {
         items.push({
             label: "Enerji dengesizliği",
             href: imbalance.meta.path,

@@ -327,17 +327,33 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
     for (const [asciiQuery, expectedHref] of [
         ["oz tuketim", marketPages.selfConsumptionCalculator.path],
         ["kupst", calculator.path],
+        ["dengesizlik", "/tr/rehber/enerji-dengesizligi/"],
         ["ariza", marketPages.outageCalculator.path],
         ["kirpma", clippingLabPath],
     ] as const) {
         await search.fill(asciiQuery);
         await expect(
-            page.locator(`main a[href="${expectedHref}"]`).first(),
+            calcStrip.locator(`a[href="${expectedHref}"]`),
             asciiQuery,
-        ).toBeVisible();
+        ).toHaveCount(1);
+        await expect(calcStrip.locator("a"), asciiQuery).toHaveCount(1);
         await expect(
             page.getByTestId("guide-search-empty"),
             asciiQuery,
+        ).toHaveCount(0);
+    }
+
+    // Whitespace-only and standalone combining-dot queries behave like an empty query.
+    for (const blankQuery of ["   ", "\u0307"]) {
+        await search.fill(blankQuery);
+        await expect(calcStrip.locator("a"), blankQuery).toHaveCount(6);
+        await expect(
+            page.getByTestId("guide-editorial-band"),
+            blankQuery,
+        ).toBeVisible();
+        await expect(
+            page.getByTestId("guide-search-empty"),
+            blankQuery,
         ).toHaveCount(0);
     }
 
@@ -881,6 +897,8 @@ test("normalizeTurkishSearch folds Turkish diacritics, dotted/dotless I, and com
         ["I\u0307STANBUL", "istanbul"],
         ["ÇĞİÖŞÜ çğıöşü", "cgiosu cgiosu"],
         ["  rüzgâr   şablon  ", "ruzgar sablon"],
+        ["   ", ""],
+        ["\u0307", ""],
     ];
     for (const [input, expected] of pairs) {
         expect(normalizeTurkishSearch(input), input).toBe(expected);

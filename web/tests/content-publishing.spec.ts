@@ -515,6 +515,11 @@ sources: [consolidatedDuy]
         const canonical = await html("/tr/hesapla/kupst/");
         for (const id of anchors) expect(canonical).toContain(`id="${id}"`);
         expect((await fetchAt("/tr/rehber/kgup/")).status).toBe(404);
+        const extractCalculatorsSection = (pageHtml: string) =>
+            /<section[^>]*id="hesaplayicilar"[\s\S]*?<\/section>/.exec(
+                pageHtml,
+            )?.[0] ?? "";
+
         for (const listing of [
             "/sitemap.xml",
             "/tr/rehber/feed.xml",
@@ -524,6 +529,15 @@ sources: [consolidatedDuy]
             expect(body).not.toContain("/tr/rehber/kgup/");
             expect(body).not.toContain("/tr/rehber/kupst-nedir/");
             expect(body).toContain("/tr/hesapla/kupst/");
+            if (listing === "/tr/rehber/") {
+                // Text-only articles without instrument/calc blocks must not appear in #hesaplayicilar.
+                const calcStripHtml = extractCalculatorsSection(body);
+                expect(calcStripHtml).not.toBe("");
+                expect(calcStripHtml).not.toContain("/tr/hesapla/kupst/");
+                expect(calcStripHtml).not.toContain(
+                    "/tr/rehber/enerji-dengesizligi/",
+                );
+            }
         }
 
         const kgupArticle = guide("Üretim planı");
@@ -555,6 +569,11 @@ sources: [consolidatedDuy]
             );
         }
         expect(await html("/sitemap.xml")).toContain("/tr/rehber/kgup/");
+        const liveCalcStrip = extractCalculatorsSection(
+            await html("/tr/rehber/"),
+        );
+        expect(liveCalcStrip).toContain("/tr/hesapla/kupst/");
+        expect(liveCalcStrip).toContain("/tr/rehber/enerji-dengesizligi/");
     });
 });
 

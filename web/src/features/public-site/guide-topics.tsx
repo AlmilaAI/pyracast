@@ -69,6 +69,9 @@ export function GuideTopics({
         topics.some((group) => group.entries.length > 8) ||
         topics.length > 1;
 
+    const topicAnchorId = (id: string) =>
+        id === "hesaplayicilar" ? "konu-hesaplayicilar" : id;
+
     return (
         <>
             {hasSearch ? (
@@ -170,14 +173,18 @@ export function GuideTopics({
             {groups.length > 1 && (
                 <nav className={styles.topicNav} aria-label="Konular">
                     {groups.map((group) => (
-                        <a key={group.id} href={`#${group.id}`}>
+                        <a key={group.id} href={`#${topicAnchorId(group.id)}`}>
                             {group.title}
                         </a>
                     ))}
                 </nav>
             )}
             {groups.map(({ id, title, entries }) => (
-                <section id={id} key={id} className={styles.topic}>
+                <section
+                    id={topicAnchorId(id)}
+                    key={id}
+                    className={styles.topic}
+                >
                     <h2>{title}</h2>
                     <ul className={styles.topicList}>
                         {entries.map(({ type, href, question }) => (
