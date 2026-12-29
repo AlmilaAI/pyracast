@@ -131,12 +131,13 @@ Gücünüz {rule:aggregator.licensedPlantLimit} sınırını aşarsa bir sonraki
 
 On yıllık alım garantisi dolan lisanssız GES de ihtiyaç fazlası enerjisi için toplayıcıya geçebilir. Bugün tesis başına güç sınırı yok, Kurul gerekirse alt veya üst sınır koyabilir. İhtiyaç fazlasını yine şebeke işletmecisi belirler, parayı toplayıcı öder. Garanti sonrası fiyat ve mahsuplaşma kuralları siz toplayıcıya geçince değişmez.
 
-İletime bağlı lisanssız üretici, günlük üretim planını (KGÜP) ve emre amade kapasitesini (EAK) kendisi bildirir. Bunun için sistem yetkisini toplayıcı verir.
+İletime bağlı lisanssız üretici, günlük üretim planını (KGÜP) ve emre amade kapasitesini (EAK) kendisi bildirir. Bunun için sistem yetkisini toplayıcı verir. Dağıtıma bağlı lisanssız tesislerde ise toplayıcı, acil durum talimatlarını uygulayabilmek için uzaktan kontrol mekanizması kurar.
 
 On yıllık alım garantisi süren lisanssız tesis toplayıcıya giremez. OSB tüzel kişiliğinin lisanssız tesisleri ve OSB üretim lisansı sahipleri de giremez.
 
 {% source doc="aggregationRegulation" article="madde 2/2, 5/1, 5/3, 8/2, 9/1–2 ve 10/1–5" /%}
-{% source doc="consolidatedDuy" article="madde 32/C, 69/8–11 ve 132/C-3" /%}
+{% source doc="consolidatedDuy" article="madde 32/C, 69/8–11, 75/4 (e) ve 132/C-3" /%}
+{% source doc="amendmentOctober2026" article="madde 16 (Yönetmelik 75/4 (e))" /%}
 {% source doc="unlicensedRegulation" article="ek madde 2" /%}
 
 ## Toplayıcı neden DSG'ye giremez? {% #dsg-farki %}
