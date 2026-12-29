@@ -100,14 +100,11 @@ def test_one_read_of_each_map_serves_all_approved_plants() -> None:
     met.layout = grid.layout | {"light_is": "at_the_stamp"}
     cells = np.arange(81, dtype=float).reshape(9, 9)
     _store(met, np.repeat(np.stack([cells**2, cells])[:, None], 15, axis=1))
-    targets = set()
     for run in (cloud_run(DAY), weathernext_runs(DAY)[0], weathernext_runs(YESTERDAY)[0]):
         row = stored_run(WEST, run, 0.5)
         row.layout["points"].append([39.5, 35.5])
         west = np.full(row.layout["shape"], 31.0 if run.day == DAY else 32.0)
         _store(row, np.concatenate([west, west + 42]))
-        if run.day == DAY:
-            targets.add(row.content)
 
     with patch.object(reads, "unpacked", wraps=unpacked) as unpack:
         with CaptureQueriesContext(connection) as cold:
@@ -116,16 +113,15 @@ def test_one_read_of_each_map_serves_all_approved_plants() -> None:
         unpack.reset_mock()
         with CaptureQueriesContext(connection) as warm:
             north_weather = _weather(NORTH)
-        assert unpack.call_count == 2
-        assert {call.args[0] for call in unpack.call_args_list} == targets
+        unpack.assert_not_called()
     assert len(cold) <= 14
-    assert len(warm) == 6
+    assert len(warm) == 4
     _check(west_weather, 40, 31)
     _check(north_weather, 50, 73)
-    # Across the edge only the three grids need another read besides the two target checks.
+    # Across the edge only the three grids need another read.
     with patch.object(reads, "unpacked", wraps=unpacked) as moved:
         _check(_weather(EAST), 41, 31)
-        assert moved.call_count == 5
+        assert moved.call_count == 3
 
 
 def _light(site: Site, day: date = DAY, recorded: RecordedRuns | None = None) -> FloatArray:

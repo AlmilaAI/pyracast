@@ -2,14 +2,22 @@
 
 import json
 import logging
-from collections.abc import Collection, Mapping, Sequence
+import math
+import sys
+from array import array
+from bisect import bisect_left, bisect_right
+from collections import OrderedDict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from enum import StrEnum
 from functools import cached_property
+from hashlib import blake2b
+from threading import Lock
 from typing import Any
 
 import numpy as np
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, connection, connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
@@ -85,7 +93,22 @@ SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta
 
 def versioned_runs() -> QuerySet[CentreRun]:
     # A repair can replace a map without changing the source's identifier or declared digest.
-    return CentreRun.objects.annotate(_map_version=RawSQL("ROW(xmin, ctid)::text", ()))
+    return CentreRun.objects.annotate(
+        _map_version=RawSQL("ROW(xmin, ctid)::text", ()),
+        _tx_has_writes=RawSQL(
+            "pg_current_xact_id_if_assigned() IS NOT NULL",
+            (),
+            output_field=BooleanField(),
+        ),
+    )
+
+
+def _target_condition(last: date, *, include_bid: bool, include_today: bool) -> Q:
+    if include_today:
+        return Q(day=last)
+    if include_bid:
+        return Q(day=last) & ~SAME_DAY_ONLY
+    return Q(day=last) & ~_AFTER_MORNING
 
 
 def runs_by_day(
@@ -98,17 +121,13 @@ def runs_by_day(
     include_today: bool = False,
     place: Point | None = None,
     missing: set[date] | None = None,
+    shared: bool = True,
 ) -> dict[date, CentreRun]:
     """The newest available run for each day, checking the target point when supplied.
     The days before the last keep the run of their own morning, as the
     corrections learnt them; later WeatherNext runs are only read for the target
     day when explicitly requested and never enter history."""
-    if include_today:
-        target = Q(day=last)
-    elif include_bid:
-        target = Q(day=last) & ~SAME_DAY_ONLY
-    else:
-        target = Q(day=last) & ~_AFTER_MORNING
+    target = _target_condition(last, include_bid=include_bid, include_today=include_today)
     history = CAME_IN_TIME & ~_AFTER_MORNING
     held = versioned_runs().filter(
         target | history,
@@ -119,20 +138,22 @@ def runs_by_day(
     )
     if place is not None:
         held = held.filter(Q(read_at__lte=known_at) | (Q(part=0) & ~Q(day=last)))
+    if place is not None and shared and source in _POINT_SOURCES:
+        return _select_point_runs_by_day(held, last, place, missing)
     chosen: dict[date, CentreRun] = {}
     for run in held.defer("content").order_by("day", "-starts_at", "part"):
         if run.day in chosen:
             continue
         if place is not None:
             # A gridded history must still decode with its original coverage or fail the version.
-            if (
-                run.day == last or source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS)
-            ) and not covers(run, place):
+            if (run.day == last or source in _POINT_SOURCES) and not covers(run, place):
                 continue
-            if run.day == last and not _readable(run, place):
+            if run.day == last and not _readable(run, place, shared=shared):
                 if missing is not None:
                     missing.add(last)
                 continue
+        if shared:
+            stamp_versioned_run(run)
         chosen[run.day] = run
     return chosen
 
@@ -654,8 +675,321 @@ def watched_source_states(
     return result
 
 
+type RunCacheKey = tuple[str, int, str, str, str]
+
+_POINT_SOURCES = (Source.WEATHERNEXT, Source.CLOUD_LAYERS)
+# Separate from `kept_light`'s 128 MiB plant-array budget: compact sorted coordinates + bitsets.
+_POINT_CACHE_MAX_BYTES = 1024 * 1024
+_POINT_CACHE_MAX_RUNS = 128
+_POINT_CACHE_MAX_POINTS = 32_768
+_ENTRY_OVERHEAD_BYTES = 256
+_MAX_EXACT_INT = 1 << 53
+_MAX_EXACT_COORD = float(_MAX_EXACT_INT)
+
+
+class _PointOutcome(StrEnum):
+    READABLE = "readable"
+    UNREADABLE = "unreadable"
+    NOT_COVERED = "not_covered"
+    STALE = "stale"
+
+
+@dataclass(frozen=True, slots=True)
+class _PointIndex:
+    latitudes: array[float]
+    longitudes: array[float]
+    readable: bytes
+    byte_size: int
+
+    @property
+    def point_count(self) -> int:
+        return len(self.latitudes)
+
+    def find(self, point: Point) -> int:
+        lat = float(point.latitude) + 0.0
+        lon = float(point.longitude) + 0.0
+        lo = bisect_left(self.latitudes, lat)
+        hi = bisect_right(self.latitudes, lat, lo)
+        idx = bisect_left(self.longitudes, lon, lo, hi)
+        if idx < hi and math.isclose(self.longitudes[idx], lon, rel_tol=0.0, abs_tol=0.0):
+            return idx
+        return -1
+
+    def covers(self, point: Point) -> bool:
+        return self.find(point) >= 0
+
+
+@dataclass(slots=True)
+class _PointCacheTotals:
+    byte_size: int = 0
+    point_count: int = 0
+
+
+_point_cache: OrderedDict[RunCacheKey, _PointIndex] = OrderedDict()
+_point_cache_totals = _PointCacheTotals()
+_point_cache_lock = Lock()
+
+
+_MISSING = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _VersionStamp:
+    layout: object
+    content: object
+    layout_digest: str
+
+
+def _db_identity(alias: str) -> str:
+    cfg = connections.databases.get(alias) or {}
+    return f"{alias}:{cfg.get('HOST') or ''}:{cfg.get('PORT') or ''}:{cfg.get('NAME') or ''}"
+
+
+def _db_xact_has_writes(db: str) -> bool:
+    if db not in connections.databases:
+        return False
+    conn = connections[db]
+    if conn.connection is None or (not conn.in_atomic_block and conn.get_autocommit()):
+        return False
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_current_xact_id_if_assigned() IS NOT NULL")
+        row = cursor.fetchone()
+    return bool(row and row[0])
+
+
+def cache_transaction_has_writes(run: CentreRun, db: str) -> bool:
+    annotated = run.__dict__.get("_tx_has_writes")
+    if isinstance(annotated, bool):
+        return annotated
+    return _db_xact_has_writes(db)
+
+
+def _layout_digest(layout: object) -> str:
+    try:
+        encoded = json.dumps(layout, sort_keys=True, separators=(",", ":")).encode()
+    except TypeError, ValueError:
+        return f"id:{id(layout)}"
+    return blake2b(encoded, digest_size=8).hexdigest()
+
+
+def stamp_versioned_run(run: CentreRun) -> None:
+    layout = run.__dict__.get("layout", _MISSING)
+    content = run.__dict__.get("content", _MISSING)
+    previous = run.__dict__.get("_trusted_snapshot")
+    if isinstance(previous, _VersionStamp) and previous.layout is layout:
+        digest = previous.layout_digest
+    else:
+        digest = _layout_digest(layout)
+    run.__dict__["_trusted_snapshot"] = _VersionStamp(layout, content, digest)
+
+
+def run_cache_key(run: CentreRun) -> tuple[str, RunCacheKey] | None:
+    stamp = run.__dict__.get("_trusted_snapshot")
+    if not isinstance(stamp, _VersionStamp):
+        return None
+    if stamp.layout is not run.__dict__.get(
+        "layout", _MISSING
+    ) or stamp.content is not run.__dict__.get("content", _MISSING):
+        return None
+    pk = run.__dict__.get("id")
+    db = run._state.db
+    map_version = run.__dict__.get("_map_version")
+    if run._state.adding or not isinstance(pk, int) or db is None or map_version is None:
+        return None
+    return db, (_db_identity(db), pk, str(run.sha256), str(map_version), stamp.layout_digest)
+
+
+def _point_cache_key(run: CentreRun) -> tuple[str, RunCacheKey] | None:
+    if run.source not in _POINT_SOURCES:
+        return None
+    return run_cache_key(run)
+
+
+def _clear_point_cache() -> None:
+    with _point_cache_lock:
+        _point_cache.clear()
+        _point_cache_totals.byte_size = 0
+        _point_cache_totals.point_count = 0
+
+
+def _get_cached_point_index(key: RunCacheKey) -> _PointIndex | None:
+    with _point_cache_lock:
+        index = _point_cache.get(key)
+        if index is not None:
+            _point_cache.move_to_end(key)
+        return index
+
+
+def _store_cached_point_index(key: RunCacheKey, index: _PointIndex) -> None:
+    with _point_cache_lock:
+        max_runs = _POINT_CACHE_MAX_RUNS
+        max_bytes = _POINT_CACHE_MAX_BYTES
+        max_points = _POINT_CACHE_MAX_POINTS
+        if max_runs < 1 or index.byte_size > max_bytes or index.point_count > max_points:
+            return
+        previous = _point_cache.pop(key, None)
+        if previous is not None:
+            _point_cache_totals.byte_size -= previous.byte_size
+            _point_cache_totals.point_count -= previous.point_count
+        while _point_cache and (
+            len(_point_cache) >= max_runs
+            or _point_cache_totals.byte_size + index.byte_size > max_bytes
+            or _point_cache_totals.point_count + index.point_count > max_points
+        ):
+            _, evicted = _point_cache.popitem(last=False)
+            _point_cache_totals.byte_size -= evicted.byte_size
+            _point_cache_totals.point_count -= evicted.point_count
+        _point_cache[key] = index
+        _point_cache_totals.byte_size += index.byte_size
+        _point_cache_totals.point_count += index.point_count
+
+
+def _valid_coord(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return float(value) if abs(value) <= _MAX_EXACT_INT else None
+    if isinstance(value, float) and math.isfinite(value) and abs(value) <= _MAX_EXACT_COORD:
+        return value + 0.0
+    return None
+
+
+def _first_point_indices(raw_points: object) -> tuple[dict[tuple[float, float], int], int] | None:
+    if not isinstance(raw_points, list):
+        return None
+    first_index: dict[tuple[float, float], int] = {}
+    for idx, entry in enumerate(raw_points):
+        if not isinstance(entry, list) or len(entry) != 2:
+            return None
+        lat = _valid_coord(entry[0])
+        lon = _valid_coord(entry[1])
+        if lat is None or lon is None:
+            return None
+        pair = (lat, lon)
+        if pair not in first_index:
+            first_index[pair] = idx
+    return first_index, len(raw_points)
+
+
+def _valid_shape(raw_shape: object, expected_points: int) -> tuple[int, ...] | None:
+    if isinstance(raw_shape, str | bytes) or not isinstance(raw_shape, Sequence) or not raw_shape:
+        return None
+    dims: list[int] = []
+    for dim in raw_shape:
+        if isinstance(dim, bool) or not isinstance(dim, int) or dim < 0:
+            return None
+        dims.append(dim)
+    if dims[0] != expected_points:
+        return None
+    return tuple(dims)
+
+
+def _valid_scale(raw_scale: object) -> int | None:
+    if isinstance(raw_scale, bool) or not isinstance(raw_scale, int) or raw_scale <= 0:
+        return None
+    return raw_scale
+
+
+def _prepare_point_decode(
+    layout: object,
+) -> tuple[dict[tuple[float, float], int], tuple[int, ...], int] | None:
+    if not isinstance(layout, Mapping):
+        return None
+    indexed = _first_point_indices(layout.get("points"))
+    if indexed is None:
+        return None
+    first_index, point_total = indexed
+    shape = _valid_shape(layout.get("shape"), point_total)
+    scale = _valid_scale(layout.get("per_unit"))
+    if shape is None or scale is None:
+        return None
+    return first_index, shape, scale
+
+
+def _pack_point_index(
+    key: RunCacheKey, first_index: dict[tuple[float, float], int], values: Values
+) -> _PointIndex:
+    ordered = sorted(first_index.items())
+    latitudes = array("d", (pair[0] for pair, _ in ordered))
+    longitudes = array("d", (pair[1] for pair, _ in ordered))
+    bits = bytearray((len(ordered) + 7) // 8)
+    for bit_index, (_, raw_index) in enumerate(ordered):
+        if bool(np.isfinite(values[raw_index]).all()):
+            bits[bit_index >> 3] |= 1 << (bit_index & 7)
+    readable = bytes(bits)
+    key_bytes = sys.getsizeof(key) + sum(sys.getsizeof(part) for part in key)
+    payload_bytes = sys.getsizeof(latitudes) + sys.getsizeof(longitudes) + sys.getsizeof(readable)
+    return _PointIndex(
+        latitudes, longitudes, readable, key_bytes + payload_bytes + _ENTRY_OVERHEAD_BYTES
+    )
+
+
+def _outcome_from_index(index: _PointIndex, point: Point) -> _PointOutcome:
+    idx = index.find(point)
+    if idx < 0:
+        return _PointOutcome.NOT_COVERED
+    readable = bool((index.readable[idx >> 3] >> (idx & 7)) & 1)
+    return _PointOutcome.READABLE if readable else _PointOutcome.UNREADABLE
+
+
+def _fetch_versioned_point_row(
+    db: str, pk: int
+) -> tuple[bytes | memoryview | None, Any, str, str, bool] | None:
+    row = versioned_runs().using(db).only("content", "layout", "sha256").filter(pk=pk).first()
+    if row is None:
+        return None
+    tx_writes = bool(row.__dict__.get("_tx_has_writes", False))
+    return row.content, row.layout, str(row.sha256), row.row_version, tx_writes
+
+
+def _snapshot_run(
+    run: CentreRun,
+    content: bytes | memoryview | None,
+    layout: Any,
+    sha256: str = "",
+) -> CentreRun:
+    return CentreRun(
+        pk=run.pk,
+        source=run.source,
+        layout=layout,
+        sha256=sha256,
+        content=None if content is None else bytes(content),
+    )
+
+
+def _attach_verified_content(
+    run: CentreRun, content: bytes | memoryview | None, *, tx_has_writes: bool
+) -> None:
+    run.content = None if content is None else bytes(content)
+    run.__dict__["_tx_has_writes"] = tx_has_writes
+    stamp_versioned_run(run)
+
+
+def _resolved_run(run: CentreRun) -> CentreRun:
+    if "content" in run.__dict__:
+        return run
+    target = run_cache_key(run)
+    if target is None:
+        return run
+    db, key = target
+    fetched = _fetch_versioned_point_row(db, key[1])
+    if fetched is None:
+        return _snapshot_run(run, b"", run.layout, run.sha256)
+    content, layout, sha256, current_version, tx_has_writes = fetched
+    if (sha256, current_version) == (run.sha256, run.row_version):
+        _attach_verified_content(run, content, tx_has_writes=tx_has_writes)
+        return run
+    return _snapshot_run(run, content, layout, sha256)
+
+
 def _values(run: CentreRun) -> Values:
-    return unpacked(bytes(run.content or b""), run.layout["shape"], run.layout["per_unit"])
+    resolved = _resolved_run(run)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return unpacked(
+            bytes(resolved.content or b""),
+            resolved.layout["shape"],
+            resolved.layout["per_unit"],
+        )
 
 
 def _nearest(along: Mapping[str, Any], degrees: float, *, ring: int = 0) -> slice:
@@ -678,7 +1012,7 @@ def _cell(run: CentreRun, place: Point, ring: int) -> Cell:
 
 def place_in_run(run: CentreRun, place: Point) -> Place:
     """Where the run keeps what it says of the place: around its cell, or at its weather point."""
-    if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS):
+    if run.source in _POINT_SOURCES:
         return rounded_point(place.latitude, place.longitude)
     return _cell(run, place, MET_OFFICE_RING if run.source == Source.MET_OFFICE else 0)
 
@@ -696,16 +1030,166 @@ def covers(run: CentreRun, place: Point) -> bool:
     return True
 
 
-def _readable(run: CentreRun, place: Point) -> bool:
-    if run.source not in (Source.WEATHERNEXT, Source.CLOUD_LAYERS):
-        return True
-    point = rounded_point(place.latitude, place.longitude)
+def _direct_readable(run: CentreRun, point: Point) -> bool:
     try:
         values = values_at_point(run, point.latitude, point.longitude)
         return values is not None and bool(np.isfinite(values).all())
     except LookupError, TypeError, ValueError, ArithmeticError:
         logger.warning("invalid_centre_values run=%s", run.pk)
         return False
+
+
+def _decode_loaded_point(
+    db: str,
+    key: RunCacheKey,
+    run: CentreRun,
+    content: bytes | memoryview | None,
+    layout: Any,
+    point: Point,
+) -> _PointOutcome:
+    prepared = _prepare_point_decode(layout)
+    if prepared is None:
+        readable = _direct_readable(_snapshot_run(run, content, layout, run.sha256), point)
+        return _PointOutcome.READABLE if readable else _PointOutcome.UNREADABLE
+    first_index, shape, scale = prepared
+    try:
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            values = unpacked(bytes(content or b""), shape, scale)
+    except LookupError, TypeError, ValueError, ArithmeticError:
+        logger.warning("invalid_centre_values run=%s", run.pk)
+        return _PointOutcome.UNREADABLE
+    index = _pack_point_index(key, first_index, values)
+    if not cache_transaction_has_writes(run, db):
+        _store_cached_point_index(key, index)
+    return _outcome_from_index(index, point)
+
+
+def _read_versioned_point(
+    db: str,
+    key: RunCacheKey,
+    run: CentreRun,
+    place: Point,
+    point: Point,
+) -> _PointOutcome:
+    cached = _get_cached_point_index(key)
+    if cached is not None:
+        return _outcome_from_index(cached, point)
+    if not covers(run, place):
+        return _PointOutcome.NOT_COVERED
+    if "content" in run.__dict__:
+        return _decode_loaded_point(db, key, run, run.content, run.layout, point)
+    fetched = _fetch_versioned_point_row(db, key[1])
+    if fetched is None:
+        return _PointOutcome.STALE
+    content, layout, sha256, map_version, tx_has_writes = fetched
+    if (sha256, map_version) != (run.sha256, run.row_version):
+        return _PointOutcome.STALE
+    _attach_verified_content(run, content, tx_has_writes=tx_has_writes)
+    return _decode_loaded_point(db, key, run, content, layout, point)
+
+
+def _scan_point_targets(
+    candidates: Iterable[CentreRun], place: Point
+) -> tuple[CentreRun | None, bool, bool]:
+    point = rounded_point(place.latitude, place.longitude)
+    saw_unreadable = False
+    for run in candidates:
+        stamp_versioned_run(run)
+        stamp: _VersionStamp = run.__dict__["_trusted_snapshot"]
+        db = str(run._state.db)
+        key = (_db_identity(db), run.id, str(run.sha256), run.row_version, stamp.layout_digest)
+        outcome = _read_versioned_point(db, key, run, place, point)
+        if outcome == _PointOutcome.STALE:
+            return None, False, True
+        if outcome == _PointOutcome.NOT_COVERED:
+            continue
+        if outcome == _PointOutcome.UNREADABLE:
+            saw_unreadable = True
+            continue
+        return run, saw_unreadable, False
+    return None, saw_unreadable, False
+
+
+def _choose_point_target(
+    target_runs: Sequence[CentreRun],
+    held: QuerySet[CentreRun],
+    last: date,
+    place: Point,
+    missing: set[date] | None,
+) -> CentreRun | None:
+    winner, saw_unreadable, saw_stale = _scan_point_targets(target_runs, place)
+    if saw_stale:
+        # Load filtered target candidates with `content` in one atomic SELECT so eligibility
+        # (`known_at`, `read_at`, `gap`) and payload come from the same snapshot.
+        refreshed = held.filter(day=last).order_by("-starts_at", "part")
+        winner, saw_unreadable, _ = _scan_point_targets(refreshed, place)
+    if saw_unreadable and missing is not None:
+        missing.add(last)
+    return winner
+
+
+def refresh_point_target(
+    source: Source,
+    last: date,
+    known_at: datetime,
+    place: Point,
+    *,
+    include_bid: bool = False,
+    include_today: bool = False,
+    missing: set[date] | None = None,
+) -> CentreRun | None:
+    target = _target_condition(last, include_bid=include_bid, include_today=include_today)
+    candidates = (
+        versioned_runs()
+        .filter(
+            target,
+            source=source,
+            day=last,
+            gap="",
+            published_at__lte=known_at,
+            read_at__lte=known_at,
+        )
+        .order_by("-starts_at", "part")
+    )
+    winner, saw_unreadable, _ = _scan_point_targets(candidates, place)
+    if saw_unreadable and missing is not None:
+        missing.add(last)
+    return winner
+
+
+def _select_point_runs_by_day(
+    held: QuerySet[CentreRun],
+    last: date,
+    place: Point,
+    missing: set[date] | None,
+) -> dict[date, CentreRun]:
+    chosen: dict[date, CentreRun] = {}
+    target_runs: list[CentreRun] = []
+    for run in held.defer("content").order_by("day", "-starts_at", "part"):
+        if run.day == last:
+            target_runs.append(run)
+            continue
+        if run.day in chosen or not covers(run, place):
+            continue
+        stamp_versioned_run(run)
+        chosen[run.day] = run
+    if target_runs:
+        winner = _choose_point_target(target_runs, held, last, place, missing)
+        if winner is not None:
+            chosen[last] = winner
+    return chosen
+
+
+def _readable(run: CentreRun, place: Point, *, shared: bool = True) -> bool:
+    if run.source not in _POINT_SOURCES:
+        return True
+    point = rounded_point(place.latitude, place.longitude)
+    if not shared or (target := _point_cache_key(run)) is None:
+        return _direct_readable(run, point)
+    outcome = _read_versioned_point(target[0], target[1], run, place, point)
+    if outcome == _PointOutcome.STALE:
+        return _direct_readable(run, point)
+    return outcome == _PointOutcome.READABLE
 
 
 def _light(grid: Values, cell: Cell) -> Values:
@@ -729,6 +1213,7 @@ def _light(grid: Values, cell: Cell) -> Values:
 def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
     """Of two runs that are kept by weather point; no if they share none. The digest also knows
     the numbers of one whose content is damaged."""
+    one, other = _resolved_run(one), _resolved_run(other)
     if (one.sha256, one.layout["points"]) == (other.sha256, other.layout["points"]):
         return True
     said, held = (
@@ -749,13 +1234,17 @@ class RunValues:
     run: CentreRun
 
     @cached_property
+    def _resolved(self) -> CentreRun:
+        return _resolved_run(self.run)
+
+    @cached_property
     def _all(self) -> Values:
-        return _values(self.run)
+        return _values(self._resolved)
 
     def at(self, place: Place) -> Values | None:
         if not isinstance(place, Point):
             return _light(self._all, place)
-        points = self.run.layout["points"]
+        points = self._resolved.layout["points"]
         pair = [place.latitude, place.longitude]
         if pair not in points:
             return None
