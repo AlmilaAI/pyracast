@@ -657,16 +657,22 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
         [
             "en",
             [
-                "approximate city, coordinates and time zone",
-                "Not stored by Pyracast",
+                "Home page sky and sun path",
+                "country, region, approximate city, coordinates and time zone",
+                "approximate location for the home page and default language",
+                "Not stored by Pyracast; used only while the page is open.",
+                "We do not use it for profiling or tracking.",
                 "change the city on the page",
             ],
         ],
         [
             "tr",
             [
-                "yaklaşık şehir, koordinatlar ve saat dilimi",
-                "Pyracast tarafından saklanmaz",
+                "Ana sayfadaki gökyüzü ve güneş yolu",
+                "ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
+                "ana sayfa için yaklaşık konum ve varsayılan dil",
+                "Pyracast tarafından saklanmaz; yalnızca sayfa açıkken kullanılır.",
+                "Bu veriyle profil çıkarmaz, sizi izlemeyiz.",
                 "Şehri sayfadan değiştirebilirsiniz",
             ],
         ],

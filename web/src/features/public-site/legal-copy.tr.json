@@ -120,7 +120,7 @@
                 "id": "roles",
                 "title": "Veri sorumlusu ve roller",
                 "paragraphs": [
-                    "Ana sayfa gösterimi, hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, teklifler, faturalama ve firmalarla ilk iletişim için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
+                    "Ana sayfa, hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, teklifler, faturalama ve firmalarla ilk iletişim için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
                     "Çalışma alanına kimlerin katılacağına, tahmin e-postalarını kimin alacağına ve hangi dosyaların yükleneceğine şirketiniz karar verir. Bu verileri şirketinizin talimatıyla veri işleyen olarak işleriz."
                 ],
                 "links": [
@@ -176,10 +176,10 @@
                             "Önbellek 24 saat, sistem kayıtları 30 gün, güvenlik kayıtları 1 yıl."
                         ],
                         [
-                            "Ana sayfada yerel gökyüzü",
-                            "Cloudflare'in IP adresinden türettiği yaklaşık şehir, koordinatlar ve saat dilimi (yoksa ülke kodu)",
-                            "Yalnızca ana sayfada yerel gökyüzünü ve güneş yolunu gösterme meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f). Şehri sayfadan değiştirebilirsiniz.",
-                            "Pyracast tarafından saklanmaz; yalnızca sayfa açılırken anlık kullanılır, profil çıkarma veya izleme yapılmaz."
+                            "Ana sayfadaki gökyüzü ve güneş yolu",
+                            "Cloudflare'in IP adresinden türettiği ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
+                            "Ana sayfada bulunduğunuz yere uygun gökyüzünü ve güneşin yolunu göstermekteki meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f). Şehri sayfadan değiştirebilirsiniz.",
+                            "Pyracast tarafından saklanmaz; yalnızca sayfa açıkken kullanılır. Bu veriyle profil çıkarmaz, sizi izlemeyiz."
                         ],
                         [
                             "Teklifler ve faturalama",
@@ -240,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Trafik yönlendirme, güvenlik ve ana sayfa için yaklaşık konum",
-                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke kodu, yaklaşık şehir, koordinatlar ve saat dilimi",
+                            "Trafik yönlendirme, güvenlik, ana sayfa için yaklaşık konum ve varsayılan dil",
+                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
                             "ABD ve diğer ülkeler"
                         ],
                         [

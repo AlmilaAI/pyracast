@@ -176,10 +176,10 @@
                             "Cache 24 hours, system logs 30 days, security logs 1 year."
                         ],
                         [
-                            "Home page local sky",
-                            "Approximate city, coordinates and time zone derived by Cloudflare from the IP address (or country code as fallback)",
-                            "Legitimate interest in showing the matching local sky and sun path solely on the home page (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f)). You can change the city on the page.",
-                            "Not stored by Pyracast; used transiently while serving the page, with no profiling or tracking."
+                            "Home page sky and sun path",
+                            "Country, region, approximate city, coordinates and time zone derived by Cloudflare from the IP address",
+                            "Legitimate interest in showing the sky and sun path for your area on the home page (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f)). You can change the city on the page.",
+                            "Not stored by Pyracast; used only while the page is open. We do not use it for profiling or tracking."
                         ],
                         [
                             "Offers and billing",
@@ -240,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Traffic routing, security and approximate location for the home page",
-                            "Web traffic, IP address, request headers; IP-derived country code, approximate city, coordinates and time zone",
+                            "Traffic routing, security, approximate location for the home page and default language",
+                            "Web traffic, IP address, request headers; IP-derived country, region, approximate city, coordinates and time zone",
                             "United States and other countries"
                         ],
                         [

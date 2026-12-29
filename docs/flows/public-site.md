@@ -48,9 +48,9 @@ the language link).
 - **Language vs visitor location:** path decides page language; `web/src/proxy.ts` overwrites
   any client language header and redirects `/` to `/tr/` only on cookie or `Accept-Language`
   (never by country or IP location). `home-page.tsx` reads Cloudflare visitor location headers
-  (`cf-ipcity`, `cf-iplatitude`, `cf-iplongitude`, `cf-timezone`, falling back to `cf-ipcountry`)
-  solely to initialize the hero solar scene's sky and sun path, without storing or logging
-  visitor location.
+  (`cf-ipcountry`, `cf-region`, `cf-ipcity`, `cf-iplatitude`, `cf-iplongitude`, `cf-timezone`;
+  an unusable city falls back to the country's default place) solely to initialize the hero
+  solar scene's sky and sun path, without storing or logging visitor location.
 - **Origin parity:** update the site origin in `web/src/lib/public-metadata.ts` and
   `web/src/app/layout.tsx` together.
 - **Last-good bundle:** if the content symlink is missing, broken or incompatible, the server
