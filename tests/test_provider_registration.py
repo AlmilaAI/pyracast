@@ -321,12 +321,11 @@ def test_concurrent_registration_preserves_account_ownership(
 
     barrier = Barrier(2)
     original_create = SocialAccount.objects.create
+    arrivals: list[int] = []
 
     def synchronized_create(*args: Any, **kwargs: Any) -> Any:
-        barrier.wait(timeout=10)
+        arrivals.append(barrier.wait(timeout=10))
         return original_create(*args, **kwargs)
-
-    monkeypatch.setattr(SocialAccount.objects, "create", synchronized_create)
 
     def finish_verify(client: Client, code: str, reg_id: str) -> int:
         try:
@@ -338,13 +337,16 @@ def test_concurrent_registration_preserves_account_ownership(
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [
-            pool.submit(finish_verify, first, code_first, first_reg),
-            pool.submit(finish_verify, second, code_second, second_reg),
-        ]
-        statuses = sorted(future.result(timeout=15) for future in futures)
+    with monkeypatch.context() as race_patch:
+        race_patch.setattr(SocialAccount.objects, "create", synchronized_create)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(finish_verify, first, code_first, first_reg),
+                pool.submit(finish_verify, second, code_second, second_reg),
+            ]
+            statuses = sorted(future.result(timeout=15) for future in futures)
 
+    assert sorted(arrivals) == [0, 1]
     assert statuses == [200, 409]
     assert User.objects.count() == 1
     assert SocialAccount.objects.count() == 1
