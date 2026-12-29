@@ -2675,6 +2675,23 @@
           ]
         ]
       ],
+      "/api/tenants/1/regions/1/plants/1/filed-plan/?date=2026-11-09": [
+        200,
+        {
+          "action": null,
+          "copied_from_trial": false,
+          "declared_filed_at": null,
+          "hours": [],
+          "measurement_basis": null,
+          "outcome": null,
+          "recorded_at": null,
+          "recorded_by": null,
+          "revision": 0,
+          "status": "none",
+          "target_date": "2026-11-09",
+          "total_mwh": null
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
@@ -6808,6 +6825,23 @@
           ]
         ]
       ],
+      "/api/tenants/1/regions/1/plants/1/filed-plan/?date=2026-11-09": [
+        200,
+        {
+          "action": null,
+          "copied_from_trial": false,
+          "declared_filed_at": null,
+          "hours": [],
+          "measurement_basis": null,
+          "outcome": null,
+          "recorded_at": null,
+          "recorded_by": null,
+          "revision": 0,
+          "status": "none",
+          "target_date": "2026-11-09",
+          "total_mwh": null
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
@@ -8226,6 +8260,30 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/filed-plan/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "action": "This field is required.",
+            "expected_revision": "This field is required.",
+            "hours": "This field is required.",
+            "target_date": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/filed-plan/retract/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required.",
+            "target_date": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [
         400,
         {
@@ -8766,6 +8824,30 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/filed-plan/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "action": "This field is required.",
+            "expected_revision": "This field is required.",
+            "hours": "This field is required.",
+            "target_date": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/filed-plan/retract/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required.",
+            "target_date": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/confirm/": [

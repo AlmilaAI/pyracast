@@ -2386,6 +2386,9 @@ msgstr "Alındı"
 msgid "File refused"
 msgstr "Dosya reddedildi"
 
+msgid "Filed production plan"
+msgstr "Bildirilen üretim planı"
+
 msgid "Fill in only the rates in the decision. Write percentages as 4,9."
 msgstr "Yalnız karardaki oranları girin. Yüzdeleri 4,9 biçiminde yazın."
 

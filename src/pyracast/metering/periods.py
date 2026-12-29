@@ -11,6 +11,7 @@ from functools import partial
 from typing import Any
 
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from pyracast.accounts.authorization import lock_platform_operator
@@ -326,12 +327,12 @@ def publish_meter_edition(
         )[0]
 
 
+def unpublished_meter_receipts() -> QuerySet[MeterReceipt]:
+    return MeterReceipt.objects.filter(edition__isnull=False, edition__publication__isnull=True)
+
+
 def reconcile_pending_meter_publications(now: datetime) -> int:
-    pending = (
-        MeterReceipt.objects.filter(edition__isnull=False, edition__publication__isnull=True)
-        .order_by("edition_id", "pk")
-        .distinct("edition_id")
-    )
+    pending = unpublished_meter_receipts().order_by("edition_id", "pk").distinct("edition_id")
     published = 0
 
     def publish(row: tuple[int, int]) -> None:

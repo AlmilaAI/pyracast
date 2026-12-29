@@ -18,6 +18,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 QUIET_NOW = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
 STEPS = (
     "reconcile_weather_availability",
+    "_pending_publications",
     "reconcile_filed_plan_availability",
     "sweep_expired_weather_claims",
     "reconcile_pending_meter_publications",
@@ -36,6 +37,7 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     for name in STEPS:
         getattr(recorded, name).return_value = 0
         monkeypatch.setattr(reconcile, name, getattr(recorded, name))
+    recorded._pending_publications.return_value = {"plan", "meter"}
     return recorded
 
 
@@ -65,6 +67,13 @@ def test_a_failing_first_step_leaves_the_later_steps_running_and_the_phase_faile
         and r.msg.get("step") == "weather_availability"
         for r in caplog.records
     )
+
+
+def test_a_failed_publication_check_still_runs_both_publishers(steps: MagicMock) -> None:
+    steps._pending_publications.side_effect = OperationalError("probe")
+    with pytest.raises(OperationalError, match="probe"):
+        reconcile.reconcile(QUIET_NOW)
+    assert _ran(steps) == list(STEPS)
 
 
 def test_the_first_unexpected_error_wins_over_failed_items_and_later_errors(

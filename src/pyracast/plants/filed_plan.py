@@ -116,11 +116,15 @@ def publish_filed_plan_availability(plant_id: int, *, clock: Clock | None = None
         return FiledPlanConfirmation.objects.bulk_update(pending, ["available_at"])
 
 
+def unpublished_filed_plans() -> QuerySet[FiledPlanConfirmation]:
+    return FiledPlanConfirmation.objects.filter(available_at=None)
+
+
 def reconcile_filed_plan_availability(*, clock: Clock | None = None, limit: int = 200) -> int:
     if not transaction.get_autocommit():
         return 0
     plants = (
-        FiledPlanConfirmation.objects.filter(available_at=None)
+        unpublished_filed_plans()
         .order_by("plant_id")
         .values_list("plant_id", flat=True)
         .distinct()[:limit]
