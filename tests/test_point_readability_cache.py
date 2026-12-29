@@ -1,6 +1,7 @@
 import gc
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier
 from typing import Any
@@ -78,6 +79,7 @@ def _versioned_point_run(
     sha256: str | None = None,
     map_version: str | None = '(100,"(0,1)")',
     db: str | None = "default",
+    deferred: bool = True,
 ) -> CentreRun:
     pts = [[POINT_WEST.latitude, POINT_WEST.longitude]] if points is None else points
     arr = np.full((max(len(pts), 1), 24), 42.0) if values is None else values
@@ -105,6 +107,9 @@ def _versioned_point_run(
         sha256=digest(packed_bytes) if sha256 is None else sha256,
         content=raw_content,
     )
+    row.__dict__["_test_content"] = raw_content
+    if deferred:
+        row.__dict__.pop("content", None)
     row._state.db = db
     row._state.adding = db is None
     if map_version is not None:
@@ -113,8 +118,9 @@ def _versioned_point_run(
 
 
 def _fetched_tuple(row: CentreRun) -> tuple[bytes | None, Any, str, str]:
+    stored = row.__dict__.get("content", row.__dict__.get("_test_content"))
     return (
-        None if row.content is None else bytes(row.content),
+        None if stored is None else bytes(stored),
         row.layout,
         row.sha256,
         row.row_version,
@@ -180,7 +186,9 @@ def test_missing_points_and_empty_point_maps_return_not_covered() -> None:
         assert reads._readable(empty_row, POINT_WEST) is False
         fetch_empty.assert_not_called()
 
-    index = reads._pack_point_index(("default:::pyracast", 21, "sha", "v1"), {}, np.zeros((0, 24)))
+    index = reads._pack_point_index(
+        ("default:::pyracast", 21, "sha", "v1", "layout"), {}, np.zeros((0, 24))
+    )
     assert index.covers(POINT_WEST) is False
 
     points = [[39.0, 33.0], [39.0, 36.0]]
@@ -224,8 +232,16 @@ def test_finiteness_is_evaluated_on_raw_point_array_not_reshaped_light() -> None
     )
 
     # Confirm reshaped `_at_the_plant` leaves NaN padding on valid clouds and drops instant -3/-2.
+    loaded_clouds = _versioned_point_run(
+        pk=31,
+        source=Source.CLOUD_LAYERS,
+        points=points,
+        values=raw,
+        shape=[3, 3, 25],
+        deferred=False,
+    )
     with patch.object(reads, "unpacked", return_value=raw):
-        rv = reads.RunValues(clouds)
+        rv = reads.RunValues(loaded_clouds)
         reshaped_valid = _at_the_plant(rv, POINT_WEST)
         reshaped_early_nan = _at_the_plant(rv, POINT_NORTH)
         assert isinstance(reshaped_valid, np.ndarray)
@@ -253,6 +269,8 @@ def test_finiteness_is_evaluated_on_raw_point_array_not_reshaped_light() -> None
         [float("nan"), 35.25],
         [float("inf"), 35.25],
         [1e20, 35.25],
+        [10**400, 35.25],
+        [39.0, -(10**400)],
         [39.0, "bad"],
     ],
 )
@@ -369,9 +387,10 @@ def test_oversized_single_entry_is_skipped_and_cached_representation_is_compact(
 def test_zero_budget_and_lru_eviction_across_runs_bytes_and_points(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runs = [
-        _versioned_point_run(pk=60 + idx, map_version=f'(200,"(0,{idx + 1})")') for idx in range(4)
-    ]
+    def fresh_run(idx: int) -> CentreRun:
+        return _versioned_point_run(pk=60 + idx, map_version=f'(200,"(0,{idx + 1})")')
+
+    runs = [fresh_run(idx) for idx in range(4)]
 
     def fetch_by_pk(_db: str, pk: int) -> tuple[bytes | None, Any, str, str]:
         return _fetched_tuple(runs[pk - 60])
@@ -380,23 +399,23 @@ def test_zero_budget_and_lru_eviction_across_runs_bytes_and_points(
         with monkeypatch.context() as m:
             m.setattr(reads, attr, 0)
             with patch.object(reads, "_fetch_versioned_point_row", side_effect=fetch_by_pk):
-                assert reads._readable(runs[0], POINT_WEST) is True
+                assert reads._readable(fresh_run(0), POINT_WEST) is True
             assert len(reads._point_cache) == 0
             _assert_cache_accounting()
 
-    # Eviction by max cached runs with LRU promotion via both `_readable` and `covers`.
+    # Eviction by max cached runs with LRU promotion on warm `_readable` hits.
     with monkeypatch.context() as m:
         m.setattr(reads, "_POINT_CACHE_MAX_RUNS", 2)
         with patch.object(reads, "_fetch_versioned_point_row", side_effect=fetch_by_pk) as fn:
-            assert reads._readable(runs[0], POINT_WEST) is True
-            assert reads._readable(runs[1], POINT_WEST) is True
+            assert reads._readable(fresh_run(0), POINT_WEST) is True
+            assert reads._readable(fresh_run(1), POINT_WEST) is True
             # Promote run 0 via `_readable`, then insert run 2 -> evicts run 1.
-            assert reads._readable(runs[0], POINT_WEST) is True
-            assert reads._readable(runs[2], POINT_WEST) is True
+            assert reads._readable(fresh_run(0), POINT_WEST) is True
+            assert reads._readable(fresh_run(2), POINT_WEST) is True
             assert [key[1] for key in reads._point_cache] == [60, 62]
-            # Promote run 0 via `covers`, then insert run 3 -> evicts run 2.
-            assert reads.covers(runs[0], POINT_WEST) is True
-            assert reads._readable(runs[3], POINT_WEST) is True
+            # Promote run 0 again, then insert run 3 -> evicts run 2.
+            assert reads._readable(fresh_run(0), POINT_WEST) is True
+            assert reads._readable(fresh_run(3), POINT_WEST) is True
             assert [key[1] for key in reads._point_cache] == [60, 63]
             assert fn.call_count == 4
         _assert_cache_accounting()
@@ -404,7 +423,7 @@ def test_zero_budget_and_lru_eviction_across_runs_bytes_and_points(
     # Eviction by max bytes, including evicting multiple smaller entries for one medium entry.
     reads._clear_point_cache()
     with patch.object(reads, "_fetch_versioned_point_row", side_effect=fetch_by_pk):
-        assert reads._readable(runs[0], POINT_WEST) is True
+        assert reads._readable(fresh_run(0), POINT_WEST) is True
         single_bytes = reads._point_cache_bytes
     medium_pts = [[37.0 + i * 0.01, 32.0] for i in range(25)]
     medium = _versioned_point_run(pk=70, points=medium_pts, values=np.full((25, 24), 9.0))
@@ -412,9 +431,9 @@ def test_zero_budget_and_lru_eviction_across_runs_bytes_and_points(
     with monkeypatch.context() as m:
         m.setattr(reads, "_POINT_CACHE_MAX_BYTES", 2 * single_bytes + 16)
         with patch.object(reads, "_fetch_versioned_point_row", side_effect=fetch_by_pk):
-            assert reads._readable(runs[0], POINT_WEST) is True
-            assert reads._readable(runs[1], POINT_WEST) is True
-            assert reads._readable(runs[2], POINT_WEST) is True
+            assert reads._readable(fresh_run(0), POINT_WEST) is True
+            assert reads._readable(fresh_run(1), POINT_WEST) is True
+            assert reads._readable(fresh_run(2), POINT_WEST) is True
             assert [key[1] for key in reads._point_cache] == [61, 62]
         with patch.object(reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(medium)):
             assert reads._readable(medium, Point(37.0, 32.0)) is True
@@ -470,14 +489,21 @@ def test_six_threads_decode_outside_lock_and_converge_consistently(
         patch.object(reads, "unpacked", side_effect=gated_unpack),
         ThreadPoolExecutor(max_workers=6) as pool,
     ):
-        outcomes = list(pool.map(lambda i: reads._readable(shared_row, Point(*pts[i])), range(6)))
+        outcomes = list(
+            pool.map(
+                lambda i: reads._readable(
+                    _versioned_point_run(pk=90, points=pts, values=raw), Point(*pts[i])
+                ),
+                range(6),
+            )
+        )
 
     assert outcomes == [True, True, False, True, True, False]
     assert len(reads._point_cache) == 1
     _assert_cache_accounting()
 
     # Concurrent multi-run LRU churn across 6 threads maintains exact byte and point accounting.
-    churn_runs = [
+    churn_templates = [
         _versioned_point_run(pk=100 + idx, points=pts, values=np.full((6, 24), float(idx + 1)))
         for idx in range(12)
     ]
@@ -488,7 +514,14 @@ def test_six_threads_decode_outside_lock_and_converge_consistently(
         start_churn.wait()
         results: list[bool] = []
         for step in range(24):
-            run = churn_runs[(worker_id * 5 + step) % len(churn_runs)]
+            idx = (worker_id * 5 + step) % len(churn_templates)
+            template = churn_templates[idx]
+            run = _versioned_point_run(
+                pk=100 + idx,
+                points=pts,
+                sha256=template.sha256,
+                content=template.__dict__["_test_content"],
+            )
             place = Point(*pts[(worker_id + step) % len(pts)])
             results.append(reads._readable(run, place))
             results.append(reads.covers(run, place))
@@ -498,7 +531,7 @@ def test_six_threads_decode_outside_lock_and_converge_consistently(
         patch.object(
             reads,
             "_fetch_versioned_point_row",
-            side_effect=lambda _db, pk: _fetched_tuple(churn_runs[pk - 100]),
+            side_effect=lambda _db, pk: _fetched_tuple(churn_templates[pk - 100]),
         ),
         ThreadPoolExecutor(max_workers=6) as pool,
     ):
@@ -510,9 +543,9 @@ def test_six_threads_decode_outside_lock_and_converge_consistently(
 
 
 def test_recorded_runs_replay_neither_reads_nor_writes_caches() -> None:
-    row = _versioned_point_run(pk=120)
+    row = _versioned_point_run(pk=120, deferred=False)
     # 1. Direct `shared=False` calls never write to `_point_cache`.
-    assert reads.covers(row, POINT_WEST, shared=False) is True
+    assert reads.covers(row, POINT_WEST) is True
     assert reads._readable(row, POINT_WEST, shared=False) is True
     assert len(reads._point_cache) == 0
 
@@ -554,25 +587,45 @@ def test_recorded_runs_replay_neither_reads_nor_writes_caches() -> None:
     reads._store_cached_point_index(target[1], poisoned)
     assert reads._readable(row, POINT_WEST, shared=True) is False
     assert reads._readable(row, POINT_WEST, shared=False) is True
-    assert reads.covers(row, POINT_NORTH, shared=False) is False
+    assert reads.covers(row, POINT_NORTH) is False
 
 
 def test_non_versioned_centrerun_and_grid_sources_stay_on_direct_path() -> None:
     # Simulates `CentreRun.objects.get()` / `refresh_reads.py:706` (`pk` + `db`, no `_map_version`).
-    plain = _versioned_point_run(pk=130, map_version=None)
+    plain = _versioned_point_run(pk=130, map_version=None, deferred=False)
     assert "_map_version" not in plain.__dict__
-    # Unsaved and detached instances also lack a valid cache key.
-    unsaved = _versioned_point_run(pk=131, db=None, map_version=None)
+    # Unsaved, detached, and `_state.adding=True` clones lack a valid cache key.
+    unsaved = _versioned_point_run(pk=131, db=None, map_version=None, deferred=False)
     unsaved.__dict__.pop("id", None)
-    detached = _versioned_point_run(pk=132, db=None, map_version='(1,"(0,1)")')
+    detached = _versioned_point_run(pk=132, db=None, map_version='(1,"(0,1)")', deferred=False)
+    adding_clone = copy(_versioned_point_run(pk=134, deferred=False))
+    adding_clone._state.adding = True
 
     sample_light = np.full(24, 12.0)
-    for candidate in (plain, unsaved, detached):
+    for candidate in (plain, unsaved, detached, adding_clone):
         assert reads.run_cache_key(candidate) is None
         assert reads.covers(candidate, POINT_WEST) is True
         assert reads._readable(candidate, POINT_WEST) is True
         kept_light.keep(candidate, {POINT_WEST: sample_light})
         assert kept_light.get(candidate, POINT_WEST) is None
+
+    # A stamped versioned instance whose `layout` or `content` is replaced (as in `refresh_from_db`)
+    # invalidates its trust stamp and never reuses the old `_map_version` key.
+    refreshed = _versioned_point_run(pk=135, deferred=False)
+    reads.stamp_versioned_run(refreshed)
+    assert reads.run_cache_key(refreshed) is not None
+    refreshed.layout = {
+        **refreshed.layout,
+        "points": [[POINT_NORTH.latitude, POINT_NORTH.longitude]],
+    }
+    assert reads.covers(refreshed, POINT_WEST) is False
+    assert reads.run_cache_key(refreshed) is None
+    assert reads._layout_digest({"unserializable": object()}).startswith("id:")
+
+    # Unstamped non-deferred versioned instance decodes directly without polluting `_point_cache`.
+    unstamped_loaded = _versioned_point_run(pk=136, deferred=False)
+    assert reads._readable(unstamped_loaded, POINT_WEST) is True
+    assert len(reads._point_cache) == 0
 
     # Grid sources (`ENSEMBLE`, `MET_OFFICE`) bypass `_point_cache` even when versioned.
     grid = stored_run(WEST, ensemble_run(DAY), 0.5)
@@ -630,32 +683,42 @@ def test_database_alias_separation_and_atomic_block_isolation(
     np.testing.assert_array_equal(light_default, 11.0)
     np.testing.assert_array_equal(light_other, 22.0)
 
-    # Inside an open atomic transaction, uncommitted results are never published to process caches.
-    reads._clear_point_cache()
-    kept_light._runs.clear()
-    kept_light._bytes = 0
-    monkeypatch.setattr(connections["default"], "in_atomic_block", True)
-    with patch.object(
-        reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(row_default)
-    ):
-        assert reads._readable(row_default, POINT_WEST) is True
-    kept_light.keep(row_default, {POINT_WEST: np.full(24, 33.0)})
-    assert len(reads._point_cache) == 0
-    assert len(kept_light._runs) == 0
+    # Inside an open atomic transaction OR manual `autocommit=False`, uncommitted results never
+    # enter either process cache.
+    for mode in ("atomic", "manual_autocommit"):
+        reads._clear_point_cache()
+        kept_light._runs.clear()
+        kept_light._bytes = 0
+        tx_row = _versioned_point_run(pk=141, db="default", map_version='(56,"(0,1)")')
+        with monkeypatch.context() as m:
+            if mode == "atomic":
+                m.setattr(connections["default"], "in_atomic_block", True)
+            else:
+                m.setattr(connections["default"], "connection", object())
+                m.setattr(connections["default"], "get_autocommit", lambda: False)
+            with patch.object(
+                reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(tx_row)
+            ):
+                assert reads._readable(tx_row, POINT_WEST) is True
+            kept_light.keep(tx_row, {POINT_WEST: np.full(24, 33.0)})
+        assert len(reads._point_cache) == 0
+        assert len(kept_light._runs) == 0
 
 
 def test_single_select_version_mismatch_never_caches_old_key_or_pairs_stale_layout() -> None:
     # V1 had `[WEST, NORTH]` (WEST at index 0). V2 swapped `[NORTH, WEST]` where index 0 is NaN
     # and index 1 (WEST) is finite. Mixing V1 layout with V2 content would falsely mark WEST NaN!
-    v1 = _versioned_point_run(
-        pk=150,
-        points=[
-            [POINT_WEST.latitude, POINT_WEST.longitude],
-            [POINT_NORTH.latitude, POINT_NORTH.longitude],
-        ],
-        values=np.full((2, 24), 10.0),
-        map_version='(70,"(0,1)")',
-    )
+    def make_v1() -> CentreRun:
+        return _versioned_point_run(
+            pk=150,
+            points=[
+                [POINT_WEST.latitude, POINT_WEST.longitude],
+                [POINT_NORTH.latitude, POINT_NORTH.longitude],
+            ],
+            values=np.full((2, 24), 10.0),
+            map_version='(70,"(0,1)")',
+        )
+
     swapped_raw = np.full((2, 24), 30.0)
     swapped_raw[0, :] = np.nan
     v2 = _versioned_point_run(
@@ -679,51 +742,230 @@ def test_single_select_version_mismatch_never_caches_old_key_or_pairs_stale_layo
         patch.object(reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(v2)),
         patch.object(reads, "unpacked", return_value=swapped_raw),
     ):
-        assert reads._readable(v1, POINT_WEST) is True
-        assert reads._readable(v1, POINT_NORTH) is False
+        assert reads._readable(make_v1(), POINT_WEST) is True
+        assert reads._readable(make_v1(), POINT_NORTH) is False
     assert len(reads._point_cache) == 0
 
     with patch.object(reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(v2_removed)):
-        assert reads._readable(v1, POINT_WEST) is False
+        assert reads._readable(make_v1(), POINT_WEST) is False
     assert len(reads._point_cache) == 0
 
     with patch.object(reads, "_fetch_versioned_point_row", return_value=None):
-        assert reads._readable(v1, POINT_WEST) is False
+        assert reads._readable(make_v1(), POINT_WEST) is False
     assert len(reads._point_cache) == 0
 
-    # `_choose_point_target` re-queries on first stale mismatch and picks fresh `v2` (or handles a
-    # second concurrent mutation during the re-query via `_stale_snapshot_outcome`).
-    v3 = _versioned_point_run(
-        pk=150,
+    # `_choose_point_target` re-queries filtered candidates WITH `content` in one SELECT on stale
+    # mismatch: if `pk=150` moved `read_at > known_at`, the filtered query excludes `pk=150` and
+    # selects the older eligible `older_eligible` run (5.0) instead of leaking future data.
+    older_eligible = _versioned_point_run(
+        pk=149,
         points=[[POINT_WEST.latitude, POINT_WEST.longitude]],
-        values=np.full((1, 24), 45.0),
-        map_version='(73,"(0,4)")',
+        values=np.full((1, 24), 5.0),
+        map_version='(69,"(0,1)")',
+        deferred=False,
     )
     held_qs: MagicMock = MagicMock(spec=QuerySet)
-    held_qs.filter.return_value.defer.return_value.order_by.return_value = [v2]
+    held_qs.filter.return_value.order_by.return_value = [older_eligible]
     missing: set[date] = set()
-    with patch.object(
-        reads,
-        "_fetch_versioned_point_row",
-        side_effect=[_fetched_tuple(v2), _fetched_tuple(v3)],
-    ):
-        chosen = reads._choose_point_target([v1], held_qs, DAY, POINT_WEST, missing)
-    assert chosen is not None
-    assert chosen.row_version == v3.row_version
-    assert chosen.sha256 == v3.sha256
+    with patch.object(reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(v2)):
+        chosen = reads._choose_point_target([make_v1()], held_qs, DAY, POINT_WEST, missing)
+    assert chosen is older_eligible
+    assert "content" in chosen.__dict__
     assert not missing
-    assert len(reads._point_cache) == 0
+    assert len(reads._point_cache) == 1
 
     # Row deleted before first fetch and absent on re-query returns `None` and leaves `missing`.
+    reads._clear_point_cache()
     held_deleted: MagicMock = MagicMock(spec=QuerySet)
-    held_deleted.filter.return_value.defer.return_value.order_by.return_value = [v2]
-    with patch.object(reads, "_fetch_versioned_point_row", side_effect=[None, None]):
-        assert reads._choose_point_target([v1], held_deleted, DAY, POINT_WEST, missing) is None
+    held_deleted.filter.return_value.order_by.return_value = []
+    with patch.object(reads, "_fetch_versioned_point_row", return_value=None):
+        assert (
+            reads._choose_point_target([make_v1()], held_deleted, DAY, POINT_WEST, missing) is None
+        )
     assert not missing
+
+
+def test_resolved_run_and_warm_target_refresh_branches() -> None:
+    # 1. `_resolved_run` verifies deferred versioned rows before reading `content`.
+    plain_deferred = _versioned_point_run(pk=170, map_version=None)
+    assert reads._resolved_run(plain_deferred) is plain_deferred
+
+    matched_deferred = _versioned_point_run(pk=171, values=np.full((1, 24), 12.0))
+    with patch.object(
+        reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(matched_deferred)
+    ):
+        resolved_same = reads._resolved_run(matched_deferred)
+    assert resolved_same is matched_deferred
+    assert "content" in matched_deferred.__dict__
+
+    stale_deferred = _versioned_point_run(
+        pk=172,
+        points=[
+            [POINT_WEST.latitude, POINT_WEST.longitude],
+            [POINT_NORTH.latitude, POINT_NORTH.longitude],
+        ],
+        values=np.vstack([np.full((1, 24), 12.0), np.full((1, 24), 34.0)]),
+        map_version='(80,"(0,1)")',
+    )
+    newer_swapped = _versioned_point_run(
+        pk=172,
+        points=[
+            [POINT_NORTH.latitude, POINT_NORTH.longitude],
+            [POINT_WEST.latitude, POINT_WEST.longitude],
+        ],
+        values=np.vstack([np.full((1, 24), 44.0), np.full((1, 24), 77.0)]),
+        map_version='(81,"(0,2)")',
+        deferred=False,
+    )
+    with patch.object(
+        reads, "_fetch_versioned_point_row", return_value=_fetched_tuple(newer_swapped)
+    ):
+        vals = reads.values_at_point(stale_deferred, POINT_WEST.latitude, POINT_WEST.longitude)
+    assert vals is not None
+    np.testing.assert_array_equal(vals, 77.0)
+
+    deleted_deferred = _versioned_point_run(pk=173)
+    with patch.object(reads, "_fetch_versioned_point_row", return_value=None):
+        snap_deleted = reads._resolved_run(deleted_deferred)
+    assert snap_deleted.content == b""
+
+    # 2. `refresh_point_target` filters and scans loaded target candidates across target modes.
+    fallback_loaded = _versioned_point_run(pk=174, values=np.full((1, 24), 5.0), deferred=False)
+    corrupt_loaded = _versioned_point_run(pk=175, content=b"damaged", deferred=False)
+    refresh_qs: MagicMock = MagicMock(spec=QuerySet)
+    refresh_qs.filter.return_value.order_by.return_value = [corrupt_loaded, fallback_loaded]
+    refresh_missing: set[date] = set()
+    with patch.object(reads, "versioned_runs", return_value=refresh_qs):
+        winner = reads.refresh_point_target(
+            Source.WEATHERNEXT,
+            DAY,
+            NOW,
+            POINT_WEST,
+            include_bid=True,
+            missing=refresh_missing,
+        )
+    assert winner is fallback_loaded
+    assert refresh_missing == {DAY}
+
+    empty_qs: MagicMock = MagicMock(spec=QuerySet)
+    empty_qs.filter.return_value.order_by.return_value = [corrupt_loaded]
+    with patch.object(reads, "versioned_runs", return_value=empty_qs):
+        assert (
+            reads.refresh_point_target(
+                Source.WEATHERNEXT, DAY, NOW, POINT_WEST, include_today=True, missing=None
+            )
+            is None
+        )
+
+    # 3. `SourceReading._stored` warm-target verification: match, mismatch fallback, deletion,
+    # no-fallback (`None`), and continuous change (`DamagedStoredDataError`).
+    warm_same = _versioned_point_run(pk=180, values=np.full((1, 24), 15.0))
+    loaded_same = _versioned_point_run(
+        pk=180,
+        values=np.full((1, 24), 15.0),
+        sha256=warm_same.sha256,
+        map_version=warm_same.row_version,
+        deferred=False,
+    )
+    runs_same = [warm_same]
+    centre_weather._attach_warm_target_refresh(
+        warm_same,
+        runs=runs_same,
+        source=Source.WEATHERNEXT,
+        day=DAY,
+        known_at=NOW,
+        place=POINT_WEST,
+        include_bid=False,
+        include_today=False,
+        missing=None,
+    )
+    qs_same: MagicMock = MagicMock(spec=QuerySet)
+    qs_same.filter.return_value.iterator.return_value = [loaded_same]
+    with patch.object(centre_weather, "versioned_runs", return_value=qs_same):
+        out_same = list(centre_weather.SourceReading(runs_same, WEST)._stored(runs_same))
+    assert len(out_same) == 1
+    assert "content" in warm_same.__dict__
+
+    # Deleted warm target with no replacement yields empty and removes day from `runs`.
+    warm_gone = _versioned_point_run(pk=181)
+    runs_gone = [warm_gone]
+    centre_weather._attach_warm_target_refresh(
+        warm_gone,
+        runs=runs_gone,
+        source=Source.WEATHERNEXT,
+        day=DAY,
+        known_at=NOW,
+        place=POINT_WEST,
+        include_bid=False,
+        include_today=False,
+        missing=None,
+    )
+    qs_gone: MagicMock = MagicMock(spec=QuerySet)
+    qs_gone.filter.return_value.iterator.return_value = []
+    with (
+        patch.object(centre_weather, "versioned_runs", return_value=qs_gone),
+        patch.object(centre_weather, "refresh_point_target", return_value=None),
+    ):
+        assert list(centre_weather.SourceReading(runs_gone, WEST)._stored([warm_gone])) == []
+    assert runs_gone == []
+
+    # Continuous concurrent modification during target refresh raises `DamagedStoredDataError`.
+    warm_flux = _versioned_point_run(pk=182, map_version='(90,"(0,1)")')
+    db_v2 = _versioned_point_run(pk=182, map_version='(91,"(0,2)")', deferred=False)
+    refreshed_v2 = _versioned_point_run(pk=182, map_version='(91,"(0,2)")', deferred=False)
+    db_v3 = _versioned_point_run(pk=182, map_version='(92,"(0,3)")', deferred=False)
+    runs_flux = [warm_flux]
+    centre_weather._attach_warm_target_refresh(
+        warm_flux,
+        runs=runs_flux,
+        source=Source.WEATHERNEXT,
+        day=DAY,
+        known_at=NOW,
+        place=POINT_WEST,
+        include_bid=False,
+        include_today=False,
+        missing=None,
+    )
+    qs_flux: MagicMock = MagicMock(spec=QuerySet)
+    qs_flux.filter.return_value.iterator.return_value = [db_v2]
+    qs_flux.filter.return_value.first.return_value = db_v3
+    with (
+        patch.object(centre_weather, "versioned_runs", return_value=qs_flux),
+        patch.object(centre_weather, "refresh_point_target", return_value=refreshed_v2),
+        pytest.raises(DamagedStoredDataError),
+    ):
+        list(centre_weather.SourceReading(runs_flux, WEST)._stored([warm_flux]))
+
+    # Single concurrent modification recovers cleanly via `refresh_point_target` and updates `runs`.
+    warm_recover = _versioned_point_run(pk=183, map_version='(90,"(0,1)")')
+    fallback_v1 = _versioned_point_run(
+        pk=184, values=np.full((1, 24), 7.0), map_version='(89,"(0,1)")', deferred=False
+    )
+    with patch.object(centre_weather, "runs_by_day", return_value={DAY: warm_recover}):
+        chosen_reading = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW)
+    assert "_warm_target_refresh" in warm_recover.__dict__
+    with patch.object(centre_weather, "runs_by_day", return_value={DAY: fallback_v1}):
+        loaded_reading = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW)
+    assert "_warm_target_refresh" not in fallback_v1.__dict__
+    assert type(loaded_reading) is centre_weather._ChosenReading
+
+    qs_recover: MagicMock = MagicMock(spec=QuerySet)
+    db_recover_v2 = _versioned_point_run(pk=183, map_version='(91,"(0,2)")', deferred=False)
+    qs_recover.filter.return_value.iterator.return_value = [db_recover_v2]
+    qs_recover.filter.return_value.first.return_value = fallback_v1
+    with (
+        patch.object(centre_weather, "versioned_runs", return_value=qs_recover),
+        patch.object(centre_weather, "refresh_point_target", return_value=fallback_v1),
+    ):
+        recovered = list(chosen_reading._stored(list(chosen_reading.runs)))
+    assert len(recovered) == 1
+    np.testing.assert_array_equal(recovered[0][2], 7.0)
+    assert chosen_reading.runs == [fallback_v1]
+    assert reads._target_condition(DAY, include_bid=False, include_today=False) is not None
 
 
 def test_point_target_selection_and_single_select_fetcher_branches() -> None:
-    row = _versioned_point_run(pk=160)
+    row = _versioned_point_run(pk=160, deferred=False)
     mock_qs: MagicMock = MagicMock(spec=QuerySet)
     mock_qs.using.return_value.only.return_value.filter.return_value.first.side_effect = [row, None]
     with patch.object(reads, "versioned_runs", return_value=mock_qs):
@@ -1040,3 +1282,267 @@ def test_pg_newer_corrupt_target_run_falls_back_to_older_readable_run_and_fails_
     assert [run.pk for run in history_reading.runs] == [dawn.pk, tomorrow_row.pk]
     with pytest.raises(DamagedStoredDataError):
         _ = history_reading.by_day
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pg_warm_point_index_recovers_when_target_corrupts_and_errors_on_continuous_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dawn_spec, evening_spec = weathernext_runs(DAY)
+    evening = _store_db_run(stored_run(WEST, evening_spec, 0.5), np.full((1, 24), 5.0))
+    dawn = _store_db_run(stored_run(WEST, dawn_spec, 0.5), np.full((1, 24), 64.0))
+
+    def new_prepared() -> Prepared:
+        return Prepared(invented_plant((DAY,), 1, site=WEST), {"as_of": NOW.isoformat()}, {}, {}, 0)
+
+    # Warm `_point_cache` via `centre_pins()` while keeping `kept_light` empty.
+    warm_pins = new_prepared().centre_pins(DAY, "open-blend-v7")
+    target_pins: Any = warm_pins["target"]
+    assert target_pins["weathernext"]["id"] == dawn.pk
+    assert len(reads._point_cache) == 1
+    assert len(kept_light._runs) == 0
+
+    # Corrupt `dawn` right after `runs_by_day` selects it from warm `_point_cache` and before
+    # `SourceReading._stored` loads `content`.
+    prepared = new_prepared()
+    weather, _ = paused_in(
+        monkeypatch,
+        centre_weather.SourceReading,
+        "_stored",
+        lambda: prepared.centre(DAY, "open-blend-v7"),
+        lambda: CentreRun.objects.filter(pk=dawn.pk).update(content=b"damaged"),
+    )
+    np.testing.assert_array_equal(weather.weathernext[DAY], 5.0)
+    assert prepared.missing_points == {DAY}
+    refreshed_pins: Any = prepared.centre_pins(DAY, "open-blend-v7")["target"]
+    assert refreshed_pins["weathernext"]["id"] == evening.pk
+
+    # Continuous concurrent modification across both initial read and the single target refresh
+    # remains an explicit `DamagedStoredDataError`.
+    reads._clear_point_cache()
+    kept_light._runs.clear()
+    kept_light._bytes = 0
+    _store_db_run(dawn, np.full((1, 24), 40.0))
+    new_prepared().centre_pins(DAY, "open-blend-v7")
+    assert len(kept_light._runs) == 0
+
+    real_refresh = reads.refresh_point_target
+
+    def mutating_refresh(*args: Any, **kwargs: Any) -> CentreRun | None:
+        winner = real_refresh(*args, **kwargs)
+        if winner is not None:
+            replacement = packed(np.full((1, 24), 88.0), 1)
+            committed_elsewhere(
+                lambda: CentreRun.objects.filter(pk=winner.pk).update(content=replacement)
+            )
+        return winner
+
+    monkeypatch.setattr(centre_weather, "refresh_point_target", mutating_refresh)
+    unstable_prepared = new_prepared()
+    first_mutation = packed(np.full((1, 24), 70.0), 1)
+    with pytest.raises(DamagedStoredDataError):
+        paused_in(
+            monkeypatch,
+            centre_weather.SourceReading,
+            "_stored",
+            lambda: unstable_prepared.centre(DAY, "open-blend-v7"),
+            lambda: CentreRun.objects.filter(pk=dawn.pk).update(content=first_mutation),
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pg_concurrent_update_moving_read_at_past_known_at_respects_cutoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dawn_spec, evening_spec = weathernext_runs(DAY)
+    evening = _store_db_run(stored_run(WEST, evening_spec, 0.5), np.full((1, 24), 5.0))
+    dawn = _store_db_run(stored_run(WEST, dawn_spec, 0.5), np.full((1, 24), 10.0))
+    future_content = packed(np.full((1, 24), 99.0), 1)
+
+    def read_target() -> tuple[list[int], FloatArray]:
+        reading = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW)
+        light: FloatArray = reading.by_day[DAY]
+        return [run.id for run in reading.runs], light
+
+    def move_past_cutoff() -> None:
+        CentreRun.objects.filter(pk=dawn.pk).update(
+            content=future_content,
+            sha256=digest(future_content),
+            read_at=NOW + timedelta(hours=1),
+        )
+
+    (chosen_ids, light), _ = paused_in(
+        monkeypatch,
+        reads,
+        "_fetch_versioned_point_row",
+        read_target,
+        move_past_cutoff,
+    )
+    assert chosen_ids == [evening.id]
+    np.testing.assert_array_equal(light, 5.0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pg_selected_run_never_pairs_old_layout_with_newer_swapped_content() -> None:
+    row = stored_run(WEST, weathernext_runs(DAY)[0], 0.5)
+    row.layout["points"] = [
+        [POINT_WEST.latitude, POINT_WEST.longitude],
+        [POINT_NORTH.latitude, POINT_NORTH.longitude],
+    ]
+    _store_db_run(row, np.vstack([np.full((1, 24), 12.0), np.full((1, 24), 34.0)]))
+
+    cold_run = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).runs[0]
+    warm_run = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).runs[0]
+    assert "content" in cold_run.__dict__
+    assert "content" not in warm_run.__dict__
+
+    swapped_content = packed(np.vstack([np.full((1, 24), 44.0), np.full((1, 24), 77.0)]), 1)
+    swapped_layout = {
+        **row.layout,
+        "points": [
+            [POINT_NORTH.latitude, POINT_NORTH.longitude],
+            [POINT_WEST.latitude, POINT_WEST.longitude],
+        ],
+    }
+    CentreRun.objects.filter(pk=row.pk).update(
+        layout=swapped_layout,
+        content=swapped_content,
+        sha256=digest(swapped_content),
+    )
+
+    cold_vals = reads.values_at_point(cold_run, POINT_WEST.latitude, POINT_WEST.longitude)
+    warm_vals = reads.values_at_point(warm_run, POINT_WEST.latitude, POINT_WEST.longitude)
+    assert cold_vals is not None
+    assert warm_vals is not None
+    # Cold selection holds its verified `[12, 34]` snapshot; warm deferred selection verifies row
+    # version and reads consistent `[NORTH=44, WEST=77]` — neither ever returns neighbor `44.0`.
+    np.testing.assert_array_equal(cold_vals, 12.0)
+    np.testing.assert_array_equal(warm_vals, 77.0)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pg_huge_corrupt_neighbor_coordinate_does_not_block_valid_plant() -> None:
+    row = stored_run(WEST, weathernext_runs(DAY)[0], 0.5)
+    row.layout["points"] = [
+        [10**400, 35.25],
+        [POINT_WEST.latitude, POINT_WEST.longitude],
+    ]
+    _store_db_run(row, np.vstack([np.full((1, 24), 10.0), np.full((1, 24), 45.0)]))
+
+    light = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).by_day[DAY]
+    np.testing.assert_array_equal(light, 45.0)
+    assert len(reads._point_cache) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pg_refresh_from_db_adding_state_and_manual_autocommit_isolation() -> None:
+    row = _store_db_run(stored_run(WEST, weathernext_runs(DAY)[0], 0.5), np.full((1, 24), 21.0))
+    reading = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW)
+    selected = reading.runs[0]
+    np.testing.assert_array_equal(reading.by_day[DAY], 21.0)
+    queried = reads.versioned_runs().defer("content").get(pk=row.pk)
+
+    adding_clone = copy(selected)
+    adding_clone._state.adding = True
+    assert reads.run_cache_key(adding_clone) is None
+
+    # Same-SHA point replacement followed by `refresh_from_db()` leaves `_map_version` untouched in
+    # `__dict__`, yet neither `covers`, `_readable`, nor `kept_light` reuses the stale V1 cache.
+    north_only = {**row.layout, "points": [[POINT_NORTH.latitude, POINT_NORTH.longitude]]}
+    CentreRun.objects.filter(pk=row.pk).update(layout=north_only)
+    selected.refresh_from_db()
+    queried.refresh_from_db()
+    for refreshed in (selected, queried):
+        assert reads.covers(refreshed, POINT_WEST) is False
+        assert reads._readable(refreshed, POINT_WEST) is False
+        assert kept_light.get(refreshed, POINT_WEST) is None
+
+    # Manual `transaction.set_autocommit(False)` keeps `in_atomic_block=False`; uncommitted values
+    # must never be published to `_point_cache` or `kept_light` or leak to another thread.
+    reads._clear_point_cache()
+    kept_light._runs.clear()
+    kept_light._bytes = 0
+    _store_db_run(row, np.full((1, 24), 10.0))
+
+    transaction.set_autocommit(False)
+    try:
+        assert not connection.in_atomic_block
+        assert not connection.get_autocommit()
+        uncommitted = packed(np.full((1, 24), 99.0), 1)
+        CentreRun.objects.filter(pk=row.pk).update(content=uncommitted)
+        own_light = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).by_day[DAY]
+        np.testing.assert_array_equal(own_light, 99.0)
+        assert len(reads._point_cache) == 0
+        assert len(kept_light._runs) == 0
+        outside = committed_elsewhere(
+            lambda: read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).by_day[DAY]
+        )
+        np.testing.assert_array_equal(outside, 10.0)
+    finally:
+        transaction.rollback()
+        transaction.set_autocommit(True)
+
+    reads._clear_point_cache()
+    kept_light._runs.clear()
+    kept_light._bytes = 0
+    after_rollback = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).by_day[DAY]
+    np.testing.assert_array_equal(after_rollback, 10.0)
+    assert len(reads._point_cache) == 1
+    assert len(kept_light._runs) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_pg_six_concurrent_readers_two_aliases_and_150_versions_respect_bounds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coords = [(38.0 + idx * 0.1, 34.0) for idx in range(6)]
+    pts = [[lat, lon] for lat, lon in coords]
+    multi = stored_run(Site(coords[0][0], coords[0][1], 500), weathernext_runs(DAY)[0], 0.5)
+    multi.layout["points"] = pts
+    expected_rows = np.vstack([np.full((1, 24), 10.0 * (idx + 1)) for idx in range(6)])
+    _store_db_run(multi, expected_rows)
+
+    barrier = Barrier(6, timeout=20)
+
+    def read_site(idx: int) -> FloatArray:
+        try:
+            barrier.wait()
+            lat, lon = coords[idx]
+            site = Site(lat, lon, 500)
+            light: FloatArray = read_source(
+                Source.WEATHERNEXT, site, DAY, DAY, known_at=NOW
+            ).by_day[DAY]
+            return light
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(read_site, range(6)))
+    for idx, light in enumerate(results):
+        np.testing.assert_array_equal(light, 10.0 * (idx + 1))
+    _assert_cache_accounting()
+
+    # Real reads from two configured PostgreSQL aliases (`default` vs `auth_cache`) stay separate.
+    reads._clear_point_cache()
+    via_default = reads.versioned_runs().using("default").defer("content").get(pk=multi.pk)
+    via_auth = reads.versioned_runs().using("auth_cache").defer("content").get(pk=multi.pk)
+    assert reads._readable(via_default, Point(*coords[0])) is True
+    assert reads._readable(via_auth, Point(*coords[0])) is True
+    assert len(reads._point_cache) == 2
+
+    # 150 sequential physical `(xmin, ctid)` updates keep `_point_cache` strictly bounded at 4 runs.
+    reads._clear_point_cache()
+    single = _store_db_run(
+        stored_run(WEST, weathernext_runs(YESTERDAY)[0], 0.5), np.full((1, 24), 1.0)
+    )
+    monkeypatch.setattr(reads, "_POINT_CACHE_MAX_RUNS", 4)
+    for step in range(1, 151):
+        updated_bytes = packed(np.full((1, 24), float(step)), 1)
+        CentreRun.objects.filter(pk=single.pk).update(content=updated_bytes)
+        light = read_source(Source.WEATHERNEXT, WEST, YESTERDAY, YESTERDAY, known_at=NOW).by_day[
+            YESTERDAY
+        ]
+        np.testing.assert_array_equal(light, float(step))
+        assert len(reads._point_cache) <= 4
+    assert len(reads._point_cache) == 4
+    _assert_cache_accounting()

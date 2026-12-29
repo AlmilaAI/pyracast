@@ -1,6 +1,6 @@
 """The stored runs of the weather centres at a plant, as the forecast of one day reads them."""
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
@@ -20,7 +20,9 @@ from pyracast.weather_centres.reads import (
     Place,
     RunValues,
     place_in_run,
+    refresh_point_target,
     runs_by_day,
+    stamp_versioned_run,
     versioned_runs,
 )
 from pyracast.weather_centres.runs import Source
@@ -113,16 +115,49 @@ class SourceReading:
     def _point(self) -> Point:
         return Point(self.site.latitude, self.site.longitude)
 
+    def _decode_stored_run(self, run: CentreRun) -> Iterator[tuple[RunValues, Place, Light]]:
+        stamp_versioned_run(run)
+        with decoding("centre_run", run.pk):
+            row = RunValues(run)
+            place = place_in_run(run, self._point)
+            light = _at_the_plant(row, place)
+        if light is not None:
+            yield row, place, light
+
+    def _refreshed_target(
+        self, refresh: Callable[[], CentreRun | None]
+    ) -> Iterator[tuple[RunValues, Place, Light]]:
+        replacement = refresh()
+        if replacement is None:
+            return
+        rechecked = versioned_runs().filter(pk=replacement.id).first()
+        with decoding("centre_run", replacement.id):
+            if rechecked is None or (rechecked.sha256, rechecked.row_version) != (
+                replacement.sha256,
+                replacement.row_version,
+            ):
+                raise ValueError("Centre run changed during target refresh.")
+        yield from self._decode_stored_run(rechecked)
+
     def _stored(self, runs: list[CentreRun]) -> Iterator[tuple[RunValues, Place, Light]]:
         # With their values the runs of a year are a hundred megabytes.
+        warm_checks: dict[int, tuple[CentreRun, Callable[[], CentreRun | None]]] = {
+            run.id: (run, run.__dict__.pop("_warm_target_refresh"))
+            for run in runs
+            if "_warm_target_refresh" in run.__dict__
+        }
         held = versioned_runs().filter(pk__in=[run.pk for run in runs])
         for run in held.iterator(chunk_size=_AT_ONCE):
-            with decoding("centre_run", run.pk):
-                row = RunValues(run)
-                place = place_in_run(run, self._point)
-                light = _at_the_plant(row, place)
-            if light is not None:
-                yield row, place, light
+            if (checked := warm_checks.pop(run.id, None)) is not None:
+                expected, refresh = checked
+                if (run.sha256, run.row_version) != (expected.sha256, expected.row_version):
+                    yield from self._refreshed_target(refresh)
+                    continue
+                expected.content = None if run.content is None else bytes(run.content)
+                stamp_versioned_run(expected)
+            yield from self._decode_stored_run(run)
+        for _, refresh in warm_checks.values():
+            yield from self._refreshed_target(refresh)
 
     @cached_property
     def by_day(self) -> Mapping[date, Any]:
@@ -164,6 +199,41 @@ class _ChosenReading(SourceReading):
         return by_day
 
 
+def _replace_day_run(runs: list[CentreRun], day: date, replacement: CentreRun | None) -> None:
+    kept = [run for run in runs if run.day != day]
+    if replacement is not None:
+        kept.append(replacement)
+    runs[:] = kept
+
+
+def _attach_warm_target_refresh(
+    target_run: CentreRun,
+    *,
+    runs: list[CentreRun],
+    source: Source,
+    day: date,
+    known_at: datetime,
+    place: Point,
+    include_bid: bool,
+    include_today: bool,
+    missing: set[date] | None,
+) -> None:
+    def refresh() -> CentreRun | None:
+        winner = refresh_point_target(
+            source,
+            day,
+            known_at,
+            place,
+            include_bid=include_bid,
+            include_today=include_today,
+            missing=missing,
+        )
+        _replace_day_run(runs, day, winner)
+        return winner
+
+    target_run.__dict__["_warm_target_refresh"] = refresh
+
+
 def read_source(
     source: Source,
     site: Site,
@@ -179,24 +249,42 @@ def read_source(
     """The newest runs that had come by `known_at` for the days from `first` until `day`; those
     that an issue recorded where its version reads the source."""
     if recorded is not None and source in recorded.sources:
-        runs = recorded.of(source)
-    else:
-        since = day if source == Source.CLOUD_LAYERS else first
-        place = Point(site.latitude, site.longitude)
-        held = runs_by_day(
-            source,
-            since,
-            day,
-            known_at,
+        return SourceReading(recorded.of(source), site)
+    since = day if source == Source.CLOUD_LAYERS else first
+    place = Point(site.latitude, site.longitude)
+    shared = recorded is None
+    held = runs_by_day(
+        source,
+        since,
+        day,
+        known_at,
+        include_bid=include_bid,
+        include_today=include_today,
+        place=place,
+        missing=missing,
+        shared=shared,
+    )
+    runs = list(held.values())
+    if not shared:
+        return SourceReading(runs, site)
+    target_run = held.get(day)
+    if (
+        target_run is not None
+        and source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS)
+        and "content" not in target_run.__dict__
+    ):
+        _attach_warm_target_refresh(
+            target_run,
+            runs=runs,
+            source=source,
+            day=day,
+            known_at=known_at,
+            place=place,
             include_bid=include_bid,
             include_today=include_today,
-            place=place,
             missing=missing,
-            shared=recorded is None,
         )
-        runs = list(held.values())
-    reading = _ChosenReading if recorded is None else SourceReading
-    return reading(runs, site)
+    return _ChosenReading(runs, site)
 
 
 def centre_weather(readings: Mapping[Source, SourceReading]) -> CentreWeather:
