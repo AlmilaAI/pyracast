@@ -41,8 +41,13 @@ def _deterministic_clock(
     retry_jitter(30)
 
 
-def _failure_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [line for line in caplog.messages if line.startswith("official_schedule_fetch_failed")]
+def _failure_lines(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
+    return [
+        record.msg
+        for record in caplog.records
+        if isinstance(record.msg, dict)
+        and record.msg.get("event") == "official_schedule_fetch_failed"
+    ]
 
 
 @pytest.mark.parametrize("daily", [True, False], ids=["daily", "history"])
@@ -94,18 +99,18 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
     assert provider.calls[-1] == (call, day)
     attempt = OfficialAttempt.objects.get(last_call=call, last_call_status="400")
     assert attempt.error_code == attempt.request.last_error == "epias_request_failed"
-    [line] = _failure_lines(caplog)
-    assert line.startswith(
-        f"official_schedule_fetch_failed job={job.pk} call={call} status=400 "
-        "error_type=EpiasError origin="
-    )
-    details, tail = line.split(" call=", 1)[1].split(" origin=", 1)
+    [payload] = _failure_lines(caplog)
+    assert payload["job"] == job.pk
+    assert payload["call"] == call
+    assert payload["status"] == "400"
+    assert payload["error_type"] == "EpiasError"
     if daily and call == "plan":
-        origin, outcome = tail.split(" ", 1)
-        assert outcome == "outcome=deferred"
+        assert payload.get("outcome") == "deferred"
     else:
-        origin = tail
+        assert "outcome" not in payload
+    origin = str(payload["origin"])
     assert re.fullmatch(r"pyracast(\.[a-z_]+)+:\d+:([a-z_]+|<[a-z]+>)", origin), origin
+    details = str({k: v for k, v in payload.items() if k not in {"job", "origin"}})
     for value in (
         str(UNIT.uevcb_id),
         str(UNIT.organization_id),
@@ -172,7 +177,11 @@ def test_a_plan_timeout_is_recorded_until_a_successful_attempt(
         "plan",
         "timeout",
     )
-    assert "call=plan status=timeout error_type=EpiasError" in _failure_lines(caplog)[0]
+    assert (
+        _failure_lines(caplog)[0]["call"],
+        _failure_lines(caplog)[0]["status"],
+        _failure_lines(caplog)[0]["error_type"],
+    ) == ("plan", "timeout", "EpiasError")
 
     provider.error = None
     assert run_official_schedule_job(job.pk, now=job.available_at)
@@ -223,8 +232,16 @@ def test_only_the_sign_in_attempt_that_sent_a_request_records_the_refusal(
     )
     assert requests == [epias.AUTH_URL]
     refused_line, cached_line = _failure_lines(caplog)
-    assert "call=sign_in status=401 error_type=EpiasCredentialsError" in refused_line
-    assert "call=- status=- error_type=EpiasCredentialsError" in cached_line
+    assert (refused_line["call"], refused_line["status"], refused_line["error_type"]) == (
+        "sign_in",
+        "401",
+        "EpiasCredentialsError",
+    )
+    assert (cached_line["call"], cached_line["status"], cached_line["error_type"]) == (
+        "-",
+        "-",
+        "EpiasCredentialsError",
+    )
 
 
 def test_a_refusal_is_logged_when_another_path_saved_the_plan(
@@ -248,7 +265,11 @@ def test_a_refusal_is_logged_when_another_path_saved_the_plan(
         "",
         "",
     )
-    assert "call=plan status=400 error_type=EpiasError" in _failure_lines(caplog)[0]
+    assert (
+        _failure_lines(caplog)[0]["call"],
+        _failure_lines(caplog)[0]["status"],
+        _failure_lines(caplog)[0]["error_type"],
+    ) == ("plan", "400", "EpiasError")
 
 
 def test_an_invalid_answer_replaces_the_previous_refusal_with_no_call(
@@ -271,7 +292,11 @@ def test_an_invalid_answer_replaces_the_previous_refusal_with_no_call(
         "",
         "",
     )
-    assert "call=- status=- error_type=EpiasError" in _failure_lines(caplog)[0]
+    assert (
+        _failure_lines(caplog)[0]["call"],
+        _failure_lines(caplog)[0]["status"],
+        _failure_lines(caplog)[0]["error_type"],
+    ) == ("-", "-", "EpiasError")
 
 
 def test_a_worker_that_lost_its_lease_logs_but_keeps_the_newer_outcome(
@@ -300,8 +325,12 @@ def test_a_worker_that_lost_its_lease_logs_but_keeps_the_newer_outcome(
         "403",
     )
     newer, earlier = _failure_lines(caplog)
-    assert "call=plan status=403 error_type=EpiasError" in newer
-    assert "call=plan status=400 error_type=EpiasError" in earlier
+    assert (newer["call"], newer["status"], newer["error_type"]) == ("plan", "403", "EpiasError")
+    assert (earlier["call"], earlier["status"], earlier["error_type"]) == (
+        "plan",
+        "400",
+        "EpiasError",
+    )
 
 
 def test_ending_at_claim_keeps_the_last_finished_attempt(

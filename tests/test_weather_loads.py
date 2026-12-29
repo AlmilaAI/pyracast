@@ -2335,7 +2335,10 @@ def test_weather_storage_faults_consume_the_bounded_failure_budget(
     assert (load.status, load.stop_reason) == ("stopped", "processing_failed")
     assert alarm_count("weather_history_stopped", weather.clock.now) == 1
     assert len(weather.requests) == attempts
-    assert f"error_type={fault.__name__}" in caplog.text
+    assert any(
+        isinstance(r.msg, dict) and r.msg.get("error_type") == fault.__name__
+        for r in caplog.records
+    )
     assert "weather storage invariant details" not in caplog.text
 
 

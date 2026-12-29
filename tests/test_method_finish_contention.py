@@ -1485,7 +1485,8 @@ def test_deliver_in_turn_contended_morning_consumes_one_turn_without_raising(
     job.refresh_from_db()
     assert (job.status, job.attempts, job.last_error) == ("retry", 0, "lock_contended")
     assert not any(
-        record.getMessage().startswith("morning_turn_failed") for record in pyracast_logs.records
+        isinstance(record.msg, dict) and record.msg.get("event") == "morning_turn_failed"
+        for record in pyracast_logs.records
     )
     assert finish_logs(pyracast_logs, "job_finish_contended", job.pk) == [
         (

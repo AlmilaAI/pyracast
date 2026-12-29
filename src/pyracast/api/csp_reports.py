@@ -1,15 +1,15 @@
 import json
-import logging
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
+import structlog
 from django.http import HttpResponse
 from rest_framework.exceptions import UnsupportedMediaType
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
-logger = logging.getLogger("pyracast.csp")
+logger = structlog.stdlib.get_logger("pyracast.csp")
 MAX_REPORT_BYTES = 16 * 1024
 MAX_REPORTS = 10
 # Browsers send report-uri bodies as csp-report and Reporting API batches as reports+json.
@@ -89,15 +89,10 @@ class CSPReportView(APIView):
             if count == MAX_REPORTS:
                 break
             logger.info(
-                "%s",
-                json.dumps(
-                    {
-                        "event": "csp_violation",
-                        "directive": str(violation["directive"] or "")[:64],
-                        "blocked": _origin(violation["blocked"])[:128],
-                        "document": _first_segment(violation["document"]),
-                        "disposition": str(violation["disposition"] or "")[:32],
-                    }
-                ),
+                "csp_violation",
+                directive=str(violation["directive"] or "")[:64],
+                blocked=_origin(violation["blocked"])[:128],
+                document=_first_segment(violation["document"]),
+                disposition=str(violation["disposition"] or "")[:32],
             )
         return HttpResponse(status=204)

@@ -522,8 +522,9 @@ def test_a_failed_readiness_check_spends_an_attempt_and_sends_the_plain_notice(
     assert not getattr(message, "alternatives", None)
     assert composed == []
     assert any(
-        record.getMessage().startswith("notification_readiness_check_failed")
-        and f"delivery_id={delivery.pk}" in record.getMessage()
+        isinstance(record.msg, dict)
+        and record.msg.get("event") == "notification_readiness_check_failed"
+        and record.msg.get("delivery_id") == delivery.pk
         for record in caplog.records
     )
     assert available_on_the_wire

@@ -100,5 +100,8 @@ def test_a_publish_failure_does_not_replace_the_scheduling_failure(
     actor.send.side_effect = ConnectionError("private-broker-url")
     with pytest.raises(LookupError, match="scheduling"):
         runtime.dispatch_notifications(actor, MagicMock(), NOW)
-    assert "error_type=ConnectionError" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict) and r.msg.get("error_type") == "ConnectionError"
+        for r in pyracast_logs.records
+    )
     assert "private-broker-url" not in pyracast_logs.text

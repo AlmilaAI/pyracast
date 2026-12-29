@@ -300,12 +300,15 @@ def test_real_rendered_lines_match_terraform_monitoring_filters() -> None:
         DJANGO
         + r"""
 import logging
+import threading
 from unittest.mock import patch
 from django.http import HttpResponse
 from django.test import RequestFactory
 from django.utils.log import log_response
 import structlog
+from pyracast import log_lines
 from pyracast.accounts import audit
+from pyracast.background.failures import log_failure
 
 structlog.stdlib.get_logger("pyracast.orchestration.dispatcher").info(
     "dispatch_phase_finished", phase="method", duration_ms=12, published=1, error=""
@@ -320,11 +323,29 @@ log_response(
 )
 logging.getLogger("dramatiq.worker.WorkerThread").error("Failed to process message m1")
 logging.getLogger("gunicorn.error").error("Worker (pid:42) was sent SIGKILL!")
+try:
+    raise RuntimeError("uncaught main boom")
+except RuntimeError as error:
+    log_lines._excepthook(type(error), error, error.__traceback__)
+try:
+    raise ValueError("uncaught thread boom")
+except ValueError as error:
+    log_lines._threading_excepthook(
+        threading.ExceptHookArgs(
+            (type(error), error, error.__traceback__, threading.current_thread())
+        )
+    )
+log_failure(
+    logging.getLogger("pyracast.orchestration.dispatcher"),
+    "dispatch_phase_failed",
+    RuntimeError("phase boom"),
+    phase="method",
+)
 """
     )
     assert stdout == ""
     lines = stderr.splitlines()
-    assert len(lines) == 5
+    assert len(lines) == 8
 
     # Every line is valid single-line JSON with expected key order.
     for line in lines:
@@ -333,8 +354,15 @@ logging.getLogger("gunicorn.error").error("Worker (pid:42) was sent SIGKILL!")
         json.loads(match.group(2))
 
     assert matches(heartbeat, shipped(lines[0] + "\n", "/pyracast-dispatcher-1")[0])
-    for idx in (1, 2, 3, 4):
+    for idx in (1, 2, 3, 4, 5, 6):
         assert matches(unhandled, shipped(lines[idx] + "\n", "/pyracast-api-1")[0]), lines[idx]
+    failed_entry = shipped(lines[7] + "\n", "/pyracast-dispatcher-1")[0]
+    assert not matches(unhandled, failed_entry), lines[7]
+    assert not matches(heartbeat, failed_entry), lines[7]
+    failed_payload = assert_single_json_line(lines[7], "event")
+    assert failed_payload["event"] == "dispatch_phase_failed"
+    assert failed_payload["phase"] == "method"
+    assert failed_payload["error_type"] == "RuntimeError"
 
 
 def test_real_security_stream_failure_triggers_unhandled_errors_filter(tmp_path: Path) -> None:

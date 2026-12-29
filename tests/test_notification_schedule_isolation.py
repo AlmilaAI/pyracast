@@ -232,8 +232,12 @@ def test_a_failing_schedule_is_logged_with_its_origin_and_the_others_are_publish
         runtime.dispatch_notifications(actor, MagicMock(), SLOT)
     delivery = NotificationDelivery.objects.get(schedule=healthy)
     actor.send.assert_called_once_with(delivery.pk)
-    assert f"item=schedule:{broken.pk}" in pyracast_logs.text
-    assert "origin=pyracast." in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("item") == f"schedule:{broken.pk}"
+        and str(r.msg.get("origin", "")).startswith("pyracast.")
+        for r in pyracast_logs.records
+    )
     assert "private schedule detail" not in pyracast_logs.text
 
 

@@ -667,8 +667,13 @@ def test_runs_that_cannot_be_read_in_time_leave_every_day_to_the_base(
 
     assert _versions(plant) == _all(NEW)
     assert set(_withheld(plant)) == {TODAY, TOMORROW, AFTER}
+    logged_versions = {
+        (r.msg.get("version"), r.msg.get("error_type"))
+        for r in caplog.records
+        if isinstance(r.msg, dict)
+    }
     for version in (NEW, BEFORE):
-        assert f"version={version} error_type=OperationalError" in caplog.text
+        assert (version, "OperationalError") in logged_versions
     assert _rings(plant)
 
 
@@ -703,8 +708,13 @@ def test_a_run_of_both_versions_that_cannot_answer_leaves_every_day_to_the_base(
         failed = row.diagnostics["failed_versions"]
         assert set(failed) == {NEW, BEFORE}
         assert withheld[row.target_date] == failed[NEW]
+        logged_versions = {
+            (r.msg.get("version"), r.msg.get("error_type"))
+            for r in caplog.records
+            if isinstance(r.msg, dict)
+        }
         for version, error in failed.items():
-            assert f"version={version} error_type={error}" in caplog.text
+            assert (version, error) in logged_versions
 
 
 def test_a_failed_version_rings_until_the_day_has_a_forecast_without_one(
@@ -896,8 +906,13 @@ def test_damaged_files_of_both_versions_leave_every_day_to_the_base(
     assert not any("reserve_for" in day.diagnostics for day in again)
     failed = {day.target_date: list(day.diagnostics["failed_versions"]) for day in again}
     assert failed == {TOMORROW: [NEW, BEFORE], AFTER: [NEW, BEFORE]}
+    logged_versions = {
+        (r.msg.get("version"), r.msg.get("error_type"))
+        for r in caplog.records
+        if isinstance(r.msg, dict)
+    }
     for version in (NEW, BEFORE):
-        assert f"version={version} error_type=DamagedCorrectionFileError" in caplog.text
+        assert (version, "DamagedCorrectionFileError") in logged_versions
 
 
 def _served(monkeypatch: pytest.MonkeyPatch, *versions: str) -> None:
@@ -1160,5 +1175,8 @@ def test_damaged_weathernext_is_skipped_at_the_target_and_fails_in_history(
     assert "weathernext" not in today.inputs["centre_runs"]["target"]
     assert "failed_versions" not in today.diagnostics
     assert list(_tomorrow(plant).diagnostics["failed_versions"]) == [NEW]
-    assert f"version={NEW} error_type=" in caplog.text
+    assert any(
+        isinstance(r.msg, dict) and r.msg.get("version") == NEW and r.msg.get("error_type")
+        for r in caplog.records
+    )
     assert _rings(plant)

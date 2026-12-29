@@ -135,10 +135,12 @@ def test_an_unreadable_reason_leaves_the_email_as_it_is_without_one(
     assert "100.00 MWh" in body
     assert "Only 60 MWp of panel capacity in service since 8 Nov 2026. Still so?" in body
     assert "Tomorrow's forecast is not ready yet. If it becomes ready" in body
-    failures = [row.getMessage() for row in caplog.records if row.levelname == "ERROR"]
+    failures = [row for row in caplog.records if row.levelname == "ERROR"]
     assert len(failures) == 1
-    assert failures[0].startswith("missing_forecast_read_failed ")
-    assert f"error_type={error} " in failures[0]
+    payload = failures[0].msg
+    assert isinstance(payload, dict)
+    assert payload.get("event") == "missing_forecast_read_failed"
+    assert payload.get("error_type") == error
 
     NotificationDelivery.objects.filter(pk=due.pk).delete()
     morning.patch.setattr(event_messages, "plant_forecast_reasons", lambda plant, **options: ())

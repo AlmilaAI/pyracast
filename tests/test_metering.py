@@ -687,15 +687,15 @@ def test_unexpected_metering_failure_logs_type_and_origin_not_message(
         raise RuntimeError("password must never be logged")
 
     assert not run_admitted_epias_job(job.pk, fetch=failure, now=NOW)
-    [message] = [
-        record.getMessage()
+    [payload] = [
+        record.msg
         for record in pyracast_logs.records
-        if record.getMessage().startswith("metering_job_failed")
+        if isinstance(record.msg, dict) and record.msg.get("event") == "metering_job_failed"
     ]
-    assert message.startswith(
-        f"metering_job_failed job={job.requirement_id} attempt=1 error_type=RuntimeError "
-        "origin=pyracast.metering.acquisition:"
-    )
+    assert payload["job"] == job.requirement_id
+    assert payload["attempt"] == 1
+    assert payload["error_type"] == "RuntimeError"
+    assert str(payload["origin"]).startswith("pyracast.metering.acquisition:")
     assert "password" not in pyracast_logs.text
 
 

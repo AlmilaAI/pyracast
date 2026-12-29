@@ -600,7 +600,12 @@ def test_an_update_leaves_without_the_previous_total_when_the_replaced_mail_is_d
     body = str(mail.outbox[-1].body)
     assert "replaces the 09:00 email." in body
     assert "In the previous email" not in body
-    assert f"notification_previous_total_failed delivery_id={row.pk}" in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "notification_previous_total_failed"
+        and r.msg.get("delivery_id") == row.pk
+        for r in caplog.records
+    )
 
 
 def _fail(*args: Any, **kwargs: Any) -> None:

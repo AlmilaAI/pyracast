@@ -125,8 +125,13 @@ def test_a_failed_trash_purge_leaves_the_later_retention_steps_running(
     warn.assert_called_once()
     later_sweep.assert_called_once()
     assert DispatcherStatus.objects.get(phase="retention").last_error == "RuntimeError"
-    assert "retention_step_failed step=trash error_type=RuntimeError" in pyracast_logs.text
-    assert "retention_step_failed step=failing error_type=ValueError" in pyracast_logs.text
+    step_failures = {
+        (record.msg.get("step"), record.msg.get("error_type"))
+        for record in pyracast_logs.records
+        if isinstance(record.msg, dict) and record.msg.get("event") == "retention_step_failed"
+    }
+    assert ("trash", "RuntimeError") in step_failures
+    assert ("failing", "ValueError") in step_failures
     assert "private sweep detail" not in pyracast_logs.text
 
 

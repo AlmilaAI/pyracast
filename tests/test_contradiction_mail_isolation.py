@@ -143,8 +143,12 @@ def test_daily_mail_leaves_on_time_when_contradiction_table_is_revoked_or_locked
     body = str(message.body)
     assert "100,00 MWh" in body
     assert "Hangileri döndü?" not in body
-    errors = [rec.getMessage() for rec in caplog.records if rec.levelname == "ERROR"]
-    assert any(msg.startswith("partial_loss_contradictions_read_failed") for msg in errors)
+    assert any(
+        isinstance(rec.msg, dict)
+        and rec.msg.get("event") == "partial_loss_contradictions_read_failed"
+        for rec in caplog.records
+        if rec.levelname == "ERROR"
+    )
 
 
 @pytest.mark.usefixtures("application_role")

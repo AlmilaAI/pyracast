@@ -8,6 +8,7 @@ from django.conf import settings
 from django.test import Client
 
 from pyracast.api import csp_reports, permissions
+from pyracast.log_lines import StructuredLineFormatter
 
 URL = "/api/csp-reports/"
 REPORT = {"csp-report": {"effective-directive": "img-src"}}
@@ -18,15 +19,33 @@ def padded(report: object, size: int) -> bytes:
     return body + b" " * (size - len(body))
 
 
-Logged = Callable[[], list[dict[str, str]]]
+Logged = Callable[[], list[dict[str, Any]]]
 
 
 @pytest.fixture
 def logged(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> Logged:
-    monkeypatch.setattr(csp_reports.logger, "handlers", [caplog.handler])
-    monkeypatch.setattr(csp_reports.logger, "propagate", False)
-    caplog.set_level(logging.INFO, logger=csp_reports.logger.name)
-    return lambda: [json.loads(record.getMessage()) for record in caplog.records]
+    csp_logger = logging.getLogger("pyracast.csp")
+    monkeypatch.setattr(csp_logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(csp_logger, "propagate", False)
+    caplog.set_level(logging.INFO, logger=csp_logger.name)
+    formatter = StructuredLineFormatter(console=False)
+
+    def entries() -> list[dict[str, Any]]:
+        parsed: list[dict[str, Any]] = []
+        for record in caplog.records:
+            line = formatter.format(record)
+            _date, _time, level, name, payload = line.split(" ", 4)
+            assert level == "INFO"
+            assert name == "pyracast.csp"
+            entry = json.loads(payload)
+            assert isinstance(entry, dict)
+            request_id = entry.pop("request_id", None)
+            assert isinstance(request_id, str)
+            assert len(request_id) == 32
+            parsed.append(entry)
+        return parsed
+
+    return entries
 
 
 def send(body: object, content_type: str) -> Any:
@@ -275,3 +294,26 @@ def test_reporting_enforces_the_route_policy(monkeypatch: pytest.MonkeyPatch) ->
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
+
+
+def test_csp_violation_renders_as_single_level_structured_json_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    csp_logger = logging.getLogger("pyracast.csp")
+    monkeypatch.setattr(csp_logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(csp_logger, "propagate", False)
+    caplog.set_level(logging.INFO, logger=csp_logger.name)
+
+    assert post(REPORT) == 204
+    [record] = caplog.records
+    line = StructuredLineFormatter(console=False).format(record)
+    _date, _time, _level, name, payload = line.split(" ", 4)
+    assert name == "pyracast.csp"
+    parsed = json.loads(payload)
+    assert parsed["event"] == "csp_violation"
+    assert parsed["directive"] == "img-src"
+    assert parsed["blocked"] == ""
+    assert parsed["document"] == ""
+    assert parsed["disposition"] == ""
+    assert isinstance(parsed["request_id"], str)
+    assert len(parsed["request_id"]) == 32

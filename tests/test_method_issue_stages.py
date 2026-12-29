@@ -185,8 +185,10 @@ def test_an_unrecorded_day_keeps_its_forecast_and_email(
         morning.rows().filter(stages__isnull=True).values_list("target_date", flat=True)
     ) == [TOMORROW]
     [failure] = [
-        record for record in pyracast_logs.messages if "method_stages_unrecorded" in record
+        record.msg
+        for record in pyracast_logs.records
+        if isinstance(record.msg, dict) and record.msg.get("event") == "method_stages_unrecorded"
     ]
-    assert f"plant_id={morning.plant.pk}" in failure
-    assert f"day={TOMORROW}" in failure
-    assert "error_type=ArithmeticError" in failure
+    assert failure["plant_id"] == morning.plant.pk
+    assert failure["day"] == TOMORROW
+    assert failure["error_type"] == "ArithmeticError"

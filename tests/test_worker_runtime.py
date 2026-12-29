@@ -279,10 +279,20 @@ def test_an_unreadable_queue_depth_still_sends_and_the_next_round_publishes(
     with contextlib.suppress(Exception):
         publish()
 
-    assert "queue_depth_unavailable queue=epias" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "queue_depth_unavailable"
+        and r.msg.get("queue") == "epias"
+        for r in pyracast_logs.records
+    )
     actor = METHOD_ISSUE.make_actor(broker)
     assert queued_messages(actor, logging.getLogger("pyracast")) == 0
-    assert "queue_depth_unavailable queue=method" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "queue_depth_unavailable"
+        and r.msg.get("queue") == "method"
+        for r in pyracast_logs.records
+    )
     assert rabbitmq.attempts > 2
     rabbitmq.reachable = True
     assert publish() == 2

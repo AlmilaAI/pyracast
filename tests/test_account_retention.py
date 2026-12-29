@@ -439,8 +439,19 @@ def test_when_purge_items_and_the_account_sweep_fail_the_sweep_failure_is_record
     dispatch_once(monkeypatch)
 
     assert retention_error() == "RuntimeError"
-    assert f"retention_purge_failed item=region:{region.pk}" in pyracast_logs.text
-    assert "dispatch_phase_failed phase=retention error_type=RuntimeError" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "retention_purge_failed"
+        and r.msg.get("item") == f"region:{region.pk}"
+        for r in pyracast_logs.records
+    )
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "dispatch_phase_failed"
+        and r.msg.get("phase") == "retention"
+        and r.msg.get("error_type") == "RuntimeError"
+        for r in pyracast_logs.records
+    )
     assert "private" not in pyracast_logs.text
 
 
@@ -470,7 +481,12 @@ def test_a_failing_signup_reclaim_does_not_stop_the_others_and_is_retried(
     assert not Session.objects.exists()
     assert not UserSession.objects.exists()
     assert retention_error() == "items_failed:1"
-    assert f"signup_reclaim_failed item=account:{failing.pk}" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "signup_reclaim_failed"
+        and r.msg.get("item") == f"account:{failing.pk}"
+        for r in pyracast_logs.records
+    )
     assert "private" not in pyracast_logs.text
     assert "failing-owner" not in pyracast_logs.text
 
@@ -502,8 +518,12 @@ def test_signup_reclaim_failures_on_different_pages_do_not_hide_a_later_healthy_
 
     assert set(User.objects.values_list("pk", flat=True)) == failing
     assert not User.objects.filter(pk=healthy.pk).exists()
-    assert f"signup_reclaim_failed item=account:{first.pk}" in pyracast_logs.text
-    assert f"signup_reclaim_failed item=account:{second.pk}" in pyracast_logs.text
+    reclaim_items = {
+        r.msg.get("item")
+        for r in pyracast_logs.records
+        if isinstance(r.msg, dict) and r.msg.get("event") == "signup_reclaim_failed"
+    }
+    assert {f"account:{first.pk}", f"account:{second.pk}"} <= reclaim_items
     assert retention_error() == "items_failed:2"
 
 
