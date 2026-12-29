@@ -1,5 +1,6 @@
 import { signUpPath } from "../src/lib/chosen-plant";
 import { accessibilityViolations } from "./support/accessibility";
+import { paste } from "./support/coordinate-pastes";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -1164,4 +1165,51 @@ test("found-plant review shows refresh failure with retry while keeping older as
     await expect(errorBlock).toHaveCount(0);
     await expect(assumptions).toBeVisible();
     expect(previewCalls).toBe(3);
+});
+
+test("found-plant inline location editor pastes map URLs and updates the map verification link", async ({
+    page,
+}) => {
+    await openOnboarding(page);
+    await page
+        .getByRole("searchbox", { name: "Plant name or EIC code" })
+        .fill(HAMAL_EIC);
+    await page.getByRole("button", { name: /Hamal GES/ }).click();
+
+    await page
+        .getByRole("button", { name: "Change: Location", exact: true })
+        .click();
+
+    const latitude = page.getByLabel("Latitude (°)");
+    const longitude = page.getByLabel("Longitude (°)");
+    const mapLink = page.getByRole("link", {
+        name: "See on the map",
+        exact: true,
+    });
+    await expect(latitude).toBeVisible();
+    await expect(mapLink).toBeVisible();
+    await expect(mapLink).toHaveAttribute(
+        "href",
+        "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=16/39.0938/37.3327",
+    );
+    await expect(mapLink).toHaveAttribute("target", "_blank");
+    await expect(mapLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    expect(
+        await paste(
+            latitude,
+            "https://www.google.com/maps/place/Test/@37.7851,33.5891,14z/data=!8m2!3d37.7912345!4d33.5912345",
+        ),
+    ).toBe(true);
+    await expect(latitude).toHaveValue("37.791235");
+    await expect(longitude).toHaveValue("33.591235");
+    await expect(mapLink).toHaveAttribute(
+        "href",
+        "https://www.openstreetmap.org/?mlat=37.791235&mlon=33.591235#map=16/37.791235/33.591235",
+    );
+
+    await latitude.fill("");
+    await expect(mapLink).toBeHidden();
+    await latitude.fill("37.791235");
+    await expect(mapLink).toBeVisible();
 });

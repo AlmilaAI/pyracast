@@ -1,0 +1,10 @@
+.mapLinkRow {
+    grid-column: 1 / -1;
+    margin: calc(-1 * var(--space-3)) 0 var(--space-4);
+}
+
+.mapLink {
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+}

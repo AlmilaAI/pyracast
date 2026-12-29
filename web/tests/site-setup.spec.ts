@@ -1692,6 +1692,14 @@ for (const [edit, verify] of [
         await mockApi(page, { empty: true });
         await openWizard(page);
         await verify(page.getByLabel("Latitude (°)"));
+        if (edit === "composition") {
+            await expect(
+                page.getByRole("link", { name: "See on the map", exact: true }),
+            ).toHaveAttribute(
+                "href",
+                "https://www.openstreetmap.org/?mlat=41.0082&mlon=31#map=16/41.0082/31",
+            );
+        }
     });
 }
 
@@ -2037,3 +2045,136 @@ test("registration offers no new plant at an occupied location after a restore r
     await expect(offer.getByRole("button")).toHaveCount(0);
     await expect(offer).not.toContainText("Restoring a plant");
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`map URL paste and map verification link work in manual onboarding in ${language}`, async ({
+        page,
+        baseURL,
+    }) => {
+        const text = labels[language];
+        const decimal = language === "en" ? "." : ",";
+        const mapLinkName =
+            language === "tr" ? "Haritada gör" : "See on the map";
+        await mockApi(page, { empty: true });
+        await page
+            .context()
+            .addCookies([
+                { name: "pyracast_language", value: language, url: baseURL! },
+            ]);
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: text.addPlant, exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: text.manual, exact: true })
+            .click();
+
+        const latitude = page.getByLabel(text.latitude);
+        const longitude = page.getByLabel(text.longitude);
+        const mapLink = page.getByRole("link", {
+            name: mapLinkName,
+            exact: true,
+        });
+        await expect(latitude).toBeVisible();
+        await expect(mapLink).toBeHidden();
+
+        await latitude.fill(`39${decimal}0938`);
+        await expect(mapLink).toBeHidden();
+
+        expect(
+            await paste(
+                latitude,
+                "https://www.google.com/maps/place/Karap%C4%B1nar+GES/@37.7851,33.5891,14z/data=!3m1!4b1!4m6!3m5!1s0x1!8m2!3d37.7912345!4d33.5912345!16s%2Fg%2F11c",
+            ),
+        ).toBe(true);
+        await expect(latitude).toHaveValue(`37${decimal}791235`);
+        await expect(longitude).toHaveValue(`33${decimal}591235`);
+        await expect(mapLink).toBeVisible();
+        await expect(mapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=37.791235&mlon=33.591235#map=16/37.791235/33.591235",
+        );
+        await expect(mapLink).toHaveAttribute("target", "_blank");
+        await expect(mapLink).toHaveAttribute("rel", "noopener noreferrer");
+
+        await latitude.fill("91");
+        await expect(mapLink).toBeHidden();
+
+        expect(
+            await paste(
+                longitude,
+                "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=14/39.1200/37.4000",
+            ),
+        ).toBe(true);
+        await expect(latitude).toHaveValue(`39${decimal}0938`);
+        await expect(longitude).toHaveValue(`37${decimal}3327`);
+        await expect(mapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=16/39.0938/37.3327",
+        );
+
+        expect(
+            await paste(latitude, "https://example.com/@41.0082,28.9784,15z"),
+        ).toBe(true);
+        await expect(latitude).toHaveValue(`39${decimal}0938`);
+        await expect(longitude).toHaveValue(`37${decimal}3327`);
+    });
+
+    test(`map URL paste and map verification link work in location settings in ${language}`, async ({
+        page,
+        baseURL,
+    }) => {
+        const text = labels[language];
+        const decimal = language === "en" ? "." : ",";
+        const mapLinkName =
+            language === "tr" ? "Haritada gör" : "See on the map";
+        await mockApi(page, { empty: false });
+        await page
+            .context()
+            .addCookies([
+                { name: "pyracast_language", value: language, url: baseURL! },
+            ]);
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+        await page
+            .getByRole("button", { name: text.requestChange, exact: true })
+            .click();
+
+        const settingsLat = page.getByLabel(text.latitude);
+        const settingsLon = page.getByLabel(text.longitude);
+        const settingsMapLink = page.getByRole("link", {
+            name: mapLinkName,
+            exact: true,
+        });
+        await expect(settingsMapLink).toBeVisible();
+        await expect(settingsMapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=36.9&mlon=30.7#map=16/36.9/30.7",
+        );
+        await expect(settingsMapLink).toHaveAttribute("target", "_blank");
+        await expect(settingsMapLink).toHaveAttribute(
+            "rel",
+            "noopener noreferrer",
+        );
+
+        expect(
+            await paste(
+                settingsLat,
+                "https://maps.google.com/?q=38.4237,27.1428",
+            ),
+        ).toBe(true);
+        await expect(settingsLat).toHaveValue(`38${decimal}4237`);
+        await expect(settingsLon).toHaveValue(`27${decimal}1428`);
+        await expect(settingsMapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=38.4237&mlon=27.1428#map=16/38.4237/27.1428",
+        );
+
+        await settingsLon.fill("");
+        await expect(settingsMapLink).toBeHidden();
+        await settingsLon.fill(`27${decimal}5`);
+        await expect(settingsMapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=38.4237&mlon=27.5#map=16/38.4237/27.5",
+        );
+    });
+}

@@ -5,7 +5,7 @@ import { Field } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { ChoiceCards } from "./choice-cards";
-import { CoordinateField } from "./coordinate-field";
+import { CoordinateField, CoordinateMapLink } from "./coordinate-field";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import type {
     DraftAnswers,
@@ -95,6 +95,7 @@ export function CoordinateFields({
                     />
                 );
             })}
+            <CoordinateMapLink latitude={latitude} longitude={longitude} />
         </div>
     );
 }

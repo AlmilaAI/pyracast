@@ -12,11 +12,13 @@ import { decimalMark, formatStoredCoordinate } from "@/lib/format/number";
 import { Field } from "@/ui/form";
 import { useAnnounce } from "@/ui/live-region";
 import {
+    coordinateMapUrl,
     coordinatePair,
     coordinatePattern,
     pastedCoordinate,
     type CoordinateAxis,
 } from "./site-location";
+import styles from "./coordinate-field.module.css";
 
 const coordinateDraft = /^-?\d*(?:[.,]\d{0,6})?$/u;
 
@@ -102,7 +104,11 @@ function attachCoordinateEditing(
         "compositionend",
         () => {
             composing.current = false;
+            const before = field.value;
             finishEdit();
+            if (field.value !== before) {
+                field.dispatchEvent(new Event("input", { bubbles: true }));
+            }
         },
         options,
     );
@@ -207,5 +213,35 @@ export function CoordinateField({
             spellCheck={false}
             required
         />
+    );
+}
+
+export function MapLink({ href }: { href: string }) {
+    const t = useTranslations("PlantOnboarding");
+    return (
+        <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={styles.mapLink}
+        >
+            {t("seeOnMap")}
+        </a>
+    );
+}
+
+export function CoordinateMapLink({
+    latitude,
+    longitude,
+}: {
+    latitude: string;
+    longitude: string;
+}) {
+    const href = coordinateMapUrl(latitude, longitude);
+    if (!href) return null;
+    return (
+        <p className={styles.mapLinkRow}>
+            <MapLink href={href} />
+        </p>
     );
 }

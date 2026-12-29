@@ -9,8 +9,14 @@ import type { components } from "@/lib/schema";
 import { ActionForm, AsyncButton, Field, formText } from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { StatusTag } from "@/ui/vocabulary";
-import { CoordinateField } from "@/features/portfolio/coordinate-field";
-import { coordinateValue } from "@/features/portfolio/site-location";
+import {
+    CoordinateField,
+    CoordinateMapLink,
+} from "@/features/portfolio/coordinate-field";
+import {
+    canonicalCoordinate,
+    coordinateValue,
+} from "@/features/portfolio/site-location";
 
 type LocationRequest = components["schemas"]["LocationChangeOutput"];
 
@@ -122,6 +128,10 @@ function LocationRequestForm({
 }) {
     const t = useTranslations("RegionSettings");
     const refresh = useRefresh();
+    const [coords, setCoords] = useState({
+        latitude: String(canonicalCoordinate(region.latitude)),
+        longitude: String(canonicalCoordinate(region.longitude)),
+    });
     return (
         <ActionForm
             submit={t("submitLocationRequest")}
@@ -156,7 +166,21 @@ function LocationRequestForm({
                 }
             }}
         >
-            <div className="form-grid">
+            <div
+                className="form-grid"
+                onInput={(event) => {
+                    const target = event.target;
+                    if (!(target instanceof HTMLInputElement)) return;
+                    if (
+                        target.name === "latitude" ||
+                        target.name === "longitude"
+                    ) {
+                        const axis = target.name;
+                        const value = target.value;
+                        setCoords((current) => ({ ...current, [axis]: value }));
+                    }
+                }}
+            >
                 <CoordinateField
                     axis="latitude"
                     label={t("latitude")}
@@ -166,6 +190,10 @@ function LocationRequestForm({
                     axis="longitude"
                     label={t("longitude")}
                     defaultValue={region.longitude}
+                />
+                <CoordinateMapLink
+                    latitude={coords.latitude}
+                    longitude={coords.longitude}
                 />
                 <Field
                     label={t("reasonOptional")}

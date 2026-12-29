@@ -3,9 +3,11 @@ import { expect, test } from "@playwright/test";
 import {
     binnedAt,
     canonicalCoordinate,
+    coordinateMapUrl,
     coordinatePair,
     coordinatePattern,
     coordinateValue,
+    mapLinkUrl,
     pastedCoordinate,
     type CoordinateAxis,
     sameLocation,
@@ -64,6 +66,206 @@ test("a pasted text fills both coordinates only when it is a pair of coordinates
         expect(coordinatePair(paste.text), paste.text).toEqual(
             "pair" in paste ? paste.pair : null,
         );
+});
+
+test("pasted Google Maps and OpenStreetMap URLs extract validated coordinates with pin priority", () => {
+    const validUrls: readonly [string, readonly [string, string]][] = [
+        [
+            "https://www.google.com/maps/@39.0938,37.3327,15z",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://www.google.com.tr/maps/@39.0938,37.3327,15.5z",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://www.google.com/maps/@39.0938,37.3327,1200m/data=!3m1!1e3",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://www.google.com/maps/@39.0938,37.3327,3a,75y,90h,90t/data=!3m6!1e1",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://www.google.com/maps/@-33.8688,151.2093",
+            ["-33.8688", "151.2093"],
+        ],
+        [
+            "https://www.google.com/maps/place/@cafe/@39.0938,37.3327,16z",
+            ["39.0938", "37.3327"],
+        ],
+        ["https://maps.google.com/?q=39.0938,37.3327", ["39.0938", "37.3327"]],
+        [
+            "https://maps.google.com.tr/?q=39.0938,+37.3327",
+            ["39.0938", "37.3327"],
+        ],
+        ["https://maps.google.de/maps?q=loc:52.52,13.405", ["52.52", "13.405"]],
+        [
+            "https://www.google.com/maps/search/?api=1&query=39.0938%2C37.3327",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://maps.google.co.uk/?ll=51.5074,-0.1278&z=14",
+            ["51.5074", "-0.1278"],
+        ],
+        [
+            "https://www.google.com/maps?q=Karapinar+GES&ll=37.7851,33.5891",
+            ["37.7851", "33.5891"],
+        ],
+        [
+            "https://m.google.com/maps/place/Test/data=!8m2!3d37.7912345!4d33.5912345",
+            ["37.791235", "33.591235"],
+        ],
+        // Pin (!3d!4d) wins over viewport (@) on Google Maps place URLs.
+        [
+            "https://www.google.com/maps/place/Karap%C4%B1nar+GES/@37.7851,33.5891,14z/data=!3m1!4b1!4m6!3m5!1s0x14d6237b!8m2!3d37.7912345!4d33.5912345!16s%2Fg%2F11c?entry=ttu",
+            ["37.791235", "33.591235"],
+        ],
+        // Non-pin 3D camera !3d followed by !2m falls back to @ viewport.
+        [
+            "https://www.google.com/maps/place/Test/@37.7851,33.5891,14z/data=!1d1200!2d33.5891!3d37.7851!2m3!1f0",
+            ["37.7851", "33.5891"],
+        ],
+        // Explicit ?q= pin wins over @ viewport.
+        [
+            "https://www.google.com/maps/@37.7851,33.5891,14z?q=37.7912,33.5912",
+            ["37.7912", "33.5912"],
+        ],
+        [
+            "https://www.google.com/maps?data=!3d37.7912!4d33.5912",
+            ["37.7912", "33.5912"],
+        ],
+        [
+            "https://www.google.com/maps/@37.7851,33.5891,14z?data=%213d39%214d37",
+            ["39", "37"],
+        ],
+        ["https://www.google.com/maps?q=39,37&note=!3d41!4d29", ["39", "37"]],
+        [
+            "https://www.google.com/maps/place/Shop!3d41!4d29/@37.7851,33.5891,14z",
+            ["37.7851", "33.5891"],
+        ],
+        [
+            "https://www.google.com/maps/@37.7851,33.5891,14z?q=Konya,+Turkey",
+            ["37.7851", "33.5891"],
+        ],
+        [
+            "https://maps.google.com/@39.0938,37.3327,15z",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://www.openstreetmap.org/way/12345#map=18/39.0938/37.3327",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "  HTTPS://google.com/maps/@89.9999999,-179.9999999,15z  ",
+            ["90", "-180"],
+        ],
+        ["https://maps.google.com/?q=90.0000000,-180.0000000", ["90", "-180"]],
+        ["https://maps.google.com/?q=-0.0000001,0", ["0", "0"]],
+        // OpenStreetMap formats.
+        [
+            "https://www.openstreetmap.org/#map=16/39.0938/37.3327",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://www.openstreetmap.org/#map=16.5/39.0938/37.3327&layers=N",
+            ["39.0938", "37.3327"],
+        ],
+        [
+            "https://openstreetmap.org/node/12345#map=19/-33.8688126/151.2092955",
+            ["-33.868813", "151.209296"],
+        ],
+        [
+            "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327",
+            ["39.0938", "37.3327"],
+        ],
+        // Marker (mlat/mlon) wins over viewport (#map=) on OpenStreetMap URLs.
+        [
+            "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=14/39.1200/37.4000",
+            ["39.0938", "37.3327"],
+        ],
+        ["https://osm.org/#map=16/41/29", ["41", "29"]],
+    ];
+    for (const [url, expected] of validUrls)
+        expect(coordinatePair(url), url).toEqual(expected);
+});
+
+test("invalid, out-of-range, partial, non-map, and large adversarial URLs are rejected quickly", () => {
+    const invalidUrls: readonly string[] = [
+        "https://example.com/@39.0938,37.3327,15z",
+        "https://example.com/?q=39.0938,37.3327",
+        "https://example.com/#map=16/39.0938/37.3327",
+        "https://google.evil.com/maps/@39.0938,37.3327,15z",
+        "https://evil.google.com/maps/@39.0938,37.3327,15z",
+        "https://maps.google.com.evil.com/?q=39.0938,37.3327",
+        "https://evil-openstreetmap.org/#map=16/39.0938/37.3327",
+        "https://openstreetmap.org.evil.com/?mlat=39.0938&mlon=37.3327",
+        "https://www.google.com/search?q=39.0938,37.3327",
+        "https://www.google.com/maps-other/@39.0938,37.3327,15z",
+        "https://maps.app.goo.gl/abc123",
+        "https://maps.google.com@evil.com/@39.0938,37.3327,15z",
+        "https://maps.google.com:8443/?q=39.0938,37.3327",
+        "javascript:alert(1)//@39.0938,37.3327",
+        "file:///maps/@39.0938,37.3327,15z",
+        "https://www.google.com/maps/@91.0,37.3327,15z",
+        "https://www.google.com/maps/@90.0000001,37.3327,15z",
+        "https://www.google.com/maps/@39.0938,180.0000001,15z",
+        "https://www.google.com/maps/@39.0938,-181,15z",
+        "https://www.google.com/maps/@39.0938",
+        "https://www.google.com/maps/@39.0938,37.3327,",
+        "https://www.google.com/maps/@39.0938,37.3327,notzoom",
+        "https://maps.google.com/?q=39.0938",
+        "https://maps.google.com/?q=39.0938,37.3327,15",
+        "https://maps.google.com/?q=39.0938,37.3327abc",
+        "https://maps.google.com/?q=%2B39.0938,37.3327",
+        "https://maps.google.com/?q=039.0938,37.3327",
+        "https://maps.google.com/?q=NaN,37.3327",
+        "https://maps.google.com/?q=Infinity,37.3327",
+        "https://www.google.com/maps/place/Test/data=!3d90.1!4d37.3327",
+        // Invalid explicit pin or coordinate query does not silently fall back to viewport center.
+        "https://www.google.com/maps/place/Test/@37.7851,33.5891,14z/data=!8m2!3d95.0!4d33.5912",
+        "https://www.google.com/maps/@37.7851,33.5891,14z?q=95,33.5912",
+        "https://www.google.com/maps/@37.7851,33.5891,14z?query=95,33.5912",
+        "https://www.google.com/maps/@37.7851,33.5891,14z?q=loc:95,33.5912",
+        "https://maps.google.zz/?q=39,37",
+        "https://maps.google.com/search?q=39,37",
+        "https://www.openstreetmap.org/login?mlat=39&mlon=37",
+        "https://maps.google.com/?q=3\t9,37",
+        "https://maps.google.com/?q=3\n9,37",
+        "https://www.openstreetmap.org/?mlat=39.0938",
+        "https://www.openstreetmap.org/?mlon=37.3327",
+        "https://www.openstreetmap.org/?mlat=39.0938#map=16/39.0938/37.3327",
+        "https://www.openstreetmap.org/?mlat=91&mlon=37#map=16/39.0938/37.3327",
+        "https://www.openstreetmap.org/?mlat=39,0938&mlon=37,3327",
+        "https://www.openstreetmap.org/#map=16/39.0938",
+        "https://www.openstreetmap.org/#map=16/39.0938/181",
+        "https://www.openstreetmap.org/#map=abc/39.0938/37.3327",
+        "https://www.openstreetmap.org/#map=16/39.0938/37.3327/extra",
+        "https://www.openstreetmap.org/#map=/39.0938/37.3327",
+        "https://www.google.com/maps/place/" + "!3d".repeat(50_000),
+        "https://www.google.com/maps/@" + "1,".repeat(50_000),
+        "https://www.google.com/maps/" + "a/".repeat(50_000),
+        "https://maps.google.com/?q=" + "1,".repeat(50_000),
+        "https://www.openstreetmap.org/#map=16/90." +
+            "0".repeat(50_000) +
+            "1/37.3327",
+    ];
+    const start = performance.now();
+    for (const url of invalidUrls)
+        expect(coordinatePair(url), url.slice(0, 80)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(1000);
+});
+
+test("mapLinkUrl and coordinateMapUrl format canonical OpenStreetMap verification links only for valid coordinates", () => {
+    expect(mapLinkUrl(39.0938126, 37.3327124)).toBe(
+        "https://www.openstreetmap.org/?mlat=39.093813&mlon=37.332712#map=16/39.093813/37.332712",
+    );
+    expect(coordinateMapUrl("39,0938", "37,3327")).toBe(
+        "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=16/39.0938/37.3327",
+    );
+    expect(coordinateMapUrl("39.0938", "")).toBeNull();
+    expect(coordinateMapUrl("91", "37.3327")).toBeNull();
+    expect(coordinateMapUrl("39.0938", "181")).toBeNull();
 });
 
 test("a pasted text that is no pair is one coordinate or refused by its axis", () => {
