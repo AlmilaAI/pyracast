@@ -4251,6 +4251,123 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/market-clock/": {
+            "get": {
+                "operationId": "tenants_regions_plants_forecast_market_clock_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MarketClockOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/return-hours/": {
             "get": {
                 "operationId": "tenants_regions_plants_forecast_return_hours_retrieve",
@@ -9843,6 +9960,18 @@
                     "present"
                 ]
             },
+            "CauseEnum": {
+                "enum": [
+                    "weather_update",
+                    "outage_edit",
+                    "export_limit",
+                    "both",
+                    "unchanged",
+                    "missing_morning"
+                ],
+                "type": "string",
+                "description": "* `weather_update` - weather_update\n* `outage_edit` - outage_edit\n* `export_limit` - export_limit\n* `both` - both\n* `unchanged` - unchanged\n* `missing_morning` - missing_morning"
+            },
             "CertaintyEnum": {
                 "enum": ["required", "possible"],
                 "type": "string",
@@ -13097,6 +13226,243 @@
                     }
                 },
                 "required": ["token"]
+            },
+            "MarketClockGateOutput": {
+                "type": "object",
+                "properties": {
+                    "closes_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "open": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["closes_at", "open"]
+            },
+            "MarketClockGatesOutput": {
+                "type": "object",
+                "properties": {
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "standard_schedule": {
+                        "type": "boolean"
+                    },
+                    "gop": {
+                        "$ref": "#/components/schemas/MarketClockGateOutput"
+                    },
+                    "kgup": {
+                        "$ref": "#/components/schemas/MarketClockGateOutput"
+                    },
+                    "last_plan_update": {
+                        "$ref": "#/components/schemas/MarketClockGateOutput"
+                    }
+                },
+                "required": [
+                    "gop",
+                    "kgup",
+                    "last_plan_update",
+                    "standard_schedule",
+                    "timezone"
+                ]
+            },
+            "MarketClockHourOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "morning_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "latest_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "delta_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "cause": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/CauseEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "plan_update_closes_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "plan_update_open": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "cause",
+                    "delta_mwh",
+                    "end",
+                    "latest_mwh",
+                    "morning_mwh",
+                    "plan_update_closes_at",
+                    "plan_update_open",
+                    "start"
+                ]
+            },
+            "MarketClockOutput": {
+                "type": "object",
+                "properties": {
+                    "plant_id": {
+                        "type": "integer"
+                    },
+                    "date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "as_of": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "measurement_basis": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MeasurementBasisEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
+                    "unavailable_reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockOutputUnavailableReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "forecasts_off_since": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "morning": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockSnapshotOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "latest": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockSnapshotOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "cause": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/CauseEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "gates": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockGatesOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MarketClockHourOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "as_of",
+                    "cause",
+                    "date",
+                    "display_units",
+                    "forecasts_off_since",
+                    "gates",
+                    "hours",
+                    "latest",
+                    "measurement_basis",
+                    "morning",
+                    "plant_id",
+                    "timezone",
+                    "unavailable_reason"
+                ]
+            },
+            "MarketClockOutputUnavailableReasonEnum": {
+                "enum": [
+                    "configuration_unavailable",
+                    "forecast_unavailable",
+                    "forecasts_off"
+                ],
+                "type": "string",
+                "description": "* `configuration_unavailable` - configuration_unavailable\n* `forecast_unavailable` - forecast_unavailable\n* `forecasts_off` - forecasts_off"
+            },
+            "MarketClockSnapshotOutput": {
+                "type": "object",
+                "properties": {
+                    "issued_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "provisional_record_days": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "outage_adjusted": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "issued_at",
+                    "outage_adjusted",
+                    "provisional_record_days",
+                    "updated_at"
+                ]
             },
             "MarketCodeOutput": {
                 "type": "object",

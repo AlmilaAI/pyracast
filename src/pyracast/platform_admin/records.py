@@ -505,6 +505,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "regions/plants/export"): gettext_lazy("Plant data spreadsheet"),
     ("GET", "regions/plants/forecast"): gettext_lazy("Forecast"),
     ("GET", "regions/plants/forecast/export"): gettext_lazy("Forecast spreadsheet"),
+    ("GET", "regions/plants/forecast/market-clock"): gettext_lazy("Market-clock forecast delta"),
     ("GET", "regions/plants/forecast/return-hours"): gettext_lazy("Forecast return hours"),
     ("GET", "regions/plants/outage-candidates"): gettext_lazy("Possible outages"),
     ("GET", "regions/plants/outages"): gettext_lazy("Outages"),

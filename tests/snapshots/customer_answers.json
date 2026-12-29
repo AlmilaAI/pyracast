@@ -2244,6 +2244,50 @@
           "message": "The requested item was not found."
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/forecast/market-clock/?date=2026-11-09": [
+        200,
+        {
+          "as_of": "2026-11-09T13:00:00Z",
+          "cause": null,
+          "date": "2026-11-09",
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "forecasts_off_since": null,
+          "gates": {
+            "gop": {
+              "closes_at": "2026-11-08T09:30:00Z",
+              "open": false
+            },
+            "kgup": {
+              "closes_at": "2026-11-08T12:30:00Z",
+              "open": false
+            },
+            "last_plan_update": {
+              "closes_at": "2026-11-09T19:30:00Z",
+              "open": true
+            },
+            "standard_schedule": true,
+            "timezone": "Europe/Istanbul"
+          },
+          "hours": [],
+          "latest": null,
+          "measurement_basis": "net_export",
+          "morning": null,
+          "plant_id": 1,
+          "timezone": "Europe/Istanbul",
+          "unavailable_reason": "forecast_unavailable"
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/return-hours/?date=2026-11-09": [
         200,
         {
@@ -5822,6 +5866,50 @@
         {
           "code": "not_found",
           "message": "The requested item was not found."
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/forecast/market-clock/?date=2026-11-09": [
+        200,
+        {
+          "as_of": "2026-11-09T13:00:00Z",
+          "cause": null,
+          "date": "2026-11-09",
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "forecasts_off_since": null,
+          "gates": {
+            "gop": {
+              "closes_at": "2026-11-08T09:30:00Z",
+              "open": false
+            },
+            "kgup": {
+              "closes_at": "2026-11-08T12:30:00Z",
+              "open": false
+            },
+            "last_plan_update": {
+              "closes_at": "2026-11-09T19:30:00Z",
+              "open": true
+            },
+            "standard_schedule": true,
+            "timezone": "Europe/Istanbul"
+          },
+          "hours": [],
+          "latest": null,
+          "measurement_basis": "net_export",
+          "morning": null,
+          "plant_id": 1,
+          "timezone": "Europe/Istanbul",
+          "unavailable_reason": "forecast_unavailable"
         }
       ],
       "/api/tenants/1/regions/1/plants/1/forecast/return-hours/?date=2026-11-09": [

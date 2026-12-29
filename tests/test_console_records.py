@@ -462,6 +462,12 @@ VISIT_ACTIVITY = (
     ("GET", "regions/plants/forecast/export", "Forecast spreadsheet", "Tahmin tablosu"),
     (
         "GET",
+        "regions/plants/forecast/market-clock",
+        "Market-clock forecast delta",
+        "Piyasa saati tahmin fark\u0131",
+    ),
+    (
+        "GET",
         "regions/plants/forecast/return-hours",
         "Forecast return hours",
         "Tahmin dönüş saatleri",
