@@ -365,7 +365,8 @@ class SharedBase:
             path = chain.sun_path(site, starts)
             _freeze_arrays(path.elevation, path.azimuth)
             self._solar = replace(stored, sun_path=path)
-        return path.over(slice(stop))
+        sliced = path.over(slice(stop))
+        return replace(sliced, altitude_m=site.altitude_m)
 
     def level_fits(self, world: World, power: FloatArray) -> LevelFits:
         key = _fit_key(world, power)

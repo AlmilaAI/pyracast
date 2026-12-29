@@ -12,6 +12,7 @@ from pyracast.forecast_method.contract import (
     ChainMatrices,
     DatedFacts,
     DatedLayout,
+    DayForecast,
     FixedMount,
     FloatArray,
     Member,
@@ -38,7 +39,7 @@ from pyracast.shared_correction.repaired_base import (
     SharedBase,
     YearBase,
 )
-from pyracast.shared_correction.version import base_forecast
+from pyracast.shared_correction.version import BasedDay, base_forecast
 from tests.support.open_blend import with_layouts
 from tests.support.shared_correction import (
     AC_MW,
@@ -89,6 +90,7 @@ def _assert_base_day_equal(left: BaseDay | None, right: BaseDay | None) -> None:
         return
     assert np.array_equal(left.power_mw, right.power_mw, equal_nan=True)
     assert np.array_equal(left.blend_mw, right.blend_mw, equal_nan=True)
+    assert np.array_equal(left.uncapped_mw, right.uncapped_mw, equal_nan=True)
     assert np.array_equal(left.compared, right.compared)
     assert np.array_equal(left.low_sun, right.low_sun)
     assert left.similar_hours == right.similar_hours
@@ -434,6 +436,18 @@ def _assert_geometry_matches_fresh(shared_record: BaseRecord, fresh_record: Base
     )
 
 
+def _assert_day_forecast_equal(got: DayForecast, expected: DayForecast) -> None:
+    assert type(got) is type(expected)
+    assert got == expected
+    got_uncapped = got.uncapped_mw if isinstance(got, BasedDay) else None
+    exp_uncapped = expected.uncapped_mw if isinstance(expected, BasedDay) else None
+    assert (got_uncapped is None) == (exp_uncapped is None)
+    if got_uncapped is not None and exp_uncapped is not None:
+        assert got_uncapped.dtype == exp_uncapped.dtype
+        assert got_uncapped.shape == exp_uncapped.shape
+        assert got_uncapped.tobytes() == exp_uncapped.tobytes()
+
+
 def _assert_record_outputs_equal(
     shared_record: BaseRecord,
     fresh_record: BaseRecord,
@@ -467,12 +481,18 @@ def _assert_record_outputs_equal(
             assert got_m.shape == exp_m.shape
             assert got_m.tobytes() == exp_m.tobytes()
 
-    assert base_forecast(shared_record, target) == base_forecast(fresh_record, target)
+    got_base = base_forecast(shared_record, target)
+    exp_base = base_forecast(fresh_record, target)
+    _assert_day_forecast_equal(got_base, exp_base)
+    assert isinstance(got_base, BasedDay)
+    assert got_base.uncapped_mw is not None
     for version in (OPEN_BLEND_V6, OPEN_BLEND_V7):
         got_day = centre_forecast(version, shared_record, centre, target)
         exp_day = centre_forecast(version, fresh_record, centre, target)
-        assert got_day == exp_day
+        _assert_day_forecast_equal(got_day, exp_day)
         assert got_day.status == "issued"
+        assert isinstance(got_day, BasedDay)
+        assert got_day.uncapped_mw is not None
 
 
 def _pure_centre_weather(site: Site, first_day: date, last_day: date) -> CentreWeather:
@@ -660,31 +680,55 @@ def test_shared_solar_geometry_rejects_site_timestamp_gap_shifted_start_and_bad_
     diff_lat_in, _ = _pair_inputs(history_days=10, site=diff_lat_site)
     diff_lon_in, _ = _pair_inputs(history_days=10, site=diff_lon_site)
 
-    fresh_records = [
-        BaseRecord(inp) for inp in (ahead_in, shifted_in, diff_alt_in, diff_lat_in, diff_lon_in)
+    base_fresh = BaseRecord(ahead_in)
+    _ = base_fresh.sun_path
+    variant_pairs = [
+        (shifted_in, BaseRecord(shifted_in)),
+        (diff_alt_in, BaseRecord(diff_alt_in)),
+        (diff_lat_in, BaseRecord(diff_lat_in)),
+        (diff_lon_in, BaseRecord(diff_lon_in)),
     ]
-    for rec in fresh_records:
-        _ = rec.sun_path
+    for _, fresh_rec in variant_pairs:
+        _ = fresh_rec.sun_path
 
+    # Test each single-field difference against a fresh SharedBase primed with ahead_in so only
+    # one key component (start date, altitude_m, latitude, or longitude) changes at a time.
     calls = _spy_spa(monkeypatch)
-    shared = SharedBase()
-    for idx, (inp, fresh_rec) in enumerate(
-        zip(
-            (ahead_in, shifted_in, diff_alt_in, diff_lat_in, diff_lon_in),
-            fresh_records,
-            strict=True,
-        ),
-        start=1,
-    ):
-        shared_rec = BaseRecord(inp, shared=shared)
-        _assert_geometry_matches_fresh(shared_rec, fresh_rec)
-        assert len(calls) == 3 * idx
+    for variant_in, fresh_rec in variant_pairs:
+        calls.clear()
+        isolated_shared = SharedBase()
+        primed_rec = BaseRecord(ahead_in, shared=isolated_shared)
+        _assert_geometry_matches_fresh(primed_rec, base_fresh)
+        assert len(calls) == 3
+        variant_rec = BaseRecord(variant_in, shared=isolated_shared)
+        _assert_geometry_matches_fresh(variant_rec, fresh_rec)
+        assert len(calls) == 6
 
     # Confirm different elevation and different coordinates actually produce distinct geometry.
-    base_fresh, _, alt_fresh, lat_fresh, lon_fresh = fresh_records
+    _, alt_fresh = variant_pairs[1]
+    _, lat_fresh = variant_pairs[2]
+    _, lon_fresh = variant_pairs[3]
     assert base_fresh.sun_path.elevation.tobytes() != alt_fresh.sun_path.elevation.tobytes()
     assert base_fresh.sun_path.elevation.tobytes() != lat_fresh.sun_path.elevation.tobytes()
     assert base_fresh.sun_path.azimuth.tobytes() != lon_fresh.sun_path.azimuth.tobytes()
+
+    # Signed zero in Site.altitude_m (+0.0 vs -0.0) reuses SPA geometry while preserving signbit.
+    pos_zero_site = Site(SITE.latitude, SITE.longitude, 0.0)
+    neg_zero_site = Site(SITE.latitude, SITE.longitude, -0.0)
+    pos_zero_in, _ = _pair_inputs(history_days=10, site=pos_zero_site)
+    neg_zero_in, _ = _pair_inputs(history_days=10, site=neg_zero_site)
+    pos_zero_fresh, neg_zero_fresh = BaseRecord(pos_zero_in), BaseRecord(neg_zero_in)
+    _ = pos_zero_fresh.sun_path, neg_zero_fresh.sun_path
+    calls.clear()
+    signed_zero_shared = SharedBase()
+    pos_zero_shared = BaseRecord(pos_zero_in, shared=signed_zero_shared)
+    neg_zero_shared = BaseRecord(neg_zero_in, shared=signed_zero_shared)
+    _assert_geometry_matches_fresh(pos_zero_shared, pos_zero_fresh)
+    assert len(calls) == 3
+    _assert_geometry_matches_fresh(neg_zero_shared, neg_zero_fresh)
+    assert len(calls) == 3
+    assert bool(np.signbit(pos_zero_shared.sun_path.altitude_m)) is False
+    assert bool(np.signbit(neg_zero_shared.sun_path.altitude_m)) is True
 
     # Gap in timestamps: strictly increasing valid UTC hour starts with one hour omitted must miss.
     shared_direct = SharedBase()
@@ -693,6 +737,11 @@ def test_shared_solar_geometry_rejects_site_timestamp_gap_shifted_start_and_bad_
     daylight_full, mid_full = shared_direct.hour_sun(SITE, mutable_starts)
     path_full = shared_direct.sun_path(SITE, mutable_starts)
     assert len(calls) == 3
+    assert shared_direct._solar is not None
+    assert shared_direct._solar.starts.base is None
+    assert shared_direct._solar.starts.flags.writeable is False
+    with pytest.raises(ValueError, match="read-only"):
+        shared_direct._solar.starts[0] = mutable_starts[0]
     # Mutating caller's input starts array afterwards must not corrupt cached starts.
     saved_first = mutable_starts[0]
     mutable_starts[0] = mutable_starts[0] - np.timedelta64(24, "h")
@@ -861,3 +910,14 @@ def test_shared_solar_geometry_preserves_outputs_across_meter_capacity_layout_an
     base_tomorrow = base_forecast(baseline, TOMORROW)
     for varied in ("meter", "provisional_ahead", "ac", "dc", "layout"):
         assert base_forecast(shared_by_name[varied], TOMORROW) != base_tomorrow
+
+    # Also verify non-issued base_forecast (where uncapped_mw is None) reuses geometry cleanly.
+    no_meter_in = replace(ahead_in, meter=())
+    calls_before_refusal = len(shared_calls)
+    no_meter_shared = BaseRecord(no_meter_in, shared=shared)
+    got_refusal = base_forecast(no_meter_shared, TOMORROW)
+    assert len(shared_calls) == calls_before_refusal
+    exp_refusal = base_forecast(BaseRecord(no_meter_in), TOMORROW)
+    _assert_day_forecast_equal(got_refusal, exp_refusal)
+    assert got_refusal.status == "short_meter_history"
+    assert not isinstance(got_refusal, BasedDay)
