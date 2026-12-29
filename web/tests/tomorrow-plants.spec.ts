@@ -761,3 +761,102 @@ for (const language of ["en", "tr"] as const)
         await page.clock.fastForward(SETTLED_BEAT_MS);
         await expect(previousLine).toHaveCount(0);
     });
+
+test("mixed measurement bases stay separate in the all-plants download while keeping suspended and previous plants visible", async ({
+    page,
+}) => {
+    const withBasis = (
+        id: number,
+        name: string,
+        basis: Schemas["MeasurementBasisEnum"],
+        change: Partial<Site> = {},
+    ): Site =>
+        site(id, name, {
+            ...change,
+            plant: {
+                ...plant,
+                id: id + 10,
+                name,
+                current_configuration: {
+                    ...plant.current_configuration,
+                    measurement_basis: basis,
+                },
+                parameters: {
+                    ...plant.parameters,
+                    measurement_basis: basis,
+                },
+            },
+        });
+    const sites = [
+        withBasis(11, "East", "net_export"),
+        withBasis(12, "Roof", "ac_generation"),
+        withBasis(13, "Stopped", "net_export", {
+            status: "suspended",
+            attention: "suspended",
+        }),
+    ];
+    const replies = new Map<number, Reply>([
+        [11, forecast([6])],
+        [12, forecast([4], update("updating", null, true))],
+    ]);
+    const { listed } = await serve(page, sites, replies);
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toHaveText("Tomorrow 6.00 MWh · 09:15");
+    await expect(line(page, "Roof")).toHaveText(
+        "Tomorrow 4.00 MWh · 09:15 · Updating",
+    );
+    const saved = async () => {
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: FILE }).click();
+        return download;
+    };
+
+    const withSuspended = await saved();
+    expect(await downloadedRows(withSuspended)).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof · previous forecast · Inverter output (MWh)",
+            "Stopped · Energy delivered to the grid (MWh)",
+            "Energy delivered to the grid · Total (MWh)",
+            "Inverter output · Total · includes a previous forecast (MWh)",
+        ],
+        ["2026-11-11", "09:00", "10:00", 6, 4, "No forecast", null, 4],
+    ]);
+    const suspendedAbout = await downloadedPairs(withSuspended, "About");
+    expect(suspendedAbout).not.toHaveProperty(
+        "Energy delivered to the grid · Total (MWh)",
+    );
+    expect(suspendedAbout).toMatchObject({
+        "East · Energy delivered to the grid (MWh)": 6,
+        "Roof · previous forecast · Inverter output (MWh)": 4,
+        "Inverter output · Total · includes a previous forecast (MWh)": 4,
+    });
+
+    // Once all plants in both bases have fresh forecasts, both basis totals stay separate (6 and 4, never 10).
+    listed.sites = sites.slice(0, 2);
+    replies.set(12, forecast([4], update("updated", "2026-11-10T12:00:00Z")));
+    await page.clock.fastForward(SETTLED_BEAT_MS);
+    await expect(line(page, "Roof")).toHaveText("Tomorrow 4.00 MWh · 15:00");
+    const complete = await saved();
+    expect(await downloadedRows(complete)).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof · Inverter output (MWh)",
+            "Energy delivered to the grid · Total (MWh)",
+            "Inverter output · Total (MWh)",
+        ],
+        ["2026-11-11", "09:00", "10:00", 6, 4, 6, 4],
+    ]);
+    expect(await downloadedPairs(complete, "About")).toMatchObject({
+        "East · Energy delivered to the grid (MWh)": 6,
+        "Roof · Inverter output (MWh)": 4,
+        "Energy delivered to the grid · Total (MWh)": 6,
+        "Inverter output · Total (MWh)": 4,
+    });
+});

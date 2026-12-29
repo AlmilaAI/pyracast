@@ -1,7 +1,10 @@
 import { dayTotal, forecastHours } from "@/features/forecast/day-forecast";
 import type { Forecast, Plant, Site, Tenant } from "@/lib/api";
 import type { TurnRead } from "@/lib/api/reads-in-turn";
-import { plantsForecastExport, type PlantHours } from "@/lib/exports";
+import {
+    plantsForecastExport,
+    type PlantHours,
+} from "@/lib/plants-forecast-export";
 import { disambiguatedLabel } from "@/lib/identity";
 import { siteName } from "./portfolio-search";
 import type { TomorrowReads } from "./tomorrow";
@@ -57,6 +60,13 @@ export function tomorrowSheet(
                 const isProvisional =
                     hasFigures && read?.data?.provisional_record_days != null;
                 const isPrevious = hasPreviousForecast(read, stalled);
+                const measurementBasis =
+                    (hasFigures
+                        ? read?.data?.forecast_basis?.measurement_basis
+                        : null) ??
+                    site.plant.current_configuration?.measurement_basis ??
+                    site.plant.parameters?.measurement_basis ??
+                    null;
                 return {
                     name: [
                         name,
@@ -64,6 +74,7 @@ export function tomorrowSheet(
                         ...(isPrevious ? [previous] : []),
                     ].join(" · "),
                     displayUnits: site.plant.display_units,
+                    measurementBasis,
                     hours,
                     dayTotalMwh: total?.kind === "total" ? total.energy : null,
                     provisional: isProvisional,
