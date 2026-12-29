@@ -307,7 +307,6 @@ class DomainError(ValidationError):
         field: str | None = None,
         status: int | None = None,
         retry_after: int | None = None,
-        authenticate: str | None = None,
         details: Mapping[str, object] | None = None,
     ) -> None:
         super().__init__(MESSAGES[code] if message is None else message, code=code)
@@ -318,8 +317,6 @@ class DomainError(ValidationError):
             self.status = status
         if retry_after is not None:
             self.retry_after = retry_after
-        if authenticate is not None:
-            self.authenticate = authenticate
 
 
 class ConflictError(DomainError):
