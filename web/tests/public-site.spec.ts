@@ -11,6 +11,10 @@ import {
 } from "../src/lib/clipping-lab-metadata";
 import { eu15Path, eu15Updated } from "../src/lib/eu15-metadata";
 import {
+    forecastFilePath,
+    forecastFileUpdated,
+} from "../src/lib/forecast-file-metadata";
+import {
     methodologyPath,
     methodologyUpdated,
 } from "../src/lib/methodology-metadata";
@@ -378,6 +382,10 @@ test("search discovery contains only public canonical pages", async ({
         {
             loc: `https://pyracast.app${clippingLabPath}`,
             lastmod: clippingLabUpdated,
+        },
+        {
+            loc: `https://pyracast.app${forecastFilePath}`,
+            lastmod: forecastFileUpdated,
         },
         {
             loc: `https://pyracast.app${eu15Path}`,
