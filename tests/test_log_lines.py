@@ -840,13 +840,17 @@ def test_console_renderer_only_activates_with_debug_and_console_env(
 ) -> None:
     monkeypatch.setenv("PYRACAST_DEBUG", "0")
     monkeypatch.setenv("PYRACAST_LOG_FORMAT", "console")
+    off_settings = run_path(str(Path(project_settings.__file__)))["LOGGING"]
+    assert off_settings["formatters"]["structured"]["console"] is False
     json_formatter = StructuredLineFormatter()
     parsed = _parse_line(json_formatter.format(warning("check")))
     assert parsed["event"] == "check"
 
     monkeypatch.setenv("PYRACAST_DEBUG", "1")
     monkeypatch.setenv("PYRACAST_LOG_FORMAT", "console")
-    console_formatter = StructuredLineFormatter()
+    on_settings = run_path(str(Path(project_settings.__file__)))["LOGGING"]
+    assert on_settings["formatters"]["structured"]["console"] is True
+    console_formatter = StructuredLineFormatter(console=True)
     rendered = console_formatter.format(warning("hello console"))
     assert "hello console" in rendered
     assert "{" not in rendered
@@ -863,6 +867,29 @@ def test_excepthooks_log_safely_and_preserve_interrupts(
 
     _excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)
     assert seen_interrupt == [KeyboardInterrupt]
+
+    # Django CLI/config exits emit one sanitized line on stderr without a raw traceback.
+    from django.core.exceptions import ImproperlyConfigured
+    from django.core.management.base import CommandError
+
+    stderr_buf = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stderr_buf)
+    _excepthook(
+        CommandError,
+        CommandError("Failed dispatch phase(s): probe\npassword=CANARY_CLI"),
+        None,
+    )
+    _excepthook(
+        ImproperlyConfigured,
+        ImproperlyConfigured("Set PYRACAST_RABBITMQ_URL; missing"),
+        None,
+    )
+    cli_lines = stderr_buf.getvalue().splitlines()
+    assert cli_lines == [
+        "CommandError: Failed dispatch phase(s): probe password=[redacted]",
+        "ImproperlyConfigured: Set PYRACAST_RABBITMQ_URL; missing",
+    ]
+    assert "CANARY_CLI" not in stderr_buf.getvalue()
 
     try:
         raise RuntimeError("CANARY_UNCAUGHT")

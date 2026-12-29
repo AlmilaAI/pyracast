@@ -671,10 +671,12 @@ def defect_logged(caplog: pytest.LogCaptureFixture, key: str) -> None:
     [logged] = [record for record in caplog.records if record.name == "pyracast.api"]
     assert logged.levelno == logging.ERROR
     assert logged.exc_info is None
-    message = logged.getMessage()
-    assert "error_type=KeyError" in message
-    assert "frames=" in message
-    assert key not in message
+    payload = logged.msg
+    assert isinstance(payload, dict)
+    assert payload["event"] == "api_server_error"
+    assert payload["error_type"] == "KeyError"
+    assert payload["frames"]
+    assert key not in str(payload)
 
 
 STORED_TEXT = "09.11.2026 09:15"

@@ -478,13 +478,17 @@ if PYRACAST_OUTREACH_FROM_EMAIL and all(_outreach_credential.values()):
 # A command run through `docker compose exec` writes to its own stream, which the log driver
 # never sees; deployments point this at PID 1's stdout so every security line is shipped.
 _security_log_path = os.environ.get("PYRACAST_SECURITY_LOG_PATH")
+_log_console = DEBUG and os.environ.get("PYRACAST_LOG_FORMAT") == "console"
 LOGGING_CONFIG = "pyracast.log_lines.configure"
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
         "standard": {"class": "pyracast.log_lines.LineFormatter", "format": LINE_FORMAT},
-        "structured": {"class": "pyracast.log_lines.StructuredLineFormatter"},
+        "structured": {
+            "class": "pyracast.log_lines.StructuredLineFormatter",
+            "console": _log_console,
+        },
     },
     "handlers": {
         # stdout belongs to what a command prints, such as the health check's JSON document.

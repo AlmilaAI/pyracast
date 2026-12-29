@@ -324,11 +324,12 @@ def fit_json_budget(body: dict[str, Any], primary_key: str, budget: int) -> str:
     return _minimal_json(primary_key, original_primary, budget)
 
 
-def _use_console_renderer() -> bool:
-    return (
-        os.environ.get("PYRACAST_DEBUG") == "1"
-        and os.environ.get("PYRACAST_LOG_FORMAT") == "console"
-    )
+_CLI_EXIT_EXCEPTIONS = frozenset(
+    {
+        ("django.core.management.base", "CommandError"),
+        ("django.core.exceptions", "ImproperlyConfigured"),
+    }
+)
 
 
 class LineFormatter(logging.Formatter):
@@ -345,18 +346,17 @@ class StructuredLineFormatter(structlog.stdlib.ProcessorFormatter):
         datefmt: str | None = None,
         style: Literal["%", "{", "$"] = "%",
         *,
-        console: bool | None = None,
+        console: bool = False,
         **kwargs: Any,
     ) -> None:
-        use_console = _use_console_renderer() if console is None else console
-        self._use_console = use_console
-        renderer = self._render_console if use_console else self._render_bounded_json
+        self._use_console = console
+        renderer = self._render_console if console else self._render_bounded_json
         super().__init__(
             foreign_pre_chain=(structlog.contextvars.merge_contextvars,),
             processors=(_extract_exception, _sanitize_event, renderer),
-            fmt=(LINE_FORMAT if fmt is None else fmt) if use_console else "%(message)s",
+            fmt=(LINE_FORMAT if fmt is None else fmt) if console else "%(message)s",
             datefmt=datefmt,
-            style=style if use_console else "%",
+            style=style if console else "%",
             keep_exc_info=False,
             keep_stack_info=False,
             use_get_message=True,
@@ -525,6 +525,12 @@ class LineFileHandler(logging.FileHandler):
 def _excepthook(exc_type: type[BaseException], exc_value: BaseException, exc_tb: Any) -> None:
     if issubclass(exc_type, KeyboardInterrupt):
         sys.__excepthook__(exc_type, exc_value, exc_tb)
+        return
+    if (exc_type.__module__, exc_type.__name__) in _CLI_EXIT_EXCEPTIONS and sys.stderr is not None:
+        raw = " ".join(sanitize_text(str(exc_value)).splitlines())
+        text, _ = _cap_text(raw, MAX_FOREIGN_MESSAGE_CHARS)
+        sys.stderr.write(f"{exc_type.__name__}: {text}\n")
+        sys.stderr.flush()
         return
     logging.getLogger("pyracast.uncaught").critical(
         "uncaught_exception",
