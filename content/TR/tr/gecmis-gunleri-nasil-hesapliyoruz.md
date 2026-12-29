@@ -176,8 +176,8 @@ Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html)
 **İnverter çıkışı ve net veriş farkı (örnek saat):**
 
 - İnverter AC üretimi: **8 MWh**
-- Tesis içi öz tüketim: **3 MWh**
-- Basitleştirilmiş şebekeye net veriş: **5 MWh**
+- Tesis içi öz tüketim (yardımcı yükler dâhil): **3 MWh**
+- Basitleştirilmiş şebekeye net veriş (trafo ve kablo kayıpları hariç): **5 MWh**
 
 Bu saatte 5 MWh net veriş tahminini 8 MWh'lik inverter kaydıyla kıyaslarsanız yapay bir **3 MWh** hata çıkar. Sağlayıcıları aynı sayaç noktasına göre ölçün.
 
