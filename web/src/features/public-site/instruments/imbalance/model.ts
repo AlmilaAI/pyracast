@@ -24,18 +24,12 @@ import {
     formatInputNumber,
     readNumber,
 } from "@/features/public-site/number-input";
+import { noon, sampleDay } from "../day-range";
 import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import { scaleTop } from "../money-scale";
 
-export const noon = 12;
-export const readyDays = [
-    { id: "2026-12-10", label: "10 Aralık\neksik pahalı" },
-    { id: "2026-12-13", label: "13 Aralık\nfazla pahalı" },
-    { id: "2026-12-20", label: "20 Aralık\nfiyat 0 TL" },
-] as const;
-type ReadyDay = (typeof readyDays)[number]["id"];
-export type ReadyPrices = Readonly<Record<ReadyDay, MarketHour[]>>;
+type ReadyPrices = Readonly<Record<string, MarketHour[]>>;
 
 export type Plant = { kind: PlantKind; faults: boolean; inGroup: boolean };
 type Prices = Pick<ImbalanceText, "dayAheadPrice" | "systemMarginalPrice">;
@@ -43,8 +37,7 @@ type Moment = {
     day: string;
     hour: number;
     prices: Prices;
-    // Used only while the two prices are equal; otherwise they tell it.
-    direction: SystemDirection;
+    direction?: SystemDirection;
     // The day's real prices, until the reader types one.
     known: MarketHour[] | null;
     mine: boolean;
@@ -64,9 +57,10 @@ type Entries = {
     moment: Moment;
     plant: Plant;
 };
+type SavedHour = Pick<State, "moment" | "day2026" | "known2026">;
 export type State = Entries & {
     ready: ReadyPrices;
-    own: Moment | null;
+    own: SavedHour | null;
     day2026: string;
     known2026: MarketHour[] | null;
     read: Reading;
@@ -80,7 +74,7 @@ export type Action =
           value: number;
       }
     | { type: "settle" }
-    | { type: "ready"; day: ReadyDay }
+    | { type: "ready"; day: string }
     | { type: "own" }
     | { type: "ruleYear"; year: 2026 | 2027 }
     | { type: "hour"; hour: number }
@@ -100,12 +94,12 @@ const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 const isPrice = (field: Field): field is keyof Prices =>
     field === "dayAheadPrice" || field === "systemMarginalPrice";
 
-function directionOf(
-    { dayAheadPrice, systemMarginalPrice }: Record<keyof Prices, number>,
-    atEqualPrices: SystemDirection,
-) {
-    if (systemMarginalPrice === dayAheadPrice) return atEqualPrices;
-    return systemMarginalPrice > dayAheadPrice ? "deficit" : "surplus";
+function directionOf({
+    dayAheadPrice,
+    systemMarginalPrice,
+}: Record<keyof Prices, number>): SystemDirection | undefined {
+    if (systemMarginalPrice !== dayAheadPrice)
+        return systemMarginalPrice > dayAheadPrice ? "deficit" : "surplus";
 }
 
 function textsOf({ energies, corrected, moment, plant }: Entries) {
@@ -167,7 +161,9 @@ function readTexts(
         reading: {
             hour: {
                 ...values,
-                direction: directionOf(values, moment.direction),
+                // The rulers still need a scale while the direction is undecided.
+                direction:
+                    moment.direction ?? directionOf(values) ?? "balanced",
                 inGroup: seller && plant.inGroup,
                 planMwh: plan.value,
             },
@@ -260,7 +256,7 @@ function momentOf(
         day,
         hour,
         prices: priceTexts(row),
-        direction: row?.direction ?? "balanced",
+        direction: row?.direction,
         known,
         mine,
     };
@@ -275,6 +271,7 @@ function withField(state: State, field: Field, value: string): State {
             moment: {
                 ...moment,
                 prices: { ...moment.prices, [field]: value },
+                direction: undefined,
                 known: null,
                 mine: true,
             },
@@ -283,21 +280,20 @@ function withField(state: State, field: Field, value: string): State {
     const energies = { ...state.energies, [field]: value };
     const corrected = { ...state.corrected };
     if (field === "soldMwh") delete corrected.sale;
-    if (field === "planMwh") {
-        delete corrected.plan;
-        if (sells(state.plant) && value === energies.soldMwh)
-            energies.planMwh = null;
-    }
+    if (field === "planMwh") delete corrected.plan;
     return { ...state, energies, corrected };
 }
 
 // Leaves the reader's own hour within reach when another one is shown.
-const show = (state: State, moment: Moment): State => ({
-    ...state,
-    moment,
-    own: state.moment.mine ? state.moment : state.own,
-    corrected: {},
-});
+function show(state: State, next: Moment | SavedHour): State {
+    const { moment, day2026, known2026 } = state;
+    return {
+        ...state,
+        ...("moment" in next ? next : { moment: next }),
+        own: moment.mine ? { moment, day2026, known2026 } : state.own,
+        corrected: {},
+    };
+}
 
 function moved(state: State, action: Action): State {
     const { moment } = state;
@@ -313,7 +309,7 @@ function moved(state: State, action: Action): State {
         case "ready":
             return show(
                 state,
-                momentOf(action.day, noon, state.ready[action.day], false),
+                momentOf(action.day, noon, state.ready[action.day]!, false),
             );
         case "own":
             return state.own ? show(state, state.own) : state;
@@ -338,7 +334,7 @@ function moved(state: State, action: Action): State {
                 ...state,
                 moment: moment.known
                     ? momentOf(moment.day, hour, moment.known, true)
-                    : { ...moment, hour, mine: true },
+                    : { ...moment, hour, mine: true, direction: undefined },
             };
         }
         case "day": {
@@ -355,6 +351,7 @@ function moved(state: State, action: Action): State {
         case "direction":
             return {
                 ...state,
+                known2026: null,
                 moment: { ...moment, direction: action.direction, mine: true },
             };
         case "correct": {
@@ -401,19 +398,27 @@ export function reduce(
     const day2026 = in2026 ? next.moment.day : next.day2026;
     const known2026 = in2026 ? next.moment.known : next.known2026;
     const { reading } = readTexts(next, rulesAt(book, next.moment.day)!);
-    const read = { ...next, day2026, known2026, read: reading ?? state.read };
+    const read = {
+        ...next,
+        day2026,
+        known2026,
+        read: reading ?? state.read,
+    };
     // A scale never changes under the finger or while a number is typed.
     return action.type === "field" || action.type === "pull"
         ? read
         : { ...read, frame: frameOf(book, read) };
 }
 
-export function startOf(book: MarketRuleBook, ready: ReadyPrices): State {
-    const [{ id }] = readyDays;
+export function startOf(
+    book: MarketRuleBook,
+    id: string,
+    ready: ReadyPrices,
+): State {
     const entries: Entries = {
         energies: { soldMwh: "10", producedMwh: "8", planMwh: null },
         corrected: {},
-        moment: momentOf(id, noon, ready[id], false),
+        moment: momentOf(id, noon, ready[id]!, false),
         plant: { kind: "licensed", faults: false, inGroup: false },
     };
     const state: State = {
@@ -421,7 +426,7 @@ export function startOf(book: MarketRuleBook, ready: ReadyPrices): State {
         ready,
         own: null,
         day2026: id,
-        known2026: ready[id],
+        known2026: ready[id]!,
         read: readTexts(entries, rulesAt(book, id)!).reading!,
         frame: { low: 0, high: 1, moneyTop: 1 },
     };
@@ -433,40 +438,55 @@ const hoursBetween = (from: number, to: number) =>
 
 export type View = ReturnType<typeof viewOf>;
 
+function isExample(
+    { moment, plant }: State,
+    texts: ReturnType<typeof textsOf>,
+) {
+    return (
+        !!moment.known &&
+        plant.kind === "licensed" &&
+        !plant.faults &&
+        !plant.inGroup &&
+        texts.soldMwh === "10" &&
+        texts.planMwh === "10" &&
+        texts.producedMwh === "8"
+    );
+}
+
 export function viewOf(book: MarketRuleBook, state: State) {
     const { moment, read, plant, frame, own, corrected } = state;
     const { day, hour, known, mine } = moment;
     const { problems, reading } = readTexts(state, rulesAt(book, day)!);
-    const { priced } = read;
+    const equal =
+        read.priced &&
+        !known &&
+        read.hour.dayAheadPrice === read.hour.systemMarginalPrice;
+    const needsDirection = equal && !moment.direction;
+    const priced = read.priced && !needsDirection;
     const result = settle(book, day, plant, read.hour);
     const seller = sells(plant);
     const { settlement, charge } = result;
     const loss = priced && seller ? settlement.netLoss : null;
-    const cost = priced && charge ? charge.amount : null;
+    const cost = read.priced && charge ? charge.amount : null;
     const total =
         loss === null || cost === null || settlement.inGroup
             ? null
             : Number((loss + cost).toFixed(9));
     const is2027 = day >= "2027-01-01";
-    const comparable = is2027 || day >= "2026-01-01";
+    const comparable = day >= "2026-01-01";
     const otherDay = is2027 ? state.day2026 : "2027-01-01";
     const otherRules = comparable ? rulesAt(book, otherDay) : undefined;
-    const inBounds = (r: ImbalanceRules) =>
-        read.hour.dayAheadPrice >= r.priceFloor.value &&
-        read.hour.dayAheadPrice <= r.priceCeiling.value &&
-        read.hour.systemMarginalPrice >= r.priceFloor.value &&
-        read.hour.systemMarginalPrice <= r.priceCeiling.value;
+    const texts = textsOf(state);
     const billed = (r: ReturnType<typeof settle>) =>
         !seller
             ? (r.charge?.amount ?? null)
             : r.settlement.netLoss +
               (r.settlement.inGroup ? 0 : (r.charge?.amount ?? 0));
     const other =
-        comparable &&
         priced &&
         !Object.keys(problems).length &&
         otherRules &&
-        inBounds(otherRules) &&
+        "values" in readImbalanceHour(texts, otherRules) &&
         canPriceImbalance(book, "2027-01-01") &&
         canPriceImbalance(book, otherDay)
             ? billed(settle(book, otherDay, plant, read.hour))
@@ -478,6 +498,9 @@ export function viewOf(book: MarketRuleBook, state: State) {
             : null;
     return {
         ...result,
+        example: isExample(state, texts),
+        equal,
+        needsDirection,
         day,
         day2026: state.day2026,
         is2027,
@@ -488,7 +511,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         hours: known
             ? known.map((row) => row.hour)
             : hoursBetween(Math.min(5, hour), Math.max(20, hour)),
-        texts: textsOf(state),
+        texts,
         problems,
         // The last figures that could be read stay on screen while one is typed.
         stale: !reading,
@@ -504,16 +527,10 @@ export function viewOf(book: MarketRuleBook, state: State) {
         cost,
         // What a group member pays on the group's behalf is not the plant's bill.
         total,
-        shown: mine
-            ? ("own" as const)
-            : hour === noon
-              ? (readyDays.find(({ id }) => id === day)?.id ?? null)
-              : null,
+        shown: mine ? ("own" as const) : hour === noon ? day : null,
         hasOwn: mine || !!own,
     };
 }
-
-const flag = /^[01]$/;
 
 export function openLink(
     params: URLSearchParams,
@@ -527,7 +544,9 @@ export function openLink(
     if (
         !kind ||
         !direction ||
-        !["faults", "group", "linked"].every((name) => flag.test(text(name))) ||
+        !["faults", "group", "linked"].every((name) =>
+            /^[01]$/.test(text(name)),
+        ) ||
         !/^(\d|1\d|2[0-3])$/.test(text("hour")) ||
         !isIsoDay(day) ||
         !canPriceImbalance(book, day)
@@ -538,13 +557,11 @@ export function openLink(
         systemMarginalPrice: text("systemMarginalPrice"),
     };
     const hour = Number(text("hour"));
-    const example = readyDays.find(({ id }) => id === day);
     const real =
-        example &&
-        hour === noon &&
-        momentOf(day, hour, ready[example.id], false);
+        ready[day] && hour === noon && momentOf(day, hour, ready[day], false);
     const same =
         real &&
+        real.direction === direction &&
         real.prices.dayAheadPrice === prices.dayAheadPrice &&
         real.prices.systemMarginalPrice === prices.systemMarginalPrice;
     const compare = text("compareDay");
@@ -561,10 +578,7 @@ export function openLink(
         energies: {
             soldMwh: text("soldMwh"),
             producedMwh: text("producedMwh"),
-            planMwh:
-                text("linked") === "1" && !kind.startsWith("unlicensed")
-                    ? null
-                    : text("plan"),
+            planMwh: text("plan"),
         },
         moment: same
             ? real
@@ -594,14 +608,12 @@ export function linkFields({
     return {
         ...texts,
         day,
-        ...(is2027 && day2026 !== readyDays[0].id
-            ? { compareDay: day2026 }
-            : {}),
+        ...(is2027 && day2026 !== sampleDay ? { compareDay: day2026 } : {}),
         hour,
         direction: read.direction,
         plant: plant.kind,
         plan: texts.planMwh,
-        linked: Number(texts.planMwh === texts.soldMwh),
+        linked: 0,
         group: Number(plant.inGroup),
         faults: Number(plant.faults),
     };

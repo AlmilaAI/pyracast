@@ -131,10 +131,14 @@ export function planWindow(rules: MarketRuleBook, day: string) {
 
 export type PlanWindowResult = NonNullable<ReturnType<typeof planWindow>>;
 
-export function canPriceKupst(book: MarketRuleBook, day: string) {
+export function canPriceKupst(
+    book: MarketRuleBook,
+    day: string,
+    kind: PlantKind,
+    faults = false,
+) {
     return (
-        plantKinds.every((kind) => kupstRules(book, kind, false, day)) &&
-        !!kupstRules(book, "licensed", true, day) &&
-        !!ruleOn(book, "kupst.manyFaults", day)
+        !!kupstRules(book, kind, faults, day) &&
+        (!faults || !!ruleOn(book, "kupst.manyFaults", day))
     );
 }

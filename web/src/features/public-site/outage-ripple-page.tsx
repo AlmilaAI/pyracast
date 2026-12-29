@@ -1,3 +1,6 @@
+import { requestBundle } from "@/lib/content/request";
+import { plantDay } from "@/lib/format/time";
+import { deliveryGates } from "./instruments/gates";
 import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import {
     outageRippleSources,
@@ -21,6 +24,10 @@ const tocItems = [
 ];
 
 export function OutageRipplePage() {
+    const gates = deliveryGates(
+        requestBundle().ruleData.rules,
+        plantDay("Europe/Istanbul"),
+    );
     return (
         <>
             <link
@@ -88,8 +95,9 @@ export function OutageRipplePage() {
                                     </time>
                                 </span>
                                 <span>
-                                    GİP H−60 · KGÜP H−30 · DBP 1 saat (1 Ocak
-                                    2027)
+                                    {gates &&
+                                        `GİP H−${gates.intradayGate} · KGÜP H−${gates.planGate} · `}
+                                    DBP 1 saat (1 Ocak 2027)
                                 </span>
                             </div>
                             <p>
@@ -104,7 +112,13 @@ export function OutageRipplePage() {
                         </header>
                     </div>
 
-                    <OutageRippleStage />
+                    {gates ? (
+                        <OutageRippleStage gates={gates} />
+                    ) : (
+                        <p role="status">
+                            Bu günün piyasa saatleri bilinmiyor.
+                        </p>
+                    )}
 
                     <div className={styles.reading}>
                         <nav
@@ -158,19 +172,24 @@ export function OutageRipplePage() {
                                         etkileyebilecek dâhilî bilgi açıklanır
                                         ve açıklanmadan önce işlem yapılamaz.
                                     </li>
-                                    <li>
-                                        <strong>
-                                            Satış (GİP) H−60, Plan (KGÜP) H−30:
-                                        </strong>{" "}
-                                        Teslim saatine 60 dakika kala gün içi
-                                        piyasası kapanır; fazla satıştan doğan
-                                        dengesizlik yalnız bu sınırdan önce
-                                        alınan geri alımlarla düşer. Plan
-                                        güncellemesi 30 dakika kalana kadar
-                                        açıktır ancak TEİAŞ talimatı veya kısıt
-                                        listesi KGÜP&apos;ü daha erken
-                                        kilitleyebilir (DUY madde 69/1, 71/3).
-                                    </li>
+                                    {gates && (
+                                        <li>
+                                            <strong>
+                                                {`Satış (GİP) H−${gates.intradayGate}, Plan (KGÜP) H−${gates.planGate}:`}
+                                            </strong>{" "}
+                                            Teslim saatine {gates.intradayGate}{" "}
+                                            dakika kala gün içi piyasası
+                                            kapanır; fazla satıştan doğan
+                                            dengesizlik yalnız bu sınırdan önce
+                                            alınan geri alımlarla düşer. Plan
+                                            güncellemesi {gates.planGate} dakika
+                                            kalana kadar açıktır ancak TEİAŞ
+                                            talimatı veya kısıt listesi
+                                            KGÜP&apos;ü daha erken
+                                            kilitleyebilir (DUY madde 69/1,
+                                            71/3).
+                                        </li>
+                                    )}
                                     <li>
                                         <strong>Yarının planı:</strong> Arıza
                                         ertesi güne sarkıyorsa gün öncesi

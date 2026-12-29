@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import {
     guideListPath,
+    publicPath,
     previewImage,
     siteName,
     siteOrigin,
@@ -88,12 +89,18 @@ export function forecastFileStructuredGraph() {
                     {
                         "@type": "ListItem",
                         position: 1,
+                        name: "Ana sayfa",
+                        item: siteOrigin + publicPath("tr", "home"),
+                    },
+                    {
+                        "@type": "ListItem",
+                        position: 2,
                         name: "Rehberler",
                         item: `${siteOrigin}${guideListPath}`,
                     },
                     {
                         "@type": "ListItem",
-                        position: 2,
+                        position: 3,
                         name: forecastFileTitle,
                         item: url,
                     },

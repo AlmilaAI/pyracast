@@ -4,17 +4,18 @@ import { money, energy } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatDay } from "@/lib/format/time";
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
-import { kupstOfHour, kupstRules } from "@/lib/kupst";
+import { kupstOfHour, kupstRules, plantKinds } from "@/lib/kupst";
 import { kupstCalculatorRuleIds, selectRules } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
+import imbalance from "@/features/public-site/imbalance-calculator.tr.json";
 import { caseFragment } from "../case-fragment";
-import { hourlyDays } from "../day-range";
+import { hourlyDays, noon, sampleDay as preferredDay } from "../day-range";
 import { GateTrack } from "../gate-track";
 import { clock, gatesOf, hourSpan } from "../gates";
 import { marketHours, marketSample } from "../market-days";
 import { CaseProvider } from "./case";
 import { OwnImbalance } from "./imbalance-link";
-import { imbalanceFields, sampleDay } from "./model";
+import { imbalanceFields } from "./model";
 import { Plants } from "./plants";
 import { Stage } from "./stage";
 import { Sum } from "./sum";
@@ -25,6 +26,7 @@ const kgupPath = guidePath(instrumentSlugs["kgup-instrument"]);
 
 export function KupstFrame({
     ruleData: { rules },
+    sampleDay,
     children,
 }: InstrumentProps & { children: ReactNode }) {
     return (
@@ -34,6 +36,7 @@ export function KupstFrame({
                 "market.priceFloor",
                 "market.priceCeiling",
             ])}
+            day={sampleDay}
             prices={marketHours(sampleDay)}
         >
             {children}
@@ -46,7 +49,15 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
     const { title, url } = source;
     return (
         <Stage
-            days={hourlyDays(rules, "kupst.tolerance.unlicensedDistribution")}
+            days={Object.fromEntries(
+                plantKinds
+                    .filter((kind) => rules[`kupst.tolerance.${kind}`])
+                    .map((kind) => [
+                        kind,
+                        hourlyDays(rules, `kupst.tolerance.${kind}`),
+                    ]),
+            )}
+            directions={imbalance.directions}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
         />
@@ -54,8 +65,8 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
 }
 
 function TwoCharges({ ruleData: { rules } }: InstrumentProps) {
-    const day = "2026-12-10";
-    const market = marketHours(day, 12, 12)[0]!;
+    const day = preferredDay;
+    const market = marketHours(day, noon, noon)[0]!;
     const deviation = kupstRules(rules, "licensed", false, day);
     const settlement = imbalanceRules(rules, market.direction, day);
     if (!deviation || !settlement) return null;
@@ -76,7 +87,7 @@ function TwoCharges({ ruleData: { rules } }: InstrumentProps) {
         <div className={styles.two}>
             <p>
                 {formatDay("tr", day)}, {hourSpan(market.hour)}, lisanslı GES,{" "}
-                {energy(charge.deviationMwh)} eksik:
+                {energy(charge.deviationMwh)} eksik, satış = plan.
             </p>
             <dl>
                 <div data-look="imbalance">

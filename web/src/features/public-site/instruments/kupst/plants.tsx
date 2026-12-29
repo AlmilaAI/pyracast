@@ -36,7 +36,17 @@ export function Plants() {
                 üretim.
             </p>
             {rows.map(({ kind, faults }) => {
-                const rules = kupstRules(book, kind, faults, day)!;
+                const rules = kupstRules(book, kind, faults, day);
+                if (!rules || (faults && !threshold))
+                    return (
+                        <button key={kind + faults} type="button" disabled>
+                            <span>
+                                {copy.kinds[kind].name}
+                                {faults && ", sık arıza"}
+                            </span>
+                            <strong>Oran yok</strong>
+                        </button>
+                    );
                 const { amount, toleranceMwh } = kupstOfHour(charge, rules);
                 const edges = [
                     planMwh - toleranceMwh,

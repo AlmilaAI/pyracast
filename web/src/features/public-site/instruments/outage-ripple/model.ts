@@ -1,3 +1,5 @@
+import type { DeliveryGates } from "../gates";
+
 export type Regime = "direct" | "aggregator";
 export type StationIndex = 0 | 1 | 2 | 3;
 export type TrippedMask = readonly [boolean, boolean, boolean, boolean];
@@ -38,10 +40,6 @@ const PRE_FAULT_TENTHS: readonly number[] = [
 export const PRE_FAULT_MW: readonly number[] = PRE_FAULT_TENTHS.map(
     (tenths) => tenths / 10,
 );
-
-// Standard Turkish delivery-day market gates matching docs/MARKET.md (H-60 GİP, H-30 KGÜP).
-const INTRADAY_GATE_MIN = 60;
-const PLAN_GATE_MIN = 30;
 
 // Exact rational denominator: 10 (tenths MW) * 4 (stations) * 60 (minutes/hour).
 const LOSS_DENOMINATOR = 10 * STATION_COUNT * 60;
@@ -194,11 +192,14 @@ export function normalizeWindow(
     return { faultStartMin, expectedReturnMin };
 }
 
-function gateForHour(noticeMin: number, hour: number): GateKind {
-    const deliveryStart = hour * 60;
-    if (noticeMin >= deliveryStart - PLAN_GATE_MIN) return "locked";
-    if (noticeMin >= deliveryStart - INTRADAY_GATE_MIN) return "plan_only";
-    return "sale_and_plan";
+function gateForHour(
+    gates: DeliveryGates,
+    noticeMin: number,
+    hour: number,
+): GateKind {
+    const remaining = hour * 60 - noticeMin;
+    if (remaining <= gates.planGate) return "locked";
+    return remaining <= gates.intradayGate ? "plan_only" : "sale_and_plan";
 }
 
 function roundRationalToTenth(numerator: number, denominator: number): number {
@@ -368,6 +369,7 @@ function formatHourList(hours: readonly number[]): string {
 }
 
 function buildHandoffText(
+    gates: DeliveryGates,
     evalData: Omit<OutageEvaluation, "handoffText">,
 ): string {
     if (evalData.trippedCount === 0) {
@@ -407,10 +409,10 @@ function buildHandoffText(
         : "Tahmini gün ışığı kaybı: 0,0 MWh (gün ışığı dışı; DBP 1 saat kuralı gece/tatil dâhil geçerli)";
     const ownerAction =
         regime === "aggregator"
-            ? "Aksiyon: Arızayı (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) toplayıcıya derhâl iletin; toplayıcı DBP (1 saat), GİP (H−60) ve KGÜP (H−30) adımlarını yürütür."
+            ? `Aksiyon: Arızayı (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) toplayıcıya derhâl iletin; toplayıcı DBP (1 saat), GİP (H−${gates.intradayGate}) ve KGÜP (H−${gates.planGate}) adımlarını yürütür.`
             : dbp.mandatoryThresholdMet
-              ? "Aksiyon: 1 saat içinde DBP web formundan (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) açıklama girin; açık saatlerde GİP (H−60) ve TPYS KGÜP (H−30) adımlarını ayrı ayrı kontrol edin."
-              : "Aksiyon: Olay dâhilî bilgiyse 1 saat içinde DBP web formundan (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) açıklayın; açık saatlerde GİP (H−60) ve TPYS KGÜP (H−30) adımlarını ayrı ayrı kontrol edin.";
+              ? `Aksiyon: 1 saat içinde DBP web formundan (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) açıklama girin; açık saatlerde GİP (H−${gates.intradayGate}) ve TPYS KGÜP (H−${gates.planGate}) adımlarını ayrı ayrı kontrol edin.`
+              : `Aksiyon: Olay dâhilî bilgiyse 1 saat içinde DBP web formundan (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) açıklayın; açık saatlerde GİP (H−${gates.intradayGate}) ve TPYS KGÜP (H−${gates.planGate}) adımlarını ayrı ayrı kontrol edin.`;
 
     return [
         "[ÖRNEK SENTETİK 40 MW GES] Arıza bildirimi",
@@ -419,7 +421,7 @@ function buildHandoffText(
         `Başlangıç: ${clock(faultStartMin)} · Beklenen dönüş: ${endFormatted} · Bildirim anı: ${noticeClock} (+${reportDelayMin} dk)`,
         "Neden: [arıza / kesinti nedenini ekleyin; süre veya güç değişirse güncelleyin]",
         `Etkilenen saatler: ${affectedSpan} · ${energyLine}`,
-        `Piyasa kapıları (${noticeClock}): Satış ve plan (H−60): ${formatHourList(saleAndPlanAffected)} | Yalnız plan (H−30): ${formatHourList(planOnlyAffected)} | Kilitli: ${formatHourList(lockedAffected)}`,
+        `Piyasa kapıları (${noticeClock}): Satış ve plan (H−${gates.intradayGate}): ${formatHourList(saleAndPlanAffected)} | Yalnız plan (H−${gates.planGate}): ${formatHourList(planOnlyAffected)} | Kilitli: ${formatHourList(lockedAffected)}`,
         `DBP durumu: ${dbp.headline} (${dbp.badge})`,
         ownerAction,
         "Dâhilî bilgi uyarısı: Açıklama kapsamındaki bilgi kamuya açıklanmadan işlem veya teklif yapılamaz (geri alım muafiyeti dışında).",
@@ -427,7 +429,10 @@ function buildHandoffText(
     ].join("\n");
 }
 
-export function evaluateOutage(input: OutageInput): OutageEvaluation {
+export function evaluateOutage(
+    input: OutageInput,
+    gates: DeliveryGates,
+): OutageEvaluation {
     const { faultStartMin, expectedReturnMin } = normalizeWindow(
         input.faultStartMin,
         input.expectedReturnMin,
@@ -481,7 +486,7 @@ export function evaluateOutage(input: OutageInput): OutageEvaluation {
             lostMwh,
             affectedFraction,
             affected,
-            gate: gateForHour(noticeMin, hour),
+            gate: gateForHour(gates, noticeMin, hour),
         };
     });
 
@@ -550,6 +555,6 @@ export function evaluateOutage(input: OutageInput): OutageEvaluation {
 
     return {
         ...base,
-        handoffText: buildHandoffText(base),
+        handoffText: buildHandoffText(gates, base),
     };
 }

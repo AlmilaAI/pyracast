@@ -33,17 +33,19 @@ export const useCase = () => use(CaseContext)!;
 
 export function CaseProvider({
     book,
+    day,
     prices,
     children,
 }: {
     book: MarketRuleBook;
+    day: string;
     prices: MarketHour[];
     children: ReactNode;
 }) {
     const [state, act] = useReducer(
         (before: State, action: Action) => reduce(book, before, action),
         null,
-        () => startOf(book, prices),
+        () => startOf(book, day, prices),
     );
     const params = useCaseFragment();
     const [link, setLink] = useState({ params, opened: 0 });

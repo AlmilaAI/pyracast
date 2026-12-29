@@ -247,6 +247,7 @@ test("a balancing group pays outside its limit and shows no total", async ({
         /20251018-19\.pdf$/,
     );
     await form(page).getByLabel("Tarih").fill("2027-01-01");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
     await field(page, "PTF (TL/MWh)").fill("2700");
     await field(page, "SMF (TL/MWh)").fill("3800");
     await expect(loss(page)).toHaveText(lira("2.058,40"));
@@ -276,10 +277,10 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(stale(page)).toBeVisible();
     await plan.fill("x");
     await expect(plan).toHaveAccessibleDescription("Sayı girin.");
-    // The plan follows the sale again once they are equal.
+    // Matching values do not re-link an edited plan.
     await plan.fill("10");
     await sale(page).fill("9");
-    await expect(plan).toHaveValue("9");
+    await expect(plan).toHaveValue("10");
     await sale(page).fill("10");
     await form(page)
         .getByLabel(/Bu ay birimde en az/)
@@ -510,10 +511,10 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await button(page, "Özeti kopyala").click();
     await expect.poll(read).not.toContain("Dengesizlik");
 
-    // The prices tell the direction, also against the link.
+    // The shared direction remains independent of the price spread.
     await page.goto(example.replace("direction=surplus", "direction=balanced"));
     await page.reload();
-    await expect(loss(page)).toHaveText(lira("2.856"));
+    await expect(loss(page)).toHaveText(lira("2.815,50"));
 
     for (const broken of [
         example.replace("hour=12", "hour=25"),
@@ -704,6 +705,7 @@ test("2026 | 2027 toggle compares rules in place, shows live TL delta and keeps 
     await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
     await field(page, "PTF (TL/MWh)").fill("120");
     await field(page, "SMF (TL/MWh)").fill("120");
+    await form(page).getByLabel("Sistem yönü").selectOption("balanced");
     await btn2027.click();
     await expect(toggle.locator("..")).toContainText("2026'ya göre −61,80");
     await form(page).locator("summary", { hasText: "Paylaş" }).click();
@@ -740,4 +742,104 @@ test("2026 | 2027 toggle compares rules in place, shows live TL delta and keeps 
     await expect(page.getByRole("group", { name: "Mevzuat yılı" })).toHaveCount(
         0,
     );
+});
+
+test("changing direction in 2027 keeps the zero-price hour manual back in 2026", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await day(page, "20 Aralık fiyat 0 TL").click();
+    await settings(page);
+    const years = form(page).getByRole("group", { name: "Mevzuat yılı" });
+    const direction = form(page).getByLabel("Sistem yönü");
+    await expect(loss(page)).toHaveText(lira("206"));
+    await years.getByRole("button", { name: "2027" }).click();
+    await expect(direction).toHaveValue("surplus");
+    await direction.selectOption("deficit");
+    await years.getByRole("button", { name: "2026" }).click();
+    await expect(loss(page)).toHaveText(lira("212"));
+    await expect(direction).toHaveValue("deficit");
+    await expect(form(page)).toContainText("20 Aralık 2026 kuralları");
+
+    await years.getByRole("button", { name: "2027" }).click();
+    await day(page, "10 Aralık").click();
+    await expect(loss(page)).toHaveText(lira("1.884"));
+    await button(page, "Sizin saatiniz").click();
+    await years.getByRole("button", { name: "2026" }).click();
+    await expect(form(page)).toContainText("20 Aralık 2026 kuralları");
+    await expect(direction).toHaveValue("deficit");
+});
+
+test("equal prices give an unlicensed plant its KÜPST without a direction prompt", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    await field(page, "SMF (TL/MWh)").fill("2450");
+    const prompt = form(page).getByText(/sistem yönünü seçin/);
+    await expect(prompt).toBeVisible();
+    await form(page)
+        .getByLabel("Santral türü")
+        .selectOption("unlicensedTransmission");
+    await field(page, "Üretim (MWh)").fill("7");
+    await expect(cost(page)).toHaveText(lira("49"));
+    await expect(prompt).toHaveCount(0);
+    await expect(form(page)).toContainText(/PTF\s2\.450, SMF\s2\.450/);
+});
+
+test("dragging SMF below PTF changes the direction with settings closed", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    const smf = price(page).getByRole("slider", { name: /SMF/ });
+    await expect(loss(page)).toHaveText(lira("1.884"));
+    await smf.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = (await smf.boundingBox())!;
+    await page.mouse.move(x + width * 0.65, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.2, y + height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect(loss(page)).toHaveText(lira("147"));
+    await settings(page);
+    await expect(field(page, "SMF (TL/MWh)")).toHaveValue(/^\d{3}$/);
+    await expect(form(page).getByLabel("Sistem yönü")).toHaveCount(0);
+});
+
+test("equal manual prices wait for direction and keep the SMF ruler usable", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    await field(page, "SMF (TL/MWh)").fill("2450");
+    await expect(loss(page)).toHaveText("—");
+    await expect(total(page)).toHaveCount(0);
+    await expect(form(page).getByLabel("Sistem yönü")).toHaveValue("");
+    await expect(
+        form(page).locator("summary", { hasText: "Paylaş" }),
+    ).toHaveCount(0);
+    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
+    await expect(loss(page)).toHaveText(lira("294"));
+    await form(page).getByLabel("Saat", { exact: true }).selectOption("13");
+    await expect(loss(page)).toHaveText("—");
+    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
+    const ruler = price(page).getByRole("slider", { name: /SMF/ });
+    await ruler.press("ArrowLeft");
+    await expect(loss(page)).toHaveText(lira("147"));
+    await ruler.press("ArrowRight");
+    await expect(loss(page)).toHaveText("—");
+    await ruler.press("ArrowRight");
+    await expect(loss(page)).toHaveText(lira("347"));
+});
+
+test("sample day labels follow the values on screen", async ({ page }) => {
+    await page.goto(guide.path);
+    await day(page, "13 Aralık").click();
+    await expect(form(page).getByText("Örnek", { exact: true })).toBeVisible();
+    await made(page).fill("7");
+    await day(page, "10 Aralık").click();
+    await expect(
+        form(page).getByText("Sizin hesabınız", { exact: true }),
+    ).toBeVisible();
+    await made(page).fill("8");
+    await expect(form(page).getByText("Örnek", { exact: true })).toBeVisible();
 });

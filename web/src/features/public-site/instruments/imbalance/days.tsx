@@ -1,28 +1,30 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import { decimal, energyPrice } from "@/lib/content/figures";
-import { formatDay, formatShortDay, shiftDay } from "@/lib/format/time";
-import { imbalanceRules } from "@/lib/imbalance";
+import { formatDay, shiftDay } from "@/lib/format/time";
+import { canPriceImbalance, imbalanceRules } from "@/lib/imbalance";
 import type { MarketRuleBook } from "@/lib/market-rules";
 import { useClientEnabled } from "@/features/public-site/calculator-parts";
 import { DragRange } from "../drag-range";
 import { hourSpan } from "../gates";
 import kit from "../instrument.module.css";
-import { hoursAt, pricesOf } from "../load-prices";
+import { expandPrices, hoursAt, pricesOf, type PriceRow } from "../load-prices";
 import type { MarketHour } from "../market-days";
 import { scaleTop, share } from "../money-scale";
 import shared from "../stage.module.css";
 import { useCase } from "./case";
-import { noon, perUnit } from "./model";
+import { noon } from "../day-range";
+import { perUnit } from "./model";
 import { lira } from "./texts";
 import styles from "./page.module.css";
 
 const readyMoney = 3000;
 
-function compare(prices: MarketHour[], from: string, book: MarketRuleBook) {
-    const days = prices.map((price, index) => {
-        const date = shiftDay(from, index);
+function compare(prices: MarketHour[], start: string, book: MarketRuleBook) {
+    const days = prices.flatMap((price, index) => {
+        const date = shiftDay(start, index);
+        if (!canPriceImbalance(book, date)) return [];
         const cost = perUnit(
             { ...price, soldMwh: 1, producedMwh: 0, inGroup: false },
             imbalanceRules(book, price.direction, date)!,
@@ -53,22 +55,30 @@ function compare(prices: MarketHour[], from: string, book: MarketRuleBook) {
 
 export function Days({
     prices,
-    from,
-    through,
+    start,
+    initialDay,
+    period,
     hours,
 }: {
-    prices: MarketHour[];
-    from: string;
-    through: string;
+    prices: PriceRow[];
+    start: string;
+    initialDay: string;
+    period: string;
     hours: number[];
 }) {
     const { book, act } = useCase();
     const enabled = useClientEnabled();
-    const [shown, show] = useState({ hour: noon, prices });
-    const [date, pick] = useState("2026-12-10");
+    const [shown, show] = useState(() => ({
+        hour: noon,
+        prices: expandPrices(prices),
+    }));
+    const [date, pick] = useState(initialDay);
     const [listed, list] = useState(false);
     const wanted = useRef(noon);
-    const { days, short, even, long } = compare(shown.prices, from, book);
+    const { days, short, even, long } = useMemo(
+        () => compare(shown.prices, start, book),
+        [shown, start, book],
+    );
     const index = days.findIndex((day) => day.date === date);
     const day = days[index]!;
     const top = scaleTop(Math.max(...days.map(({ most }) => most)), readyMoney);
@@ -88,8 +98,7 @@ export function Days({
     return (
         <div className={styles.archive}>
             <p>
-                {formatShortDay("tr", from, through, "long")} –{" "}
-                {formatDay("tr", through)}{" "}
+                {period}{" "}
                 <select
                     id="imbalance-compare-hour"
                     name="compareHour"

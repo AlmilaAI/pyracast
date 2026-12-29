@@ -1,10 +1,6 @@
-"use client";
+import { ruleOn, type MarketRuleBook } from "@/lib/market-rules";
 
-import { ruleOn } from "@/lib/market-rules";
-import { useCase } from "./case";
-
-export function Years() {
-    const { book } = useCase();
+export function Years({ book }: { book: MarketRuleBook }) {
     const row = ruleOn(book, "imbalance.formula", "2027-01-01");
     if (!row) return <p>Bu dönemin oranı henüz açıklanmadı.</p>;
     return (

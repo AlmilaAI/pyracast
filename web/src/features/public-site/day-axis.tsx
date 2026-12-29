@@ -186,7 +186,11 @@ function useReading(
     } as const;
 }
 
-type Picker = "loading" | "failed" | typeof import("./city-picker") | null;
+type Picker =
+    | "loading"
+    | "failed"
+    | { component: typeof import("./city-picker").CityPicker }
+    | null;
 
 type DayAxisCtx = readonly [
     tr: boolean,
@@ -236,7 +240,8 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
     ] = ctx;
 
     const [picker, setPicker] = useState<Picker>(null);
-    const CityPicker = typeof picker === "object" ? picker?.default : undefined;
+    const CityPicker =
+        typeof picker === "object" ? picker?.component : undefined;
     function togglePicker() {
         if (picker && picker !== "failed") {
             setPicker(null);
@@ -244,7 +249,10 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
         }
         setPicker("loading");
         void import("./city-picker").then(
-            (module) => setPicker((p) => (p === "loading" ? module : p)),
+            (module) =>
+                setPicker((p) =>
+                    p === "loading" ? { component: module.CityPicker } : p,
+                ),
             () => setPicker((p) => (p === "loading" ? "failed" : p)),
         );
     }

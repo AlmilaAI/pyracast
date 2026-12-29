@@ -7,7 +7,7 @@ import styles from "./home.module.css";
 const samePlace = (a: Place, b: Place) =>
     a.name === b.name && a.zone === b.zone;
 
-export default function CityPicker({
+export function CityPicker({
     p: [id, tr, place, visitor, anchorRef, onSelect, onClose],
 }: {
     p: readonly [

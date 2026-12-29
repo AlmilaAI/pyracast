@@ -11,7 +11,7 @@ import { amountOf, baseOf, lira, paymentOf } from "./texts";
 export function Price() {
     const { view, act, opened } = useCase();
     const { settlement, rules, read, priced, seller } = view;
-    if (!priced || !seller) return null;
+    if ((!priced && !view.needsDirection) || !seller) return null;
     const { dayAheadPrice: ptf, systemMarginalPrice: smf } = read;
     const short = settlement.kind !== "positive";
     // One MWh on the same side, so that the prices stand without a miss too.
@@ -79,69 +79,73 @@ export function Price() {
                     }}
                 />
             </div>
-            <div>
-                <p>
-                    {short
-                        ? "Geri alış fiyatı"
-                        : owed
-                          ? "Fazlanın borcu"
-                          : "Fazlaya ödenen fiyat"}{" "}
-                    ({short || owed ? "+" : "−"}
-                    {percent(factor.value)}) <Article rule={factor} />
-                    <strong>{lira(settled)}</strong>
-                </p>
-                <Ruler
-                    domain={domain}
-                    spans={[
-                        {
-                            id: "lost",
-                            from: Math.min(ptf, settled),
-                            to: Math.max(ptf, settled),
-                            look: "charged",
-                            label: {
-                                text: `${lira(netLoss)} fark`,
-                                lane: "above",
-                                strong: true,
-                            },
-                        },
-                    ]}
-                    marks={[
-                        {
-                            id: "sold",
-                            at: ptf,
-                            look: "stop",
-                            label: {
-                                text: `${short ? "Sattınız" : "Satılsaydı"} ${lira(ptf)}`,
-                                lane: "below",
-                            },
-                        },
-                        {
-                            id: "settled",
-                            at: settled,
-                            look: "stop",
-                            label: {
-                                text: `${short ? "Geri aldınız" : owed ? "Borcunuz" : "Aldığınız"} ${lira(Math.abs(settled))}`,
-                                lane: "low",
-                            },
-                        },
-                    ]}
-                />
-            </div>
-            {settlement.inGroup && (
-                <div>
-                    <p>
-                        Grup sınırı ({percent(rules.groupLimit.value)}) dışında{" "}
-                        <Article rule={rules.groupLimit} />
-                        <strong>{energy(settlement.billedMwh)}</strong>
-                    </p>
-                </div>
+            {priced && (
+                <>
+                    <div>
+                        <p>
+                            {short
+                                ? "Geri alış fiyatı"
+                                : owed
+                                  ? "Fazlanın borcu"
+                                  : "Fazlaya ödenen fiyat"}{" "}
+                            ({short || owed ? "+" : "−"}
+                            {percent(factor.value)}) <Article rule={factor} />
+                            <strong>{lira(settled)}</strong>
+                        </p>
+                        <Ruler
+                            domain={domain}
+                            spans={[
+                                {
+                                    id: "lost",
+                                    from: Math.min(ptf, settled),
+                                    to: Math.max(ptf, settled),
+                                    look: "charged",
+                                    label: {
+                                        text: `${lira(netLoss)} fark`,
+                                        lane: "above",
+                                        strong: true,
+                                    },
+                                },
+                            ]}
+                            marks={[
+                                {
+                                    id: "sold",
+                                    at: ptf,
+                                    look: "stop",
+                                    label: {
+                                        text: `${short ? "Sattınız" : "Satılsaydı"} ${lira(ptf)}`,
+                                        lane: "below",
+                                    },
+                                },
+                                {
+                                    id: "settled",
+                                    at: settled,
+                                    look: "stop",
+                                    label: {
+                                        text: `${short ? "Geri aldınız" : owed ? "Borcunuz" : "Aldığınız"} ${lira(Math.abs(settled))}`,
+                                        lane: "low",
+                                    },
+                                },
+                            ]}
+                        />
+                    </div>
+                    {settlement.inGroup && (
+                        <div>
+                            <p>
+                                Grup sınırı ({percent(rules.groupLimit.value)})
+                                dışında <Article rule={rules.groupLimit} />
+                                <strong>{energy(settlement.billedMwh)}</strong>
+                            </p>
+                        </div>
+                    )}
+                    <output className={shared.formula}>
+                        <span>{energy(settlement.billedMwh)}</span> ×{" "}
+                        <span>{lira(netLoss)}</span> ={" "}
+                        <strong>{amountOf(view.loss)}</strong>
+                    </output>
+                    <p className={shared.line}>{paymentOf(view)}</p>
+                </>
             )}
-            <output className={shared.formula}>
-                <span>{energy(settlement.billedMwh)}</span> ×{" "}
-                <span>{lira(netLoss)}</span> ={" "}
-                <strong>{amountOf(view.loss)}</strong>
-            </output>
-            <p className={shared.line}>{paymentOf(view)}</p>
         </div>
     );
 }

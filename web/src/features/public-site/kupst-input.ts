@@ -57,9 +57,8 @@ const cellsOf = (line: string) =>
 
 const headerTerm = /plan|üretim|kgüp|beklenen|net|ptf|smf|fiyat|mwh|tl|saat/i;
 
-function isHeaderRow(line: string): boolean {
-    if (/\d/.test(line)) return false;
-    const cells = cellsOf(line);
+function isHeaderRow(cells: string[]): boolean {
+    if (cells.some((cell) => /\d/.test(cell))) return false;
     return (
         cells.length === fields.length &&
         cells.every((cell) => /\p{L}/u.test(cell)) &&
@@ -67,27 +66,38 @@ function isHeaderRow(line: string): boolean {
     );
 }
 
-export function readDay(
-    text: string,
-    kind: PlantKind,
-): { hours: Hour[] } | { problem: InputProblem; row?: number } {
-    const lines = text
+export function dayRows(text: string) {
+    return text
         .split(/\r?\n/)
-        .filter(
-            (line) =>
-                line.trim() !== "" || line.includes("\t") || line.includes(";"),
-        );
-    const titled = lines[0] !== undefined && isHeaderRow(lines[0]);
-    const rows = titled ? lines.slice(1) : lines;
+        .filter((line) => line.trim() !== "" || /[\t;]/.test(line))
+        .map(cellsOf);
+}
+
+export function readDay(text: string, kind: PlantKind) {
+    return readRows(dayRows(text), kind, 4);
+}
+
+export function readRows(
+    lines: string[][],
+    kind: PlantKind,
+    width: 2 | 4,
+): { hours: Hour[] } | { problem: InputProblem; row?: number } {
+    const rows =
+        width === 4 && lines[0] && isHeaderRow(lines[0])
+            ? lines.slice(1)
+            : lines;
     if (!rows.length) return { problem: "missing" };
     if (rows.length > hoursOfDay) return { problem: "tooManyRows" };
     const hours: Hour[] = [];
-    for (const [index, row] of rows.entries()) {
-        const cells = cellsOf(row);
-        if (cells.length !== fields.length)
+    for (const [index, cells] of rows.entries()) {
+        if (cells.length !== width)
             return { problem: "fourColumns", row: index + 1 };
-        const [planMwh, producedMwh, dayAheadPrice, systemMarginalPrice] =
-            cells as [string, string, string, string];
+        const [
+            planMwh,
+            producedMwh,
+            dayAheadPrice = "0",
+            systemMarginalPrice = "0",
+        ] = cells as [string, string, string?, string?];
         const read = readHour(
             { planMwh, producedMwh, dayAheadPrice, systemMarginalPrice },
             kind,

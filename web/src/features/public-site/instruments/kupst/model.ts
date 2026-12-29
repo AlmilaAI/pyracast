@@ -19,11 +19,11 @@ import {
     type InputProblem,
 } from "@/features/public-site/kupst-input";
 import { formatInputNumber } from "@/features/public-site/number-input";
+import { noon } from "../day-range";
 import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import { scaleTop } from "../money-scale";
 
-export const sampleDay = "2026-11-15";
 export const scenarios = [
     { id: "surprise", label: "Planda yoktu" },
     { id: "absent", label: "Gelmedi" },
@@ -34,7 +34,7 @@ type Cloud = {
     centre: number;
 };
 export const forecastCentre = 10.5;
-const clearSky = [0.9, 3.4, 6.1, 8.3, 9.6, 10, 9.3, 7.4, 4.6, 1.5];
+const clearSky = [0.9, 3.4, 6.1, 8.3, 10, 9.6, 9.3, 7.4, 4.6, 1.5];
 const cloudDepth = 0.2;
 export const firstHour = 8;
 export const lastHour = firstHour + clearSky.length - 1;
@@ -48,6 +48,7 @@ type Own = {
     priced: boolean;
     prices: MarketHour[] | null;
     typedPrices: boolean;
+    direction?: SystemDirection;
 };
 type Frame = {
     energyTop: number;
@@ -56,19 +57,19 @@ type Frame = {
     priceTop: number;
 };
 type Sheet = {
+    direction?: SystemDirection;
     day: string;
     hours: Hour[];
     index: number;
     prices: MarketHour[] | null;
     priced?: boolean;
-    priceSource?: "day" | "hour";
-    sourceHour?: {
-        hour: number;
-        label: string;
-        direction: SystemDirection;
-    };
+    priceSource?: "day" | "uniform";
+    previous: "own" | "example";
+    sample: boolean;
 };
 export type State = {
+    pending?: boolean;
+    requestedDay?: string;
     show: "example" | "own" | "sheet";
     plant: Plant;
     example: {
@@ -82,6 +83,9 @@ export type State = {
     frame: Frame;
 };
 export type Action =
+    | { type: "pending"; pending: boolean }
+    | { type: "direction"; direction: SystemDirection }
+    | { type: "requestedDay"; day: string }
     | { type: "case"; mode: Cloud["mode"] }
     | { type: "cloud"; centre: number }
     | { type: "hour"; hour: number }
@@ -92,41 +96,38 @@ export type Action =
     | { type: "plant"; plant: Plant }
     | {
           type: "paste";
+          sample: boolean;
           hours: Hour[];
           index: number;
-          priceSource?: "day" | "hour";
-          sourceHour?: {
-              hour: number;
-              label: string;
-              direction: SystemDirection;
-          };
+          priceSource?: "day" | "uniform";
       }
     | { type: "show"; show: State["show"] }
     | { type: "open"; own: Own; plant: Plant };
 
-function exampleHours(
-    prices: readonly MarketHour[],
-    { mode, centre }: Cloud,
-): Hour[] {
-    return prices.map(({ hour, dayAheadPrice, systemMarginalPrice }, index) => {
-        const peak = clearSky[index]!;
-        const shaded = (at: number) =>
-            Number(
-                (
-                    peak *
-                    (1 - cloudDepth * Math.exp(-0.7 * (hour - at) ** 2))
-                ).toFixed(1),
-            );
-        return {
-            planMwh:
-                mode === "surprise"
-                    ? peak
-                    : shaded(mode === "late" ? forecastCentre : centre),
-            producedMwh: mode === "absent" ? peak : shaded(centre),
-            dayAheadPrice,
-            systemMarginalPrice,
-        };
-    });
+export function exampleEnergy(hour: number, { mode, centre }: Cloud) {
+    const peak = clearSky[hour - firstHour] ?? 0;
+    const shaded = (at: number) =>
+        Number(
+            (
+                peak *
+                (1 - cloudDepth * Math.exp(-0.7 * (hour - at) ** 2))
+            ).toFixed(1),
+        );
+    return {
+        planMwh:
+            mode === "surprise"
+                ? peak
+                : shaded(mode === "late" ? forecastCentre : centre),
+        producedMwh: mode === "absent" ? peak : shaded(centre),
+    };
+}
+
+function exampleHours(prices: readonly MarketHour[], cloud: Cloud): Hour[] {
+    return prices.map(({ hour, dayAheadPrice, systemMarginalPrice }) => ({
+        ...exampleEnergy(hour, cloud),
+        dayAheadPrice,
+        systemMarginalPrice,
+    }));
 }
 
 function textOf(row: Hour): HourText {
@@ -166,7 +167,13 @@ function withPrices(own: Own, kind: PlantKind): Own {
             ? formatInputNumber(market.systemMarginalPrice)
             : "",
     };
-    return { ...own, text, ...readOwn(text, kind, own), typedPrices: false };
+    return {
+        ...own,
+        text,
+        ...readOwn(text, kind, own),
+        direction: undefined,
+        typedPrices: false,
+    };
 }
 
 function repriceSheet(
@@ -174,46 +181,21 @@ function repriceSheet(
     day: string,
     prices: MarketHour[] | null,
 ): Sheet {
-    if (!sheet.priceSource) return { ...sheet, day, prices };
-    if (sheet.priceSource === "day") {
-        const byHour = new Map(prices?.map((e) => [e.hour, e]));
-        if (!byHour.size) return { ...sheet, day, prices, priced: false };
-        let priced = true;
-        const hours = sheet.hours.map((row, h) => {
-            const m = byHour.get(h);
-            if (!m && (row.planMwh !== 0 || row.producedMwh !== 0))
-                priced = false;
-            return {
-                ...row,
-                dayAheadPrice: m?.dayAheadPrice ?? 0,
-                systemMarginalPrice: m?.systemMarginalPrice ?? 0,
-            };
-        });
-        return { ...sheet, day, prices, hours, priced };
-    }
-    const refHour = sheet.sourceHour?.hour;
-    const match =
-        refHour !== undefined
-            ? prices?.find(({ hour }) => hour === refHour)
-            : undefined;
-    if (!match) return { ...sheet, day, prices, priced: false };
-    const hours = sheet.hours.map((row) => ({
-        ...row,
-        dayAheadPrice: match.dayAheadPrice,
-        systemMarginalPrice: match.systemMarginalPrice,
-    }));
-    return {
-        ...sheet,
-        day,
-        prices,
-        hours,
-        priced: true,
-        sourceHour: {
-            hour: match.hour,
-            label: hourSpan(match.hour),
-            direction: match.direction,
-        },
-    };
+    if (sheet.priceSource !== "day")
+        return { ...sheet, day, prices, direction: undefined };
+    const byHour = new Map(prices?.map((e) => [e.hour, e]));
+    if (!byHour.size) return { ...sheet, day, prices, priced: false };
+    let priced = true;
+    const hours = sheet.hours.map((row, h) => {
+        const m = byHour.get(h);
+        if (!m && (row.planMwh !== 0 || row.producedMwh !== 0)) priced = false;
+        return {
+            ...row,
+            dayAheadPrice: m?.dayAheadPrice ?? 0,
+            systemMarginalPrice: m?.systemMarginalPrice ?? 0,
+        };
+    });
+    return { ...sheet, day, prices, hours, priced };
 }
 
 function sheetIndex(hours: Hour[], index: number): number {
@@ -242,6 +224,7 @@ function currentHour(state: State): Own {
             priced: priced ?? true,
             prices,
             typedPrices: priceSource !== "day",
+            direction: state.sheet!.direction,
         };
     }
     const { day, hour, prices, cloud } = state.example;
@@ -265,29 +248,123 @@ function edited(state: State, field: HourField, value: string): State {
     return {
         ...state,
         show: "own",
+        pending: false,
         own: {
             ...before,
             text,
             ...readOwn(text, state.plant.kind, before),
             typedPrices: before.typedPrices || pricing,
+            direction: pricing ? undefined : before.direction,
         },
+    };
+}
+
+function restoreHour(
+    state: State,
+    pending: boolean,
+    { day, prices }: Pick<Sheet, "day" | "prices">,
+): State {
+    const previous = {
+        ...state,
+        show: state.sheet!.previous,
+        sheet: null,
+        pending,
+    };
+    const own = currentHour(previous);
+    if (day === own.day) return previous;
+    return {
+        ...previous,
+        show: "own",
+        own: withPrices({ ...own, day, prices }, state.plant.kind),
+    };
+}
+
+function fromLink(
+    state: State,
+    { own, plant }: Extract<Action, { type: "open" }>,
+): State {
+    const sample = currentHour({ ...state, show: "example" });
+    if (
+        plant.kind === "licensed" &&
+        !plant.faults &&
+        own.day === sample.day &&
+        own.hour === sample.hour &&
+        own.direction ===
+            state.example.prices[own.hour - firstHour]!.direction &&
+        (Object.keys(sample.text) as HourField[]).every(
+            (field) => sample.text[field] === own.text[field],
+        )
+    )
+        return { ...state, plant, pending: false, show: "example" };
+    return {
+        ...state,
+        pending: false,
+        show: "own",
+        own,
+        plant,
+    };
+}
+
+function changeDay(
+    state: State,
+    action: Extract<Action, { type: "day" }>,
+): State {
+    const { day, prices } = action;
+    const { example } = state;
+    if (
+        state.show === "sheet" &&
+        state.sheet!.priceSource === "uniform" &&
+        day !== state.sheet!.day
+    )
+        return restoreHour(state, true, action);
+    if (state.show === "sheet")
+        return {
+            ...state,
+            sheet: repriceSheet(state.sheet!, day, prices),
+        };
+    if (state.show === "example" && prices)
+        return { ...state, example: { ...example, day, prices } };
+    return {
+        ...state,
+        show: "own",
+        own: withPrices(
+            { ...currentHour(state), day, prices },
+            state.plant.kind,
+        ),
     };
 }
 
 function moved(state: State, action: Action): State {
     const { example } = state;
     switch (action.type) {
+        case "pending":
+            return state.show === "sheet"
+                ? restoreHour(state, action.pending, state.sheet!)
+                : { ...state, pending: action.pending, sheet: null };
+        case "direction":
+            return state.show === "sheet"
+                ? {
+                      ...state,
+                      sheet: { ...state.sheet!, direction: action.direction },
+                  }
+                : {
+                      ...state,
+                      own: { ...state.own!, direction: action.direction },
+                  };
+        case "requestedDay":
+            return { ...state, requestedDay: action.day };
         case "case":
             return {
                 ...state,
                 show: "example",
+                pending: false,
                 example: {
                     ...example,
                     // A late cloud is charged most where it ends up.
-                    hour: action.mode === "late" ? 14 : 13,
+                    hour: action.mode === "late" ? 14 : noon,
                     cloud: {
                         mode: action.mode,
-                        centre: action.mode === "late" ? 14 : 13,
+                        centre: action.mode === "late" ? 14 : noon,
                     },
                 },
             };
@@ -313,8 +390,15 @@ function moved(state: State, action: Action): State {
                 };
             }
             if (state.show === "sheet")
-                return { ...state, sheet: { ...state.sheet!, index: hour } };
-            const own = { ...state.own!, hour };
+                return {
+                    ...state,
+                    sheet: {
+                        ...state.sheet!,
+                        index: hour,
+                        direction: undefined,
+                    },
+                };
+            const own = { ...state.own!, hour, direction: undefined };
             return {
                 ...state,
                 own: own.typedPrices ? own : withPrices(own, state.plant.kind),
@@ -328,24 +412,8 @@ function moved(state: State, action: Action): State {
                 action.field,
                 formatInputNumber(Number(action.value.toFixed(2))),
             );
-        case "day": {
-            const { day, prices } = action;
-            if (state.show === "sheet")
-                return {
-                    ...state,
-                    sheet: repriceSheet(state.sheet!, day, prices),
-                };
-            if (state.show === "example" && prices)
-                return { ...state, example: { ...example, day, prices } };
-            return {
-                ...state,
-                show: "own",
-                own: withPrices(
-                    { ...(state.own ?? currentHour(state)), day, prices },
-                    state.plant.kind,
-                ),
-            };
-        }
+        case "day":
+            return changeDay(state, action);
         case "plant": {
             const { plant } = action;
             const own = state.own && {
@@ -359,6 +427,7 @@ function moved(state: State, action: Action): State {
             return {
                 ...state,
                 show: "sheet",
+                pending: false,
                 sheet: {
                     day: before.day,
                     hours: action.hours,
@@ -366,19 +435,18 @@ function moved(state: State, action: Action): State {
                     prices: before.prices,
                     priced: true,
                     priceSource: action.priceSource,
-                    sourceHour: action.sourceHour,
+                    previous:
+                        state.show === "sheet"
+                            ? state.sheet!.previous
+                            : state.show,
+                    sample: action.sample,
                 },
             };
         }
         case "show":
-            return { ...state, show: action.show };
+            return { ...state, show: action.show, pending: false };
         case "open":
-            return {
-                ...state,
-                show: "own",
-                own: action.own,
-                plant: action.plant,
-            };
+            return fromLink(state, action);
         case "settle":
             return state;
     }
@@ -458,9 +526,6 @@ function hourLabel(state: State, picked: number) {
         : hourSpan(picked);
 }
 
-const bySign = (gap: number): SystemDirection =>
-    gap > 0 ? "deficit" : gap < 0 ? "surplus" : "balanced";
-
 function pricesInBounds(book: MarketRuleBook, day: string, charge: Charge) {
     const floor = ruleOn(book, "market.priceFloor", day)?.value;
     const ceiling = ruleOn(book, "market.priceCeiling", day)?.value;
@@ -490,16 +555,21 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const market = current.typedPrices
         ? undefined
         : current.prices?.find(({ hour }) => hour === picked);
-    const sheetDir =
-        state.show === "sheet" && state.sheet!.priceSource === "hour"
-            ? state.sheet!.sourceHour?.direction
-            : undefined;
-    const priced = current.priced && !netDraw;
+    const direction = market?.direction ?? current.direction;
+    const canUsePrice =
+        current.priced && !netDraw && state.requestedDay === undefined;
+    const priced = canUsePrice && !state.pending;
     const stale = current.priced && Object.keys(problems).length > 0;
     const whole = state.show !== "sheet" || state.sheet!.hours.length === 24;
     return {
         ...state,
         day,
+        loading:
+            state.requestedDay !== undefined &&
+            canPriceKupst(book, state.requestedDay, kind, faults),
+        isExample:
+            state.show === "example" ||
+            (state.show === "sheet" && state.sheet!.sample),
         rules,
         columns,
         picked,
@@ -508,6 +578,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         text: current.text,
         problems,
         typedPrices: current.typedPrices,
+        canUsePrice: canUsePrice && !stale,
         priced,
         netDraw,
         // The last figures that could be read stay on screen while one is typed.
@@ -516,10 +587,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         dayPrices: current.prices,
         sheetPriceSource:
             state.show === "sheet" ? (state.sheet!.priceSource ?? null) : null,
-        sheetSourceLabel:
-            state.show === "sheet"
-                ? (state.sheet!.sourceHour?.label ?? null)
-                : null,
+        direction,
         canOpenImbalance:
             whole &&
             priced &&
@@ -533,10 +601,6 @@ export function viewOf(book: MarketRuleBook, state: State) {
             state.show === "sheet"
                 ? columns.map(({ id }) => id)
                 : hoursBetween(Math.min(5, picked), Math.max(20, picked)),
-        direction:
-            market?.direction ??
-            sheetDir ??
-            bySign(charge.systemMarginalPrice - charge.dayAheadPrice),
     };
 }
 
@@ -574,6 +638,11 @@ function frameOf(book: MarketRuleBook, state: State): Frame {
 
 export function reduce(book: MarketRuleBook, state: State, action: Action) {
     const next = moved(state, action);
+    if (["day", "open", "show", "case"].includes(action.type))
+        next.requestedDay = undefined;
+    const day = activeDay(next);
+    if (!canPriceKupst(book, day, next.plant.kind, next.plant.faults))
+        return { ...state, requestedDay: day };
     const frame = frameOf(book, next);
     const { energyTop, moneyTop, reach, priceTop } = state.frame;
     // A scale never changes under the finger or while a number is typed.
@@ -584,14 +653,18 @@ export function reduce(book: MarketRuleBook, state: State, action: Action) {
     return { ...next, frame };
 }
 
-export function startOf(book: MarketRuleBook, prices: MarketHour[]): State {
+export function startOf(
+    book: MarketRuleBook,
+    day: string,
+    prices: MarketHour[],
+): State {
     const state: State = {
         show: "example",
         plant: { kind: "licensed", faults: false },
         example: {
-            cloud: { mode: "surprise", centre: 13 },
-            hour: 13,
-            day: sampleDay,
+            cloud: { mode: "surprise", centre: noon },
+            hour: noon,
+            day,
             prices,
         },
         own: null,
@@ -613,6 +686,7 @@ export function openLink(
     book: MarketRuleBook,
 ): Extract<Action, { type: "open" }> | null {
     if (!params) return null;
+    const direction = params.get("direction");
     const kind = plantKinds.find((k) => k === params.get("kind"));
     const faults = params.get("faults");
     const day = params.get("day") ?? "";
@@ -627,7 +701,7 @@ export function openLink(
         !kind ||
         !/^(0|1)$/.test(faults ?? "") ||
         !/^([0-9]|1[0-9]|2[0-3])$/.test(hour) ||
-        !canPriceKupst(book, day)
+        !canPriceKupst(book, day, kind, faults === "1" && kind === "licensed")
     )
         return null;
     const read = readHour(text, kind);
@@ -638,6 +712,12 @@ export function openLink(
         own: {
             day,
             hour: Number(hour),
+            direction:
+                direction === "deficit" ||
+                direction === "surplus" ||
+                direction === "balanced"
+                    ? direction
+                    : undefined,
             text,
             read: read.hour,
             priced: true,
@@ -647,7 +727,7 @@ export function openLink(
     };
 }
 
-export function linkFields({ day, picked, plant, charge }: View) {
+export function linkFields({ day, picked, plant, charge, direction }: View) {
     const {
         planMwh: plan,
         producedMwh: actual,
@@ -664,6 +744,7 @@ export function linkFields({ day, picked, plant, charge }: View) {
         actual,
         ptf,
         smf,
+        ...(direction && { direction }),
     };
 }
 
@@ -681,38 +762,13 @@ export function imbalanceFields({
         hour: picked,
         plant: plant.kind,
         faults: Number(plant.faults),
-        direction,
+        direction: direction!,
         group: 0,
-        linked: 1,
+        linked: 0,
         plan: planMwh,
         soldMwh: planMwh,
         producedMwh,
         dayAheadPrice,
         systemMarginalPrice,
     };
-}
-
-export function csv(charges: Charge[]) {
-    const lines = charges.map((c, index) =>
-        [
-            charges.length === 24 ? index : index + 1,
-            c.planMwh,
-            c.producedMwh,
-            c.dayAheadPrice,
-            c.systemMarginalPrice,
-            c.beyondToleranceMwh,
-            c.price,
-            c.amount,
-        ]
-            .map(formatInputNumber)
-            .join(";"),
-    );
-    return (
-        "\uFEFF" +
-        [
-            (charges.length === 24 ? "Saat" : "Satır") +
-                ";Plan (MWh);Üretim (MWh);PTF (TL/MWh);SMF (TL/MWh);Aşım (MWh);Fiyat (TL/MWh);KÜPST (TL)",
-            ...lines,
-        ].join("\r\n")
-    );
 }
