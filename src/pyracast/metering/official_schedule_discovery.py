@@ -14,7 +14,14 @@ from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import BACK_OFF, log_failure, log_retry, log_yield
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
-from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError, response_changed
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
+    TIMEZONE,
+    EpiasCredentialsError,
+    EpiasError,
+    response_changed,
+)
 from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import (
     claim_schedule,
@@ -286,7 +293,13 @@ def _finish_private(
 
 
 def _log_discovery_failure(job_id: int, error: Exception, *, deferred: bool) -> None:
-    if deferred and type(error) is EpiasError and error.retryable and not response_changed(error):
+    if (
+        deferred
+        and type(error) is EpiasError
+        and error.retryable
+        and not response_changed(error)
+        and str(error) not in (CREDENTIALS_MISSING, CREDENTIALS_REJECTED)
+    ):
         if str(error) == "market_account_unavailable":
             log_yield(logger, "official_schedule_discovery_failed", error, job=job_id)
         else:

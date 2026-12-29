@@ -669,12 +669,12 @@ def failing_on(monkeypatch: pytest.MonkeyPatch, day: date, error: Exception) -> 
 
 def defect_logged(caplog: pytest.LogCaptureFixture, key: str) -> None:
     [logged] = [record for record in caplog.records if record.name == "pyracast.api"]
-    assert logged.exc_info is not None
-    error = logged.exc_info[1]
-    assert isinstance(error, KeyError)
-    assert error.args == (key,)
-    formatted = logging.Formatter().format(logged)
-    assert "Traceback" in formatted
+    assert logged.levelno == logging.ERROR
+    assert logged.exc_info is None
+    message = logged.getMessage()
+    assert "error_type=KeyError" in message
+    assert "frames=" in message
+    assert key not in message
 
 
 STORED_TEXT = "09.11.2026 09:15"

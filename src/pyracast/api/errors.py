@@ -114,7 +114,10 @@ def log_server_error(
             view,
         )
     else:
-        summary = format_error_summary(summarize_error(error), include_frames=include_frames)
+        summary = format_error_summary(
+            summarize_error(error, include_frames=include_frames),
+            include_frames=include_frames,
+        )
         logger.log(
             level,
             "api_%s request_id=%s method=%s path=%s view=%s %s",

@@ -385,10 +385,11 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
 
 
 def _log_price_failure(last_day: date, error: Exception, *, deferred: bool) -> None:
-    if type(error) is EpiasError and str(error) == "market_account_unavailable":
-        log_yield(logger, "market_price_collection_failed", error, last_day=last_day)
-    elif deferred and type(error) is EpiasError and error.retryable and not response_changed(error):
-        log_retry(logger, "market_price_collection_failed", error, last_day=last_day)
+    if deferred and type(error) is EpiasError and error.retryable and not response_changed(error):
+        if str(error) == "market_account_unavailable":
+            log_yield(logger, "market_price_collection_failed", error, last_day=last_day)
+        else:
+            log_retry(logger, "market_price_collection_failed", error, last_day=last_day)
     else:
         log_failure(logger, "market_price_collection_failed", error, last_day=last_day)
 

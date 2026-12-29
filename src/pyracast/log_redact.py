@@ -2,7 +2,9 @@ import re
 import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
+from uuid import UUID
 
 MAX_CAUSE_DEPTH = 5
 MAX_FRAMES = 8
@@ -22,6 +24,11 @@ SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
     "email",
 )
 
+_SAFE_SCALARS = (bool, int, float, date, datetime, UUID)
+_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_.$]{0,127}$")
+_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_.<>-]+$")
+
 _URL_USERINFO = re.compile(r"(://)([^\s/?#]+)@")
 _URL_QUERY = re.compile(r"((?:://|/)[^\s?#]*)\?[^\s#\"'<>]+")
 _PARAM_QUERY = re.compile(r"\?[^\s#\"'<>]*=[^\s#\"'<>]*")
@@ -37,6 +44,17 @@ class ErrorSummary:
     frames: tuple[str, ...] = ()
     sqlstate: str | None = None
     constraint_name: str | None = None
+
+
+def _safe_token(value: str, fallback: str) -> str:
+    return value if _SAFE_TOKEN.fullmatch(value) else fallback
+
+
+def _safe_attr(obj: object, name: str) -> object:
+    try:
+        return getattr(obj, name, None)
+    except Exception:
+        return None
 
 
 def is_sensitive_key(key: str) -> bool:
@@ -56,9 +74,11 @@ def sanitize_text(text: str) -> str:
 def sanitize_field(key: str, value: object) -> object:
     if is_sensitive_key(key):
         return "[redacted]"
+    if value is None or isinstance(value, _SAFE_SCALARS):
+        return value
     if isinstance(value, str):
         return sanitize_text(value)
-    return value
+    return f"<{_safe_token(type(value).__name__, 'object')}>"
 
 
 def _chain(error: BaseException) -> list[BaseException]:
@@ -73,12 +93,15 @@ def _chain(error: BaseException) -> list[BaseException]:
 
 
 def _frame_location(filename: str, module_name: object, lineno: int, func: str) -> tuple[str, bool]:
+    safe_func = _safe_token(func, "unknown")
     path = Path(filename).resolve()
     if path.is_relative_to(_PACKAGE):
         module = ".".join(path.relative_to(_PACKAGE.parent).with_suffix("").parts)
-        return f"{module}:{lineno}:{func}", True
-    module = module_name if isinstance(module_name, str) and module_name else Path(filename).stem
-    return f"{module}:{lineno}:{func}", False
+        return f"{_safe_token(module, 'unknown')}:{lineno}:{safe_func}", True
+    raw_module = (
+        module_name if isinstance(module_name, str) and module_name else Path(filename).stem
+    )
+    return f"{_safe_token(raw_module, 'unknown')}:{lineno}:{safe_func}", False
 
 
 def _origin(chain: Sequence[BaseException]) -> str:
@@ -129,18 +152,15 @@ def _pg_diagnostics(chain: Sequence[BaseException]) -> tuple[str | None, str | N
     sqlstate: str | None = None
     constraint_name: str | None = None
     for exception in chain:
-        diag = getattr(exception, "diag", None)
+        diag = _safe_attr(exception, "diag")
         if sqlstate is None:
-            for candidate in (
-                getattr(diag, "sqlstate", None),
-                getattr(exception, "sqlstate", None),
-            ):
-                if isinstance(candidate, str) and candidate:
+            for candidate in (_safe_attr(diag, "sqlstate"), _safe_attr(exception, "sqlstate")):
+                if isinstance(candidate, str) and _SQLSTATE.fullmatch(candidate):
                     sqlstate = candidate
                     break
         if constraint_name is None:
-            candidate = getattr(diag, "constraint_name", None)
-            if isinstance(candidate, str) and candidate:
+            candidate = _safe_attr(diag, "constraint_name")
+            if isinstance(candidate, str) and _IDENTIFIER.fullmatch(candidate):
                 constraint_name = candidate
         if sqlstate is not None and constraint_name is not None:
             break
@@ -151,15 +171,18 @@ def failure_origin(error: BaseException) -> str:
     return _origin(_chain(error))
 
 
-def summarize_error(error: BaseException) -> ErrorSummary:
+def summarize_error(error: BaseException, *, include_frames: bool = False) -> ErrorSummary:
     """Extract structural metadata from an exception without reading str(error) or locals."""
     chain = _chain(error)
     sqlstate, constraint_name = _pg_diagnostics(chain)
     return ErrorSummary(
-        error_type=type(error).__name__,
+        error_type=_safe_token(type(error).__name__, "Exception"),
         origin=_origin(chain),
-        cause_types=tuple(type(cause).__name__ for cause in chain[1 : MAX_CAUSE_DEPTH + 1]),
-        frames=_frames(chain),
+        cause_types=tuple(
+            _safe_token(type(cause).__name__, "Exception")
+            for cause in chain[1 : MAX_CAUSE_DEPTH + 1]
+        ),
+        frames=_frames(chain) if include_frames else (),
         sqlstate=sqlstate,
         constraint_name=constraint_name,
     )

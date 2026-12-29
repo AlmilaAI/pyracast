@@ -243,6 +243,13 @@ class Claim:
     token: UUID
 
 
+@dataclass(frozen=True, slots=True)
+class _FinishResult:
+    succeeded: bool
+    deferred: bool = False
+    error: Exception | None = None
+
+
 def _claim(
     refresh_id: int,
     clock: Clock,
@@ -321,9 +328,9 @@ def _log_directory_failure(scope: DirectoryScope, error: Exception, *, deferred:
 
 
 @transaction.atomic
-def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
+def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> _FinishResult:
     if not market_admission.owns_permit(claim.token, clock.now(), lock=True):
-        return False
+        return _FinishResult(False, error=result if isinstance(result, Exception) else None)
     if isinstance(result, Download):
         head, _ = DirectoryHead.objects.select_for_update().get_or_create(scope=claim.scope)
         previous = head.current_edition
@@ -348,7 +355,7 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
         or refresh.lease_expires_at <= max(now, clock.now())
     ):
         transaction.set_rollback(True)
-        return False
+        return _FinishResult(False, error=result if isinstance(result, Exception) else None)
     if isinstance(result, Download):
         refresh.published_edition = _publish(head, result)
         refresh.finished_at = refresh.published_edition.published_at
@@ -365,13 +372,13 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
     )
     if not persisted:
         transaction.set_rollback(True)
-    if isinstance(result, Exception):
-        _log_directory_failure(
-            claim.scope,
-            result,
-            deferred=persisted and refresh.status == DirectoryRefreshStatus.PENDING,
-        )
-    return persisted and isinstance(result, Download)
+    return _FinishResult(
+        succeeded=persisted and isinstance(result, Download),
+        deferred=persisted
+        and isinstance(result, Exception)
+        and refresh.status == DirectoryRefreshStatus.PENDING,
+        error=result if isinstance(result, Exception) else None,
+    )
 
 
 def run_market_directory_refresh(
@@ -415,11 +422,15 @@ def run_market_directory_refresh(
                 acquired_at,
             )
     except Exception as error:
-        _finish(claim, clock, error)
+        outcome = _finish(claim, clock, error)
+        _log_directory_failure(claim.scope, error, deferred=outcome.deferred)
         if not isinstance(error, EpiasError):
             raise
         return False
-    return _finish(claim, clock, download)
+    outcome = _finish(claim, clock, download)
+    if outcome.error is not None:
+        _log_directory_failure(claim.scope, outcome.error, deferred=outcome.deferred)
+    return outcome.succeeded
 
 
 def deliver_market_directory(

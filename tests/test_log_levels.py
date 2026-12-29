@@ -173,6 +173,16 @@ def test_official_schedule_runtime_logs_retry_yield_exhausted_and_unexpected_at_
     assert "outcome=" not in record.getMessage()
     assert "unexpected collector bug" not in record.getMessage()
 
+    # 6. Plain EpiasError carrying a stored credentials error code still logs ERROR.
+    other_job.refresh_from_db()
+    provider.before_reply = lambda: None
+    provider.error = EpiasError("epias_credentials_rejected", retryable=True)
+    pyracast_logs.clear()
+    assert not run_official_schedule_job(other_job.pk, now=other_job.available_at)
+    [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
+    assert record.levelno == logging.ERROR
+    assert "outcome=" not in record.getMessage()
+
 
 def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
     monkeypatch: pytest.MonkeyPatch,
@@ -257,6 +267,15 @@ def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
     assert record.levelno == logging.ERROR
     assert "error_type=RuntimeError" in record.getMessage()
     assert "price parser bug" not in record.getMessage()
+
+    # 6. Lost permit on market_account_unavailable -> ERROR (not INFO yield).
+    now = next_ready(now)
+    pyracast_logs.clear()
+    monkeypatch.setattr(market_admission, "finish_permit", lambda *_args, **_kwargs: False)
+    assert not run_price(now, YieldingClient())
+    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
+    assert record.levelno == logging.ERROR
+    assert "outcome=" not in record.getMessage()
 
 
 def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
@@ -359,6 +378,17 @@ def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
     ]
     pyracast_logs.clear()
     monkeypatch.setattr(market_admission, "finish_permit", lambda *_args, **_kwargs: False)
+    assert not run_market_directory_refresh(rolled_back.pk, now=clock_now, client=make_client(429))
+    [record] = _records_for(
+        pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
+    )
+    assert record.levelno == logging.ERROR
+    assert "outcome=" not in record.getMessage()
+
+    # 6. Lost permit before _finish update still logs ERROR (never silent).
+    clock_now = clock_now + timedelta(hours=2)
+    pyracast_logs.clear()
+    monkeypatch.setattr(market_admission, "owns_permit", lambda *_args, **_kwargs: False)
     assert not run_market_directory_refresh(rolled_back.pk, now=clock_now, client=make_client(429))
     [record] = _records_for(
         pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"

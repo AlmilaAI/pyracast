@@ -16,6 +16,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
     CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
     TIMEZONE,
     EpiasCall,
     EpiasCredentialsError,
@@ -369,7 +370,11 @@ def _finish_private(
 def _log_fetch_failure(job_id: int, error: Exception, *, deferred: bool) -> None:
     call, status = refused_call(error)
     fields: dict[str, object] = {"job": job_id, "call": call or "-", "status": status or "-"}
-    if deferred and type(error) is EpiasError:
+    if (
+        deferred
+        and type(error) is EpiasError
+        and str(error) not in (CREDENTIALS_MISSING, CREDENTIALS_REJECTED)
+    ):
         if str(error) == "market_account_unavailable":
             log_yield(logger, "official_schedule_fetch_failed", error, **fields)
         else:

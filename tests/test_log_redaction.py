@@ -109,13 +109,21 @@ def test_sanitize_text_scrubs_userinfo_queries_tokens_and_emails() -> None:
     assert sanitize_text("Why did it fail?") == "Why did it fail?"
 
 
-def test_sanitize_field_redacts_sensitive_keys_and_free_text_values() -> None:
+def test_sanitize_field_redacts_sensitive_keys_free_text_and_non_scalars() -> None:
     assert sanitize_field("api_key", CANARY_SECRET) == "[redacted]"
     assert sanitize_field("email", CANARY_EMAIL) == "[redacted]"
     cleaned = sanitize_field("url", f"https://u:{CANARY_SECRET}@host/p{CANARY_QUERY}")
     assert cleaned == "https://[redacted]@host/p?[redacted]"
     assert sanitize_field("job", 42) == 42
+    assert sanitize_field("empty", None) is None
     assert sanitize_field("day", date(2026, 11, 9)) == date(2026, 11, 9)
+    assert sanitize_field("payload", {"secret": CANARY_SECRET}) == "<dict>"
+
+    class CustomBox:
+        def __str__(self) -> str:
+            return CANARY_BLOB
+
+    assert sanitize_field("box", CustomBox()) == "<CustomBox>"
 
 
 def test_summarize_error_bounds_cause_chain_and_handles_cycles_and_suppressed_context() -> None:
@@ -173,7 +181,9 @@ def test_summarize_error_extracts_origin_and_prioritizes_app_frames_up_to_limit(
     try:
         exec(code, namespace)  # noqa: S102 -- exercises unnamed frame module fallback.
     except ValueError as unnamed:
-        unnamed_summary = summarize_error(unnamed)
+        unnamed_summary = summarize_error(unnamed, include_frames=True)
+        no_frames_summary = summarize_error(unnamed)
+    assert no_frames_summary.frames == ()
     assert unnamed_summary.origin == "unknown"
     assert unnamed_summary.frames[-1].startswith("custom_module:1:")
     assert "/secret/dir" not in format_error_summary(unnamed_summary, include_frames=True)
@@ -189,7 +199,7 @@ def test_summarize_error_extracts_origin_and_prioritizes_app_frames_up_to_limit(
         recurse_non_app(MAX_FRAMES + 4)
     except RuntimeError as deep_non_app:
         deep_non_app_error = deep_non_app
-    non_app_summary = summarize_error(deep_non_app_error)
+    non_app_summary = summarize_error(deep_non_app_error, include_frames=True)
     assert len(non_app_summary.frames) == MAX_FRAMES
     assert non_app_summary.origin == "unknown"
 
@@ -209,7 +219,7 @@ def test_summarize_error_extracts_origin_and_prioritizes_app_frames_up_to_limit(
         recurse_to_app(MAX_FRAMES + 2)
     except ValueError as mixed:
         mixed_error = mixed
-    mixed_summary = summarize_error(mixed_error)
+    mixed_summary = summarize_error(mixed_error, include_frames=True)
     assert len(mixed_summary.frames) == MAX_FRAMES
     assert any(
         frame.startswith("pyracast.method_forecasts.past_build:") for frame in mixed_summary.frames
@@ -226,7 +236,7 @@ def test_summarize_error_extracts_origin_and_prioritizes_app_frames_up_to_limit(
         return (f"pyracast.fake:{lineno}:{func}", True)
 
     monkeypatch.setattr(log_redact, "_frame_location", fake_location)
-    app_heavy_summary = summarize_error(deep_non_app_error)
+    app_heavy_summary = summarize_error(deep_non_app_error, include_frames=True)
     assert len(app_heavy_summary.frames) == MAX_FRAMES
     assert all(frame.startswith("pyracast.fake:") for frame in app_heavy_summary.frames)
 
@@ -285,6 +295,36 @@ def test_summarize_error_extracts_pg_diagnostics_without_detail_or_str() -> None
     reverse_summary = summarize_error(reverse_parent)
     assert reverse_summary.sqlstate == "23503"
     assert reverse_summary.constraint_name == "outer_constraint"
+
+    # Hostile diag property that raises and poisoned sqlstate/constraint_name/class name
+    # never crash summarize_error and never leak canaries.
+    class BrokenDiagError(Exception):
+        @property
+        def diag(self) -> object:
+            raise RuntimeError(CANARY_BLOB)
+
+        sqlstate = f"BAD {CANARY_SECRET}"
+
+    broken_summary = summarize_error(BrokenDiagError(CANARY_BLOB))
+    assert broken_summary.sqlstate is None
+    assert broken_summary.constraint_name is None
+    _assert_no_canaries(format_error_summary(broken_summary, include_frames=True))
+
+    class PoisonedDiagError(Exception):
+        diag = SimpleNamespace(
+            sqlstate=f"23505 {CANARY_SECRET}",
+            constraint_name=f"bad {CANARY_EMAIL}",
+        )
+
+    poisoned_summary = summarize_error(PoisonedDiagError(CANARY_BLOB))
+    assert poisoned_summary.sqlstate is None
+    assert poisoned_summary.constraint_name is None
+    _assert_no_canaries(format_error_summary(poisoned_summary, include_frames=True))
+
+    hostile_cls = type(f"Bad {CANARY_SECRET} Error", (Exception,), {})
+    hostile_summary = summarize_error(hostile_cls(CANARY_BLOB))
+    assert hostile_summary.error_type == "Exception"
+    _assert_no_canaries(format_error_summary(hostile_summary, include_frames=True))
 
 
 @pytest.mark.django_db(transaction=True)
