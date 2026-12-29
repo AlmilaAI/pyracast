@@ -114,7 +114,10 @@ _NEWEST_SHOWN_SQL = sql.SQL(
         LIMIT 1
     ) v ON TRUE
     CROSS JOIN LATERAL jsonb_to_record(
-        CASE WHEN v.issue_id IS NOT NULL THEN v.inputs ELSE m.inputs END
+        jsonb_path_query_first(
+            CASE WHEN v.issue_id IS NOT NULL THEN v.inputs ELSE m.inputs END,
+            'strict $ ? (@.type() == "object")'
+        )
     ) AS p(
         meter_state jsonb,
         target_runs jsonb,

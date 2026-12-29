@@ -1,14 +1,15 @@
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
 from django.db import connection as database
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, JSONField, OuterRef, Value
 
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.refresh import Shown
-from pyracast.method_forecasts.refresh_reads import newest_shown_issues
+from pyracast.method_forecasts.refresh_reads import _night_rank, newest_shown_issues
 from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
 from pyracast.plants.models import (
     IssueVersionReason,
@@ -22,6 +23,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantMethodFacts,
 )
+from pyracast.plants.morning_work import SlotPhase, SlotStatus
 from tests.support.method_issues import VERSION, capacity_of, enrol_capacity, enroll
 from tests.support.plant_operations import make_plant
 
@@ -101,7 +103,7 @@ def _create_issue(
     mode: str = "paid",
     origin: str = MethodIssueOrigin.LIVE,
     status: str = MethodIssueStatus.ISSUED,
-    inputs: dict[str, Any] | None = None,
+    inputs: Any = None,
 ) -> MethodIssue:
     effective_slot = slot_at if slot_at is not None else reference_at
     effective_issued = issued_at if issued_at is not None else effective_slot + timedelta(minutes=1)
@@ -135,7 +137,7 @@ def _create_version(
     capacity: PlantCapacity,
     *,
     version_number: int,
-    inputs: dict[str, Any],
+    inputs: Any,
     incident_revision_ids: list[int] | None = None,
 ) -> MethodIssueVersion:
     fp = f"{version_number:064x}"
@@ -184,26 +186,37 @@ def _full_inputs(tag: str, *, meter_value: int, corrected: bool = True) -> dict[
     }
 
 
+def _walk_plan(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield node
+    for child in node.get("Plans", ()):
+        yield from _walk_plan(child)
+
+
 def test_newest_shown_issues_parses_inputs_once_per_winning_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Guard SQL shape and winning-row jsonb_to_record loop count (not disk TOAST I/O)."""
     system, plant = make_plant(monkeypatch, label="nsi-sql")
     facts = enroll(system, plant, monkeypatch)
     cap = capacity_of(plant)
-    _create_issue(
-        plant,
-        facts,
-        cap,
-        day=BASE_DAY,
-        inputs=_full_inputs("sql", meter_value=11),
-    )
+    # Three candidates on the same (plant, day): only the newest winner should be parsed.
+    for offset, tag in ((0, "first"), (1, "second"), (2, "winner")):
+        _create_issue(
+            plant,
+            facts,
+            cap,
+            day=BASE_DAY,
+            reference_at=MORNING,
+            slot_at=MORNING + offset * HOUR,
+            inputs=_full_inputs(tag, meter_value=11 + offset),
+        )
 
-    captured: list[str] = []
+    captured: list[tuple[str, Any]] = []
 
     def watch(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
     ) -> Any:
-        captured.append(sql)
+        captured.append((sql, params))
         return execute(sql, params, many, context)
 
     # Empty collections return immediately without hitting the database.
@@ -212,15 +225,26 @@ def test_newest_shown_issues_parses_inputs_once_per_winning_row(
         assert newest_shown_issues([plant.pk], [], MORNING) == {}
     assert captured == []
 
-    # Non-empty call executes one query that parses winning inputs via LATERAL jsonb_to_record.
+    # Non-empty call executes one query with a materialized winner CTE and single lateral parse.
     with database.execute_wrapper(watch):
         got = newest_shown_issues([plant.pk], [BASE_DAY], MORNING)
     assert len(captured) == 1
-    query = captured[0]
+    query, params = captured[0]
     assert "jsonb_to_record" in query
     assert "MATERIALIZED" in query
     assert len(re.findall(r"\binputs\b", query)) <= 4
     assert len(re.findall(r"\binputs\s*(?:->|#>)", query)) <= 1
+    with database.cursor() as cursor:
+        cursor.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {query}", params)
+        [[[plan]]] = cursor.fetchall()
+    record_scans = [
+        node
+        for node in _walk_plan(plan["Plan"])
+        if node.get("Node Type") == "Function Scan"
+        and node.get("Function Name") == "jsonb_to_record"
+    ]
+    assert len(record_scans) == 1
+    assert record_scans[0]["Actual Loops"] == 1
     assert got == _reference_newest_shown_issues([plant.pk], [BASE_DAY], MORNING)
 
 
@@ -597,3 +621,121 @@ def test_newest_shown_issues_matches_reference_across_versions_nulls_filters_and
     assert all(pk == plant_a.pk for pk, _ in only_a)
     assert list(only_b.keys()) == [(plant_b.pk, days[0])]
     assert only_b[(plant_b.pk, days[0])].inputs["meter_sha256"] == "tenant-b-meter"
+
+
+def test_newest_shown_issues_handles_non_object_root_inputs_and_preserves_night_rank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system_a, plant_a = make_plant(monkeypatch, label="nsi-bad-a")
+    facts_a = enroll(system_a, plant_a, monkeypatch)
+    cap_a0 = capacity_of(plant_a)
+    cap_a1 = enrol_capacity(plant_a, system_a.admin, MORNING + timedelta(minutes=10))
+
+    system_b, plant_b = make_plant(monkeypatch, label="nsi-bad-b")
+    facts_b = enroll(system_b, plant_b, monkeypatch)
+    cap_b = capacity_of(plant_b)
+
+    malformed_values: tuple[Any, ...] = (
+        [],
+        [{"meter_state": {"2026-11-26": 77}, "target_runs": {"icon_global": {"id": 1}}}],
+        Value(None, JSONField()),
+        False,
+        42,
+        "scalar",
+    )
+    days: list[date] = []
+
+    # Unversioned rows with every non-object JSONB root type.
+    for index, raw_value in enumerate(malformed_values):
+        day = BASE_DAY + index * DAY
+        days.append(day)
+        _create_issue(plant_a, facts_a, cap_a0, day=day, inputs=raw_value)
+
+    # Versioned rows where the latest version has non-object inputs while the original is valid:
+    # meter_state must still come from the original issue, capacity_id from the version, pins None.
+    base_offset = len(malformed_values)
+    for index, raw_value in enumerate(malformed_values):
+        day = BASE_DAY + (base_offset + index) * DAY
+        days.append(day)
+        issue = _create_issue(
+            plant_a,
+            facts_a,
+            cap_a0,
+            day=day,
+            inputs=_full_inputs(f"valid-orig-{index}", meter_value=200 + index),
+        )
+        _create_version(issue, cap_a1, version_number=1, inputs=raw_value)
+
+    # Valid version on top of a malformed original issue: meter_state is None, version pins win.
+    mixed_day = BASE_DAY + (2 * len(malformed_values)) * DAY
+    days.append(mixed_day)
+    mixed_issue = _create_issue(plant_a, facts_a, cap_a0, day=mixed_day, inputs=[])
+    _create_version(
+        mixed_issue,
+        cap_a1,
+        version_number=1,
+        inputs=_full_inputs("valid-ver-over-bad-orig", meter_value=300),
+    )
+
+    for morning in (None, MORNING):
+        got = newest_shown_issues([plant_a.pk], days, morning=morning)
+        expected = _reference_newest_shown_issues([plant_a.pk], days, morning=morning)
+        assert got == expected
+        assert list(got.keys()) == list(expected.keys())
+
+    # Spot-check versioned-over-valid and valid-over-malformed boundaries directly.
+    shown_all = newest_shown_issues([plant_a.pk], days, morning=MORNING)
+    for index in range(len(malformed_values)):
+        unversioned = shown_all[(plant_a.pk, days[index])]
+        assert unversioned.inputs["meter_state"] is None
+        assert unversioned.inputs["target_runs"] is None
+        assert unversioned.inputs["centre_runs"] == {"target": None}
+        assert unversioned.inputs["provisional_clock"] == {"applied": None}
+        assert unversioned.inputs["capacity_id"] == cap_a0.pk
+
+        malformed_ver = shown_all[(plant_a.pk, days[base_offset + index])]
+        assert malformed_ver.inputs["meter_state"] == {"2026-11-26": 200 + index}
+        assert malformed_ver.inputs["target_runs"] is None
+        assert malformed_ver.inputs["centre_runs"] == {"target": None}
+        assert malformed_ver.inputs["provisional_clock"] == {"applied": None}
+        assert malformed_ver.inputs["capacity_id"] == cap_a1.pk
+
+    mixed = shown_all[(plant_a.pk, mixed_day)]
+    assert mixed.inputs["meter_state"] is None
+    assert mixed.inputs["capacity_id"] == cap_a1.pk
+    assert mixed.inputs["meter_sha256"] == "valid-ver-over-bad-orig-meter"
+
+    # Two-plant _night_rank: one plant with valid daylight and one with malformed root inputs
+    # must rank cleanly instead of aborting the whole batch with DataError.
+    night_morning = datetime(2026, 12, 17, 5, 40, tzinfo=UTC)
+    night_day = date(2026, 12, 18)
+    now = datetime(2026, 12, 18, 1, 0, tzinfo=UTC)
+    refresh_slot = datetime(2026, 12, 18, 0, 30, tzinfo=UTC)
+    valid_night_inputs = _full_inputs("night-ok", meter_value=401)
+    valid_night_inputs["daylight"] = [
+        datetime(2026, 12, 18, 5, 0, tzinfo=UTC).isoformat(),
+        datetime(2026, 12, 18, 6, 0, tzinfo=UTC).isoformat(),
+    ]
+    _create_issue(
+        plant_a,
+        facts_a,
+        cap_a0,
+        day=night_day,
+        reference_at=night_morning,
+        inputs=valid_night_inputs,
+    )
+    _create_issue(plant_b, facts_b, cap_b, day=night_day, reference_at=night_morning, inputs=[])
+    for plant in (plant_a, plant_b):
+        MethodSlotJob.objects.create(
+            plant=plant,
+            slot_at=refresh_slot,
+            status=SlotStatus.PENDING,
+            phase=SlotPhase.WINDOW,
+            available_at=now,
+        )
+    ranks = dict(
+        MethodSlotJob.objects.filter(plant__in=(plant_a, plant_b))
+        .annotate(rank=_night_rank(night_morning, night_day, now))
+        .values_list("plant_id", "rank")
+    )
+    assert ranks == {plant_a.pk: 1, plant_b.pk: 2}
