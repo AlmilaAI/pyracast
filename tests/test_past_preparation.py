@@ -4,6 +4,7 @@ import pytest
 from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 
+from pyracast.forecast_method.contract import Member
 from pyracast.method_forecasts import kept_past, past_delivery, past_preparation, past_schedule
 from pyracast.method_forecasts.background_admission import (
     Resource,
@@ -19,6 +20,8 @@ from pyracast.plants.models import (
     ForecastUpdateState,
     PlantMethodFacts,
 )
+from pyracast.shared_correction.centre_base import ENSEMBLE
+from pyracast.shared_correction.centre_version import DayMembers
 from tests.support.morning import REFERENCE, TOMORROW, Morning
 from tests.support.morning import morning as morning
 from tests.support.refused_tables import locked
@@ -246,11 +249,18 @@ def test_verification_asks_nothing_when_no_past_was_used(morning: Morning) -> No
 def test_a_damaged_past_does_not_hide_a_whole_one(morning: Morning) -> None:
     morning.hold_previous()
     candidate, prepared, _ = past_preparation._read(morning.plant.pk, AFTERNOON)[0]
-    for minute, body in enumerate((b"damaged", b"whole")):
+    present = {run.member for run in prepared.runs if run.day == candidate.source.day}
+    ordinary = tuple(member for member in Member if member in present)
+    assert ordinary
+    member_keys = (
+        kept_past.members_key(DayMembers(ordinary, ordinary)),
+        kept_past.members_key(DayMembers(ordinary, (*ordinary, ENSEMBLE))),
+    )
+    for minute, (members, body) in enumerate(zip(member_keys, (b"damaged", b"whole"), strict=True)):
         KeptPast.objects.create(
             plant=morning.plant,
             target_date=candidate.source.day,
-            members=body,
+            members=members,
             prepared_at=AFTERNOON + timedelta(minutes=minute),
             build=BUILD,
             inputs=candidate.fingerprint.past,

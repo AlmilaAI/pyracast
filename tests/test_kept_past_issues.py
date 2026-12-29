@@ -17,7 +17,7 @@ from psycopg import sql
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import ServiceCursor
 from pyracast.background.deadlines import LEASE
-from pyracast.forecast_method.contract import DayDiagnostics, DayForecast
+from pyracast.forecast_method.contract import DayDiagnostics, DayForecast, Member
 from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunWithdrawal,
@@ -38,6 +38,7 @@ from pyracast.method_forecasts import (
     issue,
     kept_light,
     kept_past,
+    past_codec,
     past_delivery,
     past_preparation,
     past_schedule,
@@ -57,7 +58,7 @@ from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
 from pyracast.shared_correction.centre_base import MET_OFFICE
-from pyracast.shared_correction.centre_version import DayPast
+from pyracast.shared_correction.centre_version import DayPast, NotLearntError
 from pyracast.update_clock import window_checks
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
@@ -2150,3 +2151,59 @@ def test_candidate_of_group_reads_unprefetched_region_inside_storage_lock_timeou
     assert fallback.days is not None
     assert fallback.days.source == {TOMORROW: "locked"}
     assert not fallback.days.keep
+
+
+def test_applied_prefilters_members_in_sql_and_preserves_not_learnt_reason(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    now = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    _prepare_at_night(monkeypatch, now=now)
+    entries = past_preparation._read(plant.pk, now)
+    tomorrow_cand, tomorrow_prep, _ = next(
+        entry for entry in entries if entry[0].source.day == TOMORROW
+    )
+
+    # Put the non-matching ordinary-member row (without GFS) earliest, then WITH_CENTRES, then
+    # _WITHOUT_MET_OFFICE so tie-breaking on frozen `now` is deterministic.
+    without_gfs_key = kept_past.members_key(
+        past_preparation._without(Member.GFS, past_schedule.WITH_CENTRES)
+    )
+    with_centres_key = kept_past.members_key(past_schedule.WITH_CENTRES)
+    KeptPast.objects.filter(plant=plant, target_date=TOMORROW, members=without_gfs_key).update(
+        prepared_at=now - timedelta(minutes=10)
+    )
+    KeptPast.objects.filter(plant=plant, target_date=TOMORROW, members=with_centres_key).update(
+        prepared_at=now - timedelta(minutes=5)
+    )
+
+    decoded: list[bytes] = []
+    real_decode = past_codec.decode
+
+    def spy_decode(body: bytes, key: bytes) -> past_codec.StoredPast:
+        decoded.append(key)
+        return real_decode(body, key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(past_codec, "decode", spy_decode)
+        with CaptureQueriesContext(connection) as queries:
+            result = tomorrow_cand.applied(tomorrow_prep)
+    assert result is not None
+    assert tomorrow_cand.used is not None
+    assert bytes(tomorrow_cand.used.members) != without_gfs_key
+    assert any('"method_forecasts_keptpast"."members" IN (' in item["sql"] for item in queries)
+    assert len(decoded) == 1
+
+    # Matching ordinary-member row raising NotLearntError stops before mismatched centre variants.
+    decoded.clear()
+
+    def raise_dcac(*_: object, **__: object) -> DayForecast:
+        raise NotLearntError("outside_what_was_learnt:dcac")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(past_codec, "decode", spy_decode)
+        patch.setattr(kept_past, "apply_day", raise_dcac)
+        assert tomorrow_cand.applied(tomorrow_prep) is None
+    assert tomorrow_cand.reason == "outside_what_was_learnt:dcac"
+    assert len(decoded) == 1
