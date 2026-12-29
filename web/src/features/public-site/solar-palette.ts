@@ -1,232 +1,213 @@
 import { skyTone } from "@/styles/tokens";
 
 export type RGB = readonly [number, number, number];
+type OKLab = readonly [number, number, number];
 type SolarPhase = "day" | "low" | "dusk" | "night";
 type SolarPolarity = "light" | "dark";
 
-export const TWILIGHT_HOP_ALTITUDE = -4;
+export const DUSK_INK_SWITCH_ALTITUDE = -3;
 
 export type SolarPalette = Readonly<{
-    phase: SolarPhase;
     polarity: SolarPolarity;
-    warm: number;
-    twilight: number;
-    starsAlpha: number;
-    lampAlpha: number;
-    sunAlpha: number;
+    veil: RGB;
     skyTop: RGB;
-    skyMid: RGB;
-    skyLow: RGB;
-    horizon: RGB;
     ink: RGB;
     muted: RGB;
     accent: RGB;
     stripBg: RGB;
+    stripInk: RGB;
+    stripMuted: RGB;
     stripCurve: RGB;
-    stripFill: RGB;
-    stripFillAlpha: number;
+    _: readonly [
+        phase: SolarPhase,
+        warm: number,
+        twilight: number,
+        starsAlpha: number,
+        lampAlpha: number,
+        sunAlpha: number,
+        skyMid: RGB,
+        skyLow: RGB,
+        horizon: RGB,
+    ];
 }>;
 
-const P = {
-    skyDay: [249, 248, 239] as RGB,
-    skyLow6: [248, 234, 207] as RGB,
-    skyLow0: [235, 203, 169] as RGB,
-    skyLowNeg4: [210, 171, 155] as RGB,
-    skyDarkNeg4: [67, 73, 106] as RGB,
-    skyDarkNeg8: [42, 66, 96] as RGB,
-    skyDarkNeg12: [25, 55, 78] as RGB,
-    skyDarkNeg18: [13, 37, 55] as RGB,
-    inkLight: [9, 56, 58] as RGB,
-    inkDark: [244, 242, 232] as RGB,
-    mutedDay: [88, 104, 91] as RGB,
-    mutedLow: [47, 71, 64] as RGB,
-    mutedDark: [211, 228, 216] as RGB,
-    accentDay: [35, 100, 103] as RGB,
-    accentLow: [20, 69, 71] as RGB,
-    accentDark: [255, 181, 69] as RGB,
-    stripDayBg: [255, 255, 255] as RGB,
-    stripLowBg: [251, 243, 230] as RGB,
-    stripDarkBg: [15, 46, 64] as RGB,
-    stripDayCurve: [35, 100, 103] as RGB,
-    stripLowCurve: [20, 69, 71] as RGB,
-    stripDarkCurve: [255, 181, 69] as RGB,
-    stripDayFill: [247, 187, 95] as RGB,
-    stripLowFill: [217, 138, 30] as RGB,
-    stripDarkFill: [255, 181, 69] as RGB,
-    skyMidCool: [219, 238, 236] as RGB,
-    skyMidWarm: [252, 233, 205] as RGB,
-    skyMidNight: [25, 55, 78] as RGB,
-    skyLowCool: [207, 229, 229] as RGB,
-    skyLowWarm: [255, 205, 152] as RGB,
-    skyLowNight: [54, 83, 116] as RGB,
-    horizonCool: [255, 238, 197] as RGB,
-    horizonWarm: [253, 167, 98] as RGB,
-    horizonNight: [158, 140, 154] as RGB,
-} as const;
+export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+const toLin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+};
+const toSrgb = (v: number) => {
+    const c = clamp01(v);
+    return Math.round(
+        clamp01(c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055) *
+            255,
+    );
+};
 
-export const landscapeRgb = {
-    star: [255, 250, 232] as RGB,
-    starlight: [255, 239, 203] as RGB,
-    cloud: [255, 253, 244] as RGB,
-    pathDay: [146, 83, 35] as RGB,
-    pathNight: [251, 209, 135] as RGB,
-    markDay: [153, 83, 35] as RGB,
-    markNight: [255, 215, 144] as RGB,
-    hourDay: [99, 71, 39] as RGB,
-    hourNight: [255, 235, 203] as RGB,
-    peakCool: [193, 202, 185] as RGB,
-    peakWarm: [229, 172, 129] as RGB,
-    peakNight: [85, 84, 105] as RGB,
-    slopeCool: [154, 181, 169] as RGB,
-    slopeWarm: [194, 147, 116] as RGB,
-    slopeNight: [57, 69, 96] as RGB,
-    ridgeCool: [103, 148, 142] as RGB,
-    ridgeWarm: [137, 129, 108] as RGB,
-    ridgeNight: [32, 60, 80] as RGB,
-    hillDay: [83, 124, 114] as RGB,
-    hillNight: [20, 47, 66] as RGB,
-    fieldCool: [194, 175, 115] as RGB,
-    fieldWarm: [202, 150, 81] as RGB,
-    fieldNight: [35, 59, 67] as RGB,
-    steelDay: [39, 78, 78] as RGB,
-    steelNight: [13, 36, 52] as RGB,
-    treeDay: [58, 100, 86] as RGB,
-    treeNight: [23, 45, 57] as RGB,
-    lampGlow: [255, 187, 84] as RGB,
-    lamp: [255, 185, 88] as RGB,
-    shadowDay: [87, 59, 29] as RGB,
-    shadowNight: [7, 27, 37] as RGB,
-    reflectedSkyDay: [101, 152, 164] as RGB,
-    reflectedSkyDusk: [189, 152, 144] as RGB,
-    reflectedSkyNight: [71, 103, 130] as RGB,
-    glintCool: [182, 224, 225] as RGB,
-    glintWarm: [255, 202, 114] as RGB,
-    glintNight: [135, 160, 180] as RGB,
-    glassDay: [44, 96, 114] as RGB,
-    glassNight: [44, 73, 104] as RGB,
-    rimDay: [255, 225, 161] as RGB,
-    rimNight: [109, 137, 148] as RGB,
-} as const;
-
-const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
-
-export function solarRgba([r, g, b]: RGB, alpha = 1): string {
-    if (alpha >= 1) return skyTone([r, g, b]);
-    return skyTone([r, g, b, Number(clamp01(alpha).toFixed(3))]);
-}
-
-function smoothstep(value: number): number {
-    const t = clamp01(value);
-    return t * t * (3 - 2 * t);
-}
-
-export function mixRgb(a: RGB, b: RGB, factor: number): RGB {
-    const t = clamp01(factor);
+function rgbToOklab([r, g, b]: RGB): OKLab {
+    const rl = toLin(r),
+        gl = toLin(g),
+        bl = toLin(b);
+    const l = Math.cbrt(
+        0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl,
+    );
+    const m = Math.cbrt(
+        0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl,
+    );
+    const s = Math.cbrt(
+        0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl,
+    );
     return [
-        Math.round(a[0] + (b[0] - a[0]) * t),
-        Math.round(a[1] + (b[1] - a[1]) * t),
-        Math.round(a[2] + (b[2] - a[2]) * t),
+        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
     ];
 }
 
-function lightSkyTop(altitude: number): RGB {
-    if (altitude >= 28) return P.skyDay;
-    if (altitude >= 6)
-        return mixRgb(P.skyDay, P.skyLow6, smoothstep((28 - altitude) / 22));
-    if (altitude >= 0)
-        return mixRgb(P.skyLow6, P.skyLow0, smoothstep((6 - altitude) / 6));
-    return mixRgb(P.skyLow0, P.skyLowNeg4, smoothstep((0 - altitude) / 4));
+function oklabToRgb([L, a, b]: OKLab): RGB {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+        toSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+        toSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+        toSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+    ];
 }
 
-function darkSkyTop(altitude: number): RGB {
-    if (altitude >= -8)
-        return mixRgb(
-            P.skyDarkNeg4,
-            P.skyDarkNeg8,
-            smoothstep((-4 - altitude) / 4),
-        );
-    if (altitude >= -12)
-        return mixRgb(
-            P.skyDarkNeg8,
-            P.skyDarkNeg12,
-            smoothstep((-8 - altitude) / 4),
-        );
-    if (altitude > -18)
-        return mixRgb(
-            P.skyDarkNeg12,
-            P.skyDarkNeg18,
-            smoothstep((-12 - altitude) / 6),
-        );
-    return P.skyDarkNeg18;
+export function solarRgba([r, g, b]: RGB, alpha = 1): string {
+    return alpha >= 1
+        ? skyTone([r, g, b])
+        : skyTone([r, g, b, Number(clamp01(alpha).toFixed(3))]);
 }
+
+const smoothstep = (v: number) => {
+    const t = clamp01(v);
+    return t * t * (3 - 2 * t);
+};
+
+export function mixRgb(a: RGB, b: RGB, factor: number): RGB {
+    const t = clamp01(factor);
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    const la = rgbToOklab(a),
+        lb = rgbToOklab(b);
+    return oklabToRgb([
+        la[0] + (lb[0] - la[0]) * t,
+        la[1] + (lb[1] - la[1]) * t,
+        la[2] + (lb[2] - la[2]) * t,
+    ]);
+}
+
+type SkyStop = readonly [number, OKLab];
+const stops = (list: readonly (readonly [number, RGB])[]): SkyStop[] =>
+    list.map(([alt, c]) => [alt, rgbToOklab(c)] as const);
+
+const TOP = stops([
+    [-18, [13, 37, 55]],
+    [-12, [25, 55, 78]],
+    [-8, [42, 66, 96]],
+    [-6, [78, 80, 108]],
+    [-4, [141, 115, 128]],
+    [-2, [188, 152, 145]],
+    [0, [232, 199, 168]],
+    [6, [246, 232, 206]],
+    [12, [247, 240, 222]],
+    [28, [248, 246, 235]],
+    [75, [249, 248, 239]],
+]);
+const MID = stops([
+    [-12, [25, 55, 78]],
+    [-6, [68, 82, 110]],
+    [2, [246, 224, 196]],
+    [28, [219, 238, 236]],
+]);
+const LOW = stops([
+    [-12, [54, 83, 116]],
+    [-6, [84, 94, 120]],
+    [2, [250, 201, 152]],
+    [28, [207, 229, 229]],
+]);
+const HOR = stops([
+    [-18, [112, 108, 130]],
+    [-12, [128, 118, 138]],
+    [-6, [148, 126, 138]],
+    [1, [250, 168, 102]],
+    [28, [255, 238, 197]],
+]);
+const VEIL_LIGHT = stops([
+    [-3, [232, 206, 192]],
+    [0, [245, 228, 208]],
+    [6, [249, 248, 239]],
+]);
+const VEIL_DARK = stops([
+    [-18, [13, 37, 55]],
+    [-8, [24, 50, 72]],
+    [-3, [56, 62, 86]],
+]);
+const MUTED_LIGHT = stops([
+    [-3, [62, 72, 66]],
+    [6, [88, 104, 91]],
+]);
+const ACCENT_LIGHT = stops([
+    [-3, [22, 78, 82]],
+    [6, [35, 100, 103]],
+]);
+
+function ladder(s: readonly SkyStop[], alt: number): RGB {
+    if (alt <= s[0]![0]) return oklabToRgb(s[0]![1]);
+    for (let i = 1; i < s.length; i++) {
+        const [a0, c0] = s[i - 1]!,
+            [a1, c1] = s[i]!;
+        if (alt <= a1) {
+            const t = clamp01((alt - a0) / (a1 - a0));
+            return oklabToRgb([
+                c0[0] + (c1[0] - c0[0]) * t,
+                c0[1] + (c1[1] - c0[1]) * t,
+                c0[2] + (c1[2] - c0[2]) * t,
+            ]);
+        }
+    }
+    return oklabToRgb(s.at(-1)![1]);
+}
+
+const STRIP_BG: RGB = [15, 46, 64];
+const INK_LIGHT: RGB = [9, 56, 58];
+const INK_DARK: RGB = [244, 242, 232];
+const MUTED_DARK: RGB = [211, 228, 216];
+const AMBER: RGB = [255, 181, 69];
 
 export function skyState(altitude: number): SolarPalette {
-    const warm = smoothstep((28 - altitude) / 28);
-    const twilight = smoothstep((0 - altitude) / 12);
-    const starsAlpha = smoothstep((-6 - altitude) / 6);
-    const lampAlpha = smoothstep((-2 - altitude) / 4);
-    const sunAlpha = smoothstep((altitude + 2) / 4);
-
-    const skyMid = mixRgb(
-        mixRgb(P.skyMidCool, P.skyMidWarm, warm),
-        P.skyMidNight,
-        twilight,
-    );
-    const skyLow = mixRgb(
-        mixRgb(P.skyLowCool, P.skyLowWarm, warm),
-        P.skyLowNight,
-        twilight,
-    );
-    const horizon = mixRgb(
-        mixRgb(P.horizonCool, P.horizonWarm, warm),
-        P.horizonNight,
-        twilight,
-    );
-
-    if (altitude >= TWILIGHT_HOP_ALTITUDE) {
-        const phase: SolarPhase = altitude >= 10 ? "day" : "low";
-        const lowBlend = smoothstep((28 - altitude) / 22);
-        return {
-            phase,
-            polarity: "light",
-            warm,
-            twilight,
-            starsAlpha,
-            lampAlpha,
-            sunAlpha,
-            skyTop: lightSkyTop(altitude),
-            skyMid,
-            skyLow,
-            horizon,
-            ink: P.inkLight,
-            muted: mixRgb(P.mutedDay, P.mutedLow, lowBlend),
-            accent: mixRgb(P.accentDay, P.accentLow, lowBlend),
-            stripBg: mixRgb(P.stripDayBg, P.stripLowBg, lowBlend),
-            stripCurve: mixRgb(P.stripDayCurve, P.stripLowCurve, lowBlend),
-            stripFill: mixRgb(P.stripDayFill, P.stripLowFill, lowBlend),
-            stripFillAlpha: Number((0.2 + 0.05 * lowBlend).toFixed(3)),
-        };
-    }
-
-    const phase: SolarPhase = altitude > -12 ? "dusk" : "night";
+    const isLight = altitude >= DUSK_INK_SWITCH_ALTITUDE;
+    const phase: SolarPhase =
+        altitude >= 10
+            ? "day"
+            : isLight
+              ? "low"
+              : altitude > -12
+                ? "dusk"
+                : "night";
     return {
-        phase,
-        polarity: "dark",
-        warm,
-        twilight,
-        starsAlpha,
-        lampAlpha,
-        sunAlpha,
-        skyTop: darkSkyTop(altitude),
-        skyMid,
-        skyLow,
-        horizon,
-        ink: P.inkDark,
-        muted: P.mutedDark,
-        accent: P.accentDark,
-        stripBg: P.stripDarkBg,
-        stripCurve: P.stripDarkCurve,
-        stripFill: P.stripDarkFill,
-        stripFillAlpha: 0.15,
+        polarity: isLight ? "light" : "dark",
+        veil: ladder(isLight ? VEIL_LIGHT : VEIL_DARK, altitude),
+        skyTop: ladder(TOP, altitude),
+        ink: isLight ? INK_LIGHT : INK_DARK,
+        muted: isLight ? ladder(MUTED_LIGHT, altitude) : MUTED_DARK,
+        accent: isLight ? ladder(ACCENT_LIGHT, altitude) : AMBER,
+        stripBg: STRIP_BG,
+        stripInk: INK_DARK,
+        stripMuted: MUTED_DARK,
+        stripCurve: AMBER,
+        _: [
+            phase,
+            smoothstep((28 - altitude) / 28),
+            smoothstep((1 - altitude) / 10.5),
+            smoothstep((-3.5 - altitude) / 7.5),
+            smoothstep((-1.5 - altitude) / 5),
+            smoothstep((altitude + 2.5) / 4.5),
+            ladder(MID, altitude),
+            ladder(LOW, altitude),
+            ladder(HOR, altitude),
+        ],
     };
 }

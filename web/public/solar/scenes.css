@@ -10,14 +10,18 @@
     --dur-reduced: 80ms;
 }
 [data-page="home"] {
-    --solar-sky: var(--cream-39);
+    --solar-veil: var(--cream-45);
     --solar-ink: var(--forest);
     --solar-muted: var(--neutral-624);
     --solar-accent: var(--teal-729);
+    --solar-strip: #0f2e40;
+    --solar-strip-ink: var(--cream);
+    --solar-strip-muted: var(--green-139);
+    --solar-curve: var(--amber);
 }
 @media (scripting: enabled) {
     [data-page="home"] [data-solar-canvas] {
-        background: var(--solar-sky);
+        background: var(--solar-veil);
     }
     [data-page="home"] header {
         --ink: var(--solar-ink);
@@ -29,67 +33,57 @@
         --accent: var(--solar-accent);
         color: var(--ink);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"]) header {
+    [data-page="home"][data-polarity="dark"] header {
         --ink: var(--cream);
         --paper: var(--forest);
         --rule: var(--neutral-0-a16);
         color: var(--ink);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    [data-page="home"][data-polarity="dark"]
         header
         :is(g[fill], path:last-child[fill]) {
         fill: var(--cream);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-        header
-        a[href*="signup=1"] {
+    [data-page="home"][data-polarity="dark"] header a[href*="signup=1"] {
         background: var(--amber);
         color: var(--forest);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-        [data-solar-lead] {
+    [data-page="home"][data-polarity="dark"] [data-solar-lead] {
         --paper: var(--forest);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    [data-page="home"][data-polarity="dark"]
         [data-solar-lead]
         a[href*="signup=1"] {
         background: var(--amber);
         color: var(--forest);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-        [data-solar-strip] {
-        --ink: var(--cream);
-        --muted: var(--green-139);
+    [data-page="home"] [data-solar-strip] {
+        --ink: var(--solar-strip-ink, var(--cream));
+        --muted: var(--solar-strip-muted, var(--green-139));
         --rule: var(--neutral-0-a16);
         color: var(--ink);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-        [data-solar-strip]
-        button[aria-pressed="true"] {
+    [data-page="home"] [data-solar-strip] button[aria-pressed="true"] {
         border-color: var(--amber);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    [data-page="home"]
         [data-solar-strip]
-        > div
-        > div:last-child
+        [data-solar-mount]
         button[aria-pressed="true"] {
         background: var(--amber);
         color: var(--forest);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    [data-page="home"]
         [data-solar-strip]
         > div
         > div:first-child
         button[aria-pressed="true"]::before {
         background: var(--amber);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-        [data-solar-cursor] {
+    [data-page="home"] [data-solar-cursor] {
         background: var(--amber);
     }
-    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-        [data-solar-cursor]
-        i {
+    [data-page="home"] [data-solar-cursor] i {
         border-color: var(--cream);
     }
 }
@@ -107,9 +101,7 @@
     pointer-events: none;
     background: var(--amber-220);
 }
-[data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-    [data-solar-strip]
-    .solar-settle-wash {
+[data-page="home"] [data-solar-strip] .solar-settle-wash {
     background: var(--teal-753);
 }
 @keyframes solarSettleWash {

@@ -7,8 +7,8 @@ import {
     exampleMW,
 } from "../src/features/public-site/solar";
 import {
+    DUSK_INK_SWITCH_ALTITUDE,
     skyState,
-    TWILIGHT_HOP_ALTITUDE,
     type RGB,
 } from "../src/features/public-site/solar-palette";
 import { konya } from "../src/features/public-site/places";
@@ -187,7 +187,7 @@ test("the keyboard turns the plant from daylight to night without an opening und
     await expect(page.locator("#comparison dd").first()).toHaveText("7,0 MWh");
 });
 
-test("the opening runs once and uses the selected country's clock", async ({
+test("evening arrival opens on tomorrow's coherent daylight preview with a 1-tap live night toggle", async ({
     page,
 }) => {
     await page.setExtraHTTPHeaders({ "cf-ipcountry": "DE" });
@@ -201,11 +201,33 @@ test("the opening runs once and uses the selected country's clock", async ({
         .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
         .toBe("1");
     await page.clock.runFor(2600);
+    // Settles on labelled daylight preview (12:00-13:00 tomorrow) instead of snapping back into pitch dark.
+    await expect(axis).toHaveValue("720");
+    await expect(page.locator("[data-solar-preview]")).toHaveText(
+        "Tomorrow, 12:00–13:00",
+    );
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "27 December · 10 MW example,",
+    );
+
+    // 1-tap toggle inspects the real live night sky (22:30 CET = 1350) while omitting duplicate total from summary.
+    const liveToggle = page.getByRole("button", { name: "Now 22:30" });
+    await expect(liveToggle).toHaveAttribute("aria-pressed", "false");
+    await liveToggle.click();
+    await expect(liveToggle).toHaveAttribute("aria-pressed", "true");
     await expect(axis).toHaveValue("1350");
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "27 December · 10 MW example, clear sky",
+    );
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "night",
+    );
+
     await page.reload();
-    await expect(axis).toHaveValue("1350");
+    await expect(axis).toHaveValue("720");
     await page.clock.runFor(650);
-    await expect(axis).toHaveValue("1350");
+    await expect(axis).toHaveValue("720");
 });
 
 test("a visitor can still register when the directory or tab storage is unavailable", async ({
@@ -472,7 +494,7 @@ test("the valley at the foot of the page is drawn again when it returns to view"
     }
 });
 
-test("choosing a plant plays its day once, also after dark", async ({
+test("choosing a plant plays its day once and parks on tomorrow's daylight preview after dark", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-12-26T19:30:00Z"));
@@ -482,12 +504,20 @@ test("choosing a plant plays its day once, also after dark", async ({
         .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
         .toBe("1");
     await page.clock.runFor(2600);
-    await expect(axis).toHaveValue("1350");
+    await expect(axis).toHaveValue("720");
+    await expect(page.locator("[data-solar-preview]")).toHaveText(
+        "Yarın, 12:00–13:00",
+    );
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "27 Aralık · örnek 10 MW, açık havada",
+    );
     await page.getByRole("combobox").first().fill(plants[0]!.eic);
     await page.getByRole("option").click();
-    await page.clock.runFor(700);
-    await expect(axis).not.toHaveValue("1350");
+    await page.clock.runFor(450);
+    await expect(axis).not.toHaveValue("720");
     await page.clock.runFor(1900);
+    await expect(axis).toHaveValue("720");
+    await page.getByRole("button", { name: "Şimdi 22:30" }).click();
     await expect(axis).toHaveValue("1350");
 });
 
@@ -534,7 +564,7 @@ for (const width of [360, 390])
         ).toBe(width);
     });
 
-test("solar-palette keeps WCAG contrast across every 0.1 degree step with one hop at -4 degrees", () => {
+test("solar-palette blends skyTop continuously in OKLab across -18..+75 deg with zero -4 deg cliff and >= 4.5:1 veil contrast", () => {
     const channel = (v: number) => {
         const s = v / 255;
         return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
@@ -546,67 +576,64 @@ test("solar-palette keeps WCAG contrast across every 0.1 degree step with one ho
         return (hi! + 0.05) / (lo! + 0.05);
     };
 
-    let hops = 0;
+    let switches = 0;
     let prevPolarity: string | null = null;
-    for (let tenth = 300; tenth >= -200; tenth--) {
+    let prevSky: RGB | null = null;
+    for (let tenth = 750; tenth >= -180; tenth--) {
         const alt = tenth / 10;
         const p = skyState(alt);
         expect(
-            contrast(p.skyTop, p.ink),
-            `ink at ${alt}`,
-        ).toBeGreaterThanOrEqual(6.1);
+            contrast(p.veil, p.ink),
+            `veil ink at ${alt}`,
+        ).toBeGreaterThanOrEqual(8.5);
         expect(
-            contrast(p.skyTop, p.muted),
-            `muted at ${alt}`,
-        ).toBeGreaterThanOrEqual(4.7);
+            contrast(p.veil, p.muted),
+            `veil muted at ${alt}`,
+        ).toBeGreaterThanOrEqual(5.5);
+        expect(
+            contrast(p.stripBg, p.stripInk),
+            `strip ink at ${alt}`,
+        ).toBeGreaterThanOrEqual(12.5);
+        if (prevSky) {
+            for (let c = 0; c < 3; c++) {
+                expect(
+                    Math.abs(p.skyTop[c]! - prevSky[c]!),
+                    `continuous skyTop channel ${c} at ${alt}`,
+                ).toBeLessThanOrEqual(4);
+            }
+        }
         if (prevPolarity && p.polarity !== prevPolarity) {
-            hops++;
-            expect(alt).toBeLessThan(TWILIGHT_HOP_ALTITUDE);
-            expect(alt).toBeGreaterThanOrEqual(TWILIGHT_HOP_ALTITUDE - 0.11);
+            switches++;
+            expect(alt).toBeLessThan(DUSK_INK_SWITCH_ALTITUDE);
+            expect(alt).toBeGreaterThanOrEqual(DUSK_INK_SWITCH_ALTITUDE - 0.11);
         }
         prevPolarity = p.polarity;
+        prevSky = p.skyTop;
     }
-    expect(hops).toBe(1);
+    expect(switches).toBe(1);
 
-    const lightEdge = skyState(-4);
-    expect(lightEdge.polarity).toBe("light");
-    expect(lightEdge.phase).toBe("low");
-    expect(lightEdge.skyTop).toEqual([210, 171, 155]);
-    expect(
-        Number(contrast(lightEdge.skyTop, lightEdge.ink).toFixed(2)),
-    ).toBeGreaterThanOrEqual(6.13);
+    // Zero cliff across the former -4° boundary (both dark below -3°).
+    const atNeg4 = skyState(-4);
+    const belowNeg4 = skyState(-4.01);
+    expect(atNeg4.polarity).toBe("dark");
+    expect(belowNeg4.polarity).toBe("dark");
+    for (let c = 0; c < 3; c++) {
+        expect(
+            Math.abs(atNeg4.skyTop[c]! - belowNeg4.skyTop[c]!),
+        ).toBeLessThanOrEqual(1);
+    }
 
-    const darkEdge = skyState(-4.01);
-    expect(darkEdge.polarity).toBe("dark");
-    expect(darkEdge.phase).toBe("dusk");
-    expect(
-        Number(contrast(darkEdge.skyTop, darkEdge.ink).toFixed(2)),
-    ).toBeGreaterThanOrEqual(7.8);
-    expect(skyState(30).stripBg).toEqual([255, 255, 255]);
-    expect(skyState(0).stripBg).toEqual([251, 243, 230]);
+    // Deep navy strip stays steady across all altitudes.
+    expect(skyState(30).stripBg).toEqual([15, 46, 64]);
+    expect(skyState(0).stripBg).toEqual([15, 46, 64]);
     expect(skyState(-18).stripBg).toEqual([15, 46, 64]);
-
-    // Console strip blends smoothly across +10° without a second discontinuity.
-    const belowTen = skyState(9.99);
-    const atTen = skyState(10);
-    for (let i = 0; i < 3; i++) {
-        expect(
-            Math.abs(belowTen.stripBg[i]! - atTen.stripBg[i]!),
-        ).toBeLessThanOrEqual(1);
-        expect(
-            Math.abs(belowTen.stripCurve[i]! - atTen.stripCurve[i]!),
-        ).toBeLessThanOrEqual(1);
-        expect(
-            Math.abs(belowTen.stripFill[i]! - atTen.stripFill[i]!),
-        ).toBeLessThanOrEqual(1);
-    }
 });
 
-test("nighttime first-visit sweep paused by scroll keeps canvas sky, console strip and data-sky in sync", async ({
+test("before-sunrise arrival parks on today's daylight preview on scroll and toggles live night sky atomically", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
-    // Deep night in Turkey (01:30 TRT = 22:30 UTC).
+    // Pre-dawn in Turkey (01:30 TRT = 22:30 UTC).
     const nightEpoch = Date.parse("2026-12-29T01:30:00+03:00");
     await page.addInitScript((fixed) => {
         const RealDate = Date;
@@ -637,31 +664,37 @@ test("nighttime first-visit sweep paused by scroll keeps canvas sky, console str
             const ctx = el.getContext("2d");
             if (!ctx || el.width === 0 || el.height === 0) return null;
             const [r, g, b] = ctx.getImageData(
-                Math.floor(el.width * 0.5),
-                Math.floor(el.height * 0.12),
+                Math.floor(el.width * 0.8),
+                Math.floor(el.height * 0.2),
                 1,
                 1,
             ).data;
             return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
         });
 
-    // Wait until the first-visit sweep actually enters light sky, then scroll away.
+    // Scrolling cancels the sweep onto today's 12:00-13:00 daylight preview (no snap to pitch black).
     await expect(homeRoot).toHaveAttribute("data-sky", /day|low/);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(homeRoot).toHaveAttribute("data-sky", "day");
+    await expect(strip).toHaveCSS("background-color", "rgb(15, 46, 64)");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator("[data-solar-preview]")).toHaveText(
+        "Bugün, 12:00–13:00",
+    );
+    await expect.poll(sampleSkyLuminance).toBeGreaterThan(180);
 
-    // Even BEFORE scrolling back to the hero, data-sky, console strip and painted sky must be night.
+    // 1-tap Şimdi 01:30 ☾ switches atomically to live starry night sky.
+    await page.getByRole("button", { name: "Şimdi 01:30" }).click();
     await expect(homeRoot).toHaveAttribute("data-sky", "night");
+    await expect(homeRoot).toHaveAttribute("data-polarity", "dark");
     await expect(strip).toHaveCSS("background-color", "rgb(15, 46, 64)");
     await expect.poll(sampleSkyLuminance).toBeLessThan(80);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await expect(homeRoot).toHaveAttribute("data-sky", "night");
-    await expect.poll(sampleSkyLuminance).toBeLessThan(80);
 
-    // Scrubbing to solar noon switches data-sky, strip and painted sky to daylight.
+    // Scrubbing back to 12:30 restores daylight sky atomically.
     const slider = page.getByRole("slider").first();
     await slider.fill("750");
     await expect(homeRoot).toHaveAttribute("data-sky", "day");
-    await expect(strip).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(homeRoot).toHaveAttribute("data-polarity", "light");
     await expect.poll(sampleSkyLuminance).toBeGreaterThan(180);
 });
 
@@ -700,7 +733,7 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
         .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(mobileFigureSize).toBeGreaterThanOrEqual(16);
 
-    const scheduleLabel = page.getByText("15:30 plan");
+    const scheduleLabel = page.getByText("15:30 schedule");
     const sunsetLabel = page
         .locator("span", { hasText: /Sunset\s+\d{2}:\d{2}/ })
         .first();
@@ -843,16 +876,17 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
     expect(cspViolations).toEqual([]);
 });
 
-// 29 Dec 2026 02:00 TRT is deep night; 07:44 TRT is -4.036° in Konya (dark dusk); 07:46 TRT crosses above -4° (light low).
-for (const [label, iso] of [
-    ["night", "2026-12-29T02:00:00+03:00"],
-    ["dusk", "2026-12-29T07:44:00+03:00"],
-    ["low", "2026-12-29T07:46:00+03:00"],
+// Scrub across the -3° twilight switch, -4° civil twilight, and deep night on 29 Dec 2026 in Konya.
+for (const [label, minuteValue, expectedPolarity] of [
+    ["low", "1074", "light"],
+    ["dusk", "1076", "dark"],
+    ["dusk", "1081", "dark"],
+    ["night", "1320", "dark"],
 ] as const)
-    test(`real painted canvas maintains >= 4.5:1 text contrast behind header and hero copy in ${label} at 390, 768 and 1440px`, async ({
+    test(`real painted canvas maintains >= 4.5:1 text contrast behind header and hero copy at minute ${minuteValue} (${label}) across 390, 768 and 1440px`, async ({
         page,
     }) => {
-        const epoch = Date.parse(iso);
+        const epoch = Date.parse("2026-12-29T12:00:00+03:00");
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.addInitScript((fixed) => {
             const RealDate = Date;
@@ -879,7 +913,12 @@ for (const [label, iso] of [
             await page.goto("/tr/");
             const homeRoot = page.locator('[data-page="home"]');
             await expect(homeRoot).toHaveAttribute("data-solar-ready", "");
+            await page.getByRole("slider").first().fill(minuteValue);
             await expect(homeRoot).toHaveAttribute("data-sky", label);
+            await expect(homeRoot).toHaveAttribute(
+                "data-polarity",
+                expectedPolarity,
+            );
 
             const result = await page.evaluate(() => {
                 const canvas = document.querySelector(
@@ -949,6 +988,9 @@ for (const [label, iso] of [
                     document.querySelector("header a"),
                     document.querySelector("h1"),
                     ...Array.from(document.querySelectorAll("main section p")),
+                    ...Array.from(
+                        document.querySelectorAll("[data-solar-lead] small"),
+                    ),
                 ].filter(
                     (el): el is HTMLElement =>
                         Boolean(el) &&
@@ -1119,17 +1161,18 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     );
     let expectedStripCount = 2;
     let nightStripWashBg = "";
-    for (const buttonName of ["Takipçi", "Sabit"] as const) {
-        await strip.getByRole("button", { name: buttonName }).click();
+    for (const buttonPattern of [/takipçi$/i, /^Sabit/] as const) {
+        const label = String(buttonPattern);
+        await strip.getByRole("button", { name: buttonPattern }).click();
         expectedStripCount += 1;
         await expect
             .poll(async () => (await washEvents("strip")).length)
             .toBe(expectedStripCount);
         const rec = (await washEvents("strip")).at(-1)!;
-        expect(rec.name, buttonName).toBe("solarSettleWash");
-        expect(rec.duration, buttonName).toBe("0.4s");
-        expect(rec.hasDataDir, buttonName).toBe(false);
-        expect(rec.worstContrast!, buttonName).toBeGreaterThanOrEqual(4.5);
+        expect(rec.name, label).toBe("solarSettleWash");
+        expect(rec.duration, label).toBe("0.4s");
+        expect(rec.hasDataDir, label).toBe(false);
+        expect(rec.worstContrast!, label).toBeGreaterThanOrEqual(4.5);
         nightStripWashBg = rec.washBg;
     }
 
@@ -1226,7 +1269,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
         page.locator("dd.solar-figure-wrap .solar-settle-wash"),
     ).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await strip.getByRole("button", { name: "Takipçi" }).click();
+    await strip.getByRole("button", { name: /takipçi$/i }).click();
     await page.getByRole("button", { name: "Bulutlu gün" }).click();
     await expect(strip.locator(".solar-settle-wash")).toHaveCount(0);
     await expect(
@@ -1313,9 +1356,19 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
         window.Date = FrozenDate as DateConstructor;
     }, fixedEpoch);
 
-    for (const [path, buttons, sunsetPattern] of [
-        ["/", ["Fixed", "Tracker"], /Sunset\s+\d{2}:\d{2}/],
-        ["/tr/", ["Sabit", "Takipçi"], /Gün batımı\s+\d{2}:\d{2}/],
+    for (const [path, mobileButtons, desktopButtons, sunsetPattern] of [
+        [
+            "/",
+            ["Fixed", "Tracker"],
+            ["Fixed, 30° south", "Horizontal tracker"],
+            /Sunset\s+\d{2}:\d{2}/,
+        ],
+        [
+            "/tr/",
+            ["Sabit", "Takipçi"],
+            ["Sabit, 30° güney", "Yatay takipçi"],
+            /Gün batımı\s+\d{2}:\d{2}/,
+        ],
     ] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(path);
@@ -1326,7 +1379,7 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
         );
 
         let maxButtonBottom = 0;
-        for (const label of buttons) {
+        for (const label of mobileButtons) {
             const btn = page.getByRole("button", { name: label, exact: true });
             const metrics = await btn.evaluate((el) => {
                 const box = el.getBoundingClientRect();
@@ -1465,7 +1518,7 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
             "data-solar-ready",
             "",
         );
-        for (const label of buttons) {
+        for (const label of desktopButtons) {
             const btn = page.getByRole("button", { name: label, exact: true });
             const pad = await btn.evaluate((el) => {
                 const box = el.getBoundingClientRect();
@@ -1606,4 +1659,471 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
         noonGap.gap,
         "solar-noon sun rays must stay below Write to us underline at 390px",
     ).toBeGreaterThanOrEqual(0);
+});
+
+test("Cloudflare city headers, interactive city switcher, dual-curve ghost line, Midnight Sun, and promoted #comparison work end-to-end", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Sanliurfa",
+    });
+    await page.clock.setFixedTime(new Date("2026-12-29T09:30:00Z"));
+    await page.goto("/tr/");
+
+    // #comparison is promoted directly below the hero (before PriceExample and #how MarketDay).
+    const sectionOrder = await page.evaluate(() => {
+        const opening = document.querySelector("[data-solar-opening]")!;
+        const comparison = document.getElementById("comparison")!;
+        const how = document.getElementById("how")!;
+        const price = document.querySelector(".solar-price")!;
+        return {
+            compAfterHero:
+                comparison.getBoundingClientRect().top >=
+                opening.getBoundingClientRect().bottom - 2,
+            compBeforePrice:
+                comparison.getBoundingClientRect().top <
+                price.getBoundingClientRect().top,
+            priceBeforeHow:
+                price.getBoundingClientRect().top <
+                how.getBoundingClientRect().top,
+        };
+    });
+    expect(sectionOrder).toEqual({
+        compAfterHero: true,
+        compBeforePrice: true,
+        priceBeforeHow: true,
+    });
+
+    // Autonomous operations vision and dusk Panorama remain intact.
+    await expect(
+        page.getByRole("heading", {
+            name: "Hedefimiz otonom işletme.",
+            exact: true,
+        }),
+    ).toBeVisible();
+
+    // Validated cf-ipcity opens directly on Şanlıurfa with dual-curve DayAxis and dynamic physics readout.
+    const strip = page.locator("[data-solar-strip]");
+    const cityBtn = strip.getByRole("button", { name: "Şanlıurfa" });
+    await expect(cityBtn).toBeVisible();
+    await expect(strip.locator("[data-active-curve='fixed']")).toHaveCount(1);
+    await expect(strip.locator("[data-ghost-curve='tracker']")).toHaveCount(1);
+    const noonPhysics = await strip
+        .locator("[data-physics-readout]")
+        .textContent();
+    expect(noonPhysics).toContain("30° güney");
+
+    // Toggling to Yatay takipçi swaps active and ghost curves; scrubbing to 08:30 updates physics readout.
+    await strip.getByRole("button", { name: "Yatay takipçi" }).click();
+    await expect(strip.locator("[data-active-curve='tracker']")).toHaveCount(1);
+    await expect(strip.locator("[data-ghost-curve='fixed']")).toHaveCount(1);
+    await strip.getByRole("slider").fill("510");
+    await expect(strip.locator("[data-physics-readout]")).not.toHaveText(
+        noonPhysics!,
+    );
+
+    // Selecting a plant for sign-up, then switching the illustrative city in {place} ▾ keeps signup plant selection intact!
+    const plant = plants.find((p) => p.province === "Konya")!;
+    const finder = page.getByRole("combobox").first();
+    await finder.fill(plant.eic);
+    await page.getByRole("option").first().click();
+    const signupLink = page
+        .getByRole("link", { name: "Geçmiş günlerimi göster" })
+        .first();
+    await expect(signupLink).toHaveAttribute(
+        "href",
+        signUpPath("tr", plant.eic),
+    );
+
+    const konyaPickerBtn = strip.getByRole("button", { name: "Konya" });
+    await konyaPickerBtn.click();
+    const dialog = page.getByRole("dialog", { name: "Örnek santralin ili" });
+    await expect(dialog).toBeVisible();
+    const searchInput = dialog.getByRole("searchbox", { name: "İl ara" });
+    await expect(searchInput).toBeFocused();
+    await searchInput.fill("zzzzz");
+    await expect(dialog.getByText("Eşleşen il yok.")).toBeVisible();
+    await searchInput.fill("van");
+    await dialog.getByRole("button", { name: "Van", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(strip.getByRole("button", { name: "Van" })).toBeVisible();
+    // Chosen plant for registration remains completely untouched!
+    await expect(signupLink).toHaveAttribute(
+        "href",
+        signUpPath("tr", plant.eic),
+    );
+
+    // Escape closes the picker and restores focus to the trigger button.
+    const vanBtn = strip.getByRole("button", { name: "Van" });
+    await vanBtn.click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(vanBtn).toBeFocused();
+
+    // Midnight sun in Longyearbyen on June 21 at 00:30: Fixed 30°S outputs 0.00 MWh in daylight (00:00-01:00), NOT night daily total!
+    await page.setExtraHTTPHeaders({ "cf-ipcountry": "SJ" });
+    await page.clock.setFixedTime(new Date("2026-06-20T22:30:00Z"));
+    await page.goto("/");
+    await expect(
+        strip.getByRole("button", { name: "Longyearbyen" }),
+    ).toBeVisible();
+    await expect(strip.locator(".figure")).toHaveText("0.00 MWh");
+    await expect(strip.getByText("00:00–01:00")).toBeVisible();
+    await strip.getByRole("button", { name: "Horizontal tracker" }).click();
+    await expect(strip.locator(".figure")).not.toHaveText("0.00 MWh");
+});
+
+test("normal-motion dusk polarity crossing switches ink and veil on the exact same frame with >= 4.5:1 contrast including phone small print", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.clock.setFixedTime(new Date("2026-12-29T09:00:00Z"));
+    for (const [path, viewport] of [
+        ["/", { width: 390, height: 844 }],
+        ["/tr/", { width: 390, height: 844 }],
+        ["/tr/", { width: 1440, height: 900 }],
+    ] as const) {
+        await page.setViewportSize(viewport);
+        await page.goto(path);
+        await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+            "data-solar-ready",
+            "",
+        );
+        const slider = page.getByRole("slider").first();
+        await slider.fill("1076");
+        await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+            "data-polarity",
+            "dark",
+        );
+
+        const minAcrossFrames = await page.evaluate(async () => {
+            const sliderEl = document.querySelector(
+                'input[type="range"]',
+            ) as HTMLInputElement;
+            const canvas = document.querySelector(
+                "canvas[data-solar-canvas]",
+            ) as HTMLCanvasElement;
+            const ctx = canvas.getContext("2d")!;
+            const parseRgb = (css: string) =>
+                css
+                    .match(/[\d.]+/g)!
+                    .slice(0, 3)
+                    .map(Number) as [number, number, number];
+            const lin = (v: number) => {
+                const s = v / 255;
+                return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+            };
+            const lum = ([r, g, b]: [number, number, number]) =>
+                0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+            const ratio = (
+                a: [number, number, number],
+                b: [number, number, number],
+            ) => {
+                const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+                return (hi! + 0.05) / (lo! + 0.05);
+            };
+            const sampleFrameWorst = () => {
+                const cRect = canvas.getBoundingClientRect();
+                const els = [
+                    document.querySelector("header a"),
+                    document.querySelector("h1"),
+                    ...Array.from(
+                        document.querySelectorAll(
+                            "[data-solar-lead] p, [data-solar-lead] small",
+                        ),
+                    ),
+                ].filter(
+                    (el): el is HTMLElement =>
+                        Boolean(el) &&
+                        el!.getBoundingClientRect().height > 0 &&
+                        el!.getBoundingClientRect().bottom <= cRect.bottom,
+                );
+                let worst = Infinity;
+                for (const el of els) {
+                    const rect = el.getBoundingClientRect();
+                    const fg = parseRgb(getComputedStyle(el).color);
+                    const px = Math.min(
+                        canvas.width - 1,
+                        Math.max(
+                            0,
+                            Math.round(
+                                ((rect.left + rect.width * 0.4 - cRect.left) /
+                                    cRect.width) *
+                                    canvas.width,
+                            ),
+                        ),
+                    );
+                    const py = Math.min(
+                        canvas.height - 1,
+                        Math.max(
+                            0,
+                            Math.round(
+                                ((rect.top + rect.height * 0.5 - cRect.top) /
+                                    cRect.height) *
+                                    canvas.height,
+                            ),
+                        ),
+                    );
+                    const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+                    worst = Math.min(worst, ratio(fg, [r!, g!, b!]));
+                }
+                return worst;
+            };
+
+            const setSlider = (v: string) => {
+                Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    "value",
+                )!.set!.call(sliderEl, v);
+                sliderEl.dispatchEvent(new Event("input", { bubbles: true }));
+            };
+
+            let worst = sampleFrameWorst();
+            setSlider("1074");
+            for (let i = 0; i < 6; i++) {
+                await new Promise((r) => requestAnimationFrame(r));
+                worst = Math.min(worst, sampleFrameWorst());
+            }
+            setSlider("1076");
+            for (let i = 0; i < 6; i++) {
+                await new Promise((r) => requestAnimationFrame(r));
+                worst = Math.min(worst, sampleFrameWorst());
+            }
+            return worst;
+        });
+
+        expect(
+            minAcrossFrames,
+            `${path} at ${viewport.width}px frame-by-frame dusk contrast`,
+        ).toBeGreaterThanOrEqual(4.5);
+    }
+});
+
+test("phone 320-390px evening preview and live night keep single-line MWh, non-overlapping controls, wrapped physics, and sunset/dawn/midnight coherence", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z")); // 21:30 TRT
+
+    for (const width of [320, 360, 390] as const) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("/tr/");
+        const strip = page.locator("[data-solar-strip]");
+        await expect(strip).toBeVisible();
+
+        // Evening preview on phone: short summary "Yarın · örnek 10 MW", single-line MWh, non-overlapping pill vs Sabit.
+        await expect(
+            strip.locator("[data-solar-summary] [data-narrow]"),
+        ).toBeVisible();
+        await expect(
+            strip.locator("[data-solar-summary] [data-narrow]"),
+        ).toHaveText("Yarın · örnek 10 MW");
+        await expect(
+            strip.locator("[data-solar-summary] [data-wide]"),
+        ).toBeHidden();
+        const previewLayout = await strip.evaluate((root) => {
+            const fig = root.querySelector("strong .figure") as HTMLElement;
+            const liveBtn = root.querySelector("[data-live]") as HTMLElement;
+            const mount = root.querySelector(
+                "[data-solar-mount]",
+            ) as HTMLElement;
+            const phys = root.querySelector(
+                "[data-physics-readout]",
+            ) as HTMLElement;
+            return {
+                figHeight: fig.getBoundingClientRect().height,
+                liveOverflow: liveBtn.scrollWidth - liveBtn.clientWidth,
+                gapToMount:
+                    mount.getBoundingClientRect().left -
+                    liveBtn.getBoundingClientRect().right,
+                physOverflow: phys.scrollWidth - phys.clientWidth,
+            };
+        });
+        expect(
+            previewLayout.figHeight,
+            `${width}px preview MWh line`,
+        ).toBeLessThan(26);
+        expect(
+            previewLayout.liveOverflow,
+            `${width}px preview pill fit`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+            previewLayout.gapToMount,
+            `${width}px preview gap to Sabit`,
+        ).toBeGreaterThanOrEqual(2);
+        expect(
+            previewLayout.physOverflow,
+            `${width}px wrapped physics`,
+        ).toBeLessThanOrEqual(1);
+
+        // Switch to live night on phone: pill shows "Şimdi ☾" without running under Sabit.
+        await strip.locator("[data-live]").click();
+        const nightLayout = await strip.evaluate((root) => {
+            const fig = root.querySelector("strong .figure") as HTMLElement;
+            const liveBtn = root.querySelector("[data-live]") as HTMLElement;
+            const mount = root.querySelector(
+                "[data-solar-mount]",
+            ) as HTMLElement;
+            return {
+                figHeight: fig.getBoundingClientRect().height,
+                liveOverflow: liveBtn.scrollWidth - liveBtn.clientWidth,
+                gapToMount:
+                    mount.getBoundingClientRect().left -
+                    liveBtn.getBoundingClientRect().right,
+            };
+        });
+        expect(nightLayout.figHeight, `${width}px night MWh line`).toBeLessThan(
+            26,
+        );
+        expect(
+            nightLayout.liveOverflow,
+            `${width}px live night pill fit`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+            nightLayout.gapToMount,
+            `${width}px live night gap to Sabit`,
+        ).toBeGreaterThanOrEqual(2);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+    }
+
+    // Live sunset (17:38 TRT, altitude ~ -0.3° > -6°) and live dawn (08:06 TRT) stay on today's live scene, NOT tomorrow noon!
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.setFixedTime(new Date("2026-12-29T14:38:00Z")); // 17:38 TRT
+    await page.goto("/tr/");
+    await expect(page.getByRole("slider").first()).toHaveValue("1058");
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "29 Aralık · örnek 10 MW, açık hava",
+    );
+
+    await page.clock.setFixedTime(new Date("2026-12-29T05:06:00Z")); // 08:06 TRT
+    await page.goto("/tr/");
+    await expect(page.getByRole("slider").first()).toHaveValue("486");
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "29 Aralık · örnek 10 MW, açık hava",
+    );
+
+    // Midnight rollover (29 Dec 23:59 -> 30 Dec 00:00) after scrubbing tomorrow keeps 30 Aralık (never "31 Aralık").
+    await page.clock.setFixedTime(new Date("2026-12-29T20:59:00Z")); // 23:59 TRT
+    await page.goto("/tr/");
+    const slider = page.getByRole("slider").first();
+    await slider.fill("840");
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "30 Aralık · örnek 10 MW",
+    );
+    await page.clock.runFor(90_000); // crosses 00:00 TRT into 30 Dec
+    await expect(page.locator("[data-solar-summary]")).toContainText(
+        "30 Aralık · örnek 10 MW",
+    );
+    await expect(page.locator("[data-solar-summary]")).not.toContainText(
+        "31 Aralık",
+    );
+});
+
+test("manual city choice cancels delayed plant-province load, blocked province chunk offers visible retry without uncaught error, and top-scrolled picker flips downward", async ({
+    page,
+}) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.setFixedTime(new Date("2026-12-29T09:30:00Z"));
+
+    // 1. Intercept only the provinces JSON chunk: fail first to test ChunkLoadError recovery, then delay to test race invalidation.
+    let mode: "fail" | "delay" | "pass" = "fail";
+    let releaseDelayed: (() => void) | null = null;
+    await page.route("**/_next/static/chunks/*.js*", async (route) => {
+        const res = await route.fetch();
+        const body = await res.text();
+        if (!body.includes("36.99") || !body.includes("35.33")) {
+            await route.fulfill({ response: res, body });
+            return;
+        }
+        if (mode === "fail") {
+            await route.abort("failed");
+            return;
+        }
+        if (mode === "delay") {
+            await new Promise<void>((resolve) => {
+                releaseDelayed = resolve;
+            });
+        }
+        await route.fulfill({ response: res, body });
+    });
+
+    await page.goto("/tr/");
+    const strip = page.locator("[data-solar-strip]");
+
+    // Scroll so the city button sits near the top of the viewport (~90px) -> popover flips downward completely on screen!
+    await page.evaluate(() => {
+        const btn = document.querySelector("[data-place]")!;
+        const top = btn.getBoundingClientRect().top + window.scrollY - 90;
+        window.scrollTo(0, Math.max(0, top));
+    });
+    await strip.locator("[data-place]").click();
+    const dialog = page.getByRole("dialog", { name: "Örnek santralin ili" });
+    await expect(dialog).toBeVisible();
+    const popRect = await dialog.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, vh: window.innerHeight };
+    });
+    expect(popRect.top).toBeGreaterThanOrEqual(8);
+    expect(popRect.bottom).toBeLessThanOrEqual(popRect.vh - 8);
+
+    // Quick hubs remain usable while province chunk failed, and visible "Tekrar dene" is shown with zero uncaught pageerror.
+    await expect(dialog.getByText("İl listesi yüklenemedi.")).toBeVisible();
+    const retryBtn = dialog.getByRole("button", { name: "Tekrar dene" });
+    await expect(retryBtn).toBeVisible();
+    await dialog
+        .locator("[data-hubs]")
+        .getByRole("button", { name: "Antalya" })
+        .click();
+    await expect(strip.getByRole("button", { name: "Antalya" })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+
+    // 2. Race check: delay province chunk, pick a non-quick-hub plant (e.g. Karaman/Bitlis), manually pick İzmir before chunk arrives -> stays İzmir!
+    const nonHubPlant = plants.find(
+        (p) =>
+            ![
+                "Konya",
+                "Şanlıurfa",
+                "Kayseri",
+                "Antalya",
+                "İzmir",
+                "Ankara",
+                "İstanbul",
+                "Van",
+            ].includes(p.province),
+    )!;
+    mode = "delay";
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const finder = page.getByRole("combobox").first();
+    await finder.fill(nonHubPlant.eic);
+    await page.getByRole("option").first().click();
+
+    await strip.locator("[data-place]").click();
+    await dialog
+        .locator("[data-hubs]")
+        .getByRole("button", { name: "İzmir" })
+        .click();
+    await expect(strip.getByRole("button", { name: "İzmir" })).toBeVisible();
+
+    mode = "pass";
+    (releaseDelayed as (() => void) | null)?.();
+    await page.waitForTimeout(100);
+    await expect(strip.getByRole("button", { name: "İzmir" })).toBeVisible();
+
+    // 3. Re-opening CityPicker now loads all 81 provinces cleanly.
+    await strip.locator("[data-place]").click();
+    await dialog.getByRole("searchbox", { name: "İl ara" }).fill("bitlis");
+    await expect(
+        dialog.getByRole("button", { name: "Bitlis", exact: true }),
+    ).toBeVisible();
+    expect(pageErrors).toEqual([]);
 });
