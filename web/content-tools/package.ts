@@ -1,4 +1,7 @@
 import { kupstPath, legacyKupstPath } from "@/lib/content/paths";
+import { eu15Path } from "@/lib/eu15-metadata";
+import { methodologyPath } from "@/lib/methodology-metadata";
+import { marketPages } from "@/lib/public-metadata";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ZodError } from "zod";
@@ -16,7 +19,7 @@ import { resolveReleaseDir } from "@/lib/content/store";
 import { plantDay } from "@/lib/format/time";
 import type { RuleData } from "@/lib/market-rules";
 
-const staticAppPaths = new Set([
+const staticAppPaths = new Set<string>([
     "/",
     "/tr/",
     "/privacy/",
@@ -27,7 +30,9 @@ const staticAppPaths = new Set([
     "/tr/terms/",
     "/tr/data-processing/",
     "/tr/contact/",
-    "/tr/rehber/",
+    eu15Path,
+    methodologyPath,
+    ...Object.values(marketPages).map((page) => page.path),
 ]);
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
