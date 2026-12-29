@@ -1,3 +1,4 @@
+import { clippingLabPath, clippingLabTitle } from "@/lib/clipping-lab-metadata";
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
 import type { RuleData } from "@/lib/market-rules";
@@ -24,17 +25,25 @@ function GuideIndexData({
     const url = `${siteOrigin}${guideListPath}`;
     const itemList = {
         "@type": "ItemList",
-        itemListElement: articles.map(({ meta }, index) => ({
-            "@type": "ListItem",
-            position: index + 1,
-            name: withFigures(
-                meta.title,
-                ruleData,
-                day,
-                articleLocalData(meta),
-            ),
-            url: `${siteOrigin}${meta.path}`,
-        })),
+        itemListElement: [
+            ...articles.map(({ meta }, index) => ({
+                "@type": "ListItem",
+                position: index + 1,
+                name: withFigures(
+                    meta.title,
+                    ruleData,
+                    day,
+                    articleLocalData(meta),
+                ),
+                url: `${siteOrigin}${meta.path}`,
+            })),
+            {
+                "@type": "ListItem",
+                position: articles.length + 1,
+                name: clippingLabTitle,
+                url: `${siteOrigin}${clippingLabPath}`,
+            },
+        ],
     };
     const collectionPage = {
         "@type": "CollectionPage",
@@ -108,6 +117,11 @@ function buildTopics(
             });
         }
     }
+    add("plan", "Üretim planı ve KÜPST", {
+        question: clippingLabTitle,
+        type: "Deney",
+        href: clippingLabPath,
+    });
     add("toplayici", "Toplayıcı ve arıza bildirimi", {
         question:
             "Köşk veya inverter arızasında hangi saatler açık, DBP süresi ne zaman biter?",
