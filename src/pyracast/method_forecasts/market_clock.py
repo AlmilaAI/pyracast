@@ -16,13 +16,16 @@ from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.incidents.evidence import IncidentEvidence, has_incident_revisions
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.as_issued_reads import _first_shown_at
-from pyracast.method_forecasts.other_figure import current_outage_figure
+from pyracast.method_forecasts.other_figure import (
+    current_outage_figure,
+    forecast_under_outages,
+)
 from pyracast.method_forecasts.part_out import DayWithoutLosses
+from pyracast.method_forecasts.refresh import Run
 from pyracast.method_forecasts.refresh import recorded as recorded_weather_runs
-from pyracast.plants.capacity import Row, with_latest_capacity
+from pyracast.plants.capacity import Row, covering, with_latest_capacity
 from pyracast.plants.compared_hours import decimal_interval_values, rounded_mwh
-from pyracast.plants.day_overlays import answered_outages, known_by_day
+from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.display_units import DisplayUnits, plant_display_units
 from pyracast.plants.forecasting import stored_instant
 from pyracast.plants.history import FORECAST_DAYS
@@ -36,18 +39,15 @@ from pyracast.plants.incident_policy import for_meter
 from pyracast.plants.intervals import merge_spans, overlaps_any
 from pyracast.plants.issue_choice import forward_issues_with_version
 from pyracast.plants.issued_forecasts import (
-    capacity_for_source,
+    capacity_rows_for_source,
     issue_at_current_basis,
     issue_at_current_location,
-    issue_options,
     issues_by_id,
     versions_by_id,
 )
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.method_outlook import (
-    issued_overlays,
     overlay_method_figure,
-    past_method_issue,
     provisional_record_days,
     result_to_act_on,
 )
@@ -86,6 +86,7 @@ type UnavailableReason = Literal[
 type HourKey = tuple[datetime, datetime]
 type OutageSignature = tuple[object, ...]
 type GridLimitSignature = tuple[datetime, datetime, float]
+type LeverImpact = Literal["yes", "no", "unknown"]
 
 MORNING_CUTOFF_CLOCK = time(9)
 PLAN_UPDATE_LEAD = timedelta(minutes=30)
@@ -166,10 +167,15 @@ class _ResolvedForecast:
     version: MethodIssueVersion | None
     result: Mapping[str, Any]
     values: Mapping[HourKey, Decimal]
+    unrestricted_values: Mapping[HourKey, Decimal] | None
     stops: tuple[IncidentEvidence, ...]
+    raw_stops: tuple[IncidentEvidence, ...]
     losses: tuple[PartialOutage, ...]
+    recorded_losses: tuple[PartialOutage, ...]
+    capacity_rows: tuple[Row, ...]
     capacity_row: Row
-    whole_plant_mw: Mapping[HourKey, float]
+    day_without_losses: DayWithoutLosses | None
+    evaluated_at: datetime
 
     @property
     def source(self) -> MethodIssue | MethodIssueVersion:
@@ -179,12 +185,31 @@ class _ResolvedForecast:
     def inputs(self) -> Mapping[str, Any]:
         return cast(Mapping[str, Any], self.source.inputs)
 
-    def snapshot(self) -> ForecastSnapshot:
+    @property
+    def equip_losses(self) -> tuple[PartialOutage, ...]:
+        return tuple(loss for loss in self.losses if loss.grid_limit_mw is None)
+
+    @property
+    def grid_losses(self) -> tuple[PartialOutage, ...]:
+        return tuple(loss for loss in self.losses if loss.grid_limit_mw is not None)
+
+    def outage_adjusted_for(self, daylight: Sequence[HourKey]) -> bool:
+        if self.unrestricted_values is not None:
+            return any(
+                self.values.get(key) != self.unrestricted_values.get(key) for key in daylight
+            )
+        return any(
+            _hour_outage_signature(self.stops, self.losses, start, end)
+            or _hour_grid_limit_signature(self.losses, start, end)
+            for start, end in daylight
+        )
+
+    def snapshot(self, daylight: Sequence[HourKey]) -> ForecastSnapshot:
         return ForecastSnapshot(
             issued_at=self.issue.issued_at,
             updated_at=self.version.committed_at if self.version is not None else None,
             provisional_record_days=provisional_record_days(self.issue, self.version),
-            outage_adjusted=bool(self.stops or self.losses),
+            outage_adjusted=self.outage_adjusted_for(daylight),
         )
 
 
@@ -223,7 +248,7 @@ def _select_morning_key(
         .order_by("-version_number")
         .values("pk")[:1]
     )
-    candidates = list(
+    chosen = (
         MethodIssue.objects.customer_visible()
         .filter(
             issue_at_current_basis(),
@@ -239,66 +264,40 @@ def _select_morning_key(
             issued_at__lte=known_by,
         )
         .annotate(morning_version_id=Subquery(latest_version))
-        .only("pk", "plant_id", "reference_at", "slot_at", "target_date", "issued_at")
+        .only("pk")
         .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
+        .first()
     )
-    if not candidates:
-        return None, None
-    shown_at = _first_shown_at(plant_id, candidates)
-    chosen = next((row for row in candidates if shown_at[row.pk] <= known_by), None)
     if chosen is None:
         return None, None
     return chosen.pk, getattr(chosen, "morning_version_id", None)
 
 
 def _select_latest_key(
-    plant: Plant, delivery_day: date, *, today: date, now: datetime
+    plant_id: int, delivery_day: date, *, now: datetime
 ) -> tuple[int | None, int | None]:
-    if delivery_day >= today:
-        issue = (
-            forward_issues_with_version(plant.pk, delivery_day, delivery_day, known_by=now)
-            .select_related(None)
-            .only("pk")
-            .first()
-        )
-        if issue is None:
-            return None, None
-        return issue.pk, getattr(issue, "latest_version_id", None)
-    found = issue_options(
-        plant.pk,
-        (delivery_day,),
-        known_by=now,
-        today=today,
-        include_retrospective=False,
+    # Chronological newest live issue for both forward and past days; avoids scoring hindsight.
+    issue = (
+        forward_issues_with_version(plant_id, delivery_day, delivery_day, known_by=now)
+        .select_related(None)
+        .only("pk")
+        .first()
     )
-    options = found.by_day.get(delivery_day, ())
-    if not options:
+    if issue is None:
         return None, None
-    option_ids = [option.forecast_id for option in options]
-    matching = set(
-        MethodIssue.objects.filter(pk__in=option_ids)
-        .filter(issue_at_current_location())
-        .values_list("pk", flat=True)
-    )
-    chosen = next((option for option in options if option.forecast_id in matching), None)
-    if chosen is None:
-        return None, None
-    return chosen.forecast_id, chosen.version_id
+    return issue.pk, getattr(issue, "latest_version_id", None)
 
 
-def _whole_plant_by_hour(
-    source: MethodIssue | MethodIssueVersion,
-    day: DayWithoutLosses | None,
-) -> dict[HourKey, float]:
-    if day is None:
-        return {}
-    return {
-        (stored_instant(row["start"]), stored_instant(row["end"])): max(
-            (hour.power_mw, *hour.uncapped_mw)
-        )
-        for row, hour in zip(cast(list[dict[str, Any]], source.steps), day.whole.hours, strict=True)
-        if hour.power_mw is not None
-    }
+def _clip_losses_to_day(
+    losses: Sequence[PartialOutage], day_start: datetime, day_end: datetime
+) -> tuple[PartialOutage, ...]:
+    start_utc, end_utc = day_start.astimezone(UTC), day_end.astimezone(UTC)
+    return tuple(
+        loss
+        for loss in losses
+        if loss.starts_at.astimezone(UTC) < end_utc
+        and (loss.back_at is None or loss.back_at.astimezone(UTC) > start_utc)
+    )
 
 
 def _recorded_day_losses(
@@ -306,13 +305,23 @@ def _recorded_day_losses(
     issue: MethodIssue,
     source: MethodIssue | MethodIssueVersion,
     basis: str,
-) -> tuple[tuple[PartialOutage, ...], dict[HourKey, float]]:
+    day_start: datetime,
+    day_end: datetime,
+) -> tuple[tuple[PartialOutage, ...], DayWithoutLosses | None]:
     with decoding("method_issue", issue.pk):
         day = DayWithoutLosses.recorded(source.stages)
-    whole_map = _whole_plant_by_hour(source, day)
+        if day is not None:
+            raw_steps = source.steps
+            if not isinstance(raw_steps, list) or len(raw_steps) != len(day.whole.hours):
+                raise ValueError("Stored whole-plant hours do not match stored steps.")
     if day is not None:
-        return for_meter(day.losses, basis), whole_map
-    return for_meter(partial_outages(counted_losses(plant_id, source)), basis), whole_map
+        return _clip_losses_to_day(for_meter(day.losses, basis), day_start, day_end), day
+    return (
+        _clip_losses_to_day(
+            for_meter(partial_outages(counted_losses(plant_id, source)), basis), day_start, day_end
+        ),
+        None,
+    )
 
 
 def _effective_stops(
@@ -325,6 +334,31 @@ def _effective_stops(
     return tuple(row for row in stops if row.stops_plant)
 
 
+def _unrestricted_values(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    normal: Mapping[str, Any],
+    *,
+    recorded_losses: tuple[PartialOutage, ...],
+    day_without_losses: DayWithoutLosses | None,
+    at: datetime,
+) -> Mapping[HourKey, Decimal] | None:
+    if day_without_losses is not None:
+        unrestricted = forecast_under_outages(
+            issue,
+            version,
+            losses=(),
+            stops=(),
+            resolution_minutes=60,
+            now=at,
+            day=day_without_losses,
+        )
+        return decimal_interval_values(unrestricted["intervals"], resolution_minutes=60) or {}
+    if not recorded_losses:
+        return decimal_interval_values(normal["intervals"], resolution_minutes=60) or {}
+    return None
+
+
 def _resolve_morning(
     plant: Plant,
     issue: MethodIssue,
@@ -333,34 +367,59 @@ def _resolve_morning(
     delivery_day: date,
     morning_known_by: datetime,
     basis: str,
+    has_incidents: bool,
 ) -> _ResolvedForecast:
     source = version if version is not None else issue
-    losses, whole_map = _recorded_day_losses(plant.pk, issue, source, basis)
-    if version is None:
-        normal, _info, scenario = past_method_issue(
-            issue, resolution_minutes=60, include_frozen_scenario=True
-        )
-        result = result_to_act_on(normal, scenario)
-        stops = _effective_stops(issued_overlays(issue), result, scenario)
-    else:
-        day_start, day_end = local_day_bounds(delivery_day, plant.region.timezone)
+    day_start, day_end = local_day_bounds(delivery_day, plant.region.timezone)
+    recorded_losses, day = _recorded_day_losses(plant.pk, issue, source, basis, day_start, day_end)
+    day_stops: tuple[IncidentEvidence, ...] = ()
+    replay_losses: tuple[IncidentEvidence, ...] | None = None
+    effective_losses = recorded_losses
+    if has_incidents:
         known = known_outages(plant.pk, day_start, day_end, morning_known_by)
         day_stops = tuple(row for row in known.stops if row.overlaps(day_start, day_end))
-        normal, _info, scenario = overlay_method_figure(
-            plant, issue, 60, morning_known_by, day_stops, version=version
+        known_partial = _clip_losses_to_day(
+            for_meter(partial_outages(known.losses or ()), basis), day_start, day_end
         )
-        result = result_to_act_on(normal, scenario)
-        stops = _effective_stops(day_stops, result, scenario)
+        if known_partial != recorded_losses:
+            replay_losses = known.losses
+            effective_losses = known_partial
+    normal, _info, scenario = overlay_method_figure(
+        plant,
+        issue,
+        60,
+        morning_known_by,
+        day_stops,
+        version=version,
+        replay=current_outage_figure if replay_losses is not None else None,
+        losses=replay_losses,
+    )
+    result = result_to_act_on(normal, scenario)
+    stops = _effective_stops(day_stops, result, scenario)
     values = decimal_interval_values(result["intervals"], resolution_minutes=60) or {}
+    unrestricted = _unrestricted_values(
+        issue,
+        version,
+        normal,
+        recorded_losses=effective_losses,
+        day_without_losses=day,
+        at=morning_known_by,
+    )
+    rows = capacity_rows_for_source(issue, version)
     return _ResolvedForecast(
         issue=issue,
         version=version,
         result=result,
         values=values,
+        unrestricted_values=unrestricted,
         stops=stops,
-        losses=losses,
-        capacity_row=capacity_for_source(issue, version),
-        whole_plant_mw=whole_map,
+        raw_stops=stops,
+        losses=effective_losses,
+        recorded_losses=recorded_losses,
+        capacity_rows=rows,
+        capacity_row=covering(rows, delivery_day),
+        day_without_losses=day,
+        evaluated_at=morning_known_by,
     )
 
 
@@ -371,20 +430,19 @@ def _latest_known_outages(
     today: date,
     now: datetime,
     has_incidents: bool,
-) -> tuple[tuple[IncidentEvidence, ...], KnownOutages]:
+) -> tuple[tuple[IncidentEvidence, ...], tuple[IncidentEvidence, ...], KnownOutages]:
     if not has_incidents:
-        return (), KnownOutages()
-    if delivery_day >= today:
-        overlays, known = known_by_day(plant, (delivery_day,), now, {})
-        return overlays.get(delivery_day, ()), known
+        return (), (), KnownOutages()
     day_start, day_end = local_day_bounds(delivery_day, plant.region.timezone)
-    known = known_outages(plant.pk, day_start, day_end, now)
-    if any(row.planned for row in known.stops):
+    raw_known = known_outages(plant.pk, day_start, day_end, now)
+    raw_stops = tuple(row for row in raw_known.stops if row.overlaps(day_start, day_end))
+    production = {}
+    if delivery_day < today and any(row.planned for row in raw_known.stops):
         read = native_production_days(plant, delivery_day, delivery_day, now)
         production = {row.date: row for row in read.days}
-        known = answered_outages(plant, known, now, production)
-    stops = tuple(row for row in known.stops if row.overlaps(day_start, day_end))
-    return stops, known
+    answered = answered_outages(plant, raw_known, now, production)
+    stops = tuple(row for row in answered.stops if row.overlaps(day_start, day_end))
+    return stops, raw_stops, answered
 
 
 def _resolve_latest(
@@ -399,8 +457,9 @@ def _resolve_latest(
     has_incidents: bool,
 ) -> _ResolvedForecast:
     source = version if version is not None else issue
-    recorded_losses, whole_map = _recorded_day_losses(plant.pk, issue, source, basis)
-    day_stops, known = _latest_known_outages(
+    day_start, day_end = local_day_bounds(delivery_day, plant.region.timezone)
+    recorded_losses, day = _recorded_day_losses(plant.pk, issue, source, basis, day_start, day_end)
+    day_stops, raw_day_stops, known = _latest_known_outages(
         plant, delivery_day, today=today, now=now, has_incidents=has_incidents
     )
     normal, _info, scenario = overlay_method_figure(
@@ -415,21 +474,36 @@ def _resolve_latest(
     )
     result = result_to_act_on(normal, scenario)
     stops = _effective_stops(day_stops, result, scenario)
+    raw_stops = tuple(row for row in raw_day_stops if row.stops_plant)
     losses = (
-        for_meter(partial_outages(known.losses), basis)
+        _clip_losses_to_day(for_meter(partial_outages(known.losses), basis), day_start, day_end)
         if known.losses is not None
         else recorded_losses
     )
     values = decimal_interval_values(result["intervals"], resolution_minutes=60) or {}
+    unrestricted = _unrestricted_values(
+        issue,
+        version,
+        normal,
+        recorded_losses=losses,
+        day_without_losses=day,
+        at=now,
+    )
+    rows = capacity_rows_for_source(issue, version)
     return _ResolvedForecast(
         issue=issue,
         version=version,
         result=result,
         values=values,
+        unrestricted_values=unrestricted,
         stops=stops,
+        raw_stops=raw_stops,
         losses=losses,
-        capacity_row=capacity_for_source(issue, version),
-        whole_plant_mw=whole_map,
+        recorded_losses=recorded_losses,
+        capacity_rows=rows,
+        capacity_row=covering(rows, delivery_day),
+        day_without_losses=day,
+        evaluated_at=now,
     )
 
 
@@ -463,53 +537,81 @@ def _daylight_hours(
     return tuple(hours)
 
 
-def _is_corrected(inputs: Mapping[str, Any]) -> bool:
-    calculation = inputs.get("calculation")
-    return bool(calculation.get("corrected", True)) if isinstance(calculation, Mapping) else True
-
-
-def _meter_inputs_changed(
+def _meter_or_model_inputs_changed(
     morning_inputs: Mapping[str, Any], latest_inputs: Mapping[str, Any]
 ) -> bool:
-    for key in ("meter_sha256", "age_hours_sha256"):
+    for key in (
+        "calculation",
+        "meter_sha256",
+        "age_hours_sha256",
+        "facts_sha256",
+        "layout_sha256",
+        "provisional_clock",
+    ):
         if morning_inputs.get(key) != latest_inputs.get(key):
             return True
-    if (
+    return (
         "meter_sha256" not in morning_inputs
         and "meter_sha256" not in latest_inputs
         and morning_inputs.get("meter_snapshot_ids") != latest_inputs.get("meter_snapshot_ids")
-    ):
-        return True
-    return bool(morning_inputs.get("provisional_clock") != latest_inputs.get("provisional_clock"))
-
-
-def _non_export_limit_capacity_changed(morning_row: Row, latest_row: Row) -> bool:
-    return (
-        morning_row.dc_capacity_mw != latest_row.dc_capacity_mw
-        or morning_row.inverter_capacity_mw != latest_row.inverter_capacity_mw
-        or morning_row.inverter_station_count != latest_row.inverter_station_count
-        or morning_row.arrays != latest_row.arrays
-        or morning_row.stations != latest_row.stations
     )
+
+
+def _non_export_limit_capacity_changed(
+    morning_rows: tuple[Row, ...],
+    latest_rows: tuple[Row, ...],
+    morning_day_row: Row,
+    latest_day_row: Row,
+) -> bool:
+    if len(morning_rows) != len(latest_rows):
+        return True
+    for morning_row, latest_row in zip(morning_rows, latest_rows, strict=True):
+        if morning_row == morning_day_row and latest_row == latest_day_row:
+            if (
+                morning_row.first_day != latest_row.first_day
+                or morning_row.dc_capacity_mw != latest_row.dc_capacity_mw
+                or morning_row.inverter_capacity_mw != latest_row.inverter_capacity_mw
+                or morning_row.inverter_station_count != latest_row.inverter_station_count
+                or morning_row.arrays != latest_row.arrays
+                or morning_row.stations != latest_row.stations
+                or morning_row.storage != latest_row.storage
+                or morning_row.other_generation != latest_row.other_generation
+            ):
+                return True
+        elif morning_row != latest_row:
+            return True
+    return False
 
 
 def _unexplained_input_change(morning: _ResolvedForecast, latest: _ResolvedForecast) -> bool:
     return (
         morning.issue.version != latest.issue.version
+        or morning.result.get("model_version") != latest.result.get("model_version")
         or morning.issue.configuration_id != latest.issue.configuration_id
-        or _is_corrected(morning.inputs) != _is_corrected(latest.inputs)
-        or _meter_inputs_changed(morning.inputs, latest.inputs)
-        or _non_export_limit_capacity_changed(morning.capacity_row, latest.capacity_row)
+        or _meter_or_model_inputs_changed(morning.inputs, latest.inputs)
+        or _non_export_limit_capacity_changed(
+            morning.capacity_rows,
+            latest.capacity_rows,
+            morning.capacity_row,
+            latest.capacity_row,
+        )
     )
+
+
+def _decoded_weather_runs(forecast: _ResolvedForecast) -> dict[str, Run]:
+    with decoding("method_issue", forecast.issue.pk):
+        return recorded_weather_runs(dict(forecast.inputs))
 
 
 def _weather_changed(morning: _ResolvedForecast, latest: _ResolvedForecast) -> bool:
     if morning.issue.pk == latest.issue.pk:
         return False
-    return recorded_weather_runs(dict(morning.inputs)) != recorded_weather_runs(dict(latest.inputs))
+    return _decoded_weather_runs(morning) != _decoded_weather_runs(latest)
 
 
-def _permanent_export_limit_cap(morning_row: Row, latest_row: Row, basis: str) -> float | None:
+def _permanent_export_limit_changed(
+    morning_row: Row, latest_row: Row, basis: str
+) -> tuple[float, float] | None:
     if (
         basis != MeasurementBasis.NET_EXPORT
         or morning_row.export_limit_mw == latest_row.export_limit_mw
@@ -519,23 +621,33 @@ def _permanent_export_limit_cap(morning_row: Row, latest_row: Row, basis: str) -
     latest_cap = method_cap_mw(latest_row, basis)
     if morning_cap == latest_cap:
         return None
-    return min(morning_cap, latest_cap)
+    return morning_cap, latest_cap
+
+
+def _stops_signature(
+    stops: Sequence[IncidentEvidence], start: datetime, end: datetime
+) -> tuple[tuple[datetime, datetime], ...]:
+    items = {
+        (
+            max(start, stop.starts_at.astimezone(UTC)),
+            min(end, stop.ends_at.astimezone(UTC) if stop.ends_at is not None else end),
+        )
+        for stop in stops
+        if stop.overlaps(start, end)
+    }
+    return tuple(sorted(items))
 
 
 def _hour_outage_signature(
-    forecast: _ResolvedForecast, start: datetime, end: datetime
+    stops: Sequence[IncidentEvidence],
+    losses: Sequence[PartialOutage],
+    start: datetime,
+    end: datetime,
 ) -> tuple[OutageSignature, ...]:
-    items: set[OutageSignature] = set()
-    for stop in forecast.stops:
-        if stop.overlaps(start, end):
-            items.add(
-                (
-                    "plant_stopped",
-                    max(start, stop.starts_at.astimezone(UTC)),
-                    min(end, stop.ends_at.astimezone(UTC) if stop.ends_at is not None else end),
-                )
-            )
-    for loss in forecast.losses:
+    items: set[OutageSignature] = {
+        ("plant_stopped", s, e) for s, e in _stops_signature(stops, start, end)
+    }
+    for loss in losses:
         if loss.grid_limit_mw is not None:
             continue
         loss_start = loss.starts_at.astimezone(UTC)
@@ -554,10 +666,10 @@ def _hour_outage_signature(
 
 
 def _hour_grid_limit_signature(
-    forecast: _ResolvedForecast, start: datetime, end: datetime
+    losses: Sequence[PartialOutage], start: datetime, end: datetime
 ) -> tuple[GridLimitSignature, ...]:
     items: set[GridLimitSignature] = set()
-    for loss in forecast.losses:
+    for loss in losses:
         if loss.grid_limit_mw is None:
             continue
         loss_start = loss.starts_at.astimezone(UTC)
@@ -567,66 +679,224 @@ def _hour_grid_limit_signature(
     return tuple(sorted(items))
 
 
-def _hour_max_power_mw(
-    morning: _ResolvedForecast,
-    latest: _ResolvedForecast,
+def _counterfactual_values(
+    forecast: _ResolvedForecast,
+    *,
+    losses: tuple[PartialOutage, ...],
+    stops: tuple[IncidentEvidence, ...],
+) -> Mapping[HourKey, Decimal] | None:
+    if losses != forecast.recorded_losses and forecast.day_without_losses is None:
+        return None
+    computed = forecast_under_outages(
+        forecast.issue,
+        forecast.version,
+        losses=losses,
+        stops=stops,
+        resolution_minutes=60,
+        now=forecast.evaluated_at,
+        day=forecast.day_without_losses,
+    )
+    return decimal_interval_values(computed["intervals"], resolution_minutes=60) or {}
+
+
+def _permanent_cap_binds_hour(
+    forecast: _ResolvedForecast,
     key: HourKey,
-    morning_dec: Decimal,
-    latest_dec: Decimal,
-) -> float:
-    candidates = [float(morning_dec), float(latest_dec)]
-    for forecast in (morning, latest):
-        if (whole := forecast.whole_plant_mw.get(key)) is not None:
-            candidates.append(whole)
-    return max(candidates)
+    old_cap: float,
+    new_cap: float,
+) -> LeverImpact:
+    day = forecast.day_without_losses
+    if day is None:
+        return "unknown"
+    low_cap = min(old_cap, new_cap)
+    by_hour = {
+        (stored_instant(row["start"]), stored_instant(row["end"])): hour
+        for row, hour in zip(
+            cast(list[dict[str, Any]], forecast.source.steps), day.whole.hours, strict=True
+        )
+    }
+    hour = by_hour[key]
+    samples = hour.uncapped_mw or ((hour.power_mw,) if hour.power_mw is not None else ())
+    return "yes" if any(power > low_cap for power in samples) else "no"
+
+
+@dataclass(slots=True)
+class _CauseContext:
+    morning: _ResolvedForecast
+    latest: _ResolvedForecast
+    weather_changed: bool
+    unexplained: bool
+    perm_caps: tuple[float, float] | None
+    _cache: dict[str, Mapping[HourKey, Decimal] | None]
+
+    def _cf(
+        self,
+        name: str,
+        forecast: _ResolvedForecast,
+        *,
+        losses: tuple[PartialOutage, ...],
+        stops: tuple[IncidentEvidence, ...],
+    ) -> Mapping[HourKey, Decimal] | None:
+        if name not in self._cache:
+            self._cache[name] = _counterfactual_values(forecast, losses=losses, stops=stops)
+        return self._cache[name]
+
+    def weather_impact(self, key: HourKey, *, only_lever: bool) -> LeverImpact:
+        if not self.weather_changed:
+            return "no"
+        if only_lever:
+            return "yes"
+        m_un = self.morning.unrestricted_values
+        l_un = self.latest.unrestricted_values
+        if m_un is None or l_un is None:
+            return "unknown"
+        return "yes" if m_un.get(key) != l_un.get(key) else "no"
+
+    def grid_limit_impact(
+        self,
+        key: HourKey,
+        morning_sig: tuple[GridLimitSignature, ...],
+        latest_sig: tuple[GridLimitSignature, ...],
+        *,
+        only_lever: bool,
+    ) -> LeverImpact:
+        if morning_sig == latest_sig:
+            return "no"
+        if only_lever:
+            return "yes"
+        if not morning_sig:
+            without = self._cf(
+                "latest_no_grid",
+                self.latest,
+                losses=self.latest.equip_losses,
+                stops=self.latest.raw_stops,
+            )
+            if without is not None:
+                return "yes" if self.latest.values.get(key) != without.get(key) else "no"
+            if any(limit == 0.0 for _, _, limit in latest_sig) and self.latest.values.get(key) == 0:
+                return "yes"
+            return "unknown"
+        if not latest_sig:
+            without = self._cf(
+                "morning_no_grid",
+                self.morning,
+                losses=self.morning.equip_losses,
+                stops=self.morning.stops,
+            )
+            if without is not None:
+                return "yes" if self.morning.values.get(key) != without.get(key) else "no"
+            return "unknown"
+        swapped = self._cf(
+            "latest_morning_grid",
+            self.latest,
+            losses=self.latest.equip_losses + self.morning.grid_losses,
+            stops=self.latest.raw_stops,
+        )
+        if swapped is not None:
+            return "yes" if self.latest.values.get(key) != swapped.get(key) else "no"
+        return "unknown"
+
+    def outage_impact(
+        self,
+        key: HourKey,
+        morning_sig: tuple[OutageSignature, ...],
+        latest_sig: tuple[OutageSignature, ...],
+        *,
+        only_lever: bool,
+    ) -> LeverImpact:
+        if morning_sig == latest_sig:
+            return "no"
+        if only_lever:
+            return "yes"
+        if not morning_sig:
+            without = self._cf(
+                "latest_no_outage",
+                self.latest,
+                losses=self.latest.grid_losses,
+                stops=(),
+            )
+            if without is not None:
+                return "yes" if self.latest.values.get(key) != without.get(key) else "no"
+            return "unknown"
+        if not latest_sig:
+            without = self._cf(
+                "morning_no_outage",
+                self.morning,
+                losses=self.morning.grid_losses,
+                stops=(),
+            )
+            if without is not None:
+                return "yes" if self.morning.values.get(key) != without.get(key) else "no"
+            return "unknown"
+        swapped = self._cf(
+            "latest_morning_outage",
+            self.latest,
+            losses=self.morning.equip_losses + self.latest.grid_losses,
+            stops=self.morning.stops,
+        )
+        if swapped is not None:
+            return "yes" if self.latest.values.get(key) != swapped.get(key) else "no"
+        return "unknown"
+
+    def permanent_limit_impact(self, key: HourKey, *, only_lever: bool) -> LeverImpact:
+        if self.perm_caps is None:
+            return "no"
+        if only_lever:
+            return "yes"
+        old_cap, new_cap = self.perm_caps
+        target = self.latest if new_cap < old_cap else self.morning
+        return _permanent_cap_binds_hour(target, key, old_cap, new_cap)
 
 
 def _hour_cause(
-    morning: _ResolvedForecast | None,
-    latest: _ResolvedForecast,
+    context: _CauseContext | None,
     key: HourKey,
     morning_dec: Decimal | None,
     latest_dec: Decimal | None,
     delta_mwh: float | None,
-    *,
-    weather_changed: bool,
-    unexplained: bool,
-    perm_limit_cap: float | None,
 ) -> MarketClockCause | None:
     if latest_dec is None:
         return None
-    if morning is None or morning_dec is None:
+    if context is None or morning_dec is None:
         return "missing_morning"
     if delta_mwh == 0.0:
         return "unchanged"
-    if unexplained:
-        return None
     start, end = key
+    if context.unexplained or _stops_signature(
+        context.latest.raw_stops, start, end
+    ) != _stops_signature(context.latest.stops, start, end):
+        return None
+    morning_outage = _hour_outage_signature(
+        context.morning.stops, context.morning.losses, start, end
+    )
+    latest_outage = _hour_outage_signature(
+        context.latest.raw_stops, context.latest.losses, start, end
+    )
+    morning_grid = _hour_grid_limit_signature(context.morning.losses, start, end)
+    latest_grid = _hour_grid_limit_signature(context.latest.losses, start, end)
+    changed_count = (
+        int(context.weather_changed)
+        + int(morning_outage != latest_outage)
+        + int(morning_grid != latest_grid)
+        + int(context.perm_caps is not None)
+    )
+    only = changed_count == 1
+    weather = context.weather_impact(key, only_lever=only)
+    outage = context.outage_impact(key, morning_outage, latest_outage, only_lever=only)
+    grid = context.grid_limit_impact(key, morning_grid, latest_grid, only_lever=only)
+    perm = context.permanent_limit_impact(key, only_lever=only)
+    if "unknown" in (weather, outage, grid, perm):
+        return None
     tags: list[MarketClockCause] = []
-    if weather_changed:
+    if weather == "yes":
         tags.append("weather_update")
-    if _hour_outage_signature(morning, start, end) != _hour_outage_signature(latest, start, end):
+    if outage == "yes":
         tags.append("outage_edit")
-    morning_limits = _hour_grid_limit_signature(morning, start, end)
-    latest_limits = _hour_grid_limit_signature(latest, start, end)
-    max_mw = _hour_max_power_mw(morning, latest, key, morning_dec, latest_dec)
-    grid_limit_changed = morning_limits != latest_limits and (
-        not weather_changed
-        or any(
-            limit <= max_mw
-            for _, _, limit in set(morning_limits).symmetric_difference(latest_limits)
-        )
-    )
-    perm_limit_active = perm_limit_cap is not None and (
-        not weather_changed or max_mw >= perm_limit_cap
-    )
-    if grid_limit_changed or perm_limit_active:
+    if grid == "yes" or perm == "yes":
         tags.append("export_limit")
     if not tags:
         return None
-    if len(tags) == 1:
-        return tags[0]
-    return "both"
+    return tags[0] if len(tags) == 1 else "both"
 
 
 def _day_cause(
@@ -637,19 +907,20 @@ def _day_cause(
         return "missing_morning" if any(row.latest_mwh is not None for row in hours) else None
     if not any(row.latest_mwh is not None for row in hours):
         return None
-    changed = [row for row in hours if row.delta_mwh is not None and row.delta_mwh != 0.0]
-    if changed:
-        causes = {row.cause for row in changed}
-        if None in causes:
-            return None
-        if "both" in causes or len(causes) > 1:
-            return "both"
-        return next(iter(causes))
-    if any(row.morning_mwh is None and row.latest_mwh is not None for row in hours):
-        return "missing_morning"
     if any(row.latest_mwh is None for row in hours):
         return None
-    return "unchanged"
+    has_missing_morning = any(row.morning_mwh is None for row in hours)
+    changed = [row for row in hours if row.delta_mwh is not None and row.delta_mwh != 0.0]
+    if has_missing_morning:
+        return None if changed else "missing_morning"
+    if not changed:
+        return "unchanged"
+    causes = {row.cause for row in changed}
+    if None in causes:
+        return None
+    if "both" in causes or len(causes) > 1:
+        return "both"
+    return next(iter(causes))
 
 
 def _build_hours(
@@ -662,10 +933,17 @@ def _build_hours(
     basis: str,
 ) -> tuple[MarketClockHour, ...]:
     quantum = units.hourly_quantum_mwh
-    weather_changed = _weather_changed(morning, latest) if morning is not None else False
-    unexplained = _unexplained_input_change(morning, latest) if morning is not None else False
-    perm_cap = (
-        _permanent_export_limit_cap(morning.capacity_row, latest.capacity_row, basis)
+    context = (
+        _CauseContext(
+            morning=morning,
+            latest=latest,
+            weather_changed=_weather_changed(morning, latest),
+            unexplained=_unexplained_input_change(morning, latest),
+            perm_caps=_permanent_export_limit_changed(
+                morning.capacity_row, latest.capacity_row, basis
+            ),
+            _cache={},
+        )
         if morning is not None
         else None
     )
@@ -689,17 +967,7 @@ def _build_hours(
                 morning_mwh=morning_mwh,
                 latest_mwh=latest_mwh,
                 delta_mwh=delta_mwh,
-                cause=_hour_cause(
-                    morning,
-                    latest,
-                    key,
-                    morning_dec,
-                    latest_dec,
-                    delta_mwh,
-                    weather_changed=weather_changed,
-                    unexplained=unexplained,
-                    perm_limit_cap=perm_cap,
-                ),
+                cause=_hour_cause(context, key, morning_dec, latest_dec, delta_mwh),
                 plan_update_closes_at=closes_at,
                 plan_update_open=now < closes_at,
             )
@@ -793,9 +1061,7 @@ def plant_market_clock(
             morning_issue_id, morning_version_id = _select_morning_key(
                 plant.pk, delivery_day, morning_known_by
             )
-            latest_issue_id, latest_version_id = _select_latest_key(
-                plant, delivery_day, today=today, now=now
-            )
+            latest_issue_id, latest_version_id = _select_latest_key(plant.pk, delivery_day, now=now)
             if latest_issue_id is None:
                 return _envelope(
                     plant,
@@ -830,6 +1096,7 @@ def plant_market_clock(
                 sources.append(morning_version if morning_version is not None else morning_issue)
             load_counted_losses(plant.pk, sources)
             basis = cast(PlantConfiguration, plant.current_configuration).measurement_basis
+            has_incidents = bool(getattr(plant, "has_incidents", False))
             morning = (
                 _resolve_morning(
                     plant,
@@ -838,6 +1105,7 @@ def plant_market_clock(
                     delivery_day=delivery_day,
                     morning_known_by=morning_known_by,
                     basis=basis,
+                    has_incidents=has_incidents,
                 )
                 if morning_issue is not None
                 else None
@@ -850,7 +1118,7 @@ def plant_market_clock(
                 today=today,
                 now=now,
                 basis=basis,
-                has_incidents=bool(getattr(plant, "has_incidents", False)),
+                has_incidents=has_incidents,
             )
             daylight = _daylight_hours(
                 delivery_day, cast(PlantConfiguration, latest_issue.configuration), latest.result
@@ -870,8 +1138,8 @@ def plant_market_clock(
                 units,
                 gates,
                 unavailable_reason=None,
-                morning=morning.snapshot() if morning is not None else None,
-                latest=latest.snapshot(),
+                morning=morning.snapshot(daylight) if morning is not None else None,
+                latest=latest.snapshot(daylight),
                 cause=_day_cause(morning, hours),
                 hours=hours,
             )

@@ -12,7 +12,7 @@
 - Today and later use `live_selection`, including intraday issues. Show `Updating`, `Updated` or
   failure with the displayed time. Copy and Excel wait during updates unless late or unreachable.
   Only scheduled retries send `Retry-After`.
-- All historical views use `past_days` (`src/pyracast/plants/issue_choice.py`).
+- Historical comparison views use `past_days` (`src/pyracast/plants/issue_choice.py`).
   [Morning](forecast-issuance.md) candidates from D−1 until first daylight must cover every
   scored interval at the day's resolution. If none qualify, remove intervals awaiting any
   candidate's outage update from every score and retry. Other gaps disqualify.
