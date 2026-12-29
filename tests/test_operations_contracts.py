@@ -71,7 +71,7 @@ from tests.support.gateway_routes import (
     routers,
     routes,
 )
-from tests.support.log_filters import filter_of, filter_terms, matches, resources
+from tests.support.log_filters import filter_of, filter_terms, matches, resources, unescaped
 from tests.support.workflows import WORKFLOWS, ci_job_names, job_names, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -516,6 +516,590 @@ def test_support_visits_reach_the_operator_at_most_once_a_day(
         "notification_channels = [google_monitoring_notification_channel.operator.name]"
         in configured
     )
+
+
+CONTAINER_LOG_STAMP = "2026-12-29 01:26:30,123"
+SECURITY_POLICY_SIGNALS = {
+    "sign_in_lockouts": "login_locked",
+    "second_factor_lockouts": "second_factor_locked",
+    "authorization_refusals": "authorization_denied",
+    "csrf_refusals": "csrf_refused",
+    "invitation_limits": "invitation_limited",
+    "mail_budgets": "mail_budget_reached",
+    "proxy_headers": "invalid_proxy_headers",
+    "admin_factor": "admin_mfa_provisioned",
+}
+CONTAINER_LOG_METRICS = frozenset(
+    {"unhandled_errors", "container_log_heartbeat", "security_events"}
+)
+CONTAINER_LOG_POLICIES = frozenset(
+    {
+        "unhandled_errors",
+        "container_log_heartbeat",
+        "support_entries",
+        *(f"security:{key}" for key in SECURITY_POLICY_SIGNALS),
+    }
+)
+
+
+def terraform_sources() -> str:
+    return "\n".join(text(path) for path in sorted(TERRAFORM.glob("*.tf")))
+
+
+def terraform_resources(source: str, kind: str) -> dict[str, str]:
+    found = dict(
+        re.findall(rf'^resource "{kind}" "([A-Za-z0-9_-]+)" \{{\n(.*?)\n\}}$', source, re.S | re.M)
+    )
+    declared = re.findall(rf'^resource "{kind}" "([^"]+)" \{{', source, re.M)
+    assert set(found) == set(declared), (kind, set(declared) - set(found))
+    return found
+
+
+def container_log_metrics(source: str) -> dict[str, list[str]]:
+    metrics: dict[str, list[str]] = {}
+    for name, block in terraform_resources(source, "google_logging_metric").items():
+        terms = filter_of(block, source, {"var.project_id": "project"})
+        if any("gcplogs-docker-driver" in term for term in terms):
+            metrics[name] = terms
+    return metrics
+
+
+def container_log_policies(source: str, metrics: set[str]) -> set[str]:
+    locals_using_gcplogs = {
+        match[1]
+        for match in re.finditer(
+            r"^\s+([A-Za-z0-9_-]+)\s*=\s*join\(.*?\n\s*\]\)", source, re.S | re.M
+        )
+        if "gcplogs-docker-driver" in match[0]
+    }
+    discovered: set[str] = set()
+    for name, block in terraform_resources(source, "google_monitoring_alert_policy").items():
+        referenced_metrics = set(
+            re.findall(r"google_logging_metric\.([A-Za-z0-9_-]+)\.name", block)
+        )
+        referenced_locals = set(re.findall(r"\blocal\.([A-Za-z0-9_-]+)\b", block))
+        if not (
+            "gcplogs-docker-driver" in block
+            or (referenced_metrics & metrics)
+            or (referenced_locals & locals_using_gcplogs)
+        ):
+            continue
+        if "for_each" in block:
+            for_each = re.search(r"for_each\s*=\s*\{\n(.*?)\n  \}", block, re.S)
+            assert for_each, f"Unsupported for_each form in container-log policy {name}"
+            keys = re.findall(r"^\s+([A-Za-z0-9_-]+)\s*=\s*\{", for_each[1], re.M)
+            assert keys, name
+            discovered.update(f"{name}:{key}" for key in keys)
+        else:
+            discovered.add(name)
+    return discovered
+
+
+def security_event_extractor(source: str) -> re.Pattern[str]:
+    metric = terraform_resources(source, "google_logging_metric")["security_events"]
+    raw = re.search(r'event\s*=\s*"((?:[^"\\]|\\.)*)"', metric)
+    assert raw
+    expression = unescaped(raw[1])
+    extracted = re.fullmatch(
+        r'REGEXP_EXTRACT\(jsonPayload\.message, "((?:[^"\\]|\\.)*)"\)', expression
+    )
+    assert extracted
+    return re.compile(unescaped(extracted[1]))
+
+
+def policy_condition_terms(block: str, values: dict[str, str]) -> list[str]:
+    return filter_terms(block, values)
+
+
+def test_every_container_log_metric_and_policy_is_covered_by_the_contract_matrix() -> None:
+    source = terraform_sources()
+    metrics = container_log_metrics(source)
+    sinks = {
+        name
+        for name, block in terraform_resources(source, "google_logging_project_sink").items()
+        if any(
+            "gcplogs-docker-driver" in term
+            for term in filter_of(block, source, {"var.project_id": "project"})
+        )
+    }
+    policies = container_log_policies(source, set(metrics))
+    all_policies = terraform_resources(source, "google_monitoring_alert_policy")
+    unhandled = " ".join(all_policies["unhandled_errors"].split())
+    heartbeat = " ".join(all_policies["container_log_heartbeat"].split())
+    support = " ".join(all_policies["support_entries"].split())
+    security = " ".join(all_policies["security"].split())
+    dispatcher_grace = seconds(compose_services()["dispatcher"]["stop_grace_period"])
+
+    assert set(metrics) == CONTAINER_LOG_METRICS
+    assert sinks == {"security"}
+    assert policies == CONTAINER_LOG_POLICIES
+    assert len(policies) == 11
+
+    for name, block in (
+        ("unhandled_errors", unhandled),
+        ("container_log_heartbeat", heartbeat),
+        ("support_entries", support),
+        ("security", security),
+    ):
+        assert "enabled = true" in block, name
+        assert (
+            "notification_channels = [google_monitoring_notification_channel.operator.name]"
+            in block
+        ), name
+
+    assert policy_condition_terms(
+        all_policies["unhandled_errors"],
+        {"google_logging_metric.unhandled_errors.name": "pyracast-unhandled-errors"},
+    ) == [
+        'metric.type="logging.googleapis.com/user/pyracast-unhandled-errors"',
+        'resource.type="gce_instance"',
+    ]
+    assert 'comparison = "COMPARISON_GT" threshold_value = 0 duration = "60s"' in unhandled
+    assert "trigger { count = 1 }" in unhandled
+
+    assert "condition_absent" in heartbeat
+    assert policy_condition_terms(
+        all_policies["container_log_heartbeat"],
+        {"google_logging_metric.container_log_heartbeat.name": "pyracast-container-log-heartbeat"},
+    ) == [
+        'metric.type="logging.googleapis.com/user/pyracast-container-log-heartbeat"',
+        'resource.type="gce_instance"',
+    ]
+    assert 'duration = "1800s"' in heartbeat
+    assert 'alignment_period = "300s"' in heartbeat
+    assert 'per_series_aligner = "ALIGN_SUM"' in heartbeat
+    assert "trigger { count = 1 }" in heartbeat
+    assert 'auto_close = "86400s"' in heartbeat
+    assert dispatcher_grace < 1800
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        # Positive: all 4 families in legacy plain text and new Header+JSON, ERROR and CRITICAL.
+        (f"{CONTAINER_LOG_STAMP} ERROR django.request Internal Server Error: /api/plants/1/", True),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL django.request Internal Server Error: /api/plants/1/",
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR django.request "
+            '{"message": "Internal Server Error: /api/plants/1/", "request_id": "abc123"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL django.request "
+            '{"message": "Internal Server Error: /api/plants/1/", "error_type": "RuntimeError"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR dramatiq.worker.WorkerThread "
+            "Failed to process message deliver_forecast",
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL dramatiq.broker.RabbitmqBroker Unexpected failure",
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR dramatiq.worker.WorkerThread "
+            '{"message": "Failed to process message deliver_forecast", "actor": "deliver"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL dramatiq.middleware.retries "
+            '{"message": "Retries exhausted"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR gunicorn.error "
+            "Worker (pid:42) was sent SIGKILL! Perhaps out of memory?",
+            True,
+        ),
+        (f"{CONTAINER_LOG_STAMP} CRITICAL gunicorn.error Worker failed to boot.", True),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR gunicorn.error "
+            '{"message": "Worker (pid:42) was sent SIGKILL!"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL gunicorn.error "
+            '{"message": "Worker failed to boot."}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            "security_line_failed event=logout error_type=RuntimeError",
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL pyracast.accounts.audit "
+            "security_line_failed event=login_locked error_type=OSError",
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"event": "security_line_failed", "failed_event": "logout", "error_type": "OSError"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL pyracast.accounts.audit "
+            '{"event": "security_line_failed", "error_type": "OSError"}',
+            True,
+        ),
+        # Negative: 503 api_request_timeout, normal app ERROR, non-500 foreign logs, forged text.
+        (
+            f"{CONTAINER_LOG_STAMP} WARNING pyracast.api.errors api_request_timeout status=503",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} WARNING pyracast.api.errors "
+            '{"event": "api_request_timeout", "http_status": 503}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.api.errors "
+            '{"event": "api_request_timeout", "http_status": 503}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.metering.market_prices fetch_failed status=500",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.metering.market_prices "
+            '{"event": "market_prices_fetch_failed", "http_status": 500}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.forecasts "
+            '{"event": "provider_error", "message": "django.request Internal Server Error '
+            'dramatiq. gunicorn.error Worker security_line_failed"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.forecasts "
+            f"{CONTAINER_LOG_STAMP} ERROR django.request Internal Server Error: /api/",
+            False,
+        ),
+        (
+            f"    {CONTAINER_LOG_STAMP} ERROR django.request Internal Server Error: /api/",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"event": "other_audit_error", "detail": "security_line_failed"}',
+            False,
+        ),
+        (f"{CONTAINER_LOG_STAMP} WARNING django.request Not Found: /missing", False),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR django.request "
+            '{"message": "Service Unavailable: /api/plants/"}',
+            False,
+        ),
+        (f"{CONTAINER_LOG_STAMP} ERROR gunicorn.error Error handling request /api/", False),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR gunicorn.error "
+            '{"message": "Error handling request /api/"}',
+            False,
+        ),
+        (f"{CONTAINER_LOG_STAMP} INFO gunicorn.error Worker exiting (pid: 42)", False),
+        (f"{CONTAINER_LOG_STAMP} WARNING dramatiq.worker.WorkerThread Retrying message", False),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR django.request "
+            '{"message":"Internal Server Error: /api/"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR django.request "
+            '{"request_id": "abc", "message": "Internal Server Error: /api/"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"error_type": "OSError", "event": "security_line_failed"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            "security_line_failed_retry event=logout error_type=RuntimeError",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"event": "security_line_failed_retry", "error_type": "OSError"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"event": "security_line_failed extra"}',
+            False,
+        ),
+        (f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit security_line_failed", False),
+    ],
+)
+def test_unhandled_errors_filter_matches_legacy_and_json_across_all_four_families(
+    message: str, expected: bool
+) -> None:
+    monitoring = text(TERRAFORM / "monitoring.tf")
+    terms = filter_of(
+        resources(monitoring, "google_logging_metric")["unhandled_errors"],
+        monitoring,
+        {"var.project_id": "project"},
+    )
+
+    assert matches(terms, shipped_entry(message, "/pyracast-api-1")) is expected
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            "dispatch_phase_finished phase=method duration_ms=12 published=0 error=",
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_finished", "phase": "method", "duration_ms": 12}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} WARNING pyracast.orchestration.dispatcher "
+            "dispatch_phase_finished phase=method duration_ms=12 published=0 error=",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.orchestration.dispatcher "
+            "dispatch_phase_failed phase=method error_type=RuntimeError",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "other_event", "detail": "dispatch_phase_finished"}',
+            False,
+        ),
+        (
+            f"    {CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            "dispatch_phase_finished phase=method",
+            False,
+        ),
+        (
+            f'{CONTAINER_LOG_STAMP} INFO pyracast.forecasts {{"event": "dispatch_phase_finished"}}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"phase": "method", "event": "dispatch_phase_finished"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event":"dispatch_phase_finished"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            "dispatch_phase_finished_late phase=method duration_ms=12",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_finished_late", "phase": "method"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_finished extra"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher dispatch_phase_finished",
+            False,
+        ),
+    ],
+)
+def test_container_log_heartbeat_matches_legacy_and_json_dispatcher_finishes(
+    message: str, expected: bool
+) -> None:
+    monitoring = text(TERRAFORM / "monitoring.tf")
+    terms = filter_of(
+        resources(monitoring, "google_logging_metric")["container_log_heartbeat"],
+        monitoring,
+        {"var.project_id": "project"},
+    )
+
+    assert matches(terms, shipped_entry(message, "/pyracast-dispatcher-1")) is expected
+
+
+def test_container_log_filters_enforce_exact_container_name_boundaries() -> None:
+    monitoring = text(TERRAFORM / "monitoring.tf")
+    metrics = container_log_metrics(monitoring)
+    support_terms = filter_of(
+        resources(monitoring, "google_logging_project_sink")["security"],
+        monitoring,
+        {"var.project_id": "project"},
+    ) + filter_terms(resources(monitoring, "google_monitoring_alert_policy")["support_entries"], {})
+
+    samples = {
+        "unhandled_errors": (
+            metrics["unhandled_errors"],
+            f"{CONTAINER_LOG_STAMP} ERROR django.request "
+            '{"message": "Internal Server Error: /api/"}',
+            (
+                "/pyracast-api-1",
+                "/pyracast-worker-1",
+                "/pyracast-background-1",
+                "/pyracast-notifications-1",
+                "/pyracast-dispatcher-1",
+                "/pyracast-api-12",
+            ),
+            (
+                "/pyracast-migrate-1",
+                "/pyracast-api-run-0123456789ab",
+                "/pyracast-web-1",
+                "/pyracast-gateway-1",
+                "/pyracast-drill-1",
+                "/pyracast-api",
+                "/pyracast-api-1x",
+                "/other-api-1",
+            ),
+        ),
+        "container_log_heartbeat": (
+            metrics["container_log_heartbeat"],
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_finished", "phase": "method"}',
+            ("/pyracast-dispatcher-1", "/pyracast-dispatcher-12"),
+            (
+                "/pyracast-api-1",
+                "/pyracast-worker-1",
+                "/pyracast-background-1",
+                "/pyracast-notifications-1",
+                "/pyracast-migrate-1",
+                "/pyracast-dispatcher-run-0123456789ab",
+                "/pyracast-drill-1",
+                "/pyracast-dispatcher",
+                "/pyracast-dispatcher-1x",
+                "/pyracast-api",
+                "/other-api-1",
+                "/other-dispatcher-1",
+            ),
+        ),
+        "security_events": (
+            metrics["security_events"],
+            f'{CONTAINER_LOG_STAMP} INFO pyracast.security {{"event": "login_locked"}}',
+            (
+                "/pyracast-api-1",
+                "/pyracast-worker-1",
+                "/pyracast-background-1",
+                "/pyracast-notifications-1",
+                "/pyracast-dispatcher-1",
+                "/pyracast-migrate-1",
+                "/pyracast-api-run-0123456789ab",
+                "/pyracast-migrate-run-deadbeef0123",
+            ),
+            (
+                "/pyracast-web-1",
+                "/pyracast-gateway-1",
+                "/pyracast-drill-1",
+                "/pyracast-api",
+                "/pyracast-api-1x",
+                "/other-api-1",
+                "/pyracast-api-run-",
+            ),
+        ),
+        "support_entries": (
+            support_terms,
+            f'{CONTAINER_LOG_STAMP} INFO pyracast.security {{"event": "support_entered"}}',
+            ("/pyracast-api-1", "/pyracast-api-run-0123456789ab"),
+            ("/pyracast-drill-1", "/pyracast-api", "/other-api-1", "/pyracast-web-1"),
+        ),
+    }
+
+    for name, (terms, line, accepted, rejected) in samples.items():
+        for container in accepted:
+            assert matches(terms, shipped_entry(line, container)), (name, container)
+        for container in rejected:
+            assert not matches(terms, shipped_entry(line, container)), (name, container)
+
+
+def test_every_security_container_policy_extracts_and_matches_its_own_signal() -> None:
+    source = terraform_sources()
+    security_terms = container_log_metrics(source)["security_events"]
+    support_terms = security_terms + filter_terms(
+        terraform_resources(source, "google_monitoring_alert_policy")["support_entries"], {}
+    )
+    extractor = security_event_extractor(source)
+    security_block = terraform_resources(source, "google_monitoring_alert_policy")["security"]
+    configured = dict(
+        re.findall(r'^\s+(\w+)\s*=\s*\{\s*signal\s*=\s*"([a-z_]+)"', security_block, re.M)
+    )
+
+    assert configured == SECURITY_POLICY_SIGNALS
+    assert "trigger { count = 1 }" in " ".join(security_block.split())
+    policy_selectors = {
+        key: policy_condition_terms(
+            security_block,
+            {
+                "google_logging_metric.security_events.name": "pyracast-security-events",
+                "each.value.signal": signal,
+            },
+        )
+        for key, signal in configured.items()
+    }
+    for key, signal in SECURITY_POLICY_SIGNALS.items():
+        assert policy_selectors[key] == [
+            'metric.type="logging.googleapis.com/user/pyracast-security-events"',
+            f'metric.label.event="{signal}"',
+            'resource.type="gce_instance"',
+        ], key
+
+    for expected_key, signal in SECURITY_POLICY_SIGNALS.items():
+        line = (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.security "
+            f'{{"client_ip": "203.0.113.7", "event": "{signal}"}}'
+        )
+        entry = shipped_entry(line, "/pyracast-api-1")
+        extracted = extractor.search(line)
+        assert matches(security_terms, entry), signal
+        assert extracted is not None
+        assert extracted[1] == signal
+        series = {
+            "metric": {
+                "type": "logging.googleapis.com/user/pyracast-security-events",
+                "label": {"event": extracted[1]},
+            },
+            "resource": {"type": "gce_instance"},
+        }
+        matched_policies = [
+            policy_key for policy_key, terms in policy_selectors.items() if matches(terms, series)
+        ]
+        assert matched_policies == [expected_key], (signal, matched_policies)
+        assert not matches(support_terms, entry), signal
+        forged = (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.forecasts "
+            f'{{"event": "other", "detail": "pyracast.security {{\\"event\\": \\"{signal}\\"}}"}}'
+        )
+        assert not matches(security_terms, shipped_entry(forged, "/pyracast-api-1")), signal
+
+    support_line = (
+        f'{CONTAINER_LOG_STAMP} INFO pyracast.security {{"event": "support_entered", "user_id": 1}}'
+    )
+    assert matches(security_terms, shipped_entry(support_line, "/pyracast-api-1"))
+    assert matches(support_terms, shipped_entry(support_line, "/pyracast-api-1"))
+    support_series = {
+        "metric": {
+            "type": "logging.googleapis.com/user/pyracast-security-events",
+            "label": {"event": "support_entered"},
+        },
+        "resource": {"type": "gce_instance"},
+    }
+    assert not any(matches(terms, support_series) for terms in policy_selectors.values())
+    forged_support = (
+        f"{CONTAINER_LOG_STAMP} INFO pyracast.forecasts "
+        '{"event": "other", "detail": "pyracast.security {\\"event\\": \\"support_entered\\"}"}'
+    )
+    assert not matches(support_terms, shipped_entry(forged_support, "/pyracast-api-1"))
 
 
 def counter_threshold_policies() -> dict[str, str]:

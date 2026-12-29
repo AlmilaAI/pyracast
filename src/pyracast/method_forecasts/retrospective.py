@@ -28,6 +28,7 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import (
     CONFIRMED_IMPORT_STATUSES,
+    OPEN_IMPORT_STATUSES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -718,7 +719,9 @@ def _production_is_arriving(selection: Selection, newest: date) -> bool:
     """Later market readings do not renew an estimate, so they have to come first."""
     plant = selection.plant
     if ProductionImportJob.objects.filter(
-        plant=plant, status__in=CONFIRMED_IMPORT_STATUSES
+        Q(status__in=CONFIRMED_IMPORT_STATUSES)
+        | Q(status__in=OPEN_IMPORT_STATUSES, confirmed_at__isnull=False),
+        plant=plant,
     ).exists():
         return True
     configuration = plant.current_configuration
