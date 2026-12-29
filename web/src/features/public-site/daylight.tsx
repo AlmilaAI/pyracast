@@ -10,7 +10,9 @@ import {
     type Place,
     type SolarDay,
     type Sun,
+    nextIsoDay,
     solarDay,
+    sunAt,
     localTime,
     tilt,
 } from "./solar";
@@ -19,18 +21,25 @@ import { landscape, type LandscapeSize } from "./landscape";
 import { DayAxis } from "./day-axis";
 import styles from "./home.module.css";
 
-type Clock = { kind: "live" } | { kind: "opening" | "manual"; minute: number };
+// 0 = auto, 1 = liveNight, 2 = opening, 3 = manual
+type ClockState =
+    readonly [0] | readonly [1] | readonly [2 | 3, string, number];
 
-type SolarFrame = Readonly<{
-    path: SolarDay;
-    position: Sun;
-    time: number;
-    rotation: number;
-    palette: SolarPalette;
-}>;
+type SolarFrame = readonly [
+    path: SolarDay,
+    position: Sun,
+    time: number,
+    rotation: number,
+    mountBlend: number,
+    south: boolean,
+    palette: SolarPalette,
+];
 
-const OPENING_DURATION_MS = 2100;
+const PREVIEW_NOON_MINUTE = 720;
+const NIGHT_PREVIEW_ALTITUDE = -6;
+const OPENING_DURATION_MS = 1700;
 const OPENING_FRAME_INTERVAL_MS = 33;
+const MOUNT_TRANSITION_MS = 320;
 
 function firstOfSession() {
     try {
@@ -42,78 +51,167 @@ function firstOfSession() {
     }
 }
 
-function publishFrame(root: HTMLElement, frame: SolarFrame) {
-    const p = frame.palette;
-    root.style.setProperty("--solar-sky", solarRgba(p.skyTop));
-    root.style.setProperty("--solar-ink", solarRgba(p.ink));
-    root.style.setProperty("--solar-muted", solarRgba(p.muted));
-    root.style.setProperty("--solar-accent", solarRgba(p.accent));
-    root.style.setProperty("--solar-strip", solarRgba(p.stripBg));
-    root.style.setProperty("--solar-curve", solarRgba(p.stripCurve));
-    root.style.setProperty(
-        "--solar-fill",
-        solarRgba(p.stripFill, p.stripFillAlpha),
-    );
-    root.dataset.sky = p.phase;
+const easeOutCubic = (t: number) => 1 - (1 - Math.max(0, Math.min(1, t))) ** 3;
+
+function publishFrame(root: HTMLElement, p: SolarPalette) {
+    for (const [k, v] of [
+        ["veil", solarRgba(p.veil)],
+        ["ink", solarRgba(p.ink)],
+        ["muted", solarRgba(p.muted)],
+        ["accent", solarRgba(p.accent)],
+        ["strip", solarRgba(p.stripBg)],
+        ["strip-ink", solarRgba(p.stripInk)],
+        ["strip-muted", solarRgba(p.stripMuted)],
+        ["curve", solarRgba(p.stripCurve)],
+        ["fill", solarRgba(p.stripCurve, 0.16)],
+    ] as const) {
+        root.style.setProperty("--solar-" + k, v);
+    }
+    root.dataset.sky = p._[0];
+    root.dataset.polarity = p.polarity;
     root.dataset.solarReady = "";
+}
+
+function useMountBlend(tracker: boolean, visible: boolean): number {
+    const target = tracker ? 1 : 0;
+    const [blend, setBlend] = useState(target);
+    const currentRef = useRef(target);
+
+    useEffect(() => {
+        if (Math.abs(currentRef.current - target) < 0.001) return;
+        const mq = matchMedia("(prefers-reduced-motion: reduce)");
+        if (!visible || mq.matches) {
+            currentRef.current = target;
+            const snap = requestAnimationFrame(() => setBlend(target));
+            return () => cancelAnimationFrame(snap);
+        }
+
+        const from = currentRef.current;
+        let start: number | null = null;
+        let frameId = 0;
+        let stopped = false;
+
+        const finish = () => {
+            if (stopped) return;
+            stopped = true;
+            cancelAnimationFrame(frameId);
+            currentRef.current = target;
+            setBlend(target);
+        };
+        const onReduce = () => {
+            if (mq.matches) finish();
+        };
+        mq.addEventListener("change", onReduce);
+
+        const step = (ts: number) => {
+            if (stopped) return;
+            if (mq.matches) {
+                finish();
+                return;
+            }
+            start ??= ts;
+            const prog = Math.min(1, (ts - start) / MOUNT_TRANSITION_MS);
+            const next = from + (target - from) * easeOutCubic(prog);
+            currentRef.current = next;
+            setBlend(next);
+            if (prog < 1) frameId = requestAnimationFrame(step);
+        };
+        frameId = requestAnimationFrame(step);
+        return () => {
+            stopped = true;
+            cancelAnimationFrame(frameId);
+            mq.removeEventListener("change", onReduce);
+        };
+    }, [target, visible]);
+
+    return blend;
 }
 
 function useSolarClock(
     place: Place,
     plant: string,
     now: number,
-    visible: boolean,
+    canvasRef: React.RefObject<HTMLCanvasElement | null>,
 ) {
-    const [clock, setClock] = useState<Clock>({ kind: "live" });
+    const [clock, setClock] = useState<ClockState>([0]);
     const { date, minute: current } = localTime(place, now);
-    const day = useMemo(() => solarDay(place, date), [date, place]);
+    const liveSun = useMemo(() => sunAt(place, now), [place, now]);
+    const today = useMemo(() => solarDay(place, date), [date, place]);
+    const tomorrowDate = useMemo(() => nextIsoDay(date), [date]);
+    const tomorrow = useMemo(
+        () => solarDay(place, tomorrowDate),
+        [tomorrowDate, place],
+    );
+
+    const isNightNow = liveSun.altitude < NIGHT_PREVIEW_ALTITUDE;
+    const previewDate = current <= today.rise ? date : tomorrowDate;
+    const previewDay = previewDate === tomorrowDate ? tomorrow : today;
+    const hasPreview = isNightNow && previewDay.samples.length > 0;
+
     const opening = useRef<number | null>(null);
     const detachOpening = useRef<(() => void) | null>(null);
     const played = useRef<string>(undefined);
-    function seek(minute: number | null) {
-        played.current = plant;
+    const awaitingSweep = useRef(false);
+
+    function cancelOpening() {
+        awaitingSweep.current = false;
         detachOpening.current?.();
         detachOpening.current = null;
         if (opening.current !== null) {
             cancelAnimationFrame(opening.current);
             opening.current = null;
         }
-        setClock(
-            minute === null ? { kind: "live" } : { kind: "manual", minute },
-        );
     }
-    const tomorrow = useMemo(
-        () =>
-            solarDay(
-                place,
-                new Date(Date.parse(date) + 86400000)
-                    .toISOString()
-                    .slice(0, 10),
-            ),
-        [date, place],
-    );
-    const night = current < day.rise || current > day.set;
-    const preview = night ? tomorrow : day;
-    useEffect(() => {
-        if (!visible || played.current === plant) return;
+
+    const fixed =
+        (clock[0] === 2 || clock[0] === 3) && clock[1] >= date ? clock : null;
+    const activeDate = fixed ? fixed[1] : hasPreview ? previewDate : date;
+
+    function seek(minute: number | null) {
+        played.current = plant;
+        cancelOpening();
+        if (minute === null) {
+            setClock((prev) => (!hasPreview || prev[0] === 1 ? [0] : [1]));
+            return;
+        }
+        setClock([3, activeDate, minute]);
+    }
+
+    function reset() {
+        cancelOpening();
+        setClock([0]);
+    }
+
+    useLayoutEffect(() => {
+        if (played.current === plant) return;
+        const el = canvasRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= innerHeight) return;
+
         const first = played.current === undefined;
         played.current = plant;
-        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-        if (!plant && !(first && firstOfSession())) return;
+        const motion = matchMedia("(prefers-reduced-motion: reduce)");
+        if (motion.matches || (!plant && !(first && firstOfSession()))) return;
+
+        const sweepDate = hasPreview ? previewDate : date;
+        const sweepDay = sweepDate === tomorrowDate ? tomorrow : today;
+        if (!sweepDay.samples.length) return;
 
         let cancelled = false;
         let start: number | null = null;
         let lastStep = -Infinity;
-        const startScrollY = window.scrollY;
-        const end = night ? preview.set + 35 : current;
+        const startY = scrollY;
+        const endMin = hasPreview ? PREVIEW_NOON_MINUTE : current;
         const events = ["pointerdown", "keydown", "wheel"] as const;
-        const motion = matchMedia("(prefers-reduced-motion: reduce)");
+        awaitingSweep.current = true;
 
         const detach = () => {
-            for (const type of events) window.removeEventListener(type, stop);
-            window.removeEventListener("scroll", onScroll);
-            document.removeEventListener("visibilitychange", onVisibility);
-            motion.removeEventListener("change", onMotion);
+            awaitingSweep.current = false;
+            for (const t of events) removeEventListener(t, stop);
+            removeEventListener("scroll", onScroll);
+            document.removeEventListener("visibilitychange", onVis);
+            motion.removeEventListener("change", onMot);
             if (detachOpening.current === detach) detachOpening.current = null;
         };
         const stop = () => {
@@ -124,87 +222,126 @@ function useSolarClock(
                 cancelAnimationFrame(opening.current);
                 opening.current = null;
             }
-            setClock((previous) =>
-                previous.kind === "opening" ? { kind: "live" } : previous,
-            );
+            setClock((p) => (p[0] === 2 ? [0] : p));
         };
         const onScroll = () => {
-            if (Math.abs(window.scrollY - startScrollY) > 2) stop();
+            if (Math.abs(scrollY - startY) > 2) stop();
         };
-        const onVisibility = () => {
+        const onVis = () => {
             if (document.visibilityState !== "visible") stop();
         };
-        const onMotion = () => {
+        const onMot = () => {
             if (motion.matches) stop();
         };
-        for (const type of events)
-            window.addEventListener(type, stop, { passive: true, once: true });
-        window.addEventListener("scroll", onScroll, { passive: true });
-        document.addEventListener("visibilitychange", onVisibility);
-        motion.addEventListener("change", onMotion);
+        for (const t of events)
+            addEventListener(t, stop, { passive: true, once: true });
+        addEventListener("scroll", onScroll, { passive: true });
+        document.addEventListener("visibilitychange", onVis);
+        motion.addEventListener("change", onMot);
         detachOpening.current = detach;
 
         function advance(t: number) {
             if (cancelled) return;
-            if (start === null) start = t;
-            const fraction = Math.max(0, (t - start) / OPENING_DURATION_MS);
-            if (fraction >= 1) {
+            awaitingSweep.current = false;
+            start ??= t;
+            const f = Math.max(0, (t - start) / OPENING_DURATION_MS);
+            if (f >= 1) {
                 cancelled = true;
                 detach();
                 opening.current = null;
-                setClock({ kind: "live" });
+                setClock([0]);
                 return;
             }
             if (t - lastStep >= OPENING_FRAME_INTERVAL_MS) {
                 lastStep = t;
-                setClock({
-                    kind: "opening",
-                    minute: Math.min(
+                setClock([
+                    2,
+                    sweepDate,
+                    Math.min(
                         1439,
-                        Math.round(
-                            preview.rise + (end - preview.rise) * fraction,
+                        Math.max(
+                            0,
+                            Math.round(
+                                sweepDay.rise +
+                                    (endMin - sweepDay.rise) * easeOutCubic(f),
+                            ),
                         ),
                     ),
-                });
+                ]);
             }
             opening.current = requestAnimationFrame(advance);
         }
         opening.current = requestAnimationFrame(advance);
         return stop;
-    }, [visible, current, night, preview, plant]);
-    return {
-        day: clock.kind === "opening" ? preview : day,
-        today: day,
+    }, [
+        canvasRef,
+        current,
+        date,
+        tomorrowDate,
+        hasPreview,
+        previewDate,
+        today,
         tomorrow,
-        minute: clock.kind === "live" ? current : clock.minute,
-        liveMinute: current,
-        live: clock.kind === "live",
+        plant,
+    ]);
+
+    const day =
+        activeDate === tomorrowDate
+            ? tomorrow
+            : activeDate === date
+              ? today
+              : solarDay(place, activeDate);
+    const skyDay = clock[0] === 1 ? today : day;
+    const minute = fixed
+        ? fixed[2]
+        : clock[0] === 1 || !hasPreview
+          ? current
+          : PREVIEW_NOON_MINUTE;
+    const live = clock[0] === 1 || (!fixed && !hasPreview);
+    const inPreview =
+        hasPreview && (!fixed || fixed[0] === 2) && clock[0] !== 1;
+    const sun = live ? liveSun : skyDay.at(minute);
+
+    return [
+        day,
+        activeDate,
+        sun,
+        today,
+        tomorrow,
+        minute,
+        current,
+        live,
+        hasPreview,
+        inPreview,
+        activeDate === tomorrowDate,
         seek,
-    };
+        reset,
+        awaitingSweep,
+    ] as const;
 }
 
 function useAtomicSolarCanvas(
     canvas: React.RefObject<HTMLCanvasElement | null>,
     frame: SolarFrame,
     visible: boolean,
+    awaitingSweep: React.RefObject<boolean>,
 ) {
     const sizeRef = useRef<LandscapeSize>({ width: 0, height: 0 });
     const committedSkyRef = useRef<string | null>(null);
     const commit = useEffectEvent(() => {
+        if (awaitingSweep.current) return;
         const element = canvas.current;
         if (!element) return;
         const size = sizeRef.current;
         if (size.width <= 0 || size.height <= 0) return;
-        const painted = landscape(element, frame, size);
-        if (!painted) return;
+        if (!landscape(element, frame, size)) return;
         const root = element.closest<HTMLElement>('[data-page="home"]');
-        if (root) publishFrame(root, frame);
-        committedSkyRef.current = frame.palette.phase;
+        if (root) publishFrame(root, frame[6]);
+        committedSkyRef.current = frame[6]._[0];
     });
 
     useLayoutEffect(() => {
-        if (visible || frame.palette.phase !== committedSkyRef.current)
-            commit();
+        if (visible || frame[6]._[0] !== committedSkyRef.current) commit();
     }, [frame, visible]);
 
     useEffect(() => {
@@ -223,29 +360,32 @@ function useAtomicSolarCanvas(
     }, [canvas]);
 
     useEffect(() => {
-        const onVisibility = () => {
+        const onVis = () => {
             if (document.visibilityState === "visible") commit();
         };
-        const onPageShow = () => commit();
-        document.addEventListener("visibilitychange", onVisibility);
-        window.addEventListener("pageshow", onPageShow);
+        const onShow = () => commit();
+        document.addEventListener("visibilitychange", onVis);
+        addEventListener("pageshow", onShow);
         return () => {
-            document.removeEventListener("visibilitychange", onVisibility);
-            window.removeEventListener("pageshow", onPageShow);
+            document.removeEventListener("visibilitychange", onVis);
+            removeEventListener("pageshow", onShow);
         };
     }, []);
 }
 
 export function Daylight({
-    place,
-    plant,
-    tr,
-    initial,
+    d: [place, visitor, onPlace, plant, provErr, onRetryProv, tr, initial],
 }: {
-    place: Place;
-    plant: string;
-    tr: boolean;
-    initial: number;
+    d: readonly [
+        Place,
+        Place,
+        (next: Place) => void,
+        string,
+        boolean,
+        () => void,
+        boolean,
+        number,
+    ];
 }) {
     const canvas = useRef<HTMLCanvasElement>(null);
     const [tracker, setTracker] = useState(false);
@@ -268,14 +408,14 @@ export function Daylight({
         const reconcile = () => {
             if (document.visibilityState === "visible") setNow(Date.now());
         };
-        const onPageShow = (event: PageTransitionEvent) => {
-            if (event.persisted) setNow(Date.now());
+        const onShow = (e: PageTransitionEvent) => {
+            if (e.persisted) setNow(Date.now());
         };
         document.addEventListener("visibilitychange", reconcile);
-        window.addEventListener("pageshow", onPageShow);
+        addEventListener("pageshow", onShow);
         return () => {
             document.removeEventListener("visibilitychange", reconcile);
-            window.removeEventListener("pageshow", onPageShow);
+            removeEventListener("pageshow", onShow);
         };
     }, []);
 
@@ -285,20 +425,38 @@ export function Daylight({
         return () => clearInterval(timer);
     }, [visible]);
 
-    const clock = useSolarClock(place, plant, now, visible);
-    const frame = useMemo<SolarFrame>(() => {
-        const position = clock.day.at(clock.minute);
-        return {
-            path: clock.day,
-            position,
-            time: clock.minute,
-            rotation:
-                tracker && position.altitude > 0 ? tilt(position) / 60 : 0,
-            palette: skyState(position.altitude),
-        };
-    }, [clock.day, clock.minute, tracker]);
+    const [
+        day,
+        dayDate,
+        position,
+        today,
+        tomorrow,
+        minute,
+        liveMinute,
+        live,
+        isNightNow,
+        inPreview,
+        isTomorrow,
+        seek,
+        reset,
+        awaitingSweep,
+    ] = useSolarClock(place, plant, now, canvas);
+    const mountBlend = useMountBlend(tracker, visible);
 
-    useAtomicSolarCanvas(canvas, frame, visible);
+    const frame = useMemo<SolarFrame>(
+        () => [
+            day,
+            position,
+            minute,
+            position.altitude > 0 ? tilt(position) / 60 : 0,
+            mountBlend,
+            place.latitude < 0,
+            skyState(position.altitude),
+        ],
+        [day, position, minute, mountBlend, place.latitude],
+    );
+
+    useAtomicSolarCanvas(canvas, frame, visible, awaitingSweep);
 
     return (
         <>
@@ -309,12 +467,32 @@ export function Daylight({
                 inert
             />
             <DayAxis
-                tr={tr}
-                {...clock}
-                place={place.name}
-                turkey={place.zone === "Europe/Istanbul"}
-                tracker={tracker}
-                setTracker={setTracker}
+                ctx={[
+                    tr,
+                    place,
+                    visitor,
+                    (next) => {
+                        onPlace(next);
+                        reset();
+                    },
+                    Boolean(provErr),
+                    onRetryProv,
+                    day,
+                    dayDate,
+                    position,
+                    today,
+                    tomorrow,
+                    minute,
+                    liveMinute,
+                    tracker,
+                    setTracker,
+                    seek,
+                    live,
+                    isNightNow,
+                    inPreview,
+                    isTomorrow,
+                    place.zone === "Europe/Istanbul",
+                ]}
             />
         </>
     );

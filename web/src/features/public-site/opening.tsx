@@ -1,9 +1,9 @@
 "use client";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { PlantFinder } from "./plant-finder";
 import type { PlantFinderCopy } from "./plant-finder-copy";
 import { type Plant } from "./match-plant";
-import { province } from "./places";
+import { knownProvince, loadProvinces } from "./places";
 import { type Place } from "./solar";
 import { Daylight } from "./daylight";
 import { SiteClose } from "./site-close";
@@ -28,11 +28,62 @@ export function Opening({
     elsewhere: ReactNode;
     contact: ReactNode;
 }) {
-    const [chosen, choose] = useState<Plant | null>(null);
+    const [chosen, setChosen] = useState<Plant | null>(null);
+    const [manualPlace, setManualPlace] = useState<Place | null>(null);
+    const [plantCity, setPlantCity] = useState<Place | null>(null);
+    const [provErr, setProvErr] = useState(false);
+    const tokenRef = useRef(0);
+
+    function resolvePlantProvince(provinceName: string, token: number) {
+        const direct = knownProvince(provinceName);
+        if (direct) {
+            setPlantCity(direct);
+            setProvErr(false);
+            return;
+        }
+        setPlantCity(null);
+        setProvErr(false);
+        void loadProvinces()
+            .then(() => {
+                if (tokenRef.current !== token) return;
+                setPlantCity(knownProvince(provinceName));
+                setProvErr(false);
+            })
+            .catch(() => {
+                if (tokenRef.current !== token) return;
+                setProvErr(true);
+            });
+    }
+
+    function choose(next: Plant | null) {
+        const token = ++tokenRef.current;
+        setChosen(next);
+        if (!next) {
+            setPlantCity(null);
+            setProvErr(false);
+            return;
+        }
+        resolvePlantProvince(next.province, token);
+    }
+
+    function selectPlace(next: Place) {
+        ++tokenRef.current;
+        setProvErr(false);
+        setManualPlace(next);
+        setPlantCity(null);
+    }
+
+    function retryProvince() {
+        if (!chosen) return;
+        resolvePlantProvince(chosen.province, ++tokenRef.current);
+    }
+
+    const activePlace = plantCity ?? manualPlace ?? place;
     const finder = { tr, copy: finderCopy, chosen, choose };
+
     return (
         <>
-            <section className={styles.opening} data-solar-opening="">
+            <section className={styles.hero} data-solar-opening="">
                 <div className={styles.wrap}>
                     <div className={styles.lead} data-solar-lead="">
                         {lead}
@@ -41,10 +92,16 @@ export function Opening({
                     </div>
                 </div>
                 <Daylight
-                    place={chosen ? province(chosen.province) : place}
-                    plant={chosen?.eic ?? ""}
-                    initial={initial}
-                    tr={tr}
+                    d={[
+                        activePlace,
+                        place,
+                        selectPlace,
+                        chosen?.eic ?? "",
+                        provErr,
+                        retryProvince,
+                        tr,
+                        initial,
+                    ]}
                 />
             </section>
             {children}
