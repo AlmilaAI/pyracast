@@ -450,10 +450,13 @@ function drawSky(
     const span = Math.max(1, path.set - path.rise);
     const xAt = (t: number) =>
         xStart + ((xEnd - xStart) * (t - path.rise)) / span;
-    const yAt = (t: number, a: number) =>
-        486 -
-        92 * Math.pow(Math.max(0, (xAt(t) - 1065) / 300), 2) -
-        ((mobile ? 250 : 282) * a) / Math.max(1, path.high);
+    const yAt = (t: number, a: number) => {
+        const u = a / Math.max(1, path.high);
+        const lift = mobile ? 250 * u - 74 * Math.max(0, u) ** 3 : 282 * u;
+        return (
+            486 - 92 * Math.pow(Math.max(0, (xAt(t) - 1065) / 300), 2) - lift
+        );
+    };
     const sunX = xAt(time);
     const sunY = yAt(time, h);
 

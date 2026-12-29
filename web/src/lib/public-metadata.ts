@@ -24,6 +24,24 @@ export const marketPages = {
         description:
             "Güneş santraliniz için üretim planını ne zaman değiştirebileceğinizi öğrenin ve plandan sapmanın bedelini hesaplayın.",
     },
+    outageCalculator: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/hesapla/ariza/",
+        updated: "2026-12-29",
+        title: "GES arıza etkisi, piyasa kapıları ve DBP bildirim akışı",
+        description:
+            "Güneş santralinde köşk veya inverter devre dışı kalınca kalan kapasiteyi, GİP ve KGÜP saatlerini ve DBP bildirim sınırını görün.",
+    },
+    selfConsumptionCalculator: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/hesapla/oz-tuketim/",
+        updated: "2026-12-29",
+        title: "Öz tüketim ve yük kaydırma simülatörü",
+        description:
+            "Güneş santraliniz üretirken hangi yükü hangi saatte çalıştırmanın şebeke çekişini (kWh) azalttığını örnek eğri üzerinde görün.",
+    },
 } as const satisfies Record<
     string,
     {

@@ -102,7 +102,6 @@ export function readPasteDay(
     | { hours: Hour[]; priceSource?: "day" | "hour" }
     | { problem: PasteProblem; row?: number } {
     const lines = text
-        .replace(/(?:\r?\n)+$/, "")
         .split(/\r?\n/)
         .filter((l) => l.trim() !== "" || /[\t;]/.test(l));
     if (!lines.length) return { problem: "missing" };

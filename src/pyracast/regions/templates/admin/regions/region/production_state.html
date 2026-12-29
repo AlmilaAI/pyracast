@@ -2,7 +2,7 @@
 <p class="production-state{% if approval_summary %} production-state--approval{% endif %}">
   {% if approval_summary %}
     {% with basis=production.approval_market_code %}
-      <a href="#production-data-title">{% translate "Production data" %}: {% if basis.kind == "connection" %}{% translate "Connected to EPİAŞ" %}{% else %}{% translate "Not connected" %}{% endif %} · EIC {% firstof basis.code production.eic %}</a>
+      <a href="#production-data-title">{% translate "Production data" %}: {% if production.approval_summary_state == "connected" %}{% translate "Connected to EPİAŞ" %}{% elif production.approval_summary_state == "accepted" %}{% translate "EPİAŞ match accepted" %}{% elif production.approval_summary_state == "matched" %}{% translate "Matched in EPİAŞ (awaiting customer)" %}{% else %}{% translate "Not connected" %}{% endif %} · EIC {% firstof basis.code production.eic %}</a>
     {% endwith %}
   {% else %}
     {{ production.state }}

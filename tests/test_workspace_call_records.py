@@ -207,6 +207,7 @@ def test_call_record_validation_and_concurrent_conflict() -> None:
         (CallRecordChange(call_note="x" * 1001), 0, "call_note"),
         (CallRecordChange(call_note="Mail: trader@hidden.tr"), 0, "call_note"),
         (CallRecordChange(call_note="Tel: 0532 444 55 66"), 0, "call_note"),
+        (CallRecordChange(call_note="Tel: 0532\u00a0444\u00a055\u00a066"), 0, "call_note"),
         (CallRecordChange(call_note="Call on 2026-12-29 at 0532 444 55 66"), 0, "call_note"),
         (CallRecordChange(do_not_call=cast(Any, "false")), 0, "do_not_call"),
         (CallRecordChange(do_not_call=True), False, "expected_revision"),
