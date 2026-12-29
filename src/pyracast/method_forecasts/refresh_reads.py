@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -9,7 +10,8 @@ from django.db import connection
 from django.db import models as db
 from django.db.models import F, OuterRef, Q, QuerySet
 from django.db.models.aggregates import BitXor
-from django.db.models.functions import Coalesce, JSONObject
+from django.db.models.functions import JSONObject
+from psycopg import sql
 
 from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.levels import METER_LAG_DAYS
@@ -40,7 +42,6 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
-    MethodIssueVersion,
     Plant,
     PlantCapacity,
     PlantRegime,
@@ -80,25 +81,65 @@ def withdrawn_runs(ids: Collection[int], now: datetime) -> set[int]:
     return set(rows.values_list("run_id", flat=True))
 
 
-def _weather_pins() -> JSONObject:
-    """What a forecast, or a version of it, was made on; without the history's thousands of runs."""
-    return JSONObject(
-        target_runs="inputs__target_runs",
-        centre_runs=JSONObject(target="inputs__centre_runs__target"),
-        daylight="inputs__daylight",
-        calculation="inputs__calculation",
-        incident_revision_ids="inputs__incident_revision_ids",
-        capacity_id="capacity_id",
-        meter_sha256="inputs__meter_sha256",
-        age_hours_sha256="inputs__age_hours_sha256",
-        provisional_clock=JSONObject(applied="inputs__provisional_clock__applied"),
+_NEWEST_SHOWN_SQL = sql.SQL(
+    """
+    WITH chosen AS MATERIALIZED (
+        {latest}
     )
+    SELECT
+        m.plant_id,
+        m.target_date,
+        m.reference_at,
+        jsonb_build_object(
+            'meter_state',
+            CASE WHEN v.issue_id IS NOT NULL THEN m.inputs -> 'meter_state' ELSE p.meter_state END,
+            'target_runs', p.target_runs,
+            'centre_runs', jsonb_build_object('target', p.centre_runs -> 'target'),
+            'daylight', p.daylight,
+            'calculation', p.calculation,
+            'incident_revision_ids', p.incident_revision_ids,
+            'capacity_id',
+            CASE WHEN v.issue_id IS NOT NULL THEN v.capacity_id ELSE m.capacity_id END,
+            'meter_sha256', p.meter_sha256,
+            'age_hours_sha256', p.age_hours_sha256,
+            'provisional_clock', jsonb_build_object('applied', p.provisional_clock -> 'applied')
+        )
+    FROM chosen
+    JOIN plants_methodissue m ON m.id = chosen.pk
+    LEFT JOIN LATERAL (
+        SELECT v.issue_id, v.capacity_id, v.inputs
+        FROM plants_methodissueversion v
+        WHERE v.issue_id = m.id
+        ORDER BY v.version_number DESC
+        LIMIT 1
+    ) v ON TRUE
+    CROSS JOIN LATERAL jsonb_to_record(
+        jsonb_path_query_first(
+            CASE WHEN v.issue_id IS NOT NULL THEN v.inputs ELSE m.inputs END,
+            'strict $ ? (@.type() == "object")'
+        )
+    ) AS p(
+        meter_state jsonb,
+        target_runs jsonb,
+        centre_runs jsonb,
+        daylight jsonb,
+        calculation jsonb,
+        incident_revision_ids jsonb,
+        meter_sha256 jsonb,
+        age_hours_sha256 jsonb,
+        provisional_clock jsonb
+    )
+    ORDER BY m.plant_id, m.target_date
+    """
+)
 
 
 def newest_shown_issues(
     plant_ids: Collection[int], days: Collection[date], morning: datetime | None = None
 ) -> dict[tuple[int, date], Shown]:
     """The forecasts that the plants see: an outage or capacity change shows as a version."""
+    if not plant_ids or not days:
+        return {}
     live = MethodIssue.objects.customer_visible().filter(
         issue_at_current_location(),
         issue_at_current_basis(),
@@ -115,24 +156,17 @@ def newest_shown_issues(
     latest = rows.order_by(
         "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
     ).distinct("plant_id", "target_date")
-    # Chosen first: unpacking the inputs of a day's every forecast costs more than all the rest.
-    chosen = MethodIssue.objects.filter(pk__in=latest.values("pk")).order_by(
-        "plant_id", "target_date"
-    )
-    version = MethodIssueVersion.objects.filter(issue_id=OuterRef("pk")).order_by("-version_number")
-    values = chosen.values_list(
-        "plant_id",
-        "target_date",
-        "reference_at",
-        # Versions retain the issue's meter state but may learn from different hours.
-        JSONObject(meter_state="inputs__meter_state"),
-        Coalesce(
-            db.Subquery(version.values(pins=_weather_pins())[:1]),
-            _weather_pins(),
-            output_field=db.JSONField(),
-        ),
-    )
-    return {(pk, day): Shown(at, meter | pins) for pk, day, at, meter, pins in values}
+    latest_sql, params = latest.values("pk").query.sql_with_params()
+    # Chosen first and parsed once per winning row: repeated JSONB key lookups detoast `inputs`
+    # every time, while versions retain the issue's meter state and replace every other pin.
+    query = _NEWEST_SHOWN_SQL.format(latest=sql.SQL(latest_sql)).as_string()
+    with connection.cursor() as cursor:
+        cursor.execute(query, params)
+        fetched = cursor.fetchall()
+    return {
+        (plant_id, target_date): Shown(reference_at, json.loads(pins))
+        for plant_id, target_date, reference_at, pins in fetched
+    }
 
 
 def _hosted_coverage_by_point(
