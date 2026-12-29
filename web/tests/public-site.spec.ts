@@ -358,8 +358,8 @@ test("search discovery contains only public canonical pages", async ({
         }),
     );
     expect(entries).toEqual([
-        { loc: "https://pyracast.app/", lastmod: "2026-12-27" },
-        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-27" },
+        { loc: "https://pyracast.app/", lastmod: "2026-12-29" },
+        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-29" },
         {
             loc: "https://pyracast.app/privacy/",
             lastmod: legalCopy("en", "privacy").updated,
@@ -679,6 +679,35 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
         expect(storage!.paragraphs!.join(" "), language).toContain(
             catalogue.KeptFigures.label,
         );
+    }
+    for (const [language, expected] of [
+        [
+            "en",
+            [
+                "Home page sky and sun path",
+                "country, region, approximate city, coordinates and time zone",
+                "approximate location for the home page and default language",
+                "Not stored by Pyracast; used only while the page is open.",
+                "We do not use it for profiling or tracking.",
+                "change the city on the page",
+            ],
+        ],
+        [
+            "tr",
+            [
+                "Ana sayfadaki gökyüzü ve güneş yolu",
+                "ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
+                "ana sayfa için yaklaşık konum ve varsayılan dil",
+                "Pyracast tarafından saklanmaz; yalnızca sayfa açıkken kullanılır.",
+                "Bu veriyle profil çıkarmaz, sizi izlemeyiz.",
+                "Şehri sayfadan değiştirebilirsiniz",
+            ],
+        ],
+    ] as const) {
+        const privacyText = JSON.stringify(legalCopy(language, "privacy"));
+        for (const phrase of expected) {
+            expect(privacyText, `${language}: ${phrase}`).toContain(phrase);
+        }
     }
     const defaultContact = legalCopy("tr", "contact").sections.find(
         ({ id }) => id === "operator",
