@@ -1,0 +1,59 @@
+@media (prefers-reduced-motion: no-preference) {
+    @view-transition {
+        navigation: auto;
+    }
+
+    ::view-transition-group(*) {
+        animation: none;
+    }
+
+    ::view-transition-old(root) {
+        animation: var(--dur-fast, 120ms) var(--ease-standard, ease-out) both
+            guide-fade-out;
+    }
+
+    ::view-transition-new(root) {
+        animation: 160ms var(--ease-standard, ease-out) both guide-fade-in;
+    }
+}
+
+@keyframes guide-fade-out {
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes guide-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+
+[data-guide-progress] {
+    display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: scroll()) {
+        @keyframes guideReadProgress {
+            from {
+                transform: scaleX(0);
+            }
+            to {
+                transform: scaleX(1);
+            }
+        }
+        [data-guide-progress] {
+            display: block;
+            position: fixed;
+            inset: 0 0 auto;
+            z-index: 20;
+            height: 2px;
+            background: var(--amber-684);
+            transform-origin: 0 50%;
+            pointer-events: none;
+            animation: guideReadProgress auto linear both;
+            animation-timeline: scroll(root block);
+        }
+    }
+}

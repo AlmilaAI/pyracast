@@ -487,7 +487,7 @@ test.describe("a phone", () => {
         await open(page);
         const cdp = await page.context().newCDPSession(page);
         for (const range of [hours(page), time(page)]) {
-            await expect(range).toHaveCSS("touch-action", "pan-y");
+            await expect(range).toHaveCSS("touch-action", "pan-y pinch-zoom");
             await range.evaluate((element) =>
                 element.scrollIntoView({
                     block: "center",

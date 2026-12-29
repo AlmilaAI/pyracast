@@ -376,7 +376,7 @@
     color: var(--ink);
     background: var(--white);
     font: inherit;
-    font-size: min(1rem, 4vw);
+    font-size: clamp(0.75rem, 4vw, 1rem);
     line-height: 1.35;
     white-space: pre-line;
     text-align: start;

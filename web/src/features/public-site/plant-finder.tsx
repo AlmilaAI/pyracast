@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { rememberChosenPlant, signUpPath } from "@/lib/sign-up-path";
 import { matchPlants, type Plant } from "./match-plant";
-import styles from "./home.module.css";
+import type { PlantFinderCopy } from "./plant-finder-copy";
+import styles from "./plant-finder.module.css";
 
 type Directory =
     | { status: "idle" | "loading" | "failed" }
@@ -9,11 +10,13 @@ type Directory =
 
 export function PlantFinder({
     tr,
+    copy,
     closing = false,
     chosen,
     choose,
 }: {
     tr: boolean;
+    copy: PlantFinderCopy;
     closing?: boolean;
     chosen: Plant | null;
     choose: (plant: Plant | null) => void;
@@ -29,7 +32,6 @@ export function PlantFinder({
             : [];
     const visible = open && directory.status === "ready";
     const signUp = signUpPath(tr ? "tr" : "en");
-    const label = tr ? "Santralinizi bulun" : "Find your plant in Türkiye";
     function load() {
         setOpen(true);
         if (directory.status === "ready" || directory.status === "loading")
@@ -55,7 +57,7 @@ export function PlantFinder({
                         setOpen(false);
                 }}
             >
-                <label htmlFor={id}>{label}</label>
+                <label htmlFor={id}>{copy.label}</label>
                 <div className={styles.fieldWrap}>
                     <div className={styles.field}>
                         <svg
@@ -84,11 +86,7 @@ export function PlantFinder({
                                     : undefined
                             }
                             autoComplete="off"
-                            placeholder={
-                                tr
-                                    ? "Santral adı veya EIC kodu"
-                                    : "Plant name or EIC code"
-                            }
+                            placeholder={copy.placeholder}
                             value={
                                 chosen
                                     ? chosen.name + " · " + chosen.province
@@ -138,7 +136,7 @@ export function PlantFinder({
                         {(query || chosen) && (
                             <button
                                 type="button"
-                                aria-label={tr ? "Temizle" : "Clear"}
+                                aria-label={copy.clear}
                                 onClick={() => {
                                     choose(null);
                                     setQuery("");
@@ -160,7 +158,7 @@ export function PlantFinder({
                         <div
                             role="listbox"
                             id={id + "s"}
-                            aria-label={label}
+                            aria-label={copy.label}
                             tabIndex={-1}
                         >
                             {visible &&
@@ -183,26 +181,15 @@ export function PlantFinder({
                                 ))}
                         </div>
                         <p role="status" className={styles.sr}>
-                            {visible &&
-                                (tr
-                                    ? matches.length + " santral"
-                                    : matches.length + " plants")}
+                            {visible && `${matches.length} ${copy.countUnit}`}
                         </p>
-                        <a href={signUp}>
-                            {tr
-                                ? "Listede yok mu? Hesap açın"
-                                : "Not listed? Create an account"}
-                        </a>
+                        <a href={signUp}>{copy.notListed}</a>
                     </div>
                 </div>
             </div>
             {chosen && (
-                <div className={styles.selected}>
-                    <p>
-                        {tr
-                            ? "Santraliniz onaylanınca geçmiş günler için tahminimizi, gerçek üretiminizi ve varsa ilk KGÜP’ünüzü saat saat karşılaştırabilirsiniz."
-                            : "Once your plant is approved, compare forecasts, actual output and your first filed schedule, where available, hour by hour."}
-                    </p>
+                <div className={styles.selected} data-plant-selected="">
+                    <p>{copy.approvedNote}</p>
                     <a
                         href={signUpPath(tr ? "tr" : "en", chosen.eic)}
                         className={styles.action}
@@ -210,20 +197,13 @@ export function PlantFinder({
                             rememberChosenPlant(chosen.eic, chosen.name)
                         }
                     >
-                        {tr
-                            ? "Geçmiş günlerimi göster"
-                            : "See my plant’s history"}{" "}
-                        <span aria-hidden="true">→</span>
+                        {copy.showHistory} <span aria-hidden="true">→</span>
                     </a>
                 </div>
             )}
-            <small>
-                {tr
-                    ? "Ücretsiz deneme, taahhüt yok."
-                    : "Free trial, no commitment."}
-            </small>
+            <small>{copy.trialNote}</small>
             <a className={styles.fallback} href={signUp}>
-                {tr ? "Ücretsiz deneyin" : "Start free trial"}
+                {copy.startTrial}
             </a>
         </div>
     );

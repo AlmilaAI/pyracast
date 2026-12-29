@@ -5,11 +5,19 @@ import { landscape } from "./landscape";
 export function Panorama() {
     const canvas = useRef<HTMLCanvasElement>(null);
     useEffect(() => {
-        const element = canvas.current!;
-        const size = new ResizeObserver(() => landscape(element, "dusk"));
+        const element = canvas.current;
+        if (!element) return;
+        const size = new ResizeObserver(([entry]) => {
+            if (!entry) return;
+            landscape(element, "dusk", {
+                width: entry.contentRect.width,
+                height: entry.contentRect.height,
+            });
+        });
         const view = new IntersectionObserver(
             ([entry]) => {
-                if (entry!.isIntersecting) size.observe(element);
+                if (!entry) return;
+                if (entry.isIntersecting) size.observe(element);
                 else size.disconnect();
             },
             { rootMargin: "300px 0px" },
