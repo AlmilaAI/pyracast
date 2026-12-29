@@ -220,7 +220,10 @@ test("clipping lab is SSR-readable without JavaScript, indexable, in sitemap, an
 
         await page.goto("/tr/rehber/");
         await expect(
-            page.locator(`main a[href="${clippingLabPath}"]`),
+            page.locator(`main #hesaplayicilar a[href="${clippingLabPath}"]`),
+        ).toHaveCount(1);
+        await expect(
+            page.locator(`main #plan a[href="${clippingLabPath}"]`),
         ).toHaveCount(1);
 
         const response = await page.goto(clippingLabPath);

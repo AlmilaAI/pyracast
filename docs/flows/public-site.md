@@ -23,8 +23,9 @@ the language link).
 ## How it works
 
 1. `web/src/proxy.ts` issues 308 redirects for `/en/` -> `/`, `legacyKupstPath` -> `kupstPath`,
-   and missing trailing slashes, then resolves static pages, the four standalone app routes,
-   and content-backed routes (`/tr/rehber/*` and `/tr/hesapla/kupst/`).
+   `/tr/hesapla/` -> `/tr/rehber/#hesaplayicilar`, and missing trailing slashes, then resolves
+   static pages, the four standalone app routes, and content-backed routes (`/tr/rehber/*` and
+   `/tr/hesapla/kupst/`).
 2. Content-backed guides (`content/TR/tr/<slug>.md`, `content/rules/TR/rules.json`,
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`
    through the `current` symlink in `PYRACAST_CONTENT_DIR` and combine at runtime with

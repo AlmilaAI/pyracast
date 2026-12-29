@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { NotFoundLink } from "@/features/public-site/not-found-link";
 import { SiteShell } from "@/features/public-site/site-shell";
 import styles from "@/features/public-site/public-site.module.css";
-import { publicPath } from "@/lib/public-metadata";
+import { marketPages, publicPath } from "@/lib/public-metadata";
 import { routes } from "@/lib/routes";
 
 export const metadata: Metadata = {
@@ -19,7 +19,9 @@ export default function NotFound() {
                     <p className={styles.eyebrow}>404</p>
                     <h1>Page not found</h1>
                     <p className={styles.legalIntro}>
-                        The address may be mistyped or the page may have moved.{" "}
+                        The address may be mistyped or the page may have moved.
+                    </p>
+                    <p className={styles.legalIntro}>
                         <NotFoundLink
                             home={{
                                 href: publicPath("en", "home"),
@@ -35,7 +37,9 @@ export default function NotFound() {
                 <section className={styles.legalHeader} lang="tr">
                     <h2>Sayfa bulunamadı</h2>
                     <p className={styles.legalIntro}>
-                        Adres yanlış yazılmış ya da sayfa taşınmış olabilir.{" "}
+                        Adres yanlış yazılmış ya da sayfa taşınmış olabilir.
+                    </p>
+                    <p className={styles.legalIntro}>
                         <NotFoundLink
                             home={{
                                 href: publicPath("tr", "home"),
@@ -44,6 +48,10 @@ export default function NotFound() {
                             app={{
                                 href: routes.entry(),
                                 label: "Uygulamaya git",
+                            }}
+                            secondary={{
+                                href: marketPages.guideIndex.path,
+                                label: marketPages.guideIndex.title,
                             }}
                         />
                     </p>

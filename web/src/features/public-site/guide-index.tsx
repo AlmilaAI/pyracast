@@ -5,6 +5,12 @@ import {
 } from "@/lib/forecast-file-metadata";
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
+import { allBlocksOf } from "@/lib/content/impact";
+import {
+    instrumentSlugs,
+    kupstPath,
+    type InstrumentName,
+} from "@/lib/content/paths";
 import type { RuleData } from "@/lib/market-rules";
 import {
     guideListPath,
@@ -13,7 +19,12 @@ import {
     siteOrigin,
 } from "@/lib/public-metadata";
 import styles from "./guide-index.module.css";
-import { GuideTopics, type EditorialCard, type Topic } from "./guide-topics";
+import {
+    GuideTopics,
+    type CalculatorLink,
+    type EditorialCard,
+    type Topic,
+} from "./guide-topics";
 import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
 
@@ -261,6 +272,68 @@ function buildFeaturedCards(
     return cards;
 }
 
+function hasCalculatorBlock(
+    article: GuideArticle | undefined,
+    instrument: InstrumentName,
+    legacyKind: "kupst" | "imbalance",
+): boolean {
+    if (!article) return false;
+    return allBlocksOf(article).some(
+        (block) =>
+            (block.tag === "instrument" && block.name === instrument) ||
+            (block.tag === "calc" && block.inputs.kind === legacyKind),
+    );
+}
+
+function buildCalculators(articles: readonly GuideArticle[]): CalculatorLink[] {
+    const bySlug = new Map(
+        articles.map((article) => [article.meta.slug, article]),
+    );
+    const items: CalculatorLink[] = [];
+    const kupst = bySlug.get(instrumentSlugs["kupst-instrument"]);
+    if (hasCalculatorBlock(kupst, "kupst-instrument", "kupst")) {
+        items.push({
+            label: "KÜPST hesaplayıcı",
+            href: kupstPath,
+            keywords: "küpst sapma bedel ceza oran üretim planı",
+        });
+    }
+    const imbalance = bySlug.get(instrumentSlugs["imbalance-instrument"]);
+    if (
+        imbalance &&
+        hasCalculatorBlock(imbalance, "imbalance-instrument", "imbalance")
+    ) {
+        items.push({
+            label: "Enerji dengesizliği",
+            href: imbalance.meta.path,
+            keywords: "dengesizlik maliyeti ptf smf uzlaştırma",
+        });
+    }
+    items.push(
+        {
+            label: "Tahmin dosyası testi",
+            href: forecastFilePath,
+            keywords: "excel şablon mwh ondalık yapıştırma sütun tahmin",
+        },
+        {
+            label: "Arıza ve DBP",
+            href: marketPages.outageCalculator.path,
+            keywords: "arıza kesinti inverter köşk dbp bildirim gip kgüp",
+        },
+        {
+            label: "Öz tüketim",
+            href: marketPages.selfConsumptionCalculator.path,
+            keywords: "öz tüketim yük kaydırma lisanssız mahsuplaşma kwh",
+        },
+        {
+            label: "Kırpma (DC/AC)",
+            href: clippingLabPath,
+            keywords: "kırpma clipping inverter ac dc kayıp",
+        },
+    );
+    return items;
+}
+
 export function GuideIndex({
     articles,
     ruleData,
@@ -270,6 +343,7 @@ export function GuideIndex({
     ruleData: RuleData;
     day: string;
 }) {
+    const calculators = buildCalculators(articles);
     const featured = buildFeaturedCards(articles, ruleData, day);
     const topics = buildTopics(articles, ruleData, day);
     return (
@@ -316,7 +390,11 @@ export function GuideIndex({
                             />
                         </svg>
                     </header>
-                    <GuideTopics featured={featured} topics={topics} />
+                    <GuideTopics
+                        calculators={calculators}
+                        featured={featured}
+                        topics={topics}
+                    />
                 </main>
             </SiteShell>
         </>

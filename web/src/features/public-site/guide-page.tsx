@@ -131,6 +131,7 @@ export function GuidePage({
             <SiteShell
                 language="tr"
                 page="guide"
+                currentPath={meta.path}
                 languageHref={`${publicPath("en", "home")}?language=en`}
                 adaptiveSurface={!hasInstrument}
             >

@@ -19,6 +19,7 @@ import {
     publicPages,
     publicPath,
 } from "../src/lib/public-metadata";
+import { normalizeTurkishSearch } from "../src/features/public-site/turkish-search";
 
 const bundle = readBundle();
 const today = plantDay("Europe/Istanbul");
@@ -274,6 +275,23 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
         .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(cardTitleSize).toBeLessThanOrEqual(22);
 
+    // Compact calculator quick-launch strip at #hesaplayicilar surfaces all calculators above the fold.
+    const calcStrip = page.locator("main #hesaplayicilar");
+    await expect(calcStrip).toBeVisible();
+    for (const toolPath of [
+        calculator.path,
+        "/tr/rehber/enerji-dengesizligi/",
+        forecastFilePath,
+        marketPages.outageCalculator.path,
+        marketPages.selfConsumptionCalculator.path,
+        clippingLabPath,
+    ]) {
+        await expect(
+            calcStrip.locator(`a[href="${toolPath}"]`),
+            `quick-launch ${toolPath}`,
+        ).toHaveCount(1);
+    }
+
     // All 5 interactive calculators remain linked inside the topic question rows.
     for (const toolPath of [
         calculator.path,
@@ -284,15 +302,19 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
     ]) {
         expect(
             await page
-                .locator(`main section[id] a[href="${toolPath}"]`)
+                .locator(
+                    `main section[id]:not(#hesaplayicilar) a[href="${toolPath}"]`,
+                )
                 .count(),
             toolPath,
         ).toBeGreaterThanOrEqual(1);
     }
 
-    // Unified Turkish search filters both cover cards and question rows simultaneously.
+    // Unified Turkish search supports ASCII-folded queries and provides a helpful placeholder.
     const search = page.getByRole("searchbox", { name: "Rehberlerde ara" });
-    await search.fill("KGÜP");
+    await expect(search).toHaveAttribute("placeholder", /KGÜP.*KÜPST/);
+
+    await search.fill("kgup");
     await expect(page.getByTestId("editorial-card-kgup-kapak")).toBeVisible();
     await expect(
         page.getByTestId("editorial-card-lisanssiz-10-yil-kapak"),
@@ -302,8 +324,41 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
     ).toBeVisible();
     await expect(page.getByTestId("guide-search-empty")).toHaveCount(0);
 
+    for (const [asciiQuery, expectedHref] of [
+        ["oz tuketim", marketPages.selfConsumptionCalculator.path],
+        ["kupst", calculator.path],
+        ["dengesizlik", "/tr/rehber/enerji-dengesizligi/"],
+        ["ariza", marketPages.outageCalculator.path],
+        ["kirpma", clippingLabPath],
+    ] as const) {
+        await search.fill(asciiQuery);
+        await expect(
+            calcStrip.locator(`a[href="${expectedHref}"]`),
+            asciiQuery,
+        ).toHaveCount(1);
+        await expect(calcStrip.locator("a"), asciiQuery).toHaveCount(1);
+        await expect(
+            page.getByTestId("guide-search-empty"),
+            asciiQuery,
+        ).toHaveCount(0);
+    }
+
+    // Whitespace-only and standalone combining-dot queries behave like an empty query.
+    for (const blankQuery of ["   ", "\u0307"]) {
+        await search.fill(blankQuery);
+        await expect(calcStrip.locator("a"), blankQuery).toHaveCount(6);
+        await expect(
+            page.getByTestId("guide-editorial-band"),
+            blankQuery,
+        ).toBeVisible();
+        await expect(
+            page.getByTestId("guide-search-empty"),
+            blankQuery,
+        ).toHaveCount(0);
+    }
+
     // Search matching a later card promotes the first visible cover to eager/high priority.
-    await search.fill("toplayıcı");
+    await search.fill("toplayici");
     await expect(
         page.getByTestId("editorial-card-toplayici-ges-kapak"),
     ).toBeVisible();
@@ -769,4 +824,83 @@ test("guides, index, calculators, sitemap and feed emit complete structured data
     expect(sitemapText).toMatch(
         /<loc>https:\/\/pyracast\.app\/<\/loc>[\s\S]*?<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/,
     );
+});
+
+test("SiteShell marks only the open page with aria-current, keeps 44px desktop nav links, and links guides once in the TR footer", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const desktopNav = page.locator("header > div > nav");
+    const cases: { path: string; activeHref: string | null }[] = [
+        { path: "/tr/rehber/", activeHref: "/tr/rehber/" },
+        { path: "/tr/hesapla/kupst/", activeHref: "/tr/hesapla/kupst/" },
+        { path: "/tr/rehber/kgup/", activeHref: null },
+        { path: "/tr/contact/", activeHref: "/tr/contact/" },
+        { path: "/eu-15min/", activeHref: "/eu-15min/" },
+        { path: "/how-we-measure-forecasts/", activeHref: null },
+        { path: "/contact/", activeHref: "/contact/" },
+    ];
+
+    for (const { path, activeHref } of cases) {
+        await page.goto(path);
+        const navLinks = desktopNav.locator("a");
+        const count = await navLinks.count();
+        expect(count, path).toBeGreaterThanOrEqual(3);
+        for (let i = 0; i < count; i++) {
+            const box = (await navLinks.nth(i).boundingBox())!;
+            expect(
+                box.height,
+                `${path} desktop nav link ${i} height`,
+            ).toBeGreaterThanOrEqual(44);
+        }
+
+        const currentLinks = desktopNav.locator('a[aria-current="page"]');
+        if (activeHref) {
+            await expect(currentLinks, path).toHaveCount(1);
+            await expect(currentLinks, path).toHaveAttribute(
+                "href",
+                activeHref,
+            );
+            const decoration = await currentLinks.evaluate(
+                (el) => getComputedStyle(el).textDecorationLine,
+            );
+            expect(decoration, path).toContain("underline");
+        } else {
+            await expect(currentLinks, path).toHaveCount(0);
+        }
+    }
+
+    // TR public pages include a single footer link to /tr/rehber/; EN pages do not.
+    await page.goto("/tr/");
+    const trFooterGuide = page.locator("footer").getByRole("link", {
+        name: "Rehberler ve hesaplayıcılar",
+        exact: true,
+    });
+    await expect(trFooterGuide).toHaveCount(1);
+    await expect(trFooterGuide).toHaveAttribute("href", "/tr/rehber/");
+
+    await page.goto("/");
+    await expect(page.locator('footer a[href="/tr/rehber/"]')).toHaveCount(0);
+});
+
+test("normalizeTurkishSearch folds Turkish diacritics, dotted/dotless I, and combining marks consistently", () => {
+    const pairs: readonly [string, string][] = [
+        ["KGÜP", "kgup"],
+        ["öz tüketim", "oz tuketim"],
+        ["KÜPST", "kupst"],
+        ["arıza", "ariza"],
+        ["kırpma", "kirpma"],
+        ["İSTANBUL", "istanbul"],
+        ["ISTANBUL", "istanbul"],
+        ["ıstanbul", "istanbul"],
+        ["I\u0307STANBUL", "istanbul"],
+        ["ÇĞİÖŞÜ çğıöşü", "cgiosu cgiosu"],
+        ["  rüzgâr   şablon  ", "ruzgar sablon"],
+        ["   ", ""],
+        ["\u0307", ""],
+    ];
+    for (const [input, expected] of pairs) {
+        expect(normalizeTurkishSearch(input), input).toBe(expected);
+    }
 });

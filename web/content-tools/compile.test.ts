@@ -500,6 +500,14 @@ await test("content errors point to the author's Markdown and tag inputs", () =>
             "frontmatter",
             metadata.replace("title:", "headline:"),
         ],
+        [
+            "Ölçüm bilgileri.",
+            "frontmatter",
+            metadata.replace(
+                "sources: [deviationDecision]\n",
+                "sources: [deviationDecision]\ntopic:\n  id: hesaplayicilar\n  title: Hesaplayıcılar\n",
+            ),
+        ],
     ] as const) {
         const built = compileArticle(
             "TR/tr/ornek.md",

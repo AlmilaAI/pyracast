@@ -32,7 +32,13 @@ const frontmatterSchema = z
             .optional(),
         topic: z
             .object({
-                id: z.string().regex(/^[a-z0-9-]+$/),
+                id: z
+                    .string()
+                    .regex(/^[a-z0-9-]+$/)
+                    .refine(
+                        (id) => id !== "hesaplayicilar",
+                        'topic.id "hesaplayicilar" is reserved for the calculator strip',
+                    ),
                 title: z.string().trim().min(1),
             })
             .strict()

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import {
+    eu15Path,
     eu15Sources,
     eu15StructuredGraph,
     eu15Updated,
@@ -45,6 +46,7 @@ export function Eu15Page() {
             <SiteShell
                 language="en"
                 page="guide"
+                currentPath={eu15Path}
                 languageHref={`${publicPath("tr", "home")}?language=tr`}
                 adaptiveSurface={false}
             >

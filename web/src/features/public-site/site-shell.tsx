@@ -18,6 +18,7 @@ import styles from "./public-site.module.css";
 export function SiteShell({
     language,
     page = "home",
+    currentPath,
     languageHref,
     adaptiveSurface = page === "guide" || page === "guideIndex",
     includeMotion = true,
@@ -25,6 +26,7 @@ export function SiteShell({
 }: {
     language: PublicLanguage;
     page?: PublicPage | "guide";
+    currentPath?: string;
     languageHref?: string;
     adaptiveSurface?: boolean;
     includeMotion?: boolean;
@@ -33,19 +35,43 @@ export function SiteShell({
     const copy = homeCopy[language];
     const other = language === "en" ? "tr" : "en";
     const home = publicPath(language, "home");
+    const activePath =
+        currentPath ??
+        (page !== "guide" ? publicPath(language, page) : undefined);
+    const currentFor = (href: string) =>
+        activePath === href ? ("page" as const) : undefined;
+    const contactHref = publicPath(language, "contact");
     const links = (
         <>
             <a href={home + "#how"}>{copy.how}</a>
-            {language === "en" && <a href={eu15Path}>EU 15-min</a>}
+            {language === "en" && (
+                <a href={eu15Path} aria-current={currentFor(eu15Path)}>
+                    EU 15-min
+                </a>
+            )}
             {language === "tr" && (
                 <>
-                    <a href={marketPages.guideIndex.path}>Rehberler</a>
+                    <a
+                        href={marketPages.guideIndex.path}
+                        aria-current={currentFor(marketPages.guideIndex.path)}
+                    >
+                        Rehberler
+                    </a>
                     {tryRequestBundle()?.articles.some(
                         ({ meta }) => meta.path === kupstPath,
-                    ) && <a href={kupstPath}>KÜPST hesapla</a>}
+                    ) && (
+                        <a
+                            href={kupstPath}
+                            aria-current={currentFor(kupstPath)}
+                        >
+                            KÜPST hesapla
+                        </a>
+                    )}
                 </>
             )}
-            <a href={publicPath(language, "contact")}>{copy.contact}</a>
+            <a href={contactHref} aria-current={currentFor(contactHref)}>
+                {copy.contact}
+            </a>
         </>
     );
     const trial = (
@@ -152,6 +178,11 @@ export function SiteShell({
                                 : "Yasal bilgiler ve iletişim"
                         }
                     >
+                        {language === "tr" && (
+                            <a href={marketPages.guideIndex.path}>
+                                {marketPages.guideIndex.title}
+                            </a>
+                        )}
                         <a href={publicPath(language, "terms")}>{copy.terms}</a>
                         <a href={publicPath(language, "privacy")}>
                             {copy.privacy}

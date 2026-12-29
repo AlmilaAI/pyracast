@@ -52,6 +52,8 @@ export type ValidationResult = {
     detail: string;
     headerRowDetected: string | null;
     multiColumnExtracted: boolean;
+    comparedColumn: number | null;
+    skippedRightColumns: number;
     needsLocaleConfirmation: boolean;
     ambiguousExample: { clock: string; raw: string; expectedTr: string } | null;
     shiftDirection: -1 | 1 | null;
@@ -212,6 +214,8 @@ type ExtractedInput = {
     lines: string[];
     clockHours: (number | null)[];
     multiColumnExtracted: boolean;
+    comparedColumn: number | null;
+    skippedRightColumns: number;
 };
 
 type AnalysisContext = {
@@ -220,6 +224,8 @@ type AnalysisContext = {
     localeChoice: PasteLocaleChoice;
     headerRowDetected: string | null;
     multiColumnExtracted: boolean;
+    comparedColumn: number | null;
+    skippedRightColumns: number;
     rawRowCount: number;
     ambiguousDotHours: number[];
     ambiguousCommaHours: number[];
@@ -357,16 +363,29 @@ function isHeaderLine(line: string): boolean {
     return HAS_LETTER_RE.test(trimmed);
 }
 
-function selectTsvValueColumn(rows: readonly (readonly string[])[]): number {
+function selectTsvValueColumn(rows: readonly (readonly string[])[]): {
+    valueCol: number;
+    skippedRightColumns: number;
+} {
     const maxCols = Math.max(...rows.map((cells) => cells.length));
+    let valueCol = Math.max(0, maxCols - 1);
     for (let col = maxCols - 1; col >= 0; col--) {
         const hasValue = rows.some((cells) => {
             const cell = cells[col]?.trim() ?? "";
             return cell.length > 0 && parseCellToken(cell).kind === "number";
         });
-        if (hasValue) return col;
+        if (hasValue) {
+            valueCol = col;
+            break;
+        }
     }
-    return Math.max(0, maxCols - 1);
+    let skippedRightColumns = 0;
+    for (let col = valueCol + 1; col < maxCols; col++) {
+        if (rows.some((cells) => (cells[col]?.trim() ?? "").length > 0)) {
+            skippedRightColumns += 1;
+        }
+    }
+    return { valueCol, skippedRightColumns };
 }
 
 function extractLines(rawText: string): ExtractedInput {
@@ -379,25 +398,39 @@ function extractLines(rawText: string): ExtractedInput {
         rawLines.pop();
     }
     if (rawLines.length === 0) {
-        return { lines: [], clockHours: [], multiColumnExtracted: false };
+        return {
+            lines: [],
+            clockHours: [],
+            multiColumnExtracted: false,
+            comparedColumn: null,
+            skippedRightColumns: 0,
+        };
     }
     if (!rawLines.some((line) => line.includes("\t"))) {
         return {
             lines: rawLines,
             clockHours: rawLines.map(() => null),
             multiColumnExtracted: false,
+            comparedColumn: null,
+            skippedRightColumns: 0,
         };
     }
 
     const splitRows = rawLines.map((line) =>
         line.split("\t").map((cell) => cell.trim()),
     );
-    const valueCol = selectTsvValueColumn(splitRows);
+    const { valueCol, skippedRightColumns } = selectTsvValueColumn(splitRows);
     const lines = splitRows.map((cells) => cells[valueCol] ?? "");
     const clockHours = splitRows.map((cells) =>
         valueCol > 0 ? parseClockHour(cells[0] ?? "") : null,
     );
-    return { lines, clockHours, multiColumnExtracted: true };
+    return {
+        lines,
+        clockHours,
+        multiColumnExtracted: true,
+        comparedColumn: valueCol + 1,
+        skippedRightColumns,
+    };
 }
 
 function numericValueFor(
@@ -458,6 +491,8 @@ function makeResult(
         detail: fields.detail,
         headerRowDetected: ctx.headerRowDetected,
         multiColumnExtracted: ctx.multiColumnExtracted,
+        comparedColumn: ctx.comparedColumn,
+        skippedRightColumns: ctx.skippedRightColumns,
         needsLocaleConfirmation:
             fields.needsLocaleConfirmation ?? ctx.needsLocaleConfirmation,
         ambiguousExample:
@@ -477,6 +512,8 @@ function buildAnalysisContext(
     localeChoice: PasteLocaleChoice,
     headerRowDetected: string | null,
     multiColumnExtracted: boolean,
+    comparedColumn: number | null,
+    skippedRightColumns: number,
     rawRowCount: number,
 ): AnalysisContext {
     const ambiguousDotHours: number[] = [];
@@ -516,6 +553,8 @@ function buildAnalysisContext(
         localeChoice,
         headerRowDetected,
         multiColumnExtracted,
+        comparedColumn,
+        skippedRightColumns,
         rawRowCount,
         ambiguousDotHours,
         ambiguousCommaHours,
@@ -914,16 +953,25 @@ function checkDecimalOrExact(
         });
     }
 
+    const comparedCol = ctx.comparedColumn ?? 1;
     return makeResult(ctx, {
         status: ctx.headerRowDetected ? "mismatch" : "exact",
         primaryIssue: ctx.headerRowDetected ? "header_row" : "exact",
         matchedCount: ctx.expectedHours.length,
         headline: ctx.headerRowDetected
             ? "Başlık satırı veri alanına yapıştırılmış"
-            : "24 saatin 24'ü bire bir eşleşti",
+            : ctx.multiColumnExtracted
+              ? ctx.skippedRightColumns > 0
+                  ? `${comparedCol}. sütun örnek tahmin sütunuyla 24/24 eşleşti (sağdaki ${ctx.skippedRightColumns} sayısal olmayan sütun atlandı)`
+                  : `${comparedCol}. sütun örnek tahmin sütunuyla 24/24 eşleşti`
+              : "Örnek tahmin sütunu 24/24 bire bir eşleşti",
         detail: ctx.headerRowDetected
             ? `Başlık satırı («${ctx.headerRowDetected}») çıkarıldığında 24 saatin 24'ü eşleşiyor (toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh). Şablonunuza yalnız 24 sayısal satır yapıştırın.`
-            : `Yapıştırılan 24 saatlik değer Pyracast örnek sütunuyla bire bir eşleşti (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh).`,
+            : ctx.multiColumnExtracted
+              ? ctx.skippedRightColumns > 0
+                  ? `Çok sütunlu yapıştırmada yalnız ${comparedCol}. sütun kontrol edildi (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh); sağındaki ${ctx.skippedRightColumns} dolu ancak sayısal olmayan sütun karşılaştırılmadı. Hatalı veya boş olmayan sütunları kontrol edin.`
+                  : `Çok sütunlu yapıştırmada yalnız ${comparedCol}. sütun kontrol edildi; 24 saatlik değer Pyracast örnek tahmin sütunuyla bire bir eşleşti (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh). Diğer sütunlar karşılaştırılmadı.`
+              : `Yapıştırılan 24 saatlik değer Pyracast örnek tahmin sütunuyla bire bir eşleşti (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh).`,
         needsLocaleConfirmation: false,
         ambiguousExample: null,
     });
@@ -1031,6 +1079,8 @@ function validateTwentyFourRows(
     expectedHours: readonly SampleHour[],
     headerRowDetected: string | null,
     multiColumnExtracted: boolean,
+    comparedColumn: number | null,
+    skippedRightColumns: number,
     rawRowCount: number,
 ): ValidationResult {
     const parsed = lines.map(parseCellToken);
@@ -1041,6 +1091,8 @@ function validateTwentyFourRows(
         localeChoice,
         headerRowDetected,
         multiColumnExtracted,
+        comparedColumn,
+        skippedRightColumns,
         rawRowCount,
     );
 
@@ -1069,7 +1121,13 @@ export function validatePastedColumn(
     localeChoice: PasteLocaleChoice = "auto",
     expectedHours: readonly SampleHour[] = SAMPLE_HOURS,
 ): ValidationResult {
-    const { lines, clockHours, multiColumnExtracted } = extractLines(rawText);
+    const {
+        lines,
+        clockHours,
+        multiColumnExtracted,
+        comparedColumn,
+        skippedRightColumns,
+    } = extractLines(rawText);
     const totalExpected = expectedHours.length;
 
     if (lines.length === 0) {
@@ -1083,6 +1141,8 @@ export function validatePastedColumn(
             detail: "Sütunu kopyalayıp kendi Excel sayfanızdan geçirdikten sonra buraya geri yapıştırın. Veriniz tarayıcıdan dışarı çıkmaz.",
             headerRowDetected: null,
             multiColumnExtracted: false,
+            comparedColumn: null,
+            skippedRightColumns: 0,
             needsLocaleConfirmation: false,
             ambiguousExample: null,
             shiftDirection: null,
@@ -1100,6 +1160,8 @@ export function validatePastedColumn(
             expectedHours,
             headerText,
             multiColumnExtracted,
+            comparedColumn,
+            skippedRightColumns,
             lines.length,
         );
         if (inner.primaryIssue === "header_row") return inner;
@@ -1128,6 +1190,8 @@ export function validatePastedColumn(
             detail: "Bu 14 değer örnek Excel dosyasındaki gün ışığı saatleriyle (06:00–19:00) eşleşiyor. 24 saatlik GÖP/KGÜP sütunu için gece saatleri (00:00–05:00 ve 20:00–23:00) 0,000 olarak eklenmeli veya «24 saati kopyala» düğmesi kullanılmalıdır.",
             headerRowDetected: maybeHeader,
             multiColumnExtracted,
+            comparedColumn,
+            skippedRightColumns,
             needsLocaleConfirmation: false,
             ambiguousExample: null,
             shiftDirection: null,
@@ -1157,6 +1221,8 @@ export function validatePastedColumn(
                 ? lines[0]!.trim()
                 : null,
             multiColumnExtracted,
+            comparedColumn,
+            skippedRightColumns,
             needsLocaleConfirmation: false,
             ambiguousExample: null,
             shiftDirection: null,
@@ -1172,6 +1238,8 @@ export function validatePastedColumn(
         expectedHours,
         null,
         multiColumnExtracted,
+        comparedColumn,
+        skippedRightColumns,
         lines.length,
     );
 }
