@@ -99,6 +99,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "terms/": {"POST": ADMIN},
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
+    TENANT + "outage-acknowledgements/": {"GET": MEMBER},
     TENANT + "registered-plants/": {"GET": Policy(Access.ADMIN, Throttle.PLANT_SEARCH)},
     TENANT + "sites/": {
         "GET": MEMBER,
@@ -154,6 +155,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": ADMIN},
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": ADMIN},
     PLANT + "outages/<int:incident_id>/still-open/": {"POST": ADMIN},
+    PLANT + "outages/<int:incident_id>/acknowledge/": {"POST": PERSONAL},
+    PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": MEMBER},
     PLANT + "performance/": {
         "GET": Policy(Access.MEMBER, Throttle.FORECAST),
     },

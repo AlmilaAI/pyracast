@@ -28,6 +28,7 @@ from pyracast.accounts.models import OutboundMail, OutboundMailKind, WorkspaceRo
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import (
+    IncidentAcknowledgement,
     IncidentRevision,
     OpenLossAnswer,
     OutageCandidate,
@@ -472,6 +473,7 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(OutageCandidateEvidence.objects.filter(candidate__plant=plant), budget)
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
     _delete(PartialLossContradiction.objects.filter(plant=plant), budget)
+    _delete(IncidentAcknowledgement.objects.filter(revision__incident__plant=plant), budget)
     _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)

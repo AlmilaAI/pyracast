@@ -494,6 +494,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "change-requests"): gettext_lazy("Change requests"),
     ("GET", "invitations"): gettext_lazy("Invitations"),
     ("GET", "members"): gettext_lazy("Members"),
+    ("GET", "outage-acknowledgements"): gettext_lazy("Outage acknowledgements"),
     ("GET", "registered-plants"): gettext_lazy("Plant name search"),
     ("GET", "trash/regions"): gettext_lazy("Deleted plants"),
     ("GET", "regions/location-change-requests"): gettext_lazy("Location change requests"),
@@ -509,6 +510,9 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "regions/plants/forecast/return-hours"): gettext_lazy("Forecast return hours"),
     ("GET", "regions/plants/outage-candidates"): gettext_lazy("Possible outages"),
     ("GET", "regions/plants/outages"): gettext_lazy("Outages"),
+    ("GET", "regions/plants/outages/acknowledgements"): gettext_lazy(
+        "Outage acknowledgement history"
+    ),
     ("GET", "regions/plants/performance"): gettext_lazy("Plant performance"),
     ("GET", "regions/plants/performance/export"): gettext_lazy("Plant performance spreadsheet"),
     ("GET", "regions/plants/error-cost"): gettext_lazy("Plant error cost"),

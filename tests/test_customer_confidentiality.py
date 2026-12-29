@@ -227,6 +227,14 @@ CUSTOMER_FIELDS = {
     "terms_to_accept",
     "actual_energy_mwh",
     "actual_mwh",
+    "acknowledged_at",
+    "acknowledged_by",
+    "acknowledgement",
+    "acknowledgement_status",
+    "acknowledgement_status_label",
+    "estimated_impact_mwh",
+    "last_acknowledged_revision",
+    "revision_acknowledged",
     "action",
     "ac_capacity_mw",
     "ac_power",
@@ -1067,6 +1075,32 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         official_day(read, mapping, offset)
     company_plan(read, -1, {12: 12}, priced=True)
     candidate_ids = _outage_candidates(read)
+    from pyracast.incidents.acknowledgements import acknowledge_incident
+    from pyracast.incidents.models import IncidentKind, OutageEffect
+    from pyracast.incidents.operations import create_incident
+
+    acknowledged_outage = create_incident(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Planned service",
+        notes="",
+        starts_at=NOW + HOUR,
+        ends_at=NOW + 2 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    acknowledge_incident(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        read.plant.pk,
+        incident_id=acknowledged_outage.pk,
+        expected_revision=1,
+    )
     hold_directory([("Solar Plain", "Solar", "40W0000000000014")])
     upload = read.client.post(
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{read.plant.pk}/production/imports/",
@@ -1086,9 +1120,10 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "plant_id": read.plant.pk,
         "request_id": request.pk,
         "job_id": job_id,
+        "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 31
+    assert len(routes) == 33
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1292,16 +1327,19 @@ def test_the_customer_schema_names_an_actor_only_by_the_name_shown_to_customers(
     schema = json.loads(output.getvalue())
     shapes = dict(_actor_shapes(schema["components"]))
     assert sorted(shapes) == [
+        "acknowledged_by",
         "inviter",
         "open_loss_recorded_by",
         "proposed_by",
         "reviewed_by",
     ]
-    assert schema["components"]["schemas"]["UserOutput"] == {
+    actor_object = {
         "type": "object",
         "properties": {"name": {"type": "string"}},
         "required": ["name"],
     }
+    assert schema["components"]["schemas"]["UserOutput"] == actor_object
+    assert schema["components"]["schemas"]["AcknowledgedByOutput"] == actor_object
     assert shapes["inviter"] == {"type": "string", "nullable": True}
     assert shapes["open_loss_recorded_by"] == {
         "type": "string",
