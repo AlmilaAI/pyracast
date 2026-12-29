@@ -2,6 +2,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 from allauth.account.internal.flows import reauthentication
+from allauth.account.models import EmailAddress
 from allauth.core import ratelimit
 from allauth.core.exceptions import ImmediateHttpResponse, ReauthenticationRequired
 from allauth.headless.base.response import (
@@ -61,12 +62,24 @@ from pyracast.accounts.processes import (
     PROVIDER_SIGNUP_SESSION_KEY,
     credential_write,
     lock_account,
+    lock_registration_email,
     starting,
+)
+from pyracast.accounts.provider_signup import (
+    REGISTRATION_ID_FIELD,
+    bind_pending_provider_signup,
+    clear_deferred_provider_signup,
+    discard_stale_deferred_provider_signup,
+    ensure_pending_registration_id,
+    matches_pending_provider_signup,
+    start_deferred_provider_signup,
+    with_registration_id,
 )
 from pyracast.accounts.session_lock import release_session
 from pyracast.accounts.social import (
     IDENTITY_CONSTRAINT,
     connect_identity,
+    is_vouched_provider_email,
     lock_identity,
     record_social_refusal,
     social_callback_url,
@@ -93,17 +106,33 @@ class RetiredProvider(Provider):
 
 
 class CompanySocialSignupInput(PlainAddressInput, SignupInput):
+    deferred_verification: bool = False
+
+    def validate_unique_email(self, value: str) -> str:
+        normalized = value.strip().lower()
+        if not is_vouched_provider_email(self.sociallogin, normalized):
+            # Unverified typed addresses defer account creation until email confirmation.
+            self.deferred_verification = True
+            self.account_already_exists = False
+            return normalized
+        self.deferred_verification = False
+        lock_registration_email(normalized, exclusive=True)
+        return super().validate_unique_email(value)
+
     def save(self, request: HttpRequest) -> User:
-        # The account keeps only the address typed in the form; it is verified at signup only
-        # when the provider vouches for that same address, otherwise by a mailed code.
-        typed = str(self.cleaned_data["email"]).lower()
+        # The immediate path keeps only an authoritative provider-vouched address matching the form.
+        typed = str(self.cleaned_data["email"]).strip().lower()
         self.sociallogin.email_addresses = [
             address
             for address in self.sociallogin.email_addresses
-            if address.email.lower() == typed
+            if address.verified and address.email.strip().lower() == typed
         ]
         with transaction.atomic():
             user = cast(User, super().save(request))
+            if not EmailAddress.objects.filter(
+                user=user, email__iexact=typed, verified=True, primary=True
+            ).exists():
+                raise EmailAddress.DoesNotExist
             lock_account(user.pk)
             return user
 
@@ -115,6 +144,11 @@ class ProviderSignupView(AllauthProviderSignupView):
         if request.method != "POST":
             return super().handle(request, *args, **kwargs)
         if get_pending_signup(request) is not None:
+            data = self._parse_json(request)
+            if not isinstance(data, dict) or not matches_pending_provider_signup(
+                request, data.get(REGISTRATION_ID_FIELD)
+            ):
+                return ConflictResponse(request)
             limited = ratelimit.consume_or_429(request, action="signup")
             if limited:
                 return limited
@@ -126,10 +160,31 @@ class ProviderSignupView(AllauthProviderSignupView):
         except ImmediateHttpResponse:
             request.session[PROVIDER_SIGNUP_SESSION_KEY] = pending
             raise
+        except EmailAddress.DoesNotExist:
+            return ConflictResponse(request)
         except IntegrityError as error:
             if violated_constraint(error) not in CLAIMED_CONSTRAINTS:
                 raise
             return ConflictResponse(request)
+
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        registration_id = ensure_pending_registration_id(request)
+        response = super().get(request, *args, **kwargs)
+        return with_registration_id(response, registration_id)
+
+    def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        signup_input = cast(CompanySocialSignupInput, self.input)
+        if signup_input.deferred_verification:
+            return start_deferred_provider_signup(
+                request,
+                self.sociallogin,
+                email=str(signup_input.cleaned_data["email"]),
+                company_name=str(signup_input.cleaned_data.get("company_name") or "") or None,
+                invitation=getattr(signup_input, "validated_invitation", None),
+                invitation_token=str(signup_input.cleaned_data.get("invitation_token") or "")
+                or None,
+            )
+        return super().post(request, *args, **kwargs)
 
 
 class RedirectToProviderView(AllauthRedirectToProviderView):
@@ -389,6 +444,13 @@ def sign_in(request: HttpRequest, login: SocialLogin) -> HttpResponseBase:
     target = (login.state.get("data") or {}).get("console_return")
     if isinstance(target, str):
         request.session[CONSOLE_RETURN] = target
+    if not request.user.is_authenticated:
+        if PROVIDER_SIGNUP_SESSION_KEY in request.session:
+            clear_deferred_provider_signup(request)
+            bind_pending_provider_signup(request)
+        else:
+            discard_stale_deferred_provider_signup(request)
+        request.session.cycle_key()
     return AuthenticationResponse.from_response(request, response)
 
 

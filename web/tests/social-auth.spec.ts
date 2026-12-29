@@ -1394,6 +1394,203 @@ test("a provider sign-in that ends at email verification leaves a later password
     await expect(page).toHaveURL("/app/w/1/");
 });
 
+for (const copy of [
+    {
+        language: "en" as const,
+        google: "Sign in with Google",
+        email: "Email",
+        company: "Company name",
+        create: "Create account",
+        resend: "Send email code again",
+        resendLimit: "No more codes can be sent. Start again from sign-in.",
+        code: "Email code",
+        verify: "Verify email",
+        ended: "This code no longer works. Start again from sign-in.",
+        startAgain: "Start again",
+        passwordResetWord: "Forgot password",
+    },
+    {
+        language: "tr" as const,
+        google: "Google ile giriş yap",
+        email: "E-posta",
+        company: "Şirket adı",
+        create: "Hesap oluştur",
+        resend: "E-posta kodunu tekrar gönder",
+        resendLimit:
+            "Daha fazla kod gönderilemez. Giriş ekranından baştan başlayın.",
+        code: "E-posta kodu",
+        verify: "E-postayı doğrula",
+        ended: "Bu kod artık geçerli değil. Giriş ekranından baştan başlayın.",
+        startAgain: "Baştan başla",
+        passwordResetWord: "Şifremi unuttum",
+    },
+]) {
+    test(`deferred provider registration sends registration_id and renders restart copy in ${copy.language}`, async ({
+        page,
+        context,
+        baseURL,
+    }) => {
+        const registrationId = "reg-tab-1";
+        await context.addCookies([
+            {
+                name: "pyracast_language",
+                value: copy.language,
+                url: baseURL!,
+            },
+        ]);
+        const account = await mockApi(page, { anonymous: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity(account.current),
+                    language: copy.language,
+                },
+            }),
+        );
+        await page.route("**/api/auth/browser/v1/config", (route) =>
+            route.fulfill({
+                json: {
+                    status: 200,
+                    data: { socialaccount: { providers: [{ id: "google" }] } },
+                },
+            }),
+        );
+        await page.route(
+            "**/api/auth/browser/v1/auth/provider/redirect",
+            (route) =>
+                route.fulfill({
+                    status: 302,
+                    headers: { location: "/app/?social_callback=1" },
+                }),
+        );
+        const pending = (id: string) => ({
+            status: 401,
+            json: {
+                status: 401,
+                data: { flows: [{ id, is_pending: true }] },
+                meta: {
+                    is_authenticated: false,
+                    registration_id: registrationId,
+                },
+            },
+        });
+        let stage: string | undefined;
+        let sessionDeletes = 0;
+        const signupPayloads: unknown[] = [];
+        const resendPayloads: unknown[] = [];
+        const verifyPayloads: unknown[] = [];
+        await page.route(
+            "**/api/auth/browser/v1/auth/provider/complete",
+            (route) => {
+                stage = "provider_signup";
+                return route.fulfill(pending(stage));
+            },
+        );
+        await page.route("**/api/auth/browser/v1/auth/session", (route) => {
+            if (route.request().method() === "DELETE") {
+                sessionDeletes += 1;
+                return route.fallback();
+            }
+            return route.request().method() === "GET" && stage
+                ? route.fulfill(pending(stage))
+                : route.fallback();
+        });
+        await page.route(
+            "**/api/auth/browser/v1/auth/provider/signup",
+            (route) => {
+                if (route.request().method() === "GET")
+                    return route.fulfill({
+                        json: {
+                            status: 200,
+                            data: { email: [{ email: "new@example.test" }] },
+                            meta: { registration_id: registrationId },
+                        },
+                    });
+                signupPayloads.push(route.request().postDataJSON());
+                stage = "verify_email";
+                return route.fulfill(pending(stage));
+            },
+        );
+        await page.route(
+            "**/api/auth/browser/v1/auth/email/verify/resend",
+            (route) => {
+                resendPayloads.push(route.request().postDataJSON());
+                return route.fulfill({
+                    status: 409,
+                    json: errorBody("conflict", "Conflict"),
+                });
+            },
+        );
+        await page.route(
+            "**/api/auth/browser/v1/auth/email/verify",
+            (route) => {
+                verifyPayloads.push(route.request().postDataJSON());
+                return route.fulfill({
+                    status: 409,
+                    json: errorBody("conflict", "Conflict"),
+                });
+            },
+        );
+
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: copy.google, exact: true })
+            .click();
+        await expect(page.getByLabel(copy.email, { exact: true })).toHaveValue(
+            "new@example.test",
+        );
+        await page.getByLabel(copy.company).fill("Sunfield Energy");
+        await page
+            .locator("form")
+            .getByRole("button", { name: copy.create, exact: true })
+            .click();
+        await expect(page.getByLabel(copy.code, { exact: true })).toBeVisible();
+        expect(signupPayloads).toEqual([
+            {
+                email: "new@example.test",
+                company_name: "Sunfield Energy",
+                registration_id: registrationId,
+            },
+        ]);
+
+        await page.clock.runFor(60_000);
+        const resendButton = page.getByRole("button", {
+            name: copy.resend,
+            exact: true,
+        });
+        await expect(resendButton).toBeEnabled();
+        await resendButton.click();
+        await expect(
+            page.getByText(copy.resendLimit, { exact: true }),
+        ).toBeVisible();
+        await expect(resendButton).toBeDisabled();
+        expect(resendPayloads).toEqual([{ registration_id: registrationId }]);
+
+        await page.getByLabel(copy.code, { exact: true }).fill("ABCD-1234");
+        await page
+            .getByRole("button", { name: copy.verify, exact: true })
+            .click();
+        await expect(page.getByText(copy.ended, { exact: true })).toBeVisible();
+        const startAgainButton = page.getByRole("button", {
+            name: copy.startAgain,
+            exact: true,
+        });
+        await expect(startAgainButton).toBeVisible();
+        await expect(page.locator("main")).not.toContainText(
+            copy.passwordResetWord,
+        );
+        expect(verifyPayloads).toEqual([
+            { key: "ABCD-1234", registration_id: registrationId },
+        ]);
+
+        await startAgainButton.click();
+        await expect(
+            page.getByRole("button", { name: copy.google, exact: true }),
+        ).toBeVisible();
+        expect(sessionDeletes).toBe(0);
+    });
+}
+
 async function holdDocumentNavigations(page: Page, path: RegExp) {
     const requested: string[] = [];
     await page.route(path, (route) => {

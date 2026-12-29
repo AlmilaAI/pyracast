@@ -15,7 +15,9 @@ ALLAUTH_PROTOCOL = {
     "accounts/adapters.py:AccountAdapter.pre_authenticate",
     "accounts/adapters.py:AccountAdapter.confirm_email",
     # A completion that failed answers allauth's own answer for a client with nothing pending.
+    "accounts/headless.py:DeferredVerifyEmailInput.clean_key",
     "accounts/headless.py:ResetPasswordView.post",
+    "accounts/headless.py:VerifyEmailView._complete_deferred",
     "accounts/headless.py:VerifyEmailView.post",
     "accounts/headless.py:ResendEmailVerificationCodeView.post",
     "accounts/headless.py:ConfirmReauthenticationCodeView.post",

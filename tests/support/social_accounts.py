@@ -118,6 +118,13 @@ def complete(client: Client, state: str, provider: str = "google") -> Any:
     return finish(client)
 
 
+def registration_id(client: Client) -> str:
+    value = client.get(AUTH + "auth/session").json().get("meta", {}).get("registration_id")
+    assert isinstance(value, str)
+    assert value
+    return value
+
+
 def serve_provider_profile(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     profile: dict[str, Any] = {
         "sub": "google-identity",

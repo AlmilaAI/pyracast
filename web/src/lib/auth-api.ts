@@ -27,6 +27,7 @@ export type AuthResult<TData = AuthData> = {
         totp_url?: string;
         password_changed?: boolean;
         recovery_codes?: string[];
+        registration_id?: string;
     };
     errors?: { message: string; param?: string; code?: string }[];
 };

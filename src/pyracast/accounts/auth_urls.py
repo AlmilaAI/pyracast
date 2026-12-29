@@ -58,6 +58,7 @@ urlpatterns = [
     path(
         "auth/email/verify/resend",
         headless.ResendEmailVerificationCodeView.as_api_view(client=Client.BROWSER),
+        name="email_verification_resend",
     ),
     path(
         "auth/password/request",
@@ -83,7 +84,11 @@ urlpatterns = [
         RedirectToProviderView.as_api_view(client=Client.BROWSER),
         name="provider_redirect",
     ),
-    path("auth/provider/signup", ProviderSignupView.as_api_view(client=Client.BROWSER)),
+    path(
+        "auth/provider/signup",
+        ProviderSignupView.as_api_view(client=Client.BROWSER),
+        name="provider_signup",
+    ),
     path(
         "auth/provider/complete",
         require_POST(CompleteProviderLoginView.as_api_view(client=Client.BROWSER)),

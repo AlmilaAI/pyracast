@@ -166,7 +166,7 @@ def _address_owner(address: str) -> User | None:
 
 @sensitive_variables("code", "context")
 def compose_account_mail(
-    mail: OutboundMail, code: str
+    mail: OutboundMail, code: str, *, now: datetime | None = None
 ) -> EmailMultiAlternatives | OutboundMailError:
     recipient = mail.recipient
     if mail.kind == OutboundMailKind.LOGIN_LOCKED:
@@ -186,6 +186,12 @@ def compose_account_mail(
         context["timestamp"] = datetime.fromisoformat(context["timestamp"])
     if code:
         context["code"] = code
+        reference = mail.created_at if now is None else max(mail.created_at, now)
+        remaining_seconds = max(0.0, (mail.expires_at - reference).total_seconds())
+        if remaining_seconds < 60:
+            context["code_expires_soon"] = True
+        else:
+            context["code_timeout_minutes"] = max(1, round(remaining_seconds / 60))
     preference = user_language(user) if mail.owner_language and user is not None else None
     language = preference or mail.language
     with translation.override(language):

@@ -15,9 +15,11 @@ function secondsUntil(availableAt: number) {
 
 export function ResendCode({
     sentAt,
+    registrationId,
     onSent,
 }: {
     sentAt: number;
+    registrationId?: string | null;
     onSent: () => void;
 }) {
     const t = useTranslations("Auth");
@@ -42,11 +44,14 @@ export function ResendCode({
 
     async function resend() {
         setState({ status: "pending" });
+        const limitMessage = registrationId
+            ? t("resendLimitRestart")
+            : t("resendLimit");
         try {
             const result = await authRequest(
                 "auth/email/verify/resend",
                 "POST",
-                {},
+                registrationId ? { registration_id: registrationId } : {},
             );
             if (result.status === 200) {
                 onSent();
@@ -54,7 +59,7 @@ export function ResendCode({
             }
             setState({
                 status: "error",
-                message: t("resendLimit"),
+                message: limitMessage,
                 final: true,
             });
         } catch (error) {
@@ -69,7 +74,7 @@ export function ResendCode({
                     status === 429
                         ? t("resendWait")
                         : status === 409
-                          ? t("resendLimit")
+                          ? limitMessage
                           : errorMessage(error),
                 final: status === 409,
             });

@@ -1,5 +1,6 @@
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from http import HTTPStatus
 from typing import Any, cast
 
@@ -23,10 +24,18 @@ from django.urls import reverse
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.inputs import PasswordInput, PlainAddressInput
-from pyracast.accounts.processes import StartingView, lock_account
+from pyracast.accounts.processes import StartingView, lock_account, lock_registration_email
+
+_silent_signup_throttle: ContextVar[bool] = ContextVar(
+    "pyracast_silent_signup_throttle", default=False
+)
 
 
 class CompanySignupInput(PlainAddressInput, PasswordInput, SignupInput):
+    def validate_unique_email(self, value: str) -> str:
+        lock_registration_email(value, exclusive=False)
+        return super().validate_unique_email(value)
+
     def clean(self) -> dict[str, Any]:
         data = cast(dict[str, Any], super().clean())
         password, email = self.cleaned_data.get("password"), self.cleaned_data.get("email")
@@ -67,6 +76,15 @@ class CompanySignupInput(PlainAddressInput, PasswordInput, SignupInput):
 class CompanySignupView(StartingView, SignupView):
     input_class = {"POST": CompanySignupInput}  # noqa: RUF012 -- Allauth's view contract.
 
+    def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if request.method != "POST":
+            return super().handle(request, *args, **kwargs)
+        token = _silent_signup_throttle.set(True)
+        try:
+            return super().handle(request, *args, **kwargs)
+        finally:
+            _silent_signup_throttle.reset(token)
+
 
 class EmailVerificationStage(stages.EmailVerificationStage):
     def handle(self) -> tuple[HttpResponse | None, bool]:
@@ -77,8 +95,8 @@ class EmailVerificationStage(stages.EmailVerificationStage):
             # Both kinds of password sign-up answer this refusal like a sent mail, so it is
             # recorded where it happens.
             if (
-                self.login.signup
-                and "sociallogin" not in (self.login.signal_kwargs or {})
+                _silent_signup_throttle.get()
+                and self.login.signup
                 and refusal.response.status_code == HTTPStatus.TOO_MANY_REQUESTS
             ):
                 record_security_event(
@@ -92,11 +110,12 @@ class SignupMinimumAnswerTime:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponseBase:
-        started = (
-            time.monotonic()
-            if request.method == "POST" and request.path_info == reverse("password_signup")
-            else None
-        )
+        padded = request.method == "POST" and request.path_info in {
+            reverse("password_signup"),
+            reverse("provider_signup"),
+            reverse("email_verification_resend"),
+        }
+        started = time.monotonic() if padded else None
         response = self.get_response(request)
         if started is not None and response.status_code != HTTPStatus.TOO_MANY_REQUESTS:
             elapsed = time.monotonic() - started

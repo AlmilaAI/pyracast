@@ -27,10 +27,16 @@ from tests.support.admin_mfa_bootstrap import (
     run,
 )
 from tests.support.api import verified_admin
-from tests.support.auth_lifecycle import PASSWORD, submit, totp_code
+from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit, totp_code
 from tests.support.company_registration import signup
 from tests.support.notifications import smtp_wire
-from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
+from tests.support.social_accounts import (
+    PROVIDERS,
+    begin,
+    complete,
+    registration_id,
+    serve_provider_profile,
+)
 from tests.support.workspaces import administered_workspace, post, signed_in
 
 LOCAL_MAIL = {"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
@@ -279,7 +285,13 @@ def test_the_provider_sign_up_refuses_a_typed_address_that_is_not_plain(
     complete(client, begin(client))
 
     response = submit(
-        client, "auth/provider/signup", {"email": address, "company_name": "Social Solar"}
+        client,
+        "auth/provider/signup",
+        {
+            "email": address,
+            "company_name": "Social Solar",
+            "registration_id": registration_id(client),
+        },
     )
 
     assert response.status_code == 400, response.content
@@ -296,15 +308,28 @@ def test_an_address_a_provider_supplies_that_is_not_plain_is_never_offered_or_st
     client = Client(enforce_csrf_checks=True)
     complete(client, begin(client, provider), provider)
 
-    offered = client.get("/api/auth/browser/v1/auth/provider/signup").json()["data"]["email"]
+    prefill = client.get("/api/auth/browser/v1/auth/provider/signup").json()
+    offered = prefill["data"]["email"]
+    reg_id = prefill["meta"]["registration_id"]
     response = submit(
         client,
         "auth/provider/signup",
-        {"email": "owner@example.com", "company_name": "Social Solar"},
+        {
+            "email": "owner@example.com",
+            "company_name": "Social Solar",
+            "registration_id": reg_id,
+        },
     )
 
     assert offered == []
-    assert response.status_code in {200, 401}, response.content
+    assert response.status_code == 401, response.content
+    assert not User.objects.exists()
+    assert (
+        submit(
+            client, "auth/email/verify", {"key": mailed_code(), "registration_id": reg_id}
+        ).status_code
+        == 200
+    )
     user = User.objects.get()
     held = [user.email, *EmailAddress.objects.values_list("email", flat=True)]
     assert held == ["owner@example.com", "owner@example.com"]

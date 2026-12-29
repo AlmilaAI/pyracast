@@ -40,6 +40,7 @@ from pyracast.accounts.models import (
     WorkspaceTrialRoles,
 )
 from pyracast.accounts.processes import PROCESSES, PROVIDER_SIGNUP_SESSION_KEY, lock_account
+from pyracast.accounts.provider_signup import deferred_profile_names
 from pyracast.json_transforms import KT
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -349,14 +350,18 @@ def _name(value: object) -> str:
 
 
 def _signs_up_as(data: dict[str, Any], account: User) -> bool:
+    names = (_name(account.first_name), _name(account.last_name))
+    if not all(names):
+        return False
     pending = data.get(PROVIDER_SIGNUP_SESSION_KEY)
     user = pending.get("user") if isinstance(pending, dict) else None
-    names = (_name(account.first_name), _name(account.last_name))
-    return (
-        all(names)
-        and isinstance(user, dict)
+    if (
+        isinstance(user, dict)
         and (_name(user.get("first_name")), _name(user.get("last_name"))) == names
-    )
+    ):
+        return True
+    deferred = deferred_profile_names(data)
+    return deferred is not None and (_name(deferred[0]), _name(deferred[1])) == names
 
 
 def _holds_flow_of(data: dict[str, Any], account: User, addresses: Collection[str]) -> bool:

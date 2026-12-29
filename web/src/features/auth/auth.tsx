@@ -147,6 +147,7 @@ export function Auth({
         completion: Promise<ProviderCompletion | undefined>;
     } | null>(null);
     const [socialEmail, setSocialEmail] = useState("");
+    const [registrationId, setRegistrationId] = useState<string | null>(null);
     const [socialError, setSocialError] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [codeSentAt, setCodeSentAt] = useState(0);
@@ -214,28 +215,39 @@ export function Auth({
     function enter(next: Mode, notice: AuthMessage = "") {
         if (next !== mode) autofill.pause();
         if (!continuesProviderReturn(next)) forgetProviderLanding();
+        if (next !== "socialSignup" && next !== "verify")
+            setRegistrationId(null);
         setPendingAuth(isPending(next));
         setMode(next);
         setMessage(notice);
         setRefusal(null);
     }
 
-    async function leave() {
-        await signOut();
+    function restartLocally(): Promise<void> {
         forgetProviderLanding();
         setPendingAuth(false);
+        setRegistrationId(null);
         setAddress("");
         enter("login");
+        return Promise.resolve();
+    }
+
+    async function leave() {
+        await signOut();
+        await restartLocally();
     }
 
     async function finish(result: AuthResult) {
         if (result.meta?.is_authenticated) {
             setPendingAuth(false);
+            setRegistrationId(null);
             confirmProviderSignIn();
             await loadSession();
             return;
         }
         if (result.data?.flows) setFlows(result.data.flows);
+        if (result.meta?.registration_id)
+            setRegistrationId(result.meta.registration_id);
         const next = modeForPendingFlow(result);
         if (next === "socialSignup" || next === "mfa") {
             enter(next);
@@ -286,6 +298,7 @@ export function Auth({
                 const result = await authRequest("auth/session", "GET");
                 if (!active) return;
                 setFlows(result.data?.flows);
+                setRegistrationId(result.meta?.registration_id ?? null);
                 setSocialError(callbackError || refused);
                 if (takePasswordChanged()) setMessage("passwordChanged");
                 const next = modeForPendingFlow(result);
@@ -299,10 +312,15 @@ export function Auth({
                         "GET",
                     )
                         .then((signup) => {
-                            if (active)
+                            if (active) {
                                 setSocialEmail(
                                     signup.data?.email?.[0]?.email ?? "",
                                 );
+                                if (signup.meta?.registration_id)
+                                    setRegistrationId(
+                                        signup.meta.registration_id,
+                                    );
+                            }
                         })
                         .catch(() => {});
                 }
@@ -425,8 +443,13 @@ export function Auth({
                                 kind="refusal"
                                 refusal={refusal}
                                 mode={mode}
+                                providerRegistration={Boolean(registrationId)}
                                 onRetry={() => setRefusal(null)}
-                                onLeave={leave}
+                                onLeave={
+                                    refusal === "ended" && registrationId
+                                        ? restartLocally
+                                        : leave
+                                }
                             />
                         ) : (
                             <>
@@ -498,6 +521,13 @@ export function Auth({
                                                 payload.invitation_token =
                                                     invitationToken;
                                             if (
+                                                (mode === "socialSignup" ||
+                                                    mode === "verify") &&
+                                                registrationId
+                                            )
+                                                payload.registration_id =
+                                                    registrationId;
+                                            if (
                                                 typeof payload.email ===
                                                 "string"
                                             )
@@ -540,6 +570,7 @@ export function Auth({
                                         kind="resend"
                                         key={codeSentAt}
                                         sentAt={codeSentAt}
+                                        registrationId={registrationId}
                                         onSent={() => {
                                             setCodeSentAt(Date.now());
                                             setMessage("codeRequested");

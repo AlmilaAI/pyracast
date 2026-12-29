@@ -28,7 +28,7 @@ from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import User
 from django.contrib.sessions.exceptions import SessionInterrupted
-from django.db import transaction
+from django.db import connection, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from django.utils.crypto import salted_hmac
 from django.utils.http import base36_to_int
@@ -46,7 +46,27 @@ AUTHORITY = "pyracast_session_authority"
 # Authenticator data allauth rewrites when a recovery code is used or the codes are shown; each
 # code is checked against the current row when it is entered.
 USE_MARKERS = frozenset({"used_mask", "viewed_at"})
+# Two-key advisory lock space ("PYRG") serializing email ownership across registration writers.
+REGISTRATION_LOCK_SPACE = 0x50595247
 _identified: ContextVar[set[Any] | None] = ContextVar("pyracast_identified", default=None)
+type StaleProcessDiscarder = Callable[[HttpRequest], None]
+_stale_discarders: list[StaleProcessDiscarder] = []
+
+
+def register_stale_discarder(discarder: StaleProcessDiscarder) -> None:
+    if discarder not in _stale_discarders:
+        _stale_discarders.append(discarder)
+
+
+def lock_registration_email(email: str, *, exclusive: bool) -> None:
+    normalized = email.strip().lower()
+    statement = (
+        "SELECT pg_advisory_xact_lock(%s, hashtext(%s))"
+        if exclusive
+        else "SELECT pg_advisory_xact_lock_shared(%s, hashtext(%s))"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(statement, [REGISTRATION_LOCK_SPACE, normalized])
 
 
 class AuthorityChangedError(Exception):
@@ -237,6 +257,8 @@ def discard_stale(request: HttpRequest) -> None:
         value = pending(request, process)
         if value is not None and not holds(process, value):
             process.discard(request, value)
+    for discarder in _stale_discarders:
+        discarder(request)
 
 
 def stamp_started(request: HttpRequest, identified: set[Any]) -> None:

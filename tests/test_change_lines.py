@@ -47,6 +47,7 @@ from tests.support.social_accounts import (
     begin,
     callback,
     finish,
+    registration_id,
     serve_provider_profile,
 )
 
@@ -215,12 +216,15 @@ def provider_signup(_monkeypatch: pytest.MonkeyPatch) -> Attempt:
     client = browser()
     assert callback(client, begin(client))["Location"] == CALLBACK
     finish(client)
-    details = {"email": "typed@example.com", "company_name": "Solar"}
+    reg_id = registration_id(client)
+    details = {"email": "typed@example.com", "company_name": "Solar", "registration_id": reg_id}
+    assert submit(client, "auth/provider/signup", details).status_code == 401
+    code = mailed_code()
     return Attempt(
-        prepared(client, "auth/provider/signup", details),
-        failing_notice("account/email/email_confirmation_signup"),
-        ["signup"],
-        500,
+        prepared(client, "auth/email/verify", {"key": code, "registration_id": reg_id}),
+        lambda: session_row_held(session_key(client)),
+        ["email_verified", "signup", "login_succeeded"],
+        503,
     )
 
 
@@ -428,19 +432,32 @@ def test_change_lines_that_cannot_be_written_at_the_commit_change_nothing_else(
     assert session_user(other) is None
 
 
-@pytest.mark.parametrize("pending", ["signup", "address-change"])
+@pytest.mark.parametrize("pending", ["signup", "provider-signup", "address-change"])
 def test_a_verification_resend_whose_session_cannot_be_saved_queues_no_code_and_writes_no_line(
     pending: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    payload: dict[str, Any] = {}
     if pending == "signup":
         client = browser()
         assert signup(client).status_code == 401
+    elif pending == "provider-signup":
+        client = browser()
+        assert callback(client, begin(client))["Location"] == CALLBACK
+        finish(client)
+        reg_id = registration_id(client)
+        details = {
+            "email": "typed@example.com",
+            "company_name": "Solar",
+            "registration_id": reg_id,
+        }
+        assert submit(client, "auth/provider/signup", details).status_code == 401
+        payload = {"registration_id": reg_id}
     else:
         client = signed_in(account("resender"), reauthenticated=True)
         assert submit(client, "account/email", {"email": "moved@example.com"}).status_code == 200
     deliver_mail()
     one_minute_later(monkeypatch)
-    resend = prepared(client, "auth/email/verify/resend", {})
+    resend = prepared(client, "auth/email/verify/resend", payload)
     before = stored()
     events = capture_security_events(caplog, monkeypatch)
     written = len(events())
