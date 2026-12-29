@@ -61,7 +61,7 @@
   <section class="panel" aria-labelledby="deliveries-title">
     <div class="panel-head"><h2 id="deliveries-title">{% translate "Forecast email history" %}</h2><p class="row-meta">{% if deliveries %}{% blocktranslate with first=deliveries_page.start_index last=deliveries_page.end_index total=deliveries_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>
     {% if deliveries %}
-      <div class="table-wrap" role="region" aria-labelledby="deliveries-title" tabindex="0">
+      <div class="table-wrap" role="region" aria-labelledby="deliveries-title">
         <table class="table table--stack">
           <thead>
             <tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Recipients" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Scheduled for" %}</th><th scope="col">{% translate "Accepted" %}</th><th scope="col">{% translate "Attempts" %}</th><th scope="col">{% translate "Last error" %}</th></tr>
@@ -164,7 +164,7 @@
   <section class="panel" aria-labelledby="metering-title">
     <div class="panel-head"><h2 id="metering-title">{% translate "EPİAŞ production collection" %}</h2><p class="row-meta">{% if metering %}{% blocktranslate with first=metering_page.start_index last=metering_page.end_index total=metering_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>
     {% if metering %}
-      <div class="table-wrap" role="region" aria-labelledby="metering-title" tabindex="0">
+      <div class="table-wrap" role="region" aria-labelledby="metering-title">
         <table class="table table--stack">
           <thead><tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Period" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Scheduled for" %}</th><th scope="col">{% translate "Next attempt" %}</th><th scope="col">{% translate "Last error" %}</th></tr></thead>
           <tbody>
@@ -188,7 +188,7 @@
   <section class="panel" aria-labelledby="production_imports-title">
     <div class="panel-head"><h2 id="production_imports-title">{% translate "Production imports" %}</h2><p class="row-meta">{% if production_imports %}{% blocktranslate with first=production_imports_page.start_index last=production_imports_page.end_index total=production_imports_page.paginator.count %}Showing {{ first }}–{{ last }} of {{ total }}{% endblocktranslate %}{% endif %}</p></div>
     {% if production_imports %}
-      <div class="table-wrap" role="region" aria-labelledby="production_imports-title" tabindex="0">
+      <div class="table-wrap" role="region" aria-labelledby="production_imports-title">
         <table class="table table--stack">
           <thead><tr><th scope="col">{% translate "Plant" %}</th><th scope="col">{% translate "Status" %}</th><th scope="col">{% translate "Uploaded" %}</th><th scope="col">{% translate "Attempts" %}</th><th scope="col">{% translate "Stop reason" %}</th></tr></thead>
           <tbody>
@@ -210,7 +210,7 @@
   {% if show_dispatch %}
   <section class="panel" aria-labelledby="dispatch-title">
     <div class="panel-head"><h2 id="dispatch-title">{% translate "Workers" %}</h2></div>
-      <div class="table-wrap" role="region" aria-labelledby="dispatch-title" tabindex="0">
+      <div class="table-wrap" role="region" aria-labelledby="dispatch-title">
         <table class="table table--stack">
           <thead>
             <tr><th scope="col">{% translate "Phase" %}</th><th scope="col">{% translate "State" %}</th><th scope="col">{% translate "Last attempt" %}</th><th scope="col">{% translate "Last success" %}</th><th scope="col">{% translate "Last error" %}</th></tr>
@@ -232,7 +232,7 @@
       </div>
     <h3 id="queues-title">{% translate "Queues" %}</h3>
     {% if broker.reachable %}
-      <div class="table-wrap" role="region" aria-labelledby="queues-title" tabindex="0">
+      <div class="table-wrap" role="region" aria-labelledby="queues-title">
         <table class="table table--stack">
           <thead><tr><th scope="col">{% translate "Queue" %}</th><th scope="col">{% translate "Waiting messages" %}</th><th scope="col">{% translate "Consumers" %}</th><th scope="col">{% translate "Dead letters" %}</th></tr></thead>
           <tbody>

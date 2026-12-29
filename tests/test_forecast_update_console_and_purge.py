@@ -187,6 +187,8 @@ def test_operations_console_forecast_updates_panel_has_no_noninteractive_tabinde
     assert panel_match is not None
     panel_html = panel_match.group(0)
     assert "tabindex=" not in panel_html
+    for wrap in re.findall(r'<div class="table-wrap"[^>]*>', html):
+        assert "tabindex=" not in wrap, wrap
     reason_cells = re.findall(r'<td data-label="Reason">(.*?)</td>', panel_html, re.DOTALL)
     assert reason_cells == [
         '<span class="code">worker_timeout</span>',

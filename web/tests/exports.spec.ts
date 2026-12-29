@@ -16,6 +16,7 @@ import {
     retrospectiveExport,
     type PlantHours,
 } from "../src/lib/exports";
+import { conformance } from "../src/lib/workbook-conformance";
 import { forecastHours } from "../src/features/forecast/day-forecast";
 import type { Forecast } from "../src/lib/api";
 import type { Language } from "../src/i18n/language";
@@ -1240,4 +1241,20 @@ test("both forecast downloads name unsafe and equal names apart in the file name
             ).filename,
         ).toBe(`${stem}-${retrospectiveDate}-model-forecast.xlsx`);
     }
+});
+
+test("workbook styles conformance orders font parts in linear time", () => {
+    const transform = conformance.files.transform["xl/styles.xml"].transform;
+    const input =
+        '<styleSheet><fonts><font><family val="2"/><name val="A/B"/><color theme="1"/><sz val="11"/><b/><foo>skip</foo><></></font></fonts><cellXfs count="1"></cellXfs></styleSheet>';
+    const output = transform(input);
+    expect(output).toContain(
+        '<font><b/><sz val="11"/><name val="A/B"/><family val="2"/></font>',
+    );
+    expect(output).not.toContain('theme="1"');
+
+    const adversarial = `<styleSheet><fonts><font>${"<".repeat(100_000)}</font></fonts><cellXfs></cellXfs></styleSheet>`;
+    const started = performance.now();
+    expect(transform(adversarial)).toContain("<font></font>");
+    expect(performance.now() - started).toBeLessThan(2000);
 });

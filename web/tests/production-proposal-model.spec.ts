@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { ApiError } from "../src/lib/api/errors";
-import type { Interval } from "../src/features/production/history/model";
+import {
+    fitsDecimals,
+    type Interval,
+} from "../src/features/production/history/model";
 import {
     batchPreviewOutcomes,
     batchPreviewSignature,
@@ -363,6 +366,9 @@ test("proposalUnit switches to MWh when any staged item preserves untouched MWh 
     expect(
         proposalChanges([preserved, typedKwh], { status: "idle" }, "kWh"),
     ).toEqual(previewChanges([preserved, typedKwh], "kWh"));
+    expect(proposalChanges([preserved, typedKwh], undefined, "kWh")).toEqual(
+        previewChanges([preserved, typedKwh], "kWh"),
+    );
     expect(batchPreviewSignature([preserved, typedKwh], "kWh")).not.toBe(
         batchPreviewSignature(
             [
@@ -376,4 +382,22 @@ test("proposalUnit switches to MWh when any staged item preserves untouched MWh 
             "kWh",
         ),
     );
+});
+
+test("fitsDecimals strips trailing zeros in linear time", () => {
+    expect(fitsDecimals("1.500", 1)).toBe(true);
+    expect(fitsDecimals("1,500", 1)).toBe(true);
+    expect(fitsDecimals("1.000", 0)).toBe(true);
+    expect(fitsDecimals("  ,050 \r\n", 2)).toBe(true);
+    expect(fitsDecimals("1.250", 1)).toBe(false);
+    expect(fitsDecimals("42", 0)).toBe(true);
+    expect(fitsDecimals("", 0)).toBe(true);
+    expect(fitsDecimals("not-a-number", 0)).toBe(true);
+
+    const adversarial = `0.${"0".repeat(100_000)}1`;
+    const allZeros = `0.${"0".repeat(100_000)}`;
+    const started = performance.now();
+    expect(fitsDecimals(adversarial, 1)).toBe(false);
+    expect(fitsDecimals(allZeros, 0)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2000);
 });

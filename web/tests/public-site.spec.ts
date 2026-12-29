@@ -318,6 +318,21 @@ test("public home pages remain usable with enlarged text and keyboard navigation
         ).toBe(true);
         await expect(page.getByRole("combobox")).toHaveCount(2);
         await expect(page.getByRole("slider").first()).toBeVisible();
+        for (const selector of [
+            "canvas[data-solar-canvas]",
+            "canvas.solar-panorama",
+        ]) {
+            const canvas = page.locator(selector);
+            await expect(canvas).toHaveAttribute("inert", "");
+            await expect(canvas).not.toHaveAttribute("aria-hidden");
+            expect(await canvas.ariaSnapshot()).toBe("");
+            expect(
+                await canvas.evaluate((element) => {
+                    element.focus();
+                    return document.activeElement === element;
+                }),
+            ).toBe(false);
+        }
     }
 });
 
