@@ -6,6 +6,7 @@ import {
 } from "@/lib/methodology-metadata";
 import { publicPath } from "@/lib/public-metadata";
 import { signUpPath } from "@/lib/sign-up-path";
+import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { MethodologyStage } from "./instruments/methodology/stage";
 import styles from "./instruments/methodology/page.module.css";
 import { GuideReadingProgress } from "./guide-reading-progress";
@@ -427,6 +428,12 @@ export function MethodologyPage() {
                                     <a href={eu15Path}>
                                         15-minute solar imbalance and negative
                                         prices in Europe
+                                    </a>
+                                    . Before uploading meter history for a
+                                    benchmark, check for interval-end and DST
+                                    shifts with{" "}
+                                    <a href={timestampAlignmentPath}>
+                                        The Sunrise Test
                                     </a>
                                     .
                                 </p>

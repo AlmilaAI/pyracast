@@ -54,7 +54,8 @@
             "/tr/rehber/kgup",
             "/tr/hesapla/kirpma",
             "/eu-15min",
-            "/how-we-measure-forecasts"
+            "/how-we-measure-forecasts",
+            "/solar-timestamp-alignment"
         ],
         "scriptGzip": 20000,
         "cssGzip": 8000,

@@ -17,6 +17,7 @@ import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
+import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { guideListPath, publicPath, publicRoute } from "@/lib/public-metadata";
 
 const languageInputs = "Accept-Language, Cookie";
@@ -96,7 +97,11 @@ function resolvePublicPath(
                 choice === "tr" ? withSlash : publicPath(choice, "home"),
         };
     }
-    if (withSlash === eu15Path || withSlash === methodologyPath) {
+    if (
+        withSlash === eu15Path ||
+        withSlash === methodologyPath ||
+        withSlash === timestampAlignmentPath
+    ) {
         return {
             language: "en",
             canonical: withSlash,
