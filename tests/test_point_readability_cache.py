@@ -936,10 +936,11 @@ def test_pg_atomic_rollback_never_leaks_uncommitted_runs_into_process_caches() -
 
 @pytest.mark.django_db(transaction=True)
 def test_pg_cross_tenant_coordinates_and_grid_boundary_plants_share_only_map_data() -> None:
-    tenant_one = make_system(approved=True)
-    tenant_two = make_system(approved=True)
+    tenant_one = make_system(approved=True, label="one")
+    tenant_two = make_system(approved=True, label="two")
     for system, name, site in (
         (tenant_one, "TenantOneWest", WEST),
+        (tenant_two, "TenantTwoWest", WEST),
         (tenant_two, "TenantTwoEast", EAST),
         (tenant_two, "TenantTwoNorth", NORTH),
     ):
@@ -982,16 +983,19 @@ def test_pg_cross_tenant_coordinates_and_grid_boundary_plants_share_only_map_dat
         cold_unpacks = unpack.call_count
         assert cold_unpacks == 6
         unpack.reset_mock()
-        # Tenant 2's `EAST` shares rounded point `(39.0, 35.25)` with Tenant 1's `WEST` across the
-        # 0.5-degree grid cell boundary (`40` vs `41`), and Tenant 2's `NORTH` has `(39.5, 35.5)`.
+        # Tenant 2's same-coordinate `WEST`, grid-boundary `EAST` (sharing rounded `(39.0, 35.25)`
+        # across cells `40` vs `41`), and distinct `NORTH` (`(39.5, 35.5)`) unpack zero maps.
+        w_west_two = forecast_weather(WEST)
         w_east = forecast_weather(EAST)
         w_north = forecast_weather(NORTH)
         unpack.assert_not_called()
 
     np.testing.assert_array_equal(w_west.ensemble[DAY], 40.0)
+    np.testing.assert_array_equal(w_west_two.ensemble[DAY], 40.0)
     np.testing.assert_array_equal(w_east.ensemble[DAY], 41.0)
     np.testing.assert_array_equal(w_north.ensemble[DAY], 50.0)
     np.testing.assert_array_equal(w_west.weathernext[DAY], 35.0)
+    np.testing.assert_array_equal(w_west_two.weathernext[DAY], 35.0)
     np.testing.assert_array_equal(w_east.weathernext[DAY], 35.0)
     np.testing.assert_array_equal(w_north.weathernext[DAY], 55.0)
 
