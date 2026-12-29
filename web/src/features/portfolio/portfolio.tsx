@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { cadence, useApiList, useRefresh } from "@/lib/api/query";
 import { takeChosenPlant } from "@/lib/chosen-plant";
 import { useOffline } from "@/lib/connection";
@@ -17,6 +17,7 @@ import { matchesSearch } from "./portfolio-search";
 import { useTomorrow } from "./tomorrow";
 import { TomorrowFile } from "./tomorrow-file";
 import { tomorrowReadState } from "./tomorrow-state";
+import "./portfolio-exports.css";
 import {
     clearDraft,
     holdsDraft,
@@ -33,11 +34,25 @@ const PlantOnboarding = dynamic(() =>
         sectionUnavailable,
     ),
 );
+const PortfolioExportPanel = dynamic(
+    () =>
+        import("./portfolio-export-panel").then(
+            (module) => module.PortfolioExportPanel,
+            sectionUnavailable,
+        ),
+    {
+        loading: () => <SkeletonRows variant="outage-row" count={2} />,
+    },
+);
 import { Field, Select } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
+import { SkeletonRows } from "@/ui/skeleton";
 import { Empty, Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { useWorkspace } from "@/features/workspace/workspace-shell";
+import {
+    useWorkspace,
+    useWorkspaceMembership,
+} from "@/features/workspace/workspace-shell";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DeletedNotice } from "@/features/trash/recent-deletion";
 
@@ -55,22 +70,27 @@ const SITE_STATUSES: readonly SiteStatus[] = [
 
 export function Portfolio() {
     const t = useTranslations("Dashboard");
+    const exportsT = useTranslations("PortfolioExports");
     const onboarding = useTranslations("PlantOnboarding");
     const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
     const navigate = useNavigate();
     const refresh = useRefresh();
-    const { tenant, tenantLabel } = useWorkspace();
+    const { tenant, tenantLabel, user } = useWorkspace();
+    const membership = useWorkspaceMembership();
     usePageTitle(`${t("plants")} · ${tenantLabel}`);
     const {
         manage: canManage,
         write: canAdd,
         keep,
     } = useWorkspaceCapabilities();
-    const { session } = useSessionState();
+    const { session, supportVisit } = useSessionState();
     const keptPref = useKeptFiguresPreference();
     const [creation, setCreation] = useState<Creation>({ kind: "closed" });
+    const [exportsOpen, setExportsOpen] = useState(false);
+    const [exportsBusy, setExportsBusy] = useState(false);
+    const exportsPanelId = useId();
     const creating = creation.kind !== "closed";
     useEffect(() => {
         const frame = requestAnimationFrame(() => {
@@ -164,6 +184,10 @@ export function Portfolio() {
         </div>
     );
     const narrowed = filtered.length !== rows.length;
+    const approvedPlantCount = rows.filter(
+        (site) => site.plant !== null && site.status === "approved",
+    ).length;
+    const canManageTokens = membership?.role === "admin";
     return (
         <>
             <div className="page-heading">
@@ -177,18 +201,56 @@ export function Portfolio() {
                         )}
                     </h1>
                 </div>
-                {offerCreate && rows.length > 0 && (
-                    <button
-                        className="button"
-                        onClick={() => {
-                            setDiscardedDraft(null);
-                            setCreation({ kind: "manual" });
-                        }}
-                    >
-                        {t("addPlant")}
-                    </button>
-                )}
+                <div className="button-group">
+                    {!creating && (
+                        <button
+                            type="button"
+                            className="button secondary"
+                            data-portfolio-exports-toggle=""
+                            aria-expanded={exportsOpen}
+                            aria-controls={exportsPanelId}
+                            disabled={exportsBusy}
+                            onClick={() => {
+                                if (!exportsBusy)
+                                    setExportsOpen((open) => !open);
+                            }}
+                        >
+                            {exportsT("toggle")}
+                        </button>
+                    )}
+                    {offerCreate && rows.length > 0 && (
+                        <button
+                            className="button"
+                            disabled={exportsBusy}
+                            onClick={() => {
+                                if (exportsBusy) return;
+                                setDiscardedDraft(null);
+                                setCreation({ kind: "manual" });
+                            }}
+                        >
+                            {t("addPlant")}
+                        </button>
+                    )}
+                </div>
             </div>
+            {!creating && exportsOpen && (
+                <section
+                    id={exportsPanelId}
+                    className="panel pe-panel"
+                    aria-label={exportsT("heading")}
+                >
+                    <PortfolioExportPanel
+                        key={tenant.id}
+                        tenantId={tenant.id}
+                        approvedPlantCount={approvedPlantCount}
+                        sitesLoaded={Boolean(sites.data)}
+                        canManageTokens={canManageTokens}
+                        isSupportVisit={Boolean(supportVisit)}
+                        userEmail={user.email ?? ""}
+                        onBusyChange={setExportsBusy}
+                    />
+                </section>
+            )}
             <DeletedNotice tenant={tenant.id} />
             {!creating && !savedDraft && discardedDraft && (
                 <Notice>
@@ -225,7 +287,9 @@ export function Portfolio() {
                         <button
                             type="button"
                             className="button"
+                            disabled={exportsBusy}
                             onClick={() => {
+                                if (exportsBusy) return;
                                 setDiscardedDraft(null);
                                 setCreation({ kind: "manual" });
                             }}
@@ -351,9 +415,13 @@ export function Portfolio() {
                                     action={
                                         <button
                                             className="button"
-                                            onClick={() =>
-                                                setCreation({ kind: "manual" })
-                                            }
+                                            disabled={exportsBusy}
+                                            onClick={() => {
+                                                if (!exportsBusy)
+                                                    setCreation({
+                                                        kind: "manual",
+                                                    });
+                                            }}
                                         >
                                             {t("addPlant")}
                                         </button>

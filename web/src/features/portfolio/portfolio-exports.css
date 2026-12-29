@@ -1,0 +1,242 @@
+.pe-panel {
+    margin-bottom: var(--space-5);
+}
+.pe-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+}
+.pe-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+.pe-section + .pe-section {
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--line);
+}
+.pe-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+.pe-head h2 {
+    margin: 0;
+    font-size: 17px;
+}
+.pe-count,
+.pe-meta,
+.pe-date-input,
+.pe-code {
+    font-variant-numeric: tabular-nums;
+}
+.pe-count {
+    color: var(--muted);
+    font-size: 13px;
+}
+.pe-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-3);
+}
+.pe-controls .field {
+    margin: 0;
+    min-width: 0;
+}
+.pe-date-input {
+    min-height: 44px;
+    font-size: 16px;
+}
+.pe-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.pe-actions .button,
+.pe-copy-btn,
+.pe-token-actions .button,
+.pe-dialog-actions .button {
+    min-height: 44px;
+}
+.pe-url-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1-5);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+}
+.pe-url-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+}
+.pe-copy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+.pe-code {
+    flex: 1 1 200px;
+    min-width: 0;
+    padding: var(--space-2) var(--space-2-5);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--white);
+    font-family:
+        ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+.pe-copy-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+.pe-copy-status {
+    font-size: 13px;
+    color: var(--teal-824);
+    min-height: 1em;
+}
+.pe-copy-status[data-failed="true"] {
+    color: var(--red-586);
+}
+.pe-token-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-3);
+}
+.pe-token-form .field {
+    flex: 1 1 220px;
+    min-width: 0;
+    margin: 0;
+}
+.pe-token-form input {
+    min-height: 44px;
+    font-size: 16px;
+}
+.pe-token-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+}
+.pe-token-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--line);
+}
+.pe-token-info {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    flex: 1 1 220px;
+}
+.pe-token-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+.pe-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+.pe-token-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+.pe-dialog {
+    box-sizing: border-box;
+    width: min(34rem, calc(100vw - 24px));
+    max-height: calc(100dvh - 32px);
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--white);
+    color: var(--ink);
+}
+.pe-dialog:modal {
+    overscroll-behavior: contain;
+}
+.pe-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: var(--dialog-backdrop);
+}
+.pe-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-5);
+    overflow-wrap: anywhere;
+}
+.pe-dialog-body h2 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.3;
+}
+.pe-dialog-body h3 {
+    margin: var(--space-1) 0 0;
+    font-size: 15px;
+}
+.pe-steps {
+    margin: 0;
+    padding-left: var(--space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1-5);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.pe-dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+@media (max-width: 639px) {
+    .pe-controls,
+    .pe-token-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .pe-token-form .field {
+        flex: 0 1 auto;
+    }
+    .pe-actions,
+    .pe-token-actions,
+    .pe-dialog-actions {
+        width: 100%;
+    }
+    .pe-actions .button,
+    .pe-token-actions .button,
+    .pe-dialog-actions .button {
+        flex: 1 1 auto;
+    }
+    .pe-dialog-body {
+        padding: var(--space-4);
+    }
+}
