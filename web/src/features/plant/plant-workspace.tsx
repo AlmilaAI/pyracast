@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { useRefresh } from "@/lib/api/query";
 import { useOffline } from "@/lib/connection";
@@ -138,7 +138,10 @@ export function PlantWorkspace({
         keep,
     } = usePlantNavigation(scope, tab, address);
     const [savedPlant, setSavedPlant] = useState<Plant>();
-    const currentPlant = latestPlant(plant, savedPlant);
+    const currentPlant = useMemo(
+        () => latestPlant(plant, savedPlant),
+        [plant, savedPlant],
+    );
     if (savedPlant && currentPlant === plant) setSavedPlant(undefined);
     const {
         id: currentId,
@@ -196,12 +199,19 @@ export function PlantWorkspace({
         workspace: tenant.name,
     });
     useEffect(() => {
-        setActivePlant({ siteId: regionId, plant: currentPlant });
-        return () =>
+        setActivePlant((current) =>
+            current?.siteId === regionId && current.plant === currentPlant
+                ? current
+                : { siteId: regionId, plant: currentPlant },
+        );
+    }, [setActivePlant, regionId, currentPlant]);
+    useEffect(
+        () => () =>
             setActivePlant((current) =>
                 current?.siteId === regionId ? null : current,
-            );
-    }, [setActivePlant, regionId, currentPlant]);
+            ),
+        [setActivePlant, regionId],
+    );
     return (
         <PlantUnits value={currentPlant.display_units}>
             <ExportPlant
