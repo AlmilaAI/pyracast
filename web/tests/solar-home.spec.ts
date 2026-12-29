@@ -170,13 +170,21 @@ test("the keyboard turns the plant from daylight to night without an opening und
         "aria-pressed",
         "true",
     );
+    const comparison = page.getByRole("slider", {
+        name: "Karşılaştırma saati",
+    });
     await page.getByRole("button", { name: "Arızalı gün" }).click();
-    await expect(page.locator("dd").first()).toHaveText("0,0 MWh");
+    await comparison.focus();
+    await comparison.press("ArrowRight");
+    await expect(
+        page
+            .locator("#comparison dl > div")
+            .filter({ hasText: "Gerçek üretim" })
+            .locator("dd"),
+    ).toHaveText("0,0 MWh");
     await page.getByRole("button", { name: "Açık gün" }).click();
-    await page
-        .getByRole("slider", { name: "Karşılaştırma saati" })
-        .press("ArrowRight");
-    await expect(page.locator("dd").first()).toHaveText("7,0 MWh");
+    await comparison.press("ArrowRight");
+    await expect(page.locator("#comparison dd").first()).toHaveText("7,0 MWh");
 });
 
 test("the opening runs once and uses the selected country's clock", async ({
@@ -292,28 +300,37 @@ test("the comparison follows the pointer, click and keys through misses and outa
     const range = page.getByRole("slider", { name: "Karşılaştırma saati" });
     await expect(range).toHaveAttribute(
         "aria-valuetext",
+        "Saatleri görmek için sürükleyin",
+    );
+    await range.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = (await range.boundingBox())!;
+    const hourX = (index: number) => 8 + ((width - 16) * index) / 14;
+    await page.mouse.move(x + hourX(8), y + height / 2);
+    await page.mouse.down();
+    await expect(range).toHaveAttribute(
+        "aria-valuetext",
         /13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh/,
     );
-    const { width } = (await range.boundingBox())!;
-    await range.hover({ position: { x: (width * 4) / 13, y: 55 } });
+    await page.mouse.move(x + hourX(5), y + height / 2, { steps: 5 });
+    await page.mouse.up();
     await expect(range).toHaveAttribute(
         "aria-valuetext",
         /10:00–11:00, Tahmin 2,4 MWh, Gerçek üretim 2,2 MWh/,
     );
-    await range.click({ position: { x: (width * 6) / 13, y: 55 } });
+    await range.click({ position: { x: hourX(7), y: height / 2 } });
     await page.getByRole("button", { name: "Arızalı gün" }).click();
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        /12:00–13:00, Tahmin 8,2 MWh/,
+        /12:00–13:00, Girişten önceki tahmin 8,2 MWh/,
     );
     await range.press("ArrowRight");
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        /13:00–14:00, Tahmin 0,0 MWh, Gerçek üretim 0,0 MWh, İlk KGÜP 7,6 MWh, Girişten önceki tahmin 8,0 MWh/,
+        /13:00–14:00, Girişten önceki tahmin 8,0 MWh, Gerçek üretim 0,0 MWh, İlk KGÜP 7,6 MWh/,
     );
-    await expect(page.getByText("Arıza girişi 14:00")).toBeVisible();
+    await expect(page.getByText("Giriş 14:10")).toBeVisible();
     await page.getByRole("button", { name: "Açık gün" }).click();
-    await expect(page.getByText("Arıza girişi 14:00")).toHaveCount(0);
+    await expect(page.getByText("Giriş 14:10")).toHaveCount(0);
 });
 test("the closing finder shares the choice and clears both fields on a phone", async ({
     page,
@@ -368,10 +385,10 @@ test.describe("touch", () => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto("/");
         const axis = page.getByRole("slider", { name: "Comparison hour" });
-        await axis.tap({ position: { x: 12, y: 45 } });
+        await axis.tap({ position: { x: 12, y: 24 } });
         await expect(axis).toHaveAttribute(
             "aria-valuetext",
-            /^06:00–07:00, Forecast 0.0 MWh/,
+            /^05:00–06:00, Forecast 0.0 MWh/,
         );
         await page.getByRole("button", { name: "Outage", exact: true }).tap();
         await expect(
@@ -1117,35 +1134,51 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     }
 
     // ComparisonExample discriminating regression A:
-    // Hover to 18:00 (0,1 MWh in both Cloudy and Clear) -> clicking Açık gün must NOT trigger a wash.
+    // Select 18:00 (0,1 MWh in both Cloudy and Clear) -> clicking Açık gün / Bulutlu gün must NOT trigger an extra wash.
     const compRange = page.getByRole("slider", { name: "Karşılaştırma saati" });
+    await compRange.scrollIntoViewIfNeeded();
+    await compRange.focus();
     const compBox = (await compRange.boundingBox())!;
-    await compRange.hover({
-        position: { x: (compBox.width * 12) / 13, y: 55 },
+    const compX = (index: number) => 8 + ((compBox.width - 16) * index) / 14;
+    const compY = compBox.height / 2;
+    await page.mouse.move(compBox.x + compX(7), compBox.y + compY);
+    await page.mouse.down();
+    await page.mouse.move(compBox.x + compX(13), compBox.y + compY, {
+        steps: 4,
     });
+    await page.mouse.up();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
         /18:00–19:00, Tahmin 0,1 MWh/,
     );
+    await expect
+        .poll(async () => (await washEvents("comparison")).length)
+        .toBe(1);
     await page.getByRole("button", { name: "Açık gün" }).click();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
         /18:00–19:00, Tahmin 0,1 MWh/,
     );
-    expect(await washEvents("comparison")).toHaveLength(0);
+    expect(await washEvents("comparison")).toHaveLength(1);
     await page.getByRole("button", { name: "Bulutlu gün" }).click();
-    expect(await washEvents("comparison")).toHaveLength(0);
+    expect(await washEvents("comparison")).toHaveLength(1);
 
     // ComparisonExample discriminating regression B:
-    // Hover to 12:00 (7,3 MWh) -> ArrowRight back to 13:00 (6,9 MWh) MUST trigger a wash
-    // (a stale committedRef left at initial 6,9 MWh would have suppressed this wash).
-    await compRange.hover({
-        position: { x: (compBox.width * 6) / 13, y: 55 },
+    // Drag to 12:00 (7,3 MWh) -> ArrowRight to 13:00 (6,9 MWh) MUST trigger a wash.
+    await compRange.focus();
+    await page.mouse.move(compBox.x + compX(13), compBox.y + compY);
+    await page.mouse.down();
+    await page.mouse.move(compBox.x + compX(7), compBox.y + compY, {
+        steps: 4,
     });
+    await page.mouse.up();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
         /12:00–13:00, Tahmin 7,3 MWh/,
     );
+    await expect
+        .poll(async () => (await washEvents("comparison")).length)
+        .toBe(2);
     await compRange.focus();
     await page.keyboard.press("ArrowRight");
     await expect(compRange).toHaveAttribute(
@@ -1154,15 +1187,24 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
-        .toBe(1);
+        .toBe(3);
 
-    // Hover to 10:00 (2,4 MWh) -> click Açık gün (6,3 MWh): directionless 400ms wash with light-surface color
+    // Drag to 10:00 (2,4 MWh) -> click Açık gün (6,3 MWh): directionless 400ms wash with light-surface color
     // even while the hero sky is night.
-    await compRange.hover({ position: { x: (compBox.width * 4) / 13, y: 55 } });
+    await compRange.focus();
+    await page.mouse.move(compBox.x + compX(8), compBox.y + compY);
+    await page.mouse.down();
+    await page.mouse.move(compBox.x + compX(5), compBox.y + compY, {
+        steps: 4,
+    });
+    await page.mouse.up();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
         /10:00–11:00, Tahmin 2,4 MWh/,
     );
+    await expect
+        .poll(async () => (await washEvents("comparison")).length)
+        .toBe(4);
     await page.getByRole("button", { name: "Açık gün" }).click();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
@@ -1170,8 +1212,8 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
-        .toBe(2);
-    const compRec = (await washEvents("comparison"))[1]!;
+        .toBe(5);
+    const compRec = (await washEvents("comparison")).at(-1)!;
     expect(compRec.name).toBe("solarSettleWash");
     expect(compRec.duration).toBe("0.4s");
     expect(compRec.hasDataDir).toBe(false);
@@ -1191,10 +1233,10 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
         page.locator("dd.solar-figure-wrap .solar-settle-wash"),
     ).toHaveCount(0);
     expect(await washEvents("strip")).toHaveLength(expectedStripCount);
-    expect(await washEvents("comparison")).toHaveLength(2);
+    expect(await washEvents("comparison")).toHaveLength(5);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     expect(await washEvents("strip")).toHaveLength(expectedStripCount);
-    expect(await washEvents("comparison")).toHaveLength(2);
+    expect(await washEvents("comparison")).toHaveLength(5);
 });
 
 test("DayAxis tracks the live reading across clock ticks before keyboard commits", async ({
