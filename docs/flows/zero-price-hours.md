@@ -1,30 +1,41 @@
 # Zero-price hours
 
-A plant paid the market price may prefer to stand still when tomorrow's price is zero. The person who
-files its plan by 15:30 decides; Pyracast shows the facts once and records the answer as a planned outage.
+Asking market-paid Turkish solar plants whether to stand down during tomorrow's zero-price
+hours before the daily plan deadline ([MARKET.md](../MARKET.md)).
 
-## When there is a question
+## Where
 
-- Every price of tomorrow is there, at least `HOURS_WORTH_ASKING` hours are at price zero, and the
-  forecast has the plant producing in each of them (`standing.produced`, the meter's own rule).
-- The plant is in the Turkish market, licensed and paid the market price tomorrow (`paid_market_price`).
-  YEKDEM and YEKA pay a fixed price until their recorded end, so there is nothing to decide; a scheme
-  that is other or not recorded is asked. Record a YEKA plant as Market while it may sell on the
-  market, and as YEKA from the day its contract price begins. YEKDEM is applied for each year:
-  record it with its end on 31 December, or the question stays away after the plant leaves it.
-- Hours an existing outage already covers do not count, and an outage for the price planned or
-  proposed in any of them is the answer.
-- The question is derived on every read and never stored. Doing nothing changes no forecast.
+- `src/pyracast/change_requests/zero_price_hours.py` — `zero_price_hours()` eligibility and
+  derived question calculation.
+- `src/pyracast/notifications/zero_price_schedule.py`, `zero_price_question.py` — one-shot
+  email scheduling and composition at send time.
 
-## Who sees it
+## How it works
 
-- The Forecast page shows the hours until the plan is due, to people who can plan or propose an
-  outage. Its link names the day and opens the outage form with the hours filled in; the saved
-  outage is the only record.
-- The forecast email's recipients get one email, never a reminder and never after 15:00.
-  Its outbox rows record who was asked, so a correction or retry does not ask them again; the
-  content is composed at sending. A question that no longer holds ends unsent and may return.
-- An updated forecast email due within its quiet period asks its own recipients instead, and the
-  question in it is checked again when it leaves. The regular email never asks, however late it
-  goes out.
-- After a restore from an archive that may predate the email, nobody is asked that day.
+1. `zero_price_hours()` derives the question on every read (never stored) when all of
+   tomorrow's Turkish day-ahead prices exist, the plant has a valid licensed regime row where
+   `paid_market_price` is not `False` (fixed-price YEKA/YEKDEM schemes — including those with
+   an unknown end date — suppress indefinitely; see [MARKET.md](../MARKET.md) and
+   [plant-details.md](plant-details.md)), and under the active outage scenario the plant has a
+   computable day total and at least `HOURS_WORTH_ASKING` uncovered zero-price hours forecast
+   to produce (`standing.produced`).
+2. The Forecast screen shows the question until the plan deadline to users who can plan or
+   propose an outage, linking directly to the pre-filled outage form. Saving or proposing a
+   price-stop outage in any of those hours answers the question; doing nothing changes no
+   forecast.
+3. Forecast-email recipients receive at most one email before the afternoon cutoff
+   (`zero_price_schedule.py`), composed at send time; an updated forecast email due inside its
+   quiet window carries the question instead (rechecked on send). The regular morning email
+   never asks.
+
+## Must hold
+
+- **Delivery-off suppression:** `zero_price_hours()` returns `None` whenever forecast delivery
+  is off (`not delivery_is_on(plant.region, now)`).
+- **Provisional-forecast mail suppression:** email callers (`by_mail=True`) never ask from a
+  provisional forecast (`provisional_record_days(...) is not None`), though the web screen
+  may show it.
+- **No duplicate asks:** outbox rows record who was asked so corrections or retries never
+  re-ask them; a question that stops holding ends unsent and may reappear if conditions
+  return. After a database restore from an archive that may predate the mail, nobody is asked
+  that day.

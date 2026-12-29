@@ -1,59 +1,55 @@
 # Sending mail
 
-How every mail leaves (`src/pyracast/mail`, `src/pyracast/notifications`, and for company mail `src/pyracast/outreach`).
+How transactional, forecast and company outreach emails queue, prioritize and send.
+Shared at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work).
 
-- One order (`MailTier` in `src/pyracast/notifications/mail_queue.py`) governs worker, broker priority and
-  dispatcher: waiting account codes (sign-in, reset, address change), customer forecasts, other personal mail
-  (including sign-up codes), customer workspace notices (including invitations), internal forecasts, internal
-  notices. A due forecast yields only to one waiting account code; deferred mail stops below the queue
-  ceiling so forecasts keep room. Internal invitations and member notices are skipped.
-- Requests never send mail: each stores an intent in its transaction and the worker sends it after commit, so
-  answers never wait for or reveal delivery. Intents hold allowlisted text; codes stay sealed until end.
-- Before sending, the worker re-checks and skips expired or moot mail. Delivery is
-  [at most once](../ARCHITECTURE.md#background-work); transient failures retry until limit or deadline
-  (`src/pyracast/background/retry_policy.py`), refusals fail at once. Forecasts and purge warnings retry until
-  deadline, even after a refused sender, alarming from attempt eight or on a first preparation fault.
-- Review and deletion notices check decision, workspace, plant, original administrator and address under lock
-  before transmission; a new administrator never inherits them.
-- Approvals that reach one administrator in a row leave as one mail: they wait until none has followed for ten
-  minutes, at most an hour after the first. Each is checked alone and they share the delivery's outcome.
-- Role mail sends only for the latest role change and only if it tells a role the last role mail did not.
-- Purge removes identifying details without reopening uncertain sends. Erasure follows the original person.
-- [Waiting tasks](company-offers.md) go to active platform administrators 09:45–12:00 on working days only
-  when carrying a new line; retention keeps the last mail as memory.
-- In the same hours, one mail asks workspace administrators for pending first-[forecast](forecast-email.md)
-  steps from the day after approval and again a week later (`step_request.py`). Sent or uncertain counts once.
-- The worker caps account-hiding notices ([accounts-and-sign-in.md](accounts-and-sign-in.md)) hourly. Sign-up
-  codes share their own cap (60/hour, 300/day) counted from transmitted rows under an advisory lock; reaching
-  it skips the mail without changing HTTP answers and writes `mail_budget_reached`.
-- `PYRACAST_EMAIL_BACKEND` chooses SMTP, Gmail or debug console; deploy checks require deliverable production
-  mail. Gmail uses send scope only as the configured sender.
+## Where
 
-## Emails to companies
+- `src/pyracast/mail/`, `src/pyracast/notifications/` — `mail_queue.py` (`MailTier`),
+  `outbox.py`, `step_request.py`; `src/pyracast/background/retry_policy.py`.
+- `src/pyracast/outreach/` — `queue.py`, `figures.py`, `sales_packs.py`, `pack_evidence.py`,
+  `pack_guardrails.py`, `call_records.py`; `src/pyracast/contact_details.py`.
 
-- They use their own mailbox and send-only grant (`PYRACAST_OUTREACH_*`, queue `outreach` on `worker`),
-  isolating forecasts from its limits or blocks. Write only to people who asked or agreed; until all four
-  settings exist only drafts exist.
-- Each mail goes to one company, with recipients in To, Cc and Bcc (at least one To, at most fifteen in all; our
-  own accounts only in Cc or Bcc, never on unpublished production). Step 1 offers workspace members
-  (administrators first), eligible forecast addresses and saved contacts, starting from the last mail there.
-- Planning requires pressing what the page showed (form digest of text, recipients, roles and sender rejects stale
-  submits). Mails wait five minutes; at most ten leave daily, none 08:00–09:45.
-- Plant figures come only from `outreach/figures.py` on comparable closed months; typed text cannot hold
-  figures or accuracy claims. Figures, text and hourly tables freeze with the draft. Private output goes only
-  to workspace members across To, Cc and Bcc, never as an operator copy; others get only proven leads.
-- Under lock before the transmit marker, stops, refusals, departed or unverified members, invalid recipients or
-  an incomplete sender return mail to draft, naming who caused it. Past the marker it ends sent or uncertain (never
-  resent); a late refusal returns to draft unless an answer is recorded. Restores return planned mail to draft
-  except [offers](company-offers.md).
-- Refusals stop company mail from all companies; forecasts and account mail continue. A sole visible recipient
-  presses once; with several, each types their own address, and the answer never tells whether it was on the mail.
-  The console records and withdraws refusals; the row stays in history.
-- Outside address failures do not alarm. Refused credentials raise `outreach_mailbox_refused` until a send
-  succeeds; a spent daily limit ends that day on the page.
-- Workspace screens, exports and support visits hide these rows; console pages require a passkey. Deleting a
-  workspace removes contacts and notes; account erasure deletes contacts and unsent mail, keeping sent mail.
+## How it works
 
-For single-recipient forecast mail, the SMTP relay can offer [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058.html)
-one-click unsubscribe. Set `PYRACAST_SMTP_DKIM_LIST_HEADERS=1` after verifying that the relay's valid DKIM
-signature covers both unsubscribe headers. Shared messages use the confirmation link in the body.
+1. **Intents and priority:** HTTP requests never send mail; they store allowlisted intents in
+   their transaction and workers send post-commit (codes stay sealed until completion).
+   `MailTier` orders worker, broker and dispatcher: waiting account codes, customer forecasts,
+   other personal mail (incl. sign-up codes), customer workspace notices (incl. invitations),
+   internal forecasts, internal notices (internal invitations and member notices are skipped).
+   Deferred mail stops below the queue ceiling so forecasts keep room.
+2. **Batching and reminders:** consecutive approvals for one administrator batch into one mail
+   after a quiet window; role mail sends only for the newest role change carrying a new role.
+   Working-day morning windows send [waiting tasks](company-offers.md) to platform admins (when
+   carrying a new line) and pending first-forecast nudges (`step_request.py`) to workspace
+   admins.
+3. **Company outreach (`PYRACAST_OUTREACH_*`, queue `outreach`):** uses its own mailbox and
+   send-only grant so outreach limits or blocks never affect forecasts (without all four
+   settings, only drafts exist). Plant figures come exclusively from `outreach/figures.py` on
+   comparable closed months (frozen with the draft); sales packs assemble via `sales_packs.py`,
+   `pack_evidence.py` and `pack_guardrails.py`.
+
+## Must hold
+
+- **Pre-send rechecks and retries:** workers skip expired/moot mail before sending. Refusals
+  fail immediately; transient failures retry per `retry_policy.py`. Forecasts and purge
+  warnings retry until deadline even after a refused sender. Review and deletion notices
+  recheck decision, workspace, plant, original admin and address under lock — a new admin
+  never inherits them.
+- **Abuse budgets (`notifications/outbox.py`):** account-hiding notices share an hourly cap;
+  sign-up codes have separate hourly and daily caps counted under advisory lock, skipping
+  silently on exhaustion and logging `mail_budget_reached`.
+- **Outreach privacy and guards (`outreach/queue.py`):** planning verifies the page form
+  digest; private output goes only to workspace members across To/Cc/Bcc (never operator
+  copies; others see proven leads only). Pre-transmit checks return invalid/refused/departed
+  recipients to draft; after the transmit marker, outreach ends sent or uncertain (never
+  resent), returning to draft only on proof of definite non-delivery or a late refusal without
+  recorded answer. Restores return planned outreach to draft except [offers](company-offers.md)
+  and leave outreach with a transmit marker uncertain. Refusals block company mail across all
+  companies without affecting forecast or account mail. Workspace screens, exports and support
+  visits hide outreach rows; deleting a workspace cascades contacts, notes and
+  `WorkspaceCallRecord` (`call_records.py`); account erasure removes contacts and unsent mail
+  while keeping sent mail.
+- **Backends and RFC 8058:** `PYRACAST_EMAIL_BACKEND` selects SMTP, Gmail (send scope only)
+  or debug console. Enable `PYRACAST_SMTP_DKIM_LIST_HEADERS=1` for single-recipient one-click
+  unsubscribe only after verifying the relay's DKIM signature covers both headers.

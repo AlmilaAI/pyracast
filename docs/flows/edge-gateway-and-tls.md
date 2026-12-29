@@ -1,25 +1,37 @@
 # Edge, gateway and TLS
 
-Requests pass Cloudflare, then one Traefik gateway that terminates TLS and routes `/api`, `/admin`, `/static/`
-and `/health/` to Django, the rest to Next.js (`deploy/routes.yml`, `src/pyracast/proxy.py`).
+How requests traverse Cloudflare and the single Traefik TLS gateway to Django and Next.js.
 
-- A new top-level Django prefix needs a gateway router; a test fails until it has one.
-- The applications never answer 502 or 413, so the gateway turns them into the maintenance notice and the
-  coded too-large answer.
-- Request bodies above 64 KiB are buffered on `/tmp` (a 32 MiB `tmpfs`) rather than in memory, and the Go
-  runtime targets `GOMEMLIMIT=64MiB`. The gateway's memory limit holds both and the whole program file, whose
-  pages count against it after a reboot; the smoke test compares them.
-- Django takes scheme and client address only from the gateway address in `PYRACAST_TRUSTED_PROXY_CIDRS`,
-  strips forwarding headers from any other peer and refuses unverifiable ones; the Compose address pool leaves
-  that address out.
-- The client is the address just before the Cloudflare edge; gateway limits (IPv6 by /64) and application
-  limits key on it. Django passes it only in `X-Pyracast-Client-IP`, which the gateway blanks on the way in.
-- Each header has one owner: the gateway sets HSTS, nosniff, Permissions-Policy and COOP; Next.js the page
-  CSP, cache and robots headers; Django its own CSP. Change a header only in its owner; a test pins the split.
-- Why pages carrying the CSP render dynamically: [STACK.md](../STACK.md).
+## Where
 
-## Limits from outside
+- `deploy/routes.yml` — Traefik routing, error-page translation and header ownership.
+- `deploy/compose.yaml` — gateway buffer/memory limits, `tmpfs` and Cloudflare IP ranges.
+- `src/pyracast/proxy.py` — trusted-proxy parsing (`PYRACAST_TRUSTED_PROXY_CIDRS`) and client
+  IP handling (`X-Pyracast-Client-IP`).
+- `infra/terraform/main.tf` — host firewall rules for port 443 (Cloudflare IPs) and port 80.
 
-- Port 443 admits only [Cloudflare's ranges](https://www.cloudflare.com/ips/), kept by hand in
-  `deploy/compose.yaml` and `infra/terraform/main.tf`; update both when Cloudflare changes them (a test
-  compares only IPv4). Port 80 stays open to all for Let's Encrypt's HTTP-01 challenge.
+## How it works
+
+1. Traffic passes Cloudflare to Traefik, which terminates TLS and routes `/api`, `/admin`,
+   `/static/` and `/health/` to Django and everything else to Next.js.
+2. The applications never return 502 or 413; the gateway translates them into the maintenance
+   notice and coded too-large response.
+3. Request buffering, `tmpfs` and `GOMEMLIMIT` are sized in `deploy/compose.yaml` so the
+   gateway memory limit holds buffers, Go heap and the binary pages after reboot (checked by
+   the smoke test).
+
+## Must hold
+
+- **Router parity:** every new top-level Django prefix requires a gateway router in
+  `deploy/routes.yml` (enforced by tests).
+- **Trusted proxy & client IP:** Django accepts scheme and client IP solely from
+  `PYRACAST_TRUSTED_PROXY_CIDRS` (excluded from the Compose address pool), stripping forwarding
+  headers from other peers and refusing unverifiable ones. The client IP is the hop directly
+  before Cloudflare (keying gateway IPv6 `/64` and app rate limits); Traefik blanks incoming
+  `X-Pyracast-Client-IP` so only Django propagates it.
+- **Single header owner:** Traefik sets HSTS, `nosniff`, `Permissions-Policy` and COOP;
+  Next.js sets page CSP (why CSP pages render dynamically: [STACK.md](../STACK.md)), cache and
+  robots headers; Django sets its own CSP. A test pins this split.
+- **Cloudflare allowlist:** port 443 admits only [Cloudflare's IP ranges](https://www.cloudflare.com/ips/)
+  maintained in both `deploy/compose.yaml` and `infra/terraform/main.tf` (update both together;
+  tests compare IPv4). Port 80 remains open for Let's Encrypt HTTP-01 challenges.

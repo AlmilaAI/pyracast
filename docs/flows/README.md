@@ -1,47 +1,47 @@
 # Area guides
 
-One page per area: the rules a change there must keep. Rules that span areas are in
-[ARCHITECTURE.md](../ARCHITECTURE.md); what belongs on a page is in [docs/README.md](../README.md).
+One guide per area: entry points, behaviour and invariants. Cross-area rules live in
+[ARCHITECTURE.md](../ARCHITECTURE.md); doc standards live in [docs/README.md](../README.md).
 
-| Area | Need | Page |
+| Area | Question | Guide |
 | --- | --- | --- |
-| Access | How must an account change behave? | [accounts-and-sign-in](accounts-and-sign-in.md) |
-| | How may support read and change a workspace? | [support-visit](support-visit.md) |
-| | What must administrator access and erasure respect? | [platform-admin-access](platform-admin-access.md) |
+| Access | How must account changes and step-up behave? | [accounts-and-sign-in](accounts-and-sign-in.md) |
+| | How may support visits read and edit workspaces? | [support-visit](support-visit.md) |
+| | What must admin bootstrap, passkeys and erasure keep? | [platform-admin-access](platform-admin-access.md) |
 | | What may the console show and change? | [platform-console](platform-console.md) |
-| | What must my write record? | [audit-trail](audit-trail.md) |
-| Web | What does the browser keep and decide? | [browser-app](browser-app.md) |
-| | What must a public page keep? | [public-site](public-site.md) |
-| | How do guides and market rules publish? | [publishing](publishing.md) |
-| | Where does language come from? | [i18n-and-language](i18n-and-language.md) |
-| | How does a screen talk to the API? | [frontend-data-layer](frontend-data-layer.md) |
-| Workspaces and plants | Who may join, leave or lead a workspace? | [workspace-membership](workspace-membership.md) |
-| | How does a proposal become a change? | [change-requests](change-requests.md) |
-| | How does a plant get approved? | [plant-onboarding-and-approval](plant-onboarding-and-approval.md) |
-| | How do plant facts change over time? | [plant-details](plant-details.md) |
-| | What happens when a plant is deleted? | [plant-trash-and-restore](plant-trash-and-restore.md) |
-| | How are outages recorded and reviewed? | [outage-management](outage-management.md) |
-| | How is a stop of the whole plant found and asked about? | [full-stops](full-stops.md) |
+| | What must writes and security events record? | [audit-trail](audit-trail.md) |
+| Web | What does `/app/` keep in browser storage and SW? | [browser-app](browser-app.md) |
+| | How do public routes, SEO and rule checks work? | [public-site](public-site.md) |
+| | How do guides and console market rates publish? | [publishing](publishing.md) |
+| | How do language negotiation and `.po` catalogs work? | [i18n-and-language](i18n-and-language.md) |
+| | How do screens fetch, cache, poll and export data? | [frontend-data-layer](frontend-data-layer.md) |
+| Workspaces & plants | Who may open, join, lead or leave a workspace? | [workspace-membership](workspace-membership.md) |
+| | How do viewer proposals become approved edits? | [change-requests](change-requests.md) |
+| | How are plants registered and approved? | [plant-onboarding-and-approval](plant-onboarding-and-approval.md) |
+| | How do plant configuration, capacity and units evolve? | [plant-details](plant-details.md) |
+| | How do plant trash, restore, purge and reset work? | [plant-trash-and-restore](plant-trash-and-restore.md) |
+| | How are outages recorded, reconciled and acknowledged? | [outage-management](outage-management.md) |
+| | How are unrecorded full stops detected and handled? | [full-stops](full-stops.md) |
 | | When is a plant asked about zero-price hours? | [zero-price-hours](zero-price-hours.md) |
-| Measurements | How are measured values written and exported? | [production-values](production-values.md) |
-| | How does meter data arrive? | [epias-collection](epias-collection.md) |
-| Forecasts | When and from what is a forecast issued? | [forecast-issuance](forecast-issuance.md) |
-| | What lets an issue skip the work on a plant's past? | [kept-past](kept-past.md) |
-| | How is weather bought and stored? | [hosted-weather](hosted-weather.md) |
-| | Which weather is collected before a forecast uses it? | [weather-centres](weather-centres.md) |
-| | When can a point collect earlier days? | [weather-extensions](weather-extensions.md) |
-| | How are past days estimated? | [retrospective-values](retrospective-values.md) |
-| | Which forecast does a customer see and score? | [forecast-and-comparison](forecast-and-comparison.md) |
-| | How are monthly imbalance and KÜPST error costs calculated? | [error-cost](error-cost.md) |
-| | Who gets which email, and when? | [forecast-email](forecast-email.md) |
-| Running the system | How does background work run safely? | [background-processing](background-processing.md) |
-| | How does mail leave the system? | [email-transport](email-transport.md) |
-| | What holds for an offer sent to a company? | [company-offers](company-offers.md) |
-| | When is delivery healthy? | [delivery-health-check](delivery-health-check.md) |
-| | When is the operator mailed of a fault and of its end? | [fault-mails](fault-mails.md) |
-| | What watches the host? | [host-supervision-and-alerting](host-supervision-and-alerting.md) |
-| | What does the edge guarantee? | [edge-gateway-and-tls](edge-gateway-and-tls.md) |
-| | How does a commit reach production? | [release-pipeline](release-pipeline.md) |
-| Development | How do I check and land a change? | [developer-quality-gate](developer-quality-gate.md) |
-| | What do I do with a red scan? | [dependency-and-code-scanning](dependency-and-code-scanning.md) |
-| | How do I run it locally? | [local-dev-stack](local-dev-stack.md) |
+| Measurements | How are meter readings entered, imported and exported? | [production-values](production-values.md) |
+| | How are EPİAŞ meters, plans and prices collected? | [epias-collection](epias-collection.md) |
+| Forecasts | How and when are forecasts issued and refreshed? | [forecast-issuance](forecast-issuance.md) |
+| | How does kept-past caching work and validate? | [kept-past](kept-past.md) |
+| | How is Open-Meteo weather bought, stored and rotated? | [hosted-weather](hosted-weather.md) |
+| | How are weather-centre public runs collected? | [weather-centres](weather-centres.md) |
+| | How do points extend earlier weather and retry bad replies? | [weather-extensions](weather-extensions.md) |
+| | How are past days estimated retrospectively? | [retrospective-values](retrospective-values.md) |
+| | Which forecast shows and how are comparisons scored? | [forecast-and-comparison](forecast-and-comparison.md) |
+| | How are monthly imbalance and KÜPST error costs computed? | [error-cost](error-cost.md) |
+| | How are daily and updated forecast emails sent and stopped? | [forecast-email](forecast-email.md) |
+| Operations | How does background dispatch and contention retry work? | [background-processing](background-processing.md) |
+| | How do transactional and company outreach mails send? | [email-transport](email-transport.md) |
+| | How do numbered company offers, trials and invoices work? | [company-offers](company-offers.md) |
+| | What defines delivery health and operator alarms? | [delivery-health-check](delivery-health-check.md) |
+| | How do standing faults become start/end emails? | [fault-mails](fault-mails.md) |
+| | How do watchdog healing, log alerts and backups work? | [host-supervision-and-alerting](host-supervision-and-alerting.md) |
+| | What do Cloudflare and Traefik guarantee at the edge? | [edge-gateway-and-tls](edge-gateway-and-tls.md) |
+| | How does a `main` commit reach production? | [release-pipeline](release-pipeline.md) |
+| Development | How are changes checked and landed via merge queue? | [developer-quality-gate](developer-quality-gate.md) |
+| | How do vulnerability, Sonar and CodeQL scans work? | [dependency-and-code-scanning](dependency-and-code-scanning.md) |
+| | How is the local dev stack started and seeded? | [local-dev-stack](local-dev-stack.md) |

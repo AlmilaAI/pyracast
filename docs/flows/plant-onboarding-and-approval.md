@@ -1,66 +1,61 @@
 # Adding and approving plants
 
-A workspace administrator adds a site (location plus plant); the platform administrator reviews it in the
-console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyracast/platform_admin/`.
+How a workspace administrator registers a solar plant and a platform administrator reviews and
+approves it in the console.
 
-## Adding a site
-- A plant picked on the homepage opens its search in the same tab after signup and workspace setup, and
-  a single exact code match opens the review for the workspace administrator to complete.
-- A location is the workspace plus coordinates rounded half away from zero to six decimals; trashed plants
-  do not hold it. A pending move blocks only another move there, not a new site. Points outside
-  `src/pyracast/regions/zone_outlines/` are refused; the server derives the time zone.
-- Registration starts on `"Which plant?"`, searching the held real-time list by name or EIC with public
-  facts from `src/pyracast/plants/known_plants/known_plants.json` (`src/pyracast/metering/directory_search.py`
-  never reads tenant data). A match with known facts opens one in-place review screen (`found`); unlisted,
-  unlicensed or fact-less plants use five screens (`where` → `mount` → `licence` → `size` → `review`; a
-  stored site starts on `mount`). `src/pyracast/plants/registration_rules.py` derives defaults and validates
-  optional `scheme`/`scheme_ends_on`; `POST /api/tenants/<id>/sites/preview/` previews them (`array_overrides`
-  apply only to roof and fixed-ground arrays; tracker assumptions change via support). The preview answers
-  what it assumed, compass azimuths included, so the screen keeps no copy of those rules.
-- Review takes inverter AC optionally (assumed from agreement power on own-site plants, unknown
-  elsewhere; a forecast never exceeds it). Zero-export plants are refused. Readiness reasons come from
+## Where
+
+- `src/pyracast/plants/registration_rules.py`, `src/pyracast/regions/zone_outlines/` —
+  defaults, boundary check and atomic registration.
+- `src/pyracast/metering/directory_search.py`, `directory_reconcile.py` — public directory
+  lookup and post-registration name reconciliation.
+- `src/pyracast/plants/known_plants/review.py`, `known_plants.json` — public-record
+  comparison card.
+- `src/pyracast/platform_admin/plant_review.py`, `production_review.py` — console review,
+  4-state EIC approval summary and documentary evidence.
+- `web/src/features/portfolio/site-location.ts`, `coordinate-field.tsx`,
+  `found-plant-review.tsx` — onboarding wizard, map-URL/pair parsing and map links.
+
+## How it works
+
+1. A plant chosen on the public site pre-opens search in the same tab after sign-up; a single
+   exact EIC match opens in-place found-plant review. Unlisted or fact-less plants walk the
+   multi-step wizard (`POST /api/tenants/<id>/sites/preview/` returns derived defaults and
+   assumed azimuths so the UI keeps no copy of `registration_rules.py`).
+2. Coordinate fields (`coordinate-field.tsx`, `site-location.ts`) accept pasted Google Maps,
+   OpenStreetMap, Apple Maps and Yandex URLs or `lat, lon` pairs and show external map links.
+   Coordinates round half away from zero to six decimals; points outside `zone_outlines/` are
+   refused and timezone derives server-side.
+3. Location, plant, technical details, capacity/layout and initial regime commit atomically
+   (`register_plant`). Licensed EICs are proposed without directory locks; agreeing to the
+   registered name lets `directory_reconcile.py` finish the Settings receipt on a single match.
+   Pre-approval production files re-read under approved details after approval (never blocking
+   approval, but returning to human review or refusal if a new question, warning, unit change
+   or extra refused row appears; [production-values.md](production-values.md)).
+4. Console review (`plant_review.py`) renders one snapshot combining declarations, market
+   identity, 4-state EIC summary (`connected`, `accepted`, `matched`, `not_connected` in
+   `production_review.py`), and the public-record verdict. First approval opens forecast-email
+   Settings and auto-starts delivery only for eligible ordinary plants with no prior off
+   setting ([forecast-email.md](forecast-email.md#settings)); moved locations return an
+   approved plant to review.
+
+## Must hold
+
+- **Snapshot digest lock:** approval and rejection recheck the full review-card digest under
+  lock (including other-workspace count and review round); any change refuses the decision
+  and shows fresh evidence. `region_approved` records nullable `market_code` plus optional
+  `public_record`, while `region_rejected` records `reason` plus optional `public_record`
+  ([audit-trail.md](audit-trail.md)). Approval never silently overwrites customer figures.
+- **Zero-export and AC rules:** zero-export plants are refused. Inverter AC is optional on
+  review (assumed from agreement power on own-site plants; forecasts never exceed it).
+- **Evidence and EIC precedence:** a live connection takes precedence and approval leaves open
+  proposals untouched. Licence-and-sales declarations need documentary evidence, a live
+  connection, or (on first approval) an unrestricted local match; pending reconnection alone
+  is insufficient.
+- **Tenant privacy on shared EIC:** another active non-internal workspace holding the same
+  code does not block approval; the console warns the operator that both plants stay isolated
+  and never names the other firm to the requester.
+- **Notifications and idempotency:** decisions mail verified workspace administrators (never
+  just the last submitter). Reject and suspend require a customer-visible reason; repeated
+  decisions record and mail nothing. Readiness reasons come from
   `src/pyracast/method_forecasts/readiness.py`.
-- Location, plant, technical details, capacity/layout/equipment and initial regime commit atomically
-  (`register_plant` → `create_plant`). A licensed EIC is proposed in the same transaction without directory
-  locks; agreeing to the registered name records `agreed_*` so `src/pyracast/metering/directory_reconcile.py`
-  (also run between slow dispatcher rounds) completes the Settings receipt on a single name match.
-- Before first approval, and after a refusal, Forecast shows the submitted record in `display_units` and
-  what forecasts still need. Production takes an initial file when required, saved after approval
-  ([file imports](production-values.md#file-imports)); file errors never block approval.
-
-## Review
-- A plant or location change in review waits for the platform administrator, listed with its submission
-  time; the waiting-steps alert is the only notice. Only the console decides; customers fix rejected plants
-  in Settings (locations via change requests) and resubmit.
-- First approval switches the [forecast email](forecast-email.md) on. A moved location returns an approved
-  plant to review; changed technical details take effect immediately ([plant-details](plant-details.md)).
-  Settings lets administrators confirm, correct or withdraw a code before or after approval; cancelling a
-  correction keeps the proposal and confirmation. After approval the dispatcher connects while confirmed
-  evidence still matches; an existing connection continues until a switch succeeds.
-- One snapshot supplies the review page, declarations, market identity and public-record comparison
-  (`src/pyracast/plants/known_plants/review.py`). Approval and rejection recheck the full card digest under
-  lock (including other-workspace count and review round); any change refuses the decision and displays
-  current evidence. Both record market identity and what the card showed (inverter power included) in one
-  audit entry.
-- Waiting lists and the overview queue show each pending plant's public-record verdict (`Agrees with
-  record`, `Record incomplete`, `Differs (N)` or `No record`). Records missing location, licence power or
-  storage when named `DGES`/`Depolamalı` read `Record incomplete` and list those facts first to check;
-  `Differs` rewords the press to `Approve despite the differences`. Full details stay collapsed below;
-  approval never silently replaces the firm's figures. After approval, a link opens the next waiting plant.
-- A live connection takes precedence; approval leaves open EIC proposals untouched.
-- A licence-and-sales declaration needs documentary evidence, a live market connection or (for first
-  approval) an unrestricted local match even before confirmation; pending reconnection alone is
-  insufficient. Without any of them the approval asks for the checked document's kind and number and stores
-  it with the approval or not at all. Same-code use elsewhere does not block approval; if another active non-internal workspace
-  holds the code, the console flags the list and warns on the review page that both keep separate plants and
-  neither sees the other's, without ever naming that firm to the asking firm.
-- The approval names the workspace's verified administrator, whom the decision mail reaches, not the last
-  submitter, who may be the operator; the location opens a satellite map.
-- The approver checks panel direction and inverter AC (without which partial outages do not lower noon
-  forecasts on a new plant). Approval needs a declared plant; reject and suspend need a customer-visible
-  reason. Each decision mails workspace administrators; repeated decisions record and mail nothing.
-- Approval forms identify connected meters or qualifying proposals by code, registered name and IDs;
-  pending replacements appear separately. Workspace administrators confirm one unrestricted real-time match
-  with at most one settlement result; local evidence, versions, receipts and private IDs pin consent across
-  refreshes and live switches. Plant review displays Licence and sales warnings and lets operators correct
-  unlicensed grid levels and, on approved plants, record further documentary evidence.

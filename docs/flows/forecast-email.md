@@ -1,74 +1,65 @@
 # Forecast email
 
+Scheduling, composing, updating and stopping daily customer forecast emails. Delivery
+at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work).
+
+## Where
+
+- `src/pyracast/notifications/` — `send_window.py`, `regular_plan.py`, `first_schedule.py`
+  (slots, windows, initial schedule); `update_assessment.py`, `update_delivery.py`,
+  `delivery_ends.py`; `jobs.py`, `email_replacement.py`.
+- `src/pyracast/retention.py` — post-delivery cleanup of rendered bytes and recipient addresses.
+- Related: [zero-price-hours.md](zero-price-hours.md) (one-shot zero-price question emails).
+
 ## Settings
 
-- Send daily at 09:00 or a later half hour. Updates run until plan filing, all day or never.
-  Moving delivery earlier sends today's unsent mail immediately (`regular_plan.py`).
-- First approval opens Settings. Unconfigured mail goes to the plant's creator or company
-  administrator (`first_schedule.py`). Require current-location approval. Review To/Cc.
-  Bcc wins conflicts.
-- Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
-  Resumption by hand or [offer](company-offers.md) shows coming days at once and mails at the next slot.
-- `pyracast preview_forecast_email` sends a preview whose stop link only explains the preview.
-  Delivery rechecks approval, recipients and the [console](platform-console.md) limit; an over-limit
-  list skips. Internal mail goes to active platform administrators with a unique verified primary address.
+- Daily delivery runs at 09:00 or a later half hour; updates run until plan filing, all day or
+  never. Moving delivery earlier sends today's unsent mail immediately (`regular_plan.py`).
+- First approval opens Settings and auto-starts delivery only for eligible ordinary plants with
+  no prior saved delivery-off setting (`first_schedule.py`; default recipient is creator or
+  workspace admin; Bcc wins To/Cc/Bcc conflicts). Internal workspaces and plants with no
+  eligible recipient do not auto-start (internal mail goes only to active platform admins with
+  a unique verified primary address).
+- Turning delivery off cancels open mail; console withdrawal takes effect at the plant's next
+  midnight — except during a [restore hold](host-supervision-and-alerting.md#backups), when it
+  takes effect immediately. Resuming manually or via [offer](company-offers.md) reveals
+  upcoming days at once and mails at the next slot.
 
-## The daily email
+## How it works
 
-- Wait up to six minutes for unfinished morning forecasts. Use the newest forecast begun by
-  send time or flag the saved one. Explain missing totals or the next update. Without figures, omit the file.
-- Skip a [provisional](forecast-and-comparison.md) forecast for tomorrow and slots without a
-  settled forecast started by send time (`provisional_forecast`). Send if tomorrow settles before the last window closes.
-- Retry mail proven unsent at most ten minutes apart until cutoff, refusal or eight consecutive worker
-  deaths. Never repeat an [uncertain send](../ARCHITECTURE.md#background-work).
-- If outages are unreadable, send only tomorrow as issued, state when checks stopped and update
-  after recovery. Concurrent emails wait once. Read partial-outage meter contradictions separately
-  before delivery locks in a short transaction. Omit that line on lock contention or failure.
-- Before locking, check today's planned stops against completed meter hours.
-  Failed reads or changed plans retain stops. Describe only matching equipment assumptions.
-- For a company already told its [trial](company-offers.md) is ending, name the last email's day.
-  If that day falls away, three days' emails or the next to leave announce continuation.
-- Late mail names its due time. Skip slots before the [restore cutoff](host-supervision-and-alerting.md#backups).
+1. **Daily email:** waits briefly for unfinished morning forecasts, sends the newest forecast
+   started by send time (or flags a saved one; omits attachment without figures), skips
+   [provisional](forecast-and-comparison.md) tomorrows until settled before cutoff, and names
+   trial end dates or continuations ([company-offers.md](company-offers.md)).
+2. **Updates (`update_assessment.py`, `update_delivery.py`):** compare tomorrow (and remaining
+   daylight today for all-day mode) against the last possible send across the three Turkish
+   market windows, waiting out the quiet period and skipping if figures revert. Open or skipped
+   updates hold their window; failed/cancelled/recipientless ones yield (`delivery_ends.py`).
+3. **Contents:** match Forecast figures, [display units](plant-details.md) and rounding
+   (tomorrow first, daylight only, zero for stopped hours, "—" for incomplete, grid maxima
+   listed without triggering separate mail). Prompt open/just-ended outages (except price-only
+   stops; see [zero-price-hours.md](zero-price-hours.md)).
 
-## Updated forecasts
+## Must hold
 
-- Compare tomorrow with the last possible send. Require ≥3% daily or >20% of a daylight hour
-  and >2% of AC capacity, or >8% after outage changes. Unknown-only hours affect just totals.
-  A complete forecast replaces an incomplete one or a notice.
-- All-day updates also compare hours from 90 minutes ahead against today's total and last email carrying today.
-- The three Turkish market windows start their last update by 12:25, 15:25 and 19:55. Each takes one
-  weather update and one per change to a compared day's outage records. Sales compare both eligible
-  days. Material outage changes proceed after the quiet period. Early weather and late production
-  wait for the pre-bid round to end, become impossible or reach 12:10, even without WeatherNext.
-- Every mode completes unfinished mail. The evening window serves all-day updates and completes mail
-  due from 15:30. Open or skipped updates hold their window. Failed, cancelled or recipientless ones
-  give way to newer changes (`delivery_ends.py`).
-- Wait 15 minutes from the last change, at most until one minute before cutoff. Skip if figures revert.
-- Repeat the forecast for the original email's remaining recipients and name that email, its total,
-  the reason and changed hours. After an uncertain send, claim no arrival.
+- **Send-time authorization and recipient narrowing:** every delivery rechecks current-location
+  approval, delivery-enabled status, recipient authorization and the recipient limit at send
+  time (over-limit lists skip). Update emails send only to still-authorized recipients of the
+  original email; retries never widen the recipient set, and changed roles downgrade to Bcc
+  when needed.
+- **Retries and restore safety:** retry only proven-unsent mail until cutoff, refusal or
+  worker-death limit — never repeat an uncertain send. Skip slots at or before the
+  [restore cutoff](host-supervision-and-alerting.md#backups).
+- **Graceful outage degradation:** if outages are unreadable, send tomorrow as issued, state
+  when checks stopped and update after recovery. Partial-outage meter contradictions read
+  outside delivery locks and omit on contention.
+- **Frozen retries and privacy:** unsent retries keep frozen bytes (dropping answered prompts)
+  and preserve `Message-ID` on rebuild; overdue retries recompose. Every mail links a
+  confirmation stop page (GET changes nothing; matching/nonmatching addresses answer alike).
+  Stopping removes that address from pending envelopes, notifies the admin if nobody remains,
+  and follows confirmed address changes (`email_replacement.py`). Retention sweeps purge
+  rendered bytes and addresses while preserving recipient counts.
 
-## Contents
+## Check
 
-- Match Forecast's figures, names, [display units](plant-details.md#display-units) and rounding.
-  Show tomorrow first, zero for stopped hours and “—” for incomplete hours. Omit night hours.
-  Hourly bodies and attachments list grid maxima with recorded precision and duration, including
-  zero export. Limits trigger no separate mail.
-- Note saved, stale, incomplete, updating or failed figures. Repeat Forecast's warnings for late or
-  implausible production, respecting file-only age in `production_record.py`.
-- Open or just ended outages prompt a question linking to Outages without titles or notes.
-  Name what's in service and when tomorrow counts stations or the plant back, except price-only stops.
-- Unsent retries keep frozen bytes and drop answered prompts. Changed figures or status rebuild
-  within the frozen interval and keep the Message-ID. An overdue retry composes again.
-
-## Stopping mail
-
-- Both emails name the workspace that added the address and link to privacy and a confirmation page.
-  Opening it changes nothing. Shared mail asks for the reader's own address even after another is erased.
-  Matching and nonmatching addresses receive the same response.
-- Stopping removes that address from the plant's pending envelopes, including workspace members,
-  and sends confirmation. A transmission already started can finish. The administrator in office at
-  transmission gets one notice and learns if nobody gets the enabled mail. An administrator can resume
-  on request, with addresses hidden until reviewed.
-- A stop follows its person to a confirmed new address (`email_replacement.py`).
-- After 90 days, the sweep removes ended deliveries' rendered mail and addresses. History keeps the
-  count from handoff. The sweep fills missing counts before removing older addresses.
+`pyracast preview_forecast_email` sends a preview whose stop link only explains the preview.
