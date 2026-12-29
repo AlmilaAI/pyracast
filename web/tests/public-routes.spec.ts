@@ -29,14 +29,28 @@ test("slash-less public paths and /en aliases redirect permanently", async ({
         ["/en", "/"],
         ["/en/", "/"],
         ["/en/?ref=mail", "/?ref=mail"],
+        ["/tr/hesapla", "/tr/rehber/#hesaplayicilar"],
+        ["/tr/hesapla/", "/tr/rehber/#hesaplayicilar"],
+        ["/tr/hesapla/?ref=mail", "/tr/rehber/?ref=mail#hesaplayicilar"],
         ["/privacy", "/privacy/"],
         ["/data-processing", "/data-processing/"],
         ["/tr/contact", "/tr/contact/"],
         ["/tr/terms?ref=mail", "/tr/terms/?ref=mail"],
     ] as const) {
         const response = await request.get(path, { maxRedirects: 0 });
-        expect(response.status()).toBe(308);
+        expect(response.status(), path).toBe(308);
         const location = new URL(response.headers().location ?? "", "http://x");
-        expect(`${location.pathname}${location.search}`).toBe(target);
+        expect(
+            `${location.pathname}${location.search}${location.hash}`,
+            path,
+        ).toBe(target);
+    }
+
+    for (const unredirected of [
+        "/tr/oz-tuketim/",
+        "/tr/dengesizlik-maliyeti/",
+    ]) {
+        const response = await request.get(unredirected, { maxRedirects: 0 });
+        expect(response.status(), unredirected).toBe(404);
     }
 });

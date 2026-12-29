@@ -499,16 +499,68 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
     await expect(
         page.getByRole("heading", { name: "Sayfa bulunamadı", exact: true }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("link", { name: "Go to the homepage", exact: true }),
-    ).toHaveAttribute("href", "/");
-    await expect(
-        page.getByRole("link", { name: "Ana sayfaya git", exact: true }),
-    ).toHaveAttribute("href", "/tr/");
+    await expect(page.locator('link[href*="/solar/motion.css"]')).toHaveCount(
+        0,
+    );
+
+    const enHome = page.getByRole("link", {
+        name: "Go to the homepage",
+        exact: true,
+    });
+    const trHome = page.getByRole("link", {
+        name: "Ana sayfaya git",
+        exact: true,
+    });
+    const trGuides = page.locator("main").getByRole("link", {
+        name: "Rehberler ve hesaplayıcılar",
+        exact: true,
+    });
+    await expect(enHome).toHaveAttribute("href", "/");
+    await expect(trHome).toHaveAttribute("href", "/tr/");
+    await expect(trGuides).toHaveAttribute("href", "/tr/rehber/");
+
+    const introColor = await page
+        .locator("main p")
+        .nth(1)
+        .evaluate((el) => getComputedStyle(el).color);
+    for (const [label, link] of [
+        ["enHome", enHome],
+        ["trHome", trHome],
+        ["trGuides", trGuides],
+    ] as const) {
+        const style = await link.evaluate((el) => {
+            const s = getComputedStyle(el);
+            return {
+                color: s.color,
+                decoration: s.textDecorationLine,
+                height: el.getBoundingClientRect().height,
+            };
+        });
+        expect(style.decoration, label).toContain("underline");
+        expect(style.color, label).not.toBe(introColor);
+        expect(style.height, label).toBeGreaterThanOrEqual(44);
+    }
+    expect(await accessibilityViolations(page)).toEqual([]);
     await expect(page.locator('meta[name="robots"]').first()).toHaveAttribute(
         "content",
         /noindex/,
     );
+
+    // Under /app/, 404 keeps app-return links and omits public guide link.
+    const appResponse = await page.goto("/app/no-such-page/");
+    expect(appResponse?.status()).toBe(404);
+    await expect(
+        page.getByRole("link", { name: "Go to the app", exact: true }),
+    ).toHaveAttribute("href", "/app/");
+    await expect(
+        page.getByRole("link", { name: "Uygulamaya git", exact: true }),
+    ).toHaveAttribute("href", "/app/");
+    await expect(
+        page.locator("main").getByRole("link", {
+            name: "Rehberler ve hesaplayıcılar",
+            exact: true,
+        }),
+    ).toHaveCount(0);
 });
 
 function retentionPeriods() {

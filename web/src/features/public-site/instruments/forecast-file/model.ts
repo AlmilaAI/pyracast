@@ -920,10 +920,14 @@ function checkDecimalOrExact(
         matchedCount: ctx.expectedHours.length,
         headline: ctx.headerRowDetected
             ? "Başlık satırı veri alanına yapıştırılmış"
-            : "24 saatin 24'ü bire bir eşleşti",
+            : ctx.multiColumnExtracted
+              ? "Son sütun örnek tahmin sütunuyla 24/24 eşleşti"
+              : "Örnek tahmin sütunu 24/24 bire bir eşleşti",
         detail: ctx.headerRowDetected
             ? `Başlık satırı («${ctx.headerRowDetected}») çıkarıldığında 24 saatin 24'ü eşleşiyor (toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh). Şablonunuza yalnız 24 sayısal satır yapıştırın.`
-            : `Yapıştırılan 24 saatlik değer Pyracast örnek sütunuyla bire bir eşleşti (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh).`,
+            : ctx.multiColumnExtracted
+              ? `Çok sütunlu yapıştırmada yalnız son sütun kontrol edildi; 24 saatlik değer Pyracast örnek tahmin sütunuyla bire bir eşleşti (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh). Diğer sütunlar karşılaştırılmadı.`
+              : `Yapıştırılan 24 saatlik değer Pyracast örnek tahmin sütunuyla bire bir eşleşti (günlük toplam ${SAMPLE_PLANT.dailyTotalLabelTr} MWh).`,
         needsLocaleConfirmation: false,
         ambiguousExample: null,
     });

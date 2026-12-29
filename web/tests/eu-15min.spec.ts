@@ -369,6 +369,17 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
     await expect(page.getByTestId("quarter-abs-error")).toHaveText("3.0 MWh");
     await expect(page.getByTestId("quarter-0-mwh")).toHaveText("2.2 MWh");
 
+    // Mobile 390px quarter-hour sliders expose at least a 44px touch target height.
+    for (const index of [0, 1, 2, 3]) {
+        const sliderBox = (await page
+            .locator(`input[type="range"][name="quarter-${index}"]`)
+            .boundingBox())!;
+        expect(
+            sliderBox.height,
+            `quarter-${index} slider height on 390px mobile`,
+        ).toBeGreaterThanOrEqual(44);
+    }
+
     // Toggle Hourly average <-> Four 15-min quarters
     await page
         .getByRole("button", { name: "Hourly average (6.0 MWh)" })
@@ -505,6 +516,11 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
             `a11y violations at ${width}px`,
         ).toEqual([]);
         await expect(page.getByTestId("eeg-2027-note")).toBeVisible();
+        const q0Box = (await page
+            .locator('input[type="range"][name="quarter-0"]')
+            .boundingBox())!;
+        if (width === 390) expect(q0Box.height).toBeGreaterThanOrEqual(44);
+        else expect(q0Box.height).toBe(36);
     }
 
     await page.emulateMedia({ colorScheme: "dark" });

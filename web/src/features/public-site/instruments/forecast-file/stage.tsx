@@ -41,7 +41,7 @@ type ShareState =
 
 const STATUS_BADGE: Record<ValidationStatus, string> = {
     empty: "Hazır",
-    exact: "✓ 24/24 eşleşti",
+    exact: "✓ Örnek sütun 24/24",
     rounding: "~ Yuvarlama farkı",
     ambiguous: "? Yerel ayar onayı",
     mismatch: "✕ Uyumsuzluk",

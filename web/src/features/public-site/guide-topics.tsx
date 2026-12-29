@@ -3,12 +3,19 @@
 import { useState } from "react";
 import { GuideCover, type GuideCoverStem } from "./guide-cover";
 import styles from "./guide-index.module.css";
+import { normalizeTurkishSearch } from "./turkish-search";
 
 export type EditorialCard = {
     stem: GuideCoverStem;
     eyebrow: string;
     title: string;
     summary: string;
+    href: string;
+    keywords: string;
+};
+
+export type CalculatorLink = {
+    label: string;
     href: string;
     keywords: string;
 };
@@ -20,19 +27,28 @@ export type Topic = {
 };
 
 export function GuideTopics({
+    calculators = [],
     featured = [],
     topics,
 }: {
+    calculators?: CalculatorLink[];
     featured?: EditorialCard[];
     topics: Topic[];
 }) {
     const [typed, setTyped] = useState("");
-    const query = typed.trim().toLocaleLowerCase("tr");
+    const query = normalizeTurkishSearch(typed);
+    const visibleCalculators = query
+        ? calculators.filter((item) =>
+              normalizeTurkishSearch(`${item.label} ${item.keywords}`).includes(
+                  query,
+              ),
+          )
+        : calculators;
     const visibleCards = query
         ? featured.filter((card) =>
-              `${card.eyebrow} ${card.title} ${card.summary} ${card.keywords}`
-                  .toLocaleLowerCase("tr")
-                  .includes(query),
+              normalizeTurkishSearch(
+                  `${card.eyebrow} ${card.title} ${card.summary} ${card.keywords}`,
+              ).includes(query),
           )
         : featured;
     const groups = query
@@ -40,14 +56,15 @@ export function GuideTopics({
               .map((group) => ({
                   ...group,
                   entries: group.entries.filter(({ type, question }) =>
-                      `${group.title} ${type} ${question}`
-                          .toLocaleLowerCase("tr")
-                          .includes(query),
+                      normalizeTurkishSearch(
+                          `${group.title} ${type} ${question}`,
+                      ).includes(query),
                   ),
               }))
               .filter((group) => group.entries.length)
         : topics;
     const hasSearch =
+        calculators.length > 0 ||
         featured.length > 0 ||
         topics.some((group) => group.entries.length > 8) ||
         topics.length > 1;
@@ -61,19 +78,50 @@ export function GuideTopics({
                         id="guide-search"
                         name="q"
                         type="search"
+                        placeholder="Örn. KGÜP, KÜPST, öz tüketim, arıza"
                         value={typed}
                         onChange={(event) => setTyped(event.target.value)}
                     />
                 </label>
             ) : null}
-            {!visibleCards.length && !groups.length && (
-                <p
-                    role="status"
-                    className={styles.empty}
-                    data-testid="guide-search-empty"
+            {!visibleCalculators.length &&
+                !visibleCards.length &&
+                !groups.length && (
+                    <p
+                        role="status"
+                        className={styles.empty}
+                        data-testid="guide-search-empty"
+                    >
+                        Bu aramayla eşleşen bir rehber veya soru yok.
+                    </p>
+                )}
+            {visibleCalculators.length > 0 && (
+                <section
+                    id="hesaplayicilar"
+                    className={styles.calculators}
+                    aria-labelledby="hesaplayicilar-heading"
+                    data-testid="guide-calculators-strip"
                 >
-                    Bu aramayla eşleşen bir rehber veya soru yok.
-                </p>
+                    <h2
+                        id="hesaplayicilar-heading"
+                        className={styles.calculatorsHeading}
+                    >
+                        Hesaplayıcılar
+                    </h2>
+                    <ul className={styles.calculatorsList}>
+                        {visibleCalculators.map((item) => (
+                            <li key={item.href}>
+                                <a
+                                    href={item.href}
+                                    className={styles.calculatorLink}
+                                >
+                                    {item.label}
+                                    <span aria-hidden="true">→</span>
+                                </a>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
             )}
             {visibleCards.length > 0 && (
                 <section

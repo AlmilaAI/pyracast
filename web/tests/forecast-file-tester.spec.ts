@@ -223,11 +223,12 @@ test("model enforces planColumn contract and diagnoses every paste-back failure 
     );
     expect(buildPlanColumn(missingNight)?.split("\n")[2]).toBe("0,000");
 
-    // Exact 24/24 round-trip match.
+    // Exact 24/24 round-trip match clarifies explicitly that the sample forecast column matched.
     const exact = validatePastedColumn(`${SAMPLE_PLAN_COLUMN}\r\n`);
     expect(exact.status).toBe("exact");
     expect(exact.primaryIssue).toBe("exact");
     expect(exact.matchedCount).toBe(24);
+    expect(exact.headline).toContain("Örnek tahmin sütunu");
     expect(exact.needsLocaleConfirmation).toBe(false);
     expect(exact.diffs).toEqual([]);
 
@@ -355,13 +356,26 @@ test("model enforces planColumn contract and diagnoses every paste-back failure 
     expect(withNegative.primaryIssue).toBe("negative_value");
     expect(withNegative.detail).toContain("10:00");
 
-    // Multi-column TSV paste extracts the MWh column cleanly.
+    // Multi-column TSV paste extracts the MWh column cleanly and clarifies in headline that only the last column matched the sample.
     const tsv = SAMPLE_HOURS.map((h) => `${h.clock}\t${h.formattedTr}`).join(
         "\n",
     );
     const tsvResult = validatePastedColumn(tsv);
     expect(tsvResult.status).toBe("exact");
     expect(tsvResult.multiColumnExtracted).toBe(true);
+    expect(tsvResult.headline).toContain("örnek tahmin");
+    expect(tsvResult.headline).toContain("Son sütun");
+
+    // 24 zeros in column 1 + sample forecast in column 2 must not return a generic unqualified 24/24 match headline.
+    const zerosAndSample = SAMPLE_HOURS.map(
+        (h) => `0,000\t${h.formattedTr}`,
+    ).join("\n");
+    const zerosResult = validatePastedColumn(zerosAndSample);
+    expect(zerosResult.status).toBe("exact");
+    expect(zerosResult.multiColumnExtracted).toBe(true);
+    expect(zerosResult.headline).toContain("Son sütun");
+    expect(zerosResult.headline).toContain("örnek tahmin");
+    expect(zerosResult.detail).toContain("Diğer sütunlar karşılaştırılmadı");
 
     // P1 regression: kWh unit suffix must NEVER validate as exact.
     const kwhSuffix = validatePastedColumn(
@@ -583,10 +597,23 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
         name: "Yapıştırma doğrulama sonucu",
     });
 
-    // 2. Exact round-trip match.
+    // 2. Exact round-trip match clarifies explicitly that the sample forecast column matched.
     await textarea.fill(SAMPLE_PLAN_COLUMN);
     await expect(verdict).toHaveAttribute("data-status", "exact");
-    await expect(verdict).toContainText("24 saatin 24'ü bire bir eşleşti");
+    await expect(verdict).toContainText(
+        "Örnek tahmin sütunu 24/24 bire bir eşleşti",
+    );
+
+    // 2b. Two-column paste (24 zeros in col 1 + sample forecast in col 2) clarifies only last column matched.
+    const zerosAndSample = SAMPLE_HOURS.map(
+        (h) => `0,000\t${h.formattedTr}`,
+    ).join("\n");
+    await textarea.fill(zerosAndSample);
+    await expect(verdict).toHaveAttribute("data-status", "exact");
+    await expect(verdict).toContainText(
+        "Son sütun örnek tahmin sütunuyla 24/24 eşleşti",
+    );
+    await expect(verdict).toContainText("Diğer sütunlar karşılaştırılmadı");
 
     // 3. Single-row comma/dot swap via quick-case button + explicit locale confirmation.
     await page.getByRole("button", { name: "Ondalık hatasını dene" }).click();
