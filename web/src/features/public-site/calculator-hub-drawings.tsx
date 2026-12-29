@@ -32,9 +32,7 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
     const moneyTop = axisY + 26;
     const moneyHeight = 84;
     const barH = (amount: number) =>
-        amount > 0
-            ? Math.max(2, r1((amount / moneyTopTick) * moneyHeight))
-            : 0;
+        amount > 0 ? Math.max(2, r1((amount / moneyTopTick) * moneyHeight)) : 0;
     const imbH = barH(imb);
     const kupstH = barH(kupst);
 
@@ -280,84 +278,77 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
     );
 }
 
-export function KgupMiniDrawing({ kgup }: { kgup: KgupHubAnswer }) {
-    if (!kgup.available || !kgup.hours.length) {
-        return (
-            <svg
-                className={styles.miniSvg}
-                viewBox="0 0 216 84"
-                aria-hidden="true"
-            >
-                <line
-                    x1="8"
-                    y1="64"
-                    x2="208"
-                    y2="64"
-                    stroke="var(--forest)"
-                    strokeWidth="1.5"
-                />
-                <text
-                    x="108"
-                    y="40"
-                    textAnchor="middle"
-                    className={styles.svgMuted}
-                >
-                    Piyasa saatleri bilinmiyor
-                </text>
-            </svg>
-        );
-    }
-    const { hours, hour: activeHour, at, sunny } = kgup;
-    const count = hours.length;
+type ColumnLook = "open" | "plan" | "shut" | "pale";
+
+// The day columns of the KGÜP and outage pages: full while sale and plan are
+// open, half while only the plan is, empty once both are closed.
+function DayColumns({
+    columns,
+    labelled,
+    mark,
+}: {
+    columns: readonly { hour: number; look: ColumnLook }[];
+    labelled: number;
+    mark?: { minute: number; text?: string };
+}) {
+    const count = columns.length;
     const left = 10;
     const right = 206;
     const baseY = 64;
     const maxH = 44;
-    const slotW = (right - left) / count;
-    const barW = Math.max(6, slotW - 3.5);
-    const firstMin = sunny[0]! * 60;
-    const lastMin = (sunny.at(-1)! + 1) * 60;
-    const nowRatio = (at - firstMin) / Math.max(1, lastMin - firstMin);
-    const showNow = nowRatio > 0 && nowRatio < 1;
-    const nowX = r1(left + nowRatio * (right - left));
-
+    const slot = (right - left) / count;
+    const width = r1(Math.max(6, slot - 3.5));
+    const first = columns[0]!.hour;
+    const last = columns.at(-1)!.hour;
+    const at = mark && (mark.minute / 60 - first) / count;
+    const markX =
+        at !== undefined && at > 0 && at < 1
+            ? r1(left + at * (right - left))
+            : null;
     return (
         <svg className={styles.miniSvg} viewBox="0 0 216 84" aria-hidden="true">
-            {hours.map(({ id, sale, plan }, index) => {
-                const mid = (index + 0.5) / count;
-                const h = r1(maxH * (0.22 + 0.78 * Math.sin(Math.PI * mid)));
-                const x = r1(left + index * slotW + (slotW - barW) / 2);
-                const y = r1(baseY - h);
-                const isActive = id === activeHour;
-                const fill = sale
-                    ? "var(--accent)"
-                    : plan
-                      ? "var(--amber)"
-                      : "var(--olive-163)";
+            {columns.map(({ hour, look }, index) => {
+                const height = r1(
+                    maxH *
+                        (0.16 +
+                            0.84 * Math.sin((Math.PI * (index + 0.5)) / count)),
+                );
+                const x = r1(left + index * slot + (slot - width) / 2);
+                const filled = look === "plan" ? 0.5 : look === "shut" ? 0 : 1;
+                const colour =
+                    look === "pale" ? "var(--green-247)" : "var(--accent)";
                 return (
-                    <g key={id}>
+                    <g key={hour}>
                         <rect
                             x={x}
-                            y={y}
-                            width={r1(barW)}
-                            height={h}
-                            rx="1.5"
-                            fill={fill}
-                            stroke={isActive ? "var(--forest)" : "none"}
-                            strokeWidth={isActive ? "1.8" : undefined}
+                            y={r1(baseY - height)}
+                            width={width}
+                            height={height}
+                            fill="var(--white)"
+                            stroke={colour}
+                            strokeWidth="1.2"
                         />
-                        {(isActive || index === 0 || index === count - 1) && (
+                        <rect
+                            x={x}
+                            y={r1(baseY - height * filled)}
+                            width={width}
+                            height={r1(height * filled)}
+                            fill={colour}
+                        />
+                        {(hour === labelled ||
+                            (hour === first && labelled > first + 1) ||
+                            (hour === last && labelled < last - 1)) && (
                             <text
-                                x={r1(x + barW / 2)}
+                                x={r1(x + width / 2)}
                                 y="77"
                                 textAnchor="middle"
                                 className={
-                                    isActive
+                                    hour === labelled
                                         ? styles.svgStrong
                                         : styles.svgMuted
                                 }
                             >
-                                {String(id).padStart(2, "0")}
+                                {String(hour).padStart(2, "0")}
                             </text>
                         )}
                     </g>
@@ -371,146 +362,65 @@ export function KgupMiniDrawing({ kgup }: { kgup: KgupHubAnswer }) {
                 stroke="var(--forest)"
                 strokeWidth="1.5"
             />
-            {showNow && (
+            {markX !== null && (
                 <>
                     <line
-                        x1={nowX}
-                        y1="10"
-                        x2={nowX}
+                        x1={markX}
+                        y1="16"
+                        x2={markX}
                         y2={baseY}
                         stroke="var(--forest)"
-                        strokeWidth="1.5"
+                        strokeWidth="1.6"
                         strokeDasharray="3 2"
                     />
-                    <circle cx={nowX} cy="10" r="3" fill="var(--forest)" />
+                    <circle cx={markX} cy="16" r="3.2" fill="var(--forest)" />
+                    {mark?.text && (
+                        <text
+                            x={markX}
+                            y="11"
+                            textAnchor="middle"
+                            className={styles.svgStrong}
+                        >
+                            {mark.text}
+                        </text>
+                    )}
                 </>
             )}
         </svg>
     );
 }
 
-export function OutageMiniDrawing({ outage }: { outage: OutageHubAnswer }) {
-    const hours = outage.daylightHours;
-    const count = hours.length;
-    const left = 10;
-    const right = 206;
-    const baseY = 64;
-    const maxH = 44;
-    const maxMw = 40;
-    const slotW = (right - left) / count;
-    const barW = Math.max(6, slotW - 3.5);
-    const firstHour = hours[0]!.hour;
-    const clockX =
-        outage.deadlineHour !== null
-            ? r1(
-                  left +
-                      ((outage.deadlineHour - firstHour) / count) *
-                          (right - left),
-              )
-            : null;
-
+export function KgupMiniDrawing({ kgup }: { kgup: KgupHubAnswer }) {
+    if (!kgup.available || !kgup.hours.length) return null;
     return (
-        <svg className={styles.miniSvg} viewBox="0 0 216 84" aria-hidden="true">
-            <defs>
-                <pattern
-                    id="hub-outage-hatch"
-                    width="5"
-                    height="5"
-                    patternUnits="userSpaceOnUse"
-                    patternTransform="rotate(-45)"
-                >
-                    <rect width="5" height="5" fill="var(--amber-65)" />
-                    <line
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="5"
-                        stroke="var(--amber-684)"
-                        strokeWidth="1.8"
-                    />
-                </pattern>
-            </defs>
-            {hours.map((item, index) => {
-                const preH = r1((item.preFaultMw / maxMw) * maxH);
-                const remH = r1((item.remainingMw / maxMw) * maxH);
-                const x = r1(left + index * slotW + (slotW - barW) / 2);
-                const yPre = r1(baseY - preH);
-                const yRem = r1(baseY - remH);
-                const lossH = Math.max(0, r1(preH - remH));
-                return (
-                    <g key={item.hour}>
-                        <rect
-                            x={x}
-                            y={yRem}
-                            width={r1(barW)}
-                            height={remH}
-                            rx="1"
-                            fill={
-                                item.affected
-                                    ? "var(--accent)"
-                                    : "var(--green-247)"
-                            }
-                        />
-                        {item.affected && lossH > 0.5 && (
-                            <rect
-                                x={x}
-                                y={yPre}
-                                width={r1(barW)}
-                                height={lossH}
-                                fill="url(#hub-outage-hatch)"
-                                stroke="var(--amber-684)"
-                                strokeWidth="1"
-                                strokeDasharray="2 1.5"
-                            />
-                        )}
-                    </g>
-                );
-            })}
-            <line
-                x1={left - 2}
-                y1={baseY}
-                x2={right + 2}
-                y2={baseY}
-                stroke="var(--forest)"
-                strokeWidth="1.5"
-            />
-            {clockX !== null && outage.deadlineClock && (
-                <>
-                    <line
-                        x1={clockX}
-                        y1="16"
-                        x2={clockX}
-                        y2={baseY}
-                        stroke="var(--forest)"
-                        strokeWidth="1.6"
-                        strokeDasharray="3 2"
-                    />
-                    <circle cx={clockX} cy="16" r="3.2" fill="var(--forest)" />
-                    <text
-                        x={clockX}
-                        y="11"
-                        textAnchor="middle"
-                        className={styles.svgStrong}
-                    >
-                        {outage.deadlineClock}
-                    </text>
-                </>
-            )}
-            <text x={left} y="77" className={styles.svgMuted}>
-                06
-            </text>
-            <text
-                x={r1((left + right) / 2)}
-                y="77"
-                textAnchor="middle"
-                className={styles.svgMuted}
-            >
-                12
-            </text>
-            <text x={right} y="77" textAnchor="end" className={styles.svgMuted}>
-                19
-            </text>
-        </svg>
+        <DayColumns
+            columns={kgup.hours.map(({ id, sale, plan }) => ({
+                hour: id,
+                look: sale ? "open" : plan ? "plan" : "shut",
+            }))}
+            labelled={kgup.hour}
+            mark={{ minute: kgup.at }}
+        />
+    );
+}
+
+export function OutageMiniDrawing({ outage }: { outage: OutageHubAnswer }) {
+    if (!outage.available) return null;
+    return (
+        <DayColumns
+            columns={outage.hours.map(({ hour, affected, state }) => ({
+                hour,
+                look: !affected
+                    ? "pale"
+                    : state === "sale_and_plan"
+                      ? "open"
+                      : state === "plan_only"
+                        ? "plan"
+                        : "shut",
+            }))}
+            labelled={outage.firstSaleHour}
+            mark={{ minute: outage.deadlineMin, text: outage.deadlineClock }}
+        />
     );
 }
 

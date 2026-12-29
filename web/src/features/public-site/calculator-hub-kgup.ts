@@ -14,7 +14,6 @@ export type KgupHubAnswer =
           tomorrow: boolean;
           hour: number;
           at: number;
-          sunny: readonly number[];
           hours: readonly { id: number; sale: boolean; plan: boolean }[];
       }
     | {
@@ -45,7 +44,6 @@ export function computeKgupHubAnswer(
         tomorrow: view.tomorrow,
         hour: view.hour,
         at: view.at,
-        sunny: view.sunny,
         hours: view.hours,
     };
 }

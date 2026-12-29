@@ -21,7 +21,7 @@ import {
     DEFAULT_INPUT as OUTAGE_DEFAULT,
     evaluateOutage,
     outageRules,
-    type OutageRules,
+    type OutageEvaluation,
 } from "./instruments/outage-ripple/model";
 import {
     BASE_SOLAR_KW,
@@ -120,90 +120,43 @@ export function hubKgupGates(
     return rules ? datedGates(rules, today) : [];
 }
 
-type OutageHubHour = {
-    hour: number;
-    preFaultMw: number;
-    remainingMw: number;
-    affected: boolean;
-};
-
-export type OutageHubAnswer = {
-    available: boolean;
-    example: string;
-    answer: string;
-    deadlineClock: string | null;
-    deadlineHour: number | null;
-    daylightHours: readonly OutageHubHour[];
-};
-
-const FALLBACK_OUTAGE_RULES: Omit<OutageRules, "day" | "dbpInForce"> = {
-    offersMin: 12 * 60 + 30,
-    planMin: 15 * 60 + 30,
-    intradayOpenMin: 18 * 60,
-    intradayGate: 60,
-    planGate: 30,
-    dbpWindowMin: 60,
-    dbpPlantMw: 30,
-    dbpPortfolioMw: 50,
-    dbpStartDay: "2027-01-01",
-};
+export type OutageHubAnswer = { example: string; answer: string } & (
+    | { available: false }
+    | {
+          available: true;
+          hours: OutageEvaluation["hours"];
+          firstSaleHour: number;
+          deadlineMin: number;
+          deadlineClock: string;
+      }
+);
 
 export function hubOutageAnswer(
     rules: MarketRuleBook | null,
     today: string,
 ): OutageHubAnswer {
-    const resolved = rules ? outageRules(rules, today) : null;
-    const evaluation = evaluateOutage(
-        OUTAGE_DEFAULT,
-        resolved ?? {
-            ...FALLBACK_OUTAGE_RULES,
-            day: today,
-            dbpInForce: today >= "2027-01-01",
-        },
-    );
-    const example = `${clock(evaluation.startMin)}'te ${decimal(evaluation.lostMw)} MW kayıp`;
-    const count = evaluation.hours.length;
-    const daylightHours: OutageHubHour[] = evaluation.hours.map((item, idx) => {
-        const shape = Math.sin((Math.PI * (idx + 0.5)) / count);
-        const preFaultMw = Number((40 * (0.16 + 0.84 * shape)).toFixed(1));
-        const remainingMw = item.affected
-            ? Number((preFaultMw * 0.75).toFixed(1))
-            : preFaultMw;
-        return {
-            hour: item.hour,
-            preFaultMw,
-            remainingMw,
-            affected: item.affected,
-        };
-    });
-    if (!resolved) {
+    const { startMin, lostMw } = OUTAGE_DEFAULT;
+    const example = `${clock(startMin)}'te ${decimal(lostMw)} MW kayıp`;
+    const resolved = rules && outageRules(rules, today);
+    if (!resolved)
         return {
             available: false,
             example,
             answer: "Bu günün piyasa saatleri bilinmiyor.",
-            deadlineClock: null,
-            deadlineHour: null,
-            daylightHours,
         };
-    }
-    const firstSale = evaluation.firstSaleOpen;
-    const deadlineMin = firstSale ? firstSale.saleLimitMin : null;
-    const deadlineClock = deadlineMin !== null ? clock(deadlineMin) : null;
-    const head =
-        evaluation.seller === "aggregator"
-            ? "Toplayıcıya hemen."
-            : `DBP son ${evaluation.dbpDeadlineText}.`;
-    const tail =
-        firstSale && deadlineClock
-            ? ` ${firstSale.span} satışı için son ${deadlineClock}.`
-            : "";
+    const { hours, firstSaleOpen } = evaluateOutage(OUTAGE_DEFAULT, resolved);
+    const head = "Toplayıcıya hemen.";
+    if (!firstSaleOpen) return { available: false, example, answer: head };
+    const deadlineMin = firstSaleOpen.saleLimitMin;
+    const deadlineClock = clock(deadlineMin);
     return {
         available: true,
         example,
-        answer: `${head}${tail}`,
+        answer: `${head} ${firstSaleOpen.span} satışı için son ${deadlineClock}.`,
+        hours,
+        firstSaleHour: firstSaleOpen.hour,
+        deadlineMin,
         deadlineClock,
-        deadlineHour: deadlineMin !== null ? deadlineMin / 60 : null,
-        daylightHours,
     };
 }
 
