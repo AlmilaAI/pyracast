@@ -54,10 +54,10 @@ export const marketPages = {
         market: "TR",
         language: "tr",
         path: marketPaths.selfConsumptionCalculator,
-        updated: "2026-12-29",
-        title: "Öz tüketim ve yük kaydırma simülatörü",
+        updated: "2026-12-30",
+        title: "Öz tüketim hesaplama: yükü hangi saatte çalıştırmalı?",
         description:
-            "Güneş santraliniz üretirken hangi yükü hangi saatte çalıştırmanın şebeke çekişini (kWh) azalttığını örnek eğri üzerinde görün.",
+            "Ek yükün gücünü ve süresini girin; aynı sayaçtaki güneş üretimiyle şebekeden en az elektrik çekeceğiniz saati görün.",
     },
 } as const satisfies Record<
     string,

@@ -8,7 +8,6 @@ import {
     DEFAULT_CLOUD_DEPTH,
     DEFAULT_CLOUD_HOUR,
     DEFAULT_DC_AC_RATIO,
-    STATIC_CLEAR_SKY,
     evaluateClipping,
     formatLostEnergy,
     formatRatio,
@@ -252,18 +251,6 @@ export function hubClippingAnswer(): ClippingHubAnswer {
         DEFAULT_CLOUD_DEPTH,
         DEFAULT_CLOUD_HOUR,
     );
-    const base = STATIC_CLEAR_SKY[result.dcAcRatio];
-    const depth = result.cloudDepthPct / 100;
-    const clearDcSamples = base.clearDcMw;
-    const cloudDcSamples = clearDcSamples.map((dc, index) => {
-        const hour = 6 + index * 0.25;
-        const dist = Math.abs(hour - result.cloudHour);
-        const atten =
-            dist < 1 && result.cloudDepthPct > 0
-                ? depth * 0.5 * (1 + Math.cos(Math.PI * dist))
-                : 0;
-        return Number((dc * (1 - atten)).toFixed(3));
-    });
     const zeroLoss =
         result.lostAcEnergyMwh === 0 && !result.hasSubHundredthLoss;
     return {
@@ -275,8 +262,8 @@ export function hubClippingAnswer(): ClippingHubAnswer {
         dcAcRatio: result.dcAcRatio,
         cloudDepthPct: result.cloudDepthPct,
         cloudHour: result.cloudHour,
-        clearDcSamples,
-        cloudDcSamples,
+        clearDcSamples: result.clearDcMw,
+        cloudDcSamples: result.cloudDcMw,
         lostAcEnergyMwh: result.lostAcEnergyMwh,
     };
 }

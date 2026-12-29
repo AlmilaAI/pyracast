@@ -349,9 +349,9 @@ test("hub figures match the default figures shown on each linked calculator page
     );
     expect(hubSc).toBe("12:00–15:00 arasında");
 
-    // Clipping default matches hub (0,00 MWh == 0 MWh)
+    // Clipping default matches hub (0 MWh)
     await page.goto(clippingLabPath);
-    await expect(page.getByTestId("lost-ac-energy")).toHaveText("0,00 MWh");
+    await expect(page.getByTestId("lost-ac-energy")).toHaveText("0 MWh");
     expect(hubClip).toBe("Sayaçta kayıp 0 MWh");
 
     // Forecast file default matches hub (24 rows, 63,23 MWh)
