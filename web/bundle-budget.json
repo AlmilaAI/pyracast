@@ -1,6 +1,7 @@
 {
     "tolerancePercent": 3,
     "firstLoad": {
+        "/": 645091,
         "/tr": 645091,
         "/app": 678228,
         "/app/w/[tenantId]": 729417,

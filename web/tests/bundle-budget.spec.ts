@@ -3,7 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import realBudget from "../bundle-budget.json";
 import { budgetLimit, measure, routeBytes } from "../testing/bundle-budget";
+
+test("checked-in bundle-budget.json guards both / and /tr at the same tight ceiling", () => {
+    expect(realBudget.firstLoad["/"]).toBeDefined();
+    expect(realBudget.firstLoad["/tr"]).toBeDefined();
+    expect(realBudget.firstLoad["/"]).toBeLessThanOrEqual(
+        realBudget.firstLoad["/tr"],
+    );
+});
 
 function buildOutput(files: Record<string, string>) {
     const dist = mkdtempSync(path.join(tmpdir(), "pyracast-budget-"));
@@ -114,14 +123,16 @@ test("each chunk counts once: in a first load, in the entry of the export it reg
         "static/chunks/notes.txt": "x".repeat(500),
     });
     try {
+        expect(routeBytes(dist, "/")).toBe(105);
         expect(
             measure(dist, {
                 tolerancePercent: 10,
-                firstLoad: { "/app": 120 },
+                firstLoad: { "/": 100, "/app": 120 },
                 onDemand: { ProductionSection: 40 },
                 otherOnDemand: 60,
             }),
         ).toEqual([
+            { name: "/", bytes: 105, limit: 110 },
             { name: "/app", bytes: 123, limit: 132 },
             { name: "ProductionSection", bytes: 40, limit: 8232 },
             { name: "other on-demand chunks", bytes: 69, limit: 66 },

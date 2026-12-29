@@ -34,14 +34,17 @@ const PART_ALLOWANCE_BYTES = 8 * 1024;
 const BULK_ALLOWANCE_PERCENT = 10;
 const TEXT_PARTS = new Set(["english", "turkish"]);
 
+const normalizeRoute = (route: string) => (route === "/" ? "" : route);
+
 const pageFolder = (dist: string, route: string) =>
-    path.join(dist, "server", "app", route, "page");
+    path.join(dist, "server", "app", normalizeRoute(route), "page");
 
 // The scripts and stylesheets a modern browser loads for the route's first page: the shared
 // runtime plus the client entries of its layouts and page. Polyfills load only in browsers
 // without module support; metadata image routes are separate requests.
 function firstLoadFiles(dist: string, route: string) {
-    const page = pageFolder(dist, route);
+    const normalized = normalizeRoute(route);
+    const page = pageFolder(dist, normalized);
     const build = JSON.parse(
         readFileSync(path.join(page, "build-manifest.json"), "utf8"),
     ) as { rootMainFiles: string[] };
@@ -51,7 +54,7 @@ function firstLoadFiles(dist: string, route: string) {
         readFileSync(`${page}_client-reference-manifest.js`, "utf8"),
         registry,
     );
-    const manifest = registry.__RSC_MANIFEST?.[`${route}/page`];
+    const manifest = registry.__RSC_MANIFEST?.[`${normalized}/page`];
     if (!manifest) throw new Error(`No client manifest for ${route}.`);
     const entries = (record: Record<string, unknown[]> = {}) =>
         Object.entries(record)
