@@ -561,8 +561,6 @@ class Candidate:
             old,
             day != after,
         )
-        if not weather.runs:
-            raise WithheldError("no_target_weather")
         result = apply_day(
             past, weather, *prepared.plant_for(day), panel_dc=prepared.panel_dc_for(day)
         )
