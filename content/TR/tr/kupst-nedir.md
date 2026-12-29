@@ -6,8 +6,8 @@ description: "KÜPST bir saatin plandan sapma bedelidir. Santral türünüzü se
 market: TR
 language: tr
 published: "2026-12-25"
-updated: "2026-12-27"
-checked: "2026-12-27"
+updated: "2026-12-30"
+checked: "2026-12-30"
 sources:
   - deviationDecision
   - amendmentMarch2015
@@ -37,11 +37,18 @@ examples:
     plant: licensed
     plan: 10
     actual: 8
+    ptf: 2450
+    smf: 3200
+  floor:
+    kind: kupst
+    plant: licensed
+    plan: 10
+    actual: 8
     ptf: 610.11
     smf: 1.28
 ---
 
-KÜPST (kesinleşmiş günlük üretim/tüketim programından sapma tutarı), bir saatteki üretiminiz plandan toleransı aşacak kadar saptığında ödediğiniz tutardır. Lisanslı bir GES {example:hour.plan} planlayıp {example:hour.produced} üretirse, PTF ve SMF {rule:kupst.priceFloor}'in altındayken o saat için **{example:hour.amountExact}** öder. Fiyat sıfıra inse de tutar düşmez.
+KÜPST (kesinleşmiş günlük üretim/tüketim programından sapma tutarı), bir saatteki üretiminiz plandan toleransı aşacak kadar saptığında ödediğiniz tutardır. 10 Aralık 2026'da 12:00–13:00 arasında PTF {example:hour.dayAheadPrice@2026-12-10}, SMF {example:hour.systemMarginalPrice@2026-12-10}'ti. Lisanslı bir GES bu saatte {example:hour.plan@2026-12-10} planlayıp {example:hour.produced@2026-12-10} ürettiyse **{example:hour.amountExact@2026-12-10}** öder. İki fiyat da {rule:kupst.priceFloor}'in altına inerse bu taban fiyat kullanılır. O zaman aynı sapma **{example:floor.amountExact}** tutar. Fiyat sıfıra inse de bu tutar düşmez.
 
 ## Bir saati veya günü hesaplayın {% #hesapla role="exercise" %}
 
