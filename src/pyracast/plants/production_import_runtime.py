@@ -326,6 +326,8 @@ def _run_locked(
     run: _ImportRun,
     action: Callable[[ProductionImportJob, datetime], _ActionResult],
 ) -> bool:
+    if run.remaining_seconds() <= DATABASE_LOCK_SECONDS:
+        return False
     outcome = _locked_once(run, action, nowait=False)
     if not isinstance(outcome, _Contended):
         return _apply_outcome(run, outcome)

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta
+from threading import Event
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -32,6 +33,7 @@ from pyracast.method_forecasts.retrospective import Selection, _production_is_ar
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants import production_import_runtime as runtime
+from pyracast.plants import production_import_writes as import_writes
 from pyracast.plants.capacity import DeclareLayout, capacity_rows, current_capacity
 from pyracast.plants.models import (
     Plant,
@@ -338,7 +340,7 @@ def test_pre_approval_confirmed_file_contended_in_publish_defers_to_uploaded(
     monkeypatch: pytest.MonkeyPatch,
     change_power: bool,
 ) -> None:
-    _, _, plant, job = _setup_pre_approval_confirmed(
+    tenant, member, plant, job = _setup_pre_approval_confirmed(
         monkeypatch, change_power_before_approval=change_power
     )
     original_analyse = runtime._analyse
@@ -359,6 +361,18 @@ def test_pre_approval_confirmed_file_contended_in_publish_defers_to_uploaded(
     assert job.configuration_id == plant.current_configuration_id
     assert (job.failures, job.lease_token) == (0, None)
     assert not ProductionObservation.objects.filter(plant=plant).exists()
+
+    # Repeating confirm with the same review_version remains idempotent while deferred in UPLOADED.
+    reconfirmed = import_jobs.review_action(
+        Member(member),
+        tenant.pk,
+        plant.region_id,
+        plant.pk,
+        job.pk,
+        "confirm",
+        {"review_version": job.review_version},
+    )
+    assert (reconfirmed.pk, reconfirmed.status) == (job.pk, "uploaded")
 
     # Retrospective planning still sees the confirmed file as arriving while deferred in UPLOADED.
     facts = PlantMethodFacts.objects.filter(plant=plant).first()
@@ -507,7 +521,9 @@ def test_plant_lock_contention_releases_region_before_backoff_and_retries_nowait
 
     assert delays == [0.25]
     assert job.status == "review"
-    assert any("FOR UPDATE NOWAIT" in q["sql"] for q in queries)
+    nowait_sql = [q["sql"] for q in queries if "FOR UPDATE NOWAIT" in q["sql"]]
+    for table in ("regions_region", "plants_plant", "plants_productionimportjob"):
+        assert any(table in sql for sql in nowait_sql), table
 
 
 @pytest.mark.parametrize("contend_at", ["second_batch", "final_commit", "transient_batch"])
@@ -544,9 +560,34 @@ def test_sensor_batch_and_final_commit_contention_preserve_production_and_finish
         with short_lock_timeout():
             job = _deliver(job.pk, wait=on_wait)
 
+    expected_sensors = [
+        (
+            "light",
+            datetime(2026, 11, 1, 9, tzinfo=ZoneInfo("UTC")) + i * QUARTER,
+            15,
+            float(400 + i * 10),
+            "",
+        )
+        for i in range(4)
+    ] + [
+        (
+            "panel_temperature",
+            datetime(2026, 11, 1, 9, tzinfo=ZoneInfo("UTC")) + i * QUARTER,
+            15,
+            float(20 + i),
+            "",
+        )
+        for i in range(4)
+    ]
+
+    def saved_sensors(import_id: int | None) -> list[tuple[str, datetime, int, float, str]]:
+        rows = PlantSensorReading.objects.filter(plant=plant).order_by("quantity", "starts_at")
+        assert set(rows.values_list("production_import_id", flat=True)) == {import_id}
+        return [(r.quantity, r.starts_at, r.interval_minutes, r.value, r.mark) for r in rows]
+
     if contend_at == "transient_batch":
         assert (job.status, job.failures, job.progress["sensor_readings"]) == ("succeeded", 0, 8)
-        assert PlantSensorReading.objects.filter(plant=plant).count() == 8
+        assert saved_sensors(job.production_import_id) == expected_sensors
         assert PlantEvent.objects.filter(action="production_imported").count() == 1
         assert _finish_logs(pyracast_logs, "job_finish_recovered", job.pk) == [
             (
@@ -559,6 +600,8 @@ def test_sensor_batch_and_final_commit_contention_preserve_production_and_finish
 
     assert (job.status, job.failures, job.lease_token) == ("queued", 0, None)
     assert ProductionObservation.objects.filter(plant=plant).count() == 4
+    expected_partial = 2 if contend_at == "second_batch" else 8
+    assert PlantSensorReading.objects.filter(plant=plant).count() == expected_partial
     assert PlantEvent.objects.filter(action="production_imported").count() == 0
     assert _finish_logs(pyracast_logs, "job_finish_contended", job.pk) == [
         (
@@ -573,18 +616,21 @@ def test_sensor_batch_and_final_commit_contention_preserve_production_and_finish
     job = _deliver(job.pk)
     assert (job.status, job.failures, job.progress["sensor_readings"]) == ("succeeded", 0, 8)
     assert ProductionObservation.objects.filter(plant=plant).count() == 4
-    assert PlantSensorReading.objects.filter(plant=plant).count() == 8
+    assert saved_sensors(job.production_import_id) == expected_sensors
     assert PlantEvent.objects.filter(action="production_imported").count() == 1
 
 
+@pytest.mark.parametrize("persists", [True, False])
 def test_validation_error_recovery_contention_defers_and_stops_on_redelivery(
     monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
+    persists: bool,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     job = _deliver(_upload(system, plant).pk)
     _confirm(system, plant, job)
     original_lock = import_jobs.lock_job
+    original_commit = import_writes.commit_chunk
     lock_calls = 0
 
     with ExitStack() as locks:
@@ -619,9 +665,15 @@ def test_validation_error_recovery_contention_defers_and_stops_on_redelivery(
     ]
 
     monkeypatch.setattr(runtime, "lock_job", original_lock)
+    if not persists:
+        monkeypatch.setattr(runtime, "commit_chunk", original_commit)
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
     job = _deliver(job.pk)
-    assert (job.status, job.stop_reason, job.failures) == ("stopped", "revisions_changed", 0)
+    if persists:
+        assert (job.status, job.stop_reason, job.failures) == ("stopped", "revisions_changed", 0)
+    else:
+        assert (job.status, job.stop_reason, job.failures) == ("succeeded", "", 0)
+        assert ProductionObservation.objects.filter(plant=plant).count() == 1
 
 
 @pytest.mark.parametrize("stage", ["analysing", "writing"])
@@ -919,37 +971,126 @@ def test_actor_budget_stops_retries_before_statement_margin(
     ]
 
 
-def test_actor_time_limit_nearly_spent_skips_defer_transaction(
+def test_locked_job_row_alone_reaches_job_lock_and_falls_back_to_lease_expiry(
     monkeypatch: pytest.MonkeyPatch,
     pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     job = _upload(system, plant)
     original_analyse = runtime._analyse
-    clock = [0.0]
-    delays: list[float] = []
-    monkeypatch.setattr(runtime, "monotonic", lambda: clock[0])
 
     with ExitStack() as locks:
 
-        def leave_one_second_and_lock(current: ProductionImportJob) -> Any:
+        def hold_job_row_only(current: ProductionImportJob) -> Any:
             result = original_analyse(current)
-            clock[0] = TIME_LIMIT.total_seconds() - 1.0
-            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
+            locks.enter_context(row_locked_elsewhere(ProductionImportJob, job.pk))
             return result
 
-        monkeypatch.setattr(runtime, "_analyse", leave_one_second_and_lock)
+        monkeypatch.setattr(runtime, "_analyse", hold_job_row_only)
         with short_lock_timeout(), CaptureQueriesContext(connection) as queries:
-            job = _deliver(job.pk, wait=delays.append)
+            job = _deliver(job.pk)
 
-    assert delays == []
-    assert not any("FOR UPDATE SKIP LOCKED" in q["sql"] for q in queries)
-    assert (job.status, job.failures) == ("analysing", 0)
-    assert job.lease_token is not None
+        assert (job.status, job.failures) == ("analysing", 0)
+        assert job.lease_token is not None
+        assert job.lease_expires_at is not None
+        expires_at = job.lease_expires_at
+
+    # Region and Plant were unlocked, so lock_job reached ProductionImportJob FOR UPDATE NOWAIT
+    # on retries before _defer_contended skipped the locked job row via SKIP LOCKED.
+    assert any(
+        "plants_productionimportjob" in q["sql"] and "FOR UPDATE NOWAIT" in q["sql"]
+        for q in queries
+    )
+    assert any(
+        "plants_productionimportjob" in q["sql"] and "FOR UPDATE SKIP LOCKED" in q["sql"]
+        for q in queries
+    )
     assert _finish_logs(pyracast_logs, "job_finish_contended", job.pk) == [
         (
             logging.WARNING,
             f"job_finish_contended kind=production_import job_id={job.pk} "
+            "error_type=LockNotAvailable retries=2 outcome=lease_fallback",
+        )
+    ]
+
+    monkeypatch.setattr(runtime, "_analyse", original_analyse)
+    monkeypatch.setattr(timezone, "now", lambda: expires_at)
+    job = _deliver(job.pk)
+    assert (job.status, job.failures, job.lease_token) == ("review", 1, None)
+
+
+def test_actor_time_limit_nearly_spent_skips_initial_lock_and_defer_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    # Case 1: <= DATABASE_LOCK_SECONDS remaining before _run_locked even starts skips the initial
+    # lock attempt completely (zero FOR UPDATE queries after claim).
+    system, plant = make_plant(monkeypatch, label="budget-entry")
+    job = _upload(system, plant)
+    original_analyse = runtime._analyse
+    clock = [0.0]
+    delays: list[float] = []
+    monkeypatch.setattr(runtime, "monotonic", lambda: clock[0])
+
+    def leave_one_second(current: ProductionImportJob) -> Any:
+        result = original_analyse(current)
+        clock[0] = TIME_LIMIT.total_seconds() - 1.0
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime, "_analyse", leave_one_second)
+        with CaptureQueriesContext(connection) as queries:
+            job = _deliver(job.pk, wait=delays.append)
+
+    assert delays == []
+    # Only claim_import's own FOR UPDATE queries ran; no post-claim lock or SKIP LOCKED ran.
+    assert not any("FOR UPDATE SKIP LOCKED" in q["sql"] for q in queries)
+    assert not any("FOR UPDATE NOWAIT" in q["sql"] for q in queries)
+    assert (job.status, job.failures) == ("analysing", 0)
+    assert job.lease_token is not None
+
+    # Case 2: 6s remain before initial lock; a 5s lock timeout leaves 1s <= DATABASE_LOCK_SECONDS,
+    # so retries AND _defer_contended are skipped and lease_fallback is logged.
+    system2, plant2 = make_plant(monkeypatch, label="budget-midlock")
+    job2 = _upload(system2, plant2)
+    clock[0] = 0.0
+    original_lock = import_jobs.lock_job
+    lock_calls = 0
+
+    with ExitStack() as locks:
+
+        def leave_six_seconds_and_lock(current: ProductionImportJob) -> Any:
+            result = original_analyse(current)
+            clock[0] = TIME_LIMIT.total_seconds() - 6.0
+            locks.enter_context(row_locked_elsewhere(Region, system2.region.pk))
+            return result
+
+        def simulate_five_second_wait(
+            job_id: int, *, nowait: bool = False
+        ) -> ProductionImportJob | None:
+            nonlocal lock_calls
+            lock_calls += 1
+            try:
+                return original_lock(job_id, nowait=nowait)
+            except OperationalError:
+                if lock_calls == 2:
+                    clock[0] += 5.0
+                raise
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime, "_analyse", leave_six_seconds_and_lock)
+            patch.setattr(runtime, "lock_job", simulate_five_second_wait)
+            with short_lock_timeout(), CaptureQueriesContext(connection) as queries2:
+                job2 = _deliver(job2.pk, wait=delays.append)
+
+    assert delays == []
+    assert not any("FOR UPDATE SKIP LOCKED" in q["sql"] for q in queries2)
+    assert (job2.status, job2.failures) == ("analysing", 0)
+    assert job2.lease_token is not None
+    assert _finish_logs(pyracast_logs, "job_finish_contended", job2.pk) == [
+        (
+            logging.WARNING,
+            f"job_finish_contended kind=production_import job_id={job2.pk} "
             "error_type=LockNotAvailable retries=0 outcome=lease_fallback",
         )
     ]
@@ -985,9 +1126,16 @@ def test_rolling_lease_renewal_across_chunks_tracks_renewed_lease_and_fixed_acto
                 clock[0] = 10.0
             elif lock_calls == 3:
                 # Before chunk 2, wall clock passes the ORIGINAL lease expiry (+310s),
-                # which is still 190s before the RENEWED lease (+500s); actor clock is only 20s.
+                # still 190s before the RENEWED lease (+500s); actor clock is 20s -> retries OK.
                 now[0] = NOW + timedelta(seconds=310)
                 clock[0] = 20.0
+                locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
+            elif lock_calls == 5:
+                # Before chunk 3 (after chunk 2 renewed lease to +610s), actor clock reaches 200s
+                # (only 10s left of fixed 210s actor deadline despite 290s left on renewed lease).
+                # Retries must be skipped and the chunk must defer cleanly.
+                now[0] = NOW + timedelta(seconds=320)
+                clock[0] = 200.0
                 locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
             return original_lock(job_id, nowait=nowait)
 
@@ -1000,7 +1148,7 @@ def test_rolling_lease_renewal_across_chunks_tracks_renewed_lease_and_fixed_acto
             job = _deliver(job.pk, wait=release_on_retry)
 
     assert delays == [0.25]
-    assert (job.status, job.failures, job.progress["written"]) == ("succeeded", 0, 15)
+    assert (job.status, job.failures, job.progress["written"]) == ("queued", 0, 14)
     assert _finish_logs(pyracast_logs, "job_finish_recovered", job.pk) == [
         (
             logging.INFO,
@@ -1008,6 +1156,72 @@ def test_rolling_lease_renewal_across_chunks_tracks_renewed_lease_and_fixed_acto
             "error_type=LockNotAvailable retries=1",
         )
     ]
+    assert _finish_logs(pyracast_logs, "job_finish_contended", job.pk) == [
+        (
+            logging.WARNING,
+            f"job_finish_contended kind=production_import job_id={job.pk} "
+            "error_type=LockNotAvailable retries=0 outcome=deferred",
+        )
+    ]
+
+
+def test_real_postgresql_deadlock_between_region_and_plant_completes_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    job = _upload(system, plant)
+    original_analyse = runtime._analyse
+    original_lock = import_jobs.lock_job
+    peer_locked_plant = Event()
+    worker_locked_region = Event()
+    peer_finished = Event()
+    lock_calls = 0
+
+    def reverse_order_peer() -> None:
+        try:
+            with transaction.atomic():
+                Plant.objects.select_for_update().get(pk=plant.pk)
+                peer_locked_plant.set()
+                assert worker_locked_region.wait(timeout=10)
+                # Lock Region AFTER Plant to form a real lock cycle with lock_job (Region -> Plant).
+                Region.objects.select_for_update().get(pk=system.region.pk)
+        except OperationalError as error:
+            if not isinstance(error.__cause__, psycopg.errors.DeadlockDetected):
+                raise
+        finally:
+            connections.close_all()
+            peer_finished.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        peer_future: list[Any] = []
+
+        def start_peer_after_claim(current: ProductionImportJob) -> Any:
+            result = original_analyse(current)
+            peer_future.append(pool.submit(reverse_order_peer))
+            assert peer_locked_plant.wait(timeout=10)
+            return result
+
+        def coordinate_lock(job_id: int, *, nowait: bool = False) -> ProductionImportJob | None:
+            nonlocal lock_calls
+            lock_calls += 1
+            if lock_calls == 2:
+                # Hold Region first, then signal peer to request Region while holding Plant.
+                Region.objects.select_for_update().get(pk=system.region.pk)
+                worker_locked_region.set()
+            return original_lock(job_id, nowait=nowait)
+
+        monkeypatch.setattr(runtime, "_analyse", start_peer_after_claim)
+        monkeypatch.setattr(runtime, "lock_job", coordinate_lock)
+        job = _deliver(job.pk, wait=lambda _: assert_event(peer_finished))
+        peer_future[0].result(timeout=20)
+
+    # Regardless of which backend PostgreSQL selected as deadlock victim, the worker recovered
+    # in a clean transaction and completed the review without unhandled errors.
+    assert (job.status, job.failures, job.lease_token) == ("review", 0, None)
+
+
+def assert_event(event: Event) -> None:
+    assert event.wait(timeout=10)
 
 
 def test_deadlock_during_lock_acquisition_recovers_on_retry(

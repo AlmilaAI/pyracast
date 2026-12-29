@@ -281,10 +281,12 @@ def review_action(
             if job.status == Status.CANCELLED:
                 return job
         elif job.review_version == values["review_version"]:
-            if action == "confirm" and job.status in (
-                Status.QUEUED,
-                Status.WRITING,
-                Status.SUCCEEDED,
+            if action == "confirm" and (
+                job.status in (Status.QUEUED, Status.WRITING, Status.SUCCEEDED)
+                or (
+                    job.status in (Status.UPLOADED, Status.ANALYSING)
+                    and job.confirmed_at is not None
+                )
             ):
                 return job
             if job.status == Status.REVIEW and not stop_if_changed(job, now):
