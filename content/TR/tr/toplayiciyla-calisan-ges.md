@@ -33,7 +33,7 @@ sources:
     - epiasIntradayProcess
     - epiasIntradayGate
 cover:
-    url: "/content-media/toplayici-kapak.png"
+    url: "/guides/toplayici-ges-kapak-1344.jpg"
     alt: "Toplayıcıyla çalışan güneş santrali: sözleşme, toplu KÜPST, dengesizlik ve DBP sorumluluğu."
 topic:
     id: "toplayici"

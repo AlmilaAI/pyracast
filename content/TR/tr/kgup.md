@@ -23,7 +23,7 @@ sources:
   - deviationDecision
   - imbalanceCoefficientsDecision
 cover:
-  url: "/content-media/kgup-kapak.webp"
+  url: "/guides/kgup-kapak-1344.jpg"
   alt: "KGÜP ve gün öncesi üretim planı: saatlik güneş enerjisi planlama hassasiyeti."
 topic:
   id: "kgup"
