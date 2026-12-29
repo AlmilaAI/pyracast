@@ -141,6 +141,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "current_clock_pin",
         },
         "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
+        "platform_admin/trial_adoption.py": {"issued_forecasts"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
     reads = set()
