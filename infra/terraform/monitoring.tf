@@ -283,7 +283,7 @@ resource "google_logging_metric" "unhandled_errors" {
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
     "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher)-[0-9]+$\"",
-    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request ([{]\\\"message\\\": \\\")?Internal Server Error|dramatiq[.]|gunicorn[.]error ([{]\\\"message\\\": \\\")?Worker |pyracast[.]accounts[.]audit ([{]\\\"event\\\": \\\")?security_line_failed)\"",
+    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request ([{]\\\"message\\\": \\\")?Internal Server Error|dramatiq[.]|gunicorn[.]error ([{]\\\"message\\\": \\\")?Worker |pyracast[.]accounts[.]audit (security_line_failed |[{]\\\"event\\\": \\\"security_line_failed\\\"))\"",
   ])
 
   metric_descriptor {
@@ -389,7 +389,7 @@ resource "google_logging_metric" "container_log_heartbeat" {
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
     "jsonPayload.container.name=~\"^/pyracast-dispatcher-[0-9]+$\"",
-    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} INFO pyracast[.]orchestration[.]dispatcher ([{]\\\"event\\\": \\\")?dispatch_phase_finished\"",
+    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} INFO pyracast[.]orchestration[.]dispatcher (dispatch_phase_finished |[{]\\\"event\\\": \\\"dispatch_phase_finished\\\")\"",
   ])
 
   metric_descriptor {
@@ -433,7 +433,7 @@ resource "google_monitoring_alert_policy" "container_log_heartbeat" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "No dispatcher container logs reached Cloud Logging for thirty minutes: Docker gcplogs stopped shipping or the dispatcher stopped (also expected during a restore hold). Inspect `compose ps`, `compose logs --tail 50 dispatcher`, and Docker daemon logs."
+    content   = "No dispatcher phase-finished heartbeat reached Cloud Logging for thirty minutes (expected during a restore hold or a long release). Inspect release/hold status, `compose ps`, `compose logs --tail 50 dispatcher`, INFO logging, and Docker daemon logs."
   }
 }
 

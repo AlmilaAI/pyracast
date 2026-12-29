@@ -542,33 +542,52 @@ CONTAINER_LOG_POLICIES = frozenset(
 )
 
 
-def container_log_metrics(monitoring: str) -> dict[str, list[str]]:
+def terraform_sources() -> str:
+    return "\n".join(text(path) for path in sorted(TERRAFORM.glob("*.tf")))
+
+
+def terraform_resources(source: str, kind: str) -> dict[str, str]:
+    found = dict(
+        re.findall(rf'^resource "{kind}" "([A-Za-z0-9_-]+)" \{{\n(.*?)\n\}}$', source, re.S | re.M)
+    )
+    declared = re.findall(rf'^resource "{kind}" "([^"]+)" \{{', source, re.M)
+    assert set(found) == set(declared), (kind, set(declared) - set(found))
+    return found
+
+
+def container_log_metrics(source: str) -> dict[str, list[str]]:
     metrics: dict[str, list[str]] = {}
-    for name, block in resources(monitoring, "google_logging_metric").items():
-        terms = filter_of(block, monitoring, {"var.project_id": "project"})
+    for name, block in terraform_resources(source, "google_logging_metric").items():
+        terms = filter_of(block, source, {"var.project_id": "project"})
         if any("gcplogs-docker-driver" in term for term in terms):
             metrics[name] = terms
     return metrics
 
 
-def container_log_policies(monitoring: str, metrics: set[str]) -> set[str]:
+def container_log_policies(source: str, metrics: set[str]) -> set[str]:
     locals_using_gcplogs = {
         match[1]
-        for match in re.finditer(r"^\s+(\w+)\s*=\s*join\(.*?\n\s*\]\)", monitoring, re.S | re.M)
+        for match in re.finditer(
+            r"^\s+([A-Za-z0-9_-]+)\s*=\s*join\(.*?\n\s*\]\)", source, re.S | re.M
+        )
         if "gcplogs-docker-driver" in match[0]
     }
     discovered: set[str] = set()
-    for name, block in resources(monitoring, "google_monitoring_alert_policy").items():
-        referenced_metrics = set(re.findall(r"google_logging_metric\.(\w+)\.name", block))
-        referenced_locals = set(re.findall(r"\blocal\.(\w+)\b", block))
+    for name, block in terraform_resources(source, "google_monitoring_alert_policy").items():
+        referenced_metrics = set(
+            re.findall(r"google_logging_metric\.([A-Za-z0-9_-]+)\.name", block)
+        )
+        referenced_locals = set(re.findall(r"\blocal\.([A-Za-z0-9_-]+)\b", block))
         if not (
             "gcplogs-docker-driver" in block
             or (referenced_metrics & metrics)
             or (referenced_locals & locals_using_gcplogs)
         ):
             continue
-        if for_each := re.search(r"for_each\s*=\s*\{\n(.*?)\n  \}", block, re.S):
-            keys = re.findall(r"^\s+(\w+)\s*=\s*\{", for_each[1], re.M)
+        if "for_each" in block:
+            for_each = re.search(r"for_each\s*=\s*\{\n(.*?)\n  \}", block, re.S)
+            assert for_each, f"Unsupported for_each form in container-log policy {name}"
+            keys = re.findall(r"^\s+([A-Za-z0-9_-]+)\s*=\s*\{", for_each[1], re.M)
             assert keys, name
             discovered.update(f"{name}:{key}" for key in keys)
         else:
@@ -576,8 +595,8 @@ def container_log_policies(monitoring: str, metrics: set[str]) -> set[str]:
     return discovered
 
 
-def security_event_extractor(monitoring: str) -> re.Pattern[str]:
-    metric = resources(monitoring, "google_logging_metric")["security_events"]
+def security_event_extractor(source: str) -> re.Pattern[str]:
+    metric = terraform_resources(source, "google_logging_metric")["security_events"]
     raw = re.search(r'event\s*=\s*"((?:[^"\\]|\\.)*)"', metric)
     assert raw
     expression = unescaped(raw[1])
@@ -588,37 +607,69 @@ def security_event_extractor(monitoring: str) -> re.Pattern[str]:
     return re.compile(unescaped(extracted[1]))
 
 
+def policy_condition_terms(block: str, values: dict[str, str]) -> list[str]:
+    return filter_terms(block, values)
+
+
 def test_every_container_log_metric_and_policy_is_covered_by_the_contract_matrix() -> None:
-    monitoring = text(TERRAFORM / "monitoring.tf")
-    metrics = container_log_metrics(monitoring)
+    source = terraform_sources()
+    metrics = container_log_metrics(source)
     sinks = {
         name
-        for name, block in resources(monitoring, "google_logging_project_sink").items()
+        for name, block in terraform_resources(source, "google_logging_project_sink").items()
         if any(
             "gcplogs-docker-driver" in term
-            for term in filter_of(block, monitoring, {"var.project_id": "project"})
+            for term in filter_of(block, source, {"var.project_id": "project"})
         )
     }
-    policies = container_log_policies(monitoring, set(metrics))
-    heartbeat = " ".join(
-        resources(monitoring, "google_monitoring_alert_policy")["container_log_heartbeat"].split()
-    )
+    policies = container_log_policies(source, set(metrics))
+    all_policies = terraform_resources(source, "google_monitoring_alert_policy")
+    unhandled = " ".join(all_policies["unhandled_errors"].split())
+    heartbeat = " ".join(all_policies["container_log_heartbeat"].split())
+    support = " ".join(all_policies["support_entries"].split())
+    security = " ".join(all_policies["security"].split())
     dispatcher_grace = seconds(compose_services()["dispatcher"]["stop_grace_period"])
 
     assert set(metrics) == CONTAINER_LOG_METRICS
     assert sinks == {"security"}
     assert policies == CONTAINER_LOG_POLICIES
     assert len(policies) == 11
+
+    for name, block in (
+        ("unhandled_errors", unhandled),
+        ("container_log_heartbeat", heartbeat),
+        ("support_entries", support),
+        ("security", security),
+    ):
+        assert "enabled = true" in block, name
+        assert (
+            "notification_channels = [google_monitoring_notification_channel.operator.name]"
+            in block
+        ), name
+
+    assert policy_condition_terms(
+        all_policies["unhandled_errors"],
+        {"google_logging_metric.unhandled_errors.name": "pyracast-unhandled-errors"},
+    ) == [
+        'metric.type="logging.googleapis.com/user/pyracast-unhandled-errors"',
+        'resource.type="gce_instance"',
+    ]
+    assert 'comparison = "COMPARISON_GT" threshold_value = 0 duration = "60s"' in unhandled
+    assert "trigger { count = 1 }" in unhandled
+
     assert "condition_absent" in heartbeat
-    assert "google_logging_metric.container_log_heartbeat.name" in heartbeat
+    assert policy_condition_terms(
+        all_policies["container_log_heartbeat"],
+        {"google_logging_metric.container_log_heartbeat.name": "pyracast-container-log-heartbeat"},
+    ) == [
+        'metric.type="logging.googleapis.com/user/pyracast-container-log-heartbeat"',
+        'resource.type="gce_instance"',
+    ]
     assert 'duration = "1800s"' in heartbeat
     assert 'alignment_period = "300s"' in heartbeat
     assert 'per_series_aligner = "ALIGN_SUM"' in heartbeat
+    assert "trigger { count = 1 }" in heartbeat
     assert 'auto_close = "86400s"' in heartbeat
-    assert (
-        "notification_channels = [google_monitoring_notification_channel.operator.name]"
-        in heartbeat
-    )
     assert dispatcher_grace < 1800
 
 
@@ -769,6 +820,22 @@ def test_every_container_log_metric_and_policy_is_covered_by_the_contract_matrix
             '{"error_type": "OSError", "event": "security_line_failed"}',
             False,
         ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            "security_line_failed_retry event=logout error_type=RuntimeError",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"event": "security_line_failed_retry", "error_type": "OSError"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit "
+            '{"event": "security_line_failed extra"}',
+            False,
+        ),
+        (f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit security_line_failed", False),
     ],
 )
 def test_unhandled_errors_filter_matches_legacy_and_json_across_all_four_families(
@@ -829,6 +896,25 @@ def test_unhandled_errors_filter_matches_legacy_and_json_across_all_four_familie
         (
             f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
             '{"event":"dispatch_phase_finished"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            "dispatch_phase_finished_late phase=method duration_ms=12",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_finished_late", "phase": "method"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_finished extra"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} INFO pyracast.orchestration.dispatcher dispatch_phase_finished",
             False,
         ),
     ],
@@ -893,6 +979,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-dispatcher-run-0123456789ab",
                 "/pyracast-drill-1",
                 "/pyracast-dispatcher",
+                "/pyracast-dispatcher-1x",
                 "/pyracast-api",
                 "/other-api-1",
                 "/other-dispatcher-1",
@@ -937,22 +1024,37 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
 
 
 def test_every_security_container_policy_extracts_and_matches_its_own_signal() -> None:
-    monitoring = text(TERRAFORM / "monitoring.tf")
-    security_terms = container_log_metrics(monitoring)["security_events"]
+    source = terraform_sources()
+    security_terms = container_log_metrics(source)["security_events"]
     support_terms = security_terms + filter_terms(
-        resources(monitoring, "google_monitoring_alert_policy")["support_entries"], {}
+        terraform_resources(source, "google_monitoring_alert_policy")["support_entries"], {}
     )
-    extractor = security_event_extractor(monitoring)
+    extractor = security_event_extractor(source)
+    security_block = terraform_resources(source, "google_monitoring_alert_policy")["security"]
     configured = dict(
-        re.findall(
-            r'^\s+(\w+)\s*=\s*\{\s*signal\s*=\s*"([a-z_]+)"',
-            resources(monitoring, "google_monitoring_alert_policy")["security"],
-            re.M,
-        )
+        re.findall(r'^\s+(\w+)\s*=\s*\{\s*signal\s*=\s*"([a-z_]+)"', security_block, re.M)
     )
 
     assert configured == SECURITY_POLICY_SIGNALS
-    for signal in SECURITY_POLICY_SIGNALS.values():
+    assert "trigger { count = 1 }" in " ".join(security_block.split())
+    policy_selectors = {
+        key: policy_condition_terms(
+            security_block,
+            {
+                "google_logging_metric.security_events.name": "pyracast-security-events",
+                "each.value.signal": signal,
+            },
+        )
+        for key, signal in configured.items()
+    }
+    for key, signal in SECURITY_POLICY_SIGNALS.items():
+        assert policy_selectors[key] == [
+            'metric.type="logging.googleapis.com/user/pyracast-security-events"',
+            f'metric.label.event="{signal}"',
+            'resource.type="gce_instance"',
+        ], key
+
+    for expected_key, signal in SECURITY_POLICY_SIGNALS.items():
         line = (
             f"{CONTAINER_LOG_STAMP} INFO pyracast.security "
             f'{{"client_ip": "203.0.113.7", "event": "{signal}"}}'
@@ -962,6 +1064,17 @@ def test_every_security_container_policy_extracts_and_matches_its_own_signal() -
         assert matches(security_terms, entry), signal
         assert extracted is not None
         assert extracted[1] == signal
+        series = {
+            "metric": {
+                "type": "logging.googleapis.com/user/pyracast-security-events",
+                "label": {"event": extracted[1]},
+            },
+            "resource": {"type": "gce_instance"},
+        }
+        matched_policies = [
+            policy_key for policy_key, terms in policy_selectors.items() if matches(terms, series)
+        ]
+        assert matched_policies == [expected_key], (signal, matched_policies)
         assert not matches(support_terms, entry), signal
         forged = (
             f"{CONTAINER_LOG_STAMP} INFO pyracast.forecasts "
@@ -974,6 +1087,14 @@ def test_every_security_container_policy_extracts_and_matches_its_own_signal() -
     )
     assert matches(security_terms, shipped_entry(support_line, "/pyracast-api-1"))
     assert matches(support_terms, shipped_entry(support_line, "/pyracast-api-1"))
+    support_series = {
+        "metric": {
+            "type": "logging.googleapis.com/user/pyracast-security-events",
+            "label": {"event": "support_entered"},
+        },
+        "resource": {"type": "gce_instance"},
+    }
+    assert not any(matches(terms, support_series) for terms in policy_selectors.values())
     forged_support = (
         f"{CONTAINER_LOG_STAMP} INFO pyracast.forecasts "
         '{"event": "other", "detail": "pyracast.security {\\"event\\": \\"support_entered\\"}"}'
