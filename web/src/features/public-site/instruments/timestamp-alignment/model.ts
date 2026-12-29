@@ -209,6 +209,14 @@ function nextIsoDay(day: string): string {
     return d.toISOString().slice(0, 10);
 }
 
+export function isValidDateInRange(value: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = Date.parse(`${value}T00:00:00Z`);
+    if (!Number.isFinite(parsed)) return false;
+    const iso = new Date(parsed).toISOString().slice(0, 10);
+    return iso === value && value >= MIN_DATE && value <= MAX_DATE;
+}
+
 export function sanitizeDate(value: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return DEFAULT_DATE;
     const parsed = Date.parse(`${value}T00:00:00Z`);

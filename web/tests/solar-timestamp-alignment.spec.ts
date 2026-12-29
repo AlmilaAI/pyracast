@@ -8,6 +8,7 @@ import {
     DATE_PRESETS,
     evaluateSunriseTest,
     formatPct,
+    isValidDateInRange,
     sanitizeDate,
 } from "../src/features/public-site/instruments/timestamp-alignment/model";
 import {
@@ -152,7 +153,12 @@ test("Sunrise Test model computes true 23h/25h DST days, clear-day dark leaks, a
         expect(formatPct(res.baselineNmaePct, 2)).toBe("5.00%");
     }
 
-    // Defensive date sanitization
+    // Defensive date validation & sanitization
+    expect(isValidDateInRange("2026-06-21")).toBe(true);
+    expect(isValidDateInRange("0002-06-21")).toBe(false);
+    expect(isValidDateInRange("2019-12-31")).toBe(false);
+    expect(isValidDateInRange("2031-01-01")).toBe(false);
+    expect(isValidDateInRange("2026-02-30")).toBe(false);
     expect(sanitizeDate("not-a-date")).toBe("2026-06-21");
     expect(sanitizeDate("2026-02-30")).toBe("2026-06-21");
     expect(sanitizeDate("2015-01-01")).toBe("2020-01-01");
@@ -230,13 +236,48 @@ test("solar-timestamp-alignment is SSR-readable without JavaScript, indexable, a
             "Dark-hour leak",
         );
 
-        // Worked midday counterexample table is SSR-rendered
-        const middayTable = page.getByTestId("midday-table");
-        await expect(middayTable).toContainText("50.0 MWh (0.0%)");
-        await expect(middayTable).toContainText("5.00%");
-        await expect(middayTable).toContainText("5.16%");
-        await expect(middayTable).toContainText("6.02%");
-        await expect(middayTable).toContainText("10.11%");
+        // Worked midday counterexample table is SSR-rendered with accurate per-row verdicts
+        const middayRows = page.getByTestId("midday-table").locator("tbody tr");
+        await expect(middayRows).toHaveCount(4);
+        const expectedRows = [
+            [
+                "0 min",
+                "50.0 MWh (0.0%)",
+                "0.00 MWh (0q)",
+                "5.00%",
+                "Passes (aligned)",
+            ],
+            [
+                "±15 min",
+                "50.0 MWh (0.0%)",
+                "0.00 MWh (0q)",
+                "5.16%",
+                "Passes (still shifted)",
+            ],
+            [
+                "±30 min",
+                "50.0 MWh (0.0%)",
+                "0.00 MWh (0q)",
+                "6.02%",
+                "Passes (still shifted)",
+            ],
+            [
+                "±60 min",
+                "50.0 MWh (0.0%)",
+                "0.00 MWh (0q)",
+                "10.11%",
+                "Passes (still shifted)",
+            ],
+        ] as const;
+        for (const [idx, cells] of expectedRows.entries()) {
+            const row = middayRows.nth(idx);
+            for (const text of cells) {
+                await expect(row).toContainText(text);
+            }
+        }
+        await expect(page.getByTestId("sun-window")).toContainText(
+            "Sunrise 04:43 · Sunset 21:33",
+        );
 
         // Honest conventions table names all 6 sources accurately
         const convTable = page.getByTestId("conventions-table");
@@ -396,9 +437,27 @@ test("Sunrise Test Explorer supports DST transitions, midday counterexample, key
     );
     await expect(page.getByTestId("dst-marker")).toHaveCount(0);
 
-    // Date input works cleanly
+    // Date input supports real keyboard typing into the year field without clamping intermediate years
     const dateInput = page.getByLabel("Date", { exact: true });
+    await dateInput.focus();
+    // Move to the year segment in Chromium's mm/dd/yyyy date input (ArrowRight twice from month)
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.type("2027");
+    await expect(dateInput).toHaveValue("2027-10-25");
+    await expect(page.getByTestId("day-summary")).toContainText("2027-10-25");
+    await expect(page.getByTestId("date-range-note")).toHaveCount(0);
+
+    // Out-of-range year shows inline notice while holding the last valid computed day
+    await dateInput.fill("2019-06-21");
+    await expect(page.getByTestId("date-range-note")).toContainText(
+        "2020-01-01 and 2030-12-31 (showing 2027-10-25)",
+    );
+    await expect(page.getByTestId("day-summary")).toContainText("2027-10-25");
+
+    // Valid date fill clears inline notice and updates day summary
     await dateInput.fill("2026-09-22");
+    await expect(page.getByTestId("date-range-note")).toHaveCount(0);
     await expect(page.getByTestId("day-summary")).toContainText("2026-09-22");
 
     // Switch to Midday-only counterexample -> 50.0 MWh (0.0%), 0.00 MWh dark leak, 10.11% nMAE at +60 min
@@ -462,6 +521,73 @@ test("Sunrise Test Explorer supports DST transitions, midday counterexample, key
                 label.right,
                 `SVG label "${label.text}" clipped right at ${viewport.width}px`,
             ).toBeLessThanOrEqual(svgCheck.svgRight + 2);
+        }
+
+        // Readable HTML sunrise/sunset window outside the SVG (>= 13px even on 390px mobile)
+        const sunWindowMetrics = await page
+            .getByTestId("sun-window")
+            .evaluate((el) => ({
+                text: el.textContent ?? "",
+                fontSize: parseFloat(getComputedStyle(el).fontSize),
+            }));
+        expect(sunWindowMetrics.text).toMatch(
+            /Sunrise \d{2}:\d{2} · Sunset \d{2}:\d{2}/,
+        );
+        expect(
+            sunWindowMetrics.fontSize,
+            `sun-window font size at ${viewport.width}px`,
+        ).toBeGreaterThanOrEqual(13);
+
+        // Verify primary & secondary CTA links have readable WCAG AA contrast (>= 4.5:1)
+        const ctaContrast = await page.evaluate(() => {
+            const parseRgb = (css: string) => {
+                const m = css.match(/\d+(\.\d+)?/g);
+                if (!m || m.length < 3) return [0, 0, 0];
+                return [Number(m[0]), Number(m[1]), Number(m[2])];
+            };
+            const relLum = ([r, g, b]: number[]) => {
+                const chan = (v: number) => {
+                    const s = v / 255;
+                    return s <= 0.03928
+                        ? s / 12.92
+                        : Math.pow((s + 0.055) / 1.055, 2.4);
+                };
+                return (
+                    0.2126 * chan(r!) + 0.7152 * chan(g!) + 0.0722 * chan(b!)
+                );
+            };
+            const ratio = (fg: string, bg: string) => {
+                const l1 = relLum(parseRgb(fg));
+                const l2 = relLum(parseRgb(bg));
+                return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+            };
+            const links = [
+                ...document.querySelectorAll("main section a"),
+            ].filter(
+                (el) =>
+                    el.textContent?.trim() === "Start free trial" ||
+                    el.textContent?.trim() === "How we measure forecasts",
+            );
+            return links.map((el) => {
+                const s = getComputedStyle(el);
+                return {
+                    label: el.textContent?.trim() ?? "",
+                    color: s.color,
+                    bg: s.backgroundColor,
+                    contrast: ratio(s.color, s.backgroundColor),
+                };
+            });
+        });
+        expect(ctaContrast).toHaveLength(2);
+        for (const cta of ctaContrast) {
+            expect(
+                cta.color,
+                `${cta.label} fg != bg at ${viewport.width}px`,
+            ).not.toBe(cta.bg);
+            expect(
+                cta.contrast,
+                `${cta.label} contrast at ${viewport.width}px`,
+            ).toBeGreaterThanOrEqual(4.5);
         }
 
         const layout = await page.evaluate(() => ({

@@ -237,6 +237,19 @@
     font-variant-numeric: tabular-nums;
 }
 
+.dateInput[aria-invalid="true"] {
+    border-color: var(--amber-684);
+}
+
+.dateHint {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--amber-755);
+    font-variant-numeric: tabular-nums;
+}
+
 .statusBar {
     display: flex;
     flex-wrap: wrap;
@@ -302,14 +315,30 @@
     background: var(--paper);
 }
 
+.chartMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-2-5);
+}
+
 .legend {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2) var(--space-4);
-    margin-bottom: var(--space-2-5);
     font-size: 0.82rem;
     font-weight: 600;
     color: var(--ink);
+}
+
+.sunWindow {
+    margin: 0;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--amber-755);
+    font-variant-numeric: tabular-nums;
 }
 
 .legendItem {
@@ -728,12 +757,12 @@
     font-size: 0.96rem;
 }
 
-.ctaPrimary {
+.ctaLinks .ctaPrimary {
     background: var(--forest);
     color: var(--white);
 }
 
-.ctaSecondary {
+.ctaLinks .ctaSecondary {
     border: 1px solid var(--forest);
     color: var(--forest);
     background: var(--paper);

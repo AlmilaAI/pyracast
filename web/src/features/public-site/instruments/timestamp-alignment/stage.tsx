@@ -32,6 +32,7 @@ import {
     formatShiftDescription,
     formatShiftLabel,
     fracToX,
+    isValidDateInRange,
     mwToY,
     type CityId,
     type ProfileMode,
@@ -87,29 +88,46 @@ function SunriseChart({ evalState }: { evalState: SunriseEvaluation }) {
 
     return (
         <div className={styles.chartBox}>
-            <div className={styles.legend}>
-                <span className={styles.legendItem}>
-                    <span className={styles.swatchMeter} aria-hidden="true" />
-                    Metered output (daylight)
-                </span>
-                <span className={styles.legendItem}>
-                    <span className={styles.swatchLeak} aria-hidden="true" />
-                    Dark-hour energy leak
-                </span>
-                <span className={styles.legendItem}>
-                    <span className={styles.swatchSun} aria-hidden="true" />
-                    Solar elevation envelope
-                </span>
-                {evalState.shiftMinutes !== 0 && (
+            <div className={styles.chartMeta}>
+                <div className={styles.legend}>
                     <span className={styles.legendItem}>
-                        <span className={styles.swatchRef} aria-hidden="true" />
-                        Unshifted true meter (0 min)
+                        <span
+                            className={styles.swatchMeter}
+                            aria-hidden="true"
+                        />
+                        Metered output (daylight)
                     </span>
-                )}
-                <span className={styles.legendItem}>
-                    <span className={styles.swatchNight} aria-hidden="true" />
-                    Night (sun below horizon)
-                </span>
+                    <span className={styles.legendItem}>
+                        <span
+                            className={styles.swatchLeak}
+                            aria-hidden="true"
+                        />
+                        Dark-hour energy leak
+                    </span>
+                    <span className={styles.legendItem}>
+                        <span className={styles.swatchSun} aria-hidden="true" />
+                        Solar elevation envelope
+                    </span>
+                    {evalState.shiftMinutes !== 0 && (
+                        <span className={styles.legendItem}>
+                            <span
+                                className={styles.swatchRef}
+                                aria-hidden="true"
+                            />
+                            Unshifted true meter (0 min)
+                        </span>
+                    )}
+                    <span className={styles.legendItem}>
+                        <span
+                            className={styles.swatchNight}
+                            aria-hidden="true"
+                        />
+                        Night (sun below horizon)
+                    </span>
+                </div>
+                <p className={styles.sunWindow} data-testid="sun-window">
+                    {`Sunrise ${evalState.sunriseClock} · Sunset ${evalState.sunsetClock} (${evalState.startOffsetLabel === evalState.endOffsetLabel ? evalState.startOffsetLabel : `${evalState.startOffsetLabel} → ${evalState.endOffsetLabel}`})`}
+                </p>
             </div>
 
             <svg
@@ -306,8 +324,8 @@ function MetricsStrip({ evalState }: { evalState: SunriseEvaluation }) {
                 </output>
                 <small>
                     {evalState.singleDayCheckPasses
-                        ? "Single-day sunrise check: passes (0 dark quarters)"
-                        : "Metered power reported while sun is below the horizon"}
+                        ? "Single-day check passes (0 dark quarters ≥ 50 kW at quarter midpoint)"
+                        : "Quarters ≥ 50 kW whose midpoint falls outside sunrise–sunset"}
                 </small>
             </div>
 
@@ -364,12 +382,15 @@ function scenarioExplanation(evalState: SunriseEvaluation): string {
 export function TimestampAlignmentStage() {
     const hydrated = useHydrated();
     const dateInputId = useId();
+    const dateHintId = useId();
     const [cityId, setCityId] = useState<CityId>(DEFAULT_CITY);
     const [date, setDate] = useState<string>(DEFAULT_DATE);
+    const [dateDraft, setDateDraft] = useState<string>(DEFAULT_DATE);
     const [mode, setMode] = useState<ProfileMode>("clear-day");
     const [shiftMinutes, setShiftMinutes] = useState<number>(DEFAULT_SHIFT_MIN);
 
     const evalState = evaluateSunriseTest(cityId, date, mode, shiftMinutes);
+    const dateDraftInvalid = !isValidDateInRange(dateDraft);
     const share =
         (evalState.shiftMinutes - MIN_SHIFT_MIN) /
         (MAX_SHIFT_MIN - MIN_SHIFT_MIN);
@@ -381,10 +402,19 @@ export function TimestampAlignmentStage() {
         }
     };
 
-    const selectDate = (nextDate: string) => {
-        if (!nextDate) return;
+    const selectPresetDate = (nextDate: string) => {
         setDate(nextDate);
+        setDateDraft(nextDate);
         if (nextDate !== "2026-06-21" && mode === "midday-counterexample") {
+            setMode("clear-day");
+        }
+    };
+
+    const handleDateInput = (nextRaw: string) => {
+        setDateDraft(nextRaw);
+        if (!isValidDateInRange(nextRaw)) return;
+        setDate(nextRaw);
+        if (nextRaw !== "2026-06-21" && mode === "midday-counterexample") {
             setMode("clear-day");
         }
     };
@@ -394,6 +424,7 @@ export function TimestampAlignmentStage() {
         if (nextMode === "midday-counterexample") {
             setCityId("berlin");
             setDate("2026-06-21");
+            setDateDraft("2026-06-21");
         }
     };
 
@@ -493,10 +524,16 @@ export function TimestampAlignmentStage() {
                                 type="date"
                                 min={MIN_DATE}
                                 max={MAX_DATE}
-                                value={evalState.date}
+                                value={dateDraft}
                                 disabled={!hydrated}
+                                aria-invalid={dateDraftInvalid || undefined}
+                                aria-describedby={
+                                    dateDraftInvalid ? dateHintId : undefined
+                                }
                                 className={styles.dateInput}
-                                onChange={(e) => selectDate(e.target.value)}
+                                onChange={(e) =>
+                                    handleDateInput(e.target.value)
+                                }
                             />
                         </div>
                         <div
@@ -512,12 +549,24 @@ export function TimestampAlignmentStage() {
                                     aria-pressed={
                                         evalState.date === preset.date
                                     }
-                                    onClick={() => selectDate(preset.date)}
+                                    onClick={() =>
+                                        selectPresetDate(preset.date)
+                                    }
                                 >
                                     {preset.label}
                                 </button>
                             ))}
                         </div>
+                        {dateDraftInvalid && (
+                            <p
+                                id={dateHintId}
+                                role="status"
+                                className={styles.dateHint}
+                                data-testid="date-range-note"
+                            >
+                                {`Enter a complete date between ${MIN_DATE} and ${MAX_DATE} (showing ${evalState.date}).`}
+                            </p>
+                        )}
                     </div>
                 </div>
 

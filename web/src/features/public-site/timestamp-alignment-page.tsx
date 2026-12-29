@@ -100,10 +100,12 @@ export function TimestampAlignmentPage() {
                                 against astronomical sunrise and sunset catches
                                 most interval-end, UTC-offset, and DST bugs in
                                 60 seconds. Just as important: passing a
-                                single-day sunrise check proves there is no
-                                dark-hour spill on that day,{" "}
+                                single-day check only shows no quarter-hour
+                                midpoint exceeded the dark-hour threshold (50 kW
+                                here)—it proves neither literally zero night
+                                output nor{" "}
                                 <strong>
-                                    not that your timestamps are aligned
+                                    that your timestamps are aligned
                                 </strong>
                                 .
                             </p>
@@ -194,8 +196,9 @@ export function TimestampAlignmentPage() {
                                     >
                                         <caption id="midday-table-caption">
                                             Synthetic Berlin 21 June 2026 (10 MW
-                                            AC, 18 daylight hours 04:43–21:33
-                                            CEST): midday-only meter curve
+                                            AC, 18 hourly intervals overlapping
+                                            daylight 04:43–21:33 CEST):
+                                            midday-only meter curve
                                             (08:00–17:00, [2, 4, 6, 8, 10, 8, 6,
                                             4, 2] MW = 50.0 MWh) scored against
                                             a fixed 0.82× forecast
@@ -245,7 +248,7 @@ export function TimestampAlignmentPage() {
                                                     5.16%
                                                 </td>
                                                 <td data-label="Single-day check">
-                                                    Passes (aligned)
+                                                    Passes (still shifted)
                                                 </td>
                                             </tr>
                                             <tr>
@@ -260,7 +263,7 @@ export function TimestampAlignmentPage() {
                                                     6.02%
                                                 </td>
                                                 <td data-label="Single-day check">
-                                                    Passes (aligned)
+                                                    Passes (still shifted)
                                                 </td>
                                             </tr>
                                             <tr>
@@ -275,7 +278,7 @@ export function TimestampAlignmentPage() {
                                                     10.11%
                                                 </td>
                                                 <td data-label="Single-day check">
-                                                    Passes (aligned)
+                                                    Passes (still shifted)
                                                 </td>
                                             </tr>
                                         </tbody>
@@ -460,9 +463,11 @@ export function TimestampAlignmentPage() {
                                                     boundaries are separate.
                                                 </td>
                                                 <td data-label="What to verify before joining">
-                                                    Map UTC intervals onto the
-                                                    bidding zone’s local 23h/25h
-                                                    CET/CEST delivery day using
+                                                    Map UTC intervals onto each
+                                                    dataset’s regional
+                                                    publishing or delivery-day
+                                                    timezone (regional rules
+                                                    vary beyond CET/CEST) using
                                                     an IANA timezone database.
                                                 </td>
                                             </tr>
@@ -651,11 +656,13 @@ export function TimestampAlignmentPage() {
                             Verify your meter history in a free Pyracast trial
                         </h2>
                         <p>
-                            Inside a Pyracast workspace, every uploaded meter
-                            file runs automated sunrise/sunset edge checks,
-                            multi-day clock-shift detection, and DST-safe
-                            interval validation before you benchmark day-ahead
-                            forecasts.
+                            Inside a Pyracast workspace, uploaded solar meter
+                            files run DST-safe interval validation,
+                            sunrise/sunset edge checks, and—when a solar-only
+                            file has at least three evaluable days—multi-day
+                            clock-shift detection (files without solar output or
+                            with fewer than three evaluable days record the sun
+                            check as skipped).
                         </p>
                         <div className={styles.ctaLinks}>
                             <a
