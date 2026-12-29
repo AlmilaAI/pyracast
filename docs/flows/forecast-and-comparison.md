@@ -43,6 +43,10 @@
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`), falling
   back from `15` to `60`.
+- Market-clock deltas (`/forecast/market-clock/`, `src/pyracast/method_forecasts/market_clock.py`)
+  compare daylight hours from the D−1 09:00 `Europe/Istanbul` morning issue with the latest live
+  forecast (newest chronological live issue on past days), attributing deltas strictly from
+  persisted weather, outage and export-limit metadata beside `12:30`/`15:30`/`H−30` gates.
 
 ## Comparison
 - Screens and workbooks (`src/pyracast/plants/comparison_workbook.py`) share full-precision

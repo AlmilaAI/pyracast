@@ -37,6 +37,7 @@ from pyracast.plants.api import (
 )
 from pyracast.plants.code_api import PlantCodeView
 from pyracast.plants.epias_api import EpiasConnectionView
+from pyracast.plants.market_clock_api import PlantForecastMarketClockView
 from pyracast.plants.production_import_api import (
     ImportAnswersView,
     ImportCancelView,
@@ -97,6 +98,7 @@ urlpatterns = [
     path("<int:plant_id>/export/", PlantExportView.as_view()),
     path("<int:plant_id>/forecast/", PlantForecastView.as_view()),
     path("<int:plant_id>/forecast/export/", PlantForecastExportView.as_view()),
+    path("<int:plant_id>/forecast/market-clock/", PlantForecastMarketClockView.as_view()),
     path("<int:plant_id>/forecast/return-hours/", PlantForecastReturnHoursView.as_view()),
     path("<int:plant_id>/days/", PlantDaysView.as_view()),
 ]
