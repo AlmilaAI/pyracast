@@ -13398,7 +13398,12 @@
                         ]
                     },
                     "gates": {
-                        "$ref": "#/components/schemas/MarketClockGatesOutput"
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockGatesOutput"
+                            }
+                        ],
+                        "nullable": true
                     },
                     "hours": {
                         "type": "array",

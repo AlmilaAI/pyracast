@@ -2978,7 +2978,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
-            gates: components["schemas"]["MarketClockGatesOutput"];
+            gates: components["schemas"]["MarketClockGatesOutput"] | null;
             hours: components["schemas"]["MarketClockHourOutput"][];
         };
         /**

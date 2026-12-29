@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from math import isclose
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -619,7 +620,7 @@ def _permanent_export_limit_changed(
         return None
     morning_cap = method_cap_mw(morning_row, basis)
     latest_cap = method_cap_mw(latest_row, basis)
-    if morning_cap == latest_cap:
+    if isclose(morning_cap, latest_cap, abs_tol=1e-9):
         return None
     return morning_cap, latest_cap
 
@@ -773,7 +774,10 @@ class _CauseContext:
             )
             if without is not None:
                 return "yes" if self.latest.values.get(key) != without.get(key) else "no"
-            if any(limit == 0.0 for _, _, limit in latest_sig) and self.latest.values.get(key) == 0:
+            if (
+                any(isclose(limit, 0.0, abs_tol=1e-9) for _, _, limit in latest_sig)
+                and self.latest.values.get(key) == 0
+            ):
                 return "yes"
             return "unknown"
         if not latest_sig:
@@ -851,15 +855,14 @@ class _CauseContext:
 def _hour_cause(
     context: _CauseContext | None,
     key: HourKey,
-    morning_dec: Decimal | None,
     latest_dec: Decimal | None,
     delta_mwh: float | None,
 ) -> MarketClockCause | None:
     if latest_dec is None:
         return None
-    if context is None or morning_dec is None:
+    if context is None or delta_mwh is None:
         return "missing_morning"
-    if delta_mwh == 0.0:
+    if isclose(delta_mwh, 0.0, abs_tol=1e-12):
         return "unchanged"
     start, end = key
     if context.unexplained or _stops_signature(
@@ -910,7 +913,11 @@ def _day_cause(
     if any(row.latest_mwh is None for row in hours):
         return None
     has_missing_morning = any(row.morning_mwh is None for row in hours)
-    changed = [row for row in hours if row.delta_mwh is not None and row.delta_mwh != 0.0]
+    changed = [
+        row
+        for row in hours
+        if row.delta_mwh is not None and not isclose(row.delta_mwh, 0.0, abs_tol=1e-12)
+    ]
     if has_missing_morning:
         return None if changed else "missing_morning"
     if not changed:
@@ -967,7 +974,7 @@ def _build_hours(
                 morning_mwh=morning_mwh,
                 latest_mwh=latest_mwh,
                 delta_mwh=delta_mwh,
-                cause=_hour_cause(context, key, morning_dec, latest_dec, delta_mwh),
+                cause=_hour_cause(context, key, latest_dec, delta_mwh),
                 plan_update_closes_at=closes_at,
                 plan_update_open=now < closes_at,
             )
@@ -980,7 +987,7 @@ def _envelope(
     delivery_day: date,
     now: datetime,
     units: DisplayUnits,
-    gates: MarketGates,
+    gates: MarketGates | None,
     *,
     unavailable_reason: UnavailableReason | None,
     forecasts_off_since_day: date | None = None,
@@ -1002,7 +1009,7 @@ def _envelope(
         "morning": morning.as_dict() if morning is not None else None,
         "latest": latest.as_dict() if latest is not None else None,
         "cause": cause,
-        "gates": gates.as_dict(),
+        "gates": gates.as_dict() if gates is not None else None,
         "hours": [row.as_dict() for row in hours],
     }
 
@@ -1035,6 +1042,17 @@ def plant_market_clock(
         if (delivery_day - today).days not in FORECAST_DAYS:
             raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
         units = plant_display_units(plant, today=today)
+        shown_through = last_shown_day(region, now)
+        if shown_through is not None and delivery_day > shown_through:
+            return _envelope(
+                plant,
+                delivery_day,
+                now,
+                units,
+                None,
+                unavailable_reason="forecasts_off",
+                forecasts_off_since_day=forecasts_off_since(region, now),
+            )
         gates = market_gates(delivery_day, now)
         if not plant_is_update_eligible(plant):
             return _envelope(
@@ -1044,17 +1062,6 @@ def plant_market_clock(
                 units,
                 gates,
                 unavailable_reason="configuration_unavailable",
-            )
-        shown_through = last_shown_day(region, now)
-        if shown_through is not None and delivery_day > shown_through:
-            return _envelope(
-                plant,
-                delivery_day,
-                now,
-                units,
-                gates,
-                unavailable_reason="forecasts_off",
-                forecasts_off_since_day=forecasts_off_since(region, now),
             )
         with stored_data("plant", plant.pk, delivery_day, "market_clock"):
             morning_known_by = min(now, _morning_cutoff(delivery_day))

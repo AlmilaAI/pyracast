@@ -519,6 +519,7 @@ def test_tenant_isolation_approval_visibility_and_query_validation(
     assert off_resp.status_code == 200
     assert off_resp.json()["unavailable_reason"] == "forecasts_off"
     assert off_resp.json()["forecasts_off_since"] == "2026-12-29"
+    assert off_resp.json()["gates"] is None
     assert off_resp.json()["hours"] == []
 
     trash_region(WorkspaceMember(system_a.member), system_a.tenant.pk, system_a.region.pk)

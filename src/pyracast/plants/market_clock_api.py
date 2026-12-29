@@ -79,7 +79,7 @@ class MarketClockOutput(serializers.Serializer[dict[str, Any]]):
     morning = MarketClockSnapshotOutput(allow_null=True)
     latest = MarketClockSnapshotOutput(allow_null=True)
     cause = serializers.ChoiceField(choices=CAUSE_CHOICES, allow_null=True)
-    gates = MarketClockGatesOutput()
+    gates = MarketClockGatesOutput(allow_null=True)
     hours = MarketClockHourOutput(many=True)
 
 
