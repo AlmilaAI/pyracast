@@ -433,7 +433,7 @@ def test_deferred_helpers_handle_malformed_and_stale_inputs(
         raise DomainError(ErrorCode.CONFLICT)
 
     monkeypatch.setattr(headless, "complete_deferred_provider_signup", unexpected_domain_error)
-    monkeypatch.setattr(transaction, "atomic", lambda: _NoopAtomic())
+    monkeypatch.setattr(transaction, "atomic", _NoopAtomic)
     with pytest.raises(DomainError) as raised:
         headless.VerifyEmailView()._complete_deferred(valid_req, mismatched_process)
     assert raised.value.code == ErrorCode.CONFLICT

@@ -521,7 +521,8 @@ def test_pending_registration_ends_with_its_session(monkeypatch: pytest.MonkeyPa
     )
     # Logout cleans up pending verification.
     token = client.get("/api/session/").json()["csrf_token"]
-    assert client.delete(AUTH + "auth/session", HTTP_X_CSRFTOKEN=token).status_code == 401
+    logout = client.delete(AUTH + "auth/session", HTTP_X_CSRFTOKEN=token)
+    assert logout.status_code == 401
     assert (
         submit(
             client, "auth/email/verify", {"key": code_two, "registration_id": second_reg}
