@@ -5,8 +5,7 @@
 .wrap,
 .console,
 .proof,
-.resources,
-.close {
+.resources {
     width: min(88%, 1600px);
     margin: auto;
 }
@@ -25,13 +24,6 @@
 .opening {
     --strip: 134px;
 }
-.opening:has([data-night="true"]) .lead {
-    --ink: var(--cream);
-    --paper: var(--forest);
-    --muted: var(--green-139);
-    --accent: var(--amber);
-    color: var(--ink);
-}
 .lead {
     width: 48%;
     padding-top: clamp(var(--space-7), 3%, var(--space-20));
@@ -41,7 +33,7 @@
 }
 .home .lead h1 {
     font-size: clamp(2.95rem, 4.75vw, 5.6rem);
-    line-height: 1.02;
+    line-height: 1.06;
     letter-spacing: -0.052em;
     font-weight: 550;
     text-wrap: initial;
@@ -63,51 +55,11 @@
     margin-top: var(--space-3);
     text-wrap: pretty;
 }
-.finder {
-    max-width: 29rem;
-    margin-top: var(--space-5);
-    font-size: 1rem;
-    position: relative;
-    scroll-margin-top: var(--space-8);
-}
-.finder label,
 .reading strong {
     display: block;
     font-weight: 650;
 }
-.field,
-.results {
-    background: var(--white);
-    border: 1px solid var(--teal-729);
-    color: var(--forest);
-    border-radius: 7px;
-}
-.fieldWrap {
-    position: relative;
-    margin-top: var(--space-2);
-}
-.field {
-    display: flex;
-    align-items: center;
-    padding: 0 var(--space-4);
-    gap: var(--space-3);
-}
-.field:focus-within {
-    outline: 3px solid var(--amber);
-}
-.field input {
-    flex: 1;
-    width: 0;
-    height: 52px;
-    border: none;
-    outline: none;
-    background: none;
-    color: inherit;
-}
-.field input::placeholder {
-    color: var(--neutral-624);
-}
-:is(.home, .close) button {
+.home button {
     background: none;
     color: inherit;
     border: none;
@@ -115,92 +67,17 @@
     min-height: 44px;
     font-weight: 550;
 }
-.field button {
-    font-size: 1.5rem;
-}
-.finder small,
 .elsewhere {
     display: block;
     font-size: 0.86rem;
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
     color: var(--muted);
 }
-:is(.home, .close) .elsewhere {
-    margin-top: var(--space-1);
-}
-:is(.home, .close) .elsewhere a,
-:is(.home, .close) .results a {
+.home .elsewhere a {
     text-decoration: underline;
     text-underline-offset: 4px;
 }
-.results {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    right: 0;
-    overflow: hidden;
-    z-index: 3;
-    box-shadow: 0 8px 30px var(--green-322-a22);
-}
-.results [role="listbox"] {
-    max-height: min(30vh, 16rem);
-    overflow: auto;
-    overscroll-behavior: contain;
-}
-:is(.home, .close) .results [role="option"] {
-    width: 100%;
-    text-align: left;
-}
-:is(.home, .close) .results [role="option"],
-.results a {
-    display: block;
-    cursor: pointer;
-    padding: var(--space-3) var(--space-4);
-    border-bottom: 1px solid var(--rule);
-    overflow-wrap: anywhere;
-}
-.results [role="option"]:hover,
-.results [aria-selected="true"] {
-    background: var(--teal-65);
-    color: var(--teal-802);
-    box-shadow: inset 4px 0 var(--teal-729);
-}
-.results small {
-    color: var(--neutral-624);
-    margin: 0;
-}
-.selected {
-    margin-top: var(--space-3);
-    font-size: 0.94rem;
-}
-.action,
-.fallback {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-6);
-    min-height: 48px;
-    font-size: 1rem;
-    font-weight: 600;
-    border-radius: 6px;
-    padding: var(--space-3) var(--space-5);
-    background: var(--forest);
-    color: var(--white);
-}
-.action:hover,
-.fallback:hover {
-    color: var(--white);
-    background: var(--teal-729);
-}
-.selected .action {
-    margin-top: var(--space-3);
-    background: var(--forest);
-    color: var(--white);
-}
-.opening:has([data-night="true"]) .selected .action {
-    background: var(--amber);
-    color: var(--forest);
-}
-.opening .selected {
+.opening [data-plant-selected] {
     position: absolute;
     z-index: 2;
     left: 0;
@@ -210,21 +87,12 @@
     border: 1px solid var(--rule);
     border-radius: 7px;
 }
-.opening .lead:has(.selected) .elsewhere,
-.opening .selected ~ small {
+.opening .lead:has([data-plant-selected]) .elsewhere,
+.opening [data-plant-selected] ~ small {
     visibility: hidden;
 }
-.close .fallback {
-    color: var(--white);
-}
-.close .selected ~ small {
-    display: none;
-}
-.fallback {
-    display: none;
-}
 .instrument {
-    background: var(--white);
+    background: var(--solar-strip, var(--white));
     border-bottom: 1px solid var(--rule);
     height: var(--strip);
     display: grid;
@@ -272,6 +140,15 @@
     position: relative;
     height: 104px;
 }
+.sunTimes,
+.marks {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 4px;
+    height: 16px;
+    pointer-events: none;
+}
 .plot {
     position: absolute;
     width: 100%;
@@ -300,54 +177,33 @@
     vector-effect: non-scaling-stroke;
 }
 .cursor,
-.mark,
-.sunTime {
+.markStem {
     position: absolute;
     top: 0;
     bottom: 0;
     width: 1px;
-    background: var(--amber-684);
+    pointer-events: none;
 }
 .cursor {
-    pointer-events: none;
     width: 2px;
     background: var(--amber-684);
 }
+.markStem {
+    border-left: 1px dashed var(--neutral-445);
+}
 .mark,
 .sunTime {
+    position: absolute;
+    top: 0;
     background: none;
-    font-size: 0.77rem;
+    font-size: max(0.75rem, 12px);
+    line-height: 1.1;
     white-space: nowrap;
 }
-.mark {
-    width: auto;
-    border: none;
-}
-.mark:before {
-    top: 1.15em;
-    content: "";
-    position: absolute;
-    bottom: 0;
-    border-left: 1px dashed var(--neutral-445);
-    left: 0;
-}
-.mark:nth-child(2) {
+.mark[data-first] {
     transform: translateX(-100%);
 }
-.mark:nth-child(2):before {
-    left: 100%;
-}
-.mark,
 .sunTime {
-    line-height: 1;
-}
-
-.mark {
-    top: -24%;
-}
-.sunTime {
-    top: -24%;
-    width: auto;
     left: 0;
 }
 .sunTime:last-of-type {
@@ -367,13 +223,13 @@
     left: -9px;
     background: none;
     cursor: ew-resize;
-    touch-action: pan-y;
+    touch-action: pan-y pinch-zoom;
 }
 .hours {
     display: flex;
     justify-content: space-between;
     color: var(--muted);
-    font-size: 0.78rem;
+    font-size: max(0.75rem, 12px);
 }
 .axis .hours {
     position: absolute;
@@ -396,7 +252,7 @@
     font-weight: 600;
     font-size: 1.26rem;
 }
-.output span {
+.output > span {
     font-size: 0.8rem;
 }
 .mount,
@@ -419,7 +275,8 @@
     border-color: var(--forest);
 }
 .plot polyline {
-    fill: var(--amber-329-a20);
+    stroke: var(--solar-curve, var(--teal-729));
+    fill: var(--solar-fill, var(--amber-329-a20));
 }
 .home h2 {
     font-size: clamp(2.2rem, 3.75vw, 4.1rem);
@@ -680,35 +537,6 @@
 .vision p {
     margin-top: var(--space-4);
 }
-.close,
-.close address {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--space-5);
-    font-style: normal;
-}
-.close {
-    padding: var(--space-10) 0;
-}
-.close address {
-    flex-direction: column;
-    align-items: end;
-    gap: var(--space-1);
-}
-.close .finder {
-    width: 100%;
-    margin: 0;
-}
-.close label {
-    font-size: 1.6rem;
-    letter-spacing: -0.04em;
-}
-.close .results {
-    top: auto;
-    bottom: calc(100% + 4px);
-}
 @media (max-width: 1160px) {
     .console {
         column-gap: 2%;
@@ -722,14 +550,10 @@
         padding-top: var(--space-6);
     }
     .home .lead h1 {
-        line-height: 1;
+        line-height: 1.06;
     }
     .home .intro {
         line-height: 1.38;
-    }
-    .finder {
-        margin-top: var(--space-4);
-        width: 88%;
     }
     .lead {
         width: 53%;
@@ -737,8 +561,7 @@
     .wrap,
     .console,
     .proof,
-    .resources,
-    .close {
+    .resources {
         width: 91%;
     }
     .home .lead h1 {
@@ -780,8 +603,8 @@
     }
     .lead {
         width: 100%;
-        padding-top: var(--space-5);
-        padding-bottom: 72%;
+        padding-top: var(--space-4);
+        padding-bottom: 62%;
     }
     .home .lead h1 {
         font-size: min(8.9vw, 3.4rem);
@@ -794,23 +617,12 @@
         line-height: 1.38;
         margin-top: var(--space-3);
     }
-    .finder {
-        margin-top: var(--space-4);
-        font-size: 0.95rem;
-    }
-    .field input {
-        height: 46px;
-        font-size: 16px;
-    }
-    .finder small {
-        margin-top: var(--space-1);
-    }
     .opening {
-        --strip: 186px;
+        --strip: 220px;
     }
     .console {
         grid-template-columns: 1fr auto;
-        grid-template-rows: 44px 96px 42px;
+        grid-template-rows: 44px 124px 44px;
         font-size: 0.86rem;
     }
     .reading {
@@ -823,11 +635,9 @@
     }
     .reading button,
     .mount button {
+        min-width: 44px;
         min-height: 44px;
         padding: 0 var(--space-2);
-    }
-    .finder {
-        width: 100%;
     }
     .reading button {
         font-size: 0.78rem;
@@ -836,24 +646,41 @@
         font-size: 1.25rem;
     }
     .axis {
-        height: 96px;
+        display: grid;
+        grid-template-rows: 18px 18px 56px 8px 24px;
+        height: 124px;
+    }
+    .sunTimes {
+        position: relative;
+        top: 0;
+        height: 18px;
+        grid-row: 1;
+    }
+    .marks {
+        position: relative;
+        top: 0;
+        height: 18px;
+        grid-row: 2;
     }
     .plot {
-        height: 44px;
-        bottom: 26px;
+        position: relative;
+        bottom: auto;
+        height: 56px;
+        grid-row: 3;
     }
     .axis input {
-        bottom: 17px;
-        height: calc(100% - 17px);
-    }
-    .sunTime {
-        top: -25px;
-    }
-    .mark {
-        top: -11px;
+        top: 36px;
+        bottom: auto;
+        height: 64px;
     }
     .axis .hours {
-        font-size: 0.75rem;
+        position: relative;
+        left: 0;
+        right: 0;
+        bottom: auto;
+        grid-row: 5;
+        align-items: center;
+        font-size: max(0.75rem, 12px);
     }
     .output {
         display: flex;
@@ -865,7 +692,7 @@
         font-size: 1rem;
     }
     .output small,
-    .output span {
+    .output > span {
         font-size: 0.75rem;
     }
     .mount button,
@@ -890,7 +717,7 @@
         display: none;
     }
     .output small,
-    .output span {
+    .output > span {
         font-size: 0.75rem;
     }
 }
@@ -902,13 +729,9 @@
         --strip: 0px;
     }
     .home .instrument,
-    .search,
     .home .choices,
     .chart input {
         display: none;
-    }
-    .fallback {
-        display: inline-flex;
     }
     .opening:has(.canvas) .lead {
         --ink: var(--forest);
@@ -961,12 +784,6 @@
         appearance: auto;
     }
 }
-
-@media (scripting: enabled) {
-    .canvas[data-night="true"] {
-        background: var(--forest);
-    }
-}
 @media (max-width: 740px) {
     .reading strong {
         max-width: 24vw;
@@ -995,9 +812,6 @@
     }
     .example dt {
         justify-content: center;
-    }
-    .close address {
-        align-items: start;
     }
 }
 @media (max-width: 740px) {
@@ -1042,9 +856,6 @@
     .choices {
         width: 100%;
         flex-wrap: wrap;
-    }
-    .close .finder {
-        max-width: 100%;
     }
     .band .tools {
         display: block;

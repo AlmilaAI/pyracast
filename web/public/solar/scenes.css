@@ -1,3 +1,141 @@
+:root {
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-spring-like: cubic-bezier(0.2, 0.85, 0.28, 1.08);
+    --dur-press: 90ms;
+    --dur-fast: 120ms;
+    --dur-med: 200ms;
+    --dur-slow: 400ms;
+    --dur-settle: 600ms;
+    --dur-reduced: 80ms;
+}
+[data-page="home"] {
+    --solar-sky: var(--cream-39);
+    --solar-ink: var(--forest);
+    --solar-muted: var(--neutral-624);
+    --solar-accent: var(--teal-729);
+}
+@media (scripting: enabled) {
+    [data-page="home"] [data-solar-canvas] {
+        background: var(--solar-sky);
+    }
+    [data-page="home"] header {
+        --ink: var(--solar-ink);
+        color: var(--ink);
+    }
+    [data-page="home"] [data-solar-lead] {
+        --ink: var(--solar-ink);
+        --muted: var(--solar-muted);
+        --accent: var(--solar-accent);
+        color: var(--ink);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"]) header {
+        --ink: var(--cream);
+        --paper: var(--forest);
+        --rule: var(--neutral-0-a16);
+        color: var(--ink);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        header
+        :is(g[fill], path:last-child[fill]) {
+        fill: var(--cream);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        header
+        a[href*="signup=1"] {
+        background: var(--amber);
+        color: var(--forest);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-lead] {
+        --paper: var(--forest);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-lead]
+        a[href*="signup=1"] {
+        background: var(--amber);
+        color: var(--forest);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-strip] {
+        --ink: var(--cream);
+        --muted: var(--green-139);
+        --rule: var(--neutral-0-a16);
+        color: var(--ink);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-strip]
+        button[aria-pressed="true"] {
+        border-color: var(--amber);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-strip]
+        > div
+        > div:last-child
+        button[aria-pressed="true"] {
+        background: var(--amber);
+        color: var(--forest);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-strip]
+        > div
+        > div:first-child
+        button[aria-pressed="true"]::before {
+        background: var(--amber);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-cursor] {
+        background: var(--amber);
+    }
+    [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+        [data-solar-cursor]
+        i {
+        border-color: var(--cream);
+    }
+}
+.solar-figure-wrap {
+    position: relative;
+    display: inline-block;
+    isolation: isolate;
+}
+.solar-settle-wash {
+    position: absolute;
+    inset: 0 calc(-1 * var(--space-1));
+    z-index: -1;
+    border-radius: 4px;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--teal-65);
+}
+.solar-settle-wash[data-dir="up"] {
+    background: var(--amber-65);
+}
+[data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    .solar-settle-wash {
+    background: var(--teal-753);
+}
+[data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    .solar-settle-wash[data-dir="up"] {
+    background: var(--amber-755);
+}
+@keyframes solarSettleWash {
+    from {
+        opacity: 0.55;
+    }
+    to {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .solar-settle-wash {
+        animation: solarSettleWash var(--dur-settle, 600ms)
+            var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) forwards;
+    }
+}
+[data-dragging] .solar-settle-wash {
+    animation: none;
+    opacity: 0;
+}
 .solar-price {
     --depth: clamp(190px, 16vw, 290px);
     padding-top: clamp(var(--space-8), 5vw, var(--space-24));
@@ -349,6 +487,7 @@
     width: 100%;
     aspect-ratio: 3;
     height: auto;
+    background: #19374e;
 }
 .solar-valley ol {
     margin: 0;

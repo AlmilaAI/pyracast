@@ -1,0 +1,16 @@
+.frame {
+    display: block;
+    aspect-ratio: 16 / 9;
+    overflow: clip;
+    background: var(--cream-45);
+    border-radius: 10px;
+}
+.frame[data-band="true"] {
+    aspect-ratio: 21 / 9;
+}
+.image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}

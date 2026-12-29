@@ -23,7 +23,7 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
 | `market`, `language` | Yes | `"TR"` and `"tr"`. |
 | `published`, `updated`, `checked` | Yes | Real `YYYY-MM-DD` dates not after today (`updated >= published`). |
 | `sources` | Yes | Non-empty list of source keys from `content/rules/TR/rules.json`. |
-| `cover` | No | `{ url, alt }`; `url` must exist in `/content-media/` or `/identity/`. |
+| `cover` | No | `{ url, alt }`; `url` must exist in `/content-media/`, `/guides/` or `/identity/`. |
 | `topic`, `questions` | No | Index grouping on `/tr/rehber/`; each question uses `anchor` or `href`, not both. |
 | `next` | No | `{ question, href }` closing link. |
 | `examples`, `observations` | No | Guide-local scalars, `{ value, unit }`, groups (`from`/`until` expose `.period`), `{ kind: "kupst", plant, plan, actual, ptf, smf }`, or `{ kind: "imbalance", sold, actual, ptf, smf, direction, group }`. |

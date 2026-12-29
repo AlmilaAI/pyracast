@@ -5,6 +5,7 @@ import { plantDay } from "@/lib/format/time";
 import { kupstPath } from "@/lib/content/paths";
 import { ContactEmail } from "@/ui/contact-email";
 import { homeCopy, type PublicLanguage } from "./home-copy";
+import { plantFinderCopy } from "./plant-finder-copy";
 import { operatorDetails } from "./legal-copy";
 import { SiteShell } from "./site-shell";
 import { ComparisonExample } from "./comparison-example";
@@ -80,6 +81,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                 />
                 <Opening
                     tr={tr}
+                    finderCopy={plantFinderCopy[language]}
                     place={place}
                     initial={new Date().getTime()}
                     contact={

@@ -22,6 +22,9 @@ sources:
   - dbpMinimumDataDecision
   - deviationDecision
   - imbalanceCoefficientsDecision
+cover:
+  url: "/guides/kgup-kapak-1344.jpg"
+  alt: "Sabah ışığında güneş panelleri ve elektrik iletim hattı"
 topic:
   id: "kgup"
   title: "KGÜP ve piyasa saatleri"

@@ -135,8 +135,10 @@
 .cloud {
     transform: translateX(calc(var(--at) * 1cqw - 50%));
 }
-.cloud[data-mode="late"] {
-    animation: arrive 400ms cubic-bezier(0.2, 0, 0, 1);
+@media (prefers-reduced-motion: no-preference) {
+    .cloud[data-mode="late"] {
+        animation: arrive 400ms cubic-bezier(0.2, 0, 0, 1);
+    }
 }
 :global([data-dragging]) .cloud {
     animation: none;
@@ -243,7 +245,7 @@ button.column {
     place-items: center;
     height: var(--axis);
     border-top: 2px solid var(--forest);
-    font-size: min(0.9rem, 4.5vw);
+    font-size: clamp(0.75rem, 4.5vw, 0.9rem);
     font-variant-numeric: tabular-nums;
 }
 .hour b {
@@ -306,7 +308,7 @@ button.column {
 }
 .scale > * {
     grid-area: 1 / 1;
-    font-size: min(0.8rem, 4vw);
+    font-size: clamp(0.75rem, 4vw, 0.8rem);
 }
 .scale b {
     align-self: start;

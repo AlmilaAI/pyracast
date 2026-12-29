@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { allBlocksOf, kupstCalculatorReviews } from "@/lib/content/impact";
 import { kupstPath } from "@/lib/content/paths";
 import { KupstCalculator } from "./kupst-calculator";
+import { plantFinderCopy } from "./plant-finder-copy";
 import { SiteClose } from "./site-close";
 import type { GuideArticle } from "@/lib/content/blocks";
 import {
@@ -20,6 +21,7 @@ import {
 import { publicPath } from "@/lib/public-metadata";
 import { GuideDates, QuarantineBanner } from "./checked-on";
 import { GuideBlocks } from "./guide-blocks";
+import { GuideCover, guideCoverStemForUrl } from "./guide-cover";
 import styles from "./guide.module.css";
 import { GuideDropdown, GuideMenu } from "./guide-menu";
 import { MarketArticleData } from "./market-article-data";
@@ -82,6 +84,9 @@ export function GuidePage({
         />
     );
     const reviews = articleReviews(article, ruleData);
+    const coverStem = meta.cover
+        ? guideCoverStemForUrl(meta.cover.url)
+        : undefined;
     const calculations = {
         kupst: calculatorData(ruleData, kupstCalculatorRuleIds),
         imbalance: calculatorData(ruleData, imbalanceCalculatorRuleIds),
@@ -135,6 +140,15 @@ export function GuidePage({
                     className={styles.page}
                     data-instrument-page={hasInstrument ? "" : undefined}
                 >
+                    <link
+                        rel="stylesheet"
+                        href={
+                            "/solar/guides.css?v=" +
+                            (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
+                        }
+                        precedence="default"
+                    />
+                    <div data-guide-progress="" aria-hidden="true" />
                     <nav className={styles.bar} aria-label="Rehber menüsü">
                         <a href={publicPath("tr", "guideIndex")}>
                             ← Tüm rehberler
@@ -183,6 +197,15 @@ export function GuidePage({
                             </section>
                         )}
                     </div>
+                    {coverStem && (
+                        <GuideCover
+                            stem={coverStem}
+                            band
+                            alt={meta.cover?.alt ?? ""}
+                            sizes="(min-width: 78rem) 1144px, 100vw"
+                            className={styles.coverBand}
+                        />
+                    )}
                     <div className={styles.reading}>
                         <nav
                             aria-label="İçindekiler"
@@ -219,7 +242,7 @@ export function GuidePage({
                             )}
                         </article>
                     </div>
-                    <SiteClose tr />
+                    <SiteClose tr copy={plantFinderCopy.tr} />
                 </main>
             </SiteShell>
         </>

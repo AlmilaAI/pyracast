@@ -25,6 +25,9 @@
     line-height: 1.65;
     min-height: 100dvh;
 }
+.site :is(output, time, td, :global(.figure)) {
+    font-variant-numeric: tabular-nums;
+}
 .site *,
 .site *::before,
 .site *::after {
@@ -145,27 +148,6 @@
 .mobile summary {
     color: inherit;
     padding: 0;
-}
-.mobile:not([open]) .iconClose,
-.mobile[open] .iconMenu {
-    display: none;
-}
-@media (scripting: enabled) {
-    .site:has(canvas[data-night="true"]) .header {
-        --ink: var(--cream);
-        --paper: var(--forest);
-        --rule: var(--neutral-0-a16);
-        color: var(--ink);
-    }
-    .site:has(canvas[data-night="true"])
-        .brand
-        :is(g[fill], path:last-child[fill]) {
-        fill: var(--cream);
-    }
-    .site:has(canvas[data-night="true"]) .trial {
-        background: var(--amber);
-        color: var(--forest);
-    }
 }
 @media (max-width: 1060px) {
     .desktop {
@@ -412,12 +394,8 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .site *,
-    .site *::before,
-    .site *::after {
+    .site {
         scroll-behavior: auto;
-        animation: none;
-        transition: none;
     }
 }
 @media (prefers-color-scheme: dark) {

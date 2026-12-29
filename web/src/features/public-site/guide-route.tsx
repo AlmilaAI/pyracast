@@ -29,6 +29,9 @@ function articleMetadata(
         localData,
     );
     const image = cover ?? previewImage(language);
+    const imageSize = image.url.startsWith("/guides/")
+        ? { width: 1344, height: 756 }
+        : { width: 1200, height: 630 };
     return {
         title: { absolute: `${title} | Pyracast` },
         description,
@@ -46,7 +49,7 @@ function articleMetadata(
             publishedTime: published,
             modifiedTime: updated,
             locale: "tr_TR",
-            images: [{ ...image, width: 1200, height: 630 }],
+            images: [{ ...image, ...imageSize }],
         },
         twitter: {
             card: "summary_large_image",

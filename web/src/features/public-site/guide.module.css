@@ -115,6 +115,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
 }
+.coverBand {
+    margin-bottom: var(--space-8);
+}
 .reading article > section,
 .end {
     border-top: 1px solid var(--rule);

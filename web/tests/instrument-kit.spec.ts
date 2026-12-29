@@ -313,7 +313,7 @@ test.describe("the home range on a phone", () => {
         expect(
             await digitWidths(page.locator('time[datetime="23:59"]')),
         ).toEqual(slots);
-        await expect(range).toHaveCSS("touch-action", "pan-y");
+        await expect(range).toHaveCSS("touch-action", "pan-y pinch-zoom");
         const box = (await range.boundingBox())!;
         await range.tap({
             position: {
@@ -367,11 +367,261 @@ test.describe("a thumb over a drawing", () => {
             .poll(() => page.evaluate(() => scrollY))
             .toBeGreaterThan(before);
         await expect(range).toHaveValue("8");
+
+        // Diagonal swipe dominated by vertical motion scrolls without changing value.
+        await range.evaluate((element) =>
+            element.scrollIntoView({
+                block: "center",
+                behavior: "instant",
+            }),
+        );
+        const beforeDiag = await page.evaluate(() => scrollY);
+        await swipe(0.7, 20, -160);
+        await expect
+            .poll(() => page.evaluate(() => scrollY))
+            .toBeGreaterThan(beforeDiag);
+        await expect(range).toHaveValue("8");
+
+        // Horizontal swipe moves value cleanly.
         await swipe(0.6, -80, 2);
         await expect(range).not.toHaveValue("8");
+
+        // Multi-touch pinch (!isPrimary) cancels drag persistently across three touch patterns.
+        const main = page.locator("main");
+        const box = (await range.boundingBox())!;
+        const x = box.x + box.width * 0.5;
+        const y = box.y + box.height / 2;
+
+        // Pattern A: 2nd finger touches ON slider, then both fingers keep moving.
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [{ x, y, id: 1 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [{ x: x - 30, y, id: 1 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [
+                { x: x - 30, y, id: 1 },
+                { x: x + 30, y, id: 2 },
+            ],
+        });
+        await expect(main).not.toHaveAttribute("data-dragging", "");
+        const afterPinchOnSlider = await range.inputValue();
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [
+                { x: x - 90, y, id: 1 },
+                { x: x + 60, y, id: 2 },
+            ],
+        });
+        await expect(main).not.toHaveAttribute("data-dragging", "");
+        await expect(range).toHaveValue(afterPinchOnSlider);
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchEnd",
+            touchPoints: [],
+        });
+
+        // Pattern B: 2nd finger touches OUTSIDE slider, then both fingers move.
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [{ x, y, id: 3 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [{ x: x - 24, y, id: 3 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [
+                { x: x - 24, y, id: 3 },
+                { x: 20, y: Math.max(20, box.y - 80), id: 4 },
+            ],
+        });
+        await expect(main).not.toHaveAttribute("data-dragging", "");
+        const afterPinchOutside = await range.inputValue();
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [
+                { x: x - 110, y, id: 3 },
+                { x: 20, y: Math.max(20, box.y - 80), id: 4 },
+            ],
+        });
+        await expect(main).not.toHaveAttribute("data-dragging", "");
+        await expect(range).toHaveValue(afterPinchOutside);
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchEnd",
+            touchPoints: [],
+        });
+
+        // Pattern C: 1st finger rests OUTSIDE slider while 2nd finger drags ON slider.
+        const beforeSecondOnSlider = await range.inputValue();
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [{ x: 20, y: Math.max(20, box.y - 80), id: 5 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [
+                { x: 20, y: Math.max(20, box.y - 80), id: 5 },
+                { x, y, id: 6 },
+            ],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [
+                { x: 20, y: Math.max(20, box.y - 80), id: 5 },
+                { x: x + 90, y, id: 6 },
+            ],
+        });
+        await expect(main).not.toHaveAttribute("data-dragging", "");
+        await expect(range).toHaveValue(beforeSecondOnSlider);
+        await cdp.send("Input.dispatchTouchEvent", {
+            type: "touchEnd",
+            touchPoints: [],
+        });
+
         await swipe(0.9, 0, 0);
         await expect
             .poll(async () => Number(await range.inputValue()))
             .toBeGreaterThan(12);
     });
+});
+
+test("dm.woff2 shapes equal tabular digits across 400/550/700, Euro glyph and fi ligature", async ({
+    page,
+}) => {
+    await page.goto("/tr/rehber/enerji-dengesizligi/");
+    await page.waitForLoadState("networkidle");
+    const metrics = await page.evaluate(async () => {
+        await Promise.all([
+            document.fonts.load('400 100px "DM"'),
+            document.fonts.load('550 100px "DM"'),
+            document.fonts.load('700 100px "DM"'),
+        ]);
+        const host = document.createElement("div");
+        host.style.cssText =
+            "position:fixed;top:-9999px;left:0;visibility:hidden;white-space:nowrap;font-family:'DM';font-size:100px";
+        document.body.appendChild(host);
+        const measure = (
+            text: string,
+            weight: number,
+            featureSettings: string,
+        ) => {
+            const span = document.createElement("span");
+            span.style.fontWeight = String(weight);
+            span.style.fontFeatureSettings = featureSettings;
+            span.textContent = text;
+            host.appendChild(span);
+            const width = span.getBoundingClientRect().width;
+            span.remove();
+            return width;
+        };
+        const weights = [400, 550, 700].map((weight) => {
+            const tnum = Array.from({ length: 10 }, (_, d) =>
+                measure(String(d), weight, '"tnum" 1'),
+            );
+            const pnumOne = measure("1", weight, '"tnum" 0');
+            return { weight, tnum, pnumOne };
+        });
+        const euro = measure("€", 400, '"tnum" 0');
+        const fiLiga = measure("fi", 400, '"liga" 1');
+        const fiNoLiga = measure("fi", 400, '"liga" 0');
+        host.remove();
+        return { weights, euro, fiLiga, fiNoLiga };
+    });
+
+    for (const row of metrics.weights) {
+        const min = Math.min(...row.tnum);
+        const max = Math.max(...row.tnum);
+        expect(max - min, `weight ${row.weight}`).toBeLessThanOrEqual(0.2);
+        expect(
+            row.tnum[1]!,
+            `tnum 1 > pnum 1 at ${row.weight}`,
+        ).toBeGreaterThan(row.pnumOne + 5);
+    }
+    expect(metrics.euro).toBeGreaterThan(30);
+    expect(metrics.fiLiga).toBeLessThan(metrics.fiNoLiga - 0.5);
+});
+
+test("rapid return to starting value within one delayed rAF commits the final value", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const nativeRaf = window.requestAnimationFrame.bind(window);
+        const queued: FrameRequestCallback[] = [];
+        let hold = false;
+        (
+            window as unknown as {
+                __holdRaf?: (v: boolean) => void;
+                __flushRaf?: () => void;
+            }
+        ).__holdRaf = (v: boolean) => {
+            hold = v;
+        };
+        (
+            window as unknown as {
+                __flushRaf?: () => void;
+            }
+        ).__flushRaf = () => {
+            while (queued.length) {
+                const cb = queued.shift()!;
+                cb(performance.now());
+            }
+        };
+        window.requestAnimationFrame = (cb) => {
+            if (!hold) return nativeRaf(cb);
+            queued.push(cb);
+            return queued.length;
+        };
+    });
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/tr/");
+    const slider = page.getByRole("slider", { name: "Karşılaştırma saati" });
+    await slider.scrollIntoViewIfNeeded();
+    await slider.fill("7");
+    await expect(slider).toHaveValue("7");
+
+    await page.evaluate(() => {
+        const input = document.querySelector(
+            'input[aria-label="Karşılaştırma saati"]',
+        ) as HTMLInputElement;
+        const win = window as unknown as {
+            __holdRaf: (v: boolean) => void;
+            __flushRaf: () => void;
+        };
+        const valueProp = Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "value",
+        )!;
+        const setVal = (v: string) => valueProp.set?.call(input, v);
+        win.__holdRaf(true);
+        input.dispatchEvent(
+            new PointerEvent("pointerdown", {
+                bubbles: true,
+                pointerId: 1,
+                isPrimary: true,
+                pointerType: "mouse",
+            }),
+        );
+        setVal("4");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        setVal("7");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        window.dispatchEvent(
+            new PointerEvent("pointerup", {
+                bubbles: true,
+                pointerId: 1,
+                isPrimary: true,
+                pointerType: "mouse",
+            }),
+        );
+        win.__holdRaf(false);
+        win.__flushRaf();
+    });
+
+    await expect(slider).toHaveValue("7");
 });

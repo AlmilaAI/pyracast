@@ -151,7 +151,7 @@
     white-space: nowrap;
     height: var(--axis);
     border-top: 2px solid var(--forest);
-    font-size: min(0.9rem, 4.5vw);
+    font-size: clamp(0.75rem, 4.5vw, 0.9rem);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
 }

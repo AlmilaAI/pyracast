@@ -61,6 +61,14 @@ export function SiteShell({
             data-page={page}
             data-surface={adaptiveSurface ? "adaptive" : undefined}
         >
+            <link
+                rel="stylesheet"
+                href={
+                    "/solar/motion.css?v=" +
+                    (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
+                }
+                precedence="default"
+            />
             <a className={styles.skipLink} href="#main-content">
                 {copy.skip}
             </a>
@@ -85,22 +93,35 @@ export function SiteShell({
                             {copy.login}
                         </a>
                         <div className={styles.desktop}>{trial}</div>
-                        <details className={styles.mobile}>
+                        <details className={styles.mobile} data-mobile-menu="">
                             <summary
                                 aria-label={language === "tr" ? "Menü" : "Menu"}
                             >
-                                <svg width="24" height="24" aria-hidden="true">
-                                    <path
-                                        className={styles.iconMenu}
-                                        d="M1 8h22M1 16h22"
+                                <svg
+                                    width="24"
+                                    height="24"
+                                    viewBox="0 0 24 24"
+                                    aria-hidden="true"
+                                >
+                                    <line
+                                        data-menu-bar="top"
+                                        x1="2"
+                                        y1="8"
+                                        x2="22"
+                                        y2="8"
                                         stroke="currentColor"
                                         strokeWidth="2"
+                                        strokeLinecap="round"
                                     />
-                                    <path
-                                        className={styles.iconClose}
-                                        d="M4 4l16 16M20 4L4 20"
+                                    <line
+                                        data-menu-bar="bottom"
+                                        x1="2"
+                                        y1="16"
+                                        x2="22"
+                                        y2="16"
                                         stroke="currentColor"
                                         strokeWidth="2"
+                                        strokeLinecap="round"
                                     />
                                 </svg>
                             </summary>
