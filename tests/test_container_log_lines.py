@@ -135,9 +135,14 @@ pyracast.background.broker.make_broker = AnsweringBroker
 )
 HEALTH_CHECK = """
 import sys
+from datetime import timedelta
+from unittest.mock import patch
 from pyracast.cli import main
+from pyracast.weather_centres.schedule import WATCH_FROM
+fixed = WATCH_FROM - timedelta(hours=1)
 sys.argv = ["pyracast", "check_delivery_health"]
-main()
+with patch("django.utils.timezone.now", return_value=fixed):
+    main()
 """
 UNREACHABLE_BROKER = "amqp://guest:guest@127.0.0.1:1/%2F"
 

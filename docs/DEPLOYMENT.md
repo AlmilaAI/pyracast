@@ -191,6 +191,8 @@ initialize a new data directory.
 
 Every other alert's text says what to check. **Project access changed**: expected during a reviewed Terraform
 apply; otherwise read the Admin Activity audit entry, undo the change and revoke the permission used.
+**Container log heartbeat missing**: no `dispatcher` phase-finished heartbeat for 30 minutes (expected
+during a restore hold or long release); check `compose ps`, `dispatcher` INFO logs and Docker logs.
 
 ## Restore a backup
 

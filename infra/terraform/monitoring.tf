@@ -274,8 +274,8 @@ resource "google_logging_metric" "delivery_unreadable" {
   depends_on = [google_project_service.required]
 }
 
-# HTTP 500, a queue message whose worker failed, a web worker the kernel ended: errors no code
-# expected, so no check knows them.
+# HTTP 500, a queue message whose worker failed, a web worker the kernel ended, or a security
+# line that could not be written: errors no code expected, so no check knows them.
 resource "google_logging_metric" "unhandled_errors" {
   name = "${var.name}-unhandled-errors"
 
@@ -283,7 +283,7 @@ resource "google_logging_metric" "unhandled_errors" {
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
     "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher)-[0-9]+$\"",
-    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request Internal Server Error|dramatiq[.]|gunicorn[.]error Worker )\"",
+    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request ([{]\\\"message\\\": \\\")?Internal Server Error|dramatiq[.]|gunicorn[.]error ([{]\\\"message\\\": \\\")?Worker |pyracast[.]accounts[.]audit (security_line_failed |[{]\\\"event\\\": \\\"security_line_failed\\\"))\"",
   ])
 
   metric_descriptor {
@@ -377,6 +377,63 @@ resource "google_monitoring_alert_policy" "unhandled_errors" {
     mime_type = "text/markdown"
     subject   = "Pyracast: Beklenmeyen hata"
     content   = "Bir sayfa ya da arka plan işi beklenmeyen bir hatayla durdu; aynı hata yeniden çıkabilir. Nedeni, bu saatlerde kapsayıcıların ERROR satırlarında yazar."
+  }
+}
+
+# One line per dispatcher phase finish; absence detects a stopped dispatcher or broken gcplogs
+# shipping that would leave container-log alerts silent.
+resource "google_logging_metric" "container_log_heartbeat" {
+  name = "${var.name}-container-log-heartbeat"
+
+  filter = join(" AND ", [
+    "resource.type=\"gce_instance\"",
+    "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
+    "jsonPayload.container.name=~\"^/pyracast-dispatcher-[0-9]+$\"",
+    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} INFO pyracast[.]orchestration[.]dispatcher (dispatch_phase_finished |[{]\\\"event\\\": \\\"dispatch_phase_finished\\\")\"",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_alert_policy" "container_log_heartbeat" {
+  display_name          = "${var.name} container log heartbeat missing"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = [google_monitoring_notification_channel.operator.name]
+  user_labels           = local.labels
+
+  conditions {
+    display_name = "No dispatcher container log for thirty minutes"
+    condition_absent {
+      filter = join(" AND ", [
+        "metric.type=\"logging.googleapis.com/user/${google_logging_metric.container_log_heartbeat.name}\"",
+        "resource.type=\"gce_instance\"",
+      ])
+      duration = "1800s"
+
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "86400s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "No dispatcher phase-finished heartbeat reached Cloud Logging for thirty minutes (expected during a restore hold or a long release). Inspect release/hold status, `compose ps`, `compose logs --tail 50 dispatcher`, INFO logging, and Docker daemon logs."
   }
 }
 
