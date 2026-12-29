@@ -32,6 +32,7 @@ const askPasskey = {
 async function loginFlows(
     page: Page,
     flows: ({ id?: string; is_pending?: boolean } & Record<string, unknown>)[],
+    providers: { id: string }[] = [],
 ) {
     const passkeyEnabled = flows.some(
         (flow) => flow.id === "mfa_login_webauthn",
@@ -47,7 +48,7 @@ async function loginFlows(
             json: {
                 status: 200,
                 data: {
-                    socialaccount: { providers: [] },
+                    socialaccount: { providers },
                     mfa: { passkey_login_enabled: passkeyEnabled },
                 },
             },
@@ -822,6 +823,24 @@ async function settledButtonContrast(button: ReturnType<Page["getByRole"]>) {
             return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
         };
 
+        const nonOpaqueAncestors: string[] = [];
+        let node: Element | null = el;
+        while (node) {
+            const opacity = getComputedStyle(node).opacity;
+            if (opacity !== "1") {
+                const tag = node.tagName.toLowerCase();
+                const classes =
+                    node.className && typeof node.className === "string"
+                        ? `.${node.className.trim().replace(/\s+/g, ".")}`
+                        : "";
+                nonOpaqueAncestors.push(
+                    `${tag}${classes} (opacity: ${opacity})`,
+                );
+            }
+            if (node === document.documentElement) break;
+            node = node.parentElement;
+        }
+
         const style = getComputedStyle(el);
         const panel = el.closest(".auth-form-panel");
         const panelBg = effectiveBackground(panel);
@@ -831,28 +850,33 @@ async function settledButtonContrast(button: ReturnType<Page["getByRole"]>) {
                 side: "top",
                 width: Number.parseFloat(style.borderTopWidth),
                 style: style.borderTopStyle,
+                cssColor: style.borderTopColor,
                 color: composite(parseColor(style.borderTopColor), buttonBg),
             },
             {
                 side: "right",
                 width: Number.parseFloat(style.borderRightWidth),
                 style: style.borderRightStyle,
+                cssColor: style.borderRightColor,
                 color: composite(parseColor(style.borderRightColor), buttonBg),
             },
             {
                 side: "bottom",
                 width: Number.parseFloat(style.borderBottomWidth),
                 style: style.borderBottomStyle,
+                cssColor: style.borderBottomColor,
                 color: composite(parseColor(style.borderBottomColor), buttonBg),
             },
             {
                 side: "left",
                 width: Number.parseFloat(style.borderLeftWidth),
                 style: style.borderLeftStyle,
+                cssColor: style.borderLeftColor,
                 color: composite(parseColor(style.borderLeftColor), buttonBg),
             },
         ];
         return {
+            nonOpaqueAncestors,
             focusVisible: el.matches(":focus-visible"),
             outlineStyle: style.outlineStyle,
             outlineWidth: Number.parseFloat(style.outlineWidth),
@@ -861,12 +885,12 @@ async function settledButtonContrast(button: ReturnType<Page["getByRole"]>) {
                 composite(parseColor(style.outlineColor), panelBg),
                 panelBg,
             ),
-            borderColor: style.borderTopColor,
             backgroundColor: style.backgroundColor,
             borders: borders.map((border) => ({
                 side: border.side,
                 width: border.width,
                 style: border.style,
+                cssColor: border.cssColor,
                 vsButtonBg: ratio(border.color, buttonBg),
                 vsPanelBg: ratio(border.color, panelBg),
             })),
@@ -880,41 +904,13 @@ for (const colorScheme of ["light", "dark"] as const) {
         baseURL,
     }) => {
         await page.emulateMedia({ colorScheme });
-        const account = await mockApi(page, { anonymous: true });
+        await signInPage(page, baseURL!, "en");
+        await loginFlows(
+            page,
+            [{ id: "mfa_login_webauthn" }],
+            [{ id: "google" }],
+        );
         await browserCredentials(page, true);
-        await page
-            .context()
-            .addCookies([
-                { name: "pyracast_language", value: "en", url: baseURL! },
-            ]);
-        await page.route("**/api/session/", (route) =>
-            route.fulfill({
-                json: { ...sessionIdentity(account.current), language: "en" },
-            }),
-        );
-        await page.route(`${base}/config`, (route) =>
-            route.fulfill({
-                json: {
-                    status: 200,
-                    data: {
-                        socialaccount: { providers: [{ id: "google" }] },
-                        mfa: { passkey_login_enabled: true },
-                    },
-                },
-            }),
-        );
-        await page.route(`${base}/auth/session`, (route) =>
-            route.request().method() === "GET"
-                ? route.fulfill({
-                      status: 401,
-                      json: {
-                          status: 401,
-                          data: { flows: [{ id: "mfa_login_webauthn" }] },
-                          meta: { is_authenticated: false },
-                      },
-                  })
-                : route.fallback(),
-        );
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto("/app/");
 
@@ -934,6 +930,10 @@ for (const colorScheme of ["light", "dark"] as const) {
             label: string,
         ) => {
             const state = await settledButtonContrast(target);
+            expect(
+                state.nonOpaqueAncestors,
+                `${label} button and ancestors must have opacity 1`,
+            ).toEqual([]);
             for (const border of state.borders) {
                 expect(border.style, `${label} ${border.side} style`).not.toBe(
                     "none",
@@ -944,11 +944,11 @@ for (const colorScheme of ["light", "dark"] as const) {
                 ).toBeGreaterThanOrEqual(1);
                 expect(
                     border.vsButtonBg,
-                    `${label} ${border.side} border (${state.borderColor}) vs button bg (${state.backgroundColor})`,
+                    `${label} ${border.side} border (${border.cssColor}) vs button bg (${state.backgroundColor})`,
                 ).toBeGreaterThanOrEqual(3);
                 expect(
                     border.vsPanelBg,
-                    `${label} ${border.side} border (${state.borderColor}) vs panel bg`,
+                    `${label} ${border.side} border (${border.cssColor}) vs panel bg`,
                 ).toBeGreaterThanOrEqual(3);
             }
             return state;
