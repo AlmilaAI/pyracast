@@ -211,6 +211,10 @@ def reconcile_delivery(
         row.available_at = now
         skip_update(row, Reason.AFTER_LAST_SAFE_DISPATCH)
         return False
+    # Reopening a zero-attempt parked row for a new change clears any stale pre-claim deferral.
+    if parked and row.attempts == 0 and row.status == Status.RETRY:
+        row.status = Status.PENDING
+        row.last_error = ""
     in_flight = _in_flight(rows, row.region_revision)
     row.update_decision_reason = Reason.DEFERRED_FOR_HANDOFF if in_flight else ""
     available = min(now + RECHECK, window.cutoff_at) if in_flight else due

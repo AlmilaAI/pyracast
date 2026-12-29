@@ -16,6 +16,9 @@ from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.preparation import compose
+from pyracast.orchestration.delivery_health import Window, delivery_health
+from pyracast.orchestration.fault_observation import observation
+from pyracast.orchestration.standing_faults import record, standing_since
 from pyracast.plants.models import MethodIssue
 from tests.support import morning as morning_support
 from tests.support.late_morning import (
@@ -382,6 +385,97 @@ def test_a_catch_up_that_keeps_failing_ends_failed_and_keeps_the_issued_forecast
     assert list(morning.checks().values_list("check_at", flat=True)) == list(WINDOW)
     assert len(morning.received) == 1
     assert is_gate(morning.received[0], ICON)
+
+
+def test_a_recovered_catch_up_retry_does_not_flag_the_next_on_time_check(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.hold_previous()
+    morning.transport(
+        lambda request: (
+            verified_absence(request)
+            if is_gate(request, ICON) or is_gate(request, GFS)
+            else weather(request)
+        )
+    )
+    for at in WINDOW:
+        morning.cycle(at + TICK)
+    assert (morning.job().phase, morning.job().available_at) == ("catch_up", CATCH_UP[0])
+
+    def fail() -> None:
+        raise ValueError("Forecast calculation failed")
+
+    morning_version(morning, before_return=fail)
+    morning.transport(
+        lambda request: verified_absence(request) if is_gate(request, GFS) else weather(request)
+    )
+    first_seen = CATCH_UP[0] + TICK
+    morning.cycle(first_seen)
+    job = morning.job()
+    assert (job.status, job.last_error, job.attempts) == ("retry", "method_error", 1)
+
+    lag = timedelta(minutes=5)
+    first_window = Window(first_seen, lag)
+    first_report = delivery_health(first_seen, lag, window=first_window)
+    assert first_report.counts["overdue_method_jobs"] == 1
+    record(observation(first_report, first_window), first_seen)
+    assert standing_since()["overdue_method_jobs"] == first_seen
+
+    retry_at = job.available_at
+    seen_during_retry: list[tuple[int, datetime | None]] = []
+
+    def inspect_during_retry() -> None:
+        running_job = morning.job()
+        assert (running_job.status, running_job.attempts, running_job.last_error) == (
+            "running",
+            2,
+            "method_error",
+        )
+        win = Window(retry_at, lag)
+        rep = delivery_health(retry_at, lag, window=win)
+        record(observation(rep, win), retry_at)
+        seen_during_retry.append(
+            (rep.counts["overdue_method_jobs"], standing_since().get("overdue_method_jobs"))
+        )
+
+    morning_version(morning, before_return=inspect_during_retry)
+    morning.cycle(retry_at)
+    assert seen_during_retry
+    assert all(item == (1, first_seen) for item in seen_during_retry)
+
+    job = morning.job()
+    assert (job.status, job.last_error, job.attempts, job.available_at) == (
+        "retry",
+        "",
+        1,
+        CATCH_UP[1],
+    )
+    settled_at = retry_at + MINUTE
+    settled_window = Window(settled_at, lag)
+    settled_report = delivery_health(settled_at, lag, window=settled_window)
+    assert settled_report.counts["overdue_method_jobs"] == 0
+    record(observation(settled_report, settled_window), settled_at)
+    assert "overdue_method_jobs" not in standing_since()
+
+    next_at = CATCH_UP[1] + TICK
+    seen_during_next: list[int] = []
+
+    def inspect_during_next_check() -> None:
+        running_job = morning.job()
+        assert (running_job.status, running_job.attempts, running_job.last_error) == (
+            "running",
+            2,
+            "",
+        )
+        seen_during_next.append(delivery_health(next_at, lag).counts["overdue_method_jobs"])
+
+    morning_version(morning, before_return=inspect_during_next_check)
+    morning.transport()
+    morning.cycle(next_at)
+    assert seen_during_next
+    assert seen_during_next == [0] * len(seen_during_next)
+    assert morning.job().status == "succeeded"
 
 
 def test_a_reclaim_after_a_service_outage_does_not_blame_late_weather(morning: Morning) -> None:
