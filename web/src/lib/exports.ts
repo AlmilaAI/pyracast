@@ -17,10 +17,9 @@ import {
     roundedEnergy,
     scaleDecimal,
     storageEnergyDecimals,
-    unscaleDecimal,
     type UnitScale,
 } from "./format/number";
-import { exportStem, workspaceStem, type ReportIdentity } from "./identity";
+import { exportStem, type ReportIdentity } from "./identity";
 import {
     daysZoneLabel,
     plantMoment,
@@ -32,8 +31,8 @@ import type { components } from "./schema";
 import type { Vocabulary } from "./vocabulary";
 
 type Schemas = components["schemas"];
-type DisplayUnits = Schemas["DisplayUnitsOutput"];
-type Column<Row> = readonly [
+export type DisplayUnits = Schemas["DisplayUnitsOutput"];
+export type Column<Row> = readonly [
     name: ExportHeader,
     kind: ColumnKind,
     value: (row: Row) => ExportCell,
@@ -62,22 +61,13 @@ export type HourEnergy = {
     sunlit: boolean;
 };
 
-export type PlantHours = {
-    name: string;
-    displayUnits: DisplayUnits;
-    hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
-    dayTotalMwh?: number | null;
-    provisional?: boolean;
-    previous?: boolean;
-};
-
 const MARKET_TIMEZONE = "Europe/Istanbul";
 const YEAR_PROBES = [
     new Date(Date.UTC(2026, 0, 1)),
     new Date(Date.UTC(2026, 6, 1)),
 ];
 
-const word = (word: ExportWord): ExportText => ({ kind: "word", word });
+export const word = (word: ExportWord): ExportText => ({ kind: "word", word });
 const columnWord = (column: ExportColumn): ExportText => ({
     kind: "column",
     column,
@@ -95,7 +85,7 @@ const recordedCell = (
         ? null
         : { kind: "number", value: scaleDecimal(value, scale) };
 
-const measuredCell = (
+export const measuredCell = (
     value: number | null | undefined,
     scale: UnitScale,
     roundTo: number,
@@ -109,7 +99,7 @@ const measuredCell = (
               decimals,
           };
 
-function timeZoneCell(
+export function timeZoneCell(
     timeZone: string,
     {
         date,
@@ -133,7 +123,7 @@ function timeZoneCell(
     ].join(" / ");
 }
 
-function table<Row>(
+export function table<Row>(
     filename: string,
     sheet: ExportSheetName,
     columns: readonly Column<Row>[],
@@ -179,7 +169,7 @@ function momentColumns<Row>(
 }
 
 // Day files split Date, Start and End so the table fits a phone screen without scrolling.
-function dayTimeColumns<Row>(
+export function dayTimeColumns<Row>(
     { timezone }: Pick<PlantRef, "timezone">,
     start: (row: Row) => string | null,
     end: (row: Row) => string | null,
@@ -208,7 +198,7 @@ function dayTimeColumns<Row>(
     ];
 }
 
-function dayTotalOf(
+export function dayTotalOf(
     values: readonly (number | null | undefined)[],
     complete = true,
     given?: number | null,
@@ -403,159 +393,6 @@ export function forecastExportFilename(
         file,
         date ?? "",
         fileTime(madeAt, plant.timezone),
-    );
-}
-
-type EnergyCell = { kind: "number"; value: number; decimals: number };
-
-// Each figure keeps the rounding of its own plant's page, also when the file's unit is another.
-function energyCell(
-    value: number,
-    { scale, hourly_decimals: decimals }: DisplayUnits,
-    file: DisplayUnits,
-): EnergyCell {
-    const rounded = roundedEnergy(value, scale, decimals);
-    return scale === file.scale
-        ? { kind: "number", value: rounded, decimals }
-        : {
-              kind: "number",
-              value: unscaleDecimal(rounded, scale),
-              decimals: decimals + 3,
-          };
-}
-
-// One plant left out would make the sum pass for the whole, so it is then missing too.
-function summedCell(cells: readonly (EnergyCell | ExportText)[]): ExportCell {
-    const energies = cells.filter((cell) => cell.kind === "number");
-    if (energies.length < cells.length) return null;
-    const decimals = Math.max(...energies.map((cell) => cell.decimals));
-    const sum = energies.reduce((total, { value }) => total + value, 0);
-    return { kind: "number", value: roundedEnergy(sum, 1, decimals), decimals };
-}
-
-/**
- * The hours in which any of the plants has sun, with a column for each plant and one for their sum. As in the forecast
- * email, no first or last hour reads 0 at every plant; one that an outage brings to 0 stays.
- */
-export function plantsForecastExport(
-    workspace: Pick<PlantRef, "tenantId" | "workspaceName" | "timezone">,
-    date: string,
-    plants: readonly PlantHours[],
-    file: string,
-): ExportFile {
-    type Row = Pick<HourEnergy, "start" | "end"> & {
-        cells: (EnergyCell | ExportText)[];
-    };
-    const units = (
-        plants.find(({ displayUnits }) => displayUnits.scale === 1) ??
-        plants[0]!
-    ).displayUnits;
-    const forecasts = plants.map(({ hours }) =>
-        typeof hours === "string"
-            ? new Map<string, HourEnergy>()
-            : new Map(hours.map((hour) => [hour.start, hour])),
-    );
-    const sunlit = new Map(
-        forecasts
-            .flatMap((hours) => [...hours.values()])
-            .filter((hour) => hour.sunlit)
-            .map((hour) => [hour.start, hour]),
-    );
-    const isListed = ({ start }: HourEnergy) =>
-        plants.some(({ hours, displayUnits }, index) => {
-            if (typeof hours === "string") return false;
-            const hour = forecasts[index]!.get(start);
-            return (
-                hour?.energy_mwh == null ||
-                hour.without_outage_mwh == null ||
-                energyCell(hour.without_outage_mwh, displayUnits, units)
-                    .value !== 0
-            );
-        });
-    const byTime = [...sunlit.values()].sort(
-        (a, b) => Date.parse(a.start) - Date.parse(b.start),
-    );
-    const first = Math.max(0, byTime.findIndex(isListed));
-    const last = byTime.findLastIndex(isListed);
-    const listed = byTime.slice(first, last < 0 ? undefined : last + 1);
-    const rows = listed.map(({ start, end }): Row => ({
-        start,
-        end,
-        cells: plants.map(({ hours, displayUnits }, index) => {
-            const energy = forecasts[index]!.get(start)?.energy_mwh;
-            return energy == null
-                ? word(typeof hours === "string" ? hours : "no_forecast")
-                : energyCell(energy, displayUnits, units);
-        }),
-    }));
-    const provisional = plants.some((item) => item.provisional);
-    const previous = plants.some((item) => item.previous);
-    // The sum says what any of its columns says.
-    const marks =
-        `${provisional ? "provisional_" : ""}${previous ? "previous_" : ""}` as const;
-    const totalColumn = `all_plants_${marks}mwh` as const;
-    const totalFact = `all_plants_${marks}total` as const;
-    const facts: ExportFact[] = [
-        ["workspace", workspace.workspaceName],
-        ["date", { kind: "day", day: date }],
-        ["time_zone", timeZoneCell(workspace.timezone, { date })],
-    ];
-    let combinedMwh = 0;
-    let totalDecimals = 0;
-    let allComplete = plants.length > 0;
-    for (const [index, item] of plants.entries()) {
-        const plantTotal =
-            typeof item.hours === "string"
-                ? null
-                : item.dayTotalMwh !== undefined
-                  ? item.dayTotalMwh
-                  : dayTotalOf(
-                        listed.map(
-                            ({ start }) =>
-                                forecasts[index]!.get(start)?.energy_mwh,
-                        ),
-                        listed.length > 0,
-                    );
-        if (plantTotal === null) {
-            allComplete = false;
-            continue;
-        }
-        combinedMwh += plantTotal;
-        const decimals =
-            item.displayUnits.scale === units.scale
-                ? item.displayUnits.summary_decimals
-                : item.displayUnits.summary_decimals + 3;
-        totalDecimals = Math.max(totalDecimals, decimals);
-        facts.push([
-            { plant: item.name },
-            measuredCell(plantTotal, units.scale, decimals),
-        ]);
-    }
-    if (allComplete)
-        facts.push([
-            totalFact,
-            measuredCell(combinedMwh, units.scale, totalDecimals),
-        ]);
-
-    return table<Row>(
-        exportFilename(workspaceStem(workspace), date, file),
-        "all_plants",
-        [
-            ...dayTimeColumns<Row>(
-                workspace,
-                (r) => r.start,
-                (r) => r.end,
-            ),
-            ...plants.map(({ name }, index): Column<Row> => [
-                { plant: name },
-                "number",
-                (row) => row.cells[index]!,
-            ]),
-            [totalColumn, "number", (row) => summedCell(row.cells)],
-        ],
-        rows,
-        units,
-        facts,
     );
 }
 

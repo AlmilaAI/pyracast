@@ -11,11 +11,13 @@ import {
     forecastExportFilename,
     outagesExport,
     plantExport,
-    plantsForecastExport,
     productionExport,
     retrospectiveExport,
-    type PlantHours,
 } from "../src/lib/exports";
+import {
+    plantsForecastExport,
+    type PlantHours,
+} from "../src/lib/plants-forecast-export";
 import { conformance } from "../src/lib/workbook-conformance";
 import { forecastHours } from "../src/features/forecast/day-forecast";
 import type { Forecast } from "../src/lib/api";
@@ -873,6 +875,7 @@ test("the file of all plants holds the hours in which one of them has sun, by th
             {
                 name: "Quarter",
                 displayUnits: roof.displayUnits,
+                measurementBasis: "net_export",
                 hours: forecastHours(
                     dayOf("2026-11-12", day, plant.timezone, {
                         minutes: 15,
@@ -883,6 +886,7 @@ test("the file of all plants holds the hours in which one of them has sun, by th
             {
                 name: "Hourly",
                 displayUnits: roof.displayUnits,
+                measurementBasis: "net_export",
                 hours: forecastHours(
                     dayOf("2026-11-12", day, plant.timezone, {
                         sun: ["2026-11-12T06:30:00Z", "2026-11-12T07:30:00Z"],
@@ -924,6 +928,7 @@ test("the file of all plants has no first or last hour that is 0 at every plant,
                 plants.map((hours, index) => ({
                     name: `Plant ${index}`,
                     displayUnits: plant.displayUnits,
+                    measurementBasis: "net_export" as const,
                     hours,
                 })),
                 "all-plants",
@@ -988,6 +993,7 @@ for (const [date, day, hours] of [
             [0, 1].map((index) => ({
                 name: `Plant ${index}`,
                 displayUnits: plant.displayUnits,
+                measurementBasis: "net_export" as const,
                 hours: forecast,
             })),
             "all-plants",
@@ -1165,12 +1171,14 @@ test("About keeps polar-night zero, customer time zones and exact all-plants tot
             {
                 name: "Doğu",
                 displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
                 hours: hour(10),
                 dayTotalMwh: 10.005,
             },
             {
                 name: "Çatı",
                 displayUnits: unlicensed800KwUnits,
+                measurementBasis: "net_export",
                 hours: hour(0.123),
                 dayTotalMwh: 0.123,
             },
@@ -1193,12 +1201,14 @@ test("About keeps polar-night zero, customer time zones and exact all-plants tot
             {
                 name: "Doğu",
                 displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
                 hours: hour(null, 0),
                 dayTotalMwh: null,
             },
             {
                 name: "Kuzey",
                 displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
                 hours: hour(2, 2),
                 dayTotalMwh: 2,
             },
@@ -1209,6 +1219,348 @@ test("About keeps polar-night zero, customer time zones and exact all-plants tot
     expect(readable(edgeGap, fileTexts("en")).facts?.rows.slice(3)).toEqual([
         ["Kuzey (MWh)", { kind: "number", value: 2, decimals: 2 }],
     ]);
+});
+
+const singleHour = (energy: number | null, without = energy) => [
+    {
+        start: "2026-08-06T05:00:00Z",
+        end: "2026-08-06T06:00:00Z",
+        energy_mwh: energy,
+        without_outage_mwh: without,
+        sunlit: true,
+    },
+];
+
+test("mixed measurement bases keep separate totals in EN and TR and never sum net_export with ac_generation", () => {
+    const mixed = plantsForecastExport(
+        plant,
+        "2026-08-06",
+        [
+            {
+                name: "East",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
+                hours: singleHour(6),
+                dayTotalMwh: 6,
+            },
+            {
+                name: "Roof",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "ac_generation",
+                hours: singleHour(4),
+                dayTotalMwh: 4,
+            },
+        ],
+        "all-plants",
+    );
+    expect(lines(mixed, "en")).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof · Inverter output (MWh)",
+            "Energy delivered to the grid · Total (MWh)",
+            "Inverter output · Total (MWh)",
+        ],
+        ["2026-08-06", "08:00", "09:00", 6, 4, 6, 4],
+    ]);
+    expect(readable(mixed, fileTexts("en")).facts?.rows.slice(3)).toEqual([
+        [
+            "East · Energy delivered to the grid (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "Roof · Inverter output (MWh)",
+            { kind: "number", value: 4, decimals: 2 },
+        ],
+        [
+            "Energy delivered to the grid · Total (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "Inverter output · Total (MWh)",
+            { kind: "number", value: 4, decimals: 2 },
+        ],
+    ]);
+    expect(lines(mixed, "tr")).toEqual([
+        [
+            "Tarih",
+            "Başlangıç",
+            "Bitiş",
+            "East · Şebekeye verilen enerji (MWh)",
+            "Roof · İnverter çıkışındaki üretim (MWh)",
+            "Şebekeye verilen enerji · Toplam (MWh)",
+            "İnverter çıkışındaki üretim · Toplam (MWh)",
+        ],
+        ["2026-08-06", "08:00", "09:00", 6, 4, 6, 4],
+    ]);
+    expect(readable(mixed, fileTexts("tr")).facts?.rows.slice(3)).toEqual([
+        [
+            "East · Şebekeye verilen enerji (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "Roof · İnverter çıkışındaki üretim (MWh)",
+            { kind: "number", value: 4, decimals: 2 },
+        ],
+        [
+            "Şebekeye verilen enerji · Toplam (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "İnverter çıkışındaki üretim · Toplam (MWh)",
+            { kind: "number", value: 4, decimals: 2 },
+        ],
+    ]);
+});
+
+test("mixed measurement bases stay separate when one basis is zero", () => {
+    const withZero = plantsForecastExport(
+        plant,
+        "2026-08-06",
+        [
+            {
+                name: "East",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
+                hours: singleHour(6),
+                dayTotalMwh: 6,
+            },
+            {
+                name: "Roof",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "ac_generation",
+                hours: singleHour(0),
+                dayTotalMwh: 0,
+            },
+        ],
+        "all-plants",
+    );
+    expect(lines(withZero, "en")).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof · Inverter output (MWh)",
+            "Energy delivered to the grid · Total (MWh)",
+            "Inverter output · Total (MWh)",
+        ],
+        ["2026-08-06", "08:00", "09:00", 6, 0, 6, 0],
+    ]);
+    expect(readable(withZero, fileTexts("en")).facts?.rows.slice(3)).toEqual([
+        [
+            "East · Energy delivered to the grid (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "Roof · Inverter output (MWh)",
+            { kind: "number", value: 0, decimals: 2 },
+        ],
+        [
+            "Energy delivered to the grid · Total (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "Inverter output · Total (MWh)",
+            { kind: "number", value: 0, decimals: 2 },
+        ],
+    ]);
+});
+
+test("single-basis portfolios keep the single combined total column and About fact", () => {
+    for (const basis of ["net_export", "ac_generation"] as const) {
+        const single = plantsForecastExport(
+            plant,
+            "2026-08-06",
+            [
+                {
+                    name: "East",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: basis,
+                    hours: singleHour(6),
+                    dayTotalMwh: 6,
+                },
+                {
+                    name: "West",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: basis,
+                    hours: singleHour(4),
+                    dayTotalMwh: 4,
+                },
+            ],
+            "all-plants",
+        );
+        expect(lines(single, "en")).toEqual([
+            ["Date", "Start", "End", "East (MWh)", "West (MWh)", "Total (MWh)"],
+            ["2026-08-06", "08:00", "09:00", 6, 4, 10],
+        ]);
+        expect(readable(single, fileTexts("en")).facts?.rows.slice(3)).toEqual([
+            ["East (MWh)", { kind: "number", value: 6, decimals: 2 }],
+            ["West (MWh)", { kind: "number", value: 4, decimals: 2 }],
+            [
+                "All plants total (MWh)",
+                { kind: "number", value: 10, decimals: 2 },
+            ],
+        ]);
+    }
+});
+
+test("in mixed-basis exports a suspended plant blanks only its own basis total and markers apply per basis", () => {
+    const partialMixed = plantsForecastExport(
+        plant,
+        "2026-08-06",
+        [
+            {
+                name: "Depot · provisional forecast",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "ac_generation",
+                hours: singleHour(3),
+                dayTotalMwh: 3,
+                provisional: true,
+            },
+            {
+                name: "East",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
+                hours: singleHour(6),
+                dayTotalMwh: 6,
+            },
+            {
+                name: "Roof · previous forecast",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "ac_generation",
+                hours: singleHour(4),
+                dayTotalMwh: 4,
+                previous: true,
+            },
+            {
+                name: "Suspended",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
+                hours: "no_forecast",
+                dayTotalMwh: null,
+            },
+        ],
+        "all-plants",
+    );
+    expect(lines(partialMixed, "en")).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "Depot · provisional forecast · Inverter output (MWh)",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof · previous forecast · Inverter output (MWh)",
+            "Suspended · Energy delivered to the grid (MWh)",
+            "Energy delivered to the grid · Total (MWh)",
+            "Inverter output · Total · includes provisional and previous forecasts (MWh)",
+        ],
+        ["2026-08-06", "08:00", "09:00", 3, 6, 4, "No forecast", null, 7],
+    ]);
+    expect(
+        readable(partialMixed, fileTexts("en")).facts?.rows.slice(3),
+    ).toEqual([
+        [
+            "Depot · provisional forecast · Inverter output (MWh)",
+            { kind: "number", value: 3, decimals: 2 },
+        ],
+        [
+            "East · Energy delivered to the grid (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        [
+            "Roof · previous forecast · Inverter output (MWh)",
+            { kind: "number", value: 4, decimals: 2 },
+        ],
+        [
+            "Inverter output · Total · includes provisional and previous forecasts (MWh)",
+            { kind: "number", value: 7, decimals: 2 },
+        ],
+    ]);
+});
+
+test("unknown measurement bases are never summed with known bases or with each other", () => {
+    const knownAndUnknown = plantsForecastExport(
+        plant,
+        "2026-08-06",
+        [
+            {
+                name: "East",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
+                hours: singleHour(6),
+                dayTotalMwh: 6,
+            },
+            {
+                name: "Unconfigured",
+                displayUnits: defaultDisplayUnits,
+                measurementBasis: null,
+                hours: singleHour(4),
+                dayTotalMwh: 4,
+            },
+        ],
+        "all-plants",
+    );
+    expect(lines(knownAndUnknown, "en")).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Unconfigured (MWh)",
+            "Total (MWh)",
+        ],
+        ["2026-08-06", "08:00", "09:00", 6, 4, null],
+    ]);
+    expect(
+        readable(knownAndUnknown, fileTexts("en")).facts?.rows.slice(3),
+    ).toEqual([
+        [
+            "East · Energy delivered to the grid (MWh)",
+            { kind: "number", value: 6, decimals: 2 },
+        ],
+        ["Unconfigured (MWh)", { kind: "number", value: 4, decimals: 2 }],
+    ]);
+
+    for (const [firstBasis, secondBasis] of [
+        [null, null],
+        [null, undefined as unknown as null],
+        [undefined as unknown as null, undefined as unknown as null],
+    ] as const) {
+        const allUnknown = plantsForecastExport(
+            plant,
+            "2026-08-06",
+            [
+                {
+                    name: "East",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: firstBasis,
+                    hours: singleHour(6),
+                    dayTotalMwh: 6,
+                },
+                {
+                    name: "Roof",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: secondBasis,
+                    hours: singleHour(4),
+                    dayTotalMwh: 4,
+                },
+            ],
+            "all-plants",
+        );
+        expect(lines(allUnknown, "en")).toEqual([
+            ["Date", "Start", "End", "East (MWh)", "Roof (MWh)", "Total (MWh)"],
+            ["2026-08-06", "08:00", "09:00", 6, 4, null],
+        ]);
+        expect(
+            readable(allUnknown, fileTexts("en")).facts?.rows.slice(3),
+        ).toEqual([
+            ["East (MWh)", { kind: "number", value: 6, decimals: 2 }],
+            ["Roof (MWh)", { kind: "number", value: 4, decimals: 2 }],
+        ]);
+    }
 });
 
 test("both forecast downloads name unsafe and equal names apart in the file name", async () => {

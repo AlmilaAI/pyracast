@@ -6,12 +6,12 @@ import { readable, type ExportFile, type Sheet } from "../src/lib/export-file";
 import {
     outagesExport,
     plantExport,
-    plantsForecastExport,
     productionExport,
     retrospectiveExport,
     type ForecastRow,
     type HourEnergy,
 } from "../src/lib/exports";
+import { plantsForecastExport } from "../src/lib/plants-forecast-export";
 import type { components } from "../src/lib/schema";
 import { workbookBlob } from "../src/lib/workbook";
 import { fileTexts } from "./support/export-texts";
@@ -193,16 +193,19 @@ for (const language of ["tr", "en"] as const) {
                 {
                     name: "Doğu",
                     displayUnits: defaultDisplayUnits,
+                    measurementBasis: "net_export",
                     hours: makeHours(1),
                 },
                 {
                     name: "Kuzey",
                     displayUnits: defaultDisplayUnits,
+                    measurementBasis: "net_export",
                     hours: makeHours(0.6),
                 },
                 {
                     name: "Çatı",
                     displayUnits: unlicensed800KwUnits,
+                    measurementBasis: "net_export",
                     hours: makeHours(0.05),
                 },
             ],
@@ -497,6 +500,7 @@ test("the writer handles an empty day, a 200-char plant name and 300 outages", a
                     {
                         name: longName,
                         displayUnits: defaultDisplayUnits,
+                        measurementBasis: "net_export",
                         hours: [
                             {
                                 start: "2026-08-06T05:00:00Z",
@@ -542,3 +546,80 @@ test("the writer accepts text of exactly 32,767 characters", async () => {
     );
     expect(blob.size).toBeGreaterThan(0);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`a mixed-basis all-plants workbook writes separate basis totals in ${language}`, async () => {
+        const tr = language === "tr";
+        const hour = (energy: number): HourEnergy[] => [
+            {
+                start: "2026-08-06T05:00:00Z",
+                end: "2026-08-06T06:00:00Z",
+                energy_mwh: energy,
+                without_outage_mwh: energy,
+                sunlit: true,
+            },
+        ];
+        const file = plantsForecastExport(
+            plant,
+            "2026-08-06",
+            [
+                {
+                    name: "Doğu",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: "net_export",
+                    hours: hour(6),
+                    dayTotalMwh: 6,
+                },
+                {
+                    name: "Çatı",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: "ac_generation",
+                    hours: hour(4),
+                    dayTotalMwh: 4,
+                },
+            ],
+            tr ? "tum-santraller" : "all-plants",
+        );
+        const blob = await workbookBlob(readable(file, fileTexts(language)));
+        const bytes = Buffer.from(await blob.arrayBuffer());
+        const rows = await sheetRows(bytes);
+        expect(rows[0]).toEqual(
+            tr
+                ? [
+                      "Tarih",
+                      "Başlangıç",
+                      "Bitiş",
+                      "Doğu · Şebekeye verilen enerji (MWh)",
+                      "Çatı · İnverter çıkışındaki üretim (MWh)",
+                      "Şebekeye verilen enerji · Toplam (MWh)",
+                      "İnverter çıkışındaki üretim · Toplam (MWh)",
+                  ]
+                : [
+                      "Date",
+                      "Start",
+                      "End",
+                      "Doğu · Energy delivered to the grid (MWh)",
+                      "Çatı · Inverter output (MWh)",
+                      "Energy delivered to the grid · Total (MWh)",
+                      "Inverter output · Total (MWh)",
+                  ],
+        );
+        expect(rows[1]?.slice(3)).toEqual([6, 4, 6, 4]);
+        const about = await sheetRows(bytes, 2);
+        expect(about.slice(4)).toEqual(
+            tr
+                ? [
+                      ["Doğu · Şebekeye verilen enerji (MWh)", 6],
+                      ["Çatı · İnverter çıkışındaki üretim (MWh)", 4],
+                      ["Şebekeye verilen enerji · Toplam (MWh)", 6],
+                      ["İnverter çıkışındaki üretim · Toplam (MWh)", 4],
+                  ]
+                : [
+                      ["Doğu · Energy delivered to the grid (MWh)", 6],
+                      ["Çatı · Inverter output (MWh)", 4],
+                      ["Energy delivered to the grid · Total (MWh)", 6],
+                      ["Inverter output · Total (MWh)", 4],
+                  ],
+        );
+    });
+}

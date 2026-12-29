@@ -4,7 +4,7 @@ Every spreadsheet must open cleanly in Excel (desktop and mobile), LibreOffice a
 
 ## Where
 
-- `web/src/lib/workbook.ts`, `web/src/lib/exports.ts` — browser downloads when the page already holds the data (never call `write-excel-file` directly).
+- `web/src/lib/workbook.ts`, `web/src/lib/exports.ts`, `web/src/lib/plants-forecast-export.ts` — browser downloads when the page already holds the data (never call `write-excel-file` directly).
 - `src/pyracast/xlsx/` (`src/pyracast/xlsx/model.py`, `src/pyracast/xlsx/writer.py`) — server exports (mail, shared/multi-day/portfolio/evidence/trial packs and non-screen data).
 - `tests/test_excel_standard.py`, `tests/support/excel_standard.py` — export registry and XML invariant checks.
 
@@ -27,7 +27,7 @@ Every spreadsheet must open cleanly in Excel (desktop and mobile), LibreOffice a
 
 ## Adding and checking an export
 
-1. Build an `ExportFile` in `web/src/lib/exports.ts` or a typed `Workbook` via `src/pyracast/xlsx/`.
+1. Build an `ExportFile` in `web/src/lib/exports.ts` (or `web/src/lib/plants-forecast-export.ts`) or a typed `Workbook` via `src/pyracast/xlsx/`.
 2. Update browser fixtures (`web/tests/workbook.spec.ts`) with `npm --prefix web exec -- playwright test workbook.spec.ts --update-snapshots` (into `tests/fixtures/browser_exports/`).
 3. Register the export in `tests/test_excel_standard.py` (runs Microsoft Open XML SDK validation via `scripts/excel_validator/`, requiring `dotnet` in CI, plus `tests/support/excel_standard.py`).
 4. After changing a writer library or version, open saved samples once in mobile Excel.

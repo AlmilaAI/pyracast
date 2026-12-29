@@ -138,10 +138,18 @@ export type SheetCell =
 
 export type ExportCell = SheetCell | ExportText;
 
-// A plant's name heads its column of energy.
-export type ExportHeader = ExportColumn | { plant: string };
+export type ExportBasis = components["schemas"]["MeasurementBasisEnum"];
 
-type ExportFactLabel = ExportFactKey | { plant: string };
+// A plant's name heads its column of energy; a mixed-basis file also names its meter point.
+export type ExportHeader =
+    | ExportColumn
+    | { plant: string; basis?: ExportBasis }
+    | { basis: ExportBasis; column: ExportColumn };
+
+type ExportFactLabel =
+    | ExportFactKey
+    | { plant: string; basis?: ExportBasis }
+    | { basis: ExportBasis; column: ExportColumn };
 export type ExportFact = readonly [label: ExportFactLabel, value: ExportCell];
 
 export type ExportFile = {
@@ -187,6 +195,37 @@ function isExportText(cell: ExportCell): cell is ExportText {
     );
 }
 
+function basisText(
+    basis: ExportBasis,
+    units: ExportUnits,
+    texts: ExportTexts,
+): string {
+    return texts.text({ kind: "word", word: basis }, units);
+}
+
+function formatHeader(
+    header: ExportHeader,
+    units: ExportUnits,
+    texts: ExportTexts,
+): string {
+    if (typeof header === "string") return texts.column(header, units);
+    if ("plant" in header) {
+        return header.basis
+            ? `${header.plant} · ${basisText(header.basis, units, texts)} (${units.energy})`
+            : `${header.plant} (${units.energy})`;
+    }
+    return `${basisText(header.basis, units, texts)} · ${texts.column(header.column, units)}`;
+}
+
+function formatFactLabel(
+    label: ExportFactLabel,
+    units: ExportUnits,
+    texts: ExportTexts,
+): string {
+    if (typeof label === "string") return texts.fact(label, units);
+    return formatHeader(label, units, texts);
+}
+
 export function readable(file: ExportFile, texts: ExportTexts): Sheet {
     const value = (cell: ExportCell): SheetCell =>
         isExportText(cell) ? texts.text(cell, file.units) : cell;
@@ -199,9 +238,7 @@ export function readable(file: ExportFile, texts: ExportTexts): Sheet {
                       texts.column("value", file.units),
                   ],
                   rows: file.facts.map(([label, cell]) => [
-                      typeof label === "object"
-                          ? `${label.plant} (${file.units.energy})`
-                          : texts.fact(label, file.units),
+                      formatFactLabel(label, file.units, texts),
                       value(cell),
                   ]),
               }
@@ -210,9 +247,7 @@ export function readable(file: ExportFile, texts: ExportTexts): Sheet {
         name: texts.sheet(file.sheet),
         columns: file.columns,
         header: file.header.map((column) =>
-            typeof column === "object"
-                ? `${column.plant} (${file.units.energy})`
-                : texts.column(column, file.units),
+            formatHeader(column, file.units, texts),
         ),
         rows: file.rows.map((row) => row.map(value)),
         ...(facts ? { facts } : {}),
