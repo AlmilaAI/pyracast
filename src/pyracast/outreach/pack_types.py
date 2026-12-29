@@ -4,6 +4,8 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
+from pyracast.settlement_calendar import SettlementCalendar as SettlementCalendar
+
 SCHEMA_VERSION = 1
 
 type PackFormat = Literal["html", "json", "xlsx"]
@@ -104,14 +106,6 @@ class PackRefused:
     last_day: date | None
     generated_at: datetime
     refusals: tuple[PackRefusal, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class SettlementCalendar:
-    production_month: date
-    preliminary_due: date
-    final_due: date
-    review_on: date
 
 
 @dataclass(frozen=True, slots=True)

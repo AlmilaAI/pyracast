@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta
 
 from pyracast.collection_window import nightly_window
 from pyracast.epias import TIMEZONE
+from pyracast.settlement_calendar import default_settled_month
 
 INITIAL_SETTLEMENT_MONTHS = 12
 HISTORY_DAYS = 366
@@ -29,8 +30,6 @@ PRICE_ALARM = time(15)
 # From 2027 the market may publish up to 1 h 45 min late (docs/MARKET.md).
 PRICE_SLIP_END = time(15, 45)
 PLAN_DEADLINE = time(15, 30)
-# Final settlement runs on the 15th (docs/MARKET.md), so the previous month re-reads from the 16th.
-BALANCING_SETTLEMENT_DAY = 16
 MARKET_OPENED = date(2011, 12, 1)
 BALANCING_OPENED = date(2010, 1, 1)
 
@@ -57,7 +56,7 @@ def completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
 
 
 def newest_settled_month(today: date) -> date:
-    return _completed_month(today, 1 if today.day >= BALANCING_SETTLEMENT_DAY else 2)[0]
+    return default_settled_month(today)[0]
 
 
 def newest_priced_day(now: datetime, final_from: time = PRICES_FINAL) -> date:

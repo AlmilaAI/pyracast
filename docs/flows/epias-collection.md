@@ -32,7 +32,8 @@ production plans (KGÜP) and day-ahead/balancing prices from EPİAŞ.
 4. **Plans and prices:** complete unit-days commit independently; `ScheduleKnowledge.available_at`
    and `official_schedule_knowledge.py` (`sequence`) govern private visibility. `market_prices.py`
    collects published day-ahead (`interim-mcp` never read) and paired SMF/direction outside
-   protected morning windows.
+   protected morning windows. Monthly re-reads start the calendar day after the final
+   notification due date (`settlement_calendar.py`, [DUY 132/A](../MARKET.md)).
 
 ## Must hold
 
@@ -60,3 +61,9 @@ production plans (KGÜP) and day-ahead/balancing prices from EPİAŞ.
 
 `check_market_responses` (optional `--stored-before DAY`) and `check_settlement_corrections`
 run read-only checks yielding to due work.
+
+`report_market_coverage [--from-month YYYY-MM] [--to-month YYYY-MM] [--json]` reads stored
+market rows only. It defaults to January 2025 through the current Istanbul month. Each series
+uses its latest publication per hour. Complete hours require all three series. A correction
+counts once per hour across series. Expected hours cover the full month. Only finished days
+with fewer than 24 complete hours appear in `missing_days`.

@@ -103,6 +103,7 @@ def missing_price_condition(now: datetime, *, watched_since: datetime) -> Q:
             | _missing_through(day_ahead - DAY, watched_since)
         )
     )
+    # Allow the review day for collection before checking the last due balancing day.
     balancing_missing = Q(series=PriceSeries.SYSTEM_MARGINAL) & (
         _missing_through(balancing, watched_since)
         | _not_read_since_settlement(newest_settled_month(balancing))
@@ -211,7 +212,7 @@ def _next_publication(series: str, now: datetime) -> datetime:
 
 
 def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
-    """The oldest held month whose final settlement came after it was last read."""
+    """The oldest held month due for a post-notification re-read."""
     if feed.settled_month is None:
         return None
     settled_through = kgup_day_bounds(calendar_month(feed.settled_month)[1])[1]
@@ -220,7 +221,8 @@ def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
         series=feed.series, starts_at__gte=settled_through
     ).earliest("starts_at")
     month = oldest.starts_at.astimezone(TIMEZONE).date().replace(day=1)
-    return month if month <= newest_settled_month(now.astimezone(TIMEZONE).date()) else None
+    eligible_through = newest_settled_month(now.astimezone(TIMEZONE).date())
+    return month if month <= eligible_through else None
 
 
 def _held_days(series: str, first: date, last: date) -> set[date]:

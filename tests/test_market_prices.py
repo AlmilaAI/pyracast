@@ -1140,7 +1140,7 @@ def test_smf_raises_no_false_alarm_in_the_morning_or_before_15_00() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
+def test_smf_re_reads_the_previous_month_once_after_the_shifted_final_notification(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, _ = connected(monkeypatch)
@@ -1161,7 +1161,7 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     assert smf_feed.settled_month == date(2026, 9, 1)
     assert (date(2026, 10, 1), date(2026, 10, 31)) not in market.marginal_asked
 
-    # On the 16th, settlement revisions arrive for October and are read once.
+    # Final notification on Monday leaves October pending until Tuesday.
     oct_12 = date(2026, 10, 12)
     market.published_through = nov_16
     market.balancing_through = nov_15
@@ -1173,8 +1173,18 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
+    assert market.marginal_asked == [(date(2026, 11, 14), nov_15)]
+    smf_feed.refresh_from_db()
+    assert smf_feed.settled_month == date(2026, 9, 1)
+    market.published_through = nov_17
+    market.balancing_through = nov_16
+    market.marginal_asked.clear()
+    market.direction_asked.clear()
+    moment = at("09:21", nov_17)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
     assert market.marginal_asked == [
-        (date(2026, 11, 14), nov_15),
+        (nov_15, nov_16),
         (date(2026, 10, 1), date(2026, 10, 31)),
     ]
     assert market.direction_asked == market.marginal_asked
@@ -1187,14 +1197,14 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     )
     assert SystemDirection.objects.filter(publication=2).count() == 1
 
-    # On the 17th, October is not re-read again.
-    market.published_through = nov_17
-    market.balancing_through = nov_16
+    nov_18 = date(2026, 11, 18)
+    market.published_through = nov_18
+    market.balancing_through = nov_17
     market.marginal_asked.clear()
-    moment = at("09:21", nov_17)
+    moment = at("09:21", nov_18)
     while market.visit(moment):
         moment += timedelta(minutes=1)
-    assert market.marginal_asked == [(nov_15, nov_16)]
+    assert market.marginal_asked == [(nov_16, nov_17)]
 
     # On December 16th, November is re-read once and replaces settled_month.
     market.published_through = dec_16
@@ -1217,24 +1227,20 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     _plan_snapshot(system, plant, date(2026, 10, 1))
     nov_16 = date(2026, 11, 16)
+    nov_17 = date(2026, 11, 17)
     market = Market(published_through=nov_16, balancing_through=nov_16 - timedelta(days=1))
-
-    # First let history fill through Oct 1 on Nov 15, then break Oct 20 on Nov 16's re-read.
-    nov_15 = date(2026, 11, 15)
-    market.published_through = nov_15
-    market.balancing_through = nov_15 - timedelta(days=1)
-    moment = at("09:21", nov_15)
+    moment = at("09:21", nov_16)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
-    market.published_through = nov_16
-    market.balancing_through = nov_15
+    market.published_through = nov_17
+    market.balancing_through = nov_16
 
     def drop_one_oct_hour(rows: list[dict[str, object]]) -> None:
         rows[:] = [row for row in rows if row["date"] != "2026-10-20T23:00:00+03:00"]
 
     market.direction_edit = drop_one_oct_hour
-    moment = at("09:21", nov_16)
+    moment = at("09:21", nov_17)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
@@ -1275,7 +1281,9 @@ def test_a_month_left_unsettled_at_the_month_end_is_read_again_and_alarms_until_
     assert missing_prices(at("15:00", date(2026, 11, 16))) == 0
     run_day(date(2026, 11, 17))
     assert smf_values(corrected)[4] == Decimal("2804.25")
-    assert missing_prices(at("15:00", date(2026, 11, 17))) == 1
+    assert missing_prices(at("15:00", date(2026, 11, 17))) == 0
+    run_day(date(2026, 11, 18))
+    assert missing_prices(at("15:00", date(2026, 11, 18))) == 1
 
     market.direction_edit = lambda rows: None
     run_day(date(2026, 12, 1))
@@ -1309,20 +1317,20 @@ def test_day_ahead_due_after_the_smf_answer_takes_the_turn_before_the_direction(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
-def test_the_16th_does_not_re_read_an_unheld_previous_month() -> None:
-    nov_16 = date(2026, 11, 16)
+def test_the_review_day_does_not_re_read_an_unheld_previous_month() -> None:
+    nov_17 = date(2026, 11, 17)
     market = Market(
-        published_through=nov_16 + timedelta(days=1),
-        balancing_through=nov_16 - timedelta(days=1),
+        published_through=nov_17 + timedelta(days=1),
+        balancing_through=nov_17 - timedelta(days=1),
     )
-    moment = at("14:02", nov_16)
+    moment = at("14:02", nov_17)
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
-    assert market.marginal_asked == [(date(2026, 11, 14), date(2026, 11, 15))]
+    assert market.marginal_asked == [(date(2026, 11, 15), date(2026, 11, 16))]
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
     assert smf_feed.settled_month == date(2026, 10, 1)
-    assert missing_prices(at("15:00", nov_16)) == 0
+    assert missing_prices(at("15:00", nov_17)) == 0
 
 
 @pytest.mark.django_db(transaction=True)
