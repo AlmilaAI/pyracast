@@ -1,5 +1,13 @@
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import {
+    useEffect,
+    useId,
+    useRef,
+    useState,
+    type CSSProperties,
+    type RefObject,
+    type TransitionEvent,
+} from "react";
 import type { Instant } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
@@ -11,8 +19,61 @@ import {
 } from "./comparison-figures";
 import { MissingCell } from "./comparison-scores";
 import { HourToggle } from "./hour-toggle";
+import { worstScoredInterval, type WorstInterval } from "./worst-interval";
 
 type Clock = (value: Instant) => string;
+type FlashState = { key: string; phase: "peak" | "fade" } | null;
+type JumpRequest = { seq: number; key: string } | null;
+
+const rowKey = (row: Pick<ComparisonInterval, "start" | "end">) =>
+    `${row.start}/${row.end}`;
+
+const JUMP_BANNER_STYLE: CSSProperties = {
+    width: "100%",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    textAlign: "left",
+    fontWeight: 400,
+    fontVariantNumeric: "tabular-nums",
+    borderLeft: "4px solid var(--amber-684)",
+};
+
+const JUMP_ACTION_STYLE: CSSProperties = {
+    color: "var(--teal-753)",
+    fontWeight: 600,
+    whiteSpace: "nowrap",
+};
+
+function isInterruptedScroll(result: unknown): boolean {
+    return (
+        typeof result === "object" &&
+        result !== null &&
+        "interrupted" in result &&
+        (result as { interrupted?: unknown }).interrupted === true
+    );
+}
+
+function targetRowStyle(
+    focused: boolean,
+    staticHighlight: boolean,
+    phase: "peak" | "fade" | undefined,
+): CSSProperties | undefined {
+    if (!focused && !phase) return undefined;
+    const style: CSSProperties = {};
+    if (focused) {
+        style.outline = "2px solid var(--amber-684)";
+        style.outlineOffset = "-2px";
+        if (staticHighlight) {
+            style.backgroundColor = "var(--amber-65)";
+        }
+    }
+    if (phase === "peak") {
+        style.backgroundColor = "var(--amber-65)";
+    } else if (phase === "fade") {
+        style.transition = "background-color 1.6s ease-out";
+    }
+    return style;
+}
 
 function Interval({ row, clock }: { row: ComparisonInterval; clock: Clock }) {
     const t = useTranslations("ForecastPerformance");
@@ -105,65 +166,225 @@ function ComparedCells({
     );
 }
 
+function WorstJumpBanner({
+    worst,
+    clock,
+    buttonRef,
+    onJump,
+}: {
+    worst: WorstInterval;
+    clock: Clock;
+    buttonRef: RefObject<HTMLButtonElement | null>;
+    onJump: () => void;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const units = usePlantUnits();
+    const interval = `${clock(worst.row.start)}–${clock(worst.row.end)}`;
+    const value = `${format.signedHourly(worst.row.forecast_error_mwh, units)}\u00A0${units.energy}`;
+    return (
+        <button
+            ref={buttonRef}
+            type="button"
+            className="button secondary"
+            style={JUMP_BANNER_STYLE}
+            onClick={onJump}
+        >
+            <span>
+                {t("largest_diff", { interval, value })}
+                {worst.ties > 0 &&
+                    ` (${t("largest_diff_tied", { count: worst.ties })})`}
+            </span>
+            <span style={JUMP_ACTION_STYLE}>
+                {t("largest_diff_jump")}
+                <span aria-hidden="true"> →</span>
+            </span>
+        </button>
+    );
+}
+
+type TargetRowState = {
+    worstKey: string | null;
+    focusedKey: string | null;
+    staticHighlightKey: string | null;
+    flash: FlashState;
+    onFocus: (key: string) => void;
+    onBlur: () => void;
+    onFlashEnd: (event: TransitionEvent<HTMLTableRowElement>) => void;
+};
+
 function QuarterHourRows({
     hour,
     quarters,
     clock,
+    open,
+    onToggle,
+    target,
+    targetRowRef,
 }: {
     hour: ComparisonInterval;
     quarters: ComparisonInterval[];
     clock: Clock;
+    open: boolean;
+    onToggle: () => void;
+    target: TargetRowState;
+    targetRowRef: RefObject<HTMLTableRowElement | null>;
 }) {
     const id = useId();
-    const [open, setOpen] = useState(false);
     const rowIds = quarters.map((_, index) => `${id}-q${index}`);
     return (
         <>
             <tr className="forecast-hour-row">
                 <th scope="row" className="comparison-interval">
-                    <HourToggle
-                        open={open}
-                        rowIds={rowIds}
-                        onToggle={() => setOpen(!open)}
-                    >
+                    <HourToggle open={open} rowIds={rowIds} onToggle={onToggle}>
                         <Interval row={hour} clock={clock} />
                     </HourToggle>
                 </th>
                 <ComparedCells row={hour} />
             </tr>
             {open &&
-                quarters.map((row, index) => (
-                    <tr
-                        key={row.start}
-                        id={rowIds[index]}
-                        className="forecast-quarter-row"
-                    >
-                        <th scope="row" className="comparison-interval">
-                            <Interval row={row} clock={clock} />
-                        </th>
-                        <ComparedCells row={row} />
-                    </tr>
-                ))}
+                quarters.map((row, index) => {
+                    const key = rowKey(row);
+                    const isWorst = key === target.worstKey;
+                    return (
+                        <tr
+                            key={key}
+                            id={rowIds[index]}
+                            ref={isWorst ? targetRowRef : undefined}
+                            tabIndex={isWorst ? -1 : undefined}
+                            data-row-key={isWorst ? key : undefined}
+                            className="forecast-quarter-row"
+                            style={
+                                isWorst
+                                    ? targetRowStyle(
+                                          target.focusedKey === key,
+                                          target.staticHighlightKey === key,
+                                          target.flash?.key === key
+                                              ? target.flash.phase
+                                              : undefined,
+                                      )
+                                    : undefined
+                            }
+                            onFocus={
+                                isWorst ? () => target.onFocus(key) : undefined
+                            }
+                            onBlur={isWorst ? target.onBlur : undefined}
+                            onTransitionEnd={
+                                isWorst ? target.onFlashEnd : undefined
+                            }
+                        >
+                            <th scope="row" className="comparison-interval">
+                                <Interval row={row} clock={clock} />
+                            </th>
+                            <ComparedCells row={row} />
+                        </tr>
+                    );
+                })}
         </>
     );
 }
 
-export function HourlyComparison({
-    day,
-    intervalMinutes,
-    timezone,
-    headingLevel,
-}: {
+type HourlyComparisonProps = {
     day: ComparisonDayData;
     intervalMinutes: number;
     timezone: string;
     headingLevel: "h3" | "h4";
-}) {
+};
+
+function HourlyComparisonBody({
+    day,
+    intervalMinutes,
+    timezone,
+    headingLevel,
+}: HourlyComparisonProps) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
     const Heading = headingLevel;
     const rows = day.hours;
+    const groups =
+        intervalMinutes === 15
+            ? comparedQuarterHours(day, timezone)
+            : undefined;
+    const worst = worstScoredInterval(rows, groups);
+    const worstKey = worst ? rowKey(worst.row) : null;
+
+    const [openHours, setOpenHours] = useState<Record<string, boolean>>({});
+    const [jumpRequest, setJumpRequest] = useState<JumpRequest>(null);
+    const [focusedKey, setFocusedKey] = useState<string | null>(null);
+    const [staticHighlightKey, setStaticHighlightKey] = useState<string | null>(
+        null,
+    );
+    const [flash, setFlash] = useState<FlashState>(null);
+    const targetRowRef = useRef<HTMLTableRowElement | null>(null);
+    const jumpButtonRef = useRef<HTMLButtonElement | null>(null);
+
+    const handleJump = () => {
+        if (!worst) return;
+        const { hourStart } = worst;
+        if (hourStart != null) {
+            setOpenHours((prev) =>
+                prev[hourStart] ? prev : { ...prev, [hourStart]: true },
+            );
+        }
+        setJumpRequest((prev) => ({
+            seq: (prev?.seq ?? 0) + 1,
+            key: rowKey(worst.row),
+        }));
+    };
+
+    useEffect(() => {
+        if (!jumpRequest) return;
+        const row = targetRowRef.current;
+        if (!row || row.dataset.rowKey !== jumpRequest.key) return;
+        let cancelled = false;
+        let frame1 = 0;
+        let frame2 = 0;
+        const trigger = jumpButtonRef.current;
+        const reduced = window.matchMedia(
+            "(prefers-reduced-motion: reduce)",
+        ).matches;
+        const pending: unknown = row.scrollIntoView({
+            behavior: reduced ? "auto" : "smooth",
+            block: "center",
+            inline: "nearest",
+        });
+        void Promise.resolve(pending).then((result) => {
+            if (cancelled || !row.isConnected || isInterruptedScroll(result)) {
+                return;
+            }
+            const active = document.activeElement;
+            if (
+                active &&
+                active !== document.body &&
+                active !== trigger &&
+                active !== row
+            ) {
+                return;
+            }
+            row.focus({ preventScroll: true });
+            if (reduced) {
+                setFlash(null);
+                setStaticHighlightKey(jumpRequest.key);
+            } else {
+                setStaticHighlightKey(null);
+                setFlash({ key: jumpRequest.key, phase: "peak" });
+                frame1 = window.requestAnimationFrame(() => {
+                    frame2 = window.requestAnimationFrame(() => {
+                        if (!cancelled) {
+                            setFlash({ key: jumpRequest.key, phase: "fade" });
+                        }
+                    });
+                });
+            }
+        });
+        return () => {
+            cancelled = true;
+            window.cancelAnimationFrame(frame1);
+            window.cancelAnimationFrame(frame2);
+        };
+    }, [jumpRequest]);
+
     const showPlanColumns =
         day.plan_state === "paired" || day.plan_state === "missing";
     const planMatch = day.plan_matches_forecast;
@@ -183,6 +404,26 @@ export function HourlyComparison({
         timezone,
         rows.map(({ start, end }) => [start, end]),
     );
+    const target: TargetRowState = {
+        worstKey,
+        focusedKey,
+        staticHighlightKey,
+        flash,
+        onFocus: (key) => setFocusedKey(key),
+        onBlur: () => {
+            setFocusedKey(null);
+            setStaticHighlightKey(null);
+        },
+        onFlashEnd: (event) => {
+            if (
+                event.target !== event.currentTarget ||
+                event.propertyName !== "background-color"
+            ) {
+                return;
+            }
+            setFlash((current) => (current?.phase === "fade" ? null : current));
+        },
+    };
 
     return (
         <section className="comparison-hours-section">
@@ -198,6 +439,14 @@ export function HourlyComparison({
                             : "difference_note",
                     )}
                 </p>
+            )}
+            {worst && (
+                <WorstJumpBanner
+                    worst={worst}
+                    clock={clock}
+                    buttonRef={jumpButtonRef}
+                    onJump={handleJump}
+                />
             )}
             <ScrollRegion label={label}>
                 <table className="comparison-values comparison-hours">
@@ -215,20 +464,67 @@ export function HourlyComparison({
                         </tr>
                     </thead>
                     <tbody>
-                        {intervalMinutes === 15
-                            ? comparedQuarterHours(day, timezone).map(
-                                  ({ hour, quarters }) => (
-                                      <QuarterHourRows
-                                          key={hour.start}
-                                          hour={hour}
-                                          quarters={quarters}
-                                          clock={clock}
-                                      />
-                                  ),
-                              )
+                        {groups
+                            ? groups.map(({ hour, quarters }) => (
+                                  <QuarterHourRows
+                                      key={hour.start}
+                                      hour={hour}
+                                      quarters={quarters}
+                                      clock={clock}
+                                      open={Boolean(openHours[hour.start])}
+                                      onToggle={() =>
+                                          setOpenHours((prev) => ({
+                                              ...prev,
+                                              [hour.start]: !prev[hour.start],
+                                          }))
+                                      }
+                                      target={target}
+                                      targetRowRef={targetRowRef}
+                                  />
+                              ))
                             : rows.map((row) => {
+                                  const key = rowKey(row);
+                                  const isWorst = key === worstKey;
                                   return (
-                                      <tr key={`${row.start}/${row.end}`}>
+                                      <tr
+                                          key={key}
+                                          ref={
+                                              isWorst ? targetRowRef : undefined
+                                          }
+                                          tabIndex={isWorst ? -1 : undefined}
+                                          data-row-key={
+                                              isWorst ? key : undefined
+                                          }
+                                          style={
+                                              isWorst
+                                                  ? targetRowStyle(
+                                                        target.focusedKey ===
+                                                            key,
+                                                        target.staticHighlightKey ===
+                                                            key,
+                                                        target.flash?.key ===
+                                                            key
+                                                            ? target.flash.phase
+                                                            : undefined,
+                                                    )
+                                                  : undefined
+                                          }
+                                          onFocus={
+                                              isWorst
+                                                  ? () => target.onFocus(key)
+                                                  : undefined
+                                          }
+                                          onBlur={
+                                              isWorst
+                                                  ? target.onBlur
+                                                  : undefined
+                                          }
+                                          onTransitionEnd={
+                                              isWorst
+                                                  ? target.onFlashEnd
+                                                  : undefined
+                                          }
+                                      >
                                           <th
                                               scope="row"
                                               className="comparison-interval"
@@ -249,5 +545,14 @@ export function HourlyComparison({
                 </table>
             </ScrollRegion>
         </section>
+    );
+}
+
+export function HourlyComparison(props: HourlyComparisonProps) {
+    return (
+        <HourlyComparisonBody
+            key={`${props.day.date}:${props.intervalMinutes}`}
+            {...props}
+        />
     );
 }
