@@ -142,7 +142,7 @@ Aynı saatlerde PTF **{obs:noonFloor.belowLu2}** gün bugünkü LÜ-2 bedelinin 
 
 Bu karşılaştırmadan geçmişte ne kadar ödediğinizi çıkaramayız. Peki, en düşük fiyatlı {obs:noonFloor.below} günde bugünkü tarife geçerli olsaydı ne olurdu? O öğle saatlerinde sattığınız her MWh için cebinizden en az **556,01 TL** çıkardı.
 
-Santraliniz tüketimle aynı sahadaysa öğlene kaydırabileceğiniz işler var mı? O saatlerde kendi elektriğinizi kullanırsanız şebekeden daha az alırsınız. Dağıtım bedelini bile karşılamayan fiyattan sattığınız miktar da azalır.
+Santraliniz tüketimle aynı sahadaysa öğlene kaydırabileceğiniz işler var mı? O saatlerde kendi elektriğinizi kullanırsanız şebekeden daha az alırsınız. Dağıtım bedelini bile karşılamayan fiyattan sattığınız miktar da azalır. Güneş üretirken hangi yükü hangi saatte çalıştırmanın şebeke çekişini (kWh) azalttığını örnek eğride [öz tüketim simülatörüyle](/tr/hesapla/oz-tuketim/) deneyebilirsiniz.
 
 Tüketimi düşük bir arazi GES'inde öğlen ürettiğiniz elektriğin çoğunu şebekeye verirsiniz. Böyle bir tesiste düşük fiyatlı saatlerde kaç MWh sattığınıza bakın.
 
