@@ -173,6 +173,14 @@ Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html)
 5. **En kötü günler:** Dönem ortalamasıyla yetinmeyin. En çok sapılan birkaç günün saatlik hatalarını yan yana koyun. Tahminlerin hangi saatlerde ayrıştığını orada görürsünüz.
 6. **Kesinleşmiş ve uyumlu sayaç:** EPİAŞ'ın gerçek zamanlı üretim verisi geçicidir. Son kıyası uzlaştırmaya esas veriş miktarı (UEVM) veya doğrulanmış sayaçla yapın. Net şebeke verişiyle inverter çıkışını karıştırmayın.
 
+**İnverter çıkışı ve net veriş farkı (örnek saat):**
+
+- İnverter AC üretimi: **8 MWh**
+- Tesis içi öz tüketim (yardımcı yükler dâhil): **3 MWh**
+- Basitleştirilmiş şebekeye net veriş (trafo ve kablo kayıpları hariç): **5 MWh**
+
+Bu saatte 5 MWh net veriş tahminini 8 MWh'lik inverter kaydıyla kıyaslarsanız yapay bir **3 MWh** hata çıkar. Sağlayıcıları aynı sayaç noktasına göre ölçün.
+
 {% source doc="energyBenchMethodology" article="1 The task — Why gate-aligned?" /%}
 {% source doc="ieaWindTask36Part2" article="Section 2.4, Section 3.1.1 ve Chapter 5 (Best Practices, s. 25–27)" /%}
 

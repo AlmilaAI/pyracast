@@ -6,6 +6,11 @@
             "url": "https://www.epias.com.tr/gun-oncesi-piyasasi/surecler/",
             "readOn": "2026-12-27"
         },
+        "epiasKgupProcess": {
+            "title": "EPİAŞ Kesinleşmiş Günlük Üretim Programı (KGÜP)",
+            "url": "https://www.epias.com.tr/kesinlesmis-gunluk-uretim-programi/",
+            "readOn": "2026-12-29"
+        },
         "epiasBilateral": {
             "title": "EPİAŞ İkili Anlaşmalar",
             "url": "https://www.epias.com.tr/uzlastirma/ikili-anlasmalar/",
@@ -140,6 +145,11 @@
             "title": "14967 sayılı Kurul Kararı (Resmî Gazete 20.10.2026, 33406)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261020-11.pdf",
             "readOn": "2026-12-26"
+        },
+        "epiasTransparencyDataListDecision": {
+            "title": "14968 sayılı Kurul Kararı, Şeffaflık Platformunda Yayımlanacak Veriler Listesi (Resmî Gazete 20.10.2026, 33406)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261020-12.pdf",
+            "readOn": "2026-12-29"
         },
         "sktt2027Decision": {
             "title": "15005 sayılı Kurul Kararı (Resmî Gazete 31.10.2026, 33416)",

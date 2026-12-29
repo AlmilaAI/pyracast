@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="552" viewBox="0 0 540 552" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">Sentetik örnek: kar sabahı sonrası kör kesinti ve erime günü sapması</title>
+  <desc id="fig-desc">Sentetik 10 MW AC güneş santralinde 08:00-16:00 gün ışığı saatleri için hava tahmini (toplam 40,0 MWh), kar sabahı sonrası kör yüzde 50 kesilmiş plan ve teklif (toplam 20,0 MWh) ile saat 10:00'dan sonra panellerin açıldığı erime günü gerçekleşen üretimi (toplam 34,0 MWh). Hava tahmininde 08:00-10:00 açığı 5,0 MWh ve 10:00-11:00 açığı 1,0 MWh olup toplam sapma 6,0 MWh'tir. Kör kesintide 08:00-10:00 açığı 5,0 MWh'ten 2,0 MWh'e inerken 10:00-16:00 arasında gerçekleşen üretim planı 16,0 MWh aşar ve toplam saatlik mutlak sapma 18,0 MWh'e çıkar.</desc>
+
+  <defs>
+    <pattern id="snow-zone" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#eef4f6" />
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#d5e2e6" stroke-width="2" />
+    </pattern>
+  </defs>
+
+  <style>
+    text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }
+    .title { font-size: 17.5px; font-weight: 700; fill: #172f2a; }
+    .sub { font-size: 12.2px; fill: #4d5f57; }
+    .legend { font-size: 12.2px; fill: #172f2a; }
+    .axis { font-size: 12.5px; fill: #4d5f57; }
+    .zone-lbl { font-size: 11.8px; font-weight: 700; fill: #355a66; }
+    .zone-sub { font-size: 11.2px; fill: #4d6b75; }
+    .val-ok { font-size: 11.8px; font-weight: 700; fill: #176b56; }
+    .val-bad { font-size: 11.8px; font-weight: 700; fill: #a14032; }
+    .foot-title { font-size: 12.8px; font-weight: 700; fill: #172f2a; }
+    .foot { font-size: 12px; fill: #2c4138; }
+    .foot-em { font-size: 12px; font-weight: 700; fill: #a14032; }
+    .foot-ok { font-size: 12px; font-weight: 700; fill: #176b56; }
+    .foot-note { font-size: 11.4px; fill: #4d5f57; }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="538" height="550" rx="12" fill="#fafbf8" stroke="#d8dccf" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="18" y="30" class="title">Sentetik örnek: kör %50 kesinti ve erime günü fazlası</text>
+  <text x="18" y="49" class="sub">10 MW (AC) sentetik santral · 08:00–16:00 · Gerçek tesis verisi değildir</text>
+
+  <!-- Legend -->
+  <rect x="18" y="63" width="14" height="11" rx="2" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <text x="38" y="73" class="legend">Gerçekleşen (34,0 MWh)</text>
+
+  <line x1="204" y1="68.5" x2="228" y2="68.5" stroke="#172f2a" stroke-width="2.4" />
+  <circle cx="216" cy="68.5" r="3.2" fill="#172f2a" />
+  <text x="235" y="73" class="legend">Hava tahmini (40,0 MWh)</text>
+
+  <line x1="18" y1="90.5" x2="42" y2="90.5" stroke="#a14032" stroke-width="2.4" stroke-dasharray="5,3" />
+  <circle cx="30" cy="90.5" r="3.2" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <text x="49" y="95" class="legend">Kör %50 kesinti (20,0 MWh)</text>
+
+  <line x1="226" y1="84" x2="226" y2="97" stroke="#a14032" stroke-width="3.5" stroke-linecap="round" />
+  <text x="237" y="95" class="legend">Plan üstü üretim (+16,0 MWh)</text>
+
+  <line x1="18" y1="108" x2="522" y2="108" stroke="#dfe6df" stroke-width="1" />
+
+  <!-- Plot area: x from 48 to 512 (width 464, 8 slots of 58px -> centers 77, 135, 193, 251, 309, 367, 425, 483) -->
+  <!-- y from 134 (10 MWh) to 354 (0 MWh) -> 22 px per MWh -->
+
+  <!-- Snow-cover morning band (08:00-10:00) -->
+  <rect x="48" y="134" width="116" height="220" rx="4" fill="url(#snow-zone)" stroke="#b8cdd4" stroke-width="1" stroke-dasharray="4,3" />
+  <rect x="53" y="140" width="106" height="34" rx="4" fill="#fafbf8" fill-opacity="0.93" />
+  <text x="106" y="154" text-anchor="middle" class="zone-lbl">Sabah kar örtüsü</text>
+  <text x="106" y="168" text-anchor="middle" class="zone-sub">08:00–10:00</text>
+
+  <!-- Melt annotation -->
+  <rect x="180" y="140" width="156" height="23" rx="4" fill="#eef6f2" stroke="#bfd9cb" stroke-width="1" />
+  <text x="258" y="156" text-anchor="middle" class="val-ok">10:00 sonrası hızlı erime</text>
+
+  <!-- Gridlines -->
+  <line x1="48" y1="354" x2="512" y2="354" stroke="#b9c5be" stroke-width="1.2" />
+  <text x="40" y="358" text-anchor="end" class="axis">0</text>
+
+  <line x1="48" y1="266" x2="512" y2="266" stroke="#e6ece7" stroke-width="1" />
+  <text x="40" y="270" text-anchor="end" class="axis">4</text>
+
+  <line x1="48" y1="178" x2="512" y2="178" stroke="#e6ece7" stroke-width="1" />
+  <text x="40" y="182" text-anchor="end" class="axis">8</text>
+
+  <line x1="48" y1="134" x2="512" y2="134" stroke="#e6ece7" stroke-width="1" />
+  <text x="40" y="138" text-anchor="end" class="axis">10</text>
+
+  <text x="15" y="244" text-anchor="middle" transform="rotate(-90 15 244)" class="axis">MWh</text>
+
+  <!-- Actual generation bars (width=32, x = center - 16) -->
+  <rect x="61" y="349.6" width="32" height="4.4" rx="2" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="119" y="336.4" width="32" height="17.6" rx="2" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="177" y="244" width="32" height="110" rx="2.5" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="235" y="178" width="32" height="176" rx="2.5" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="293" y="178" width="32" height="176" rx="2.5" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="351" y="222" width="32" height="132" rx="2.5" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="409" y="266" width="32" height="88" rx="2.5" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+  <rect x="467" y="310" width="32" height="44" rx="2.5" fill="#c3d9cb" stroke="#37664c" stroke-width="1" />
+
+  <!-- Surplus error spikes from blind 50% cut (hours 10..15) -->
+  <line x1="193" y1="244" x2="193" y2="288" stroke="#a14032" stroke-width="3.4" stroke-linecap="round" />
+  <rect x="199" y="258" width="29" height="15" rx="3" fill="#fafbf8" fill-opacity="0.95" />
+  <text x="201" y="270" class="val-bad">+2,0</text>
+
+  <line x1="251" y1="178" x2="251" y2="266" stroke="#a14032" stroke-width="3.4" stroke-linecap="round" />
+  <rect x="257" y="214" width="29" height="15" rx="3" fill="#fafbf8" fill-opacity="0.95" />
+  <text x="259" y="226" class="val-bad">+4,0</text>
+
+  <line x1="309" y1="178" x2="309" y2="266" stroke="#a14032" stroke-width="3.4" stroke-linecap="round" />
+  <rect x="315" y="214" width="29" height="15" rx="3" fill="#fafbf8" fill-opacity="0.95" />
+  <text x="317" y="226" class="val-bad">+4,0</text>
+
+  <line x1="367" y1="222" x2="367" y2="288" stroke="#a14032" stroke-width="3.4" stroke-linecap="round" />
+  <rect x="373" y="250" width="29" height="15" rx="3" fill="#fafbf8" fill-opacity="0.95" />
+  <text x="375" y="262" class="val-bad">+3,0</text>
+
+  <line x1="425" y1="266" x2="425" y2="310" stroke="#a14032" stroke-width="3.4" stroke-linecap="round" />
+  <rect x="430" y="290" width="29" height="15" rx="3" fill="#fafbf8" fill-opacity="0.95" />
+  <text x="432" y="302" class="val-bad">+2,0</text>
+
+  <line x1="483" y1="310" x2="483" y2="332" stroke="#a14032" stroke-width="3.4" stroke-linecap="round" />
+  <rect x="488" y="313" width="29" height="15" rx="3" fill="#fafbf8" fill-opacity="0.95" />
+  <text x="490" y="325" class="val-bad">+1,0</text>
+
+  <!-- Weather forecast curve -->
+  <polyline points="77,310 135,266 193,222 251,178 309,178 367,222 425,266 483,310" fill="none" stroke="#172f2a" stroke-width="2.4" stroke-linejoin="round" />
+  <circle cx="77" cy="310" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="135" cy="266" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="193" cy="222" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="251" cy="178" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="309" cy="178" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="367" cy="222" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="425" cy="266" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+  <circle cx="483" cy="310" r="3.4" fill="#172f2a" stroke="#fafbf8" stroke-width="1" />
+
+  <!-- Blind 50% cut curve -->
+  <polyline points="77,332 135,310 193,288 251,266 309,266 367,288 425,310 483,332" fill="none" stroke="#a14032" stroke-width="2.2" stroke-dasharray="6,4" stroke-linejoin="round" />
+  <circle cx="77" cy="332" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="135" cy="310" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="193" cy="288" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="251" cy="266" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="309" cy="266" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="367" cy="288" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="425" cy="310" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+  <circle cx="483" cy="332" r="3.3" fill="#fafbf8" stroke="#a14032" stroke-width="1.8" />
+
+  <!-- X-axis hour labels -->
+  <text x="77" y="374" text-anchor="middle" class="axis">08</text>
+  <text x="135" y="374" text-anchor="middle" class="axis">09</text>
+  <text x="193" y="374" text-anchor="middle" class="axis">10</text>
+  <text x="251" y="374" text-anchor="middle" class="axis">11</text>
+  <text x="309" y="374" text-anchor="middle" class="axis">12</text>
+  <text x="367" y="374" text-anchor="middle" class="axis">13</text>
+  <text x="425" y="374" text-anchor="middle" class="axis">14</text>
+  <text x="483" y="374" text-anchor="middle" class="axis">15</text>
+
+  <!-- Summary comparison box -->
+  <rect x="18" y="392" width="504" height="140" rx="8" fill="#f1f5f1" stroke="#d8dccf" stroke-width="1" />
+  <text x="32" y="416" class="foot-title">Saatlik toplam sapma (∑|Tahmin − Gerçekleşen|)</text>
+  <text x="32" y="440" class="foot">• <tspan class="foot-ok">Hava tahmini (40 MWh):</tspan> 08–10 açık 5,0 + 10–11 açık 1,0 → <tspan class="foot-ok">6,0 MWh</tspan></text>
+  <text x="32" y="464" class="foot">• <tspan class="foot-em">Kör %50 kesinti (20 MWh):</tspan> 08–10 açık 2,0; 10–16 üstü <tspan class="foot-em">+16,0 MWh</tspan></text>
+  <text x="32" y="488" class="foot">• Toplam mutlak sapma 6,0 MWh'ten <tspan class="foot-em">18,0 MWh'e (3 katına)</tspan> çıkar.</text>
+  <text x="32" y="514" class="foot-note">Sentetik örnektir. Gerçek erime eğim, sıcaklık, rüzgâr ve temizliğe bağlıdır.</text>
+</svg>
