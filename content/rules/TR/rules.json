@@ -220,6 +220,41 @@
             "title": "IEA Wind Task 36 Recommended Practice Part 2: Designing and Executing Forecasting Benchmarks and Trials (2nd ed.)",
             "url": "https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf",
             "readOn": "2026-12-29"
+        },
+        "law5346": {
+            "title": "5346 sayılı Yenilenebilir Enerji Kaynaklarının Elektrik Enerjisi Üretimi Amaçlı Kullanımına İlişkin Kanun (güncel metin)",
+            "url": "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5346.pdf",
+            "readOn": "2026-12-29"
+        },
+        "law7599": {
+            "title": "7599 sayılı Kanun (Resmî Gazete 10.12.2026, 33456)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261210-1.htm",
+            "readOn": "2026-12-29"
+        },
+        "unlicensedAfterTenYearsDistributionDecision": {
+            "title": "14681 sayılı Kurul Kararı (Resmî Gazete 20.06.2026, 33286)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/06/20260620-22.pdf",
+            "readOn": "2026-12-29"
+        },
+        "tariffsApril2026Decision": {
+            "title": "14461 sayılı Kurul Kararı, 4 Nisan 2026 elektrik tarifeleri (Resmî Gazete 04.04.2026, 33214)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260404-4.pdf",
+            "readOn": "2026-12-29"
+        },
+        "yekdemDecree7189": {
+            "title": "7189 sayılı Cumhurbaşkanı Kararı (Resmî Gazete 01.05.2023, 32177)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2023/05/20230501-7.pdf",
+            "readOn": "2026-12-29"
+        },
+        "epiasYekdemDecember2026": {
+            "title": "EPİAŞ, 7189 sayılı Karar kapsamında Ekim–Aralık 2026 YEKDEM fiyatları (01.12.2026)",
+            "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/kayit-ve-uzlastirma/01-07-2021-tarihinden-31-12-2030-tarihine-kadar-isletmeye-girecek-yek-belgeli-yenilenebilir-enerji-kaynaklarina-dayali-elektrik-uretim-tesisleri-icin-uygulanacak-fiyatlar-hk-40/",
+            "readOn": "2026-12-29"
+        },
+        "unitInvestmentCostDecision": {
+            "title": "13134 sayılı Kurul Kararı, kaynak bazında toplam birim yatırım tutarları (Resmî Gazete 29.12.2024, 32767)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241229-3.pdf",
+            "readOn": "2026-12-29"
         }
     },
     "rules": {
@@ -584,6 +619,133 @@
                 "article": "madde 5 ve 20/b (Yönetmelik 50/2)"
             }
         ],
+        "unlicensed.afterTenYearsYekShare": [
+            {
+                "value": 0.9,
+                "unit": "ratio",
+                "appliesTo": "On yıllık süresi dolan ve lisanssız devam eden GES'te güncel YEKDEM fiyatına uygulanan tavan oranı",
+                "validFrom": "2026-06-13",
+                "source": "unlicensedAfterTenYearsDecree",
+                "article": "madde 2/2"
+            }
+        ],
+        "unlicensed.licensedConversionMinPower": [
+            {
+                "value": 750,
+                "unit": "kW",
+                "appliesTo": "On yıllık süresi dolan lisanssız tesisin lisanslıya geçişte asgari elektriksel kurulu gücü",
+                "validFrom": "2026-12-10",
+                "source": "law7599",
+                "article": "madde 8 (5346 s. Kanun 6/2)",
+                "also": [
+                    {
+                        "source": "law5346",
+                        "article": "madde 6/2"
+                    }
+                ]
+            }
+        ],
+        "unlicensed.licensedConversionFeeCap": [
+            {
+                "value": 0.3,
+                "unit": "ratio",
+                "appliesTo": "Lisanssızdan lisanslıya geçişte MW başına lisans alma bedelinin güncel birim yatırım tutarına azami oranı",
+                "validFrom": "2026-12-10",
+                "source": "law7599",
+                "article": "madde 8 (5346 s. Kanun 6/2)",
+                "also": [
+                    {
+                        "source": "law5346",
+                        "article": "madde 6/2"
+                    }
+                ]
+            }
+        ],
+        "unlicensed.distributionExportLu1": [
+            {
+                "value": 2081.065,
+                "unit": "TL/MWh",
+                "appliesTo": "Lisanssız Üretici-1 veriş yönlü dağıtım bedeli (vergiler hariç)",
+                "validFrom": "2026-04-04",
+                "source": "tariffsApril2026Decision",
+                "article": "14461 sayılı karar, s. 47"
+            }
+        ],
+        "unlicensed.distributionExportLu2": [
+            {
+                "value": 656.008,
+                "unit": "TL/MWh",
+                "appliesTo": "Lisanssız Üretici-2 veriş yönlü dağıtım birim bedeli (4 Nisan 2026 ulusal tarifesi, vergiler hariç; 14681 sayılı kararla 13 Haziran 2026 sonrası lisanssız devam edenlere uygulanır)",
+                "validFrom": "2026-04-04",
+                "source": "tariffsApril2026Decision",
+                "article": "14461 sayılı karar, s. 46–47",
+                "also": [
+                    {
+                        "source": "unlicensedAfterTenYearsDistributionDecision",
+                        "article": "14681 sayılı karar"
+                    }
+                ]
+            }
+        ],
+        "licensed.distributionExportSingleTerm": [
+            {
+                "value": 303.056,
+                "unit": "TL/MWh",
+                "appliesTo": "Dağıtıma bağlı Tek Terimli Üretici veriş yönlü dağıtım birim bedeli (4 Nisan 2026 ulusal tarifesi, vergiler hariç)",
+                "validFrom": "2026-04-04",
+                "source": "tariffsApril2026Decision",
+                "article": "14461 sayılı karar, s. 46–47"
+            }
+        ],
+        "yekdem.solarCurrentPrice": [
+            {
+                "value": 2970.2,
+                "unit": "TL/MWh",
+                "appliesTo": "7189 sayılı Karar kapsamında güneş enerjisine dayalı üretim tesisi güncel YEKDEM fiyatı (Aralık 2026, yerli aksam hariç)",
+                "validFrom": "2026-12-01",
+                "validUntil": "2026-12-31",
+                "source": "epiasYekdemDecember2026",
+                "article": "Aralık 2026 fiyat tablosu",
+                "also": [
+                    {
+                        "source": "yekdemDecree7189",
+                        "article": "madde 1 ve ek 1–2"
+                    }
+                ]
+            }
+        ],
+        "licensed.solarUnitInvestmentCost": [
+            {
+                "value": 9000000,
+                "unit": "TL",
+                "appliesTo": "EPDK kaynak bazında güneş enerjisi toplam birim yatırım tutarı (MWm başına, sermaye ve teminat referansı)",
+                "validFrom": "2024-12-29",
+                "source": "unitInvestmentCostDecision",
+                "article": "13134 sayılı karar, madde 1, Tablo 1"
+            }
+        ],
+        "licensed.renewableFeePayableShare": [
+            {
+                "value": 0.1,
+                "unit": "ratio",
+                "appliesTo": "Yeni yenilenebilir üretim lisansı başvurularında standart lisans alma bedelinden tahsil edilen oran (10 yıl sonrası geçiş hariç)",
+                "validFrom": "2027-01-01",
+                "validUntil": "2027-12-31",
+                "source": "boardDecember2026",
+                "article": "15174 sayılı karar, madde 1/A dipnot *"
+            }
+        ],
+        "licensed.smallPlantLicenceFee": [
+            {
+                "value": 118000,
+                "unit": "TL",
+                "appliesTo": "0 < P ≤ 10 MW üretim lisansı standart alma bedeli (2027)",
+                "validFrom": "2027-01-01",
+                "validUntil": "2027-12-31",
+                "source": "boardDecember2026",
+                "article": "15174 sayılı karar, madde 1/A"
+            }
+        ],
         "aggregator.licensedPlantLimit": [
             {
                 "value": 100,
@@ -621,7 +783,13 @@
             "until": "2026-12-21",
             "hour": "12:00–13:00",
             "days": 355,
-            "below": 132
+            "below": 66,
+            "zero": 62,
+            "belowLu2": 160,
+            "threshold": {
+                "value": 100,
+                "unit": "TL/MWh"
+            }
         }
     }
 }
