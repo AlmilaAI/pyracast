@@ -1122,16 +1122,14 @@ export function PortfolioExportPanel({
     tenantId,
     approvedPlantCount,
     sitesLoaded,
-    canManageTokens,
-    isSupportVisit,
+    tokenAccess,
     userEmail,
     onBusyChange,
 }: {
     tenantId: number;
     approvedPlantCount: number;
     sitesLoaded: boolean;
-    canManageTokens: boolean;
-    isSupportVisit: boolean;
+    tokenAccess: "manage" | "admin_only" | "unavailable";
     userEmail: string;
     onBusyChange: (busy: boolean) => void;
 }) {
@@ -1144,7 +1142,7 @@ export function PortfolioExportPanel({
                 approvedPlantCount={approvedPlantCount}
                 sitesLoaded={sitesLoaded}
             />
-            {canManageTokens ? (
+            {tokenAccess === "manage" ? (
                 <FeedTokensSection
                     tenantId={tenantId}
                     userEmail={userEmail}
@@ -1156,7 +1154,7 @@ export function PortfolioExportPanel({
                         <h2>{t("tokensHeading")}</h2>
                     </div>
                     <p className="fine">
-                        {isSupportVisit
+                        {tokenAccess === "unavailable"
                             ? t("supportUnavailable")
                             : t("adminOnly")}
                     </p>

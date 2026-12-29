@@ -85,7 +85,7 @@ export function Portfolio() {
         write: canAdd,
         keep,
     } = useWorkspaceCapabilities();
-    const { session, supportVisit } = useSessionState();
+    const { session } = useSessionState();
     const keptPref = useKeptFiguresPreference();
     const [creation, setCreation] = useState<Creation>({ kind: "closed" });
     const [exportsOpen, setExportsOpen] = useState(false);
@@ -187,7 +187,12 @@ export function Portfolio() {
     const approvedPlantCount = rows.filter(
         (site) => site.plant !== null && site.status === "approved",
     ).length;
-    const canManageTokens = membership?.role === "admin";
+    const tokenAccess =
+        membership?.role === "admin"
+            ? "manage"
+            : !membership
+              ? "unavailable"
+              : "admin_only";
     return (
         <>
             <div className="page-heading">
@@ -202,6 +207,19 @@ export function Portfolio() {
                     </h1>
                 </div>
                 <div className="button-group">
+                    {offerCreate && rows.length > 0 && (
+                        <button
+                            className="button"
+                            disabled={exportsBusy}
+                            onClick={() => {
+                                if (exportsBusy) return;
+                                setDiscardedDraft(null);
+                                setCreation({ kind: "manual" });
+                            }}
+                        >
+                            {t("addPlant")}
+                        </button>
+                    )}
                     {!creating && (
                         <button
                             type="button"
@@ -218,19 +236,6 @@ export function Portfolio() {
                             {exportsT("toggle")}
                         </button>
                     )}
-                    {offerCreate && rows.length > 0 && (
-                        <button
-                            className="button"
-                            disabled={exportsBusy}
-                            onClick={() => {
-                                if (exportsBusy) return;
-                                setDiscardedDraft(null);
-                                setCreation({ kind: "manual" });
-                            }}
-                        >
-                            {t("addPlant")}
-                        </button>
-                    )}
                 </div>
             </div>
             {!creating && exportsOpen && (
@@ -244,8 +249,7 @@ export function Portfolio() {
                         tenantId={tenant.id}
                         approvedPlantCount={approvedPlantCount}
                         sitesLoaded={Boolean(sites.data)}
-                        canManageTokens={canManageTokens}
-                        isSupportVisit={Boolean(supportVisit)}
+                        tokenAccess={tokenAccess}
                         userEmail={user.email ?? ""}
                         onBusyChange={setExportsBusy}
                     />
