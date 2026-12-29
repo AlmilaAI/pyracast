@@ -1,20 +1,30 @@
 import { useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import type { Ref } from "react";
 import { StopNotice } from "@/features/plant/stop-notice";
 import type { PlantScope } from "@/lib/api";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { DayArrows } from "@/ui/day-nav";
 import { Notice, Tag } from "@/ui/ui";
-import { useCodeLabel } from "@/ui/vocabulary";
 import {
     planIsComparedForecast,
     type ComparisonDayData,
 } from "./comparison-figures";
+import { useComparisonReason } from "./comparison-reason";
 import { ErrorCard } from "./comparison-scores";
-import { HourlyComparison } from "./hourly-comparison";
 import { AssumedPlantState } from "./panel/forecast-basis";
 import { ProvisionalForecastNotice } from "./provisional-forecast";
+
+const HourlyComparison = dynamic(
+    () =>
+        import("./hourly-comparison").then(
+            (module) => module.HourlyComparison,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 type DayNavigation = {
     previous?: string;
@@ -23,11 +33,7 @@ type DayNavigation = {
     back: () => void;
 };
 
-export function useComparisonReason() {
-    const reasonLabel = useCodeLabel("ForecastPerformance.reasons");
-    return (reason: ComparisonDayData["reason"]) =>
-        reason ? reasonLabel(reason, "") : "";
-}
+export { useComparisonReason };
 
 export function ComparisonUpdate({ day }: { day: ComparisonDayData }) {
     const t = useTranslations("ForecastPerformance.reasons");

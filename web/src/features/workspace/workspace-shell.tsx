@@ -9,6 +9,7 @@ import {
     useContext,
     useEffect,
     useId,
+    useRef,
     useState,
     useTransition,
     type ReactNode,
@@ -54,6 +55,7 @@ import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { TermsNotice } from "./terms-notice";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 import type { PaginatedTenantList } from "./workspace-opening";
+import "./workspace-interact.css";
 
 const NewWorkspaceDialog = dynamic(
     () =>
@@ -69,6 +71,15 @@ const SupportWorkspace = dynamic(() =>
         (module) => module.SupportWorkspace,
         sectionUnavailable,
     ),
+);
+
+const WorkspaceQuickSwitcher = dynamic(
+    () =>
+        import("./quick-switcher").then(
+            (module) => module.WorkspaceQuickSwitcher,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
 );
 
 const Workspace = createContext<{
@@ -253,6 +264,27 @@ function Shell({
         : undefined;
     const refresh = useRefresh();
     const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+    const [switcherOpen, setSwitcherOpen] = useState(false);
+    const switcherOpenerRef = useRef<HTMLElement | null>(null);
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (
+                !(event.metaKey || event.ctrlKey) ||
+                event.altKey ||
+                event.key.toLowerCase() !== "k"
+            )
+                return;
+            if (document.querySelector("dialog[open]")) return;
+            event.preventDefault();
+            switcherOpenerRef.current =
+                document.activeElement instanceof HTMLElement
+                    ? document.activeElement
+                    : null;
+            setSwitcherOpen(true);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
     const canManage = tenant?.role === "admin";
     const pendingCount = canManage ? (tenant?.pending_review_count ?? 0) : 0;
     const unreadCount = tenant?.unread_outcome_count ?? 0;
@@ -357,6 +389,18 @@ function Shell({
                         </div>
                     </>
                 )}
+                <button
+                    type="button"
+                    className="pyra-cmd-trigger"
+                    aria-keyshortcuts="Control+K Meta+K"
+                    onClick={(event) => {
+                        switcherOpenerRef.current = event.currentTarget;
+                        setSwitcherOpen(true);
+                    }}
+                >
+                    <span>{t("quickSwitch")}</span>
+                    <kbd className="pyra-cmd-kbd">Ctrl+K</kbd>
+                </button>
                 <nav aria-label={t("navigation")}>
                     {!visit && user.can_admin && (
                         <a href="/admin/">{t("administration")}</a>
@@ -568,6 +612,19 @@ function Shell({
                     onClose={() => setCreatingWorkspace(false)}
                     onCreated={handleWorkspaceCreated}
                     onOpenWorkspace={handleOpenExistingWorkspace}
+                />
+            )}
+            {switcherOpen && (
+                <WorkspaceQuickSwitcher
+                    tenant={tenant}
+                    tenants={rows}
+                    canManage={canManage}
+                    visit={visit}
+                    onSelect={(href) => go(href)}
+                    onClose={() => {
+                        setSwitcherOpen(false);
+                        switcherOpenerRef.current?.focus();
+                    }}
                 />
             )}
         </div>

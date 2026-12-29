@@ -1,5 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
@@ -7,6 +8,7 @@ import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useOffline } from "@/lib/connection";
 import { forecastExportFilename } from "@/lib/exports";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { downloadServerWorkbook } from "@/lib/server-export";
 import { AppLink } from "@/ui/app-link";
 import { useExportPlant } from "@/ui/export-plant";
@@ -18,11 +20,28 @@ import type { PastDayComparison } from "../past-day-comparison";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
 import { needsLongerFile, planColumn } from "../day-forecast";
-import { DayOutages } from "./day-outages";
+import "./day-outages.module.css";
 import { DayFigureNotice, DayTotals } from "./day-total";
+
+const DayOutages = dynamic(
+    () =>
+        import("./day-outages").then(
+            (module) => module.DayOutages,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
-import { OldProductionRecordNotice } from "./old-production-record";
+
+const OldProductionRecordNotice = dynamic(
+    () =>
+        import("./old-production-record").then(
+            (module) => module.OldProductionRecordNotice,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 import {
     dayFigure,
     selectedFigureQuery,

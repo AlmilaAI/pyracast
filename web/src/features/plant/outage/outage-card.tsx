@@ -1,11 +1,14 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useCallback, useState } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useRef, useState } from "react";
 import { OutageApproval } from "./outage-approval";
 import { DbpNoticeNote } from "./dbp-notice";
 import type { ApprovalLink } from "./loss-placement";
+import type { PlantScope } from "@/lib/api";
 import { DisplayError } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { TextAreaField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
@@ -26,6 +29,15 @@ import {
 } from "./outage-workflow-form";
 
 type Submit = (change: OutageChange) => Promise<Submitted>;
+
+const OutageReceiptSheet = dynamic(
+    () =>
+        import("./outage-receipt-sheet").then(
+            (module) => module.OutageReceiptSheet,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 function OutagePeriod({
     outage,
@@ -131,6 +143,7 @@ function LossRecord({
 
 export function OutageCard({
     outage,
+    scope,
     tenantId,
     pendingLink,
     showResolveAction,
@@ -143,9 +156,11 @@ export function OutageCard({
     onClose,
     onDiscard,
     onSubmit,
+    onReload,
     ...form
 }: OutageFormState & {
     outage: OutageRow;
+    scope: PlantScope;
     tenantId: number;
     pendingLink: ApprovalLink | null;
     showResolveAction: boolean;
@@ -160,10 +175,14 @@ export function OutageCard({
     onClose: () => void;
     onDiscard: () => void;
     onSubmit: Submit;
+    onReload?: () => void;
 }) {
     const { timezone, controls } = form;
     const t = useTranslations("Outages");
+    const receipt = useTranslations("OutageReceipt");
     const title = useOutageTitle()(outage);
+    const receiptTriggerRef = useRef<HTMLButtonElement>(null);
+    const [receiptOpen, setReceiptOpen] = useState(false);
     const lossSlotRef = useCallback(
         (node: HTMLDivElement | null) => {
             onLossSlot?.(outage.id, node);
@@ -204,18 +223,32 @@ export function OutageCard({
                     title={title}
                 />
             )}
-            {offered && (
+            {(offered || outage.status !== "cancelled") && (
                 <div className="button-group">
-                    <button
-                        className="button secondary"
-                        data-opens="update"
-                        data-outage={outage.id}
-                        disabled={!controls.acts}
-                        onClick={() => onOpen("update")}
-                    >
-                        {t("editReport")}
-                    </button>
-                    {showResolveAction && (
+                    {outage.status !== "cancelled" && (
+                        <button
+                            ref={receiptTriggerRef}
+                            type="button"
+                            className="button secondary"
+                            data-opens="receipt"
+                            data-outage={outage.id}
+                            onClick={() => setReceiptOpen(true)}
+                        >
+                            {receipt("openSheet")}
+                        </button>
+                    )}
+                    {offered && (
+                        <button
+                            className="button secondary"
+                            data-opens="update"
+                            data-outage={outage.id}
+                            disabled={!controls.acts}
+                            onClick={() => onOpen("update")}
+                        >
+                            {t("editReport")}
+                        </button>
+                    )}
+                    {offered && showResolveAction && (
                         <button
                             className="button secondary"
                             data-opens="resolve"
@@ -227,6 +260,19 @@ export function OutageCard({
                         </button>
                     )}
                 </div>
+            )}
+            {receiptOpen && (
+                <OutageReceiptSheet
+                    outage={outage}
+                    title={title}
+                    scope={scope}
+                    timezone={timezone}
+                    onReload={onReload}
+                    onClose={() => {
+                        setReceiptOpen(false);
+                        receiptTriggerRef.current?.focus();
+                    }}
+                />
             )}
             {resolving && (
                 <ResolveOutageForm

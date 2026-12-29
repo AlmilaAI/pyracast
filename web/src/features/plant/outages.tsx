@@ -415,6 +415,7 @@ export function Outages({
             <OutageCard
                 key={outage.id}
                 outage={outage}
+                scope={scope}
                 tenantId={scope.tenant_id}
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
@@ -447,6 +448,7 @@ export function Outages({
                     apply({ type: "discard" });
                 }}
                 onSubmit={submit}
+                onReload={() => void reload()}
                 attempt={attempt}
             />
         );
