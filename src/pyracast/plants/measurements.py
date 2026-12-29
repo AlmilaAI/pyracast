@@ -22,6 +22,7 @@ from pyracast.metering.meter_periods import (
     MeterIdentity,
     current_meter_period_start,
     meter_identity_at,
+    meter_period_start,
 )
 from pyracast.metering.models import (
     EpiasConnection,
@@ -1057,7 +1058,6 @@ def rank_meter_snapshots(
     return (
         snapshots.filter(target_date__gte=first_day, target_date__lte=last_day)
         .order_by(*SNAPSHOT_PARTITION, *priority, "-collected_at", "-available_at", "-pk")
-        .select_related("job", "meter_publication")
         .defer("raw_payload")
     )
 
@@ -1072,6 +1072,12 @@ def winning_meter_snapshots(
     return rank_meter_snapshots(
         snapshots, first_day, last_day, prefer_complete=prefer_complete
     ).distinct(*SNAPSHOT_PARTITION)
+
+
+def winning_meter_snapshot_rows(ranked: QuerySet[EpiasSnapshot]) -> QuerySet[EpiasSnapshot]:
+    """Load full winning rows after ranking only the partition keys and primary keys."""
+    winner_ids = ranked.distinct(*SNAPSHOT_PARTITION).values("pk")
+    return EpiasSnapshot.objects.filter(pk__in=Subquery(winner_ids)).defer("raw_payload")
 
 
 def _effective_snapshots(
@@ -1090,13 +1096,59 @@ def _effective_snapshots(
     return effective_meter_snapshots(ranked, cutoff, pinned_ids, evidence)
 
 
+def resolve_withdrawn_partitions(
+    ranked: QuerySet[EpiasSnapshot],
+    affected: Mapping[tuple[int, date, str], list[MeterWithdrawal]],
+    notices: dict[int, list[MeterWithdrawal]],
+    winning_ids: Collection[int],
+    publications: set[int],
+    cutoff: datetime,
+    pinned_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
+) -> list[EpiasSnapshot]:
+    scope = reduce(
+        or_,
+        (
+            Q(configuration_id=configuration, target_date=day, source_kind=kind)
+            for configuration, day, kind in affected
+        ),
+    )
+    candidates = list(ranked.filter(scope).defer(None).defer("raw_payload"))
+    older = {
+        s.meter_publication_id for s in candidates if s.meter_publication_id is not None
+    } - publications
+    if older:
+        notices.update(MeterWithdrawal.by_publication(older, cutoff, pinned_ids))
+    resolved: list[EpiasSnapshot] = []
+    for snapshot in candidates:
+        windows = affected[(snapshot.configuration_id, snapshot.target_date, snapshot.source_kind)]
+        exclusions = notices.get(snapshot.meter_publication_id or 0, [])
+        if evidence is not None:
+            evidence.snapshot_ids.add(snapshot.pk)
+            evidence.withdrawal_ids.update(
+                w.pk for w in exclusions if w.overlaps_day(snapshot.target_date)
+            )
+        # Older snapshots may fill only explicitly withdrawn intervals, never ordinary gaps.
+        rows = []
+        for value in snapshot.readings:
+            hour = decode_provider_hour(value, snapshot.target_date, TIMEZONE)
+            if hour is None or any(w.overlaps(hour.start, hour.end) for w in exclusions):
+                continue
+            if snapshot.pk in winning_ids or any(w.overlaps(hour.start, hour.end) for w in windows):
+                rows.append(value)
+        if rows:
+            snapshot.readings = rows
+            resolved.append(snapshot)
+    return resolved
+
+
 def effective_meter_snapshots(
     ranked: QuerySet[EpiasSnapshot],
     cutoff: datetime,
     pinned_ids: list[int] | None = None,
     evidence: MeterEvidence | None = None,
 ) -> list[EpiasSnapshot]:
-    winners = list(ranked.distinct(*SNAPSHOT_PARTITION))
+    winners = list(winning_meter_snapshot_rows(ranked))
     publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
     if not publications:
         if evidence is not None:
@@ -1118,42 +1170,21 @@ def effective_meter_snapshots(
             affected[(winner.configuration_id, winner.target_date, winner.source_kind)] = windows
     if not affected:
         return winners
-    scope = reduce(
-        or_,
-        (
-            Q(configuration_id=configuration, target_date=day, source_kind=kind)
-            for configuration, day, kind in affected
-        ),
-    )
-    candidates = list(ranked.filter(scope).defer(None).defer("raw_payload"))
-    older = {
-        s.meter_publication_id for s in candidates if s.meter_publication_id is not None
-    } - publications
-    if older:
-        notices.update(MeterWithdrawal.by_publication(older, cutoff, pinned_ids))
     result = [
         s for s in winners if (s.configuration_id, s.target_date, s.source_kind) not in affected
     ]
-    winning_ids = {s.pk for s in winners}
-    for snapshot in candidates:
-        windows = affected[(snapshot.configuration_id, snapshot.target_date, snapshot.source_kind)]
-        exclusions = notices.get(snapshot.meter_publication_id or 0, [])
-        if evidence is not None:
-            evidence.snapshot_ids.add(snapshot.pk)
-            evidence.withdrawal_ids.update(
-                w.pk for w in exclusions if w.overlaps_day(snapshot.target_date)
-            )
-        # Older snapshots may fill only explicitly withdrawn intervals, never ordinary gaps.
-        rows = []
-        for value in snapshot.readings:
-            hour = decode_provider_hour(value, snapshot.target_date, TIMEZONE)
-            if hour is None or any(w.overlaps(hour.start, hour.end) for w in exclusions):
-                continue
-            if snapshot.pk in winning_ids or any(w.overlaps(hour.start, hour.end) for w in windows):
-                rows.append(value)
-        if rows:
-            snapshot.readings = rows
-            result.append(snapshot)
+    result.extend(
+        resolve_withdrawn_partitions(
+            ranked,
+            affected,
+            notices,
+            {s.pk for s in winners},
+            publications,
+            cutoff,
+            pinned_ids,
+            evidence,
+        )
+    )
     return result
 
 
@@ -1260,8 +1291,24 @@ def effective_connection_snapshots(
     start, _ = local_day_bounds(configuration.production_start, configuration.timezone)
     if not connection.enabled or start >= cutoff:
         return []
-    snapshots = current_meter_publications(cutoff).filter(
-        connection=connection, configuration=configuration
+    identity = Q(
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        provider_plant__id=connection.provider_plant_id,
+        job__provider_plant__id=connection.provider_plant_id,
+    )
+    if connection.settlement_plant_id is not None:
+        identity |= Q(
+            source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+            provider_plant__id=connection.settlement_plant_id,
+            job__provider_plant__id=connection.settlement_plant_id,
+        )
+    snapshots = published_meter_snapshots(cutoff).filter(
+        identity,
+        connection=connection,
+        configuration=configuration,
+        provider_plant__eic=connection.eic,
+        job__provider_plant__eic=connection.eic,
+        job__connection_revision__range=(meter_period_start(connection), connection.revision),
     )
     return _effective_snapshots(snapshots, start, cutoff, MEASUREMENT_POLICY, cutoff, None, None)
 

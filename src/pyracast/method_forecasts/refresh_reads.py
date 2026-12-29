@@ -19,9 +19,11 @@ from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
+    READING_ROWS,
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasMeterEvidence,
+    EpiasSourceKind,
     MeterWithdrawal,
 )
 from pyracast.openmeteo.access import Mode
@@ -30,8 +32,8 @@ from pyracast.plants.capacity import usable_history_start
 from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
 from pyracast.plants.measurements import (
     current_meter_publications,
-    effective_meter_snapshots,
     rank_meter_snapshots,
+    resolve_withdrawn_partitions,
 )
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -273,6 +275,159 @@ def _clock_state(
             meter.arrivals[CLOCK_KEY] = arrival
 
 
+@dataclass(frozen=True, slots=True)
+class _MeterWinner:
+    pk: int
+    configuration_id: int
+    target_date: date
+    source_kind: str
+    meter_publication_id: int | None
+    content_sha256: str
+    collected_at: datetime
+    available_at: datetime
+    plant_id: int
+    configuration_revision: int
+
+
+def _current_meter_winners(
+    plant_ids: Collection[int], first_day: date, last_day: date, cutoff: datetime
+) -> list[_MeterWinner]:
+    # Materializing the few active connections and bounded snapshots first prevents JSONB
+    # selectivity underestimates from turning the configuration join into a repeated full scan.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH scoped_connections AS MATERIALIZED (
+                SELECT
+                    c.id AS connection_id,
+                    COALESCE(r.meter_period_start, c.revision) AS period_start,
+                    c.revision AS period_end,
+                    to_jsonb(c.eic) AS expected_eic,
+                    to_jsonb(c.provider_plant_id) AS realtime_id,
+                    CASE WHEN c.settlement_plant_id IS NOT NULL
+                         THEN to_jsonb(c.settlement_plant_id)
+                    END AS settlement_id
+                FROM metering_epiasconnection c
+                LEFT JOIN metering_epiasconnectionrevision r
+                  ON r.connection_id = c.id AND r.revision = c.revision
+                WHERE c.enabled
+                  AND c.plant_id = ANY(%s::bigint[])
+            ),
+            candidate_snapshots AS MATERIALIZED (
+                SELECT
+                    s.id,
+                    s.job_id,
+                    s.connection_id,
+                    s.configuration_id,
+                    s.target_date,
+                    s.source_kind,
+                    s.complete,
+                    s.meter_publication_id,
+                    s.content_sha256,
+                    s.collected_at,
+                    s.available_at,
+                    c.period_start,
+                    c.period_end,
+                    c.expected_eic,
+                    c.realtime_id,
+                    c.settlement_id
+                FROM scoped_connections c
+                JOIN metering_epiassnapshot s
+                  ON s.connection_id = c.connection_id
+                 AND s.target_date BETWEEN %s AND %s
+                 AND s.available_at <= %s
+                WHERE s.collected_at <= %s
+                  AND s.normalization_policy = %s
+                  AND s.provider_plant -> 'eic' = c.expected_eic
+                  AND (
+                      (s.source_kind = %s AND s.provider_plant -> 'id' = c.realtime_id)
+                      OR (
+                          s.source_kind = %s
+                          AND c.settlement_id IS NOT NULL
+                          AND s.provider_plant -> 'id' = c.settlement_id
+                      )
+                  )
+                  AND jsonb_path_exists(s.readings, %s::jsonpath, '{}', true)
+            )
+            SELECT DISTINCT ON (s.configuration_id, s.target_date, s.source_kind)
+                s.id,
+                s.configuration_id,
+                s.target_date,
+                s.source_kind,
+                s.meter_publication_id,
+                s.content_sha256,
+                s.collected_at,
+                s.available_at,
+                f.plant_id,
+                f.revision
+            FROM candidate_snapshots s
+            JOIN plants_plantconfiguration f
+              ON f.id = s.configuration_id
+            JOIN metering_epiascollectionjob j
+              ON j.id = s.job_id
+            WHERE f.plant_id = ANY(%s::bigint[])
+              AND f.measurement_basis = %s
+              AND j.connection_id = s.connection_id
+              AND j.configuration_id = s.configuration_id
+              AND j.source_kind = s.source_kind
+              AND j.connection_revision BETWEEN s.period_start AND s.period_end
+              AND j.provider_plant -> 'eic' = s.expected_eic
+              AND (
+                  (s.source_kind = %s AND j.provider_plant -> 'id' = s.realtime_id)
+                  OR (
+                      s.source_kind = %s
+                      AND s.settlement_id IS NOT NULL
+                      AND j.provider_plant -> 'id' = s.settlement_id
+                  )
+              )
+            ORDER BY
+                s.configuration_id,
+                s.target_date,
+                s.source_kind,
+                s.complete DESC,
+                s.collected_at DESC,
+                s.available_at DESC,
+                s.id DESC
+            """,
+            (
+                list(plant_ids),
+                first_day,
+                last_day,
+                cutoff,
+                cutoff,
+                "hour-start-istanbul-v1",
+                EpiasSourceKind.REALTIME_GENERATION,
+                EpiasSourceKind.SETTLEMENT_INJECTION,
+                READING_ROWS,
+                list(plant_ids),
+                MeasurementBasis.NET_EXPORT,
+                EpiasSourceKind.REALTIME_GENERATION,
+                EpiasSourceKind.SETTLEMENT_INJECTION,
+            ),
+        )
+        return [_MeterWinner(*row) for row in cursor.fetchall()]
+
+
+def _fold_meter_snapshot(
+    meter: Meter,
+    day: date,
+    kind: str,
+    digest: str,
+    configuration_revision: int,
+    collected_at: datetime,
+    available_at: datetime,
+) -> None:
+    arrival = max(available_at, collected_at)
+    key = day.isoformat()
+    token = (
+        (kind, digest, configuration_revision, collected_at, available_at)
+        if CLOCK_KEY in meter.values
+        else (kind, digest)
+    )
+    meter.values[key] = meter.values.get(key, 0) ^ _digest(token)
+    meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
+
+
 def meter_states(
     history: Mapping[int, date], today: date, now: datetime, basis: Mapping[int, str | None]
 ) -> dict[int, Meter]:
@@ -321,45 +476,62 @@ def meter_states(
         key = (today - DAY).isoformat() if group["recent"] else before_yesterday
         meter.values[key] = meter.values.get(key, 0) ^ group["value"]
         meter.arrivals[key] = group["arrival"]
-    published = current_meter_publications(now).filter(
-        configuration__plant_id__in=net,
-        configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
-    )
-    # Only partitions affected by withdrawals need their individual hours.
-    ranked = (
-        rank_meter_snapshots(published, max(recent, min(history.values())), today - DAY)
-        .select_related(None)
-        .select_related("configuration")
-        .only(
-            "configuration__plant_id",
-            "configuration__revision",
-            "meter_publication_id",
-            "target_date",
-            "source_kind",
-            "content_sha256",
-            "available_at",
-            "collected_at",
+    if not net:
+        return result
+    first_day = max(recent, min(history[pk] for pk in net))
+    last_day = today - DAY
+    winners = [
+        winner
+        for winner in (
+            _current_meter_winners(net, first_day, last_day, now) if first_day <= last_day else []
         )
-    )
-    for row in effective_meter_snapshots(ranked, now):
-        pk, day = row.configuration.plant_id, row.target_date
-        if day >= history[pk]:
-            kind = row.source_kind
-            digest = (
-                row.content_sha256
-                if "readings" in row.get_deferred_fields()
-                else canonical_json(row.readings)
+        if winner.target_date >= history[winner.plant_id]
+    ]
+    publications = {w.meter_publication_id for w in winners if w.meter_publication_id is not None}
+    notices = MeterWithdrawal.by_publication(publications, now) if publications else {}
+    affected: dict[tuple[int, date, str], list[MeterWithdrawal]] = {}
+    for winner in winners:
+        if winner.meter_publication_id is None:
+            continue
+        windows = [
+            w
+            for w in notices.get(winner.meter_publication_id, [])
+            if w.overlaps_day(winner.target_date)
+        ]
+        if windows:
+            affected[(winner.configuration_id, winner.target_date, winner.source_kind)] = windows
+    for winner in winners:
+        if (winner.configuration_id, winner.target_date, winner.source_kind) in affected:
+            continue
+        _fold_meter_snapshot(
+            result[winner.plant_id],
+            winner.target_date,
+            winner.source_kind,
+            winner.content_sha256,
+            winner.configuration_revision,
+            winner.collected_at,
+            winner.available_at,
+        )
+    if affected:
+        published = current_meter_publications(now).filter(
+            configuration__plant_id__in=net,
+            configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+        )
+        ranked = rank_meter_snapshots(published, first_day, last_day).select_related(
+            "configuration"
+        )
+        for row in resolve_withdrawn_partitions(
+            ranked, affected, notices, {w.pk for w in winners}, publications, now
+        ):
+            _fold_meter_snapshot(
+                result[row.configuration.plant_id],
+                row.target_date,
+                row.source_kind,
+                canonical_json(row.readings),
+                row.configuration.revision,
+                row.collected_at,
+                row.available_at,
             )
-            arrival = max(row.available_at, row.collected_at)
-            meter = result[pk]
-            key = day.isoformat()
-            token = (
-                (kind, digest, row.configuration.revision, row.collected_at, row.available_at)
-                if CLOCK_KEY in meter.values
-                else (kind, digest)
-            )
-            meter.values[key] = meter.values.get(key, 0) ^ _digest(token)
-            meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
     return result
 
 

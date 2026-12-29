@@ -8,7 +8,7 @@ from threading import Lock
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Max, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.errors import DomainError
@@ -16,18 +16,17 @@ from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import select_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
+    READING_ROWS,
     EpiasConnection,
     EpiasConnectionRevision,
+    EpiasSourceKind,
     MeterWithdrawal,
 )
 from pyracast.metering.subscriptions import DeliveryWindow, batched_expected_meter_delivery_days
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
 from pyracast.plants.layout import forecast_rows, method_serves_plant, method_serves_rows
-from pyracast.plants.measurements import (
-    current_meter_publications,
-    select_plant_meter,
-)
+from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -160,34 +159,136 @@ def history_site(
     )
 
 
+def _complete_snapshot_days(
+    requested: Mapping[int, DeliveryWindow],
+    links: Mapping[int, tuple[EpiasConnection, int]],
+    now: datetime,
+) -> list[tuple[int, date, int | None]]:
+    plant_ids: list[int] = []
+    connection_ids: list[int] = []
+    configuration_ids: list[int] = []
+    first_revisions: list[int] = []
+    last_revisions: list[int] = []
+    first_days: list[date] = []
+    last_days: list[date] = []
+    for plant_id, window in requested.items():
+        link, period_start = links[plant_id]
+        plant_ids.append(link.plant_id)
+        connection_ids.append(link.pk)
+        configuration_ids.append(window.configuration_id)
+        first_revisions.append(period_start)
+        last_revisions.append(link.revision)
+        first_days.append(window.first)
+        last_days.append(window.last)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH scoped_windows AS MATERIALIZED (
+                SELECT
+                    w.plant_id,
+                    w.connection_id,
+                    w.configuration_id,
+                    GREATEST(
+                        w.first_revision, COALESCE(r.meter_period_start, c.revision)
+                    ) AS period_start,
+                    LEAST(w.last_revision, c.revision) AS period_end,
+                    w.first_day,
+                    w.last_day,
+                    to_jsonb(c.eic) AS expected_eic,
+                    to_jsonb(c.provider_plant_id) AS realtime_id,
+                    CASE WHEN c.settlement_plant_id IS NOT NULL
+                         THEN to_jsonb(c.settlement_plant_id)
+                    END AS settlement_id
+                FROM unnest(
+                    %s::bigint[],
+                    %s::bigint[],
+                    %s::bigint[],
+                    %s::integer[],
+                    %s::integer[],
+                    %s::date[],
+                    %s::date[]
+                ) AS w(
+                    plant_id,
+                    connection_id,
+                    configuration_id,
+                    first_revision,
+                    last_revision,
+                    first_day,
+                    last_day
+                )
+                JOIN metering_epiasconnection c
+                  ON c.id = w.connection_id AND c.enabled
+                LEFT JOIN metering_epiasconnectionrevision r
+                  ON r.connection_id = c.id AND r.revision = c.revision
+            )
+            SELECT DISTINCT s.connection_id, s.target_date, s.meter_publication_id
+            FROM scoped_windows w
+            JOIN metering_epiassnapshot s
+              ON s.connection_id = w.connection_id
+             AND s.configuration_id = w.configuration_id
+             AND s.target_date BETWEEN w.first_day AND w.last_day
+             AND s.available_at <= %s
+            JOIN metering_epiascollectionjob j
+              ON j.id = s.job_id
+            WHERE s.complete
+              AND s.collected_at <= %s
+              AND s.normalization_policy = %s
+              AND j.plant_id = w.plant_id
+              AND j.connection_id = s.connection_id
+              AND j.configuration_id = s.configuration_id
+              AND j.source_kind = s.source_kind
+              AND j.connection_revision BETWEEN w.period_start AND w.period_end
+              AND s.provider_plant -> 'eic' = w.expected_eic
+              AND j.provider_plant -> 'eic' = w.expected_eic
+              AND (
+                  (
+                      s.source_kind = %s
+                      AND s.provider_plant -> 'id' = w.realtime_id
+                      AND j.provider_plant -> 'id' = w.realtime_id
+                  )
+                  OR (
+                      s.source_kind = %s
+                      AND w.settlement_id IS NOT NULL
+                      AND s.provider_plant -> 'id' = w.settlement_id
+                      AND j.provider_plant -> 'id' = w.settlement_id
+                  )
+              )
+              AND jsonb_path_exists(s.readings, %s::jsonpath, '{}', true)
+            """,
+            (
+                plant_ids,
+                connection_ids,
+                configuration_ids,
+                first_revisions,
+                last_revisions,
+                first_days,
+                last_days,
+                now,
+                now,
+                "hour-start-istanbul-v1",
+                EpiasSourceKind.REALTIME_GENERATION,
+                EpiasSourceKind.SETTLEMENT_INJECTION,
+                READING_ROWS,
+            ),
+        )
+        return cast(list[tuple[int, date, int | None]], cursor.fetchall())
+
+
 def _job_days(
     windows: Mapping[int, MeterEvidenceWindow],
     links: Mapping[int, tuple[EpiasConnection, int]],
     now: datetime,
 ) -> dict[int, set[date]]:
-    measured = Q()
     requested: dict[int, DeliveryWindow] = {}
-    for plant_id, (link, period_start) in links.items():
+    for plant_id, (_, _) in links.items():
         site = windows[plant_id]
         if site.configuration_id is None or site.measurement_basis != MeasurementBasis.NET_EXPORT:
             continue
         requested[plant_id] = DeliveryWindow(site.configuration_id, site.first, site.today)
-        measured |= Q(
-            connection=link,
-            job__plant_id=link.plant_id,
-            configuration_id=site.configuration_id,
-            job__connection_revision__range=(period_start, link.revision),
-            target_date__range=(site.first, site.today),
-        )
     days = batched_expected_meter_delivery_days(requested, links, now)
     if not days:
         return days
-    complete = list(
-        current_meter_publications(now)
-        .filter(measured, complete=True)
-        .values_list("connection_id", "target_date", "meter_publication_id")
-        .distinct()
-    )
+    complete = _complete_snapshot_days(requested, links, now)
     notices = MeterWithdrawal.by_publication({pk for _, _, pk in complete if pk is not None}, now)
     for connection_id, day, publication in complete:
         if not any(w.overlaps_day(day) for w in notices.get(publication or 0, [])):
