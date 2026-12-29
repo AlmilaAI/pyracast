@@ -349,12 +349,22 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
         const labelBox = (await page
             .getByTestId("price-zero-label")
             .boundingBox())!;
+        const maxLabelBox = (await page
+            .getByTestId("price-max-label")
+            .boundingBox())!;
         const markCenter = markBox.x + markBox.width / 2;
         const labelCenter = labelBox.x + labelBox.width / 2;
         expect(
             Math.abs(markCenter - labelCenter),
             `€0 axis label misaligned at ${width}px`,
         ).toBeLessThanOrEqual(3);
+        expect(
+            maxLabelBox.x - (labelBox.x + labelBox.width),
+            `€0 and +€60 legend labels too close at ${width}px`,
+        ).toBeGreaterThanOrEqual(8);
+        const unitSpan = page.getByTestId("price-max-label").locator("span");
+        if (width <= 512) await expect(unitSpan).toBeHidden();
+        else await expect(unitSpan).toBeVisible();
 
         const layout = await page
             .getByTestId("worked-table")
@@ -381,6 +391,35 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
             await accessibilityViolations(page),
             `a11y violations at ${width}px`,
         ).toEqual([]);
+    }
+
+    // Verify €0 / +€60 legend separation across the 32rem (512px) responsive threshold.
+    for (const width of [360, 512, 513]) {
+        await page.setViewportSize({ width, height: 844 });
+        const markBox = (await page
+            .getByTestId("price-zero-mark")
+            .boundingBox())!;
+        const labelBox = (await page
+            .getByTestId("price-zero-label")
+            .boundingBox())!;
+        const maxLabelBox = (await page
+            .getByTestId("price-max-label")
+            .boundingBox())!;
+        expect(
+            Math.abs(
+                markBox.x +
+                    markBox.width / 2 -
+                    (labelBox.x + labelBox.width / 2),
+            ),
+            `€0 axis label misaligned at ${width}px`,
+        ).toBeLessThanOrEqual(3);
+        expect(
+            maxLabelBox.x - (labelBox.x + labelBox.width),
+            `€0 and +€60 legend labels too close at ${width}px`,
+        ).toBeGreaterThanOrEqual(8);
+        const unitSpan = page.getByTestId("price-max-label").locator("span");
+        if (width <= 512) await expect(unitSpan).toBeHidden();
+        else await expect(unitSpan).toBeVisible();
     }
 
     const reportedCsp = await page.evaluate(

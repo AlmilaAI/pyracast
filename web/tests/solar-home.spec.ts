@@ -1041,3 +1041,320 @@ test("Now button triggers settle-wash from midnight and nighttime settle-wash st
         expect(nightWash.worstContrast, buttonName).toBeGreaterThanOrEqual(4.5);
     }
 });
+
+test("hero mount toggles, sunset label, and EN Write to us stay cleanly separated at 390px and 1440px", async ({
+    page,
+}) => {
+    const fixedEpoch = Date.parse("2026-12-26T09:00:00+03:00");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((fixed) => {
+        const RealDate = Date;
+        class FrozenDate extends RealDate {
+            constructor(...args: unknown[]) {
+                super(
+                    ...(args.length
+                        ? (args as [number])
+                        : ([fixed] as [number])),
+                );
+            }
+            static override now() {
+                return fixed;
+            }
+        }
+        window.Date = FrozenDate as DateConstructor;
+    }, fixedEpoch);
+
+    for (const [path, buttons, sunsetPattern] of [
+        ["/", ["Fixed", "Tracker"], /Sunset\s+\d{2}:\d{2}/],
+        ["/tr/", ["Sabit", "Takipçi"], /Gün batımı\s+\d{2}:\d{2}/],
+    ] as const) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(path);
+        await page.evaluate(() => document.fonts.ready);
+        await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+            "data-solar-ready",
+            "",
+        );
+
+        let maxButtonBottom = 0;
+        for (const label of buttons) {
+            const btn = page.getByRole("button", { name: label, exact: true });
+            const metrics = await btn.evaluate((el) => {
+                const box = el.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const text = range.getBoundingClientRect();
+                return {
+                    width: box.width,
+                    height: box.height,
+                    bottom: box.bottom,
+                    leftPad: text.left - box.left,
+                    rightPad: box.right - text.right,
+                    scrollWidth: el.scrollWidth,
+                    clientWidth: el.clientWidth,
+                };
+            });
+            expect(
+                metrics.width,
+                `${path} ${label} width`,
+            ).toBeGreaterThanOrEqual(44);
+            expect(
+                metrics.height,
+                `${path} ${label} height`,
+            ).toBeGreaterThanOrEqual(44);
+            expect(
+                metrics.leftPad,
+                `${path} ${label} left pad`,
+            ).toBeGreaterThanOrEqual(8);
+            expect(
+                metrics.rightPad,
+                `${path} ${label} right pad`,
+            ).toBeGreaterThanOrEqual(8);
+            expect(
+                metrics.scrollWidth,
+                `${path} ${label} overflow`,
+            ).toBeLessThanOrEqual(metrics.clientWidth);
+            maxButtonBottom = Math.max(maxButtonBottom, metrics.bottom);
+        }
+
+        const sunset = page
+            .locator("[data-solar-strip] span", { hasText: sunsetPattern })
+            .first();
+        const sunsetBox = (await sunset.boundingBox())!;
+        expect(
+            sunsetBox.y - maxButtonBottom,
+            `${path} gap between mount toggle and sunset label at 390px`,
+        ).toBeGreaterThanOrEqual(8);
+
+        // Scan the painted canvas around the noon "12" label to verify real pixel clearance below hero sub-copy.
+        const heroGap = await page.evaluate((isEn) => {
+            const lead = document.querySelector("[data-solar-lead]")!;
+            const canvas = document.querySelector(
+                "canvas[data-solar-canvas]",
+            ) as HTMLCanvasElement;
+            const ctx = canvas.getContext("2d")!;
+            const cRect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / cRect.width;
+            const scaleY = canvas.height / cRect.height;
+            const lastRect = lead.lastElementChild!.getBoundingClientRect();
+            const writeLink = isEn
+                ? [...lead.querySelectorAll("a")].find((a) =>
+                      a.textContent?.includes("Write to us"),
+                  )
+                : null;
+            const anchorBottom = writeLink
+                ? writeLink.getBoundingClientRect().bottom + 4
+                : lastRect.bottom;
+            const yStart = Math.max(
+                0,
+                Math.floor((anchorBottom - 20 - cRect.top) * scaleY),
+            );
+            const yEnd = canvas.height - 1;
+            const xLeft = Math.floor(cRect.width * 0.36 * scaleX);
+            const xRight = Math.ceil(cRect.width * 0.6 * scaleX);
+            const refX = Math.floor(cRect.width * 0.3 * scaleX);
+            const img = ctx.getImageData(
+                0,
+                0,
+                canvas.width,
+                canvas.height,
+            ).data;
+            let firstInkCssY: number | null = null;
+            for (let py = yStart; py <= yEnd; py++) {
+                const refIdx = (py * canvas.width + refX) * 4;
+                const rr = img[refIdx]!;
+                const rg = img[refIdx + 1]!;
+                const rb = img[refIdx + 2]!;
+                for (let px = xLeft; px <= xRight; px++) {
+                    const idx = (py * canvas.width + px) * 4;
+                    const diff =
+                        Math.abs(img[idx]! - rr) +
+                        Math.abs(img[idx + 1]! - rg) +
+                        Math.abs(img[idx + 2]! - rb);
+                    if (diff > 35) {
+                        firstInkCssY = cRect.top + py / scaleY;
+                        break;
+                    }
+                }
+                if (firstInkCssY !== null) break;
+            }
+            const stripRect = document
+                .querySelector("[data-solar-strip]")!
+                .getBoundingClientRect();
+            return {
+                firstInkCssY,
+                gap:
+                    firstInkCssY === null
+                        ? -Infinity
+                        : firstInkCssY - anchorBottom,
+                stripBottom: stripRect.bottom,
+                scrollWidth: document.documentElement.scrollWidth,
+            };
+        }, path === "/");
+        expect(
+            heroGap.firstInkCssY,
+            `${path} expected painted noon arc label on canvas at 390px`,
+        ).not.toBeNull();
+        expect(
+            heroGap.gap,
+            `${path} painted pixel gap between hero sub-copy and 12 sun-arc label at 390px`,
+        ).toBeGreaterThanOrEqual(12);
+        expect(
+            heroGap.stripBottom,
+            `${path} hero console strip fits within 844px mobile viewport`,
+        ).toBeLessThanOrEqual(844);
+        expect(
+            heroGap.scrollWidth,
+            `${path} horizontal overflow at 390px`,
+        ).toBe(390);
+
+        // Desktop 1440x900 remains balanced with generous toggle padding and clean hero separation.
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(path);
+        await page.evaluate(() => document.fonts.ready);
+        await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+            "data-solar-ready",
+            "",
+        );
+        for (const label of buttons) {
+            const btn = page.getByRole("button", { name: label, exact: true });
+            const pad = await btn.evaluate((el) => {
+                const box = el.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const text = range.getBoundingClientRect();
+                return {
+                    leftPad: text.left - box.left,
+                    rightPad: box.right - text.right,
+                };
+            });
+            expect(
+                pad.leftPad,
+                `${path} ${label} 1440 left`,
+            ).toBeGreaterThanOrEqual(12);
+            expect(
+                pad.rightPad,
+                `${path} ${label} 1440 right`,
+            ).toBeGreaterThanOrEqual(12);
+        }
+        if (path === "/") {
+            const writeBox = (await page
+                .getByRole("link", { name: "Write to us" })
+                .boundingBox())!;
+            const stripBox = (await page
+                .locator("[data-solar-strip]")
+                .boundingBox())!;
+            expect(
+                stripBox.y - (writeBox.y + writeBox.height),
+            ).toBeGreaterThanOrEqual(48);
+            expect(writeBox.x + writeBox.width).toBeLessThan(765);
+        }
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(1440);
+    }
+
+    // 360px narrow phone keeps symmetric toggle padding, sunset separation, and zero overflow.
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto("/tr/");
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
+    let max360Bottom = 0;
+    for (const label of ["Sabit", "Takipçi"] as const) {
+        const metrics = await page
+            .getByRole("button", { name: label, exact: true })
+            .evaluate((el) => {
+                const box = el.getBoundingClientRect();
+                const range = document.createRange();
+                range.selectNodeContents(el);
+                const text = range.getBoundingClientRect();
+                return {
+                    bottom: box.bottom,
+                    leftPad: text.left - box.left,
+                    rightPad: box.right - text.right,
+                    scrollWidth: el.scrollWidth,
+                    clientWidth: el.clientWidth,
+                };
+            });
+        expect(
+            metrics.leftPad,
+            `360px ${label} left pad`,
+        ).toBeGreaterThanOrEqual(6);
+        expect(
+            metrics.rightPad,
+            `360px ${label} right pad`,
+        ).toBeGreaterThanOrEqual(6);
+        expect(
+            metrics.scrollWidth,
+            `360px ${label} overflow`,
+        ).toBeLessThanOrEqual(metrics.clientWidth);
+        max360Bottom = Math.max(max360Bottom, metrics.bottom);
+    }
+    const sunset360 = (await page
+        .locator("[data-solar-strip] span", {
+            hasText: /Gün batımı\s+\d{2}:\d{2}/,
+        })
+        .first()
+        .boundingBox())!;
+    expect(sunset360.y - max360Bottom).toBeGreaterThanOrEqual(8);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(360);
+
+    // At solar noon (12:50 TRT) on 390px EN home, painted sun rays stay below the Write to us underline.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    await page.getByRole("slider").first().fill("770");
+    await expect(page.getByRole("slider").first()).toHaveValue("770");
+    const noonGap = await page.evaluate(() => {
+        const lead = document.querySelector("[data-solar-lead]")!;
+        const writeLink = [...lead.querySelectorAll("a")].find((a) =>
+            a.textContent?.includes("Write to us"),
+        )!;
+        const underlineY = writeLink.getBoundingClientRect().bottom + 4;
+        const canvas = document.querySelector(
+            "canvas[data-solar-canvas]",
+        ) as HTMLCanvasElement;
+        const ctx = canvas.getContext("2d")!;
+        const cRect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / cRect.width;
+        const scaleY = canvas.height / cRect.height;
+        const yStart = Math.max(
+            2,
+            Math.floor((underlineY - 24 - cRect.top) * scaleY),
+        );
+        const yEnd = canvas.height - 1;
+        const xLeft = Math.floor(cRect.width * 0.35 * scaleX);
+        const xRight = Math.ceil(cRect.width * 0.65 * scaleX);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let firstSunCssY: number | null = null;
+        for (let py = yStart; py <= yEnd; py++) {
+            for (let px = xLeft; px <= xRight; px++) {
+                const idx = (py * canvas.width + px) * 4;
+                const prevIdx = ((py - 2) * canvas.width + px) * 4;
+                const diff =
+                    Math.abs(img[idx]! - img[prevIdx]!) +
+                    Math.abs(img[idx + 1]! - img[prevIdx + 1]!) +
+                    Math.abs(img[idx + 2]! - img[prevIdx + 2]!);
+                if (diff > 25) {
+                    firstSunCssY = cRect.top + py / scaleY;
+                    break;
+                }
+            }
+            if (firstSunCssY !== null) break;
+        }
+        return {
+            firstSunCssY,
+            gap: firstSunCssY === null ? -Infinity : firstSunCssY - underlineY,
+        };
+    });
+    expect(noonGap.firstSunCssY).not.toBeNull();
+    expect(
+        noonGap.gap,
+        "solar-noon sun rays must stay below Write to us underline at 390px",
+    ).toBeGreaterThanOrEqual(0);
+});
