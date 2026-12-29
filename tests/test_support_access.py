@@ -466,6 +466,7 @@ def foreign_ids(screens: WorkspaceScreens) -> dict[str, int]:
         "incident_id": screens.outage.pk,
         "candidate_id": screens.candidate.pk,
         "job_id": 1,
+        "token_id": 1,
     }
 
 
@@ -496,6 +497,9 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
     (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
     (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
+    (TENANT + "feed-tokens/", "POST"): INVALID,
+    (TENANT + "feed-tokens/<int:token_id>/", "DELETE"): (401, "not_authenticated"),
+    (TENANT + "feed-tokens/<int:token_id>/rotate/", "POST"): INVALID,
     (TENANT + "terms/", "POST"): INVALID,
     (REGION + "reminders/resume/", "POST"): INVALID,
     (TENANT + "sites/", "POST"): INVALID,
@@ -541,7 +545,7 @@ PERSONAL_WRITES = {
     (route, method)
     for route, methods in ROUTE_POLICIES.items()
     for method, policy in methods.items()
-    if policy.access == "personal"
+    if policy.access in ("personal", "direct_admin")
 } | {(TENANT + "terms/", "POST"), (REGION + "reminders/resume/", "POST")}
 
 
@@ -563,7 +567,10 @@ def test_a_visit_editing_with_another_workspaces_ids_gets_the_administrators_ans
             if route == TENANT + "registered-plants/":
                 expected = INVALID  # asked without a name
             assert outcome(admin.get(url)) == expected, route
-            assert outcome(client.get(url, headers=headers)) == expected, route
+            visit_expected = (
+                (403, "permission_denied") if route == TENANT + "feed-tokens/" else expected
+            )
+            assert outcome(client.get(url, headers=headers)) == visit_expected, route
             continue
         response = client.generic(
             method, url, b"{}", content_type="application/json", headers=headers

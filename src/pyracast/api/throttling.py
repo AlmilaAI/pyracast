@@ -10,6 +10,7 @@ from rest_framework.request import Request
 from rest_framework.throttling import SimpleRateThrottle
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.accounts.feed_tokens import FeedGrant
 from pyracast.api.permissions import route_policy
 
 if TYPE_CHECKING:
@@ -47,9 +48,10 @@ class RouteThrottle(SimpleRateThrottle):
         return False
 
     def get_cache_key(self, request: Request, view: APIView) -> str:
-        ident = (
-            request.user.pk
-            if request.user.is_authenticated
-            else get_adapter().get_client_ip(request._request)
-        )
+        if isinstance(request.auth, FeedGrant):
+            ident: object = f"feed:{request.auth.token_id}"
+        elif request.user.is_authenticated:
+            ident = request.user.pk
+        else:
+            ident = get_adapter().get_client_ip(request._request)
         return self.cache_format % {"scope": self.scope, "ident": ident}

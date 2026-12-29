@@ -72,6 +72,10 @@ msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir.
 msgid "AC generation"
 msgstr "İnverter çıkışındaki üretim"
 
+msgctxt "portfolio basis"
+msgid "AC generation"
+msgstr "İnvertör çıkışı"
+
 msgid "AC-coupled"
 msgstr "AC bağlı"
 
@@ -227,6 +231,12 @@ msgstr "DC bağlı"
 msgid "Daily"
 msgstr "Günlük"
 
+msgid "Daily forecast (MWh)"
+msgstr "Günlük tahmin (MWh)"
+
+msgid "Daily total (MWh)"
+msgstr "Günlük toplam (MWh)"
+
 msgid "Data unusable"
 msgstr "Veri kullanılamıyor"
 
@@ -235,6 +245,9 @@ msgstr "Günler"
 
 msgid "Declared"
 msgstr "Beyan edilen"
+
+msgid "Delivery day"
+msgstr "Teslimat günü"
 
 msgid "Derived"
 msgstr "Türetilen"
@@ -420,6 +433,9 @@ msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 
+msgid "Forecast (MWh)"
+msgstr "Tahmin (MWh)"
+
 msgid "Forecast interval"
 msgstr "Tahmin aralığı"
 
@@ -432,6 +448,9 @@ msgstr "Tahmin aralığı kaydedildi"
 msgid "Forecast note"
 msgstr "Tahmin notu"
 
+msgid "Forecast status"
+msgstr "Tahmin durumu"
+
 msgid "Forecast time"
 msgstr "Tahmin saati"
 
@@ -443,6 +462,15 @@ msgstr "Açık raf"
 
 msgid "Grid"
 msgstr "Şebeke"
+
+msgid "Grid export (MWh)"
+msgstr "Şebekeye veriş (MWh)"
+
+msgid "Grid export outage loss (MWh)"
+msgstr "Şebekeye veriş kesinti kaybı (MWh)"
+
+msgid "Grid export outage loss coverage"
+msgstr "Şebekeye veriş kesinti kaybı kapsamı"
 
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
@@ -470,6 +498,9 @@ msgstr "Grup"
 msgid "Hourly"
 msgstr "Saatlik"
 
+msgid "Hourly portfolio forecast"
+msgstr "Saatlik portföy tahmini"
+
 msgid "Hours"
 msgstr "Saatler"
 
@@ -495,6 +526,13 @@ msgstr ""
 
 msgid "Imbalance difference (TL)"
 msgstr "Dengesizlik farkı (TL)"
+
+msgctxt "workbook sheet"
+msgid "Import table"
+msgstr "İçe aktarma tablosu"
+
+msgid "Incomplete forecast"
+msgstr "Eksik tahmin"
 
 msgid "Incomplete production"
 msgstr "Eksik üretim"
@@ -523,6 +561,15 @@ msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
 msgid "Inverter capacity not known"
 msgstr "İnverter gücü bilinmiyor"
 
+msgid "Inverter output (MWh)"
+msgstr "İnvertör çıkışı (MWh)"
+
+msgid "Inverter output outage loss (MWh)"
+msgstr "İnverter çıkışı kesinti kaybı (MWh)"
+
+msgid "Inverter output outage loss coverage"
+msgstr "İnverter çıkışı kesinti kaybı kapsamı"
+
 msgid "Inverter power (AC)"
 msgstr "İnverter gücü (AC)"
 
@@ -547,8 +594,23 @@ msgstr "KGÜP (%(unit)s)"
 msgid "KGÜP − actual (%(unit)s)"
 msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
+msgid "Known forecast subtotal (MWh)"
+msgstr "Bilinen tahmin ara toplamı (MWh)"
+
+msgid "Known grid export outage loss (MWh)"
+msgstr "Bilinen şebekeye veriş kesinti kaybı (MWh)"
+
+msgid "Known inverter output outage loss (MWh)"
+msgstr "Bilinen inverter çıkışı kesinti kaybı (MWh)"
+
+msgid "Known outage loss subtotal (MWh)"
+msgstr "Bilinen kesinti kaybı ara toplamı (MWh)"
+
 msgid "KÜPST difference (TL)"
 msgstr "KÜPST farkı (TL)"
+
+msgid "Latest forecast issued"
+msgstr "Son tahmin zamanı"
 
 msgid "Less panel capacity in service"
 msgstr "Panellerin bir kısmı devre dışı"
@@ -602,6 +664,9 @@ msgstr "Piyasa (EIC) kodu"
 msgid "Market rates for this period have not been announced."
 msgstr "Bu dönemin oranı henüz açıklanmadı."
 
+msgid "Measurement basis"
+msgstr "Ölçüm noktası"
+
 msgid "Month"
 msgstr "Ay"
 
@@ -620,6 +685,10 @@ msgstr "Yalnızca doğal erime veya kayma"
 msgid "Net export"
 msgstr "Şebekeye verilen enerji"
 
+msgctxt "portfolio basis"
+msgid "Net export"
+msgstr "Şebekeye veriş"
+
 msgid "No documentary evidence recorded yet."
 msgstr "Henüz belge kaydı yapılmadı."
 
@@ -631,6 +700,9 @@ msgstr "Bu saatte tahmin yok"
 
 msgid "No forecast before 15:30"
 msgstr "15:30 öncesi tahmin yok"
+
+msgid "No outage"
+msgstr "Kesinti yok"
 
 msgid "No production"
 msgstr "Üretim yok"
@@ -713,11 +785,26 @@ msgstr "Kesinti"
 msgid "Outage effect unknown"
 msgstr "Kesinti etkisi bilinmiyor"
 
+msgid "Outage end"
+msgstr "Kesinti bitişi"
+
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
 
 msgid "Outage hours"
 msgstr "Kesinti saatleri"
+
+msgid "Outage loss (MWh)"
+msgstr "Kesinti kaybı (MWh)"
+
+msgid "Outage loss coverage"
+msgstr "Kesinti kaybı kapsamı"
+
+msgid "Outage start"
+msgstr "Kesinti başlangıcı"
+
+msgid "Outage status"
+msgstr "Kesinti durumu"
 
 msgid "PTF (TL/MWh)"
 msgstr "PTF (TL/MWh)"
@@ -745,6 +832,9 @@ msgstr "Panel"
 
 msgid "Panels in service (%(unit)s)"
 msgstr "Devrede kalan panel gücü (%(unit)s)"
+
+msgid "Panels in service (MWp)"
+msgstr "Devrede kalan panel gücü (MWp)"
 
 msgid ""
 "Past days show the morning-before forecast; today and later show the latest "
@@ -789,11 +879,24 @@ msgstr "Plan yok"
 msgid "Plan only without a forecast"
 msgstr "Tahminsiz saatlerde yalnız KGÜP"
 
+msgid "Plant ID"
+msgstr "Santral kimliği"
+
 msgid "Plant code changed"
 msgstr "Santral kodu değiştirildi"
 
 msgid "Plant code removed"
 msgstr "Santral kodu kaldırıldı"
+
+msgid "Plant count"
+msgstr "Santral sayısı"
+
+msgctxt "workbook sheet"
+msgid "Plant matrix"
+msgstr "Santral bazında tahmin"
+
+msgid "Plant outages"
+msgstr "Santral kesintileri"
 
 msgid "Plant stopped"
 msgstr "Tam kesinti"
@@ -801,14 +904,45 @@ msgstr "Tam kesinti"
 msgid "Plant's own company"
 msgstr "Santralin kendi şirketi"
 
+msgid "Plants included"
+msgstr "Toplama giren santraller"
+
+msgid "Plants updating"
+msgstr "Güncellenen santraller"
+
+msgid "Plants with a forecast"
+msgstr "Tahmini olan santraller"
+
+msgid "Plants with outages"
+msgstr "Kesinti olan santraller"
+
+msgid "Plants with previous forecast"
+msgstr "Önceki tahmini olan santraller"
+
+msgid "Plants without a forecast"
+msgstr "Tahmini olmayan santraller"
+
 msgid "Platform"
 msgstr "Platform"
+
+msgid "Portfolio forecast CSV"
+msgstr "Portföy tahmini CSV"
+
+msgid "Portfolio forecast spreadsheet"
+msgstr "Portföy tahmini dosyası"
+
+msgctxt "workbook sheet"
+msgid "Portfolio summary"
+msgstr "Portföy özeti"
 
 msgid "Power in licence or connection agreement (MW, optional)"
 msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
 msgid "Prepared on"
 msgstr "Hazırlandığı gün"
+
+msgid "Previous forecast"
+msgstr "Önceki tahmin"
 
 msgid "Price pending"
 msgstr "Fiyat bekleniyor"
@@ -995,6 +1129,9 @@ msgstr "Sistem kullanım anlaşması"
 
 msgid "Technical assumptions for this mounting are maintained by Pyracast."
 msgstr "Bu kurulum için teknik varsayımlar Pyracast tarafından yönetilir."
+
+msgid "Temporary AC limit (MW)"
+msgstr "Geçici AC güç sınırı (MW)"
 
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
@@ -1191,6 +1328,10 @@ msgstr "hata-maliyeti"
 
 msgid "missing data %(count)d"
 msgstr "veri eksik %(count)d"
+
+msgctxt "workbook filename"
+msgid "portfolio-forecast"
+msgstr "portfoy-tahmini"
 
 msgid "the same as the Pyracast forecast on %(copied)d of %(days)d days"
 msgstr "%(days)d günün %(copied)d gününde Pyracast tahminiyle aynı"

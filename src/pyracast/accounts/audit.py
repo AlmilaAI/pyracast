@@ -85,6 +85,10 @@ class SecurityEvent(StrEnum):
     INVITATION_DENIED = "invitation_denied"
     WORKSPACE_MEMBER_REMOVED = "workspace_member_removed"
     WORKSPACE_ADMIN_REASSIGNED = "workspace_admin_reassigned"
+    FEED_TOKEN_MINTED = "feed_token_minted"  # noqa: S105
+    FEED_TOKEN_ROTATED = "feed_token_rotated"  # noqa: S105
+    FEED_TOKEN_REVOKED = "feed_token_revoked"  # noqa: S105
+    FEED_AUTH_FAILED = "feed_auth_failed"
 
 
 # Lines that report a change or a success, not a refusal, a failed attempt or a throttle. Written
@@ -126,6 +130,9 @@ CHANGE_EVENTS = frozenset(
         SecurityEvent.SUPPORT_CLOSED,
         SecurityEvent.SUPPORT_EDITING,
         SecurityEvent.SUPPORT_CHANGED,
+        SecurityEvent.FEED_TOKEN_MINTED,
+        SecurityEvent.FEED_TOKEN_ROTATED,
+        SecurityEvent.FEED_TOKEN_REVOKED,
     }
 )
 
@@ -213,6 +220,10 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.SUPPORT_CLOSED: WORKSPACE_DETAILS | {"reason"},
     SecurityEvent.SUPPORT_EDITING: WORKSPACE_DETAILS | {"reason"},
     SecurityEvent.SUPPORT_CHANGED: WORKSPACE_DETAILS | {"view", "method", "site_id"},
+    SecurityEvent.FEED_TOKEN_MINTED: WORKSPACE_DETAILS,
+    SecurityEvent.FEED_TOKEN_ROTATED: WORKSPACE_DETAILS,
+    SecurityEvent.FEED_TOKEN_REVOKED: WORKSPACE_DETAILS | {"reason"},
+    SecurityEvent.FEED_AUTH_FAILED: frozenset({"reason", "method"}),
 }
 
 

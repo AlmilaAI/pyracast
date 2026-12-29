@@ -46,7 +46,8 @@
         "routes": [
             "/tr/hesapla/kupst",
             "/tr/rehber/enerji-dengesizligi",
-            "/tr/rehber/kgup"
+            "/tr/rehber/kgup",
+            "/eu-15min"
         ],
         "scriptGzip": 20000,
         "cssGzip": 8000,

@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { languages } from "@/i18n/language";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
+import { eu15Path, eu15Updated } from "@/lib/eu15-metadata";
 import {
     guideListPath,
     marketPages,
@@ -49,5 +50,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
         url: `${siteOrigin}${meta.path}`,
         lastModified: meta.updated,
     }));
-    return [...translated, ...market, ...guides];
+    const english = [
+        {
+            url: `${siteOrigin}${eu15Path}`,
+            lastModified: eu15Updated,
+        },
+    ];
+    return [...translated, ...market, ...english, ...guides];
 }

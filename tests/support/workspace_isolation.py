@@ -44,12 +44,14 @@ from psycopg import sql
 
 from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.feed_tokens import mint_feed_token
 from pyracast.accounts.invitations import RESEND
 from pyracast.accounts.models import (
     PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
     OutboundMailKind,
+    PortfolioFeedToken,
     SupportChange,
     SupportRead,
     SupportVisit,
@@ -224,6 +226,7 @@ class WorkspaceObjects:
     import_job: ProductionImportJob
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
+    feed_token: PortfolioFeedToken
 
     @property
     def tenant_id(self) -> int:
@@ -506,6 +509,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         import_job,
         hourly_meter_mwh,
         code_proposal,
+        mint_feed_token(Member(screens.admin), screens.tenant.pk, label=f"Feed {canary}")[0],
     )
 
 
@@ -547,8 +551,19 @@ def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     b = workspace_objects(monkeypatch)
     operator, visit = operator_in_visit(b.screens.tenant)
     editing_on(operator, visit)
+    admin_client = client_for(b.screens.admin)
+    from pyracast.accounts.security import strongest_factor
+    from tests.support.step_up import with_proof
+
+    with_proof(
+        admin_client,
+        b.screens.admin,
+        strongest_factor(b.screens.admin).value,
+        age=5,
+        reauthenticated=True,
+    )
     clients: dict[Actor, Client] = {
-        "administrator": client_for(b.screens.admin),
+        "administrator": admin_client,
         "viewer": client_for(b.screens.viewer),
         "visit": operator,
     }
@@ -1340,6 +1355,14 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         every(NOT_FOUND),
         body(lambda _pair, _values: {"token": "unknown-refusal"}),
     ),
+    ("api/feeds/<int:tenant_id>/portfolio.csv", "GET"): read(
+        TENANT_SLOTS,
+        Outcome(401, "feed_auth_invalid"),
+    ),
+    ("api/feeds/<int:tenant_id>/portfolio.xlsx", "GET"): read(
+        TENANT_SLOTS,
+        Outcome(401, "feed_auth_invalid"),
+    ),
     (CHANGE_REQUESTS, "GET"): read(
         {**TENANT_SLOTS, "query:plant_id": plant},
         listing(lambda objects: {objects.proposal.pk}),
@@ -1378,6 +1401,24 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         OK,
     ),
     (CHANGE_REQUESTS + "<int:request_id>/withdraw/", "POST"): write(REQUEST_SLOTS, empty_body),
+    (TENANT + "feed-tokens/", "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: {objects.feed_token.pk}, "tokens"),
+    ),
+    (TENANT + "feed-tokens/", "POST"): write(
+        TENANT_SLOTS,
+        body(lambda _pair, _values: {"name": "Desk Excel"}),
+        CREATED,
+    ),
+    (TENANT + "feed-tokens/<int:token_id>/", "DELETE"): write(
+        {**TENANT_SLOTS, "path:token_id": lambda objects: objects.feed_token.pk},
+        no_input,
+        NO_CONTENT,
+    ),
+    (TENANT + "feed-tokens/<int:token_id>/rotate/", "POST"): write(
+        {**TENANT_SLOTS, "path:token_id": lambda objects: objects.feed_token.pk},
+        body(lambda _pair, _values: {"expected_generation": 1}),
+    ),
     (INVITATIONS, "GET"): read(
         TENANT_SLOTS,
         listing(lambda objects: {objects.screens.invitation.pk}, "invitations"),
@@ -1419,6 +1460,8 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             },
         ),
     ),
+    (TENANT + "portfolio.csv", "GET"): read(TENANT_SLOTS, OK),
+    (TENANT + "portfolio.xlsx", "GET"): read(TENANT_SLOTS, OK),
     (TENANT + "registered-plants/", "GET"): read(
         TENANT_SLOTS,
         OK,
@@ -2077,6 +2120,12 @@ INCIDENT_FORM = _body(
 NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **{(route, "GET", "query:page"): PAGE for route in PAGED},
     ("api/tenants/", "POST", "body:/name"): TEXT,
+    ("api/feeds/<int:tenant_id>/portfolio.csv", "GET", "query:date"): TIME,
+    ("api/feeds/<int:tenant_id>/portfolio.xlsx", "GET", "query:date"): TIME,
+    (TENANT + "feed-tokens/", "POST", "body:/name"): TEXT,
+    (TENANT + "feed-tokens/<int:token_id>/rotate/", "POST", "body:/expected_generation"): VERSION,
+    (TENANT + "portfolio.csv", "GET", "query:date"): TIME,
+    (TENANT + "portfolio.xlsx", "GET", "query:date"): TIME,
     ("api/invitations/accept/", "POST", "body:/token"): CAPABILITY.format("acceptance"),
     ("api/invitations/preview/", "POST", "body:/token"): CAPABILITY.format("preview"),
     ("api/email-refusals/", "POST", "body:/token"): REFUSAL_CAPABILITY,

@@ -5,6 +5,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { signUpPath } from "../src/lib/chosen-plant";
+import { eu15Path, eu15Updated } from "../src/lib/eu15-metadata";
 import {
     guideListPath,
     marketPages,
@@ -367,6 +368,10 @@ test("search discovery contains only public canonical pages", async ({
                     ? latestGuideUpdate(readBundle().articles, updated)
                     : updated,
         })),
+        {
+            loc: `https://pyracast.app${eu15Path}`,
+            lastmod: eu15Updated,
+        },
         ...readBundle().articles.map(({ meta }) => ({
             loc: `https://pyracast.app${meta.path}`,
             lastmod: meta.updated,

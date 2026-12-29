@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, cast
 
 from django.core.cache.backends.base import DEFAULT_TIMEOUT, BaseCache
 from django.core.exceptions import ImproperlyConfigured
@@ -96,6 +96,53 @@ class AuthenticationCache(BaseCache):
                 "DELETE FROM pyracast_authentication_cache WHERE cache_key = %s", [cache_key]
             )
             return bool(cursor.rowcount)
+
+    def get_window(self, key: str, *, version: int | None = None) -> tuple[int, int] | None:
+        cache_key = self.make_and_validate_key(key, version=version)
+        with self._cursor() as cursor:
+            cursor.execute(
+                "SELECT (value::text)::bigint, "
+                "GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires - clock_timestamp())))::integer) "
+                "FROM pyracast_authentication_cache "
+                "WHERE cache_key = %s "
+                "AND expires > clock_timestamp() "
+                "AND jsonb_typeof(value) = 'number'",
+                [cache_key],
+            )
+            row = cursor.fetchone()
+        return (int(row[0]), int(row[1])) if row is not None else None
+
+    def increment_window(
+        self, key: str, *, window_seconds: int, version: int | None = None
+    ) -> tuple[int, int]:
+        """Atomically increment a fixed-window counter and return (count, retry_after)."""
+        cache_key = self.make_and_validate_key(key, version=version)
+        with self._cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO pyracast_authentication_cache (cache_key, value, expires) "
+                "VALUES (%s, '1'::jsonb, "
+                "clock_timestamp() + %s::double precision * interval '1 second') "
+                "ON CONFLICT (cache_key) DO UPDATE SET "
+                "value = CASE "
+                "  WHEN pyracast_authentication_cache.expires IS NULL "
+                "    OR pyracast_authentication_cache.expires <= clock_timestamp() "
+                "    OR jsonb_typeof(pyracast_authentication_cache.value) <> 'number' "
+                "  THEN '1'::jsonb "
+                "  ELSE to_jsonb((pyracast_authentication_cache.value::text)::bigint + 1) "
+                "END, "
+                "expires = CASE "
+                "  WHEN pyracast_authentication_cache.expires IS NULL "
+                "    OR pyracast_authentication_cache.expires <= clock_timestamp() "
+                "    OR jsonb_typeof(pyracast_authentication_cache.value) <> 'number' "
+                "  THEN EXCLUDED.expires "
+                "  ELSE pyracast_authentication_cache.expires "
+                "END "
+                "RETURNING (value::text)::bigint, "
+                "GREATEST(1, CEIL(EXTRACT(EPOCH FROM (expires - clock_timestamp())))::integer)",
+                [cache_key, window_seconds],
+            )
+            row = cast(tuple[int, int], cursor.fetchone())
+        return int(row[0]), int(row[1])
 
     def clear(self) -> None:
         with self._cursor() as cursor:

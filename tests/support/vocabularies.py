@@ -1614,6 +1614,8 @@ FREE_TEXT = frozenset(
         ("accounts.ServiceCursor", "scope"),
         ("accounts.WorkspaceInvitation", "email"),
         ("accounts.WorkspaceInvitation", "token_hash"),
+        ("accounts.PortfolioFeedToken", "label"),
+        ("accounts.PortfolioFeedToken", "token_hash"),
         ("accounts.SupportVisit", "workspace"),
         ("accounts.SupportVisit", "reason"),
         ("accounts.SupportVisit", "session_digest"),

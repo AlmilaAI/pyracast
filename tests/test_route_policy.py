@@ -58,8 +58,26 @@ OPENAPI = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
 PLANT = REGION + "plants/<int:plant_id>/"
-PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL = "public", "account", "member", "admin", "personal"
-FORECAST, DAYS, PLANT_EXPORT, IMPORT, REFUSED_ROWS, SUBMISSION, PLANT_SEARCH, INVITATION = (
+PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL, DIRECT_ADMIN, FEED = (
+    "public",
+    "account",
+    "member",
+    "admin",
+    "personal",
+    "direct_admin",
+    "feed",
+)
+(
+    FORECAST,
+    DAYS,
+    PLANT_EXPORT,
+    IMPORT,
+    REFUSED_ROWS,
+    SUBMISSION,
+    PLANT_SEARCH,
+    INVITATION,
+    FEED_READ,
+) = (
     "forecast",
     "days",
     "plant_export",
@@ -68,6 +86,7 @@ FORECAST, DAYS, PLANT_EXPORT, IMPORT, REFUSED_ROWS, SUBMISSION, PLANT_SEARCH, IN
     "submission",
     "plant_search",
     "invitation",
+    "feed_read",
 )
 POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/csp-reports/": {"POST": (PUBLIC, None)},
@@ -83,6 +102,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/forecast-email/stop/preview/": {"POST": (PUBLIC, INVITATION)},
     "api/email-refusals/": {"POST": (PUBLIC, INVITATION)},
     "api/email-refusals/preview/": {"POST": (PUBLIC, INVITATION)},
+    "api/feeds/<int:tenant_id>/portfolio.csv": {"GET": (FEED, FEED_READ)},
+    "api/feeds/<int:tenant_id>/portfolio.xlsx": {"GET": (FEED, FEED_READ)},
     TENANT + "change-requests/": {"GET": (MEMBER, None)},
     TENANT + "change-requests/<int:request_id>/": {"GET": (MEMBER, None)},
     TENANT + "change-requests/<int:request_id>/approve/": {"POST": (ADMIN, None)},
@@ -90,6 +111,9 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": (PERSONAL, None)},
     TENANT + "change-requests/seen/": {"POST": (PERSONAL, None)},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": (PERSONAL, None)},
+    TENANT + "feed-tokens/": {"GET": (DIRECT_ADMIN, None), "POST": (DIRECT_ADMIN, SUBMISSION)},
+    TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (DIRECT_ADMIN, SUBMISSION)},
+    TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "invitations/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
@@ -97,6 +121,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "outage-acknowledgements/": {"GET": (MEMBER, None)},
+    TENANT + "portfolio.csv": {"GET": (MEMBER, PLANT_EXPORT)},
+    TENANT + "portfolio.xlsx": {"GET": (MEMBER, PLANT_EXPORT)},
     TENANT + "registered-plants/": {"GET": (ADMIN, PLANT_SEARCH)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
     TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
@@ -169,6 +195,8 @@ REFUSALS: dict[str, dict[str, tuple[int, str]]] = {
     MEMBER: NOT_A_MEMBER,
     PERSONAL: NOT_A_MEMBER,
     ADMIN: {**NOT_A_MEMBER, "viewer": (403, "workspace_admin_required")},
+    DIRECT_ADMIN: {**NOT_A_MEMBER, "viewer": (403, "workspace_admin_required")},
+    FEED: dict.fromkeys(ROLES, (401, "feed_auth_invalid")),
 }
 OK, NO_CONTENT = (200, None), (204, None)
 INVALID, NOT_FOUND = (400, "invalid_request"), (404, "not_found")
@@ -187,6 +215,8 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/forecast-email/stop/preview/": {"POST": INVALID},
     "api/email-refusals/": {"POST": NOT_FOUND},
     "api/email-refusals/preview/": {"POST": NOT_FOUND},
+    "api/feeds/<int:tenant_id>/portfolio.csv": {"GET": (401, "feed_auth_invalid")},
+    "api/feeds/<int:tenant_id>/portfolio.xlsx": {"GET": (401, "feed_auth_invalid")},
     TENANT + "change-requests/": {"GET": OK},
     TENANT + "change-requests/<int:request_id>/": {"GET": NOT_FOUND},
     TENANT + "change-requests/<int:request_id>/approve/": {"POST": INVALID},
@@ -194,6 +224,9 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": NOT_FOUND},
     TENANT + "change-requests/seen/": {"POST": OK},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": NOT_FOUND},
+    TENANT + "feed-tokens/": {"GET": OK, "POST": INVALID},
+    TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (401, "not_authenticated")},
+    TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": INVALID},
     TENANT + "invitations/": {"GET": OK, "POST": INVALID},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (400, "invitation_unavailable")},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (400, "invitation_unavailable")},
@@ -201,6 +234,8 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "outage-acknowledgements/": {"GET": OK},
+    TENANT + "portfolio.csv": {"GET": OK},
+    TENANT + "portfolio.xlsx": {"GET": OK},
     TENANT + "registered-plants/": {"GET": INVALID},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
     TENANT + "sites/location-check/": {"POST": INVALID},
@@ -321,7 +356,7 @@ def client_for(role: str, tenant_id: int, admin: User) -> Client:
     return client
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 @pytest.mark.parametrize(
     ("route", "method"),
     [(route, method) for route, methods in POLICIES.items() for method in methods],
@@ -338,7 +373,16 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     access = POLICIES[route][method][0]
     present = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
     absent = dict.fromkeys(
-        ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id", "job_id"), 999999
+        (
+            "request_id",
+            "invitation_id",
+            "token_id",
+            "user_id",
+            "incident_id",
+            "candidate_id",
+            "job_id",
+        ),
+        999999,
     )
     url = concrete(route, {**present, **absent})
     if route.endswith(("/forecast/", "/forecast/export/", "/forecast/return-hours/")):
@@ -407,6 +451,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {
         ("/api/tenants/", "post"),
+        ("/api/tenants/{tenant_id}/feed-tokens/{token_id}/rotate/", "post"),
         ("/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/", "get"),
         (
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/return-hours/",
@@ -482,7 +527,9 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
             access, throttle = POLICIES[pattern][method.upper()]
             responses = operation["responses"]
             assert ("401" in responses) == (access != PUBLIC)
-            assert ("403" in responses) == (method != "get" or access in {MEMBER, ADMIN})
+            assert ("403" in responses) == (
+                method != "get" or access in {MEMBER, ADMIN, DIRECT_ADMIN}
+            )
             assert ("429" in responses) == (throttle is not None)
             if "requestBody" in operation:
                 assert "415" in responses
@@ -532,10 +579,11 @@ def test_only_what_a_person_does_for_themself_is_personal() -> None:
 
 
 def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | None]:
+    policy_method = "GET" if method == "HEAD" else method
+    if POLICIES[route][policy_method][0] in {PERSONAL, DIRECT_ADMIN}:
+        return (403, None) if method == "HEAD" else DENIED
     if method == "HEAD":
         return ANSWERS[route]["GET"][0], None
-    if POLICIES[route][method][0] == PERSONAL:
-        return DENIED
     if method in SAFE_METHODS or editing:
         return (
             DENIED
@@ -572,7 +620,15 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
     ids = {"tenant_id": system.tenant.pk, "region_id": system.region.pk, "plant_id": plant.pk}
     ids.update(
         dict.fromkeys(
-            ("request_id", "invitation_id", "user_id", "incident_id", "candidate_id", "job_id"),
+            (
+                "request_id",
+                "invitation_id",
+                "token_id",
+                "user_id",
+                "incident_id",
+                "candidate_id",
+                "job_id",
+            ),
             999999,
         )
     )

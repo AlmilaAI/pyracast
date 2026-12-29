@@ -60,6 +60,15 @@ from pyracast.plants.plant_export import (
     PlantExportData,
 )
 from pyracast.plants.plant_export_workbook import plant_export_workbook
+from pyracast.plants.portfolio_types import (
+    PortfolioDay,
+    PortfolioForecastStatus,
+    PortfolioHourValue,
+    PortfolioOutageDetail,
+    PortfolioOutageStatus,
+    PortfolioPlantForecast,
+)
+from pyracast.plants.portfolio_workbook import portfolio_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
@@ -353,6 +362,73 @@ def _build_server_plant_export() -> bytes:
         return plant_export_workbook(data)
 
 
+def _build_server_portfolio() -> bytes:
+    from pyracast.plants.models import MeasurementBasis
+
+    h8 = datetime(2026, 11, 10, 5, tzinfo=UTC)
+    h9 = datetime(2026, 11, 10, 6, tzinfo=UTC)
+    plant_a = PortfolioPlantForecast(
+        plant_id=101,
+        region_id=11,
+        name="=SUM(A1:A2) Doğu",
+        display_name="=SUM(A1:A2) Doğu",
+        eic="40W000000000101A",
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        status=PortfolioForecastStatus.READY,
+        outage_status=PortfolioOutageStatus.LIMITED,
+        provisional=False,
+        issued_at=datetime(2026, 11, 9, 6, tzinfo=UTC),
+        daylight_hours=(h8, h9),
+        hours={
+            h8: PortfolioHourValue(h8, h8 + timedelta(hours=1), 10.25, 12.0, 1.75),
+            h9: PortfolioHourValue(h9, h9 + timedelta(hours=1), 14.5, 16.0, 1.5),
+        },
+        daily_forecast_mwh=24.75,
+        daily_outage_impact_mwh=3.25,
+        active_outages=(
+            PortfolioOutageDetail(
+                plant_id=101,
+                plant_label="=SUM(A1:A2) Doğu",
+                starts_at=h8,
+                ends_at=h9 + timedelta(hours=1),
+                effect="grid_limit",
+                grid_limit_mw=15.0,
+                available_dc_mw=None,
+            ),
+        ),
+    )
+    plant_b = PortfolioPlantForecast(
+        plant_id=102,
+        region_id=12,
+        name="Bat\u0131",
+        display_name="Bat\u0131",
+        eic="",
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        status=PortfolioForecastStatus.MISSING,
+        outage_status=PortfolioOutageStatus.NONE,
+        provisional=False,
+        issued_at=None,
+        daylight_hours=(h8, h9),
+        hours={},
+        daily_forecast_mwh=None,
+        daily_outage_impact_mwh=None,
+        active_outages=(),
+    )
+    portfolio = PortfolioDay(
+        tenant_id=1,
+        workspace_name="Ege Güneş",
+        delivery_date=date(2026, 11, 10),
+        timezone="Europe/Istanbul",
+        prepared_at=datetime(2026, 11, 9, 9, tzinfo=UTC),
+        plants=(plant_a, plant_b),
+        daylight_hours=(h8, h9),
+        latest_issued_at=datetime(2026, 11, 9, 6, tzinfo=UTC),
+        etag="sample-etag",
+    )
+    with translation.override("tr"):
+        return portfolio_workbook(portfolio)
+
+
 def _build_server_evidence_pack() -> bytes:
     start = datetime(2026, 11, 1, 7, tzinfo=UTC)
     hour = PackHour(
@@ -572,6 +648,11 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
         "src/pyracast/plants/plant_export_workbook.py",
         _build_server_plant_export,
         Profile(allow_filter=True),
+    ),
+    "server:portfolio": (
+        "src/pyracast/plants/portfolio_workbook.py",
+        _build_server_portfolio,
+        Profile(),
     ),
     "server:refused_rows": (
         "src/pyracast/plants/refused_rows_workbook.py",
