@@ -655,6 +655,21 @@ test("RELAY1 sheet lets viewer confirm Gördüm, keeps button mounted with aria-
     expect(copied).toContain("−6,80 MWh");
     expect(copied).toContain("A. Yılmaz");
 
+    // Download Canvas2D PNG summary card and verify suggested filename.
+    const downloadPromise = page.waitForEvent("download");
+    await sheet.getByRole("button", { name: "Özet PNG" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/\.png$/);
+
+    // Verify PNG card export failure surfaces an alert cleanly.
+    await page.evaluate(() => {
+        HTMLCanvasElement.prototype.toBlob = (cb) => cb(null);
+    });
+    await sheet.getByRole("button", { name: "Özet PNG" }).click();
+    await expect(
+        sheet.getByText("Özet PNG hazırlanamadı.", { exact: true }),
+    ).toBeVisible();
+
     const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
     );
@@ -984,7 +999,7 @@ test("Cmd+K quick switcher keeps selection stable when sites load late, scrolls 
     ).toBeVisible();
     await expect(inboxOption).toHaveAttribute("aria-selected", "true");
 
-    // Options have tabIndex=-1 and End key scrolls last option inside listbox viewport.
+    // Options have tabIndex=-1 and End/ArrowUp/Home keys navigate and scroll inside listbox viewport.
     const options = switcher.getByRole("option");
     expect(await options.first().getAttribute("tabindex")).toBe("-1");
     await page.keyboard.press("End");
@@ -1001,12 +1016,21 @@ test("Cmd+K quick switcher keeps selection stable when sites load late, scrolls 
         await lastOption.getAttribute("id"),
     );
     expect(visibleInListbox).toBe(true);
+    await page.keyboard.press("ArrowUp");
+    await expect(options.nth((await options.count()) - 2)).toHaveAttribute(
+        "aria-selected",
+        "true",
+    );
+    await page.keyboard.press("Home");
+    await expect(options.first()).toHaveAttribute("aria-selected", "true");
 
     // Run axe WHILE dialog is open!
     expect(await accessibilityViolations(page)).toEqual([]);
 
-    // Turkish folding & EIC search -> navigate with Enter.
+    // Non-matching query renders empty state cleanly, then Turkish folding & EIC search navigates with Enter.
     const input = switcher.getByRole("combobox");
+    await input.fill("eslesmeyen-santral");
+    await expect(switcher.locator(".pyra-cmd-empty")).toBeVisible();
     await input.fill("bozkir");
     await expect(options).toHaveCount(1);
     await expect(options.first()).toContainText("40W000009998887K");
@@ -1014,18 +1038,29 @@ test("Cmd+K quick switcher keeps selection stable when sites load late, scrolls 
     await expect(switcher).toBeHidden();
     await expect(page).toHaveURL(/\/app\/w\/1\/plants\/101\/forecast\//);
 
-    // Verify /app/account/ also loads Quick Switcher styles.
+    // Verify /app/account/ loads Quick Switcher styles, trigger button opens & closes cleanly, and pointer select navigates.
     await page.goto("/app/account/");
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-    await page.keyboard.press("Control+k");
+    const triggerBtn = page.locator(".pyra-cmd-trigger");
+    await triggerBtn.click();
     await expect(switcher).toBeVisible();
     const optDisplay = await switcher
         .getByRole("option")
         .first()
         .evaluate((el) => getComputedStyle(el).display);
     expect(optDisplay).toBe("flex");
-    await page.keyboard.press("Escape");
+    await switcher.getByRole("button", { name: "Kapat" }).click();
     await expect(switcher).toBeHidden();
+    await expect(triggerBtn).toBeFocused();
+    await triggerBtn.click();
+    await expect(switcher).toBeVisible();
+    const workspaceOption = switcher.getByRole("option", {
+        name: /Anadolu Portföy/,
+    });
+    await workspaceOption.hover();
+    await workspaceOption.click();
+    await expect(switcher).toBeHidden();
+    await expect(page).toHaveURL(/\/app\/w\/2\//);
     expect(await getCsp()).toEqual([]);
 });
 

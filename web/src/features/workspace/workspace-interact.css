@@ -368,7 +368,7 @@
 }
 .pyra-cmd-trigger {
     min-height: 44px;
-    margin-bottom: var(--space-2);
+    margin-top: var(--space-2);
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--neutral-0-a16);
     background: var(--neutral-0-a5);
@@ -383,6 +383,16 @@
     border: 1px solid var(--neutral-0-a16);
     border-radius: 4px;
     font-family: inherit;
+}
+@media (max-width: 900px) {
+    .pyra-cmd-trigger {
+        grid-column: 1 / -1;
+        margin-top: 0;
+        padding: var(--space-1-5) var(--space-3);
+    }
+    .pyra-cmd-kbd {
+        display: none;
+    }
 }
 @media (max-width: 639px) {
     .mc-row {

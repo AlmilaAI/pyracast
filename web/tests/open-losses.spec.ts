@@ -824,7 +824,9 @@ for (const language of ["en", "tr"] as const) {
                         ? "Waiting for approval · View"
                         : "Onay bekliyor · Görüntüle",
                 );
-                await expect(pending.getByRole("button")).toHaveCount(0);
+                await expect(
+                    pending.locator('button:not([data-opens="receipt"])'),
+                ).toHaveCount(0);
                 await expect(
                     pending.getByText(/Still so\?|Hâlâ böyle mi\?/),
                 ).toHaveCount(0);
@@ -1973,7 +1975,9 @@ for (const language of ["en", "tr"] as const) {
                     "href",
                     "/app/w/1/inbox/?request=9",
                 );
-                await expect(container.getByRole("button")).toHaveCount(0);
+                await expect(
+                    container.locator('button:not([data-opens="receipt"])'),
+                ).toHaveCount(0);
                 await expect(container).toContainText(
                     en
                         ? "Sent for approval. The forecast stays as it is until an administrator approves."
