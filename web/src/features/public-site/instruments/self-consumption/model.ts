@@ -381,6 +381,28 @@ export function formatWindow(startHour: number, durationHours: number): string {
     return `${formatHour(startHour)}–${formatHour(startHour + durationHours)}`;
 }
 
+const wholeNumberTrFormat = new Intl.NumberFormat("tr-TR", {
+    useGrouping: true,
+    maximumFractionDigits: 0,
+});
+
+function isAsciiDigits(value: string): boolean {
+    if (value.length === 0) return false;
+    for (let i = 0; i < value.length; i++) {
+        const code = value.charCodeAt(i);
+        if (code < 48 || code > 57) return false;
+    }
+    return true;
+}
+
+function stripTrailingZeros(fraction: string): string {
+    let end = fraction.length;
+    while (end > 0 && fraction[end - 1] === "0") {
+        end -= 1;
+    }
+    return fraction.slice(0, end);
+}
+
 export function formatNumberTr(value: number | null, maxDecimals = 1): string {
     if (value === null || !Number.isFinite(value)) return "—";
     const factor = 10 ** maxDecimals;
@@ -389,8 +411,10 @@ export function formatNumberTr(value: number | null, maxDecimals = 1): string {
     const abs = Math.abs(rounded);
     const fixed = abs.toFixed(maxDecimals);
     const [rawInt, rawDec = ""] = fixed.split(".");
-    const intPart = rawInt!.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-    const trimmedDec = rawDec.replace(/0+$/, "");
+    const intPart = isAsciiDigits(rawInt!)
+        ? wholeNumberTrFormat.format(BigInt(rawInt!))
+        : rawInt!;
+    const trimmedDec = stripTrailingZeros(rawDec);
     const prefix = isNegative ? "−" : "";
     return trimmedDec
         ? `${prefix}${intPart},${trimmedDec}`
