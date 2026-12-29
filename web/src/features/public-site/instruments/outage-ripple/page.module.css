@@ -106,7 +106,10 @@
 }
 
 .controlPanel :is(button, input) {
-    scroll-margin-top: var(--space-16);
+    scroll-margin-top: calc(
+        var(--live-strip-height, calc(var(--space-16) + var(--space-3))) +
+            var(--space-2) + var(--space-3)
+    );
 }
 
 .liveStrip {
@@ -148,6 +151,7 @@
 
 .liveMetric,
 .liveVerdict {
+    flex-basis: 100%;
     min-width: 0;
 }
 
@@ -269,7 +273,7 @@
     letter-spacing: -0.02em;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
-    min-inline-size: 8ch;
+    min-inline-size: 0;
 }
 
 .dbpCard {
@@ -987,6 +991,10 @@
         grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
         align-items: start;
         gap: var(--space-6);
+    }
+
+    .controlPanel :is(button, input) {
+        scroll-margin-top: var(--space-5);
     }
 
     .liveStrip {

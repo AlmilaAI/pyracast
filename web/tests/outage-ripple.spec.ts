@@ -343,6 +343,9 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(outageRipplePath);
+    await expect(
+        page.getByRole("button", { name: "Toplayıcı altında" }),
+    ).toBeEnabled();
     await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
 
     const dbpStatus = page.getByRole("status", { name: "DBP bildirim durumu" });
@@ -454,35 +457,74 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
     expect(desktopMwGap!.topMargin).toBeGreaterThanOrEqual(0);
     expect(desktopMwGap!.gap).toBeGreaterThanOrEqual(2);
 
-    // Desktop 1440x900 preserves side-by-side 2-column layout with sliders below breakers
-    const desktopLayout = await page.evaluate(() => {
-        const kosk4 = [
-            ...document.querySelectorAll("#ariza-etkisi button"),
-        ].find((el) => el.textContent?.includes("Köşk 4"));
-        const faultStart = document.getElementById("fault-start");
-        const svg = document.querySelector("#ariza-etkisi svg");
-        const copyBtn = [
-            ...document.querySelectorAll("#ariza-etkisi button"),
-        ].find((el) => el.textContent?.trim() === "Mesajı kopyala");
-        if (!kosk4 || !faultStart || !svg || !copyBtn) return null;
-        const k = kosk4.getBoundingClientRect();
-        const f = faultStart.getBoundingClientRect();
-        const s = svg.getBoundingClientRect();
-        const c = copyBtn.getBoundingClientRect();
-        return {
-            breakersLeftOfChart: k.right < s.left,
-            slidersLeftOfChart: f.right < s.left,
-            slidersBelowBreakers: f.top > k.bottom && f.top - k.bottom < 140,
-            copyBelowBoth: c.top > Math.max(f.bottom, s.bottom),
-        };
-    });
-    expect(desktopLayout).toEqual({
-        breakersLeftOfChart: true,
-        slidersLeftOfChart: true,
-        slidersBelowBreakers: true,
-        copyBelowBoth: true,
-    });
-    await expect(page.getByTestId("mobile-live-summary")).toBeHidden();
+    // Desktop breakpoints (1024, 1120, 1216, 1440) preserve 2-column layout, KPI columns, and zero overflow
+    for (const width of [1024, 1120, 1216, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(page.getByTestId("mobile-live-summary")).toBeHidden();
+        const desktopLayout = await page.evaluate(() => {
+            const kosk4 = [
+                ...document.querySelectorAll("#ariza-etkisi button"),
+            ].find((el) => el.textContent?.includes("Köşk 4"));
+            const faultStart = document.getElementById("fault-start");
+            const delayPresets = document.querySelector(
+                '[aria-label="Hızlı DBP gecikme eşikleri"]',
+            );
+            const figure = document.querySelector("#ariza-etkisi figure");
+            const dbp = document.querySelector('[data-testid="dbp-verdict"]');
+            const kpiGrid = document.querySelector(
+                '[aria-label="Anlık kapasite özeti"]',
+            );
+            const gateBox = document.querySelector(
+                '[aria-label="Saatlik piyasa kapıları"]',
+            );
+            const handoff = document.querySelector(
+                '[data-testid="handoff-preview"]',
+            )?.parentElement;
+            if (
+                !kosk4 ||
+                !faultStart ||
+                !delayPresets ||
+                !figure ||
+                !dbp ||
+                !kpiGrid ||
+                !gateBox ||
+                !handoff
+            ) {
+                return null;
+            }
+            const k = kosk4.getBoundingClientRect();
+            const f = faultStart.getBoundingClientRect();
+            const p = delayPresets.getBoundingClientRect();
+            const outputs = [figure, dbp, kpiGrid, gateBox].map((el) =>
+                el.getBoundingClientRect(),
+            );
+            const minOutputLeft = Math.min(...outputs.map((r) => r.left));
+            const maxOutputBottom = Math.max(...outputs.map((r) => r.bottom));
+            const h = handoff.getBoundingClientRect();
+            const kpiColumns = new Set(
+                [...kpiGrid.children].map((c) =>
+                    Math.round(c.getBoundingClientRect().left),
+                ),
+            ).size;
+            return {
+                noOverflow:
+                    document.documentElement.scrollWidth <= window.innerWidth,
+                controlsLeftOfOutputs:
+                    k.right < minOutputLeft && f.right < minOutputLeft,
+                slidersBelowBreakers:
+                    f.top > k.bottom && f.top - k.bottom < 140,
+                handoffBelowAll: h.top > Math.max(p.bottom, maxOutputBottom),
+                kpiColumns,
+            };
+        });
+        expect(desktopLayout, `desktop ${width}px`).toEqual({
+            noOverflow: true,
+            controlsLeftOfOutputs: true,
+            slidersBelowBreakers: true,
+            handoffBelowAll: true,
+            kpiColumns: width >= 1216 ? 4 : 2,
+        });
+    }
 });
 
 test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
@@ -493,6 +535,9 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
     }) => {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(outageRipplePath);
+        await expect(
+            page.getByRole("button", { name: "Toplayıcı altında" }),
+        ).toBeEnabled();
         await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
 
         const overflow = await page.evaluate(
@@ -500,79 +545,133 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
         );
         expect(overflow).toBe(true);
 
-        // Mobile 390x844 places timing controls immediately below Köşk 1-4 and above derived outputs
+        // Mobile 390x844 places timing controls immediately below Köşk 1-4 and all outputs above handoffCard
         const mobileOrder = await page.evaluate(() => {
             const kosk4 = [
                 ...document.querySelectorAll("#ariza-etkisi button"),
             ].find((el) => el.textContent?.includes("Köşk 4"));
             const faultStart = document.getElementById("fault-start");
-            const delayInput = document.getElementById("report-delay");
-            const svg = document.querySelector("#ariza-etkisi svg");
+            const delayPresets = document.querySelector(
+                '[aria-label="Hızlı DBP gecikme eşikleri"]',
+            );
+            const figure = document.querySelector("#ariza-etkisi figure");
             const dbp = document.querySelector('[data-testid="dbp-verdict"]');
-            const lostMw = document.querySelector('[data-testid="lost-mw"]');
-            const gates = document.querySelector('[data-testid="gate-strip"]');
-            const copyBtn = [
-                ...document.querySelectorAll("#ariza-etkisi button"),
-            ].find((el) => el.textContent?.trim() === "Mesajı kopyala");
+            const kpiGrid = document.querySelector(
+                '[aria-label="Anlık kapasite özeti"]',
+            );
+            const gateBox = document.querySelector(
+                '[aria-label="Saatlik piyasa kapıları"]',
+            );
+            const handoff = document.querySelector(
+                '[data-testid="handoff-preview"]',
+            )?.parentElement;
             if (
                 !kosk4 ||
                 !faultStart ||
-                !delayInput ||
-                !svg ||
+                !delayPresets ||
+                !figure ||
                 !dbp ||
-                !lostMw ||
-                !gates ||
-                !copyBtn
+                !kpiGrid ||
+                !gateBox ||
+                !handoff
             ) {
                 return null;
             }
             const k = kosk4.getBoundingClientRect();
             const f = faultStart.getBoundingClientRect();
-            const d = delayInput.getBoundingClientRect();
-            const firstOutputTop = Math.min(
-                svg.getBoundingClientRect().top,
-                dbp.getBoundingClientRect().top,
-                lostMw.getBoundingClientRect().top,
-                gates.getBoundingClientRect().top,
+            const p = delayPresets.getBoundingClientRect();
+            const outputs = [figure, dbp, kpiGrid, gateBox].map((el) =>
+                el.getBoundingClientRect(),
             );
+            const firstOutputTop = Math.min(...outputs.map((r) => r.top));
+            const maxOutputBottom = Math.max(...outputs.map((r) => r.bottom));
             return {
                 gapBelowKosk4: Math.round(f.top - k.bottom),
-                slidersAboveOutputs: d.bottom < firstOutputTop,
-                outputsAboveCopy:
-                    firstOutputTop < copyBtn.getBoundingClientRect().top,
+                slidersAboveOutputs: p.bottom < firstOutputTop,
+                allOutputsAboveHandoff:
+                    maxOutputBottom < handoff.getBoundingClientRect().top,
             };
         });
         expect(mobileOrder).not.toBeNull();
         expect(mobileOrder!.gapBelowKosk4).toBeGreaterThan(0);
         expect(mobileOrder!.gapBelowKosk4).toBeLessThan(120);
         expect(mobileOrder!.slidersAboveOutputs).toBe(true);
-        expect(mobileOrder!.outputsAboveCopy).toBe(true);
+        expect(mobileOrder!.allOutputsAboveHandoff).toBe(true);
 
-        // Focusable controls follow non-decreasing visual top-to-bottom, left-to-right order
-        const monotonicTabOrder = await page.evaluate(() => {
-            const stage = document.querySelector("#ariza-etkisi");
-            if (!stage) return false;
-            const controls = [
-                ...stage.querySelectorAll<HTMLElement>(
-                    "button:not(:disabled), input:not(:disabled)",
-                ),
-            ];
-            for (let i = 1; i < controls.length; i++) {
-                const prev = controls[i - 1]!.getBoundingClientRect();
-                const curr = controls[i]!.getBoundingClientRect();
-                const prevMidY = (prev.top + prev.bottom) / 2;
-                const currMidY = (curr.top + curr.bottom) / 2;
-                if (currMidY < prevMidY - 6) return false;
-                if (
-                    Math.abs(currMidY - prevMidY) <= 6 &&
-                    curr.left < prev.left - 2
-                ) {
-                    return false;
+        // Real keyboard Tab and Shift+Tab traversal follows visual order and never sits under sticky liveStrip
+        const firstControl = page.getByRole("button", {
+            name: "Doğrudan satış (≥30 MW)",
+        });
+        await firstControl.focus();
+        const tabStops: {
+            docMidY: number;
+            left: number;
+            inControlPanel: boolean;
+            top: number;
+            bottom: number;
+            stripBottom: number;
+            innerHeight: number;
+        }[] = [];
+        const readActiveStop = () =>
+            page.evaluate(() => {
+                const stage = document.querySelector("#ariza-etkisi");
+                const strip = document.querySelector(
+                    '[data-testid="mobile-live-summary"]',
+                );
+                const active = document.activeElement as HTMLElement | null;
+                if (!stage || !strip || !active || !stage.contains(active)) {
+                    return null;
+                }
+                const r = active.getBoundingClientRect();
+                const s = strip.getBoundingClientRect();
+                return {
+                    docMidY: (r.top + r.bottom) / 2 + scrollY,
+                    left: r.left,
+                    inControlPanel: !!active.closest('[class*="controlPanel"]'),
+                    top: r.top,
+                    bottom: r.bottom,
+                    stripBottom: s.bottom,
+                    innerHeight: window.innerHeight,
+                };
+            });
+
+        for (let step = 0; step < 20; step++) {
+            if (step > 0) {
+                await page.keyboard.press("Tab");
+            }
+            const stop = await readActiveStop();
+            expect(stop, `Tab stop ${step}`).not.toBeNull();
+            expect(stop!.bottom, `Tab stop ${step} visible`).toBeGreaterThan(0);
+            expect(stop!.top, `Tab stop ${step} in viewport`).toBeLessThan(
+                stop!.innerHeight,
+            );
+            if (stop!.inControlPanel) {
+                expect(
+                    stop!.top,
+                    `Tab stop ${step} clear of sticky strip`,
+                ).toBeGreaterThanOrEqual(stop!.stripBottom);
+            }
+            if (tabStops.length > 0) {
+                const prev = tabStops[tabStops.length - 1]!;
+                expect(stop!.docMidY).toBeGreaterThanOrEqual(prev.docMidY - 6);
+                if (Math.abs(stop!.docMidY - prev.docMidY) <= 6) {
+                    expect(stop!.left).toBeGreaterThanOrEqual(prev.left - 2);
                 }
             }
-            return controls.length >= 18;
-        });
-        expect(monotonicTabOrder).toBe(true);
+            tabStops.push(stop!);
+        }
+        await expect(
+            page.getByRole("button", { name: "Mesajı kopyala" }),
+        ).toBeFocused();
+
+        await page.keyboard.press("Shift+Tab");
+        await expect(
+            page.getByRole("button", { name: "61 dk", exact: true }),
+        ).toBeFocused();
+        const reverseStop = await readActiveStop();
+        expect(reverseStop!.top).toBeGreaterThanOrEqual(
+            reverseStop!.stripBottom,
+        );
 
         // Every simulator button meets >= 48px hit-target height
         const minButtonHeight = await page.evaluate(() => {
@@ -746,15 +845,61 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
         });
         expect(inViewportFeedback).not.toBeNull();
         expect(inViewportFeedback!.stripVisible).toBe(true);
-        expect(inViewportFeedback!.stripText).toContain("10 MW");
-        expect(inViewportFeedback!.stripText).toContain("11:05");
+        expect(inViewportFeedback!.stripText).toContain("−10 MW");
+        expect(inViewportFeedback!.stripText).toContain("kayıp");
+        expect(inViewportFeedback!.stripText).toContain(
+            "Eşik altı · DBP 11:05",
+        );
         expect(inViewportFeedback!.chartVisibleBelowSliders).toBe(true);
 
-        // Live summary strip updates tone and MW immediately on mobile interaction
+        // Genuine live transitions on mobile summary strip across delay cliff, MW threshold, start time, and 0-fault stability
         const liveStrip = page.getByTestId("mobile-live-summary");
+        await page.getByRole("button", { name: "59 dk", exact: true }).click();
+        await expect(liveStrip).toHaveAttribute("data-tone", "within");
+        await expect(liveStrip).toContainText(
+            "Eşik altı · DBP 11:05 · 1 dk kaldı",
+        );
+
+        await page.getByRole("button", { name: "60 dk", exact: true }).click();
+        await expect(liveStrip).toHaveAttribute("data-tone", "boundary");
+        await expect(liveStrip).toContainText(
+            "Eşik altı · DBP 11:05 · tam sınırda",
+        );
+
         await page.getByRole("button", { name: "61 dk", exact: true }).click();
         await expect(liveStrip).toHaveAttribute("data-tone", "late");
-        await expect(liveStrip).toContainText("1 saat aşıldı");
+        await expect(liveStrip).toContainText(
+            "Eşik altı · DBP 11:05 · 1 dk geçti",
+        );
+
+        await page.getByRole("button", { name: /Köşk 2/ }).click();
+        await expect(liveStrip).toContainText("−20 MW");
+        await expect(liveStrip).toContainText(
+            "Eşik altı · DBP 11:05 · 1 dk geçti",
+        );
+
+        await page.getByRole("button", { name: /Köşk 3/ }).click();
+        await expect(liveStrip).toContainText("−30 MW");
+        await expect(liveStrip).toContainText("DBP sınırı 11:05 · 1 dk geçti");
+        await expect(liveStrip).not.toContainText("Eşik altı");
+
+        const faultStartSlider = page.getByRole("slider", {
+            name: "Arıza başlangıcı",
+        });
+        await faultStartSlider.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(liveStrip).toContainText("DBP sınırı 11:10 · 1 dk geçti");
+
+        const faultedHeight = (await liveStrip.boundingBox())!.height;
+        for (const name of ["Köşk 1", "Köşk 2", "Köşk 3"]) {
+            await page.getByRole("button", { name: new RegExp(name) }).click();
+        }
+        await expect(liveStrip).toContainText("0 MW · Arıza yok");
+        await expect(liveStrip).toContainText("40 MW emre amade");
+        const emptyHeight = (await liveStrip.boundingBox())!.height;
+        expect(Math.abs(faultedHeight - emptyHeight)).toBeLessThanOrEqual(2);
+
+        await page.getByRole("button", { name: /Köşk 1/ }).click();
 
         // Zero axe violations at 390x844 and MW unit header keeps clean gap above 40 tick
         const mobileMwGap = await page.evaluate(() => {
@@ -776,5 +921,91 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
         expect(mobileMwGap!.topMargin).toBeGreaterThanOrEqual(0);
         expect(mobileMwGap!.gap).toBeGreaterThanOrEqual(1);
         expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test("keeps keyboard focus clear of wrapped sticky liveStrip and zero overflow at 24px root font size and 320px width", async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(outageRipplePath);
+        await expect(
+            page.getByRole("button", { name: "Toplayıcı altında" }),
+        ).toBeEnabled();
+
+        // Enlarge root font size to 24px (simulating 150% browser font setting)
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "24px";
+        });
+
+        const noOverflow390 = await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        );
+        expect(noOverflow390).toBe(true);
+
+        // Reproduction of WCAG 2.4.11 blocker: 23:55 start (multi-line next-day deadline) + 61 dk -> Shift+Tab back to #fault-start
+        const faultStart = page.getByRole("slider", {
+            name: "Arıza başlangıcı",
+        });
+        await faultStart.focus();
+        await page.keyboard.press("End");
+        await expect(faultStart).toHaveValue("1435");
+
+        const preset61 = page.getByRole("button", {
+            name: "61 dk",
+            exact: true,
+        });
+        await preset61.click();
+        await preset61.focus();
+        await expect(page.getByTestId("mobile-live-summary")).toContainText(
+            "00:55 (ertesi gün)",
+        );
+
+        const shiftTabUntilFaultStart = async () => {
+            for (let step = 1; step <= 15; step++) {
+                await page.keyboard.press("Shift+Tab");
+                const clearance = await page.evaluate(() => {
+                    const strip = document.querySelector(
+                        '[data-testid="mobile-live-summary"]',
+                    );
+                    const active = document.activeElement as HTMLElement | null;
+                    if (!strip || !active) return null;
+                    const s = strip.getBoundingClientRect();
+                    const a = active.getBoundingClientRect();
+                    return {
+                        id: active.id,
+                        stripBottom: s.bottom,
+                        activeTop: a.top,
+                        activeBottom: a.bottom,
+                        innerHeight: window.innerHeight,
+                    };
+                });
+                expect(clearance, `Shift+Tab step ${step}`).not.toBeNull();
+                expect(
+                    clearance!.activeTop,
+                    `Shift+Tab step ${step} (${clearance!.id}) clear of wrapped strip`,
+                ).toBeGreaterThanOrEqual(clearance!.stripBottom);
+                expect(clearance!.activeBottom).toBeLessThanOrEqual(
+                    clearance!.innerHeight,
+                );
+                if (clearance!.id === "fault-start") {
+                    return step;
+                }
+            }
+            return -1;
+        };
+
+        expect(await shiftTabUntilFaultStart()).toBeGreaterThan(0);
+        await expect(faultStart).toBeFocused();
+
+        // Narrow 320px width also keeps zero horizontal overflow and clean focus clearance
+        await page.setViewportSize({ width: 320, height: 844 });
+        const noOverflow320 = await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        );
+        expect(noOverflow320).toBe(true);
+
+        await preset61.focus();
+        expect(await shiftTabUntilFaultStart()).toBeGreaterThan(0);
+        await expect(faultStart).toBeFocused();
     });
 });

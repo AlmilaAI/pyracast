@@ -3,6 +3,7 @@
 import {
     memo,
     useCallback,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -184,6 +185,31 @@ function percentPos(value: number, min: number, max: number): number {
         100,
         Math.max(0, Number((((value - min) / (max - min)) * 100).toFixed(2))),
     );
+}
+
+function stripDbpStatusText(reportDelayMin: number): string {
+    if (reportDelayMin < DBP_WINDOW_MIN) {
+        return reportDelayMin === 0
+            ? "anında"
+            : `${DBP_WINDOW_MIN - reportDelayMin} dk kaldı`;
+    }
+    if (reportDelayMin === DBP_WINDOW_MIN) {
+        return "tam sınırda";
+    }
+    return `${reportDelayMin - DBP_WINDOW_MIN} dk geçti`;
+}
+
+function syncLiveStripHeight(
+    panel: HTMLDivElement | null,
+    strip: HTMLDivElement | null,
+) {
+    if (!panel || !strip) return;
+    const height = Math.ceil(strip.getBoundingClientRect().height);
+    if (height > 0) {
+        panel.style.setProperty("--live-strip-height", `${height}px`);
+    } else {
+        panel.style.removeProperty("--live-strip-height");
+    }
 }
 
 function ScrubberRow({
@@ -403,8 +429,34 @@ export function OutageRippleStage() {
     const [state, setState] = useState<OutageInput>(DEFAULT_STATE);
     const [copyState, setCopyState] = useState<CopyState>({ kind: "idle" });
     const copySeqRef = useRef(0);
+    const controlPanelRef = useRef<HTMLDivElement>(null);
+    const liveStripRef = useRef<HTMLDivElement>(null);
 
     const evaluation = useMemo(() => evaluateOutage(state), [state]);
+
+    useLayoutEffect(() => {
+        syncLiveStripHeight(controlPanelRef.current, liveStripRef.current);
+    }, [evaluation]);
+
+    useLayoutEffect(() => {
+        const panel = controlPanelRef.current;
+        const strip = liveStripRef.current;
+        if (!panel || !strip) return;
+        syncLiveStripHeight(panel, strip);
+        if (typeof ResizeObserver === "undefined") {
+            return () => {
+                panel.style.removeProperty("--live-strip-height");
+            };
+        }
+        const observer = new ResizeObserver(() =>
+            syncLiveStripHeight(panel, strip),
+        );
+        observer.observe(strip);
+        return () => {
+            observer.disconnect();
+            panel.style.removeProperty("--live-strip-height");
+        };
+    }, []);
 
     const resetCopy = useCallback(() => {
         copySeqRef.current += 1;
@@ -513,8 +565,9 @@ export function OutageRippleStage() {
             data-stage=""
         >
             {/* Left column on desktop, top flow on mobile: regime, breakers, timing scrubbers */}
-            <div className={styles.controlPanel}>
+            <div ref={controlPanelRef} className={styles.controlPanel}>
                 <div
+                    ref={liveStripRef}
                     className={styles.liveStrip}
                     data-tone={evaluation.dbp.tone}
                     data-testid="mobile-live-summary"
@@ -528,7 +581,7 @@ export function OutageRippleStage() {
                         ) : (
                             <>
                                 <strong>−{evaluation.lostMw} MW</strong> ·{" "}
-                                {lostMwhText}
+                                {lostMwhText} kayıp
                             </>
                         )}
                     </span>
@@ -537,8 +590,15 @@ export function OutageRippleStage() {
                             `${evaluation.availableMw} MW emre amade`
                         ) : (
                             <>
-                                DBP {evaluation.dbp.deadlineClock} ·{" "}
-                                <strong>{evaluation.dbp.badge}</strong>
+                                {evaluation.dbp.mandatoryThresholdMet
+                                    ? `DBP sınırı ${evaluation.dbp.deadlineClock}`
+                                    : `Eşik altı · DBP ${evaluation.dbp.deadlineClock}`}{" "}
+                                ·{" "}
+                                <strong>
+                                    {stripDbpStatusText(
+                                        evaluation.reportDelayMin,
+                                    )}
+                                </strong>
                             </>
                         )}
                     </span>
