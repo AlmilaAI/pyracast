@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import cast
@@ -568,3 +569,30 @@ def test_verify_accepts_only_the_record_that_prepare_wrote(
     manifest.write_text(json.dumps({**record, "run_attempt": 4}), encoding="utf-8")
     with pytest.raises(ValueError, match="CI image record mismatch"):
         command("verify")
+
+
+def test_record_inspects_every_release_image_concurrently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, digest, config_digest = _archive(tmp_path)
+    content = path.read_bytes()
+    for name in ci_images.IMAGES:
+        (tmp_path / f"{name}.oci.tar").write_bytes(content)
+        (tmp_path / f"{name}.digest").write_text(digest + "\n", encoding="utf-8")
+    together = threading.Barrier(len(ci_images.IMAGES), timeout=10)
+    real_inspect = ci_images.inspect_archive
+
+    def synchronized_inspect(
+        archive_path: Path, tree: str | None, expected_digest: str
+    ) -> dict[str, str]:
+        together.wait()
+        return real_inspect(archive_path, tree, expected_digest)
+
+    monkeypatch.setattr(ci_images, "inspect_archive", synchronized_inspect)
+
+    recorded = ci_images.record(tmp_path, SHA, 42, 3)
+
+    assert recorded["tree"] == SHA
+    images = cast(dict[str, dict[str, str]], recorded["images"])
+    assert tuple(images) == ci_images.IMAGES
+    assert all(entry["config_digest"] == config_digest for entry in images.values())

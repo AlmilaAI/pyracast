@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SUPPORT_IMAGES = ("gateway", "postgres", "rabbitmq")
@@ -179,15 +180,18 @@ def inspect_archive(path: Path, tree: str | None, expected_digest: str) -> dict[
 def record(directory: Path, tree: str, run_id: int, run_attempt: int) -> dict[str, object]:
     if not re.fullmatch(r"[0-9a-f]{40}", tree) or run_id < 1 or run_attempt < 1:
         raise ValueError("Invalid CI identity")
+
     # Production's support images carry the tree that built them: their digest alone names them.
-    images = {
-        name: inspect_archive(
+    def inspect_image(name: str) -> dict[str, str]:
+        return inspect_archive(
             directory / f"{name}.oci.tar",
             None if name in SUPPORT_IMAGES else tree,
             (directory / f"{name}.digest").read_text().strip(),
         )
-        for name in IMAGES
-    }
+
+    with ThreadPoolExecutor(max_workers=len(IMAGES)) as pool:
+        inspected = list(pool.map(inspect_image, IMAGES))
+    images = dict(zip(IMAGES, inspected, strict=True))
     return {
         "format": 2,
         "tree": tree,

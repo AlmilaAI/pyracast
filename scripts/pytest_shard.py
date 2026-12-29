@@ -5,6 +5,7 @@ import re
 import time
 from collections import defaultdict
 from collections.abc import Generator
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from fractions import Fraction
 from math import ceil, isfinite
@@ -483,13 +484,32 @@ def readable_branch_coverage(path: Path) -> bool:
     return True
 
 
+def coverage_readability(candidates: list[tuple[int, Path]]) -> dict[int, bool]:
+    workers = min(len(candidates), os.process_cpu_count() or 1)
+    # CoverageData reads SQLite rows under the GIL; separate processes scale across runner cores.
+    if workers > 1 and len(candidates) >= 4:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(readable_branch_coverage, (path for _, path in candidates)))
+        return dict(zip((index for index, _ in candidates), results, strict=True))
+    return {index: readable_branch_coverage(path) for index, path in candidates}
+
+
 def incompleteness(
-    output: Path, selected: list[str], results: dict[str, TestOutcome]
+    output: Path,
+    selected: list[str],
+    results: dict[str, TestOutcome],
+    *,
+    coverage_readable: bool | None = None,
 ) -> str | None:
     for name in EVIDENCE_FILES:
         if not present(output / name):
             return f"{name} was not uploaded"
-    if not readable_branch_coverage(output / "coverage.dat"):
+    readable = (
+        readable_branch_coverage(output / "coverage.dat")
+        if coverage_readable is None
+        else coverage_readable
+    )
+    if not readable:
         return "unreadable coverage data"
     outcomes = {node: result["outcome"] for node, result in sorted(results.items())}
     if crashed := [node for node, outcome in outcomes.items() if outcome == "crashed"]:
@@ -594,6 +614,8 @@ def validate_shards(
     parts: list[PartEvidence] = []
     incomplete: dict[int, str] = {}
     executed: set[str] = set()
+    checked: list[tuple[int, Path, list[str], dict[str, TestOutcome]]] = []
+    coverage_candidates: list[tuple[int, Path]] = []
     for index in range(1, count + 1):
         output = outputs.get(index)
         if output is None:
@@ -620,7 +642,17 @@ def validate_shards(
         require_selection(output, selected, recorded, executed)
         results = recorded_outcomes(output, recorded)
         executed.update(results)
-        if reason := incompleteness(output, selected or [], results):
+        checked.append((index, output, selected or [], results))
+        if all(present(output / name) for name in EVIDENCE_FILES):
+            coverage_candidates.append((index, output / "coverage.dat"))
+    readable = coverage_readability(coverage_candidates)
+    for index, output, selected_nodes, results in checked:
+        if reason := incompleteness(
+            output,
+            selected_nodes,
+            results,
+            coverage_readable=readable.get(index),
+        ):
             incomplete[index] = reason
         else:
             parts.append(PartEvidence(index, output / "coverage.dat", results))
