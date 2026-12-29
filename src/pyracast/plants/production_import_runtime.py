@@ -1,23 +1,32 @@
 import csv
 import gzip
+import logging
+import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from io import StringIO
 from itertools import batched
 from time import monotonic
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
-from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import DATABASE_STATEMENT_SECONDS, LEASE, TIME_LIMIT
+from pyracast.background.claims import claim_unless_contended, is_lock_contention
+from pyracast.background.deadlines import (
+    DATABASE_LOCK_SECONDS,
+    DATABASE_STATEMENT_SECONDS,
+    LEASE,
+    TIME_LIMIT,
+)
 from pyracast.background.lease import expired, owns, release, take
 from pyracast.background.retry_policy import PRODUCTION_IMPORT
 from pyracast.db import read_snapshot
@@ -49,10 +58,12 @@ from pyracast.plants.production_import_jobs import (
     nothing_to_write,
     read_by_present_details,
     stop_if_changed,
+    summaries,
 )
 from pyracast.plants.production_import_reader import FileRefused, read_file
 from pyracast.plants.production_import_review import Progress, Review, Sample
 from pyracast.plants.production_import_writes import (
+    Chunk,
     chunks,
     classify,
     commit_chunk,
@@ -66,15 +77,21 @@ from pyracast.plants.sensor_readings import (
     mark_light_jumps,
 )
 from pyracast.plants.sensor_storage import replace_readings, sensor_readings
+from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region
 
+logger = logging.getLogger(__name__)
 SENSOR_BATCH = 5000
 WRITING_SECONDS = 60
 # The last moment of a run at which it may start another day group.
 LAST_GROUP_START_SECONDS = TIME_LIMIT.total_seconds() - DATABASE_STATEMENT_SECONDS
+_FINISH_RETRY_DELAYS = (0.25, 1.0)
+_MAX_SMALLINT = 32767
 
 type Admit = Callable[[int, datetime], bool]
 type Served = Callable[[int, datetime], None]
+type _ActionResult = Literal["stop"] | datetime
+type _StepOutcome = _ActionResult | Literal["ownership_lost"]
 
 
 @transaction.atomic
@@ -113,6 +130,7 @@ def claim_import(
         else Status.ANALYSING
     )
     token = take(job, status, now, LEASE)
+    job.attempts = min(job.attempts, _MAX_SMALLINT)
     job.save()
     if mark_served:
         mark_served(job.plant_id, now)
@@ -209,17 +227,145 @@ def _review(job: ProductionImportJob, result: Analysis) -> Progress:
     }
 
 
-def _active(job_id: int, token: UUID, status: str) -> ProductionImportJob | None:
-    job = lock_job(job_id)
-    now = timezone.now()
-    if (
-        job
-        and owns(job, token, status, now)
-        and not job.fenced_token
-        and not stop_if_changed(job, now)
-    ):
-        return job
-    return None
+@dataclass
+class _ImportRun:
+    job_id: int
+    token: UUID
+    status: str
+    lease_expires_at: datetime
+    deadline: float
+    wait: Callable[[float], None]
+
+    def remaining_seconds(self) -> float:
+        actor_left = self.deadline - monotonic()
+        lease_left = (self.lease_expires_at - timezone.now()).total_seconds()
+        return min(actor_left, lease_left)
+
+
+@dataclass(frozen=True, slots=True)
+class _Contended:
+    error_type: str
+
+
+def _locked_once(
+    run: _ImportRun,
+    action: Callable[[ProductionImportJob, datetime], _ActionResult],
+    *,
+    nowait: bool,
+) -> _StepOutcome | _Contended:
+    acquired = False
+    try:
+        with transaction.atomic():
+            current = lock_job(run.job_id, nowait=nowait)
+            acquired = True
+            now = timezone.now()
+            if (
+                current is None
+                or not owns(current, run.token, run.status, now)
+                or current.fenced_token is not None
+            ):
+                return "ownership_lost"
+            if stop_if_changed(current, now):
+                return "stop"
+            return action(current, now)
+    except DatabaseError as error:
+        if acquired or not is_lock_contention(error):
+            raise
+        return _Contended(type(error.__cause__).__name__)
+
+
+def _defer_contended(run: _ImportRun) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    try:
+        with transaction.atomic():
+            current = summaries().select_for_update(skip_locked=True).filter(pk=run.job_id).first()
+            if current is None:
+                return (
+                    "lease_fallback"
+                    if ProductionImportJob.objects.filter(pk=run.job_id).exists()
+                    else "ownership_lost"
+                )
+            now = timezone.now()
+            if not owns(current, run.token, run.status, now) or current.fenced_token is not None:
+                return "ownership_lost"
+            current.status = Status.UPLOADED if run.status == Status.ANALYSING else Status.QUEUED
+            current.available_at = next_retry_at(now, 0)
+            current.dispatched_at = None
+            release(current)
+            current.save(
+                update_fields=(
+                    "status",
+                    "available_at",
+                    "dispatched_at",
+                    "lease_token",
+                    "lease_expires_at",
+                )
+            )
+            return "deferred"
+    except DatabaseError as error:
+        if is_lock_contention(error):
+            return "lease_fallback"
+        raise
+
+
+def _finish_fallback(run: _ImportRun) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    if run.lease_expires_at <= timezone.now():
+        return "ownership_lost"
+    if run.remaining_seconds() <= DATABASE_LOCK_SECONDS:
+        return "lease_fallback"
+    return _defer_contended(run)
+
+
+def _apply_outcome(run: _ImportRun, outcome: _StepOutcome) -> bool:
+    if isinstance(outcome, datetime):
+        run.lease_expires_at = outcome
+        return True
+    return False
+
+
+def _run_locked(
+    run: _ImportRun,
+    action: Callable[[ProductionImportJob, datetime], _ActionResult],
+) -> bool:
+    outcome = _locked_once(run, action, nowait=False)
+    if not isinstance(outcome, _Contended):
+        return _apply_outcome(run, outcome)
+    last_error = outcome.error_type
+    retries = 0
+    for delay in _FINISH_RETRY_DELAYS:
+        if run.remaining_seconds() <= delay + DATABASE_STATEMENT_SECONDS:
+            break
+        run.wait(delay)
+        if run.remaining_seconds() <= DATABASE_STATEMENT_SECONDS:
+            break
+        retries += 1
+        outcome = _locked_once(run, action, nowait=True)
+        if not isinstance(outcome, _Contended):
+            if outcome == "ownership_lost":
+                logger.warning(
+                    "job_finish_contended kind=production_import job_id=%s error_type=%s "
+                    "retries=%s outcome=ownership_lost",
+                    run.job_id,
+                    last_error,
+                    retries,
+                )
+                return False
+            logger.info(
+                "job_finish_recovered kind=production_import job_id=%s error_type=%s retries=%s",
+                run.job_id,
+                last_error,
+                retries,
+            )
+            return _apply_outcome(run, outcome)
+        last_error = outcome.error_type
+    deferred = _finish_fallback(run)
+    logger.warning(
+        "job_finish_contended kind=production_import job_id=%s error_type=%s retries=%s outcome=%s",
+        run.job_id,
+        last_error,
+        retries,
+        deferred,
+    )
+    return False
 
 
 def _place(job: ProductionImportJob) -> PlantConfiguration | Region:
@@ -247,85 +393,149 @@ def _analyse(job: ProductionImportJob) -> Analysis:
     return result
 
 
-def _publish(job: ProductionImportJob, token: UUID, result: Analysis) -> None:
+def _publish_locked(
+    current: ProductionImportJob,
+    now: datetime,
+    *,
+    job: ProductionImportJob,
+    result: Analysis,
+    progress: Progress,
+    refused: bytes | None,
+) -> _ActionResult:
+    # Only a file confirmed before its plant's approval is read again after its confirmation.
+    confirmed = current.confirmed_at is not None
+    goes_on = confirmed and asks_nothing_new(current.review, result.review)
+    current.review = result.review
+    current.progress = nothing_to_write() if current.sensors_only and goes_on else progress
+    current.refused_csv_gz = None if current.sensors_only and goes_on else refused
+    current.file_unit = result.review.get("file_unit", "")
+    current.interval_minutes = result.review.get("interval_minutes")
+    current.reviewed_at = job.reviewed_at
+    current.reviewed_observation_id = job.reviewed_observation_id
+    if code := result.review.get("refusal_code"):
+        reason = Reason.NO_VALID_ROWS if code == "no_valid_rows" else Reason.FILE_REFUSED
+        finish(current, Status.REFUSED, now, reason)
+        return "stop"
+    if goes_on:
+        current.status = Status.QUEUED
+        current.available_at = now
+    else:
+        current.status = Status.REVIEW
+    if confirmed and not goes_on:
+        current.confirmed_at = None
+        current.sensors_only = False
+        current.review_version += 1
+    release(current)
+    current.save()
+    return "stop"
+
+
+def _publish(job: ProductionImportJob, run: _ImportRun, result: Analysis) -> None:
     progress = _review(job, result)
     refused = _refused_csv(result.refused)
-    with transaction.atomic():
-        current = _active(job.pk, token, Status.ANALYSING)
-        if not current:
-            return
-        # Only a file confirmed before its plant's approval is read again after its confirmation.
-        confirmed = current.confirmed_at is not None
-        goes_on = confirmed and asks_nothing_new(current.review, result.review)
-        current.review = result.review
-        current.progress = nothing_to_write() if current.sensors_only and goes_on else progress
-        current.refused_csv_gz = None if current.sensors_only and goes_on else refused
-        current.file_unit = result.review.get("file_unit", "")
-        current.interval_minutes = result.review.get("interval_minutes")
-        current.reviewed_at = job.reviewed_at
-        current.reviewed_observation_id = job.reviewed_observation_id
-        if code := result.review.get("refusal_code"):
-            reason = Reason.NO_VALID_ROWS if code == "no_valid_rows" else Reason.FILE_REFUSED
-            finish(current, Status.REFUSED, timezone.now(), reason)
-            return
-        if goes_on:
-            current.status = Status.QUEUED
-            current.available_at = timezone.now()
-        else:
-            current.status = Status.REVIEW
-        if confirmed and not goes_on:
-            current.confirmed_at = None
-            current.sensors_only = False
-            current.review_version += 1
+    _run_locked(
+        run,
+        partial(_publish_locked, job=job, result=result, progress=progress, refused=refused),
+    )
+
+
+def _write_chunk_locked(
+    current: ProductionImportJob,
+    now: datetime,
+    *,
+    chunk: Chunk,
+    has_sensors: bool,
+    admit: Admit,
+    write_until: float,
+) -> _ActionResult:
+    changes = classify(current, chunk, now)
+    if revisions_changed(current, chunk) or changes.fingerprint != current.progress[
+        "fingerprints"
+    ].get(chunk.key):
+        finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
+        return "stop"
+    commit_chunk(current, chunk, changes)
+    if current.progress["days_done"] == current.progress["days_total"]:
+        if not has_sensors:
+            finish(current, Status.SUCCEEDED, now)
+            return "stop"
+    elif monotonic() >= write_until or not admit(current.pk, now):
+        current.status = Status.QUEUED
+        current.available_at = now
         release(current)
         current.save()
+        return "stop"
+    renewed = now + LEASE
+    current.lease_expires_at = renewed
+    current.save()
+    return renewed
+
+
+def _stop_revisions_changed(current: ProductionImportJob, now: datetime) -> _ActionResult:
+    finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
+    return "stop"
 
 
 def _write(
     job: ProductionImportJob,
-    token: UUID,
+    run: _ImportRun,
     result: Analysis,
     admit: Admit,
-    started: float,
 ) -> None:
-    write_until = min(monotonic() + WRITING_SECONDS, started + LAST_GROUP_START_SECONDS)
+    write_until = min(monotonic() + WRITING_SECONDS, run.deadline - DATABASE_STATEMENT_SECONDS)
     for chunk in chunks(result.rows):
         if job.day_cursor and chunk.rows[-1].day <= job.day_cursor:
             continue
         try:
-            with transaction.atomic():
-                current = _active(job.pk, token, Status.WRITING)
-                if not current:
-                    return
-                now = timezone.now()
-                changes = classify(current, chunk, now)
-                if revisions_changed(current, chunk) or changes.fingerprint != current.progress[
-                    "fingerprints"
-                ].get(chunk.key):
-                    finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
-                    return
-                commit_chunk(current, chunk, changes)
-                if current.progress["days_done"] == current.progress["days_total"]:
-                    if not result.sensors:
-                        finish(current, Status.SUCCEEDED, now)
-                        return
-                elif monotonic() >= write_until or not admit(job.pk, now):
-                    current.status = Status.QUEUED
-                    current.available_at = now
-                    release(current)
-                    current.save()
-                    return
-                current.lease_expires_at = now + LEASE
-                current.save()
+            if not _run_locked(
+                run,
+                partial(
+                    _write_chunk_locked,
+                    chunk=chunk,
+                    has_sensors=bool(result.sensors),
+                    admit=admit,
+                    write_until=write_until,
+                ),
+            ):
+                return
         except ValidationError:
-            with transaction.atomic():
-                if current := _active(job.pk, token, Status.WRITING):
-                    finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
+            _run_locked(run, _stop_revisions_changed)
             return
-    _write_sensors(job, token, result.sensors)
+    _write_sensors(job, run, result.sensors)
 
 
-def _write_sensors(job: ProductionImportJob, token: UUID, sensors: list[SensorSeries]) -> None:
+def _write_sensor_batch_locked(
+    current: ProductionImportJob,
+    now: datetime,
+    *,
+    series: SensorSeries,
+    batch: tuple[SensorReading, ...],
+) -> _ActionResult:
+    if not _production_saved(current):
+        finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
+        return "stop"
+    replace_readings(current, series, batch)
+    renewed = timezone.now() + LEASE
+    current.lease_expires_at = renewed
+    current.save()
+    return renewed
+
+
+def _finish_sensors_locked(
+    current: ProductionImportJob,
+    now: datetime,
+    *,
+    total_readings: int,
+) -> _ActionResult:
+    if _production_saved(current):
+        current.progress["sensor_readings"] = total_readings
+        finish(current, Status.SUCCEEDED, now)
+    else:
+        finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
+    return "stop"
+
+
+def _write_sensors(job: ProductionImportJob, run: _ImportRun, sensors: list[SensorSeries]) -> None:
     """Runs after the last production day; an interrupted run starts over and replaces its rows."""
     for series in sensors:
         if series.column.quantity == SensorQuantity.LIGHT:
@@ -341,28 +551,38 @@ def _write_sensors(job: ProductionImportJob, token: UUID, sensors: list[SensorSe
             mark_light_jumps(series, earlier, site)
     for series in sensors:
         for batch in batched(series.readings, SENSOR_BATCH, strict=False):
-            with transaction.atomic():
-                current = _active(job.pk, token, Status.WRITING)
-                if not current or not _production_saved(current):
-                    break
-                replace_readings(current, series, batch)
-                current.lease_expires_at = timezone.now() + LEASE
-                current.save()
-    with transaction.atomic():
-        if current := _active(job.pk, token, Status.WRITING):
-            if _production_saved(current):
-                current.progress["sensor_readings"] = sum(len(s.readings) for s in sensors)
-                finish(current, Status.SUCCEEDED, timezone.now())
-            else:
-                finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
+            if not _run_locked(
+                run, partial(_write_sensor_batch_locked, series=series, batch=batch)
+            ):
+                return
+    total_readings = sum(len(s.readings) for s in sensors)
+    _run_locked(run, partial(_finish_sensors_locked, total_readings=total_readings))
 
 
 def _production_saved(job: ProductionImportJob) -> bool:
     return bool(job.progress["days_done"] == job.progress["days_total"])
 
 
-def deliver_production_import(job_id: int, *, admit_background: Admit, mark_served: Served) -> None:
+def _refuse_locked(
+    current: ProductionImportJob,
+    now: datetime,
+    *,
+    review: Review,
+) -> _ActionResult:
+    current.review = review
+    finish(current, Status.REFUSED, now, Reason.FILE_REFUSED)
+    return "stop"
+
+
+def deliver_production_import(
+    job_id: int,
+    *,
+    admit_background: Admit,
+    mark_served: Served,
+    wait: Callable[[float], None] = time.sleep,
+) -> None:
     started = monotonic()
+    deadline = started + TIME_LIMIT.total_seconds()
     token = claim_unless_contended(
         "production_import", job_id, lambda: claim_import(job_id, admit_background, mark_served)
     )
@@ -375,17 +595,22 @@ def deliver_production_import(job_id: int, *, admit_background: Admit, mark_serv
     )
     if not job:
         return
+    run = _ImportRun(
+        job_id=job_id,
+        token=token,
+        status=job.status,
+        lease_expires_at=cast(datetime, job.lease_expires_at),
+        deadline=deadline,
+        wait=wait,
+    )
     try:
         result = _analyse(job)
         if job.status == Status.ANALYSING:
-            _publish(job, token, result)
+            _publish(job, run, result)
         else:
-            _write(job, token, result, admit_background, started)
+            _write(job, run, result, admit_background)
     except FileRefused as error:
-        with transaction.atomic():
-            if current := _active(job_id, token, job.status):
-                review: Review = {"refusal_code": error.code}
-                if error.mixed_days:
-                    review["mixed_days"] = named_days(error.mixed_days)
-                current.review = review
-                finish(current, Status.REFUSED, timezone.now(), Reason.FILE_REFUSED)
+        review: Review = {"refusal_code": error.code}
+        if error.mixed_days:
+            review["mixed_days"] = named_days(error.mixed_days)
+        _run_locked(run, partial(_refuse_locked, review=review))

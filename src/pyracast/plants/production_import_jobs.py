@@ -71,7 +71,7 @@ def _lock_plant(tenant_id: int, region_id: int, plant_id: int) -> Plant:
     return plant
 
 
-def lock_job(job_id: int) -> ProductionImportJob | None:
+def lock_job(job_id: int, *, nowait: bool = False) -> ProductionImportJob | None:
     identity = (
         ProductionImportJob.objects.filter(pk=job_id)
         .values_list("plant__region_id", "plant_id")
@@ -82,13 +82,13 @@ def lock_job(job_id: int) -> ProductionImportJob | None:
     region_id, plant_id = identity
     # A purge can remove the job or plant before it removes the region.
     if (
-        not Region.objects.select_for_update()
+        not Region.objects.select_for_update(nowait=nowait)
         .filter(pk=region_id, purge_started_at__isnull=True)
         .exists()
     ):
         return None
-    plant = Plant.objects.select_for_update().get(pk=plant_id)
-    job = summaries().select_for_update().filter(pk=job_id, plant=plant).first()
+    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id)
+    job = summaries().select_for_update(nowait=nowait).filter(pk=job_id, plant=plant).first()
     if job is not None:
         job.plant = plant
     return job
