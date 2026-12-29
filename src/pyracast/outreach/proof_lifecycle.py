@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, TypedDict
 
 from django.db import transaction
@@ -6,9 +6,10 @@ from django.db.models import F, Q, QuerySet, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.epias import TIMEZONE
 from pyracast.outreach.models import OPEN_PROOF_STATUSES, ProofRequest
 from pyracast.outreach.models import ProofRequestStatus as Status
-from pyracast.outreach.pack_guardrails import default_settled_month
+from pyracast.outreach.pack_guardrails import default_settled_month, settlement_calendar
 from pyracast.outreach.pack_types import PackRefusal
 
 if TYPE_CHECKING:
@@ -28,11 +29,16 @@ type QueuedRequest = WithAnnotations[ProofRequest, QueueFields]
 
 def proof_queue(today: date) -> QuerySet[QueuedRequest]:
     month = default_settled_month(today)
+    calendar = month if isinstance(month, PackRefusal) else settlement_calendar(month[1])
     waiting = Q(status=Status.INSUFFICIENT_HISTORY)
     label = "unknown"
-    if not isinstance(month, PackRefusal):
+    if not isinstance(month, PackRefusal) and not isinstance(calendar, PackRefusal):
         label = month[0].strftime("%Y-%m")
-        waiting &= Q(period_last_day__lt=month[1])
+        settled_at = datetime.combine(calendar.review_on, time(), TIMEZONE)
+        # A request may also have been told to wait for this very month before it settled.
+        waiting &= Q(period_last_day__lt=month[1]) | Q(
+            period_last_day=month[1], verified_at__lt=settled_at
+        )
     return ProofRequest.objects.annotate(
         needs_reply=Q(status__in=(Status.SUBMITTED, Status.VERIFIED)) | waiting,
         settled_month=Value(label),

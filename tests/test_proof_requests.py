@@ -34,6 +34,7 @@ from tests.support.compared_month import (
 from tests.support.concurrency import behind_held_statement, behind_open_transaction
 from tests.support.domain import make_system
 from tests.support.market_directory import hold_directory
+from tests.support.plant_operations import make_plant
 from tests.support.prepared_rows import prepared
 from tests.support.provisional_measurements import SAMPLE_EIC
 from tests.support.series_reads import SeriesReads
@@ -389,6 +390,30 @@ def test_only_the_right_code_and_workspace_can_be_proven(
     assert unavailable(token) == unavailable("malformed")
 
 
+def test_a_plant_purge_keeps_a_request_that_moved_to_another_plant(
+    measured: ComparedPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, other = make_plant(monkeypatch, label="Other")
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = measured.read.system
+    row = submit()
+    ProofRequest.objects.filter(pk=row.pk).update(plant=measured.read.plant)
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+
+    def purge() -> None:
+        for _ in range(8):
+            if trash.purge_expired(NOW + timedelta(days=365))["regions"]:
+                return
+
+    behind_open_transaction(
+        lambda: ProofRequest.objects.filter(pk=row.pk).update(plant=other),
+        purge,
+        expect_waiter="blocks",
+    )
+    row.refresh_from_db()
+    assert row.plant_id == other.pk
+
+
 def sweep(now: datetime) -> None:
     for entry in RETENTION:
         if "proof" in entry.rows:
@@ -495,6 +520,29 @@ def test_waiting_returns_when_settlement_advances(monkeypatch: pytest.MonkeyPatc
     assert submit().pk == row.pk
     period = console.get(path(row)).context["period"]
     assert (period.first_day, period.last_day) == (date(2027, 1, 1), date(2027, 1, 31))
+
+
+def test_waiting_for_an_unsettled_month_returns_when_it_settles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2027, 2, 5, 8, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    january = {"plant_id": "", "first_day": "2027-01-01", "last_day": "2027-01-31"}
+    row = submit()
+
+    def wait(revision: int) -> None:
+        data = january | CHECK | {"expected_revision": revision}
+        assert operator().post(path(row) + "mark_insufficient_history/", data).status_code == 302
+
+    def count() -> object:
+        return operator().get("/admin/emails/").context["proof_count"]
+
+    wait(1)
+    assert count() == 0
+    now = datetime(2027, 2, 15, 21, tzinfo=UTC)
+    assert count() == 1
+    wait(2)
+    assert count() == 0
 
 
 @pytest.mark.parametrize(

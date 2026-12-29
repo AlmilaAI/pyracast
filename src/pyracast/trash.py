@@ -531,7 +531,8 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantConfiguration.objects.filter(plant=plant), budget)
     # A sent offer outlives its plant; it names the plant itself.
     _detach(Offer.objects.filter(plant=plant), budget, plant=None)
-    _detach(ProofRequest.objects.filter(plant=plant), budget, plant=None)
+    # An operator may move a request to another plant meanwhile; the lock rereads the filter.
+    _detach(ProofRequest.objects.select_for_update().filter(plant=plant), budget, plant=None)
     _delete(Plant.objects.filter(pk=plant.pk), budget)
 
 
