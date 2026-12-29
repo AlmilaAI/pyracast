@@ -345,8 +345,10 @@ def _recent(window: Window, **lookups: object) -> Q:
 
 def _overdue_notifications(window: Window) -> Q:
     # A retry and a wait for the forecast move `available_at`, so a regular email and any tried
-    # one are late by the time they were promised for.
-    late = Q(scheduled_for__lt=window.cutoff) & (Q(gate="") | Q(attempts__gt=0))
+    # or retrying one are late by the time they were promised for.
+    late = Q(scheduled_for__lt=window.cutoff) & (
+        Q(gate="") | Q(attempts__gt=0) | Q(status=NotificationDeliveryStatus.RETRY)
+    )
     untried = Q(status__in=REMINDER_WAITING, available_at__lt=window.cutoff)
     return Q(status__in=OPEN_STATUSES) & ~Q(update_decision_reason__in=PARKED) & (late | untried)
 
@@ -371,18 +373,19 @@ def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
 
 
 def _overdue_method_jobs(window: Window) -> Q:
-    due = due_slot_jobs(window.now).filter(available_at__lt=window.cutoff)
-    # A failed attempt moves `available_at`, so a tried morning is late by its own time.
+    due = due_slot_jobs(window.now).filter(
+        status__in=METHOD_WAITING, available_at__lt=window.cutoff
+    )
+    # A failed attempt moves `available_at`, so a tried morning is late by its own time,
+    # including while a subsequent retry is running.
     tried = MethodSlotJob.objects.filter(
         morning_phase(),
         at_the_morning("slot_at"),
         issuable(),
-        attempts__gt=0,
+        Q(status__in=METHOD_WAITING, attempts__gt=0) | Q(status=SlotStatus.RUNNING, attempts__gt=1),
         slot_at=morning_of(window.now - QUIET_AFTER),
     )
-    return _method_job_regions(
-        (due | tried).filter(status__in=METHOD_WAITING).exclude(pk__in=window.plants_in_turn)
-    )
+    return _method_job_regions((due | tried).exclude(pk__in=window.plants_in_turn))
 
 
 def _interrupted_method_jobs(window: Window) -> Q:

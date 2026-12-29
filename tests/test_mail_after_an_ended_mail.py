@@ -362,6 +362,33 @@ def test_a_tried_mail_is_late_by_its_own_time_whenever_it_is_tried_next(
     assert health_count("overdue_notifications", due + 6 * MINUTE) == 1
 
 
+def test_a_postponed_update_with_zero_attempts_is_overdue_past_its_scheduled_time(
+    transport: Morning,
+) -> None:
+    row = transport.change()
+    due = row.scheduled_for
+    late = due + 6 * MINUTE
+
+    with transport.patch.context() as fault:
+        fault.setattr(jobs._unread_outages, "met_by", lambda *_args, **_kwargs: True)
+        transport.at(late)
+        assert not process_notification(row.pk, late)
+
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.last_error) == ("retry", 0, "mail_preparation_failed")
+    assert row.available_at > late
+    assert health_count("overdue_notifications", due + 5 * MINUTE) == 0
+    assert health_count("overdue_notifications", late) == 1
+    assert health_count("failed_notifications", late) == 0
+
+    transport.at(row.available_at)
+    assert process_notification(row.pk, row.available_at)
+    row.refresh_from_db()
+    assert row.status == "sent"
+    assert health_count("overdue_notifications", row.available_at) == 0
+    assert health_count("failed_notifications", row.available_at) == 0
+
+
 def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
     transport: Morning,
 ) -> None:

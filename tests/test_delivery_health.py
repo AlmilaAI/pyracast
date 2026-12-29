@@ -12,15 +12,18 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.models import OutboundMail
+from pyracast.background.deadlines import LEASE
+from pyracast.background.lease import release, take
 from pyracast.metering.models import EpiasCollectionJob
-from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant
+from pyracast.platform_admin.plant_reasons import failed_morning_reasons
 from pyracast.regions.models import Region
-from pyracast.update_clock import morning_of
+from pyracast.update_clock import QUIET_AFTER, morning_of
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import (
     NOW,
@@ -556,6 +559,148 @@ def test_a_morning_update_on_time_or_running_raises_no_method_check(
 
     assert report.counts[key] == 0
     assert report.healthy is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_retrying_morning_update_stays_overdue_while_its_retry_is_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alpha, alpha_plant = neutral_plant(monkeypatch, label="alpha")
+    _beta, beta_plant = neutral_plant(monkeypatch, label="beta")
+    internal, internal_plant = neutral_plant(monkeypatch, label="internal")
+    internal.tenant.is_internal = True
+    internal.tenant.save(update_fields=("is_internal",))
+    morning = morning_of(NOW)
+    before_edge = morning + QUIET_AFTER - timedelta(seconds=1)
+    at_edge = morning + QUIET_AFTER
+    at_retry = at_edge + timedelta(minutes=10)
+    alpha_job = method_job(alpha_plant, morning, status="retry", attempts=1, available_at=at_retry)
+    internal_job = method_job(
+        internal_plant, morning, status="retry", attempts=1, available_at=at_retry
+    )
+    # A normal first catch-up run (attempts=1) must not trigger overdue_method_jobs.
+    method_job(
+        beta_plant,
+        morning,
+        status="running",
+        attempts=1,
+        available_at=at_retry,
+        lease_token=uuid.uuid4(),
+        lease_expires_at=at_retry + LEASE,
+    )
+
+    assert delivery_health(before_edge, LAG).counts["overdue_method_jobs"] == 0
+    edge = delivery_health(at_edge, LAG)
+    assert edge.counts["overdue_method_jobs"] == 1
+    assert edge.internal_counts["overdue_method_jobs"] == 1
+
+    take(alpha_job, SlotStatus.RUNNING, at_retry, LEASE)
+    alpha_job.save()
+    take(internal_job, SlotStatus.RUNNING, at_retry, LEASE)
+    internal_job.save()
+    assert (alpha_job.status, alpha_job.attempts) == (SlotStatus.RUNNING, 2)
+
+    running = delivery_health(at_retry, LAG)
+    assert running.counts["overdue_method_jobs"] == 1
+    assert running.internal_counts["overdue_method_jobs"] == 1
+    assert list(
+        listed(check("overdue_method_jobs"), Window(at_retry, LAG)).values_list("pk", flat=True)
+    ) == [alpha.region.pk]
+
+    release(alpha_job)
+    alpha_job.status = SlotStatus.FAILED
+    alpha_job.last_error = "method_error"
+    alpha_job.finished_at = at_retry
+    alpha_job.save()
+
+    ended = delivery_health(at_retry, LAG)
+    assert ended.counts["overdue_method_jobs"] == 0
+    assert ended.counts["failed_method_jobs"] == 1
+    assert list(
+        listed(check("failed_method_jobs"), Window(at_retry, LAG)).values_list("pk", flat=True)
+    ) == [alpha.region.pk]
+    assert list(failed_morning_reasons(Window(at_retry, LAG))) == [alpha.region.pk]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_postponed_update_notifications_respect_tenant_and_internal_isolation() -> None:
+    alpha = make_system(approved=True, label="alpha")
+    beta = make_system(approved=True, label="beta")
+    internal = make_system(approved=True, label="internal")
+    internal.tenant.is_internal = True
+    internal.tenant.save(update_fields=("is_internal",))
+    due = NOW - timedelta(minutes=10)
+    cutoff = NOW + timedelta(hours=1)
+
+    def postponed_update(
+        system: System, *, gate: str = "sale", decision_reason: str = ""
+    ) -> NotificationDelivery:
+        schedule, _ = ReminderSchedule.objects.get_or_create(
+            region=system.region,
+            defaults={"enabled": True, "effective_from": due - timedelta(days=1)},
+        )
+        regular_at = due - timedelta(hours=1)
+        predecessor, _ = NotificationDelivery.objects.get_or_create(
+            schedule=schedule,
+            scheduled_for=regular_at,
+            gate="",
+            defaults={
+                "region_revision": system.region.revision,
+                "preparation_deadline": regular_at,
+                "available_at": regular_at,
+                "status": "sent",
+                "sent_at": regular_at,
+                "transmit_started_at": regular_at,
+                "prepared_at": regular_at,
+                "forecast_kind": "current",
+                "forecast_complete": True,
+            },
+        )
+        return NotificationDelivery.objects.create(
+            schedule=schedule,
+            region_revision=system.region.revision,
+            gate=gate,
+            target_date=NOW.date() + timedelta(days=1),
+            cutoff_at=cutoff,
+            predecessor=predecessor,
+            source_changed_at=due - timedelta(minutes=15),
+            update_decision_reason=decision_reason,
+            scheduled_for=due,
+            preparation_deadline=due + timedelta(minutes=15),
+            available_at=NOW + timedelta(minutes=2),
+            status="retry",
+            attempts=0,
+            last_error="mail_preparation_failed",
+        )
+
+    alpha_update = postponed_update(alpha)
+    postponed_update(alpha, gate="plan", decision_reason="no_longer_material")
+    beta_update = postponed_update(beta)
+    postponed_update(internal)
+
+    report = delivery_health(NOW, LAG)
+    assert report.counts["overdue_notifications"] == 2
+    assert report.internal_counts["overdue_notifications"] == 1
+    assert report.counts["failed_notifications"] == 0
+    assert set(
+        listed(check("overdue_notifications"), Window(NOW, LAG)).values_list("pk", flat=True)
+    ) == {alpha_update.pk, beta_update.pk}
+
+    NotificationDelivery.objects.filter(pk=alpha_update.pk).update(
+        status="sent",
+        sent_at=NOW,
+        transmit_started_at=NOW,
+        prepared_at=NOW,
+        forecast_kind="current",
+        forecast_complete=True,
+        last_error="",
+    )
+
+    after = delivery_health(NOW, LAG)
+    assert after.counts["overdue_notifications"] == 1
+    assert list(
+        listed(check("overdue_notifications"), Window(NOW, LAG)).values_list("pk", flat=True)
+    ) == [beta_update.pk]
 
 
 @pytest.mark.django_db(transaction=True)
