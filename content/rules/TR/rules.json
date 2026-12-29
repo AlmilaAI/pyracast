@@ -573,6 +573,36 @@
                 "source": "amendment2025",
                 "article": "madde 5 ve 20/b (Yönetmelik 50/2)"
             }
+        ],
+        "aggregator.licensedPlantLimit": [
+            {
+                "value": 100,
+                "unit": "MW",
+                "appliesTo": "Toplayıcı portföyüne alınabilecek lisanslı üretim tesisinin işletmedeki elektriksel kurulu güç üst sınırı",
+                "validFrom": "2025-01-01",
+                "source": "aggregationRegulation",
+                "article": "madde 8/2 ve 10/5"
+            }
+        ],
+        "aggregator.portfolioTotalLimit": [
+            {
+                "value": 2000,
+                "unit": "MW",
+                "appliesTo": "Toplayıcı portföyündeki lisanslı ve lisanssız üretim tesislerinin toplam işletmedeki elektriksel kurulu güç üst sınırı",
+                "validFrom": "2025-01-01",
+                "source": "aggregationRegulation",
+                "article": "madde 10/1"
+            }
+        ],
+        "aggregator.portfolioUnlicensedLimit": [
+            {
+                "value": 500,
+                "unit": "MW",
+                "appliesTo": "Toplayıcı portföyündeki lisanssız üretim tesislerinin toplam işletmedeki elektriksel kurulu güç üst sınırı",
+                "validFrom": "2025-01-01",
+                "source": "aggregationRegulation",
+                "article": "madde 10/1"
+            }
         ]
     },
     "observations": {
