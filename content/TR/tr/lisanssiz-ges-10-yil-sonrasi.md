@@ -27,6 +27,9 @@ sources:
   - unlicensedAmendmentOctober2026
   - scadaPenaltyDecision
   - licenceRegulation
+cover:
+  url: "/content-media/lisanssiz-10-yil-kapak.webp"
+  alt: "10 yıl sonrası lisanssız güneş santrali: şebekeye bağlanan paneller ve piyasa geçişi."
 topic:
   id: "lisanssiz"
   title: "Lisanssız GES ve 10 yıl sonrası"
