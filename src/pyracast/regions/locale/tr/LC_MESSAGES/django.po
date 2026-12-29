@@ -1944,6 +1944,9 @@ msgstr "EPİAŞ henüz hiçbir günün verisini vermedi."
 msgid "EPİAŞ is currently unavailable. Try connecting again later."
 msgstr "EPİAŞ şu anda kullanılamıyor. Daha sonra yeniden bağlanmayı deneyin."
 
+msgid "EPİAŞ match accepted"
+msgstr "EPİAŞ eşleşmesi kabul edildi"
+
 msgid "EPİAŞ organization ID"
 msgstr "EPİAŞ kuruluş kimliği"
 
@@ -3439,6 +3442,9 @@ msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
 
 msgid "Market-clock forecast delta"
 msgstr "Piyasa saati tahmin farkı"
+
+msgid "Matched in EPİAŞ (awaiting customer)"
+msgstr "EPİAŞ'ta eşleşti (müşteri onayı bekleniyor)"
 
 msgid "Matched market proposal"
 msgstr "Eşleşen piyasa önerisi"
