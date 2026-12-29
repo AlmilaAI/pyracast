@@ -4458,6 +4458,12 @@ msgstr "Gündüz saatlerindeki ortalama saatlik hatamız, ilk KGÜP’ün yanın
 msgid "Our own addresses can only be in Cc or Bcc."
 msgstr "Kendi adreslerimiz yalnızca Bilgi veya Gizli olabilir."
 
+msgid "Outage acknowledgement history"
+msgstr "Kesinti görüldü geçmişi"
+
+msgid "Outage acknowledgements"
+msgstr "Kesinti görüldü onayları"
+
 msgid "Outage added"
 msgstr "Kesinti eklendi"
 
