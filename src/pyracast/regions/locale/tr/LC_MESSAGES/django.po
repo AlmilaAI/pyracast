@@ -3371,6 +3371,9 @@ msgstr "Piyasa birimi"
 msgid "Market units verified. Collection will start automatically."
 msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
 
+msgid "Market-clock forecast delta"
+msgstr "Piyasa saati tahmin farkı"
+
 msgid "Matched market proposal"
 msgstr "Eşleşen piyasa önerisi"
 

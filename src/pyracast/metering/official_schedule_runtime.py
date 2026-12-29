@@ -11,11 +11,12 @@ from django.utils import timezone
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, log_failure
+from pyracast.background.failures import BACK_OFF, log_failure, log_retry, log_yield
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
     CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
     TIMEZONE,
     EpiasCall,
     EpiasCredentialsError,
@@ -78,6 +79,12 @@ class JobLease:
     job: OfficialScheduleJob
     token: UUID
     retry_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _FinishResult:
+    succeeded: bool
+    deferred: bool = False
 
 
 def _is_returning(job: OfficialScheduleJob) -> bool:
@@ -253,22 +260,24 @@ def _absence_reason(job: OfficialScheduleJob, now: datetime, error: Exception | 
     return UNIT_NOT_LISTED if error.catalogue_after_day_end else EpiasJobError.UNPUBLISHED_DATA
 
 
-def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
+def _finish(
+    lease: JobLease, now: datetime, error: Exception | None, *, collected: bool
+) -> _FinishResult:
     answered = _absence_reason(lease.job, now, error) is not None or (
         isinstance(error, EpiasError) and _daily_plan_not_ready(lease.job, now, error)
     )
     if not finish_permit(lease.token, now, None if answered else error):
-        return False
+        return _FinishResult(False)
     return _finish_private(lease, now, error=error, collected=collected)
 
 
 @transaction.atomic
 def _finish_private(
     lease: JobLease, now: datetime, error: Exception | None, *, collected: bool
-) -> bool:
+) -> _FinishResult:
     job = _lease_row(lease, now)
     if job is None:
-        return False
+        return _FinishResult(False)
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     yielded = isinstance(error, EpiasError) and str(error) == "market_account_unavailable"
@@ -287,20 +296,20 @@ def _finish_private(
             EpiasJobStatus.SUPERSEDED,
             job.last_error if _is_returning(job) else superseded_reason,
         )
-        return False
+        return _FinishResult(False)
     if isinstance(error, CapacityRefusalError):
         job.capacity_refused_at = now
         job.capacity_refused_configuration_id = error.configuration_id
         job.capacity_refused_capacity_id = error.capacity_id
         _save_outcome(job, EpiasJobStatus.FAILED, EpiasJobError.CAPACITY_REFUSED)
-        return False
+        return _FinishResult(False)
     if collected or _stored(job):
         job.last_call = job.last_call_status = ""
         _succeed(job)
-        return True
+        return _FinishResult(True)
     if absence := _absence_reason(job, now, error):
         _save_outcome(job, EpiasJobStatus.AWAITING_PUBLICATION, absence)
-        return False
+        return _FinishResult(False)
     retryable = (
         not isinstance(error, EpiasError)
         or error.retryable
@@ -353,9 +362,25 @@ def _finish_private(
         job.available_at = retry_at
         job.dispatched_at = None
         _save_outcome(job, EpiasJobStatus.PENDING, _pending_reason(job, now, reason))
+        return _FinishResult(False, deferred=True)
+    _settle_or_return(job, now, reason)
+    return _FinishResult(False)
+
+
+def _log_fetch_failure(job_id: int, error: Exception, *, deferred: bool) -> None:
+    call, status = refused_call(error)
+    fields: dict[str, object] = {"job": job_id, "call": call or "-", "status": status or "-"}
+    if (
+        deferred
+        and type(error) is EpiasError
+        and str(error) not in (CREDENTIALS_MISSING, CREDENTIALS_REJECTED)
+    ):
+        if str(error) == "market_account_unavailable":
+            log_yield(logger, "official_schedule_fetch_failed", error, **fields)
+        else:
+            log_retry(logger, "official_schedule_fetch_failed", error, **fields)
     else:
-        _settle_or_return(job, now, reason)
-    return False
+        log_failure(logger, "official_schedule_fetch_failed", error, **fields)
 
 
 def run_official_schedule_job(
@@ -418,18 +443,12 @@ def run_official_schedule_job(
             )
     except Exception as failed:
         error = failed
-        if _absence_reason(lease.job, clock.now(), failed) is None:
-            call, status = refused_call(failed)
-            log_failure(
-                logger,
-                "official_schedule_fetch_failed",
-                failed,
-                job=job_id,
-                call=call or "-",
-                status=status or "-",
-            )
     lease.retry_at = publication.retry_at
-    return _finish(lease, clock.now(), error, collected=collected)
+    finished_at = clock.now()
+    result = _finish(lease, finished_at, error, collected=collected)
+    if error is not None and _absence_reason(lease.job, finished_at, error) is None:
+        _log_fetch_failure(job_id, error, deferred=result.deferred)
+    return result.succeeded
 
 
 def deliver_official_schedule(

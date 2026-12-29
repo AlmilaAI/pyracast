@@ -566,9 +566,11 @@ def test_import_worker_stops_cleanly_on_commit_validation_errors(
     assert reviewed.status == "review", reviewed.review
     screen.post("confirm")
 
+    from pyracast.plants import production_import_jobs
+
     real_commit = production_import_writes.commit_chunk
-    real_active = production_import_runtime._active
-    active_calls = 0
+    real_lock = production_import_jobs.lock_job
+    lock_calls = 0
 
     def failing_commit(job: Any, chunk: Any, changes: Any) -> None:
         real_commit(job, chunk, changes)
@@ -576,18 +578,19 @@ def test_import_worker_stops_cleanly_on_commit_validation_errors(
             raise DomainError(ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE, field="changes")
         raise ValidationError(OVERLAPPING)
 
-    def active_after_cancel(job_id: int, token: Any, status: Any) -> Any:
-        nonlocal active_calls
-        active_calls += 1
-        if error_kind == "lease_lost" and active_calls == 2:
+    def lock_after_cancel(job_id: int, *, nowait: bool = False) -> Any:
+        nonlocal lock_calls
+        lock_calls += 1
+        if error_kind == "lease_lost" and lock_calls == 3:
+            # Call 1 is claim_import, call 2 is the failing chunk commit, call 3 is recovery.
             # After chunk rollback releases the lock, a concurrent admin cancellation moves the job
             # out of WRITING before recovery runs; recovery must leave CANCELLED intact.
             screen.post("cancel")
-        return real_active(job_id, token, status)
+        return real_lock(job_id, nowait=nowait)
 
     with monkeypatch.context() as ctx:
         ctx.setattr(production_import_runtime, "commit_chunk", failing_commit)
-        ctx.setattr(production_import_runtime, "_active", active_after_cancel)
+        ctx.setattr(production_import_runtime, "lock_job", lock_after_cancel)
         stopped = screen.deliver()
 
     if error_kind == "lease_lost":

@@ -41,7 +41,7 @@ def test_log_failure_names_innermost_pyracast_frame_without_message(
     line = normalize_client_ip.__code__.co_firstlineno + 1
     assert record.getMessage() == (
         "metering_job_failed job=7 attempt=2 error_type=RuntimeError "
-        f"origin=pyracast.accounts.security:{line}:normalize_client_ip"
+        f"origin=pyracast.accounts.security:{line}:normalize_client_ip cause_types=ValueError"
     )
     assert "secret" not in pyracast_logs.text
 
@@ -67,7 +67,7 @@ def test_log_failure_follows_the_implicit_exception_context(
     line = normalize_client_ip.__code__.co_firstlineno + 1
     assert [record.getMessage() for record in pyracast_logs.records] == [
         "implicit_context error_type=KeyError "
-        f"origin=pyracast.accounts.security:{line}:normalize_client_ip"
+        f"origin=pyracast.accounts.security:{line}:normalize_client_ip cause_types=ValueError"
     ]
 
 
@@ -88,7 +88,7 @@ def test_log_failure_honours_suppressed_context_and_stops_at_cycles(
     log_failure(logger, "cyclic_context", first)
     assert [record.getMessage() for record in pyracast_logs.records] == [
         "suppressed_context error_type=KeyError origin=unknown",
-        "cyclic_context error_type=LookupError origin=unknown",
+        "cyclic_context error_type=LookupError origin=unknown cause_types=LookupError",
     ]
 
 

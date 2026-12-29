@@ -52,6 +52,7 @@ NOT_POLLED = frozenset(
         f"{PLANT}days/",
         f"{PLANT}export/",
         f"{PLANT}forecast/export/",
+        f"{PLANT}forecast/market-clock/",
         f"{PLANT}forecast/return-hours/",
         f"{PLANT}outages/",
         f"{PLANT}outages/<int:incident_id>/acknowledgements/",
