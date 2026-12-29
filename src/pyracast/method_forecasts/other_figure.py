@@ -252,6 +252,7 @@ def strict_forecast_under_outages(
     now: datetime,
     day: DayWithoutLosses | None = None,
     stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None,
+    recompute_losses: bool = False,
 ) -> dict[str, Any] | None:
     """Like `forecast_under_outages`, but returns None instead of falling back to the base
     forecast when a full-stop scenario is missing, unknown-impact, or incomplete."""
@@ -264,6 +265,7 @@ def strict_forecast_under_outages(
         now=now,
         day=day,
         stored=stored,
+        recompute_losses=recompute_losses,
     )
     if not stops:
         return result
@@ -288,6 +290,7 @@ def _under_outages(
     now: datetime,
     day: DayWithoutLosses | None = None,
     stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None,
+    recompute_losses: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Read-only forecast of `issue` under a trial set of partial losses and full stops.
     Writes nothing and leaves the stored forecast untouched."""
@@ -304,7 +307,7 @@ def _under_outages(
     counted = day.losses if day else ()
     losses = for_meter(losses, configuration.measurement_basis)
     parts: tuple[HourPart, ...] | None = None
-    if day is not None and losses != counted:
+    if day is not None and (recompute_losses or losses != counted):
         result, steps, parts = _with_losses(issue, version, day, losses, result, steps)
     day_stops = tuple(row for row in stops if _covers(row, start, end))
     scenario = None

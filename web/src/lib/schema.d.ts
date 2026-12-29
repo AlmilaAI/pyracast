@@ -9511,7 +9511,6 @@ export interface operations {
     tenants_regions_plants_outages_acknowledgements_list: {
         parameters: {
             query?: {
-                /** @description A page number within the result set. */
                 page?: number;
             };
             header?: never;

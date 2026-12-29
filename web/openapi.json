@@ -5706,9 +5706,9 @@
                         "in": "query",
                         "name": "page",
                         "schema": {
-                            "type": "integer"
-                        },
-                        "description": "A page number within the result set."
+                            "type": "integer",
+                            "minimum": 1
+                        }
                     },
                     {
                         "in": "path",

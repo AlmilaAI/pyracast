@@ -1,15 +1,16 @@
 from typing import Any, cast
 
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from pyracast.accounts.attribution import shown_actor
-from pyracast.accounts.authorization import access_of, authorize, member_of
+from pyracast.accounts.authorization import member_of
 from pyracast.api.serializers import InputSerializer
+from pyracast.db import read_snapshot
 from pyracast.incidents.acknowledgements import (
     AcknowledgementHistoryEntry,
     AcknowledgementStatus,
@@ -82,6 +83,10 @@ class OutageAcknowledgementHistoryItemOutput(IncidentAcknowledgementOutput):
 class WorkspaceOutageAcknowledgementQuery(InputSerializer):
     page = serializers.IntegerField(min_value=1, required=False)
     scope = serializers.ChoiceField(choices=("pending", "all"), default="pending")
+
+
+class OutageAcknowledgementHistoryQuery(InputSerializer):
+    page = serializers.IntegerField(min_value=1, required=False)
 
 
 class WorkspaceOutageAcknowledgementPage(serializers.Serializer[dict[str, Any]]):
@@ -183,25 +188,25 @@ class OutageAcknowledgeView(ScopedView[PlantIncident]):
 class OutageAcknowledgementHistoryView(ScopedView[IncidentAcknowledgement]):
     @extend_schema(
         operation_id="tenants_regions_plants_outages_acknowledgements_list",
-        parameters=[
-            OpenApiParameter("page", int, description="A page number within the result set.")
-        ],
+        parameters=[OutageAcknowledgementHistoryQuery],
         responses=OutageAcknowledgementHistoryPage,
     )
     def get(self, request: Request, **kwargs: Any) -> Response:
-        authorize(access_of(request._request), kwargs["tenant_id"])
-        incident, history = incident_acknowledgement_history(
-            kwargs["tenant_id"],
-            kwargs["region_id"],
-            kwargs["plant_id"],
-            kwargs["incident_id"],
-        )
-        page = cast(list[IncidentAcknowledgement], self.paginate_queryset(history))
-        latest = (
-            page[0] if page and request.query_params.get("page", "1") == "1" else history.first()
-        )
-        status, _, _ = acknowledgement_status_for(incident, latest)
-        entries = [_serialize_history_entry(entry) for entry in history_entries(page)]
+        query = OutageAcknowledgementHistoryQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        with read_snapshot():
+            incident, history = incident_acknowledgement_history(
+                kwargs["tenant_id"],
+                kwargs["region_id"],
+                kwargs["plant_id"],
+                kwargs["incident_id"],
+            )
+            page = cast(list[IncidentAcknowledgement], self.paginate_queryset(history))
+            latest = (
+                page[0] if page and query.validated_data.get("page", 1) == 1 else history.first()
+            )
+            status, _, _ = acknowledgement_status_for(incident, latest)
+            entries = [_serialize_history_entry(entry) for entry in history_entries(page)]
         response = self.get_paginated_response(
             OutageAcknowledgementHistoryItemOutput(cast(Any, entries), many=True).data
         )
@@ -223,16 +228,18 @@ class WorkspaceOutageAcknowledgementsView(GenericAPIView[PlantIncident]):
         responses=WorkspaceOutageAcknowledgementPage,
     )
     def get(self, request: Request, tenant_id: int) -> Response:
-        authorize(access_of(request._request), tenant_id)
         query = WorkspaceOutageAcknowledgementQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
-        rows = workspace_outage_acknowledgements(
-            tenant_id,
-            scope=query.validated_data["scope"],
-            now=timezone.now(),
-        )
-        page = cast(list[PlantIncident], self.paginate_queryset(rows))
-        summaries = [_serialize_summary(item) for item in outage_acknowledgement_summaries(page)]
+        with read_snapshot():
+            rows = workspace_outage_acknowledgements(
+                tenant_id,
+                scope=query.validated_data["scope"],
+                now=timezone.now(),
+            )
+            page = cast(list[PlantIncident], self.paginate_queryset(rows))
+            summaries = [
+                _serialize_summary(item) for item in outage_acknowledgement_summaries(page)
+            ]
         return self.get_paginated_response(
             OutageAcknowledgementItemOutput(cast(Any, summaries), many=True).data
         )

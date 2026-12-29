@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from django.db import models, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -29,8 +29,10 @@ class ImpactInputs:
     target_revision_id: int
     configuration_id: int | None
     capacity_id: int | None
+    shown_through: date | None
     issue_versions: tuple[tuple[int, int | None], ...]
     overlapping_revision_ids: tuple[int, ...]
+    answered_spans: tuple[tuple[int, datetime, datetime | None], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,16 +191,16 @@ def outage_acknowledgement_summaries(
 ) -> list[OutageAcknowledgementSummary]:
     if not incidents:
         return []
-    latest_by_incident: dict[int, IncidentAcknowledgement] = {}
     acks = (
         IncidentAcknowledgement.objects.filter(
             revision__incident_id__in=[row.pk for row in incidents]
         )
         .select_related("revision", "acknowledged_by")
+        .defer("revision__snapshot")
         .order_by("revision__incident_id", "-revision__revision")
+        .distinct("revision__incident_id")
     )
-    for ack in acks:
-        latest_by_incident.setdefault(ack.revision.incident_id, ack)
+    latest_by_incident = {ack.revision.incident_id: ack for ack in acks}
     summaries: list[OutageAcknowledgementSummary] = []
     for row in incidents:
         status, current_ack, last_rev = acknowledgement_status_for(
@@ -217,7 +219,9 @@ def incident_acknowledgement_history(
     plant = lock_incident_plant(tenant_id, region_id, plant_id, lock=False)
     incident = PlantIncident.objects.get(pk=incident_id, plant=plant)
     history = (
-        IncidentAcknowledgement.objects.filter(revision__incident=incident)
+        IncidentAcknowledgement.objects.filter(
+            revision__incident=incident, revision__revision__lte=incident.revision
+        )
         .select_related("revision", "acknowledged_by")
         .order_by("-revision__revision")
     )

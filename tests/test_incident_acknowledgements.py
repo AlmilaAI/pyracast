@@ -665,8 +665,9 @@ def test_sub_hourly_and_edge_branches_of_outage_impact(
     day_start = local_day_bounds(TODAY, "Europe/Istanbul")[0]
     noon = day_start + 12 * HOUR
     system, plant, facts = _make_plant_and_facts(
-        monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4, at=noon
+        monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4, at=day_start + 4 * HOUR
     )
+    monkeypatch.setattr("django.utils.timezone.now", lambda: noon)
     row = issue(facts, TODAY, day_start + 5 * HOUR, 8.0, daylight_hours=(9, 13))
 
     # Past sub-hourly full stop (09:15-09:45 -> 30 minutes = 4.0 MWh).
@@ -974,9 +975,9 @@ def test_lock_free_impact_recheck_retry_and_fallback(
         available_dc_mw=None,
     )
     rev1 = IncidentRevision.objects.get(incident=outage, revision=1)
-    stale_inputs = ImpactInputs(rev1.pk, plant.current_configuration_id, None, (), (rev1.pk,))
+    stale_inputs = ImpactInputs(rev1.pk, plant.current_configuration_id, None, None, (), (rev1.pk,))
     fresh_inputs = ImpactInputs(
-        rev1.pk, plant.current_configuration_id, None, ((1, None),), (rev1.pk,)
+        rev1.pk, plant.current_configuration_id, None, None, ((1, None),), (rev1.pk,)
     )
     calls = 0
 
@@ -1020,7 +1021,7 @@ def test_lock_free_impact_recheck_retry_and_fallback(
     def always_mismatched(_p: Plant, _r: PlantIncident, _t: datetime) -> ImpactInputs:
         nonlocal counter
         counter += 1
-        return ImpactInputs(counter, None, None, (), ())
+        return ImpactInputs(counter, None, None, None, (), ())
 
     ack2 = acknowledge_incident(
         Member(system.member),
@@ -1225,38 +1226,64 @@ def test_outage_impact_defensive_honesty_guards(
 ) -> None:
     from pyracast.method_forecasts import other_figure, outage_impact
 
-    # _interval_deltas rejects length mismatches, shifted intervals, incomplete flags, bad energy.
-    valid_row = {
-        "start": "2026-11-10T09:00:00+00:00",
-        "end": "2026-11-10T10:00:00+00:00",
-        "complete": True,
-        "energy_mwh": 5.0,
-    }
-    assert outage_impact._interval_deltas({"intervals": [valid_row]}, {"intervals": []}) is None
-    shifted = {**valid_row, "end": "2026-11-10T11:00:00+00:00"}
-    assert (
-        outage_impact._interval_deltas({"intervals": [valid_row]}, {"intervals": [shifted]}) is None
-    )
-    assert (
-        outage_impact._interval_deltas(
-            {"intervals": [{**valid_row, "complete": False}]}, {"intervals": [valid_row]}
-        )
-        is None
-    )
-    assert (
-        outage_impact._interval_deltas(
-            {"intervals": [{**valid_row, "energy_mwh": -1.0}]}, {"intervals": [valid_row]}
-        )
-        is None
-    )
-
     day_start = local_day_bounds(TODAY, "Europe/Istanbul")[0]
+    day_end = local_day_bounds(TODAY, "Europe/Istanbul")[1]
     noon = day_start + 12 * HOUR
     system, plant, facts = _make_plant_and_facts(
         monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4, at=noon
     )
     row = issue(facts, TODAY, day_start + 5 * HOUR, 8.0, daylight_hours=(9, 13))
     row = _with_whole_plant_stage(row, cap_mw=10.0)
+
+    # _interval_deltas rejects missing/empty tiling, shifted timestamps, bad dates,
+    # incomplete intervals, and negative energy (never producing fake 0 MWh!).
+    assert (
+        outage_impact._interval_deltas({"intervals": []}, {"intervals": []}, day_start, day_end, 60)
+        is None
+    )
+    valid_24 = [
+        {
+            "start": (day_start + i * HOUR).isoformat(),
+            "end": (day_start + (i + 1) * HOUR).isoformat(),
+            "complete": True,
+            "energy_mwh": 5.0,
+        }
+        for i in range(24)
+    ]
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": valid_24[:23]}, {"intervals": valid_24[:23]}, day_start, day_end, 60
+        )
+        is None
+    )
+    bad_ts = [{**valid_24[0], "start": "not-a-timestamp"}, *valid_24[1:]]
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": bad_ts}, {"intervals": valid_24}, day_start, day_end, 60
+        )
+        is None
+    )
+    shifted = [{**valid_24[0], "end": (day_start + 2 * HOUR).isoformat()}, *valid_24[1:]]
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": shifted}, {"intervals": valid_24}, day_start, day_end, 60
+        )
+        is None
+    )
+    incomplete = [{**valid_24[0], "complete": False}, *valid_24[1:]]
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": incomplete}, {"intervals": valid_24}, day_start, day_end, 60
+        )
+        is None
+    )
+    negative = [{**valid_24[0], "energy_mwh": -1.0}, *valid_24[1:]]
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": negative}, {"intervals": valid_24}, day_start, day_end, 60
+        )
+        is None
+    )
 
     # Overlapping UNKNOWN outage on the same hours makes a partial outage's impact None.
     partial = create_incident(
@@ -1289,8 +1316,8 @@ def test_outage_impact_defensive_honesty_guards(
     )
     assert estimate_incident_impact(plant, partial, noon).impact_mwh is None
 
-    # Cancel unknown so partial becomes measurable again, then test strict helper returning None
-    # and negative delta warning.
+    # Cancel unknown so partial becomes measurable again, then test strict helper returning None,
+    # corrupted stage length returning None instead of 500, and negative delta warning.
     finish_incident(
         Member(system.member),
         system.tenant.pk,
@@ -1309,6 +1336,18 @@ def test_outage_impact_defensive_honesty_guards(
         with caplog.at_level("WARNING"):
             assert estimate_incident_impact(plant, partial, noon).impact_mwh is None
         assert "outage_impact_negative" in caplog.text
+
+    # Corrupted 23-element whole_plant stage returns None with warning (never 500!).
+    assert row.stages is not None
+    corrupted_whole = {
+        **row.stages["whole_plant"],
+        "whole_mw": row.stages["whole_plant"]["whole_mw"][:23],
+        "uncapped_mw": row.stages["whole_plant"]["uncapped_mw"][:23],
+    }
+    bad_row = _replace_issue(row, stages={"whole_plant": corrupted_whole})
+    assert estimate_incident_impact(plant, partial, noon).impact_mwh is None
+    # Restore valid row for strict_forecast_under_outages check.
+    row = _with_whole_plant_stage(bad_row, cap_mw=10.0)
 
     # strict_forecast_under_outages returns None when stop scenario drops daylight energy to None.
     from pyracast.incidents.evidence import incident_evidence
@@ -1348,3 +1387,197 @@ def test_outage_impact_defensive_honesty_guards(
             )
             is None
         )
+
+
+def test_review_regressions_delivery_cutoff_full_stop_capacity_answered_and_subhourly_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from decimal import Decimal
+
+    from pyracast.plants.models import (
+        MeasurementBasis,
+        ObservationQuality,
+        PlantConfiguration,
+        ProductionObservation,
+    )
+    from pyracast.regions.models import Region
+
+    day_start = local_day_bounds(TODAY, "Europe/Istanbul")[0]
+    noon = day_start + 12 * HOUR
+    system, plant, facts = _make_plant_and_facts(
+        monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4, at=day_start + 4 * HOUR
+    )
+    monkeypatch.setattr("django.utils.timezone.now", lambda: noon)
+    # 1. Delivery cutoff hides tomorrow's forecast -> estimated_impact_mwh MUST be None!
+    tmr_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    tmr_issue = issue(facts, TOMORROW, noon - HOUR, 6.0, daylight_hours=(9, 13))
+    tmr_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Tomorrow hidden stop",
+        notes="",
+        starts_at=tmr_start + 10 * HOUR,
+        ends_at=tmr_start + 11 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert estimate_incident_impact(plant, tmr_stop, noon).impact_mwh == pytest.approx(6.0)
+    Region.objects.filter(pk=system.region.pk).update(delivery_ends_at=day_start)
+    plant.region.refresh_from_db()
+    assert estimate_incident_impact(plant, tmr_stop, noon).impact_mwh is None
+    assert read_impact_inputs(plant, tmr_stop, noon).shown_through == TODAY
+    # Restore delivery for subsequent checks.
+    Region.objects.filter(pk=system.region.pk).update(delivery_ends_at=None)
+    plant.region.refresh_from_db()
+
+    # 2. Meter-answered planned stop: planned 10:00-12:00 today (5 MW/h), valid meter reading
+    #    proves production during 10:00-11:00 -> only 11:00-12:00 (5.0 MWh, NOT 10.0 MWh) counts!
+    today_issue = issue(facts, TODAY, day_start + 5 * HOUR, 5.0, daylight_hours=(9, 13))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: day_start + 8 * HOUR)
+    planned_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Planned 10-12",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert planned_stop.planned is True
+    assert plant.current_configuration is not None
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=plant.current_configuration,
+        measurement_basis=plant.current_configuration.measurement_basis,
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        energy_mwh=Decimal("4.5"),
+        quality=ObservationQuality.VALID,
+        source="meter",
+        recorded_by=system.member,
+    )
+    monkeypatch.setattr(
+        "django.utils.timezone.now", lambda: day_start + 11 * HOUR + timedelta(minutes=15)
+    )
+    check_at = day_start + 11 * HOUR + timedelta(minutes=15)
+    assert estimate_incident_impact(plant, planned_stop, check_at).impact_mwh == pytest.approx(5.0)
+    assert read_impact_inputs(plant, planned_stop, check_at).answered_spans
+
+    # 3. Overlapping sub-hourly full stop + non-binding grid limit (8 MW on quarters [2,3,5,6] MW)
+    #    must evaluate both scenarios at 15-min resolution -> exact 0.0 MWh (not fake 0.75 MWh!).
+    monkeypatch.setattr("django.utils.timezone.now", lambda: noon)
+    PlantConfiguration.objects.filter(pk=plant.current_configuration.pk).update(
+        measurement_basis=MeasurementBasis.NET_EXPORT
+    )
+    plant.current_configuration.refresh_from_db()
+    MethodIssue.objects.filter(pk=today_issue.pk).delete()
+    q_issue = issue(facts, TODAY, day_start + 6 * HOUR, 4.0, daylight_hours=(9, 10))
+    q_issue = _with_quarter_payload(q_issue)
+    # Give hour 09:00-10:00 varying quarter powers [2, 3, 5, 6] MW (sum = 4.0 MWh).
+    assert q_issue.payloads is not None
+    q_rows = []
+    for interval in q_issue.payloads["15"]["intervals"]:
+        st = datetime.fromisoformat(interval["start"])
+        if day_start + 9 * HOUR <= st < day_start + 10 * HOUR:
+            q_idx = int((st - (day_start + 9 * HOUR)).total_seconds() // 900)
+            p_mw = [2.0, 3.0, 5.0, 6.0][q_idx]
+            q_rows.append(
+                {
+                    **interval,
+                    "energy_mwh": p_mw / 4.0,
+                    "partial_energy_mwh": p_mw / 4.0,
+                    "mean_power_mw": p_mw,
+                }
+            )
+        else:
+            q_rows.append(interval)
+    q_issue = _replace_issue(
+        q_issue,
+        payloads={**q_issue.payloads, "15": {**q_issue.payloads["15"], "intervals": q_rows}},
+    )
+    q_issue = _with_whole_plant_stage(q_issue, cap_mw=10.0)
+    create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Half-hour stop",
+        notes="",
+        starts_at=day_start + 9 * HOUR + timedelta(minutes=30),
+        ends_at=day_start + 10 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    grid_limit = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.GRID,
+        title="Non-binding 8 MW limit",
+        notes="",
+        starts_at=day_start + 9 * HOUR,
+        ends_at=day_start + 10 * HOUR,
+        effect=OutageEffect.GRID_LIMIT,
+        stations_out=[],
+        available_dc_mw=None,
+        grid_limit_mw=8.0,
+    )
+    assert estimate_incident_impact(plant, grid_limit, noon).impact_mwh == 0.0
+
+    # 4. Overlapping open-ended partial outage alongside bounded target outage exercises
+    #    open-ended boundary handling cleanly and computes marginal impact accurately.
+    create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Open-ended station 2 offline",
+        notes="",
+        starts_at=day_start + 8 * HOUR,
+        ends_at=None,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[2],
+        available_dc_mw=None,
+    )
+    assert estimate_incident_impact(plant, grid_limit, noon).impact_mwh == 0.0
+
+    # 5. Capacity mismatch invalidates FULL-STOP impact too (not only partial losses!).
+    from pyracast.plants.capacity import plant_capacity
+
+    cap_rev, cap_rows = plant_capacity(plant)
+    client = Client()
+    client.force_login(system.member)
+    cap_resp = client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/capacity/",
+        {
+            "operation": "correct",
+            "revision": cap_rev,
+            "entry": cap_rows[0].entry,
+            "first_day": cap_rows[0].first_day.isoformat(),
+            "dc_capacity_mw": 6.0,
+            "export_limit_mw": 5.0,
+            "inverter_station_count": 4,
+        },
+        content_type="application/json",
+    )
+    assert cap_resp.status_code == 200, cap_resp.content
+    assert estimate_incident_impact(plant, tmr_stop, noon).impact_mwh is None
+    assert tmr_issue.pk > 0
+
+    # 5. History API rejects unknown query parameters with 400 invalid_request.
+    bad_query = client.get(_history_url(system, plant, tmr_stop.pk) + "?scope=pending")
+    assert bad_query.status_code == 400
+    assert bad_query.json()["code"] == "invalid_request"
