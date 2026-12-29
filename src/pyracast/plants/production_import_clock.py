@@ -1,19 +1,23 @@
 """Judge whether the times of a file agree with the light on the plant's panels."""
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import groupby
 from statistics import median
+from typing import Literal
 
 import numpy as np
 
 from pyracast.forecast_method import irradiance, sun
 from pyracast.forecast_method.chain import LINKE_TURBIDITY
 from pyracast.forecast_method.contract import FixedMount, FloatArray, Mount, Site
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import CapacityArray, Row
 from pyracast.plants.intervals import runs
 from pyracast.plants.layout import panel_mount
+from pyracast.plants.production_import_review import DaylightSample
 from pyracast.plants.reading_checks import HOUR, DayConditions, MeterReading, mean_power_mw
 from pyracast.plants.sensor_readings import Site as PlantSite
 
@@ -246,3 +250,70 @@ def _clear_days(
     last = _STEPS - producing[:, ::-1].argmax(axis=1)
     middle = ((first + last) / (2 * _STEPS) - 0.5) * seconds / 60
     return middle, output.mean(axis=1) * seconds
+
+
+def daylight_sample[R: MeterReading](
+    days: Mapping[date, Sequence[R]],
+    conditions: Mapping[date, DayConditions],
+    zone: str,
+    *,
+    explicit: bool,
+    base_edge: Literal["start", "end", ""],
+    unit_known: bool,
+) -> DaylightSample | None:
+    """Representative solar-only day for visual sunrise/sunset alignment during review."""
+    best_key: tuple[int, float, date] | None = None
+    best: tuple[date, list[R], datetime, datetime, datetime, datetime] | None = None
+    for day, rows in days.items():
+        cond = conditions.get(day)
+        if cond is None or not cond.solar_only or len(cond.daylight) != 1:
+            continue
+        valid = [r for r in rows if r.quality == "valid" and r.energy_mwh >= 0]
+        if not valid or (not unit_known and len({r.ends_at - r.starts_at for r in valid}) > 1):
+            continue
+        powers = [mean_power_mw(r) for r in valid]
+        covered = sum((r.ends_at - r.starts_at for r in valid), timedelta())
+        floor = max(0.0, float(np.quantile(powers, 0.1))) if covered >= 18 * HOUR else 0.0
+        swing = max(powers) - floor
+        if swing <= 1e-6:
+            continue
+        noise = floor + max(swing * 0.015, 1e-6)
+        if sum(p > noise for p in powers) < 4:
+            continue
+        day_start, day_end = local_day_bounds(day, zone)
+        sunrise, sunset = cond.daylight[0]
+        if not (day_start < sunrise < sunset < day_end):
+            continue
+        complete = 1 if covered >= (day_end - day_start) * 0.9 else 0
+        energy = sum(
+            max(0.0, p - floor) * ((r.ends_at - r.starts_at) / HOUR)
+            for r, p in zip(valid, powers, strict=True)
+        )
+        key = (complete, energy, day)
+        if best_key is None or key > best_key:
+            best_key = key
+            best = (day, valid, day_start, day_end, sunrise, sunset)
+    if best is None:
+        return None
+    day, chosen, day_start, day_end, sunrise, sunset = best
+    step_minutes = Counter(int((r.ends_at - r.starts_at) // MINUTE) for r in chosen).most_common(1)[
+        0
+    ][0]
+    return {
+        "day": day.isoformat(),
+        "day_start": day_start.isoformat(),
+        "day_end": day_end.isoformat(),
+        "sunrise": sunrise.isoformat(),
+        "sunset": sunset.isoformat(),
+        "interval_minutes": step_minutes,
+        "explicit": explicit,
+        "base_edge": "" if explicit else base_edge,
+        "points": [
+            {
+                "start": r.starts_at.isoformat(),
+                "end": r.ends_at.isoformat(),
+                "power_mw": round(mean_power_mw(r), 6),
+            }
+            for r in sorted(chosen, key=lambda r: r.starts_at)
+        ],
+    }

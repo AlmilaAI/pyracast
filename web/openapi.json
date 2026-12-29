@@ -18027,6 +18027,70 @@
                                     ]
                                 }
                             },
+                            "daylight_sample": {
+                                "type": "object",
+                                "properties": {
+                                    "day": {
+                                        "type": "string"
+                                    },
+                                    "day_start": {
+                                        "type": "string"
+                                    },
+                                    "day_end": {
+                                        "type": "string"
+                                    },
+                                    "sunrise": {
+                                        "type": "string"
+                                    },
+                                    "sunset": {
+                                        "type": "string"
+                                    },
+                                    "interval_minutes": {
+                                        "type": "integer"
+                                    },
+                                    "explicit": {
+                                        "type": "boolean"
+                                    },
+                                    "base_edge": {
+                                        "enum": ["start", "end", ""],
+                                        "type": "string"
+                                    },
+                                    "points": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object",
+                                            "properties": {
+                                                "start": {
+                                                    "type": "string"
+                                                },
+                                                "end": {
+                                                    "type": "string"
+                                                },
+                                                "power_mw": {
+                                                    "type": "number",
+                                                    "format": "double"
+                                                }
+                                            },
+                                            "required": [
+                                                "end",
+                                                "power_mw",
+                                                "start"
+                                            ]
+                                        }
+                                    }
+                                },
+                                "required": [
+                                    "base_edge",
+                                    "day",
+                                    "day_end",
+                                    "day_start",
+                                    "explicit",
+                                    "interval_minutes",
+                                    "points",
+                                    "sunrise",
+                                    "sunset"
+                                ]
+                            },
                             "duplicates": {
                                 "type": "integer"
                             },

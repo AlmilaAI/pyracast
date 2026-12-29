@@ -399,7 +399,13 @@
         "stopQuestion": "Yükleme durdurulsun mu?",
         "stopEffect": "Kaydedilen günler kalır.",
         "samples": "Örnekler: dosyadaki → kaydedilecek",
-        "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat 31.12.2026 13:00 biçiminde olmalı."
+        "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat 31.12.2026 13:00 biçiminde olmalı.",
+        "sunrise": {
+            "title": "Gün ışığı kontrolü",
+            "ok": "Gün ışığına uyuyor ({rise}–{set}).",
+            "flip": "Üretim gün ışığı dışında ({rise}–{set}). Diğer saat seçeneğini deneyin.",
+            "shift": "Üretim gün ışığı dışında ({rise}–{set}). Dosyanın saatini kontrol edin."
+        }
     },
     "DataSource": {
         "forecast_time": "Tahmin saati",

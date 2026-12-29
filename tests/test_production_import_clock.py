@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pyracast.plants.capacity import CapacityArray, Row
+from pyracast.plants.capacity import CapacityArray, Row, StorageSpec
 from pyracast.plants.production_import_analysis import Analysis, analyse_file
 from pyracast.plants.production_import_reader import read_file
 
@@ -210,3 +210,227 @@ def test_a_few_cloudy_days_of_a_one_sided_roof_are_accepted() -> None:
         review = analysed(moved, east).review
         assert (review.get("refusal_code") == "sun_offset_exceeded") is refused
         assert refused or not WARNINGS & set(review["warnings"])
+
+
+def _hourly_day(day: date, *, scale: float = 1.0, hours: range = range(24)) -> list[str]:
+    rows = []
+    for hour in hours:
+        kw = 6000.0 * scale * max(0.0, sin(pi * (hour - 6) / 13)) if 6 <= hour <= 18 else 0.0
+        rows.append(f"{day.isoformat()} {hour:02d}:00,{kw:.1f}")
+    return rows
+
+
+def test_daylight_sample_previews_complete_day_before_timestamp_edge_is_answered() -> None:
+    lines = [
+        *_hourly_day(date(2026, 6, 20), scale=1.4, hours=range(6, 24)),
+        *_hourly_day(date(2026, 6, 21), scale=1.0, hours=range(24)),
+    ]
+    result = analyse_file(
+        read_file("\n".join(["time,kW", *lines]).encode(), "csv"),
+        {},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert result.review["questions"] == ["timestamp_edge"]
+    assert not result.refused
+    assert "duplicates" not in result.review
+    sample = result.review["daylight_sample"]
+    assert sample["day"] == "2026-06-21"
+    assert sample["explicit"] is False
+    assert sample["base_edge"] == "start"
+    assert sample["interval_minutes"] == 60
+    assert len(sample["points"]) == 24
+    assert sample["day_start"] < sample["sunrise"] < sample["sunset"] < sample["day_end"]
+
+
+def test_daylight_sample_handles_turkish_explicit_bounds_utf16_and_quoted_csv() -> None:
+    rows = [
+        f'2026-06-21 {h:02d}:00;2026-06-21 {h + 1:02d}:00;"a,b";{5000 if 7 <= h < 18 else 0}'
+        for h in range(24)
+    ]
+    csv_text = "BAŞLANGIÇ;BİTİŞ;Not;Üretim kW\n" + "\n".join(rows)
+    result = analyse_file(
+        read_file(csv_text.encode("utf-16"), "csv"),
+        {},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert result.review["questions"] == []
+    sample = result.review["daylight_sample"]
+    assert sample["explicit"] is True
+    assert sample["base_edge"] == ""
+    assert sample["interval_minutes"] == 60
+    assert max(p["power_mw"] for p in sample["points"]) == pytest.approx(5.0)
+
+
+def test_daylight_sample_omitted_for_storage_polar_dateline_flat_and_unpicked_column() -> None:
+    csv_bytes = "\n".join(["time,kW", *_hourly_day(date(2026, 6, 21))]).encode()
+    storage = analyse_file(
+        read_file(csv_bytes, "csv"),
+        {"timestamp_edge": "start"},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12, storage=StorageSpec(present=True)),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert "daylight_sample" not in storage.review
+
+    polar = analyse_file(
+        read_file(csv_bytes, "csv"),
+        {"timestamp_edge": "start"},
+        zone="Europe/Oslo",
+        latitude=69.65,
+        longitude=18.96,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert "daylight_sample" not in polar.review
+
+    dateline = analyse_file(
+        read_file(csv_bytes, "csv"),
+        {"timestamp_edge": "start"},
+        zone="Pacific/Kiritimati",
+        latitude=1.87,
+        longitude=-157.4,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    kiri = dateline.review["daylight_sample"]
+    assert kiri["day_start"] < kiri["sunrise"] < kiri["sunset"] < kiri["day_end"]
+
+    midnight_sun = analyse_file(
+        read_file("\n".join(["time,kW", *_hourly_day(date(2026, 5, 18))]).encode(), "csv"),
+        {"timestamp_edge": "start"},
+        zone="Europe/Oslo",
+        latitude=69.65,
+        longitude=18.96,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert "daylight_sample" not in midnight_sun.review
+
+    flat_lines = [f"2026-06-21 {h:02d}:00,200" for h in range(24)]
+    flat = analyse_file(
+        read_file("\n".join(["time,kW", *flat_lines]).encode(), "csv"),
+        {"timestamp_edge": "start"},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert "daylight_sample" not in flat.review
+
+    two_cols = [
+        f"2026-06-21 {h:02d}:{m:02d},{5000 if 7 <= h < 18 else 0},"
+        f"{5000 if m == 0 and 7 <= h < 18 else ''}"
+        for h in range(24)
+        for m in (0, 15, 30, 45)
+    ]
+    raw_two = read_file("\n".join(["time,Fast kW,Hourly kW", *two_cols]).encode(), "csv")
+    unpicked = analyse_file(
+        raw_two,
+        {},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert "column" in unpicked.review["questions"]
+    assert "daylight_sample" not in unpicked.review
+
+    picked = analyse_file(
+        raw_two,
+        {"column": "Hourly kW"},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert picked.review["daylight_sample"]["interval_minutes"] == 60
+
+    leaking = [
+        f"2026-06-21 {h:02d}:00,{4000 if h == 3 else (6000 if 7 <= h < 18 else 0)}"
+        for h in range(24)
+    ]
+    with_night = analyse_file(
+        read_file("\n".join(["time,kW", *leaking]).encode(), "csv"),
+        {"timestamp_edge": "start"},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert with_night.review["night_zeroed"] == 1
+    assert any(
+        pt["start"].startswith("2026-06-21T00:00:00") and pt["power_mw"] == pytest.approx(4.0)
+        for pt in with_night.review["daylight_sample"]["points"]
+    )
+
+    mixed_unknown_unit = [
+        "Start,End,Generation",
+        "2026-06-21 08:00,2026-06-21 09:00,1000",
+        "2026-06-21 09:00,2026-06-21 10:00,1200",
+        "2026-06-21 10:00,2026-06-21 10:15,1200",
+        "2026-06-21 10:15,2026-06-21 10:30,1200",
+        "2026-06-21 11:00,2026-06-21 12:00,1000",
+    ]
+    mixed_res = analyse_file(
+        read_file("\n".join(mixed_unknown_unit).encode(), "csv"),
+        {},
+        zone=str(ZONE),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+        basis="net_export",
+        capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+        cutoff=datetime(2026, 7, 1, tzinfo=UTC),
+    )
+    assert "unit" in mixed_res.review["questions"]
+    assert "daylight_sample" not in mixed_res.review
+
+
+def test_daylight_sample_preserves_dst_day_bounds_in_berlin() -> None:
+    berlin = ZoneInfo("Europe/Berlin")
+    for day, expected_hours in ((date(2026, 3, 29), 23), (date(2026, 10, 25), 25)):
+        start = datetime(day.year, day.month, day.day, tzinfo=berlin).astimezone(UTC)
+        rows = [
+            f"{(start + timedelta(hours=i)).astimezone(berlin).isoformat()},"
+            f"{5000 if 7 <= (start + timedelta(hours=i)).astimezone(berlin).hour < 17 else 0}"
+            for i in range(expected_hours)
+        ]
+        res = analyse_file(
+            read_file("\n".join(["time,kW", *rows]).encode(), "csv"),
+            {"timestamp_edge": "start"},
+            zone="Europe/Berlin",
+            latitude=52.52,
+            longitude=13.405,
+            basis="net_export",
+            capacities=(Row(1, date(2024, 1, 1), 10, 12),),
+            cutoff=datetime(2026, 11, 1, tzinfo=UTC),
+        )
+        sample = res.review["daylight_sample"]
+        span = datetime.fromisoformat(sample["day_end"]) - datetime.fromisoformat(
+            sample["day_start"]
+        )
+        assert span == timedelta(hours=expected_hours)
+        assert len(sample["points"]) == expected_hours

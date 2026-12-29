@@ -22,6 +22,7 @@ from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.production_import_clock import (
     WARNED_MINUTES,
     TimeShift,
+    daylight_sample,
     time_shift,
 )
 from pyracast.plants.production_import_columns import heading_keys, time_columns
@@ -694,15 +695,45 @@ def analyse_file(  # noqa: C901
         review["refusal_code"] = "no_unit_fits"
         return result
     review.update({"column": option["column"], "file_unit": unit, "timestamp_edge": edge})
-    if review["questions"]:
-        return result
     index = table.columns.index(option["column"])
+    site = Site(zone, latitude, longitude)
+    explicit = last is not None
+    if review["questions"]:
+        preview_unit = unit or option["unit_choices"][0]
+        preview_grouped = _readings(
+            Analysis(), table, written, slots, first, index, tz, preview_unit, cutoff, dated
+        )
+        preview_conditions = day_conditions(
+            meter, {day: dated[day] for day in preview_grouped}, zone, latitude, longitude
+        )
+        preview_edge: Literal["start", "end", ""] = (
+            "" if explicit else cast(Literal["start", "end"], edge or "start")
+        )
+        if sample := daylight_sample(
+            preview_grouped,
+            preview_conditions,
+            zone,
+            explicit=explicit,
+            base_edge=preview_edge,
+            unit_known=bool(unit),
+        ):
+            review["daylight_sample"] = sample
+        return result
     grouped = _readings(result, table, written, slots, first, index, tz, unit, cutoff, dated)
     conditions = day_conditions(
         meter, {day: dated[day] for day in grouped}, zone, latitude, longitude
     )
-    site = Site(zone, latitude, longitude)
+    sample = daylight_sample(
+        grouped,
+        conditions,
+        zone,
+        explicit=explicit,
+        base_edge="" if explicit else cast(Literal["start", "end"], edge),
+        unit_known=True,
+    )
     _clean(result, grouped, conditions, edge, site)
+    if "refusal_code" not in review and sample is not None:
+        review["daylight_sample"] = sample
     result.sensors = [
         series
         for column in (light, fullest_temperature(sensors))
