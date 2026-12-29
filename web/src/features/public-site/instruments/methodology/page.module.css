@@ -729,8 +729,8 @@
     gap: var(--space-3);
 }
 
-.ctaPrimary,
-.ctaSecondary {
+.ctaLinks .ctaPrimary,
+.ctaLinks .ctaSecondary {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -741,12 +741,12 @@
     font-size: 0.96rem;
 }
 
-.ctaPrimary {
+.ctaLinks .ctaPrimary {
     background: var(--forest);
     color: var(--white);
 }
 
-.ctaSecondary {
+.ctaLinks .ctaSecondary {
     border: 1px solid var(--forest);
     color: var(--forest);
     background: var(--paper);

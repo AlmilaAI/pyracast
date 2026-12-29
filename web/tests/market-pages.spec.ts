@@ -96,6 +96,7 @@ test("the language link of a market page opens the English front page", async ({
 test("the Turkish front page leads to the market pages, the English one does not", async ({
     page,
 }) => {
+    test.slow();
     const trTaskPaths = [
         forecastFilePath,
         calculator.path,
@@ -121,9 +122,12 @@ test("the Turkish front page leads to the market pages, the English one does not
                 strip.locator(`a[href="${path}"]`),
                 `${home} -> ${path}`,
             ).toHaveCount(enCount);
-        for (const { path } of [guideIndex, calculator])
+        for (const href of [
+            guideIndex.path,
+            `${guideIndex.path}#hesaplayicilar`,
+        ])
             await expect(
-                page.locator(`header a[href="${path}"]:visible`),
+                page.locator(`header a[href="${href}"]:visible`),
             ).toHaveCount(trCount);
     }
 
@@ -828,28 +832,74 @@ test("guides, index, calculators, sitemap and feed emit complete structured data
     );
 });
 
-test("SiteShell marks only the open page with aria-current, keeps 44px desktop nav links, and links guides once in the TR footer", async ({
+test("SiteShell renders clean flat TR and EN navigation without dropdowns or menu roles", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     const desktopNav = page.locator("header > div > nav");
+
+    await page.goto("/tr/");
+    await expect(page.locator("header nav:visible")).toHaveCount(1);
+    await expect(
+        page.locator(
+            'header [role="menu"], header [role="menubar"], header [role="menuitem"], header > div > nav button',
+        ),
+    ).toHaveCount(0);
+    for (const [name, href] of [
+        ["Nasıl çalışır", "/tr/#how"],
+        ["Hesaplayıcılar", "/tr/rehber/#hesaplayicilar"],
+        ["Rehberler", "/tr/rehber/"],
+        ["İletişim", "/tr/contact/"],
+    ] as const) {
+        await expect(
+            desktopNav.getByRole("link", { name, exact: true }),
+        ).toHaveAttribute("href", href);
+    }
+
+    await page.goto("/");
+    await expect(
+        page.locator(
+            'header [role="menu"], header [role="menubar"], header [role="menuitem"], header > div > nav button',
+        ),
+    ).toHaveCount(0);
+    for (const [name, href] of [
+        ["How it works", "/#how"],
+        ["How we measure", methodologyPath],
+        ["EU 15-min", eu15Path],
+        ["Contact", "/contact/"],
+    ] as const) {
+        await expect(
+            desktopNav.getByRole("link", { name, exact: true }),
+        ).toHaveAttribute("href", href);
+    }
+});
+
+test("SiteShell marks only the open page with aria-current, keeps 44px desktop nav targets, and links discovery pages in footers", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const desktopNav = page.locator("header > div > nav");
+
     const cases: { path: string; activeHref: string | null }[] = [
         { path: "/tr/rehber/", activeHref: "/tr/rehber/" },
-        { path: "/tr/hesapla/kupst/", activeHref: "/tr/hesapla/kupst/" },
+        { path: "/tr/hesapla/kupst/", activeHref: null },
         { path: "/tr/rehber/kgup/", activeHref: null },
         { path: "/tr/contact/", activeHref: "/tr/contact/" },
         { path: "/eu-15min/", activeHref: "/eu-15min/" },
-        { path: "/how-we-measure-forecasts/", activeHref: null },
+        {
+            path: "/how-we-measure-forecasts/",
+            activeHref: "/how-we-measure-forecasts/",
+        },
+        { path: timestampAlignmentPath, activeHref: null },
         { path: "/contact/", activeHref: "/contact/" },
     ];
 
     for (const { path, activeHref } of cases) {
         await page.goto(path);
         const navLinks = desktopNav.locator("a");
-        const count = await navLinks.count();
-        expect(count, path).toBeGreaterThanOrEqual(3);
-        for (let i = 0; i < count; i++) {
+        await expect(navLinks, path).toHaveCount(4);
+        for (let i = 0; i < 4; i++) {
             const box = (await navLinks.nth(i).boundingBox())!;
             expect(
                 box.height,
@@ -873,7 +923,7 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
         }
     }
 
-    // TR public pages include a single footer link to /tr/rehber/; EN pages do not.
+    // TR public pages include a single footer link to /tr/rehber/; EN pages link How we measure, EU 15-min, and The Sunrise Test.
     await page.goto("/tr/");
     const trFooterGuide = page.locator("footer").getByRole("link", {
         name: "Rehberler ve hesaplayıcılar",
@@ -884,6 +934,17 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
 
     await page.goto("/");
     await expect(page.locator('footer a[href="/tr/rehber/"]')).toHaveCount(0);
+    for (const [name, href] of [
+        ["How we measure", methodologyPath],
+        ["EU 15-min", eu15Path],
+        ["Timestamp alignment", timestampAlignmentPath],
+    ] as const) {
+        const footerLink = page
+            .locator("footer")
+            .getByRole("link", { name, exact: true });
+        await expect(footerLink).toHaveCount(1);
+        await expect(footerLink).toHaveAttribute("href", href);
+    }
 });
 
 test("normalizeTurkishSearch folds Turkish diacritics, dotted/dotless I, and combining marks consistently", () => {
