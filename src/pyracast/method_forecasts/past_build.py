@@ -1,19 +1,22 @@
 """The hash of what calculates a forecast: another past belongs to other code."""
 
 import ast
+import json
 import logging
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from hashlib import sha256
 from importlib.metadata import distribution
 from pathlib import Path
 from zoneinfo import TZPATH
 
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+
 from pyracast.log_redact import format_error_summary, summarize_error
 
 _ROOT = Path(__file__).resolve().parents[1]
-# The settings are read through Django, which no import shows.
-_ENTRIES = ("settings.py", "method_forecasts/kept_past.py", "method_forecasts/past_preparation.py")
+_ENTRIES = ("method_forecasts/kept_past.py", "method_forecasts/past_preparation.py")
 
 
 def _module_files(name: str) -> Iterator[Path]:
@@ -44,18 +47,52 @@ def _imported(path: Path) -> Iterator[Path]:
 def calculation_files() -> set[Path]:
     """Every module that the calculation can reach, so that a change of a screen alone keeps the
     pasts, and every file of what was learnt."""
-    waiting = {_ROOT / entry for entry in _ENTRIES}
+    required = {_ROOT / entry for entry in _ENTRIES}
+    waiting = set(required)
     found = set(_ROOT.rglob("*.npz"))
     while waiting:
         path = waiting.pop()
-        if path not in found and path.is_file():
-            found.add(path)
-            waiting.update(_imported(path))
+        if path in found:
+            continue
+        if path not in required and not path.is_file():
+            continue
+        found.add(path)
+        waiting.update(_imported(path))
     return found
+
+
+def _runtime_settings() -> bytes:
+    """Effective Django timezone settings that govern datetime interpretation."""
+    databases = settings.DATABASES
+    if not isinstance(databases, Mapping):
+        raise ValueError("Invalid runtime database settings")
+    default_db = databases["default"]
+    if not isinstance(default_db, Mapping):
+        raise ValueError("Invalid runtime database settings")
+    time_zone = settings.TIME_ZONE
+    use_tz = settings.USE_TZ
+    db_time_zone = default_db.get("TIME_ZONE")
+    if (
+        not isinstance(time_zone, str)
+        or not isinstance(use_tz, bool)
+        or (db_time_zone is not None and not isinstance(db_time_zone, str))
+    ):
+        raise ValueError("Invalid runtime timezone settings")
+    return json.dumps(
+        {
+            "DATABASE_TIME_ZONE": db_time_zone,
+            "TIME_ZONE": time_zone,
+            "USE_TZ": use_tz,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode()
 
 
 def calculation_build() -> bytes:
     digest = sha256(sys.version.encode())
+    digest.update(b"\0settings\0")
+    digest.update(_runtime_settings())
 
     def add(name: str, path: Path) -> None:
         digest.update(name.encode() + b"\0")
@@ -82,7 +119,15 @@ def known_build() -> bytes:
     """Empty where it cannot be read, which leaves every past unused."""
     try:
         return calculation_build()
-    except (OSError, ImportError, SyntaxError, ValueError) as error:
+    except (
+        OSError,
+        ImportError,
+        SyntaxError,
+        ValueError,
+        KeyError,
+        TypeError,
+        ImproperlyConfigured,
+    ) as error:
         logging.getLogger(__name__).error(
             "forecast_build_unavailable %s", format_error_summary(summarize_error(error))
         )

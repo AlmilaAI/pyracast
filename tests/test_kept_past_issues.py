@@ -38,6 +38,7 @@ from pyracast.method_forecasts import (
     issue,
     kept_light,
     kept_past,
+    past_delivery,
     past_preparation,
     past_schedule,
     runtime,
@@ -139,7 +140,7 @@ def _prepare_at_night(monkeypatch: pytest.MonkeyPatch, now: datetime = NIGHT) ->
     )
     assert reserve_background_candidate(candidate, now)
     assert not past_schedule.waiting(now).exists()
-    past_preparation.deliver_past(candidate.job_id)
+    past_delivery.deliver_past(candidate.job_id)
     return KeptPast.objects.get(pk=candidate.job_id)
 
 
@@ -218,7 +219,7 @@ def test_figures_from_the_kept_past_equal_the_full_calculation(
     caplog.clear()
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
     KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=REFERENCE)
-    past_preparation.deliver_past(prepared_row.pk)
+    past_delivery.deliver_past(prepared_row.pk)
     assert sum("past_judge" in message for message in caplog.messages) == 1
     assert kept_past.approved(plant.pk)
 
@@ -289,7 +290,7 @@ def test_a_past_that_is_gone_before_the_publication_leads_to_a_full_calculation(
 
 def _prepare_again(row: KeptPast) -> None:
     KeptPast.objects.filter(pk=row.pk).update(due_at=NIGHT)
-    past_preparation.deliver_past(row.pk)
+    past_delivery.deliver_past(row.pk)
 
 
 def _held() -> dict[bytes, tuple[object, ...]]:
@@ -320,7 +321,7 @@ def test_preparation_stops_for_live_work_and_goes_on_later(
 ) -> None:
     turns = iter([True] * made + [False])
     with monkeypatch.context() as patch:
-        patch.setattr(past_preparation, "may_prepare_past", lambda _: next(turns))
+        patch.setattr(past_delivery, "may_prepare_past", lambda _: next(turns))
         row = _prepare_at_night(patch)
         assert KeptPast.objects.filter(prepared_at__isnull=False).count() == made
         assert row.due_at == NIGHT

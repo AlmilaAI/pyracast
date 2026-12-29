@@ -17,8 +17,7 @@ from pyracast.plants.compared_hours import (
     decimal_interval_values,
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
-from pyracast.plants.day_overlays import Overlays, known_by_day
-from pyracast.plants.false_zeros import without_false_zeros
+from pyracast.plants.day_overlays import Overlays, known_by_day, without_false_zeros
 from pyracast.plants.forecast_selection import (
     ForecastOption,
     ForecastSelection,

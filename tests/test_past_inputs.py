@@ -223,19 +223,109 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
 
 
 @pytest.mark.parametrize(
-    ("touched", "same"), [("navigation.py", True), ("repaired_base.py", False)]
+    ("touched", "same"),
+    [
+        ("settings.py", True),
+        ("platform_admin/navigation.py", True),
+        ("outreach/pack_evidence.py", True),
+        ("method_forecasts/past_delivery.py", True),
+        ("method_forecasts/background_admission.py", True),
+        ("plants/day_overlays.py", True),
+        ("plants/production_import_review.py", True),
+        ("incidents/stop_decisions.py", True),
+        ("metering/jobs.py", True),
+        ("metering/code_state.py", True),
+        ("background/claims.py", True),
+        ("forecast_method/irradiance.py", False),
+        ("forecast_method/weather_selection.py", False),
+        ("shared_correction/repaired_base.py", False),
+        ("shared_correction/last_days.py", False),
+        ("shared_correction/centre_version.py", False),
+        ("shared_correction/open_blend_v7_trees.npz", False),
+        ("method_forecasts/past_codec.py", False),
+        ("method_forecasts/past_inputs.py", False),
+        ("method_forecasts/past_preparation.py", False),
+        ("method_forecasts/kept_past.py", False),
+        ("plants/present_version.py", False),
+        ("plants/false_zeros.py", False),
+        ("plants/measurements.py", False),
+        ("incidents/evidence.py", False),
+        ("plants/capacity.py", False),
+    ],
 )
 def test_a_change_to_the_calculation_alone_changes_the_build(
     monkeypatch: pytest.MonkeyPatch, touched: str, *, same: bool
 ) -> None:
+    target = past_build._ROOT / touched
+    assert target.is_file()
     read = Path.read_bytes
 
     def changed(path: Path) -> bytes:
-        return read(path) + (b"\n" if path.name == touched else b"")
+        return read(path) + (b"\n" if path == target else b"")
 
     assert BUILD
     monkeypatch.setattr(Path, "read_bytes", changed)
     assert (calculation_build() == BUILD) == same
+
+
+def test_only_effective_timezone_settings_change_the_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.conf import settings
+    from django.test import override_settings
+
+    assert BUILD
+    with override_settings(
+        DEFAULT_FROM_EMAIL="other@example.com",
+        SESSION_COOKIE_AGE=1234,
+    ):
+        assert calculation_build() == BUILD
+    with override_settings(TIME_ZONE="Europe/Istanbul"):
+        assert calculation_build() != BUILD
+    with override_settings(USE_TZ=False):
+        assert calculation_build() != BUILD
+    databases = {
+        **settings.DATABASES,
+        "default": {**settings.DATABASES["default"], "TIME_ZONE": "Europe/Istanbul"},
+    }
+    monkeypatch.setattr(
+        past_build,
+        "settings",
+        SimpleNamespace(TIME_ZONE=settings.TIME_ZONE, USE_TZ=settings.USE_TZ, DATABASES=databases),
+    )
+    assert calculation_build() != BUILD
+
+
+def test_build_fails_closed_when_entry_or_settings_are_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.conf import LazySettings, settings
+
+    monkeypatch.setattr(past_build, "_ENTRIES", (*past_build._ENTRIES, "method_forecasts/nope.py"))
+    assert past_build.known_build() == b""
+    monkeypatch.undo()
+
+    monkeypatch.delenv("DJANGO_SETTINGS_MODULE", raising=False)
+    monkeypatch.setattr(past_build, "settings", LazySettings())
+    assert past_build.known_build() == b""
+    monkeypatch.undo()
+
+    monkeypatch.setattr(
+        past_build,
+        "settings",
+        SimpleNamespace(TIME_ZONE=123, USE_TZ=settings.USE_TZ, DATABASES=settings.DATABASES),
+    )
+    assert past_build.known_build() == b""
+
+    for invalid_databases in (None, {"default": None}):
+        monkeypatch.setattr(
+            past_build,
+            "settings",
+            SimpleNamespace(
+                TIME_ZONE=settings.TIME_ZONE, USE_TZ=settings.USE_TZ, DATABASES=invalid_databases
+            ),
+        )
+        assert past_build.known_build() == b""
 
 
 def test_one_changed_bit_stops_its_plant_and_the_operator_can_stop_all(
@@ -351,3 +441,52 @@ def test_trial_may_serve_falls_back_when_approval_table_is_locked() -> None:
     kept_past.approve(kept_past.begin_judge(1))
     with locked(ServiceCursor._meta.db_table):
         assert not kept_past.Trial().may_serve(1)
+
+
+def test_build_scope_preserves_approval_across_unrelated_change_and_invalidates_math_change(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.models import KeptPast
+
+    plant = morning.plant
+    source = PastInputs(_site(morning), TOMORROW, REFERENCE, REFERENCE)
+    fingerprint = source.fingerprint()
+    KeptPast.objects.create(
+        plant=plant,
+        target_date=TOMORROW,
+        prepared_at=REFERENCE,
+        members=b"members",
+        inputs=fingerprint.past,
+        selection=b"selected",
+        build=BUILD,
+        body=b"stored",
+    )
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    assert kept_past.approved(plant.pk)
+
+    read = Path.read_bytes
+
+    def build_after_touch(relative: str) -> bytes:
+        target = past_build._ROOT / relative
+        assert target.is_file()
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                Path, "read_bytes", lambda path: read(path) + (b"\n" if path == target else b"")
+            )
+            return calculation_build()
+
+    unrelated_build = build_after_touch("plants/production_import_review.py")
+    assert unrelated_build == BUILD
+    assert KeptPast.objects.filter(plant=plant, build=unrelated_build).count() == 1
+    assert kept_past.Trial().may_serve(plant.pk)
+
+    math_build = build_after_touch("shared_correction/last_days.py")
+    assert math_build != BUILD
+    with monkeypatch.context() as patch:
+        patch.setattr(kept_past, "BUILD", math_build)
+        patch.setattr(kept_past, "_JUDGED", "past:" + math_build.hex()[:48])
+        patch.setattr(kept_past, "_OPEN", f"past:{math_build.hex()[:32]}:j:")
+        patch.setattr(kept_past, "_DIFFERED", f"past:{math_build.hex()[:32]}:d:")
+        assert not kept_past.approved(plant.pk)
+        assert not kept_past.Trial().may_serve(plant.pk)
+        assert KeptPast.objects.filter(plant=plant, build=math_build).count() == 0

@@ -2,9 +2,9 @@
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from pyracast.incidents.stop_decisions import DAY, ProvenStop, proven_stops
+from pyracast.incidents.evidence import ProvenStop, proven_stops
 from pyracast.openmeteo.satellite import HOUR
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, in_force, local_day
@@ -89,7 +89,7 @@ def _fed_by_panels_alone(installations: Sequence[Row], span: Span, zone: str) ->
         installed = in_force(installations, day)
         if installed is None or installed.storage.present or installed.other_generation.present:
             return False
-        day += DAY
+        day += timedelta(days=1)
     return True
 
 

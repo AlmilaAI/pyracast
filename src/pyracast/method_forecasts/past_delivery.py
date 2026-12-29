@@ -1,0 +1,91 @@
+import logging
+from datetime import datetime, timedelta
+
+from django.db.models import Case, F, Q, Value, When
+from django.db.models.functions import Greatest
+from django.utils import timezone
+
+from pyracast.background.admission import try_admission_lock
+from pyracast.background.deadlines import LEASE
+from pyracast.shared_correction.centre_version import WithheldError
+
+from .background_admission import BackgroundKind, may_claim_background, may_prepare_past
+from .kept_past import ZONE, storage
+from .models import KeptPast
+from .past_preparation import prepare_plant
+from .past_schedule import BETWEEN, DAY, crossed_full_look
+
+logger = logging.getLogger(__name__)
+# A preparation that fails or is cut off leaves the place to the other plants meanwhile.
+_RETRY_AFTER = timedelta(minutes=30)
+
+
+def _claim(pk: int, now: datetime) -> KeptPast | None:
+    with storage():
+        if not try_admission_lock() or not may_claim_background(now, BackgroundKind.KEPT_PAST, pk):
+            return None
+        row = (
+            KeptPast.objects.select_for_update(skip_locked=True)
+            .filter(
+                Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lte=now),
+                pk=pk,
+                due_at__lte=now,
+                target_date=now.astimezone(ZONE).date() + DAY,
+            )
+            .first()
+        )
+        if row:
+            row.lease_expires_at = now + LEASE
+            row.due_at = now + _RETRY_AFTER
+            row.save(update_fields=["lease_expires_at", "due_at"])
+        return row
+
+
+def _release(claimed: KeptPast) -> None:
+    with storage():
+        KeptPast.objects.filter(pk=claimed.pk, lease_expires_at=claimed.lease_expires_at).update(
+            lease_expires_at=None, dispatched_at=None
+        )
+
+
+def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
+    """Clear `due_at` unless a change since the claim has asked for the plant anew."""
+    with storage():
+        if done:
+            ended = timezone.now()
+            next_due = (
+                F("due_at")
+                if crossed_full_look(now, ended)
+                else Greatest(F("due_at"), Value(ended + BETWEEN))
+            )
+            KeptPast.objects.filter(pk=claimed.pk).update(
+                finished_at=ended,
+                due_at=Case(
+                    When(Q(due_at=claimed.due_at) | Q(due_at__isnull=True), then=Value(None)),
+                    default=next_due,
+                ),
+            )
+        else:
+            KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)
+
+
+def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
+    try:
+        done = prepare_plant(claimed.plant_id, now, may_continue=may_prepare_past)
+    except WithheldError:
+        done = True
+    _settle(claimed, now, done=done)
+
+
+def deliver_past(pk: int) -> None:
+    now = timezone.now()
+    try:
+        claimed = _claim(pk, now)
+        if not claimed:
+            return
+        try:
+            _prepare_claimed(claimed, now)
+        finally:
+            _release(claimed)
+    except Exception as error:
+        logger.warning("past_unavailable row=%s reason=%s", pk, type(error).__name__)

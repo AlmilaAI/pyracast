@@ -32,7 +32,7 @@ from pyracast.method_forecasts.morning_schedule import (
     open_morning_opportunities,
 )
 from pyracast.method_forecasts.morning_turns import deliver_in_turn
-from pyracast.method_forecasts.past_preparation import deliver_past
+from pyracast.method_forecasts.past_delivery import deliver_past
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.retrospective_throttle import foreground_projection_ready

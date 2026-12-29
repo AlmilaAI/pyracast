@@ -1,17 +1,29 @@
-from collections.abc import Collection, Mapping
-from datetime import date, datetime
+from collections.abc import Collection, Iterator, Mapping
+from dataclasses import replace
+from datetime import date, datetime, timedelta
 
 from pyracast.local_time import local_day_bounds
+from pyracast.plants.capacity import plant_capacity
+from pyracast.plants.compared_hours import actual_interval_decimal
+from pyracast.plants.false_zeros import false_zero_spans
 from pyracast.plants.incident_forecasts import (
+    FalseZeros,
     IncidentEvidence,
     KnownOutages,
     known_outages,
 )
+from pyracast.plants.intervals import overlaps_any
 from pyracast.plants.meter_outages import meter_outages
-from pyracast.plants.models import Plant
-from pyracast.plants.production import NativeProductionDay, native_production_days, plant_today
+from pyracast.plants.models import ObservationQuality, Plant
+from pyracast.plants.production import (
+    NativeProductionDay,
+    NativeSlot,
+    native_production_days,
+    plant_today,
+)
 from pyracast.stored_data import DamagedStoredDataError
 
+_HOUR = timedelta(hours=1)
 type Overlays = tuple[IncidentEvidence, ...]
 
 
@@ -69,3 +81,49 @@ def answered_outages(
         and slot.effective["quality"] != "invalid"
     )
     return KnownOutages(stops, known.losses, known.orders)
+
+
+def without_false_zeros(
+    plant: Plant,
+    production: Mapping[date, NativeProductionDay],
+    runs: Collection[FalseZeros],
+    overlays: Mapping[date, Overlays],
+) -> Mapping[date, NativeProductionDay]:
+    """The days with every false zero marked invalid, by whole hours as the forecast leaves them
+    out. A recorded outage and a curtailed mark outweigh the answer."""
+    if not runs or not production:
+        return production
+    zone = plant.region.timezone
+    energy = {
+        hour: float(measured)
+        for day, row in production.items()
+        for hour in _hours_of(day, zone)
+        if (measured := actual_interval_decimal(row.slots, hour, hour + _HOUR)[0]) is not None
+    }
+    spans = false_zero_spans(runs, plant_capacity(plant)[1], zone, energy)
+
+    def misread(day: date, slot: NativeSlot) -> bool:
+        day_start, _ = local_day_bounds(day, zone)
+        hour = day_start + (slot.starts_at - day_start) // _HOUR * _HOUR
+        return overlaps_any(spans, hour, max(hour + _HOUR, slot.ends_at)) and not any(
+            row.overlaps(slot.starts_at, slot.ends_at) for row in overlays.get(day, ())
+        )
+
+    return {
+        day: replace(
+            row,
+            slots=tuple(_invalid(slot) if misread(day, slot) else slot for slot in row.slots),
+        )
+        for day, row in production.items()
+    }
+
+
+def _hours_of(day: date, zone: str) -> Iterator[datetime]:
+    start, end = local_day_bounds(day, zone)
+    return (start + index * _HOUR for index in range((end - start) // _HOUR))
+
+
+def _invalid(slot: NativeSlot) -> NativeSlot:
+    if slot.effective is None or slot.effective["quality"] == ObservationQuality.CURTAILED:
+        return slot
+    return replace(slot, effective={**slot.effective, "quality": ObservationQuality.INVALID})
