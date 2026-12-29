@@ -232,8 +232,18 @@ export function ForecastFileStage() {
                             data-testid="sample-forecast-table"
                         >
                             <caption id="sample-table-caption">
-                                Örnek santral · Türkiye saati · Saat başlangıcı
-                                · MWh (00:00–23:00)
+                                <span className={styles.titleGroup}>
+                                    Örnek santral
+                                </span>{" "}
+                                <span className={styles.titleGroup}>
+                                    {"·\u00a0Türkiye saati"}
+                                </span>{" "}
+                                <span className={styles.titleGroup}>
+                                    {"·\u00a0Saat başlangıcı"}
+                                </span>{" "}
+                                <span className={styles.titleGroup}>
+                                    {"·\u00a0MWh (00:00–23:00)"}
+                                </span>
                             </caption>
                             <thead>
                                 <tr>

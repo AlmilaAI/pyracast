@@ -125,8 +125,11 @@ export function Auth({
     const passkeys = useTranslations("Passkeys");
     const passkeySupported = usePasskeySupport();
     const { ended } = useSessionState();
-    const { providers: socialProviders, passkeyLogin: passkeyConfigured } =
-        useSocialProviders();
+    const {
+        providers: socialProviders,
+        passkeyLogin: passkeyConfigured,
+        pending: optionsPending,
+    } = useSocialProviders();
     const locale = useLocale();
     const language = isLanguage(locale) ? locale : "en";
     const initialOutcome =
@@ -154,9 +157,13 @@ export function Auth({
         initialOutcome === "succeeded",
     );
     const [probing, setProbing] = useState(initialProbe);
+    const [holdLaunch, setHoldLaunch] = useState(
+        () => !initialProbe && optionsPending,
+    );
     const [chosenPlant] = useState(readChosenPlant);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const pending = isPending(mode);
+    if (holdLaunch && !optionsPending) setHoldLaunch(false);
     const mfaTypes = flows?.find(
         (flow) => flow.id === "mfa_authenticate",
     )?.types;
@@ -194,6 +201,15 @@ export function Auth({
     useEffect(() => {
         if (refusal) headingRef.current?.focus();
     }, [refusal]);
+
+    // Hold LaunchCard once on initial mount while early sign-in options settle so buttons paint
+    // without CLS; never re-enter after a form is shown, and cap the wait so a stalled config
+    // endpoint never blocks password sign-in.
+    useEffect(() => {
+        if (!holdLaunch) return;
+        const id = setTimeout(() => setHoldLaunch(false), 350);
+        return () => clearTimeout(id);
+    }, [holdLaunch]);
 
     function enter(next: Mode, notice: AuthMessage = "") {
         if (next !== mode) autofill.pause();
@@ -309,7 +325,7 @@ export function Auth({
         };
     }, []);
 
-    if (completing) return <LaunchCard />;
+    if (completing || holdLaunch) return <LaunchCard />;
     const showLoginPasskey = !pending && passkeySupported && passkeyLogin;
     const showEmailDivider =
         (mode === "login" || mode === "register") &&

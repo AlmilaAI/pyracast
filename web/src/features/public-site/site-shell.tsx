@@ -20,12 +20,14 @@ export function SiteShell({
     page = "home",
     languageHref,
     adaptiveSurface = page === "guide" || page === "guideIndex",
+    includeMotion = true,
     children,
 }: {
     language: PublicLanguage;
     page?: PublicPage | "guide";
     languageHref?: string;
     adaptiveSurface?: boolean;
+    includeMotion?: boolean;
     children: ReactNode;
 }) {
     const copy = homeCopy[language];
@@ -61,14 +63,16 @@ export function SiteShell({
             data-page={page}
             data-surface={adaptiveSurface ? "adaptive" : undefined}
         >
-            <link
-                rel="stylesheet"
-                href={
-                    "/solar/motion.css?v=" +
-                    (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
-                }
-                precedence="default"
-            />
+            {includeMotion && (
+                <link
+                    rel="stylesheet"
+                    href={
+                        "/solar/motion.css?v=" +
+                        (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
+                    }
+                    precedence="default"
+                />
+            )}
             <a className={styles.skipLink} href="#main-content">
                 {copy.skip}
             </a>

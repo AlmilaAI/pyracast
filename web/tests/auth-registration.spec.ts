@@ -1522,3 +1522,163 @@ test("pending verification survives failed exit and recovers in a second tab", a
     ).toBeVisible();
     await tab2.close();
 });
+
+test("sign-in screen holds zero CLS when options arrive after session and preloads no public motion stylesheet", async ({
+    page,
+    request,
+}) => {
+    const appHtml = await (await request.get("/app/")).text();
+    expect(appHtml).not.toContain("/solar/motion.css");
+    const homeHtml = await (await request.get("/")).text();
+    expect(homeHtml).toContain("/solar/motion.css");
+
+    await mockApi(page, { anonymous: true });
+    await page.route("**/api/auth/browser/v1/auth/webauthn/login*", (route) =>
+        route.fulfill({
+            json: {
+                status: 200,
+                data: { request_options: { publicKey: { challenge: "AQI" } } },
+            },
+        }),
+    );
+
+    let sessionSettled = Promise.withResolvers<void>();
+    let releaseConfig = Promise.withResolvers<void>();
+    await page.route("**/api/session/", async (route) => {
+        await route.fallback();
+        sessionSettled.resolve();
+    });
+    await page.route("**/api/auth/browser/v1/config", async (route) => {
+        await releaseConfig.promise;
+        await route.fulfill({
+            json: {
+                status: 200,
+                data: {
+                    socialaccount: {
+                        providers: [{ id: "google" }, { id: "microsoft" }],
+                    },
+                    mfa: { passkey_login_enabled: true },
+                },
+            },
+        });
+    });
+    await page.addInitScript(() => {
+        const w = window as unknown as { __cls?: number };
+        w.__cls = 0;
+        new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+                const shift = entry as PerformanceEntry & {
+                    value: number;
+                    hadRecentInput: boolean;
+                };
+                if (!shift.hadRecentInput)
+                    w.__cls = (w.__cls ?? 0) + shift.value;
+            }
+        }).observe({ type: "layout-shift", buffered: true });
+    });
+
+    for (const viewport of [
+        { width: 1440, height: 900 },
+        { width: 390, height: 844 },
+    ]) {
+        sessionSettled = Promise.withResolvers<void>();
+        releaseConfig = Promise.withResolvers<void>();
+        await page.setViewportSize(viewport);
+        const nav = page.goto("/app/");
+        await sessionSettled.promise;
+        // Let the post-session render pass commit before releasing sign-in options.
+        await page.evaluate(
+            () =>
+                new Promise<void>((resolve) =>
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => resolve()),
+                    ),
+                ),
+        );
+        releaseConfig.resolve();
+        await nav;
+        await expect(
+            page.getByRole("button", { name: "Sign in with Google" }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", {
+                name: "Sign in with a passkey",
+                exact: true,
+            }),
+        ).toBeVisible();
+        await page.evaluate(
+            () =>
+                new Promise<void>((resolve) =>
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => resolve()),
+                    ),
+                ),
+        );
+        const cls = await page.evaluate(
+            () => (window as unknown as { __cls?: number }).__cls ?? -1,
+        );
+        expect(cls, `CLS at ${viewport.width}x${viewport.height}`).toBe(0);
+        await expect(
+            page.locator('link[href^="/solar/motion.css"]'),
+        ).toHaveCount(0);
+    }
+
+    // Mobile responsive padding keeps the 360px sign-in screen compact (media query not overridden).
+    await page.setViewportSize({ width: 360, height: 740 });
+    const topPadding = await page
+        .locator(".auth-page")
+        .evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+    expect(topPadding).toBeLessThanOrEqual(16);
+});
+
+test("a late probe completion with pending options never unmounts or clears an already visible sign-in form", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    const probeGate = Promise.withResolvers<void>();
+    const configGate = Promise.withResolvers<void>();
+    await page.route("**/api/auth/browser/v1/auth/session", async (route) => {
+        await probeGate.promise;
+        await route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                data: { flows: [] },
+                meta: { is_authenticated: false },
+            },
+        });
+    });
+    await page.route("**/api/auth/browser/v1/config", async (route) => {
+        await configGate.promise;
+        await route.fulfill({
+            json: {
+                status: 200,
+                data: {
+                    socialaccount: { providers: [{ id: "google" }] },
+                    mfa: { passkey_login_enabled: false },
+                },
+            },
+        });
+    });
+
+    await page.goto("/app/?social_callback=1&error=denied");
+    const email = page.getByLabel("Email", { exact: true });
+    await expect(email).toBeVisible();
+    await email.fill("operator@example.test");
+    await email.focus();
+
+    probeGate.resolve();
+    await expect(
+        page.getByText("Signing in with Google or Microsoft did not complete."),
+    ).toBeVisible();
+    await expect(email).toHaveValue("operator@example.test");
+    expect(await email.evaluate((el) => document.activeElement === el)).toBe(
+        true,
+    );
+
+    configGate.resolve();
+    await expect(
+        page.getByRole("button", { name: "Sign in with Google" }),
+    ).toBeVisible();
+    await expect(email).toHaveValue("operator@example.test");
+});

@@ -10,9 +10,10 @@ export const metadata: Metadata = {
 };
 
 // The root locale here is the visitor's negotiated language, never the requested path, so both languages show.
+// Omit motion.css here: Next.js serializes NotFound into every route's RSC payload, which would otherwise emit an unused preload on /app/.
 export default function NotFound() {
     return (
-        <SiteShell language="en">
+        <SiteShell language="en" includeMotion={false}>
             <main id="main-content" className={styles.legalMain} tabIndex={-1}>
                 <header className={styles.legalHeader} lang="en">
                     <p className={styles.eyebrow}>404</p>

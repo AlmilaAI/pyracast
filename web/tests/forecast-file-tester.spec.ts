@@ -145,6 +145,47 @@ async function inspectLayoutPolish(page: Page) {
             Math.abs(dateFirstRect.top - dateLastRect.top) <= 2,
         );
 
+        // Verify every middot ("·") inside the sample table caption stays on the same line
+        // as the immediately following non-space character (never stranded at a line end).
+        const captionWalker = document.createTreeWalker(
+            caption,
+            NodeFilter.SHOW_TEXT,
+        );
+        const captionNodes: Text[] = [];
+        while (captionWalker.nextNode()) {
+            captionNodes.push(captionWalker.currentNode as Text);
+        }
+        let captionMiddotCount = 0;
+        let captionMiddotsAttached = true;
+        for (let nIdx = 0; nIdx < captionNodes.length; nIdx++) {
+            const node = captionNodes[nIdx]!;
+            for (let i = 0; i < node.data.length; i++) {
+                if (node.data[i] !== "·") continue;
+                captionMiddotCount++;
+                const dotRange = document.createRange();
+                dotRange.setStart(node, i);
+                dotRange.setEnd(node, i + 1);
+                const cDotRect = dotRange.getBoundingClientRect();
+                let nextRect: DOMRect | null = null;
+                for (let k = nIdx; k < captionNodes.length && !nextRect; k++) {
+                    const nextNode = captionNodes[k]!;
+                    const start = k === nIdx ? i + 1 : 0;
+                    for (let j = start; j < nextNode.data.length; j++) {
+                        if (!/\s/.test(nextNode.data[j]!)) {
+                            const r = document.createRange();
+                            r.setStart(nextNode, j);
+                            r.setEnd(nextNode, j + 1);
+                            nextRect = r.getBoundingClientRect();
+                            break;
+                        }
+                    }
+                }
+                if (!nextRect || Math.abs(cDotRect.top - nextRect.top) > 2) {
+                    captionMiddotsAttached = false;
+                }
+            }
+        }
+
         return {
             tableFitsWrap:
                 table.scrollWidth <= wrap.clientWidth + 1 &&
@@ -156,6 +197,8 @@ async function inspectLayoutPolish(page: Page) {
             cardStyles,
             orphanArrows,
             middotAttachedToDate,
+            captionMiddotsAttached:
+                captionMiddotCount > 0 && captionMiddotsAttached,
         };
     });
 }
@@ -660,6 +703,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     }
     expect(desktopLayout.orphanArrows).toEqual([]);
     expect(desktopLayout.middotAttachedToDate).toBe(true);
+    expect(desktopLayout.captionMiddotsAttached).toBe(true);
 
     // Zero CSP violations, zero horizontal overflow, zero axe violations at 1440x900.
     const cspViolations = await page.evaluate(
@@ -874,6 +918,7 @@ test.describe("mobile 390x844 ergonomics and reduced-motion", () => {
         }
         expect(mobileLayout.orphanArrows).toEqual([]);
         expect(mobileLayout.middotAttachedToDate).toBe(true);
+        expect(mobileLayout.captionMiddotsAttached).toBe(true);
 
         // Every stage button and action link meets >= 48x48 touch target dimensions,
         // decorative sparkline column is hidden at <= 480px, and buttons align cleanly.

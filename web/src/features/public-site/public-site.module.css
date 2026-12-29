@@ -135,10 +135,13 @@
     padding: 0 var(--space-4);
     border-radius: 6px;
 }
+.login,
 .language {
-    font-size: 0.85rem;
     min-width: 44px;
     justify-content: center;
+}
+.language {
+    font-size: 0.85rem;
 }
 .mobile {
     display: none;
