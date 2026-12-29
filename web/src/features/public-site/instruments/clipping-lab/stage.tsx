@@ -622,7 +622,9 @@ function StageBSection({
                         aria-pressed={producedMwh === mwh}
                         onClick={() => onProducedChange(mwh)}
                     >
-                        {mwh === 9.2 ? "9,2 MWh (%8 sınır)" : formatMwhOne(mwh)}
+                        {Math.abs(mwh - 9.2) < 1e-6
+                            ? "9,2 MWh (%8 sınır)"
+                            : formatMwhOne(mwh)}
                     </button>
                 ))}
             </div>
