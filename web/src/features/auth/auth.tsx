@@ -96,13 +96,14 @@ function readChosenPlant(): { eic: string; name?: string } | undefined {
         for (let i = 0; i < 15; i++) w += a.indexOf(c[i]!) * (16 - i);
         return c[15] === a[36 - ((w - 1) % 37)] ? c : undefined;
     };
-    const q = valid(new URLSearchParams(window.location.search).get("plant"));
+    const q = valid(new URLSearchParams(location.search).get("plant"));
+    const key = "pyracast.chosenPlant";
     try {
-        const s = window.sessionStorage;
-        const stored = s.getItem("pyracast.chosenPlant");
-        const name = s.getItem("pyracast.chosenPlantName") ?? undefined;
+        const stored = sessionStorage.getItem(key);
+        const name = sessionStorage.getItem(`${key}Name`) ?? undefined;
         if (q) {
-            s.setItem("pyracast.chosenPlant", q);
+            sessionStorage.setItem(key, q);
+            if (stored !== q) sessionStorage.removeItem(`${key}Name`);
             return { eic: q, name: stored === q ? name : undefined };
         }
         const eic = valid(stored);
@@ -128,14 +129,12 @@ export function Auth({
         useSocialProviders();
     const locale = useLocale();
     const language = isLanguage(locale) ? locale : "en";
+    const initialOutcome =
+        typeof window === "undefined" ? "none" : callbackOutcome();
+    const initialProbe = initialOutcome !== "none" || hasPendingAuth();
     const [mode, setMode] = useState<Mode>(initialMode);
     const [message, setMessage] = useState<AuthMessage>(() =>
-        typeof window !== "undefined" &&
-        callbackOutcome() === "none" &&
-        !hasPendingAuth() &&
-        takePasswordChanged()
-            ? "passwordChanged"
-            : "",
+        !initialProbe && takePasswordChanged() ? "passwordChanged" : "",
     );
     const social = useTranslations("SocialAuth");
     const bootRef = useRef<{
@@ -152,8 +151,9 @@ export function Auth({
     const [refusal, setRefusal] = useState<Refusal | null>(null);
     const [flows, setFlows] = useState<AuthData["flows"]>();
     const [completing, setCompleting] = useState(
-        () => callbackOutcome() === "succeeded",
+        initialOutcome === "succeeded",
     );
+    const [probing, setProbing] = useState(initialProbe);
     const [chosenPlant] = useState(readChosenPlant);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const pending = isPending(mode);
@@ -169,7 +169,7 @@ export function Auth({
         (passkeyConfigured ||
             Boolean(flows?.some((flow) => flow.id === "mfa_login_webauthn")));
     const autofill = usePasskeyAutofill(
-        Boolean(passkeySupported && passkeyLogin && !completing),
+        Boolean(passkeySupported && passkeyLogin && !completing && !probing),
         finish,
     );
 
@@ -205,9 +205,9 @@ export function Auth({
     }
 
     async function leave() {
+        await signOut();
         forgetProviderLanding();
         setPendingAuth(false);
-        await signOut();
         setAddress("");
         enter("login");
     }
@@ -244,7 +244,8 @@ export function Auth({
                 shouldProbe: outcome !== "none" || hasPendingAuth(),
                 completion: completeProviderReturn(outcome),
             };
-            if (outcome !== "none")
+            if (outcome !== "none") {
+                setPendingAuth(true);
                 window.history.replaceState(
                     window.history.state,
                     "",
@@ -253,6 +254,7 @@ export function Auth({
                         callbackParams,
                     ),
                 );
+            }
         }
         const { callbackError, shouldProbe, completion } = bootRef.current;
         if (!shouldProbe) return;
@@ -274,6 +276,7 @@ export function Auth({
                 setPendingAuth(Boolean(next));
                 if (!continuesProviderReturn(next)) forgetProviderLanding();
                 setCompleting(false);
+                setProbing(false);
                 if (next === "socialSignup") {
                     authRequest<{ email?: { email: string }[] }>(
                         "auth/provider/signup",
@@ -299,6 +302,7 @@ export function Auth({
                 if (!active) return;
                 setSocialError(callbackError || refused);
                 setCompleting(false);
+                setProbing(false);
             });
         return () => {
             active = false;

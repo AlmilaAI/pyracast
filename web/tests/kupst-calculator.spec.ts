@@ -667,4 +667,55 @@ test("2-column paste, sample 24h fill, night price guard, hero imbalance link an
     ).join("\n");
     await sheet.fill(nightNonZero);
     await expect(sheet).toHaveAccessibleDescription(/08:00–17:00/);
+
+    // 4-column paste WITH header + 24 rows succeeds (no false tooManyRows).
+    const fourWithHeader = [
+        "Plan;Üretim;PTF;SMF",
+        ...Array.from({ length: 24 }, (_, h) =>
+            h === 13 ? "10;8;600;400" : "0;0;750;750",
+        ),
+    ].join("\n");
+    await sheet.fill(fourWithHeader);
+    await expect(result(page)).toHaveText(/^45,00\sTL$/);
+
+    // 2-column Turkish uppercase header succeeds; reversed/unrelated 2-col headers are rejected.
+    await sheet.fill("PLAN;ÜRETİM\n10;8");
+    await expect(sheet).toHaveAttribute("aria-invalid", "false");
+    for (const bad of [
+        "Saat;Üretim\n13;8",
+        "Üretim;Plan\n8;10",
+        "PTF;SMF\n3455;3455",
+    ]) {
+        await sheet.fill(bad);
+        await expect(sheet, bad).toHaveAttribute("aria-invalid", "true");
+    }
+
+    // Zero-KÜPST day (10;10 at hour 13 and unlicensed plant sample fill) never crashes.
+    const zeroDay = Array.from({ length: 24 }, (_, h) =>
+        h === 13 ? "10;10" : "0;0",
+    ).join("\n");
+    await sheet.fill(zeroDay);
+    await expect(result(page)).toHaveText(/^0,00\sTL$/);
+
+    // Date change re-prices 2-column sheet (15 Nov 149,53 TL -> 1 Nov 207,32 TL) and preserves deficit direction at equal PTF=SMF.
+    const hour14Only = Array.from({ length: 24 }, (_, h) =>
+        h === 14 ? "10;8" : "0;0",
+    ).join("\n");
+    await sheet.fill(hour14Only);
+    await expect(result(page)).toHaveText(/^149,53\sTL$/);
+    await fold(page, settings);
+    await instrument(page).getByLabel("Tarih").fill("2026-11-01");
+    await expect(result(page)).toHaveText(/^207,32\sTL$/);
+    await expect(heroLink).toHaveAttribute("href", /direction=deficit/);
+
+    // Out-of-range PTF (4501) hides hero imbalance link instead of emitting a broken link.
+    await field(page, "PTF (TL/MWh)").fill("4501");
+    await expect(heroLink).toHaveCount(0);
+
+    // Unlicensed plant + sample 24h fill does not crash.
+    await instrument(page)
+        .locator('select[name="plantKind"]')
+        .selectOption("unlicensedDistribution");
+    await page.getByRole("button", { name: "Örnek 24 saat doldur" }).click();
+    await expect(result(page)).toHaveText(/^0,00\sTL$/);
 });

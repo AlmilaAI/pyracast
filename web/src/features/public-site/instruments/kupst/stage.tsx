@@ -204,18 +204,14 @@ function Ask() {
                     )}
                 </p>
             </div>
-            {view.whole &&
-                view.priced &&
-                !view.plant.kind.startsWith("unlicensed") && (
-                    <a
-                        className={styles.heroImbalance}
-                        href={
-                            imbalancePath + caseFragment(imbalanceFields(view))
-                        }
-                    >
-                        Bu saatin dengesizliğini hesapla →
-                    </a>
-                )}
+            {view.canOpenImbalance && (
+                <a
+                    className={styles.heroImbalance}
+                    href={imbalancePath + caseFragment(imbalanceFields(view))}
+                >
+                    Bu saatin dengesizliğini hesapla →
+                </a>
+            )}
         </div>
     );
 }
@@ -346,11 +342,6 @@ function OwnDay() {
     const { kind } = view.plant;
     const [text, setText] = useState("");
     const [problem, setProblem] = useState<string>();
-    const [priceSource, setPriceSource] = useState<
-        | { kind: "day"; day: string }
-        | { kind: "hour"; day: string; label: string }
-        | null
-    >(null);
     const charges =
         view.show === "sheet"
             ? view.charges.flatMap((charge, id) =>
@@ -361,7 +352,6 @@ function OwnDay() {
         setText(value);
         if (!value) {
             setProblem(undefined);
-            setPriceSource(null);
             return;
         }
         const day = readPasteDay(value, kind, {
@@ -379,31 +369,37 @@ function OwnDay() {
                     ? pasteProblems[day.problem as keyof typeof pasteProblems]
                     : copy.problems[day.problem as keyof typeof copy.problems];
             setProblem((day.row ? `${day.row}. satır: ` : "") + msg);
-            setPriceSource(null);
             return;
         }
         setProblem(undefined);
-        setPriceSource(
-            day.priceSource === "day"
-                ? { kind: "day", day: view.day }
-                : day.priceSource === "hour"
-                  ? {
-                        kind: "hour",
-                        day: view.day,
-                        label:
-                            view.show === "sheet"
-                                ? hourSpan(view.picked)
-                                : view.label,
-                    }
-                  : null,
-        );
         const costs = day.hours.map(
             (hour) => kupstOfHour(hour, view.rules).amount,
+        );
+        const max = Math.max(...costs);
+        const firstActive = day.hours.findIndex(
+            (h) => h.planMwh !== 0 || h.producedMwh !== 0,
         );
         act({
             type: "paste",
             hours: day.hours,
-            index: costs.indexOf(Math.max(...costs)),
+            index:
+                max > 0
+                    ? costs.indexOf(max)
+                    : firstActive >= 0
+                      ? firstActive
+                      : 0,
+            priceSource: day.priceSource,
+            sourceHour:
+                day.priceSource === "hour"
+                    ? {
+                          hour: view.picked,
+                          label:
+                              view.show === "sheet"
+                                  ? hourSpan(view.picked)
+                                  : view.label,
+                          direction: view.direction,
+                      }
+                    : undefined,
         });
     }
     return (
@@ -436,21 +432,23 @@ function OwnDay() {
                         />
                     )}
                 </Labelled>
-                {priceSource?.kind === "day" && (
+                {view.sheetPriceSource === "day" && view.priced && (
                     <p className={styles.priceSourceNote} role="status">
-                        PTF ve SMF, {formatDay("tr", priceSource.day)} gününün
+                        PTF ve SMF, {formatDay("tr", view.day)} gününün
                         08:00–17:00 kayıtlarından alındı. Kendi fiyatlarınızı
                         kullanmak için 3. ve 4. sütuna PTF ve SMF ekleyin.
                     </p>
                 )}
-                {priceSource?.kind === "hour" && (
-                    <p className={styles.priceSourceNote} role="status">
-                        Tüm satırlarda {formatDay("tr", priceSource.day)},{" "}
-                        {priceSource.label} saatinin PTF ve SMF değerleri
-                        kullanıldı. Her saate kendi fiyatını vermek için 3. ve
-                        4. sütuna PTF ve SMF ekleyin.
-                    </p>
-                )}
+                {view.sheetPriceSource === "hour" &&
+                    view.priced &&
+                    view.sheetSourceLabel && (
+                        <p className={styles.priceSourceNote} role="status">
+                            Tüm satırlarda {formatDay("tr", view.day)},{" "}
+                            {view.sheetSourceLabel} saatinin PTF ve SMF
+                            değerleri kullanıldı. Her saate kendi fiyatını
+                            vermek için 3. ve 4. sütuna PTF ve SMF ekleyin.
+                        </p>
+                    )}
                 {view.show === "sheet" && (
                     <>
                         <ul className={styles.charges}>

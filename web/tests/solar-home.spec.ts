@@ -553,12 +553,15 @@ test("nighttime first-visit sweep paused by scroll keeps canvas sky and data-nig
             return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
         });
 
-    // Wait briefly so the first-visit sweep advances into daytime, then scroll past the hero.
-    await page.waitForTimeout(350);
+    // Wait until the first-visit sweep actually enters daytime (data-night="false"),
+    // then scroll away so the observer pauses the sweep and snaps back to nighttime.
+    await expect(canvas).toHaveAttribute("data-night", "false");
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(200);
-    await page.evaluate(() => window.scrollTo(0, 0));
 
+    // Even BEFORE scrolling back to the hero, canvas polarity and painted sky must both be night.
+    await expect(canvas).toHaveAttribute("data-night", "true");
+    await expect.poll(sampleSkyLuminance).toBeLessThan(80);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(canvas).toHaveAttribute("data-night", "true");
     await expect.poll(sampleSkyLuminance).toBeLessThan(80);
 

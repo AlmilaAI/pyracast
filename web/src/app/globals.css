@@ -2462,8 +2462,6 @@ details details {
     top: 48px;
     left: 56px;
 }
-.auth-story h1,
-.auth-story h2,
 .auth-story .auth-story-headline {
     max-width: 9.5em;
     margin-bottom: var(--space-6);
@@ -2492,8 +2490,7 @@ details details {
     min-width: 0;
     padding: var(--space-8) var(--space-12);
 }
-.auth-form-panel h1,
-.auth-form-panel h2 {
+.auth-form-panel h1 {
     margin-bottom: var(--space-1-5);
     font-size: 28px;
 }
@@ -2792,8 +2789,7 @@ details details {
         position: static;
         margin-bottom: var(--space-8);
     }
-    .auth-story h1,
-    .auth-story h2 {
+    .auth-story .auth-story-headline {
         max-width: 16em;
         margin-bottom: var(--space-4);
         font-size: 36px;
@@ -2886,19 +2882,13 @@ details details {
     .auth-layout {
         border-radius: 18px;
     }
-    .auth-story {
-        padding: var(--space-4) var(--space-5);
-    }
     .auth-form-panel {
         padding: var(--space-6) var(--space-5);
     }
-    .auth-story h1,
-    .auth-story h2,
     .auth-story .auth-story-headline {
         font-size: 32px;
     }
-    .auth-form-panel h1,
-    .auth-form-panel h2 {
+    .auth-form-panel h1 {
         font-size: 27px;
     }
     .auth-mode-nav {

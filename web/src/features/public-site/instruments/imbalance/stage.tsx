@@ -99,8 +99,8 @@ export function Stage(props: StageProps) {
                             {!view.yearDelta
                                 ? view.is2027
                                     ? "2026 ile aynı"
-                                    : "2027'de de aynı"
-                                : `${view.is2027 ? "2026'ya göre " : "2027'de fark: "}${view.yearDelta > 0 ? "+" : "−"}${lira(Math.abs(view.yearDelta))}`}
+                                    : "2027'de de aynı (kesinleşmedi)"
+                                : `${view.is2027 ? "2026'ya göre " : "2027'de fark: "}${view.yearDelta > 0 ? "+" : "−"}${lira(Math.abs(view.yearDelta))}${view.is2027 ? "" : " (kesinleşmedi)"}`}
                         </span>
                     </div>
                 )}

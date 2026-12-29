@@ -39,7 +39,7 @@ async function loginFlows(
     const hasPending = flows.some((flow) => flow.is_pending);
     if (hasPending) {
         await page.addInitScript(() =>
-            sessionStorage.setItem("pyracast.pendingAuth", "1"),
+            localStorage.setItem("pyracast.pendingAuth", String(Date.now())),
         );
     }
     await page.route(`${base}/config`, (route) =>

@@ -98,7 +98,7 @@ export default function AuthFields({
                     maxLength={1024}
                     required
                     onChange={(event) =>
-                        setPasswordLength(event.target.value.length)
+                        setPasswordLength(Array.from(event.target.value).length)
                     }
                 />
             )}

@@ -26,31 +26,38 @@ export function isPending(mode: Mode): mode is PendingMode {
     );
 }
 
+const PENDING_FLOWS: Record<string, Mode> = {
+    provider_signup: "socialSignup",
+    verify_email: "verify",
+    mfa_authenticate: "mfa",
+    password_reset_by_code: "reset",
+};
+
 export function modeForPendingFlow(result: AuthResult): Mode | undefined {
-    const pending = result.data?.flows?.find((flow) => flow.is_pending)?.id;
-    return pending === "provider_signup"
-        ? "socialSignup"
-        : pending === "verify_email"
-          ? "verify"
-          : pending === "mfa_authenticate"
-            ? "mfa"
-            : pending === "password_reset_by_code"
-              ? "reset"
-              : undefined;
+    const id = result.data?.flows?.find((flow) => flow.is_pending)?.id;
+    return id ? PENDING_FLOWS[id] : undefined;
 }
 
+const PENDING_KEY = "pyracast.pendingAuth";
+let pendingMemory = false;
+
 export function hasPendingAuth() {
+    if (pendingMemory) return true;
     try {
-        return sessionStorage.getItem("pyracast.pendingAuth") === "1";
+        const raw = Number(localStorage.getItem(PENDING_KEY));
+        if (raw > 0 && Date.now() - raw < 1_800_000) return true;
+        if (raw) localStorage.removeItem(PENDING_KEY);
     } catch {
-        return false;
+        // Storage blocked; rely on in-memory flag.
     }
+    return false;
 }
 
 export function setPendingAuth(pending: boolean) {
+    pendingMemory = pending;
     try {
-        if (pending) sessionStorage.setItem("pyracast.pendingAuth", "1");
-        else sessionStorage.removeItem("pyracast.pendingAuth");
+        if (pending) localStorage.setItem(PENDING_KEY, String(Date.now()));
+        else localStorage.removeItem(PENDING_KEY);
     } catch {
         return;
     }
@@ -58,9 +65,8 @@ export function setPendingAuth(pending: boolean) {
 
 export function takePasswordChanged() {
     try {
-        if (!window.sessionStorage.getItem("pyracast.passwordChanged"))
-            return false;
-        window.sessionStorage.removeItem("pyracast.passwordChanged");
+        if (!sessionStorage.getItem("pyracast.passwordChanged")) return false;
+        sessionStorage.removeItem("pyracast.passwordChanged");
         return true;
     } catch {
         return false;

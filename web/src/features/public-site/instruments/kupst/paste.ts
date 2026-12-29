@@ -32,7 +32,25 @@ const cellsOf = (line: string) =>
         ? line.split(/[\t;]/).map((c) => c.trim())
         : line.trim().split(/\s+/);
 
-const headerTerm = /plan|üretim|kgüp|beklenen|net|ptf|smf|fiyat|mwh|tl|saat/i;
+const planHead = /plan|kgüp|beklenen|tahmin/;
+const prodHead = /üretim|gerçekleşen|net|çekiş/;
+const priceHead = /ptf|smf|fiyat|saat/;
+
+function isTwoColumnHeader(line: string): boolean {
+    if (/\d/.test(line)) return false;
+    const c = cellsOf(line);
+    if (c.length !== 2) return false;
+    const a = c[0]!.toLocaleLowerCase("tr-TR");
+    const b = c[1]!.toLocaleLowerCase("tr-TR");
+    return (
+        planHead.test(a) &&
+        !prodHead.test(a) &&
+        !priceHead.test(a) &&
+        prodHead.test(b) &&
+        !planHead.test(b) &&
+        !priceHead.test(b)
+    );
+}
 
 function readTwoColumnDay(
     rows: string[],
@@ -41,6 +59,8 @@ function readTwoColumnDay(
 ):
     | { hours: Hour[]; priceSource: "day" | "hour" }
     | { problem: PasteProblem; row?: number } {
+    if (!rows.length) return { problem: "missing" };
+    if (rows.length > 24) return { problem: "tooManyRows" };
     const full = rows.length === 24;
     const byHour = new Map(fallback.day?.map((e) => [e.hour, e]));
     if ((full && !byHour.size) || (!full && !fallback.hour))
@@ -85,17 +105,14 @@ export function readPasteDay(
         .replace(/(?:\r?\n)+$/, "")
         .split(/\r?\n/)
         .filter((l) => l.trim() !== "" || /[\t;]/.test(l));
-    const head = lines[0];
-    const headCells = head && !/\d/.test(head) ? cellsOf(head) : null;
-    const twoHeader =
-        headCells?.length === 2 &&
-        headCells.every((c) => /\p{L}/u.test(c)) &&
-        headCells.filter((c) => headerTerm.test(c)).length >= 2;
-    const rows = twoHeader ? lines.slice(1) : lines;
-    if (!rows.length) return { problem: "missing" };
-    if (rows.length > 24) return { problem: "tooManyRows" };
-    if (twoHeader || cellsOf(rows[0]!).length === 2)
-        return readTwoColumnDay(rows, kind, fallback);
+    if (!lines.length) return { problem: "missing" };
+    const twoHeader = isTwoColumnHeader(lines[0]!);
+    if (twoHeader || cellsOf(lines[0]!).length === 2)
+        return readTwoColumnDay(
+            twoHeader ? lines.slice(1) : lines,
+            kind,
+            fallback,
+        );
     const four = readDay(text, kind);
     return "problem" in four && four.problem === "fourColumns"
         ? { ...four, problem: "twoOrFourColumns" }

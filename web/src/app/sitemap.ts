@@ -18,19 +18,19 @@ export default function sitemap(): MetadataRoute.Sitemap {
         articles,
         marketPages.guideIndex.updated,
     );
-    const legalLatest = (language: (typeof languages)[number]) =>
+    const homeUpdated = (language: (typeof languages)[number]) =>
         publicPages
             .filter((page) => page !== "home")
             .map((page) => legalCopy(language, page).updated)
             .reduce(
                 (latest, value) => (value > latest ? value : latest),
-                indexUpdated,
+                language === "tr" ? indexUpdated : "",
             );
     const translated = publicPages.flatMap((page) =>
         languages.map((language) => ({
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
-                ? { lastModified: legalLatest(language) }
+                ? { lastModified: homeUpdated(language) }
                 : { lastModified: legalCopy(language, page).updated }),
             alternates: {
                 languages: {
