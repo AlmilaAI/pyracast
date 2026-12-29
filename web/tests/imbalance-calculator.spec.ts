@@ -523,6 +523,7 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     ]) {
         await page.goto(broken);
         await page.reload();
+        await expect(made(page)).toBeEditable();
         await expect(made(page)).toHaveValue("8");
         await expect(loss(page)).toHaveText(lira("1.884"));
     }
