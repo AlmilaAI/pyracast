@@ -382,7 +382,7 @@ test("the not-found links follow the address inside the not-found document", asy
     const links = notFoundLinks(page);
     await expect(links.english).toHaveText("Go to the app");
     await expect(links.english).toHaveAttribute("href", "/app/");
-    await expect(links.turkish).toHaveText("Uygulamaya git");
+    await expect(links.turkish).toHaveText(["Uygulamaya git"]);
     await expect(links.turkish).toHaveAttribute("href", "/app/");
     await page.evaluate(() => {
         Object.assign(window, { notFoundDocument: true });
@@ -390,14 +390,18 @@ test("the not-found links follow the address inside the not-found document", asy
     });
     await expect(links.english).toHaveText("Go to the homepage");
     await expect(links.english).toHaveAttribute("href", "/");
-    await expect(links.turkish).toHaveText("Ana sayfaya git");
-    await expect(links.turkish).toHaveAttribute("href", "/tr/");
+    await expect(links.turkish).toHaveText([
+        "Ana sayfaya git",
+        "Rehberler ve hesaplayıcılar",
+    ]);
+    await expect(links.turkish.nth(0)).toHaveAttribute("href", "/tr/");
+    await expect(links.turkish.nth(1)).toHaveAttribute("href", "/tr/rehber/");
     await page.evaluate(() =>
         window.history.replaceState(null, "", "/app/typo/"),
     );
     await expect(links.english).toHaveText("Go to the app");
     await expect(links.english).toHaveAttribute("href", "/app/");
-    await expect(links.turkish).toHaveText("Uygulamaya git");
+    await expect(links.turkish).toHaveText(["Uygulamaya git"]);
     await expect(links.turkish).toHaveAttribute("href", "/app/");
     await expect(
         page.getByRole("heading", { name: "Page not found", exact: true }),
