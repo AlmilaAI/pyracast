@@ -105,13 +105,23 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
     purged = trash.purge_expired(NOW + trash.RETENTION)
     assert purged == {"regions": 1, "plants": 1}
 
-    records = [record for record in caplog.records if record.msg.startswith("trash_purged")]
-    assert [record.getMessage() for record in records] == [
-        f"trash_purged kind=region region_id={system.region.pk} tenant_id={system.tenant.pk} "
-        f"deleted_at={NOW.isoformat()} plant_ids=[{plant.pk}]"
+    records = [
+        record
+        for record in caplog.records
+        if isinstance(record.msg, dict) and record.msg.get("event") == "trash_purged"
+    ]
+    assert [record.msg for record in records] == [
+        {
+            "event": "trash_purged",
+            "kind": "region",
+            "region_id": system.region.pk,
+            "tenant_id": system.tenant.pk,
+            "deleted_at": NOW.isoformat(),
+            "plant_ids": [plant.pk],
+        }
     ]
     assert records[0].levelno == logging.INFO
-    text = records[0].getMessage()
+    text = str(records[0].msg)
     for private in ("Secret Valley", "Hidden Farm", "12.345678", "98.765432", "customer"):
         assert private not in text
 
@@ -127,7 +137,11 @@ def test_a_purge_that_runs_out_of_budget_logs_nothing_until_the_region_is_gone(
     trash.purge_expired(NOW + trash.RETENTION)
 
     assert Region.objects.filter(pk=system.region.pk).exists()
-    assert not [record for record in caplog.records if record.msg.startswith("trash_purged")]
+    assert not [
+        record
+        for record in caplog.records
+        if isinstance(record.msg, dict) and record.msg.get("event") == "trash_purged"
+    ]
 
 
 def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
@@ -146,10 +160,18 @@ def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
     assert len(reports) > 1
     assert reports[-1] == {"regions": 1, "plants": 1}
     assert [
-        record.getMessage() for record in caplog.records if record.msg.startswith("trash_")
+        record.msg
+        for record in caplog.records
+        if isinstance(record.msg, dict) and str(record.msg.get("event", "")).startswith("trash_")
     ] == [
-        f"trash_purged kind=region region_id={system.region.pk} tenant_id={system.tenant.pk} "
-        f"deleted_at={NOW.isoformat()} plant_ids=[{plant.pk}]"
+        {
+            "event": "trash_purged",
+            "kind": "region",
+            "region_id": system.region.pk,
+            "tenant_id": system.tenant.pk,
+            "deleted_at": NOW.isoformat(),
+            "plant_ids": [plant.pk],
+        }
     ]
 
 

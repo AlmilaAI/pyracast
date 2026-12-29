@@ -25,6 +25,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "irradiance",
         "languages",
         "local_time",
+        "log_context",
         "log_lines",
         "log_redact",
         "outage_engine",

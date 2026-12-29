@@ -1,25 +1,46 @@
 import copy
+import datetime as dt
 import io
+import json
 import logging
 import logging.config
+import math
 import re
 import sys
 import threading
 from collections.abc import Buffer, Callable
 from pathlib import Path
 from runpy import run_path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
+import structlog
 from django.conf import settings
 
 import pyracast.settings as project_settings
-from pyracast.log_lines import CONTINUATION, gunicorn_logging, one_record
+from pyracast.log_context import bind_context, clear_context
+from pyracast.log_lines import (
+    CONTINUATION,
+    PIECE_BYTES,
+    StructuredLineFormatter,
+    _excepthook,
+    _threading_excepthook,
+    configure,
+    fit_json_budget,
+    gunicorn_logging,
+    one_record,
+)
 
 # The deployed bound: a pipe keeps a write of at most PIPE_BUF bytes whole (4096 on Linux).
 PIPE_BUF = 4096
 # 2, 3, 4 and 1 bytes a character in UTF-8.
 FILLER = "ğ€😀a"
+HEADER_BODY = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} "
+    r"[A-Z]+ [A-Za-z0-9_.-]+ (\{.*\})$"
+)
 
 
 class RecordingRaw(io.RawIOBase):
@@ -83,6 +104,14 @@ def deployed_handler(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     return configured_handler(settings.LOGGING, name)
 
 
+def _parse_line(line: str) -> dict[str, Any]:
+    match = HEADER_BODY.fullmatch(line)
+    assert match is not None, line
+    parsed = json.loads(match.group(1))
+    assert isinstance(parsed, dict)
+    return parsed
+
+
 def test_every_line_after_the_first_of_a_record_is_indented() -> None:
     assert one_record("start\r\nsecond\rthird\n") == (
         f"start\n{CONTINUATION}second\n{CONTINUATION}third\n{CONTINUATION}"
@@ -132,7 +161,13 @@ def test_every_line_of_a_record_is_its_own_write_call_of_at_most_4096_bytes(
     deployed.close()
 
     lines = deployed.format(record).split("\n")
-    assert len(lines) > 4
+    if handler.startswith("security"):
+        assert len(lines) > 4
+    else:
+        assert len(lines) == 1
+        parsed = _parse_line(lines[0])
+        assert parsed["truncated"] is True
+        assert next(iter(parsed)) == "event"
     assert raw.calls == [
         b"unflushed text of another writer",
         *((line + line_break).encode() for line in lines),
@@ -140,10 +175,10 @@ def test_every_line_of_a_record_is_its_own_write_call_of_at_most_4096_bytes(
     assert max(len(call) for call in raw.calls) <= PIPE_BUF
 
 
-def warning(message: str) -> logging.LogRecord:
+def warning(message: str, *, name: str = "pyracast.forecasts") -> logging.LogRecord:
     return logging.makeLogRecord(
         {
-            "name": "pyracast.forecasts",
+            "name": name,
             "levelno": logging.WARNING,
             "levelname": "WARNING",
             "msg": message,
@@ -163,6 +198,45 @@ def test_the_security_handler_opens_its_path_with_the_first_record(
     assert (tmp_path / "container-stream").read_text(encoding="utf-8") == (
         deployed.format(record) + "\n"
     )
+
+
+def test_pyracast_security_stays_byte_for_byte_identical_and_ignores_contextvars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deployed = deployed_handler("security", tmp_path, monkeypatch)
+    assert isinstance(deployed, logging.StreamHandler)
+    raw = RecordingRaw()
+    target = STREAMS["buffered"][0](raw)
+    deployed.setStream(target)
+    clear_context()
+    bind_context(request_id="req-should-not-leak", tenant_id=99)
+    try:
+        payload = json.dumps(
+            {"event": "login_locked", "client_ip": "203.0.113.7", "user_id": None},
+            sort_keys=True,
+        )
+        record = logging.makeLogRecord(
+            {
+                "name": "pyracast.security",
+                "levelno": logging.INFO,
+                "levelname": "INFO",
+                "msg": "%s",
+                "args": (payload,),
+            }
+        )
+        deployed.handle(record)
+        deployed.close()
+    finally:
+        clear_context()
+
+    (call,) = raw.calls
+    line = call.decode("utf-8").rstrip("\n")
+    assert line.endswith(
+        ' INFO pyracast.security {"client_ip": "203.0.113.7", "event": "login_locked", '
+        '"user_id": null}'
+    )
+    assert "req-should-not-leak" not in line
+    assert "tenant_id" not in line
 
 
 class FailingStream(io.StringIO):
@@ -189,12 +263,78 @@ def test_a_line_that_cannot_be_written_is_reported_to_the_handler_not_the_caller
     assert reported == [record]
 
 
+def test_hardened_handle_error_never_dumps_record_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    deployed = configured_handler(settings.LOGGING, "console")
+    assert isinstance(deployed, logging.StreamHandler)
+    deployed.setStream(FailingStream(OSError("CANARY_STREAM_ERR")))
+    canary_msg = "CANARY_SECRET_9f2a user@example.invalid"
+
+    deployed.handle(warning(canary_msg))
+    out = errors.getvalue().strip()
+    parsed_err = _parse_line(out)
+    assert " pyracast.logging " in out
+    assert parsed_err == {"event": "logging_handler_error", "error_type": "OSError"}
+    assert canary_msg not in out
+    assert "CANARY_STREAM_ERR" not in out
+
+    # Security handlers propagate write errors so audit._contained() emits security_line_failed.
+    file_handler = deployed_handler("security to a path", tmp_path, monkeypatch)
+    assert isinstance(file_handler, logging.FileHandler)
+    file_handler.stream = cast(Any, FailingStream(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        file_handler.handle(warning(canary_msg))
+    assert canary_msg not in errors.getvalue()
+
+    # Non-security LineFileHandler uses the same safe JSON handleError path.
+    from pyracast.log_lines import LineFileHandler
+
+    safe_file_handler = LineFileHandler(tmp_path / "safe.log", delay=True)
+    safe_file_handler.stream = cast(Any, FailingStream(OSError("disk ro")))
+    safe_file_handler.handle(warning(canary_msg))
+    assert canary_msg not in errors.getvalue()
+
+    sec_stream_handler = deployed_handler("security", tmp_path, monkeypatch)
+    assert isinstance(sec_stream_handler, logging.StreamHandler)
+    sec_stream_handler.setStream(FailingStream(OSError("stdout broken")))
+    with pytest.raises(OSError, match="stdout broken"):
+        sec_stream_handler.handle(warning(canary_msg))
+
+    # When sys.stderr IS the failing stream, drop silently instead of recursing.
+    same_stream = FailingStream(OSError("broken stderr"))
+    monkeypatch.setattr(sys, "stderr", same_stream)
+    deployed.setStream(same_stream)
+    deployed.handle(warning(canary_msg))
+
+    # When raiseExceptions is False, emit nothing.
+    errors2 = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors2)
+    monkeypatch.setattr(logging, "raiseExceptions", False)
+    deployed.setStream(FailingStream(OSError("ignored")))
+    deployed.handle(warning(canary_msg))
+    assert errors2.getvalue() == ""
+
+    # If writing to stderr itself raises OSError, drop silently.
+    monkeypatch.setattr(logging, "raiseExceptions", True)
+    monkeypatch.setattr(sys, "stderr", FailingStream(OSError("stderr gone")))
+    deployed.setStream(FailingStream(OSError("stream gone")))
+    deployed.handle(warning(canary_msg))
+
+
 class Unreadable:
     def __init__(self, text: str) -> None:
         self.text = text
 
     def __str__(self) -> str:
         raise ValueError(self.text)
+
+
+class Unreprable:
+    def __repr__(self) -> str:
+        raise AssertionError("repr must never be called")
 
 
 DEPLOYED = ["console", "security", "security to a path", "gunicorn stdout", "gunicorn stderr"]
@@ -224,7 +364,17 @@ def test_a_record_that_cannot_be_formatted_is_one_line_naming_its_logger_and_err
     deployed.close()
 
     (call,) = raw.calls
-    assert UNFORMATTABLE.fullmatch(call.decode())
+    decoded = call.decode()
+    if handler.startswith("security"):
+        assert UNFORMATTABLE.fullmatch(decoded)
+    else:
+        parsed = _parse_line(decoded.rstrip("\n"))
+        assert parsed == {
+            "event": "unformattable_record",
+            "error_type": "ValueError",
+            "origin": f"{Path(__file__).stem}:7",
+        }
+        assert str(Path(__file__).parent) not in decoded
     assert errors.getvalue() == ""
 
 
@@ -310,6 +460,18 @@ def test_a_recursion_error_while_writing_reaches_the_caller() -> None:
         deployed.handle(warning("unwritten"))
 
 
+def test_a_recursion_error_in_handle_error_reaches_the_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deployed = configured_handler(settings.LOGGING, "console")
+    assert isinstance(deployed, logging.StreamHandler)
+    monkeypatch.setattr(sys, "stderr", FailingStream(RecursionError()))
+    deployed.setStream(FailingStream(OSError("stream broken")))
+
+    with pytest.raises(RecursionError):
+        deployed.handle(warning("unwritten"))
+
+
 class Recursing:
     def __str__(self) -> str:
         raise RecursionError
@@ -324,3 +486,443 @@ def test_a_recursion_error_while_formatting_reaches_the_caller() -> None:
 
     with pytest.raises(RecursionError):
         deployed.handle(record)
+
+
+@pytest.mark.parametrize("target_bytes", [4089, 4090, 4091, 4094, 4095, 4096, 4097, 16384])
+def test_structured_formatter_bounds_every_record_at_and_above_pipe_buf(
+    target_bytes: int,
+) -> None:
+    formatter = StructuredLineFormatter(console=False)
+    for sample in (
+        "x" * target_bytes,
+        "ğışöüç😀" * (target_bytes // 2 + 1),
+        'quote " slash \\ newline \n crlf \r\n lone \ud800 ' + "a" * target_bytes,
+    ):
+        line = formatter.format(warning(sample))
+        assert "\n" not in line
+        assert len(line.encode("utf-8")) <= PIECE_BYTES
+        parsed = _parse_line(line)
+        assert next(iter(parsed)) == "event"
+
+
+def test_structured_formatter_bounds_unsafe_logger_names_and_surrogates() -> None:
+    formatter = StructuredLineFormatter(console=False)
+    for bad_name in ("x" * 4045, "pyracast.a\nINFO pyracast.security {}", "\ud800" * 1200):
+        line = formatter.format(warning("payload", name=bad_name))
+        assert "\n" not in line
+        assert "\r" not in line
+        encoded = line.encode("utf-8")
+        assert len(encoded) <= PIECE_BYTES
+        parsed = _parse_line(line)
+        assert parsed.get("event", parsed.get("message")) == "payload"
+
+
+def test_structured_formatter_orders_event_first_for_app_and_message_first_for_foreign() -> None:
+    formatter = StructuredLineFormatter(console=False)
+    app_line = formatter.format(
+        logging.makeLogRecord(
+            {
+                "name": "pyracast.api",
+                "levelno": logging.ERROR,
+                "levelname": "ERROR",
+                "msg": {
+                    "z": 1,
+                    "event": "api_server_error",
+                    "request_id": "abc",
+                },
+                "_logger": object(),
+                "_name": "error",
+            }
+        )
+    )
+    app_parsed = _parse_line(app_line)
+    assert next(iter(app_parsed)) == "event"
+    assert app_parsed["event"] == "api_server_error"
+
+    for logger_name in ("django.request", "dramatiq.worker", "gunicorn.error", "py.warnings"):
+        foreign_line = formatter.format(warning("Internal Server Error: /api/", name=logger_name))
+        foreign_parsed = _parse_line(foreign_line)
+        assert next(iter(foreign_parsed)) == "message"
+        assert foreign_parsed["message"] == "Internal Server Error: /api/"
+
+    # Very long foreign message gets capped at MAX_FOREIGN_MESSAGE_CHARS with truncated=True.
+    long_foreign = formatter.format(warning("m" * 900, name="django.request"))
+    parsed_long = _parse_line(long_foreign)
+    assert parsed_long["truncated"] is True
+    assert parsed_long["message"].endswith("...")
+    assert len(parsed_long["message"]) == 512
+
+
+def test_structured_formatter_sanitizes_types_non_finite_floats_and_never_calls_repr() -> None:
+    formatter = StructuredLineFormatter(console=False)
+    sample_id = UUID("12345678-1234-5678-1234-567812345678")
+    deep: dict[str, Any] = {"a": {"b": {"c": {"d": {"e": [1, 2]}}}}}
+    msg = {
+        "event": "types_check",
+        "flag": True,
+        "count": 42,
+        "ratio": 1.5,
+        "nan_val": math.nan,
+        "inf_val": math.inf,
+        "neg_inf": -math.inf,
+        "missing": None,
+        "day": dt.date(2026, 12, 29),
+        "when": dt.datetime(2026, 12, 29, 3, 0, tzinfo=dt.UTC),
+        "uuid": sample_id,
+        "nested": {"api_token": "CANARY_TOK", "safe": ["ok", Unreprable()]},
+        "person@example.com": 1,
+        "deep": deep,
+        "unknown": Unreprable(),
+    }
+    msg["secret_key"] = "CANARY_VAL"  # noqa: S105 -- synthetic canary key.
+    record = logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": logging.INFO,
+            "levelname": "INFO",
+            "msg": msg,
+            "_logger": object(),
+            "_name": "info",
+        }
+    )
+    line = formatter.format(record)
+    parsed = _parse_line(line)
+    assert parsed["flag"] is True
+    assert parsed["count"] == 42
+    assert parsed["ratio"] == 1.5
+    assert parsed["nan_val"] == "nan"
+    assert parsed["inf_val"] == "inf"
+    assert parsed["neg_inf"] == "-inf"
+    assert "missing" not in parsed
+    assert parsed["day"] == "2026-12-29"
+    assert parsed["when"] == "2026-12-29T03:00:00+00:00"
+    assert parsed["uuid"] == str(sample_id)
+    assert parsed["secret_key"] == "[redacted]"  # noqa: S105 -- expected redaction marker.
+    assert parsed["nested"] == {"api_token": "[redacted]", "safe": ["ok", "<Unreprable>"]}
+    assert "[redacted-email]" in parsed
+    assert "person@example.com" not in parsed
+    assert parsed["unknown"] == "<Unreprable>"
+    assert parsed["deep"]["a"]["b"]["c"]["d"] == "<dict>"
+
+    # Stdlib % formatting with mapping arguments must redact before getMessage().
+    dict_arg = logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": logging.WARNING,
+            "levelname": "WARNING",
+            "msg": "payload %s",
+            "args": ({"password": "CANARY_DICT_PW", "ok": 1},),
+        }
+    )
+    dict_line = formatter.format(dict_arg)
+    assert "CANARY_DICT_PW" not in dict_line
+    assert "[redacted]" in dict_line
+
+    # Direct mapping args on stdlib LogRecord also get sanitized.
+    direct_map = logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": logging.WARNING,
+            "levelname": "WARNING",
+            "msg": "token %(apiKey)s",
+            "args": {"apiKey": "CANARY_MAP_KEY"},
+        }
+    )
+    direct_line = formatter.format(direct_map)
+    assert "CANARY_MAP_KEY" not in direct_line
+    assert "[redacted]" in direct_line
+
+
+def test_structured_formatter_extracts_exception_info_variants() -> None:
+    formatter = StructuredLineFormatter(console=False)
+
+    # Tuple exc_info
+    try:
+        raise ValueError("CANARY_BOOM")
+    except ValueError:
+        exc_tuple = sys.exc_info()
+    record_tuple = logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": logging.ERROR,
+            "levelname": "ERROR",
+            "msg": "failed_tuple",
+            "exc_info": exc_tuple,
+        }
+    )
+    parsed_tuple = _parse_line(formatter.format(record_tuple))
+    assert parsed_tuple["error_type"] == "ValueError"
+    assert "CANARY_BOOM" not in json.dumps(parsed_tuple)
+    assert parsed_tuple["frames"]
+
+    # BaseException exc_info directly
+    try:
+        raise KeyError("CANARY_KEY")
+    except KeyError as inner:
+        try:
+            raise RuntimeError("CANARY_OUTER") from inner
+        except RuntimeError as outer:
+            record_exc = logging.makeLogRecord(
+                {
+                    "name": "pyracast.test",
+                    "levelno": logging.ERROR,
+                    "levelname": "ERROR",
+                    "msg": {
+                        "event": "failed_exc",
+                        "exc_info": outer,
+                    },
+                    "_logger": object(),
+                    "_name": "error",
+                }
+            )
+    parsed_exc = _parse_line(formatter.format(record_exc))
+    assert parsed_exc["error_type"] == "RuntimeError"
+    assert parsed_exc["cause_types"] == ["KeyError"]
+    assert "CANARY_KEY" not in json.dumps(parsed_exc)
+    assert "CANARY_OUTER" not in json.dumps(parsed_exc)
+
+    # exc_info=True inside active except block
+    try:
+        raise TypeError("CANARY_TRUE")
+    except TypeError:
+        record_true = logging.makeLogRecord(
+            {
+                "name": "pyracast.test",
+                "levelno": logging.ERROR,
+                "levelname": "ERROR",
+                "msg": {
+                    "event": "failed_true",
+                    "exc_info": True,
+                },
+                "_logger": object(),
+                "_name": "error",
+            }
+        )
+        parsed_true = _parse_line(formatter.format(record_true))
+    assert parsed_true["error_type"] == "TypeError"
+    assert "CANARY_TRUE" not in json.dumps(parsed_true)
+
+    # Direct unraised exception with PG diag metadata and no traceback.
+    class FakePgError(Exception):
+        diag = SimpleNamespace(sqlstate="23505", constraint_name="unique_slug")
+
+    record_pg = logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": logging.ERROR,
+            "levelname": "ERROR",
+            "msg": {"event": "pg_fail", "exc_info": FakePgError("CANARY_PG")},
+            "_logger": object(),
+            "_name": "error",
+        }
+    )
+    parsed_pg = _parse_line(formatter.format(record_pg))
+    assert parsed_pg["sqlstate"] == "23505"
+    assert parsed_pg["constraint_name"] == "unique_slug"
+    assert "frames" not in parsed_pg
+    assert "CANARY_PG" not in json.dumps(parsed_pg)
+
+    # Invalid/empty exc_info leaves error_type absent
+    record_none = logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": logging.INFO,
+            "levelname": "INFO",
+            "msg": {"event": "no_exc", "exc_info": (None, None, None)},
+            "_logger": object(),
+            "_name": "info",
+        }
+    )
+    parsed_none = _parse_line(formatter.format(record_none))
+    assert "error_type" not in parsed_none
+
+
+def test_fit_json_budget_exercises_every_reduction_tier_a_through_e() -> None:
+    frames = [f"pyracast.mod{i}:{i}:fn" for i in range(8)]
+
+    # Tier A: trim middle frames (keeps first 2 + last 2).
+    body_a: dict[str, Any] = {
+        "event": "tier_a",
+        "request_id": "req1",
+        "frames": list(frames),
+    }
+    raw_full = len(json.dumps(body_a, separators=(", ", ": ")))
+    trimmed_a = json.loads(fit_json_budget(body_a, "event", raw_full - 40))
+    assert trimmed_a["truncated"] is True
+    assert trimmed_a["frames"] == [*frames[:2], *frames[-2:]]
+
+    # Tier B: drop frames completely when trimmed frames still exceed budget.
+    body_b: dict[str, Any] = {
+        "event": "tier_b",
+        "request_id": "req1",
+        "frames": list(frames),
+    }
+    just_no_frames = len(
+        json.dumps(
+            {
+                "event": "tier_b",
+                "request_id": "req1",
+                "omitted_fields": ["frames"],
+                "truncated": True,
+            },
+            separators=(", ", ": "),
+        )
+    )
+    dropped_b = json.loads(fit_json_budget(body_b, "event", just_no_frames + 5))
+    assert dropped_b["truncated"] is True
+    assert "frames" not in dropped_b
+    assert dropped_b["omitted_fields"] == ["frames"]
+
+    # Tier B fall-through to Tier C when dropping frames still exceeds budget.
+    body_b_fall: dict[str, Any] = {
+        "event": "tier_b_fall",
+        "frames": list(frames),
+        "statement": "SELECT " + "col, " * 60 + "1",
+    }
+    fell = json.loads(fit_json_budget(body_b_fall, "event", 140))
+    assert "frames" not in fell
+    assert fell["omitted_fields"] == ["frames"]
+    assert fell["statement"].endswith("...")
+
+    # Tier C: truncate longest non-protected string field.
+    body_c: dict[str, Any] = {
+        "event": "tier_c",
+        "request_id": "req1",
+        "statement": "SELECT " + "col, " * 60 + "1",
+    }
+    truncated_c = json.loads(fit_json_budget(body_c, "event", 120))
+    assert truncated_c["truncated"] is True
+    assert truncated_c["statement"].endswith("...")
+    assert len(json.dumps(truncated_c, separators=(", ", ": "))) <= 120
+
+    # Tier C also clamps at 16 chars when trimming cannot satisfy budget by itself.
+    body_c2: dict[str, Any] = {
+        "event": "tier_c2",
+        "statement": "a" * 30,
+    }
+    truncated_c2 = json.loads(fit_json_budget(body_c2, "event", 60))
+    assert truncated_c2["truncated"] is True
+    assert "statement" not in truncated_c2
+
+    # Tier D: drop optional non-mandatory fields.
+    body_d: dict[str, Any] = {
+        "event": "tier_d",
+        "request_id": "req1",
+        "extra_one": "1234567890",
+        "extra_two": "abcdefghij",
+    }
+    target_d = len(
+        json.dumps(
+            {"event": "tier_d", "request_id": "req1", "truncated": True}, separators=(", ", ": ")
+        )
+    )
+    dropped_d = json.loads(fit_json_budget(body_d, "event", target_d))
+    assert dropped_d == {"event": "tier_d", "request_id": "req1", "truncated": True}
+
+    # Tier E: minimal valid JSON when even mandatory keys exceed budget.
+    body_e: dict[str, Any] = {
+        "event": "e" * 200,
+        "request_id": "r" * 40,
+    }
+    minimal_e_str = fit_json_budget(body_e, "event", 60)
+    assert len(minimal_e_str) <= 60
+    minimal_e = json.loads(minimal_e_str)
+    assert minimal_e["truncated"] is True
+    assert minimal_e["event"].startswith("eee")
+
+    # Tier E floor when budget is smaller than empty minimal JSON.
+    tiny = json.loads(fit_json_budget({"event": "huge"}, "event", 5))
+    assert tiny == {"event": "", "truncated": True}
+
+
+def test_console_renderer_only_activates_with_debug_and_console_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PYRACAST_DEBUG", "0")
+    monkeypatch.setenv("PYRACAST_LOG_FORMAT", "console")
+    json_formatter = StructuredLineFormatter()
+    parsed = _parse_line(json_formatter.format(warning("check")))
+    assert parsed["event"] == "check"
+
+    monkeypatch.setenv("PYRACAST_DEBUG", "1")
+    monkeypatch.setenv("PYRACAST_LOG_FORMAT", "console")
+    console_formatter = StructuredLineFormatter()
+    rendered = console_formatter.format(warning("hello console"))
+    assert "hello console" in rendered
+    assert "{" not in rendered
+
+
+def test_excepthooks_log_safely_and_preserve_interrupts(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen_interrupt: list[type[BaseException]] = []
+    monkeypatch.setattr(
+        sys, "__excepthook__", lambda exc_type, _val, _tb: seen_interrupt.append(exc_type)
+    )
+    caplog.set_level(logging.ERROR, logger="pyracast.uncaught")
+
+    _excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)
+    assert seen_interrupt == [KeyboardInterrupt]
+
+    try:
+        raise RuntimeError("CANARY_UNCAUGHT")
+    except RuntimeError as error:
+        _excepthook(type(error), error, error.__traceback__)
+
+    # Threading excepthook ignores SystemExit and logs regular exceptions.
+    _threading_excepthook(
+        threading.ExceptHookArgs((SystemExit, SystemExit(0), None, threading.current_thread()))
+    )
+    try:
+        raise ValueError("CANARY_THREAD")
+    except ValueError as error:
+        _threading_excepthook(
+            threading.ExceptHookArgs(
+                (type(error), error, error.__traceback__, threading.current_thread())
+            )
+        )
+    _threading_excepthook(threading.ExceptHookArgs((RuntimeError, None, None, None)))
+
+    uncaught = [r for r in caplog.records if r.name == "pyracast.uncaught"]
+    assert len(uncaught) == 3
+    formatter = StructuredLineFormatter(console=False)
+    lines = [formatter.format(r) for r in uncaught]
+    assert "CANARY_UNCAUGHT" not in "\n".join(lines)
+    assert "CANARY_THREAD" not in "\n".join(lines)
+    assert _parse_line(lines[0])["error_type"] == "RuntimeError"
+    assert _parse_line(lines[1])["error_type"] == "ValueError"
+    assert "uncaught_thread_exception" in _parse_line(lines[2])["event"]
+
+
+def test_configure_installs_structlog_and_safe_excepthooks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    monkeypatch.setattr(threading, "excepthook", threading.__excepthook__)
+    try:
+        configure(copy.deepcopy(settings.LOGGING))
+        assert sys.excepthook is _excepthook
+        assert threading.excepthook is _threading_excepthook
+        assert structlog.is_configured()
+        # Even direct structlog calls to pyracast.security skip merge_contextvars.
+        captured: list[logging.LogRecord] = []
+
+        class Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record)
+
+        sec_logger = logging.getLogger("pyracast.security")
+        handler = Capture()
+        sec_logger.addHandler(handler)
+        bind_context(request_id="req-blocked")
+        try:
+            structlog.stdlib.get_logger("pyracast.security").info("direct_sec")
+        finally:
+            sec_logger.removeHandler(handler)
+            clear_context()
+        assert len(captured) == 1
+        assert isinstance(captured[0].msg, dict)
+        assert "request_id" not in captured[0].msg
+    finally:
+        sys.excepthook = _excepthook
+        threading.excepthook = _threading_excepthook

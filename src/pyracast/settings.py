@@ -74,6 +74,7 @@ INSTALLED_APPS = [
     "pyracast.platform_admin",
 ]
 MIDDLEWARE = [
+    "pyracast.api.request_context.RequestContextMiddleware",
     "pyracast.proxy.TrustedProxyHeaders",
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
@@ -482,13 +483,14 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "standard": {"class": "pyracast.log_lines.LineFormatter", "format": LINE_FORMAT}
+        "standard": {"class": "pyracast.log_lines.LineFormatter", "format": LINE_FORMAT},
+        "structured": {"class": "pyracast.log_lines.StructuredLineFormatter"},
     },
     "handlers": {
         # stdout belongs to what a command prints, such as the health check's JSON document.
         "console": {
             "class": "pyracast.log_lines.LineHandler",
-            "formatter": "standard",
+            "formatter": "structured",
             "stream": "ext://sys.stderr",
         },
         "discard": {"class": "logging.NullHandler"},
@@ -498,12 +500,14 @@ LOGGING = {
                 "formatter": "standard",
                 "filename": _security_log_path,
                 "delay": True,
+                "raise_errors": True,
             }
             if _security_log_path
             else {
                 "class": "pyracast.log_lines.LineHandler",
                 "formatter": "standard",
                 "stream": "ext://sys.stdout",
+                "raise_errors": True,
             }
         ),
     },

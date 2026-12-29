@@ -66,10 +66,11 @@ def test_unclassified_database_error_is_a_logged_server_error(
     [record] = [record for record in pyracast_logs.records if record.name == "pyracast.api"]
     assert record.levelno == logging.ERROR
     assert record.exc_info is None
-    message = record.getMessage()
-    assert f"request_id={response.data['request_id']}" in message
-    assert "error_type=OperationalError" in message
-    assert "private database detail" not in message
+    payload = record.msg
+    assert isinstance(payload, dict)
+    assert payload["request_id"] == response.data["request_id"]
+    assert payload["error_type"] == "OperationalError"
+    assert "private database detail" not in str(payload)
     assert "private database detail" not in str(response.data)
 
 
@@ -92,9 +93,10 @@ def test_statement_timeout_answers_503_request_timeout(
     [record] = [record for record in pyracast_logs.records if record.name == "pyracast.api"]
     assert record.levelno == logging.WARNING
     assert record.exc_info is None
-    message = record.getMessage()
-    assert f"request_id={response.data['request_id']}" in message
-    assert "api_request_timeout" in message
-    assert "error_type=OperationalError" in message
-    assert "sqlstate=57014" in message
-    assert "frames=" not in message
+    payload = record.msg
+    assert isinstance(payload, dict)
+    assert payload["event"] == "api_request_timeout"
+    assert payload["request_id"] == response.data["request_id"]
+    assert payload["error_type"] == "OperationalError"
+    assert payload["sqlstate"] == "57014"
+    assert "frames" not in payload

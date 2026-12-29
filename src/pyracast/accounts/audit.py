@@ -10,6 +10,7 @@ from functools import partial
 from ipaddress import ip_address
 from typing import Any
 
+import structlog
 from allauth.account import signals as account_signals
 from allauth.account.adapter import get_adapter
 from allauth.account.internal.flows.login import get_authentication_records
@@ -26,6 +27,7 @@ from pyracast.event_details import INTEGER, OPTIONAL_INTEGER, OPTIONAL_TEXT, TEX
 
 logger = logging.getLogger("pyracast.security")
 failure_logger = logging.getLogger(__name__)
+_failure_events = structlog.stdlib.get_logger(__name__)
 
 
 class SecurityEvent(StrEnum):
@@ -238,8 +240,10 @@ def _contained(event: SecurityEvent) -> Iterator[None]:
     try:
         yield
     except Exception as error:
-        failure_logger.error(
-            "security_line_failed event=%s error_type=%s", event, type(error).__name__
+        _failure_events.error(
+            "security_line_failed",
+            failed_event=str(event),
+            error_type=type(error).__name__,
         )
 
 

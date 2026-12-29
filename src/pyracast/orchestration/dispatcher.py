@@ -5,7 +5,9 @@ from datetime import datetime
 from functools import partial
 from itertools import chain, cycle
 from pathlib import Path
+from uuid import uuid4
 
+import structlog
 from django.core.management.base import CommandError
 from django.db import close_old_connections
 from django.utils import timezone
@@ -23,6 +25,7 @@ from pyracast.background.failures import (
     run_steps,
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
+from pyracast.log_context import scoped_context
 from pyracast.market_rules.publication import publish as publish_market_rules
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
@@ -93,6 +96,7 @@ from pyracast.trash import purge_expired
 from pyracast.weather_centres.collection import dispatch_centre_run
 
 logger = logging.getLogger(__name__)
+structured_logger = structlog.stdlib.get_logger(__name__)
 # Mail waits for a code in an open browser, so it is published between the regular cycles too.
 MAIL_TICK_SECONDS = 2.0
 Phase = tuple[str, Callable[[], PhaseOutcome]]
@@ -342,50 +346,52 @@ def phases(
 
 
 def _run_phase(name: str, operation: Callable[[], PhaseOutcome]) -> list[str]:
-    started = time.monotonic()
-    try:
-        close_old_connections()
-        outcome = operation()
-    except ItemsFailedError as error:
-        outcome = PhaseOutcome(
-            published=published_count(error), error=f"items_failed:{error.count}"
-        )
-    except Exception as error:
-        log_failure(logger, "dispatch_phase_failed", error, phase=name)
-        outcome = PhaseOutcome(published=published_count(error), error=type(error).__name__)
-    duration_ms = round((time.monotonic() - started) * 1000)
-    logger.info(
-        "dispatch_phase_finished phase=%s duration_ms=%s published=%s error=%s",
-        name,
-        duration_ms,
-        outcome.published,
-        outcome.error,
-    )
-    failures = [name] if outcome.error else []
-    try:
-        close_old_connections()
-        record_dispatch_phase(
-            name,
-            timezone.now(),
-            outcome.error,
+    with scoped_context(phase=name):
+        started = time.monotonic()
+        try:
+            close_old_connections()
+            outcome = operation()
+        except ItemsFailedError as error:
+            outcome = PhaseOutcome(
+                published=published_count(error), error=f"items_failed:{error.count}"
+            )
+        except Exception as error:
+            log_failure(logger, "dispatch_phase_failed", error, phase=name)
+            outcome = PhaseOutcome(published=published_count(error), error=type(error).__name__)
+        duration_ms = round((time.monotonic() - started) * 1000)
+        structured_logger.info(
+            "dispatch_phase_finished",
+            phase=name,
             duration_ms=duration_ms,
             published=outcome.published,
+            error=outcome.error,
         )
-    except Exception as error:
-        failures.append("monitoring")
-        log_failure(logger, "dispatch_monitoring_failed", error, phase=name)
-    return failures
+        failures = [name] if outcome.error else []
+        try:
+            close_old_connections()
+            record_dispatch_phase(
+                name,
+                timezone.now(),
+                outcome.error,
+                duration_ms=duration_ms,
+                published=outcome.published,
+            )
+        except Exception as error:
+            failures.append("monitoring")
+            log_failure(logger, "dispatch_monitoring_failed", error, phase=name)
+        return failures
 
 
 def dispatch_cycle(
     actors: Mapping[str, Actor[[int], None]], now: datetime, *, sweep_turn: int | None = None
 ) -> list[str]:
     """Runs every phase once; the names of the failed phases."""
-    return [
-        failure
-        for name, operation in phases(actors, now, sweep_turn=sweep_turn)
-        for failure in _run_phase(name, operation)
-    ]
+    with scoped_context(cycle_id=uuid4().hex[:12]):
+        return [
+            failure
+            for name, operation in phases(actors, now, sweep_turn=sweep_turn)
+            for failure in _run_phase(name, operation)
+        ]
 
 
 def _wait_publishing_mail(

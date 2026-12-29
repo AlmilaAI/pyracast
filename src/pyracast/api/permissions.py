@@ -24,6 +24,7 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.log_context import bind_context
 
 if TYPE_CHECKING:
     from rest_framework.views import APIView
@@ -250,4 +251,5 @@ class RoutePolicy(BasePermission):
         workspace_request = cast(WorkspaceRequest, request._request)
         workspace_request.workspace_access = access
         workspace_request.workspace_administrator = administrator
+        bind_context(tenant_id=view.kwargs["tenant_id"])
         return True
