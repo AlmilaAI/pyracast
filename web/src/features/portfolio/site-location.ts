@@ -70,25 +70,18 @@ function hasControlChar(text: string): boolean {
     return false;
 }
 
-function urlCoordinate(
-    axis: CoordinateAxis,
-    text: string,
-    allowSpaces = false,
-): string | null {
-    const candidate = allowSpaces ? text.trim() : text;
-    if (!candidate || candidate.includes(",") || /\s/.test(candidate))
-        return null;
-    return pastedCoordinate(axis, candidate);
+function urlCoordinate(axis: CoordinateAxis, text: string): string | null {
+    if (!text || text.includes(",") || /\s/.test(text)) return null;
+    return pastedCoordinate(axis, text);
 }
 
 function urlPair(
     latitudeText: string,
     longitudeText: string,
-    allowSpaces = false,
 ): [string, string] | null {
-    const latitude = urlCoordinate("latitude", latitudeText, allowSpaces);
+    const latitude = urlCoordinate("latitude", latitudeText);
     if (latitude === null) return null;
-    const longitude = urlCoordinate("longitude", longitudeText, allowSpaces);
+    const longitude = urlCoordinate("longitude", longitudeText);
     return longitude !== null ? [latitude, longitude] : null;
 }
 
@@ -98,7 +91,7 @@ function isGoogleMapsUrl(url: URL): boolean {
     let googleIndex = 0;
     let isMapsHost = false;
     if (labels[0] !== "google") {
-        if (!GOOGLE_SUBDOMAINS.has(labels[0] ?? "")) return false;
+        if (!GOOGLE_SUBDOMAINS.has(labels[0]!)) return false;
         isMapsHost = labels[0] === "maps";
         googleIndex = 1;
     }
@@ -278,13 +271,7 @@ function mapUrlCoordinatePair(text: string): [string, string] | null {
     } catch {
         return null;
     }
-    if (
-        (url.protocol !== "http:" && url.protocol !== "https:") ||
-        url.username ||
-        url.password ||
-        url.port
-    )
-        return null;
+    if (url.username || url.password || url.port) return null;
     if (isGoogleMapsUrl(url)) return googleMapsCoordinatePair(url);
     if (isOpenStreetMapUrl(url)) return openStreetMapCoordinatePair(url);
     return null;
