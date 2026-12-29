@@ -623,3 +623,75 @@ def test_signed_one_click_url_token_and_assignments_are_redacted_linearly() -> N
     assert is_sensitive_key("privateKey") is True
     assert is_sensitive_key("apikey") is True
     assert sanitize_text("user@example.com") == "[redacted-email]"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("?foo/bar?x=y", "?foo/bar?[redacted]"),
+        ("/path?", "/path?"),
+        ("/path?#frag", "/path?#frag"),
+        ("/path? /next?a=1", "/path? /next?[redacted]"),
+        ("/path#frag?foo", "/path#frag?foo"),
+        ("/path#frag?a=1", "/path#frag?[redacted]"),
+        ("/path?secret#frag", "/path?[redacted]#frag"),
+        ("/path\u00a0foo?bar", "/path\u00a0foo?bar"),
+        ("/path?secret\u00a0tail", "/path?[redacted]\u00a0tail"),
+        ("?k=v\u00a0rest", "?[redacted]\u00a0rest"),
+        ('/a"b?c=1', '/a"b?[redacted]'),
+        ('/a?b=1"/c?d=2', '/a?[redacted]"/c?[redacted]'),
+        ("<https://host/p?tok=1>", "<https://host/p?[redacted]>"),
+        ("/p?a=1/b?c=2", "/p?[redacted]"),
+        ("/p ?foo", "/p ?foo"),
+        ("?foo?bar x=1", "?foo?bar x=1"),
+        ("?foo?bar=1", "?[redacted]"),
+        ("?=1", "?[redacted]"),
+    ],
+)
+def test_sanitize_text_query_scanner_edge_cases(raw: str, expected: str) -> None:
+    assert sanitize_text(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("family", "builder"),
+    [
+        ("/", lambda n: "/" * n + "?"),
+        ("?", lambda n: "?" * n + " ="),
+        ("://", lambda n: "://" * (n // 3) + " @"),
+        ("=", lambda n: "=" * n + " ?"),
+        ("password ", lambda n: "password" + " " * n + "x"),
+        ("Bearer ", lambda n: "Bearer" + " " * n),
+        ("@", lambda n: "a.b" * (n // 3) + "@"),
+    ],
+)
+def test_sanitize_text_scales_linearly_on_adversarial_inputs(
+    family: str,
+    builder: Any,
+) -> None:
+    import statistics
+    import time
+
+    sizes = (12_500, 25_000, 50_000)
+    batch = 4
+    medians: dict[int, float] = {}
+    for size in sizes:
+        payload: str = builder(size)
+        # Warm up and verify exact output before measuring.
+        assert sanitize_text(payload) == payload
+        samples: list[float] = []
+        for _ in range(5):
+            started = time.process_time()
+            for _ in range(batch):
+                result = sanitize_text(payload)
+                assert result == payload
+            samples.append(time.process_time() - started)
+        medians[size] = statistics.median(samples)
+
+    assert medians[50_000] / batch < 1.0, (
+        f"{family!r} took {medians[50_000] / batch:.4f}s per call at n=50_000"
+    )
+    ratio = medians[50_000] / max(medians[12_500], 1e-4)
+    assert ratio <= 8.0, (
+        f"{family!r} 4x CPU ratio {ratio:.2f} exceeded linear bound "
+        f"(12.5k={medians[12_500]:.6f}s, 25k={medians[25_000]:.6f}s, 50k={medians[50_000]:.6f}s)"
+    )

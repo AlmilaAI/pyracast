@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,15 +20,13 @@ from pyracast.accounts.authorization import (
 from pyracast.accounts.models import Tenant
 from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import has_live_support_visit
+from pyracast.contact_details import contains_contact_details
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.outreach.models import WorkspaceCallRecord
 
 logger = logging.getLogger("pyracast.outreach.call_records")
 
 CALL_NOTE_MAX_LENGTH: Final[int] = 1000
-_EMAIL_PATTERN = re.compile(r"\S+@\S+\.\S+")
-_DATE_PATTERN = re.compile(r"\b(?:\d{4}[.-]\d{2}[.-]\d{2}|\d{2}[.-]\d{2}[.-]\d{4})\b")
-_PHONE_SPAN = re.compile(r"(?<!\d)\+?\d[\d\s().-]{6,}\d(?!\d)")
 
 
 def _invalid_call_note_message() -> str:
@@ -58,14 +55,6 @@ class CallRecordChange:
     do_not_call: Maybe[bool] = UNSET
 
 
-def _contains_phone(text: str) -> bool:
-    without_dates = _DATE_PATTERN.sub(" ", text)
-    return any(
-        sum(ch.isdigit() for ch in match.group(0)) >= 7
-        for match in _PHONE_SPAN.finditer(without_dates)
-    )
-
-
 def _clean_call_note(value: object) -> str:
     if not isinstance(value, str):
         raise DomainError(
@@ -83,11 +72,7 @@ def _clean_call_note(value: object) -> str:
     cleaned = normalized.strip()
     if not cleaned:
         return ""
-    if (
-        len(cleaned) > CALL_NOTE_MAX_LENGTH
-        or _EMAIL_PATTERN.search(cleaned)
-        or _contains_phone(cleaned)
-    ):
+    if len(cleaned) > CALL_NOTE_MAX_LENGTH or contains_contact_details(cleaned):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _invalid_call_note_message(),
