@@ -43,6 +43,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
+from pyracast.metering.directory_models import DirectoryConflict
 from pyracast.metering.market_prices import missing_price_condition
 from pyracast.metering.market_priority import (
     daily_meter,
@@ -1043,24 +1044,28 @@ class PhaseState:
 
 
 def _phases(window: Window) -> tuple[PhaseState, ...]:
-    rows = {row.phase: row for row in DispatcherStatus.objects.all()}
+    rows = {
+        row.phase: row
+        for row in DispatcherStatus.objects.annotate(
+            directory_blocked=Exists(DirectoryConflict.objects.filter(passes=2))
+        )
+    }
     states = []
     for phase in DispatcherPhase:
         row = rows.get(phase)
         if row is None:
             states.append(PhaseState(phase, None, None, "", None, None, healthy=False))
             continue
-        healthy = (
-            row.succeeded_at is not None
-            and row.succeeded_at >= window.cutoff
-            and not row.last_error
-        )
+        error = row.last_error
+        if phase == DispatcherPhase.METERING and row.directory_blocked and not error:
+            error = "market_directory_region_busy"
+        healthy = row.succeeded_at is not None and row.succeeded_at >= window.cutoff and not error
         states.append(
             PhaseState(
                 phase,
                 row.attempted_at,
                 row.succeeded_at,
-                row.last_error,
+                error,
                 row.duration_ms,
                 row.published,
                 healthy,

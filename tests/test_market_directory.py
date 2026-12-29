@@ -2372,3 +2372,101 @@ def test_an_incomplete_foreign_row_leaves_other_codes_connectable(
     market.cycle()
     assert workspace_code_state(second.plant).proposal.state == "found"
     assert EpiasConnection.objects.filter(plant=proposal.plant).exists()
+
+
+def test_busy_region_does_not_block_peers_and_only_full_passes_raise_the_alarm(
+    market: Market,
+) -> None:
+    from pyracast.metering import directory_reconcile as directory
+    from pyracast.orchestration.delivery_health import delivery_health
+    from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+
+    market.propose("First")
+    market.cycle(4)
+    busy = market.propose("Busy")
+    stale = PlantCodeProposal.objects.select_related("verification").get(pk=busy.pk)
+    peer = market.propose("Ready")
+    market.patch.setattr(directory, "LOCAL_PROPOSAL_BATCH", 1)
+
+    def alarm() -> bool:
+        dispatcher.record_dispatch_phase("metering", market.now)
+        return "metering" in delivery_health(market.now, timedelta(minutes=5)).unhealthy_phases
+
+    with row_locked_elsewhere(Region, busy.plant.region_id), short_lock_timeout():
+        directory.reconcile_market_directory(market.now)
+        peer.refresh_from_db()
+        assert peer.outcome == "matched"
+        assert not alarm()
+        for tick in (2, 4, 6):
+            directory.reconcile_pending_proposals(market.now + timedelta(seconds=tick))
+        assert not alarm()
+        connection.close()
+        directory.reconcile_market_directory(market.now + timedelta(seconds=30))
+        assert alarm()
+        directory.reconcile_market_directory(market.now + timedelta(days=3))
+        assert alarm()
+    directory.reconcile_pending_proposals(market.now + timedelta(seconds=32))
+    busy.refresh_from_db()
+    assert busy.outcome == "matched"
+    assert not alarm()
+    directory._record_conflict(stale, full_pass=True)
+    directory._record_conflict(stale, full_pass=True)
+    assert not alarm()
+
+
+def test_regular_meter_writes_still_wait_for_the_region(market: Market) -> None:
+    from django.db import OperationalError
+
+    from pyracast.metering.operations import locked_metering_plant
+    from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+
+    plant = market.propose("Waiting").plant
+    with transaction.atomic():
+        assert locked_metering_plant(-1) is None
+        assert locked_metering_plant(plant.pk, region_id=-1) is None
+    with (
+        row_locked_elsewhere(Region, plant.region_id),
+        short_lock_timeout(),
+        pytest.raises(OperationalError, match="lock timeout"),
+        transaction.atomic(),
+    ):
+        locked_metering_plant(plant.pk)
+
+
+@pytest.mark.parametrize("resolution", ["suspended", "connection", "proposal"])
+def test_a_directory_conflict_ends_when_its_work_is_obsolete(
+    market: Market, resolution: str
+) -> None:
+    from pyracast.metering import directory_reconcile as directory
+    from pyracast.metering.client import get_epias_client
+    from pyracast.metering.models import DirectoryConflict, DirectoryScope
+    from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+    from tests.support.market_directory import publish
+
+    proposal = market.propose("Reader")
+    market.cycle()
+    if resolution != "proposal":
+        accept(proposal)
+        assert connect_accepted_proposal(proposal.pk)
+    region = proposal.plant.region_id
+
+    def refresh(name: str) -> None:
+        market.now += RECHECK
+        market.realtime[0] = row(71, CODE, name)
+        assert (
+            publish(DirectoryScope.REALTIME, get_epias_client(), market.now).status == "succeeded"
+        )
+
+    refresh("Changed")
+    with row_locked_elsewhere(Region, region), short_lock_timeout():
+        for _ in range(2):
+            directory.reconcile_market_directory(market.now)
+        assert DirectoryConflict.objects.filter(passes=2).exists()
+    if resolution == "suspended":
+        Region.objects.filter(pk=region).update(status="suspended")
+    else:
+        refresh("Solar")
+        directory.reconcile_market_directory(market.now + 2 * LIFETIME)
+        assert DirectoryConflict.objects.filter(passes=2).exists()
+    directory.reconcile_market_directory(market.now)
+    assert not DirectoryConflict.objects.exists()

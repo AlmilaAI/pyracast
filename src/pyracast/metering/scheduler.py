@@ -23,7 +23,11 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.requirements import planned_nights, schedule_night
-from pyracast.metering.subscriptions import ensure_subscriptions, reconcile_projections
+from pyracast.metering.subscriptions import (
+    ensure_subscriptions,
+    feeds_missing_projections,
+    reconcile_projections,
+)
 from pyracast.plants.operations import configuration_is_current
 
 __all__ = [
@@ -119,12 +123,14 @@ def enqueue_due_epias_jobs(*, now: datetime | None = None, turn: int | None = No
         feed.pk for feed in feeds if turn is None or feed.answered or feed.pk % SWEEP_TURNS == turn
     }
 
+    missing = feeds_missing_projections(swept, now) if swept else set()
+
     def queue_due(feed: MeterCollection) -> list[int]:
         identifiers = planned(feed)
-        project = feed.pk in swept
+        project = feed.pk in missing
         if identifiers is None:
             identifiers = schedule_night(feed.pk, now)
-            project = project or _scheduled_now(identifiers, now)
+            project = feed.pk in swept or _scheduled_now(identifiers, now)
         if project:
             reconcile_projections(feed.pk, now)
         return identifiers

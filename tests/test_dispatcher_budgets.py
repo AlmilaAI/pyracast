@@ -190,9 +190,9 @@ def _seed_edition_with_receipt(
     edition = MeterEdition.objects.create(
         provider="epias",
         product=collection.source_kind,
-        market_zone="TR",
+        market_zone=collection.timezone_name,
         provider_identifier=collection.provider_plant_id,
-        normalization_contract="epias_v1",
+        normalization_contract=collection.contract_version,
         period_start=start_local.astimezone(UTC),
         period_end=end_local.astimezone(UTC),
         wire_start_day=target_day,
@@ -211,9 +211,9 @@ def _seed_edition_with_receipt(
         request_uuid=uuid4(),
         provider="epias",
         product=collection.source_kind,
-        market_zone="TR",
+        market_zone=collection.timezone_name,
         provider_identifier=collection.provider_plant_id,
-        normalization_contract="epias_v1",
+        normalization_contract=collection.contract_version,
         period_start=start_local.astimezone(UTC),
         period_end=end_local.astimezone(UTC),
         wire_start_day=target_day,
@@ -1376,10 +1376,12 @@ def _subscribed_meter(
     monkeypatch: pytest.MonkeyPatch,
     at: datetime,
     source_kind: EpiasSourceKind = EpiasSourceKind.REALTIME_GENERATION,
+    *,
+    label: str = "",
 ) -> tuple[System, MeterSubscription]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch, label=label)
     eic = "40X000000000001R"
-    collection = MeterCollection.objects.create(
+    collection, _ = MeterCollection.objects.get_or_create(
         source_kind=source_kind,
         eic=eic,
         provider_plant_id=701,
@@ -1861,3 +1863,181 @@ def test_sent_mail_cycle_at_1600_matches_statement_count_without_updates(
         sent_per_phase,
         without_per_phase,
     )
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+@pytest.mark.parametrize("kind", list(EpiasSourceKind))
+def test_repeated_answers_skip_plant_windows_and_hour_payloads(
+    monkeypatch: pytest.MonkeyPatch,
+    kind: EpiasSourceKind,
+) -> None:
+    from pyracast.method_forecasts.projection_priority import projection_priorities
+
+    at = QUIET_AT
+    subscribers = [_subscribed_meter(monkeypatch, at, kind, label=str(i))[1] for i in range(10)]
+    settlement = kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    for sub in subscribers:
+        if settlement:
+            sub.connection.settlement_plant_id = sub.collection.provider_plant_id
+            sub.connection.save(update_fields=("settlement_plant_id",))
+        seed_activation(sub.connection, at - 180 * DAY)
+    waiting = []
+    snapshots = []
+    for age in range(2, 102):
+        day = at.date() - age * DAY
+        period, _, receipt, edition = _seed_edition_with_receipt(
+            subscribers[0].collection, day, acquired_at=at - HOUR
+        )
+        MeterPeriod.objects.filter(pk=period.pk).update(latest_receipt=receipt)
+        for sub in subscribers:
+            job = _reading_job(
+                sub, at, day, receipt=receipt, period_end_day=day if settlement else None
+            )
+            waiting.append(job)
+            known = _known_day(job, day, at)
+            known.readings = edition.readings
+            known.meter_publication = edition.publication
+            snapshots.append(known)
+    EpiasCollectionJob.objects.bulk_create(waiting)
+    EpiasSnapshot.objects.bulk_create(snapshots)
+    with captured_statements() as statements:
+        assert (
+            pending_epias_ids(
+                at, limit=10, include_background=False, classify=projection_priorities
+            )
+            == []
+        )
+    assert len(statements) <= 8
+    assert not any(
+        'FROM "plants_plantmethodfacts"' in q
+        or ', "metering_epiassnapshot"."readings" AS' in q.split(" FROM ")[0]
+        for q in statements
+    )
+    assert pending_epias_ids(at, limit=10, classify=projection_priorities) == [
+        job.pk for job in waiting[:10]
+    ]
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_shared_feed_keeps_each_plants_meter_identity_at_the_cutoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.meter_periods import meter_identities_at
+
+    at = QUIET_AT
+    current, changed, disabled = [
+        _subscribed_meter(monkeypatch, at, label=label)[1]
+        for label in ("current", "changed", "disabled")
+    ]
+    for sub in (current, changed, disabled):
+        seed_activation(sub.connection, at - DAY)
+    EpiasConnection.objects.filter(pk=changed.connection_id).update(provider_plant_id=702)
+    EpiasConnection.objects.filter(pk=disabled.connection_id).update(enabled=False)
+    identities = meter_identities_at(
+        [current.plant_id, changed.plant_id, disabled.plant_id], effective_at=at, known_at=at
+    )
+    assert set(identities) == {current.plant_id}
+    assert identities[current.plant_id].connection_id == current.connection_id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("held", [True, False])
+def test_recovery_ignores_a_fully_withdrawn_answer_without_a_job(
+    monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    from pyracast.metering.models import MeterWithdrawal
+    from pyracast.metering.subscriptions import feeds_missing_projections
+
+    at = QUIET_AT
+    system, sub = _subscribed_meter(monkeypatch, at)
+    period, _, receipt, edition = _seed_edition_with_receipt(
+        sub.collection, at.date() - 3 * DAY, acquired_at=at - HOUR
+    )
+    if held:
+        MeterPeriod.objects.filter(pk=period.pk).update(latest_receipt=receipt)
+    else:
+        _awaited_check(period, at, status="completed", receipt=receipt, generation=1)
+    feeds = {sub.collection_id}
+    assert feeds_missing_projections(feeds, at) == feeds
+    MeterWithdrawal.objects.create(
+        edition=edition,
+        starts_at=edition.period_start,
+        ends_at=edition.period_end,
+        notice_reference="Correction",
+        notice_sha256="a" * 64,
+        reason="Recalled",
+        effective_at=at,
+        recorded_by=system.admin,
+    )
+    assert not feeds_missing_projections(feeds, at)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("clipped", [True, False])
+def test_settlement_after_ten_repeats_can_restore_only_an_eligible_realtime_hour(
+    monkeypatch: pytest.MonkeyPatch, clipped: bool
+) -> None:
+    from pyracast.metering.models import MeterWithdrawal
+    from pyracast.method_forecasts import projection_priority as priority
+    from pyracast.method_forecasts.inputs import MeterWindow
+    from pyracast.plants.measurements import select_configuration_provider_hours
+
+    at = QUIET_AT
+    system, sub = _subscribed_meter(monkeypatch, at, EpiasSourceKind.SETTLEMENT_INJECTION)
+    sub.connection.settlement_plant_id = sub.collection.provider_plant_id
+    sub.connection.save(update_fields=("settlement_plant_id",))
+    seed_activation(sub.connection, at - 90 * DAY)
+    monkeypatch.setattr(
+        priority, "_plant_meter_window", lambda *_: MeterWindow(at - 60 * DAY, at, at)
+    )
+    for age in range(2, 13):
+        day = at.date() - age * DAY
+        period, _, receipt, edition = _seed_edition_with_receipt(
+            sub.collection, day, acquired_at=at - HOUR
+        )
+        MeterPeriod.objects.filter(pk=period.pk).update(latest_receipt=receipt)
+        job = _reading_job(sub, at, day, receipt=receipt, period_end_day=day)
+        job.save()
+        known = _known_day(job, day, at)
+        known.meter_publication = edition.publication
+        known.readings = edition.readings[1:] if clipped and age == 12 else edition.readings
+        known.save()
+    if not clipped:
+        MeterWithdrawal.objects.create(
+            edition=edition,
+            starts_at=edition.period_start,
+            ends_at=edition.period_start + HOUR,
+            notice_reference="First hour",
+            notice_sha256="b" * 64,
+            reason="Recalled",
+            effective_at=at,
+            recorded_by=system.admin,
+        )
+    feed = MeterCollection.objects.create(
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        provider_plant_id=sub.connection.provider_plant_id,
+        eic=sub.connection.eic,
+        opened_at=sub.entered_at,
+    )
+    realtime_sub = MeterSubscription.objects.create(
+        collection=feed,
+        connection=sub.connection,
+        plant=sub.plant,
+        source_kind=feed.source_kind,
+        meter_period_start=sub.meter_period_start,
+        entry_market_day=sub.entry_market_day,
+        entry_floor_day=sub.entry_floor_day,
+        entered_at=sub.entered_at,
+    )
+    realtime = _reading_job(realtime_sub, at, day, status="succeeded")
+    realtime.save()
+    prior = _known_day(realtime, day, at)
+    prior.readings = edition.readings
+    prior.save()
+    hours = select_configuration_provider_hours(
+        [job.configuration], edition.period_start, edition.period_end, at
+    )
+    assert [h.source for h in hours] == [realtime.source_kind] + [job.source_kind] * 23
+    assert pending_epias_ids(
+        at, limit=10, include_background=False, classify=priority.projection_priorities
+    ) == ([job.pk] if clipped else [])

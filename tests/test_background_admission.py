@@ -52,7 +52,7 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
-from tests.support.concurrency import committed_elsewhere
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
@@ -2416,7 +2416,11 @@ def test_projection_priority_matches_reader_provider_selection_across_code_runs(
     st2_job_c3 = EpiasCollectionJob.objects.select_related(
         "subscription__collection", "connection", "configuration", "plant__region", "requirement"
     ).get(connection=link2, configuration=c3, requirement=st2_req)
-    assert projection_priorities([st2_job_c3], at_0837)[st2_job_c3.pk].foreground
+    current = projection_priorities([st2_job_c3], at_0837)
+    previous = projection_priorities([st2_job_c2], at_0837)
+    assert current[st2_job_c3.pk].foreground
+    for pair in ([st2_job_c2, st2_job_c3], [st2_job_c3, st2_job_c2]):
+        assert projection_priorities(pair, at_0837) == current | previous
     assert select_configuration_provider_hours([], d_start, d_end, at_0837) == []
 
 
@@ -2863,6 +2867,7 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_and_complet
     assert not projection_priorities([no_prior], at)[no_prior.pk].foreground
 
     d_shadow = today - 6 * DAY
+    make_snap(d_shadow, "realtime_generation", "2.0", t_old)
     _, st_shadow_pub = store_period("settlement_injection", d_shadow, d_shadow, "4.0", t_old)
     make_snap(d_shadow, "settlement_injection", "4.0", t_old, pub=st_shadow_pub)
     rt_shadow_r, _ = store_period("realtime_generation", d_shadow, d_shadow, "5.0", t_new)
@@ -3002,3 +3007,113 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_and_complet
     assert not result[st_same.pk].foreground
     assert not result[st_empty_over_rt.pk].foreground
     assert not result[st_unrecorded.pk].foreground
+
+    # Only the newer revision can see this day's first realtime snapshot.
+    linked.revision += 1
+    linked.save(update_fields=("revision",))
+    make_snap(no_prior.target_date, "realtime_generation", "2.0", t_old)
+    newer = make_pending(rt_sub, no_prior.target_date, receipt=no_prior_r)
+    for first, second in ((newer, no_prior), (no_prior, newer)):
+        mixed = projection_priorities([first, second, legacy_changed], at)
+        assert mixed[newer.pk].foreground
+        assert not mixed[no_prior.pk].foreground
+        assert mixed[legacy_changed.pk].foreground
+
+
+def test_projection_admission_leaves_the_region_free_for_forecast_writers(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.metering.jobs import claim_epias_job
+    from pyracast.regions.models import Region
+
+    at = datetime(2026, 11, 10, 5, 20, tzinfo=UTC)
+    cycle.now = at
+    plant, linked, _, _ = _seed_held_history_and_missing_yesterday(monkeypatch, now=at, held_days=1)
+    job = EpiasCollectionJob.objects.get(connection=linked, requirement=None)
+    acquired = []
+
+    def admit(pk: int, now: datetime) -> bool:
+        acquired.append(
+            committed_elsewhere(
+                lambda: (
+                    Region.objects.select_for_update(skip_locked=True)
+                    .filter(pk=plant.region_id)
+                    .exists()
+                )
+            )
+        )
+        return False
+
+    assert claim_epias_job(job.pk, at, admit_background=admit) is None
+    assert acquired == [True]
+
+
+def test_a_projection_waiting_for_its_region_yields_when_morning_protection_starts(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from django.db import transaction
+
+    from pyracast.metering.jobs import EpiasLease, claim_epias_job
+    from pyracast.method_forecasts.background_admission import admit_background_projection
+    from pyracast.method_forecasts.projection_priority import projection_priorities
+    from pyracast.regions.models import Region
+
+    at = datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)
+    cycle.now = at
+    plant, linked, feed, _ = _seed_held_history_and_missing_yesterday(
+        monkeypatch, now=at, held_days=1
+    )
+    MeterRequirement.objects.filter(period__collection=feed).update(available_at=at + DAY)
+    job = EpiasCollectionJob.objects.get(connection=linked, requirement=None)
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(dispatched_at=at)
+
+    def claim() -> EpiasLease | None:
+        return claim_epias_job(
+            job.pk, at, admit_background=admit_background_projection, classify=projection_priorities
+        )
+
+    with transaction.atomic():
+        assert claim() is not None
+        transaction.set_rollback(True)
+
+    def cross_boundary() -> None:
+        cycle.now += 2 * STEP
+
+    _, lease = behind_open_transaction(
+        lambda: Region.objects.select_for_update().get(pk=plant.region_id),
+        claim,
+        expect_waiter="blocks",
+        before_release=cross_boundary,
+    )
+    assert lease is None
+    job.refresh_from_db()
+    assert (job.status, job.dispatched_at, job.attempts, job.lease_token) == (
+        "pending",
+        None,
+        0,
+        None,
+    )
+
+
+def test_recovery_revives_superseded_jobs_and_inserts_the_missing_held_day(
+    monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
+) -> None:
+    from pyracast.metering.subscriptions import reconcile_projections
+
+    at = datetime(2026, 11, 10, 5, 20, tzinfo=UTC)
+    cycle.now = at
+    _, linked, feed, yesterday = _seed_held_history_and_missing_yesterday(
+        monkeypatch, now=at, held_days=2
+    )
+    jobs = EpiasCollectionJob.objects.filter(connection=linked)
+    held = jobs.filter(requirement=None)
+    earlier, later = held.order_by("target_date")
+    waiting = jobs.get(requirement=yesterday)
+    earlier.delete()
+    EpiasCollectionJob.supersede_configuration(later.configuration_id)
+    reconcile_projections(feed.pk, at + STEP)
+
+    revived = jobs.filter(status="pending", available_at=at + STEP)
+    assert revived.filter(pk__in=[waiting.pk, later.pk]).count() == 2
+    assert revived.filter(requirement=None, receipt_id=earlier.receipt_id).count() == 1
+    assert held.count() == 2

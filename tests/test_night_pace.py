@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -912,6 +913,10 @@ def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
     assert _worker_turn_waiting(at_0100) is False
 
     # Outbound mail at 01:00 publishes immediately between cycles even while night checks wait.
+    monkeypatch.setattr(
+        "pyracast.notifications.runtime.datetime",
+        SimpleNamespace(now=lambda _: clock.now.astimezone(UTC)),
+    )
     mail = OutboundMail.objects.create(
         kind=OutboundMailKind.PASSWORD_CHANGED,
         recipient="owner@example.test",
@@ -1744,3 +1749,14 @@ def test_missing_allowance_headers_fall_back_to_single_piece_and_pagination_stop
     repair.refresh_from_db()
     assert repair.status == "completed"
     assert repair.attempts == 1
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_recovery_sweep_does_not_probe_each_empty_feed() -> None:
+    from pyracast.metering.scheduler import enqueue_due_epias_jobs
+
+    _seed_night_fleet(plants=100, history_count=0)
+    enqueue_due_epias_jobs(now=MIDNIGHT)
+    with captured_statements() as queries:
+        assert enqueue_due_epias_jobs(now=MIDNIGHT + timedelta(minutes=1)) == []
+    assert len(queries) <= 12

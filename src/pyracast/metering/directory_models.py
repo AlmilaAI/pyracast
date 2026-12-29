@@ -217,3 +217,20 @@ class DirectoryNameNotice(models.Model):
                 name="directorynamenotice_id_idx",
             ),
         )
+
+
+class DirectoryConflict(models.Model):
+    # No foreign key: recording a busy region must never wait for its owner.
+    is_connection = models.BooleanField()
+    target_id = models.PositiveBigIntegerField()
+    version = models.JSONField()
+    passes = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("is_connection", "target_id", "version"),
+                name="directoryconflict_identity_uniq",
+            ),
+            models.CheckConstraint(condition=Q(passes__lte=2), name="directoryconflict_passes_chk"),
+        )

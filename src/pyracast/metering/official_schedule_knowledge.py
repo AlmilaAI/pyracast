@@ -11,6 +11,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
+    OfficialEdition,
     OfficialInput,
     OfficialRequest,
     OfficialScheduleBasis,
@@ -228,7 +229,21 @@ def _newer_editions_readable() -> Q:
 
 
 def outdated_receipts() -> QuerySet[ScheduleReceipt]:
-    return _newest_receipts().filter(_newer_editions_readable())
+    changed = OfficialEdition.objects.filter(edition_number__gt=1)
+    older = OfficialInput.objects.filter(
+        edition__scope_key__in=changed.values("scope_key"),
+    ).filter(
+        Exists(
+            changed.filter(
+                scope_key=OuterRef("edition__scope_key"),
+                edition_number__gt=OuterRef("edition__edition_number"),
+            )
+        )
+    )
+    candidates = _newest_receipts().filter(pk__in=older.values("receipt_id"))
+    return ScheduleReceipt.objects.filter(
+        _newer_editions_readable(), pk__in=candidates.values("pk").distinct()
+    )
 
 
 def current_receipts() -> QuerySet[ScheduleReceipt]:

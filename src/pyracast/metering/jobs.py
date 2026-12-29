@@ -63,6 +63,7 @@ from pyracast.metering.subscriptions import matches, private_start
 from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
+from pyracast.update_clock import in_update_window
 
 logger = logging.getLogger(__name__)
 LEASE_DURATION = ACTORS["collect_epias"].lease
@@ -263,6 +264,14 @@ def claim_epias_job(
     classify: ProjectionClassifier | None = None,
 ) -> EpiasLease | None:
     clock = Clock(now)
+    classifier = classify or default_projection_priorities
+    admitted = admit_background is None
+    if admit_background is not None:
+        candidate = _projection_rows(
+            open_meter_jobs(now).filter(pk=job_id, available_at__lte=now)
+        ).first()
+        if candidate and not classifier((candidate,), now)[candidate.pk].foreground:
+            admitted = admit_background(job_id, clock.now())
     with transaction.atomic():
         job = _locked_job(job_id)
         now = clock.now()
@@ -299,12 +308,12 @@ def claim_epias_job(
             job.attempt_ended_at = now
             _end_unclaimed(job, EpiasJobStatus.FAILED)
             return None
-        classifier = classify or default_projection_priorities
-        priority = classifier((job,), now)[job.pk]
+        # A region lock wait can cross the start of morning protection.
+        now = clock.now()
         if (
-            not priority.foreground
-            and admit_background is not None
-            and not admit_background(job.pk, now)
+            admit_background is not None
+            and (not admitted or in_update_window(now))
+            and not classifier((job,), now)[job.pk].foreground
         ):
             if job.dispatched_at is not None:
                 job.dispatched_at = None

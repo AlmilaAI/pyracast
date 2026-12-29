@@ -52,6 +52,7 @@ from pyracast.metering.official_publication_runtime import (
     seed_official_requests,
 )
 from pyracast.metering.official_publications import OfficialPublications
+from pyracast.metering.official_schedule_publication import OfficialScheduleUnitInput
 from pyracast.metering.official_schedule_runtime import run_official_schedule_job
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
@@ -388,6 +389,39 @@ def test_a_newer_edition_leaves_a_day_its_mapping_no_longer_covers(
 
     job.refresh_from_db()
     assert job.status == "succeeded"
+
+
+def test_restoring_automatic_mapping_picks_up_a_held_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.official_schedule import automatic_mapping
+
+    system, plant = make_plant(monkeypatch)
+    provider = Publications()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = automatic_mapping(system, plant, TODAY, NOW, unit=UNIT)
+    enqueue_official_schedule_jobs(NOW)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    override = configure_official_schedule(
+        plant.pk, actor=system.admin, starts_on=TODAY, ends_before=None, units=(UNIT,)
+    )
+    enqueue_official_schedule_jobs(NOW)
+    manual_job = OfficialScheduleJob.objects.get(mapping=override, target_date=TODAY)
+    assert run_official_schedule_job(manual_job.pk, now=NOW)
+    assert _check_again(provider, NOW + HOUR, 9)
+    enqueue_official_schedule_jobs(NOW + 2 * HOUR)
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    sent = list(provider.sent)
+    assert revoke_official_schedule(override.pk, actor=system.admin)
+    later = NOW + 5 * HOUR
+    enqueue_official_schedule_jobs(later)
+    job.refresh_from_db()
+    assert job.status == "pending"
+    assert run_official_schedule_job(job.pk, now=later)
+    assert provider.sent == sent
+    assert _planned(job.mapping.plant) == {Decimal(9)}
 
 
 def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projection_or_config_change(
@@ -2037,3 +2071,38 @@ def test_backed_off_unpublished_request_returns_none_without_upstream_call(
     assert result is None
     assert not called
     assert acquisition.retry_at == request.available_at
+
+
+def test_last_unit_can_unblock_a_correction_without_another_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant, provider, job = _job(monkeypatch, 0, 1)
+    assert run_official_schedule_job(job.pk, now=NOW)
+
+    def refresh(unit: OfficialScheduleUnitInput, at: datetime) -> bool:
+        resource = OfficialResource.objects.get(uevcb_eic=unit.uevcb_eic)
+        provider.retrieved_at = at
+        request = demand(Scope.plan(resource, TODAY), at, "recheck", refresh=True)
+        return run_official_publication(request.pk, client=provider, now=at)
+
+    provider.values[UNIT.uevcb_id] = 5
+    assert refresh(UNIT, NOW + HOUR)
+    provider.failure = "schema"
+    assert not refresh(MOVED_UNIT, NOW + 2 * HOUR)
+    enqueue_official_schedule_jobs(NOW + 3 * HOUR)
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    assert job.mapping.receipts.count() == 1
+    count = OfficialEdition.objects.count()
+    provider.failure = ""
+    assert refresh(MOVED_UNIT, NOW + 4 * HOUR)
+    assert OfficialEdition.objects.count() == count
+    sent = list(provider.sent)
+    later = NOW + 5 * HOUR
+    enqueue_official_schedule_jobs(later)
+    assert run_official_schedule_job(job.pk, now=later)
+    assert provider.sent == sent
+    assert job.mapping.receipts.count() == 2
+    newest = job.mapping.receipts.latest("knowledge__sequence")
+    assert sorted(newest.inputs.values_list("edition__edition_number", flat=True)) == [1, 2]
+    assert not _planned(plant)
