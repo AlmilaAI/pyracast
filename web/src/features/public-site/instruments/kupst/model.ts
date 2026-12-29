@@ -8,7 +8,7 @@ import {
     type KupstRules,
     type PlantKind,
 } from "@/lib/kupst";
-import type { MarketRuleBook } from "@/lib/market-rules";
+import { ruleOn, type MarketRuleBook } from "@/lib/market-rules";
 import type { SystemDirection } from "@/lib/imbalance";
 import {
     countsConsumption,
@@ -55,6 +55,19 @@ type Frame = {
     reach: number;
     priceTop: number;
 };
+type Sheet = {
+    day: string;
+    hours: Hour[];
+    index: number;
+    prices: MarketHour[] | null;
+    priced?: boolean;
+    priceSource?: "day" | "hour";
+    sourceHour?: {
+        hour: number;
+        label: string;
+        direction: SystemDirection;
+    };
+};
 export type State = {
     show: "example" | "own" | "sheet";
     plant: Plant;
@@ -65,7 +78,7 @@ export type State = {
         prices: MarketHour[];
     };
     own: Own | null;
-    sheet: { day: string; hours: Hour[]; index: number } | null;
+    sheet: Sheet | null;
     frame: Frame;
 };
 export type Action =
@@ -77,7 +90,17 @@ export type Action =
     | { type: "settle" }
     | { type: "day"; day: string; prices: MarketHour[] | null }
     | { type: "plant"; plant: Plant }
-    | { type: "paste"; hours: Hour[]; index: number }
+    | {
+          type: "paste";
+          hours: Hour[];
+          index: number;
+          priceSource?: "day" | "hour";
+          sourceHour?: {
+              hour: number;
+              label: string;
+              direction: SystemDirection;
+          };
+      }
     | { type: "show"; show: State["show"] }
     | { type: "open"; own: Own; plant: Plant };
 
@@ -146,19 +169,79 @@ function withPrices(own: Own, kind: PlantKind): Own {
     return { ...own, text, ...readOwn(text, kind, own), typedPrices: false };
 }
 
+function repriceSheet(
+    sheet: Sheet,
+    day: string,
+    prices: MarketHour[] | null,
+): Sheet {
+    if (!sheet.priceSource) return { ...sheet, day, prices };
+    if (sheet.priceSource === "day") {
+        const byHour = new Map(prices?.map((e) => [e.hour, e]));
+        if (!byHour.size) return { ...sheet, day, prices, priced: false };
+        let priced = true;
+        const hours = sheet.hours.map((row, h) => {
+            const m = byHour.get(h);
+            if (!m && (row.planMwh !== 0 || row.producedMwh !== 0))
+                priced = false;
+            return {
+                ...row,
+                dayAheadPrice: m?.dayAheadPrice ?? 0,
+                systemMarginalPrice: m?.systemMarginalPrice ?? 0,
+            };
+        });
+        return { ...sheet, day, prices, hours, priced };
+    }
+    const refHour = sheet.sourceHour?.hour;
+    const match =
+        refHour !== undefined
+            ? prices?.find(({ hour }) => hour === refHour)
+            : undefined;
+    if (!match) return { ...sheet, day, prices, priced: false };
+    const hours = sheet.hours.map((row) => ({
+        ...row,
+        dayAheadPrice: match.dayAheadPrice,
+        systemMarginalPrice: match.systemMarginalPrice,
+    }));
+    return {
+        ...sheet,
+        day,
+        prices,
+        hours,
+        priced: true,
+        sourceHour: {
+            hour: match.hour,
+            label: hourSpan(match.hour),
+            direction: match.direction,
+        },
+    };
+}
+
+function sheetIndex(hours: Hour[], index: number): number {
+    if (hours.length !== 24)
+        return Math.min(Math.max(index, 0), hours.length - 1);
+    const busy = hours.flatMap((c, id) =>
+        c.planMwh || c.producedMwh ? [id] : [],
+    );
+    const from = Math.min(firstHour, ...busy);
+    const to = Math.max(lastHour, ...busy);
+    if (index >= from && index <= to) return index;
+    return busy[0] ?? from;
+}
+
 function currentHour(state: State): Own {
     if (state.show === "own") return state.own!;
     if (state.show === "sheet") {
-        const { day, hours, index } = state.sheet!;
-        const read = hours[index]!;
+        const { day, hours, index, prices, priced, priceSource } = state.sheet!;
+        const safeIndex = sheetIndex(hours, index);
+        const read = hours[safeIndex]!;
         return {
             day,
-            hour: index,
+            hour: safeIndex,
             text: textOf(read),
             read,
-            priced: true,
-            prices: null,
-            typedPrices: true,
+            priced: priced ?? true,
+            prices,
+            typedPrices: priceSource !== "day",
         };
     }
     const { day, hour, prices, cloud } = state.example;
@@ -248,7 +331,10 @@ function moved(state: State, action: Action): State {
         case "day": {
             const { day, prices } = action;
             if (state.show === "sheet")
-                return { ...state, sheet: { ...state.sheet!, day } };
+                return {
+                    ...state,
+                    sheet: repriceSheet(state.sheet!, day, prices),
+                };
             if (state.show === "example" && prices)
                 return { ...state, example: { ...example, day, prices } };
             return {
@@ -268,16 +354,22 @@ function moved(state: State, action: Action): State {
             };
             return { ...state, plant, own };
         }
-        case "paste":
+        case "paste": {
+            const before = currentHour(state);
             return {
                 ...state,
                 show: "sheet",
                 sheet: {
-                    day: currentHour(state).day,
+                    day: before.day,
                     hours: action.hours,
-                    index: action.index,
+                    index: sheetIndex(action.hours, action.index),
+                    prices: before.prices,
+                    priced: true,
+                    priceSource: action.priceSource,
+                    sourceHour: action.sourceHour,
                 },
             };
+        }
         case "show":
             return { ...state, show: action.show };
         case "open":
@@ -348,13 +440,14 @@ function columnsOf(state: State, rules: KupstRules) {
               Math.max(lastHour, ...busy),
           )
         : charges.map((_, id) => id);
+    const picked = shown.includes(index) ? index : (busy[0] ?? shown[0]!);
     return {
         columns: shown.map((id): Column => ({
             id,
             label: day ? pad(id) : String(id + 1),
             charge: charges[id]!,
         })),
-        picked: index,
+        picked,
         charges,
     };
 }
@@ -367,6 +460,19 @@ function hourLabel(state: State, picked: number) {
 
 const bySign = (gap: number): SystemDirection =>
     gap > 0 ? "deficit" : gap < 0 ? "surplus" : "balanced";
+
+function pricesInBounds(book: MarketRuleBook, day: string, charge: Charge) {
+    const floor = ruleOn(book, "market.priceFloor", day)?.value;
+    const ceiling = ruleOn(book, "market.priceCeiling", day)?.value;
+    return (
+        floor !== undefined &&
+        ceiling !== undefined &&
+        charge.dayAheadPrice >= floor &&
+        charge.dayAheadPrice <= ceiling &&
+        charge.systemMarginalPrice >= floor &&
+        charge.systemMarginalPrice <= ceiling
+    );
+}
 
 export function viewOf(book: MarketRuleBook, state: State) {
     const day = activeDay(state);
@@ -384,6 +490,13 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const market = current.typedPrices
         ? undefined
         : current.prices?.find(({ hour }) => hour === picked);
+    const sheetDir =
+        state.show === "sheet" && state.sheet!.priceSource === "hour"
+            ? state.sheet!.sourceHour?.direction
+            : undefined;
+    const priced = current.priced && !netDraw;
+    const stale = current.priced && Object.keys(problems).length > 0;
+    const whole = state.show !== "sheet" || state.sheet!.hours.length === 24;
     return {
         ...state,
         day,
@@ -395,13 +508,26 @@ export function viewOf(book: MarketRuleBook, state: State) {
         text: current.text,
         problems,
         typedPrices: current.typedPrices,
-        priced: current.priced && !netDraw,
+        priced,
         netDraw,
         // The last figures that could be read stay on screen while one is typed.
-        stale: current.priced && Object.keys(problems).length > 0,
+        stale,
         label: hourLabel(state, picked),
+        dayPrices: current.prices,
+        sheetPriceSource:
+            state.show === "sheet" ? (state.sheet!.priceSource ?? null) : null,
+        sheetSourceLabel:
+            state.show === "sheet"
+                ? (state.sheet!.sourceHour?.label ?? null)
+                : null,
+        canOpenImbalance:
+            whole &&
+            priced &&
+            !stale &&
+            pricesInBounds(book, day, charge) &&
+            !kind.startsWith("unlicensed"),
         total: Number(charges.reduce((sum, c) => sum + c.amount, 0).toFixed(9)),
-        whole: state.show !== "sheet" || state.sheet!.hours.length === 24,
+        whole,
         // The sun is up between these hours on the longest day.
         hours:
             state.show === "sheet"
@@ -409,6 +535,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
                 : hoursBetween(Math.min(5, picked), Math.max(20, picked)),
         direction:
             market?.direction ??
+            sheetDir ??
             bySign(charge.systemMarginalPrice - charge.dayAheadPrice),
     };
 }

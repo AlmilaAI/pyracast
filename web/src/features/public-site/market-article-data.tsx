@@ -1,5 +1,6 @@
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
+import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import type { RuleData, RuleSource } from "@/lib/market-rules";
 import {
     guideListPath,
@@ -9,16 +10,19 @@ import {
 } from "@/lib/public-metadata";
 import { StructuredData } from "./structured-data";
 
+const calculatorPaths = new Set([
+    kupstPath,
+    guidePath(instrumentSlugs["imbalance-instrument"]),
+]);
+
 export function MarketArticleData({
     article,
     ruleData,
     day,
-    breadcrumbs,
 }: {
     article: GuideArticle;
     ruleData: RuleData;
     day: string;
-    breadcrumbs?: boolean;
 }) {
     const { language, path, published, updated, cover, sources } = article.meta;
     const localData = articleLocalData(article.meta);
@@ -74,13 +78,24 @@ export function MarketArticleData({
             },
         ],
     };
-    return (
-        <StructuredData
-            data={
-                breadcrumbs
-                    ? { "@graph": [articleData, breadcrumbData] }
-                    : articleData
-            }
-        />
-    );
+    const graph: object[] = [articleData, breadcrumbData];
+    if (calculatorPaths.has(path)) {
+        graph.push({
+            "@type": "WebApplication",
+            name: headline,
+            description,
+            url: `${siteOrigin}${path}`,
+            inLanguage: language,
+            applicationCategory: "UtilitiesApplication",
+            operatingSystem: "Any",
+            isAccessibleForFree: true,
+            offers: {
+                "@type": "Offer",
+                price: "0",
+                priceCurrency: "TRY",
+            },
+            publisher: organization,
+        });
+    }
+    return <StructuredData data={{ "@graph": graph }} />;
 }

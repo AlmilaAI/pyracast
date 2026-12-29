@@ -38,6 +38,19 @@ export function WebsiteData({ tr = false }: { tr?: boolean }) {
                             availableLanguage: languages,
                         },
                     },
+                    {
+                        "@type": "SoftwareApplication",
+                        "@id": `${siteOrigin}/#software`,
+                        name: siteName,
+                        url: tr ? `${siteOrigin}/tr/` : siteUrl,
+                        inLanguage: tr ? "tr" : "en",
+                        applicationCategory: "BusinessApplication",
+                        operatingSystem: "Web",
+                        description: tr
+                            ? "Güneş santralleri için saatlik veya 15 dakikalık üretim tahmini, gerçekleşen üretimle karşılaştırma ve kesinti tespiti."
+                            : "Hourly and quarter-hourly solar plant output forecasting, metered production comparison, and outage detection.",
+                        publisher: { "@id": organizationId },
+                    },
                 ],
             }}
         />

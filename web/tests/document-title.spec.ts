@@ -45,7 +45,7 @@ async function openPortfolio(page: Page, language: Language) {
     ).toBeVisible();
 }
 
-test("the start address and the sign-in screen carry the app's name alone", async ({
+test("the start address serves the app name and auth screens set route-specific titles", async ({
     page,
 }) => {
     await mockApi(page, { anonymous: true });
@@ -56,7 +56,9 @@ test("the start address and the sign-in screen carry the app's name alone", asyn
     await expect(
         page.getByRole("heading", { name: "Welcome back" }),
     ).toBeVisible();
-    await expect(page).toHaveTitle("Pyracast");
+    await expect(page).toHaveTitle("Sign in | Pyracast");
+    await page.goto("/app/?signup=1");
+    await expect(page).toHaveTitle("Create account | Pyracast");
 });
 
 for (const language of languages) {

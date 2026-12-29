@@ -68,6 +68,9 @@ for (const [flow, title] of [
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await mockApi(page, { anonymous: true });
+        await page.addInitScript(() =>
+            localStorage.setItem("pyracast.pendingAuth", String(Date.now())),
+        );
         await page.route(
             "**/api/auth/browser/v1/auth/provider/signup",
             (route) =>
@@ -277,6 +280,9 @@ test("pending verification requires the code before completing", async ({
     page,
 }) => {
     await mockApi(page, { anonymous: true });
+    await page.addInitScript(() =>
+        localStorage.setItem("pyracast.pendingAuth", String(Date.now())),
+    );
     await page.route("**/api/auth/browser/v1/auth/session", (route) =>
         route.fulfill({
             status: 401,
@@ -325,6 +331,9 @@ test("pending verification requires the code before completing", async ({
 
 async function pendingVerification(page: Page) {
     await mockApi(page, { anonymous: true });
+    await page.addInitScript(() =>
+        localStorage.setItem("pyracast.pendingAuth", String(Date.now())),
+    );
     await page.route("**/api/auth/browser/v1/auth/session", (route) =>
         route.fulfill({
             status: 401,
@@ -339,6 +348,10 @@ async function pendingVerification(page: Page) {
 
 async function pendingStage(page: Page, flow: string) {
     await mockApi(page, { anonymous: true });
+    if (flow !== "login")
+        await page.addInitScript(() =>
+            localStorage.setItem("pyracast.pendingAuth", String(Date.now())),
+        );
     await page.route("**/api/auth/browser/v1/auth/provider/signup", (route) =>
         route.fulfill({ json: { status: 200, data: { email: [] } } }),
     );
@@ -1271,4 +1284,241 @@ test("a workspace administrator can read and accept the current terms on a phone
     await expect(notice.locator("time")).toContainText("2026");
     await notice.getByRole("button", { name: "Accept" }).click();
     await expect(notice).toBeHidden();
+});
+
+test("anonymous sign-in and signup views fire zero 401 probes and keep passkey & email login working", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    await page.route("**/api/auth/browser/v1/config", (route) =>
+        route.fulfill({
+            json: {
+                status: 200,
+                data: {
+                    socialaccount: { providers: [{ id: "google" }] },
+                    mfa: { passkey_login_enabled: true },
+                },
+            },
+        }),
+    );
+    await page.route("**/api/session/language/", (route) =>
+        route.fulfill({
+            json: {
+                user: null,
+                csrf_token: "anonymous-token",
+                language: "tr",
+            },
+        }),
+    );
+    await page.route("**/api/auth/browser/v1/auth/webauthn/login*", (route) =>
+        route.fulfill({
+            json: {
+                status: 200,
+                data: { request_options: { publicKey: { challenge: "AQI" } } },
+            },
+        }),
+    );
+    const probes: string[] = [];
+    const statuses401: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on("request", (req) => {
+        if (req.url().includes("/api/auth/browser/v1/auth/session"))
+            probes.push(`${req.method()} ${req.url()}`);
+    });
+    page.on("response", (res) => {
+        if (res.status() === 401) statuses401.push(res.url());
+    });
+    page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    for (const url of [
+        "/app/",
+        "/app/?signup=1&language=tr",
+        "/app/?next=/admin/",
+    ]) {
+        await page.goto(url);
+        await expect(page.locator("h1")).toBeVisible();
+    }
+    expect(probes).toEqual([]);
+    expect(statuses401).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+
+    // Passkey button renders from config and appears above the email divider on sign-in.
+    await page.goto("/app/");
+    const passkeyBtn = page.getByRole("button", {
+        name: "Sign in with a passkey",
+        exact: true,
+    });
+    await expect(passkeyBtn).toBeVisible();
+    const divider = page.locator(".auth-divider");
+    await expect(divider).toBeVisible();
+    expect((await passkeyBtn.boundingBox())!.y).toBeLessThan(
+        (await divider.boundingBox())!.y,
+    );
+
+    // Email sign-in still succeeds after zero anonymous 401 probes.
+    await page.getByLabel("Email", { exact: true }).fill("owner@example.test");
+    await page
+        .getByLabel("Password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Sign in", exact: true })
+        .click();
+    await expect(page).toHaveURL(/\/app\/w\//);
+});
+
+test("auth screens keep inline password toggle, live 0/15 counter, above-fold forgot link, titles, heading order and ?plant chip", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mockApi(page, { anonymous: true });
+    await page.goto("/app/");
+    await expect(page).toHaveTitle("Sign in | Pyracast");
+
+    // Heading order: visible H1, zero H2 before H1.
+    const headings = await page.locator("h1, h2").evaluateAll((els) =>
+        els.map((e) => ({
+            tag: e.tagName,
+            visible: (e as HTMLElement).offsetParent !== null,
+        })),
+    );
+    expect(headings[0]).toEqual({ tag: "H1", visible: true });
+
+    // Forgot password stays above the 900px viewport fold on desktop.
+    const forgotBtn = page.getByRole("button", { name: "Forgot password" });
+    await expect(forgotBtn).toBeVisible();
+    const forgotBox = (await forgotBtn.boundingBox())!;
+    expect(forgotBox.y + forgotBox.height).toBeLessThanOrEqual(900);
+
+    // Inline Show password button sits beside input without overlapping it and toggles type.
+    const pwInput = page.getByLabel("Password", { exact: true });
+    const pwToggle = page.getByRole("button", { name: "Show password" });
+    const inBox = (await pwInput.boundingBox())!;
+    const togBox = (await pwToggle.boundingBox())!;
+    expect(inBox.x + inBox.width).toBeLessThanOrEqual(togBox.x + 1);
+    await expect(pwInput).toHaveAttribute("type", "password");
+    await pwToggle.click();
+    await expect(pwInput).toHaveAttribute("type", "text");
+    await expect(
+        page.getByRole("button", { name: "Hide password" }),
+    ).toBeVisible();
+
+    // Direct ?plant=<validEIC> in a fresh tab shows confirmation chip, live 0/15 counter, and signup title.
+    await page.goto("/app/?signup=1&plant=40W0000000123055");
+    await expect(page).toHaveTitle("Create account | Pyracast");
+    const chip = page.locator(".auth-chip");
+    await expect(chip).toBeVisible();
+    await expect(chip).toContainText("40W0000000123055");
+
+    const counter = page.locator(".pw-count");
+    await expect(counter).toHaveText("0/15");
+    const regPw = page.getByLabel("Password", { exact: true });
+    await regPw.fill("short");
+    await expect(counter).toHaveText("5/15");
+    await expect(counter).not.toHaveAttribute("data-met", "");
+    await regPw.fill("long-enough-15+");
+    await expect(counter).toHaveText("15/15");
+    await expect(counter).toHaveAttribute("data-met", "");
+
+    // Switching ?plant= to a different EIC drops any stale plant name across reloads.
+    await page.evaluate(() => {
+        sessionStorage.setItem("pyracast.chosenPlant", "40W0000000123047");
+        sessionStorage.setItem("pyracast.chosenPlantName", "Old Plant");
+    });
+    await page.goto("/app/?signup=1&plant=40W0000000123055");
+    await expect(page.locator(".auth-chip")).toContainText("40W0000000123055");
+    await expect(page.locator(".auth-chip")).not.toContainText("Old Plant");
+    await page.reload();
+    await expect(page.locator(".auth-chip")).toContainText("40W0000000123055");
+    await expect(page.locator(".auth-chip")).not.toContainText("Old Plant");
+
+    // Invalid check-digit EIC is ignored cleanly on a fresh tab.
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto("/app/?signup=1&plant=40W0000000123056");
+    await expect(page.locator(".auth-chip")).toHaveCount(0);
+});
+
+test("pending verification survives failed exit and recovers in a second tab", async ({
+    page,
+    context,
+}) => {
+    await mockApi(page, { anonymous: true });
+    let pending = false;
+    await page.route("**/api/auth/browser/v1/auth/signup", (route) => {
+        pending = true;
+        return route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                data: { flows: [{ id: "verify_email", is_pending: true }] },
+                meta: { is_authenticated: false },
+            },
+        });
+    });
+    await page.route("**/api/auth/browser/v1/auth/session", (route) => {
+        if (route.request().method() === "DELETE") {
+            return route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Try again in a moment."),
+            });
+        }
+        return route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                data: {
+                    flows: pending
+                        ? [{ id: "verify_email", is_pending: true }]
+                        : [],
+                },
+                meta: { is_authenticated: false },
+            },
+        });
+    });
+    await page.goto("/app/?signup=1");
+    await page.getByLabel("Company name").fill("Smart Solar Energy");
+    await page.getByLabel("Email", { exact: true }).fill("owner@example.test");
+    await page
+        .getByLabel("Password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Create account", exact: true })
+        .click();
+    await expect(
+        page.getByRole("heading", { name: "Verify your email", exact: true }),
+    ).toBeVisible();
+
+    // A failed exit keeps pendingAuth so reload still recovers the stage.
+    await page
+        .getByRole("button", { name: "Use a different address", exact: true })
+        .click();
+    await expect(page.getByRole("main").getByRole("alert")).toContainText(
+        "Could not end this step",
+    );
+    await page.reload();
+    await expect(
+        page.getByRole("heading", { name: "Verify your email", exact: true }),
+    ).toBeVisible();
+
+    // A fresh independent tab in the same browser context also recovers the pending stage.
+    const tab2 = await context.newPage();
+    await mockApi(tab2, { anonymous: true });
+    await tab2.route("**/api/auth/browser/v1/auth/session", (route) =>
+        route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                data: { flows: [{ id: "verify_email", is_pending: true }] },
+                meta: { is_authenticated: false },
+            },
+        }),
+    );
+    await tab2.goto("/app/");
+    await expect(
+        tab2.getByRole("heading", { name: "Verify your email", exact: true }),
+    ).toBeVisible();
+    await tab2.close();
 });

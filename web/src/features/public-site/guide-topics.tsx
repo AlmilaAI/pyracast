@@ -28,9 +28,11 @@ export function GuideTopics({ topics }: { topics: Topic[] }) {
         <>
             {topics.some((group) => group.entries.length > 8) ||
             topics.length > 1 ? (
-                <label className={styles.search}>
+                <label className={styles.search} htmlFor="guide-search">
                     Rehberlerde ara
                     <input
+                        id="guide-search"
+                        name="q"
                         type="search"
                         value={typed}
                         onChange={(event) => setTyped(event.target.value)}

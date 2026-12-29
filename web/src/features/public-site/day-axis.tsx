@@ -139,6 +139,7 @@ export function DayAxis({
                         </div>
                     </div>
                     <DragRange
+                        name="localTime"
                         label={
                             tr
                                 ? "Örnek santralin yerel saati"

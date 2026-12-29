@@ -91,6 +91,8 @@ export function Days({
                 {formatShortDay("tr", from, through, "long")} –{" "}
                 {formatDay("tr", through)}{" "}
                 <select
+                    id="imbalance-compare-hour"
+                    name="compareHour"
                     aria-label="Karşılaştırma saati"
                     className={kit.inlineSelect}
                     disabled={!enabled}

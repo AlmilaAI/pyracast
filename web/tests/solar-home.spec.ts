@@ -82,12 +82,12 @@ test("the finder carries the chosen EIC through the sign-up link", async ({
     const link = page
         .getByRole("link", { name: "Geçmiş günlerimi göster" })
         .first();
-    await expect(link).toHaveAttribute("href", signUpPath("tr"));
+    await expect(link).toHaveAttribute("href", signUpPath("tr", plant.eic));
     await page.route("**/app/?signup=1*", (route) =>
         route.fulfill({ body: "" }),
     );
     await link.click();
-    await expect(page).toHaveURL(signUpPath("tr"));
+    await expect(page).toHaveURL(signUpPath("tr", plant.eic));
     expect(
         await page.evaluate(() =>
             sessionStorage.getItem("pyracast.chosenPlant"),
@@ -324,7 +324,7 @@ test("the closing finder shares the choice and clears both fields on a phone", a
     );
     await expect(
         page.getByRole("link", { name: "Geçmiş günlerimi göster" }).last(),
-    ).toHaveAttribute("href", signUpPath("tr"));
+    ).toHaveAttribute("href", signUpPath("tr", plants[0]!.eic));
     await page.getByRole("button", { name: "Temizle" }).last().click();
     await expect(fields.first()).toHaveValue("");
     await expect(fields.last()).toBeFocused();
@@ -512,3 +512,131 @@ for (const width of [360, 390])
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(width);
     });
+
+test("nighttime first-visit sweep paused by scroll keeps canvas sky and data-night polarity in sync", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    // Deep night in Turkey (01:30 TRT = 22:30 UTC).
+    const nightEpoch = Date.parse("2026-12-29T01:30:00+03:00");
+    await page.addInitScript((fixed) => {
+        const RealDate = Date;
+        class FrozenDate extends RealDate {
+            constructor(...args: unknown[]) {
+                super(
+                    ...(args.length
+                        ? (args as [number])
+                        : ([fixed] as [number])),
+                );
+            }
+            static override now() {
+                return fixed;
+            }
+        }
+        window.Date = FrozenDate as DateConstructor;
+    }, nightEpoch);
+
+    await page.goto("/tr/");
+    const canvas = page.locator("canvas[data-night]");
+    await expect(canvas).toBeVisible();
+
+    const sampleSkyLuminance = () =>
+        canvas.evaluate((el: HTMLCanvasElement) => {
+            const ctx = el.getContext("2d");
+            if (!ctx || el.width === 0 || el.height === 0) return null;
+            const [r, g, b] = ctx.getImageData(
+                Math.floor(el.width * 0.5),
+                Math.floor(el.height * 0.12),
+                1,
+                1,
+            ).data;
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        });
+
+    // Wait until the first-visit sweep actually enters daytime (data-night="false"),
+    // then scroll away so the observer pauses the sweep and snaps back to nighttime.
+    await expect(canvas).toHaveAttribute("data-night", "false");
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+
+    // Even BEFORE scrolling back to the hero, canvas polarity and painted sky must both be night.
+    await expect(canvas).toHaveAttribute("data-night", "true");
+    await expect.poll(sampleSkyLuminance).toBeLessThan(80);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(canvas).toHaveAttribute("data-night", "true");
+    await expect.poll(sampleSkyLuminance).toBeLessThan(80);
+
+    // Scrubbing to solar noon switches both polarity attribute and painted sky to daylight cream.
+    const slider = page.getByRole("slider").first();
+    await slider.fill("750");
+    await expect(canvas).toHaveAttribute("data-night", "false");
+    await expect.poll(sampleSkyLuminance).toBeGreaterThan(180);
+});
+
+test("mobile 390px home keeps schedule labels, scrubber ticks, touch targets, search listbox and menu clean", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    const scheduleLabel = page.getByText("15:30 schedule");
+    const sunsetLabel = page
+        .locator("span", { hasText: /Sunset\s+\d{2}:\d{2}/ })
+        .first();
+    await expect(scheduleLabel).toBeVisible();
+    await expect(sunsetLabel).toBeVisible();
+    const sBox = (await scheduleLabel.boundingBox())!;
+    const sunBox = (await sunsetLabel.boundingBox())!;
+    const overlaps =
+        sBox.x < sunBox.x + sunBox.width &&
+        sBox.x + sBox.width > sunBox.x &&
+        sBox.y < sunBox.y + sunBox.height &&
+        sBox.y + sBox.height > sunBox.y;
+    expect(overlaps).toBe(false);
+
+    // Scrubber thumb stays above the 03 hour tick.
+    const slider = page.getByRole("slider").first();
+    await slider.fill("180");
+    const track = slider.locator("..");
+    const tick03 = track.locator("span", { hasText: /^03$/ });
+    const tickBox = (await tick03.boundingBox())!;
+    const plotBox = (await track.locator("> div").first().boundingBox())!;
+    expect(tickBox.y).toBeGreaterThanOrEqual(plotBox.y + plotBox.height);
+
+    // Mobile buttons and menu toggle meet 44px height.
+    for (const name of ["Now", "Fixed", "Tracker"]) {
+        const box = (await page
+            .getByRole("button", { name, exact: true })
+            .boundingBox())!;
+        expect(box.height, name).toBeGreaterThanOrEqual(44);
+    }
+    const menuDetails = page.locator("header details");
+    const menuSummary = menuDetails.locator("summary");
+    expect((await menuSummary.boundingBox())!.height).toBeGreaterThanOrEqual(
+        44,
+    );
+    await expect(menuSummary.locator("path").first()).toBeVisible();
+    await expect(menuSummary.locator("path").last()).toBeHidden();
+    await menuSummary.click();
+    await expect(menuDetails).toHaveAttribute("open", "");
+    await expect(menuSummary.locator("path").first()).toBeHidden();
+    await expect(menuSummary.locator("path").last()).toBeVisible();
+
+    const drawerCta = menuDetails
+        .locator("nav")
+        .getByRole("link", { name: "Start free trial" });
+    await expect(drawerCta).toHaveCSS("justify-content", "center");
+    await menuSummary.click();
+    await expect(menuDetails).not.toHaveAttribute("open", "");
+
+    // Hero search listbox anchors flush beneath the combobox input.
+    const input = page.getByRole("combobox").first();
+    await input.fill("Konya");
+    const listbox = page.getByRole("listbox").first();
+    await expect(listbox).toBeVisible();
+    const inputBox = (await input.boundingBox())!;
+    const listBox = (await listbox.boundingBox())!;
+    expect(
+        Math.abs(listBox.y - (inputBox.y + inputBox.height)),
+    ).toBeLessThanOrEqual(8);
+});

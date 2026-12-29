@@ -15,7 +15,15 @@ export const metadata: Metadata = {
     appleWebApp: { title: appName, capable: false },
     manifest: "/app/manifest.webmanifest",
     icons: {
-        icon: { url: "/icon.svg", type: "image/svg+xml", sizes: "any" },
+        icon: [
+            { url: "/icon.svg", type: "image/svg+xml", sizes: "any" },
+            {
+                url: "/app/icons/any-192.png",
+                type: "image/png",
+                sizes: "192x192",
+            },
+            { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+        ],
         apple: "/app/icons/apple-touch-icon.png",
     },
 };

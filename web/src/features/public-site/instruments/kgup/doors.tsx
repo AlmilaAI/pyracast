@@ -84,6 +84,8 @@ export function Doors({
             {delay && (
                 <label className={kit.controls}>
                     <input
+                        id="kgup-delay"
+                        name="delay"
                         type="checkbox"
                         role="switch"
                         checked={late}

@@ -61,6 +61,7 @@ export function buildAtomFeed(
             ? `${noticePrefix} ${description}`
             : description;
         const sectionsBody = plainSectionsOf(article, ruleData, day)
+            .filter((section) => section.text.trim().length > 0)
             .map((section) => `${section.title}\n\n${section.text}`)
             .join("\n\n");
         const body = noticePrefix

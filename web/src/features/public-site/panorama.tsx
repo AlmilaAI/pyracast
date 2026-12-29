@@ -7,10 +7,13 @@ export function Panorama() {
     useEffect(() => {
         const element = canvas.current!;
         const size = new ResizeObserver(() => landscape(element, "dusk"));
-        const view = new IntersectionObserver(([entry]) => {
-            if (entry!.isIntersecting) size.observe(element);
-            else size.disconnect();
-        });
+        const view = new IntersectionObserver(
+            ([entry]) => {
+                if (entry!.isIntersecting) size.observe(element);
+                else size.disconnect();
+            },
+            { rootMargin: "300px 0px" },
+        );
         view.observe(element);
         return () => {
             view.disconnect();

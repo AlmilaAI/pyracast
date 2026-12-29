@@ -53,12 +53,14 @@ export function Labelled({
 
 export function NumberField({
     label,
+    name,
     value,
     problem,
     inputMode = "decimal",
     onChange,
 }: {
     label: string;
+    name?: string;
     value: string;
     problem?: string;
     inputMode?: "decimal" | "text";
@@ -69,6 +71,7 @@ export function NumberField({
             {(control) => (
                 <input
                     {...control}
+                    name={name ?? control.id}
                     type="text"
                     inputMode={inputMode}
                     autoComplete="off"

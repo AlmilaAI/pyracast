@@ -13,6 +13,8 @@ const mimeByExt: Record<string, string> = {
     svg: "image/svg+xml",
 };
 
+const notFoundHeaders = { "Cache-Control": "no-store" };
+
 export async function GET(
     _request: Request,
     { params }: { params: Promise<{ file: string }> },
@@ -20,7 +22,11 @@ export async function GET(
     const { file } = await params;
     const match = mediaFile.exec(file);
     const dir = resolveCurrentDir();
-    if (!match || !dir) return new Response("Not found", { status: 404 });
+    if (!match || !dir)
+        return new Response("Not found", {
+            status: 404,
+            headers: notFoundHeaders,
+        });
     const target = path.join(dir, "media", file);
     try {
         const bytes = readFileSync(target);
@@ -34,6 +40,9 @@ export async function GET(
             },
         });
     } catch {
-        return new Response("Not found", { status: 404 });
+        return new Response("Not found", {
+            status: 404,
+            headers: notFoundHeaders,
+        });
     }
 }
