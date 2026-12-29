@@ -2,7 +2,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -38,6 +37,14 @@ const OldProductionRecordNotice = dynamic(
     () =>
         import("./old-production-record").then(
             (module) => module.OldProductionRecordNotice,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
+const ProductionAbovePower = dynamic(
+    () =>
+        import("@/features/plant/production-above-power").then(
+            (module) => module.ProductionAbovePower,
             sectionUnavailable,
         ),
     { loading: () => null },
@@ -461,10 +468,14 @@ export function ForecastSummary({
                     />
                 )
             )}
-            <ProductionAbovePower
-                reasons={forecast.forecast_reasons}
-                surface="forecast"
-            />
+            {forecast.forecast_reasons?.some(
+                ({ code }) => code === "production_above_power",
+            ) && (
+                <ProductionAbovePower
+                    reasons={forecast.forecast_reasons}
+                    surface="forecast"
+                />
+            )}
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
                 comingDay={forecast.date === plantDay(plant.timezone, 1)}
