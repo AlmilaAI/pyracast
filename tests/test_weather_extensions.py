@@ -2150,7 +2150,7 @@ def test_earlier_history_starts_again_after_hours(
 def test_ordinary_work_ready_matches_ordinary_commitments_and_short_circuits(
     weather: WeatherScenario,
 ) -> None:
-    from pyracast.hosted_weather.models import WeatherFeedStatus, WeatherHistorySettings
+    from pyracast.hosted_weather.models import HISTORY_NO_DATA_THRESHOLD, WeatherHistorySettings
     from pyracast.method_forecasts.weather_extension_budget import (
         ordinary_commitments,
         ordinary_work_ready,
@@ -2160,34 +2160,54 @@ def test_ordinary_work_ready_matches_ordinary_commitments_and_short_circuits(
     settings = WeatherHistorySettings.objects.get(pk=1)
     first = _ready(weather.plant("Ready A", latitude=37))
     second = _ready(weather.plant("Ready B", latitude=38))
-    stopped = _ready(weather.plant("Stopped C", latitude=39))
-
-    # Stopped feed with stale forward_cursor must not count as ready.
-    WeatherFeed.objects.filter(pk=stopped.pk).update(
-        status=WeatherFeedStatus.STOPPED,
-        stop_reason="provider_unavailable",
-        stopped_at=AS_OF,
-        stop_generation=1,
-        next_work_at=None,
-        next_work_tier=None,
+    weather_feed(
+        weather.plant("Stopped C", latitude=39),
+        status="stopped",
+        entry_complete_at=AS_OF,
+        recent_entry_complete_at=AS_OF,
         forward_cursor=AS_OF - 2 * DAY,
     )
+
+    # Stopped feed with stale forward_cursor must not count as ready.
     assert ordinary_work_ready(AS_OF, settings) is False
     assert ordinary_commitments(None, AS_OF, settings).ready is False
 
-    # Stage 1 short-circuit: unblocked feed with next_work_at <= now answers in 1 query.
+    # Stage 1 short-circuit via next_work_at <= now answers in 1 query.
     WeatherFeed.objects.filter(pk=first.pk).update(next_work_at=AS_OF)
-    with CaptureQueriesContext(connection) as stage1_queries:
+    with CaptureQueriesContext(connection) as stage1_work:
         assert ordinary_work_ready(AS_OF, settings) is True
-    assert len(stage1_queries) == 1
+    assert len(stage1_work) == 1
     assert ordinary_commitments(None, AS_OF, settings).ready is True
 
-    # Blocked feeds or repair_limit_month == current month skip Stage 2 in 1 query.
-    WeatherFeed.objects.filter(pk=first.pk).update(next_work_at=AS_OF, next_attempt_at=AS_OF + HOUR)
+    # Stage 1 short-circuit via stale forward_cursor alone (next_work_at in future) uses 1 query.
+    WeatherFeed.objects.filter(pk=first.pk).update(
+        next_work_at=AS_OF + HOUR, forward_cursor=AS_OF - 2 * DAY
+    )
+    with CaptureQueriesContext(connection) as stage1_cursor:
+        assert ordinary_work_ready(AS_OF, settings) is True
+    assert len(stage1_cursor) == 1
+    assert ordinary_commitments(None, AS_OF, settings).ready is True
+
+    # next_trial_at > now blocks an otherwise ready feed and skips Stage 2 when none remain.
+    WeatherFeed.objects.filter(pk=first.pk).update(
+        next_work_at=AS_OF,
+        forward_cursor=AS_OF,
+        no_data_count=HISTORY_NO_DATA_THRESHOLD,
+        next_trial_at=AS_OF + HOUR,
+    )
     WeatherFeed.objects.filter(pk=second.pk).update(repair_limit_month=month_start(AS_OF))
-    with CaptureQueriesContext(connection) as skipped_stage2:
+    with CaptureQueriesContext(connection) as trial_blocked:
         assert ordinary_work_ready(AS_OF, settings) is False
-    assert len(skipped_stage2) == 1
+    assert len(trial_blocked) == 1
+    assert ordinary_commitments(None, AS_OF, settings).ready is False
+
+    # next_attempt_at > now also blocks an otherwise ready feed.
+    WeatherFeed.objects.filter(pk=first.pk).update(
+        no_data_count=0, next_trial_at=None, next_attempt_at=AS_OF + HOUR
+    )
+    with CaptureQueriesContext(connection) as attempt_blocked:
+        assert ordinary_work_ready(AS_OF, settings) is False
+    assert len(attempt_blocked) == 1
     assert ordinary_commitments(None, AS_OF, settings).ready is False
 
     # Stage 2: unblocked candidate with due repair vs future repair vs exhausted monthly allowance.

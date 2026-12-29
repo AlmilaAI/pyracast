@@ -944,22 +944,45 @@ def test_a_plant_back_below_the_minimum_record_says_so(
 
 
 def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
-    monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.method_forecasts.readiness import _latest_checks
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.method_forecasts.readiness import (
+        ForecastWaitCode,
+        _latest_checks,
+        plants_notices,
+    )
     from pyracast.plants.models import (
         IssueVersionReason,
         MethodIssueOrigin,
         MethodIssueVersion,
+        PlantCapacity,
         PlantConfiguration,
+        PlantMethodFacts,
     )
+    from tests.support.method_issues import enrol_capacity
 
     now = NOW + timedelta(days=20)
     today = now.date()
 
     sys_a, plant_a = neutral_plant(monkeypatch, label="alpha")
     facts_a = enroll(sys_a, plant_a, monkeypatch, at=NOW)
-    cap_a = capacity_of(plant_a)
+    cap_a_orig = capacity_of(plant_a)
+    cap_a_v1 = enrol_capacity(
+        plant_a,
+        sys_a.admin,
+        now - timedelta(hours=4),
+        rows=(Row(1, HISTORY_FROM, 72, 95, arrays=TRACKING_ARRAYS),),
+    )
+    cap_a_v2 = enrol_capacity(
+        plant_a,
+        sys_a.admin,
+        now - timedelta(hours=3),
+        rows=(Row(1, HISTORY_FROM, 74, 98, arrays=TRACKING_ARRAYS),),
+    )
+    assert len({cap_a_orig.pk, cap_a_v1.pk, cap_a_v2.pk}) == 3
     assert plant_a.current_configuration is not None
     # Create an old configuration at a moved location whose issue must be excluded.
     moved_cfg = PlantConfiguration.objects.create(
@@ -983,8 +1006,8 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
 
     def add_issue(
         plant: Plant,
-        facts: Any,
-        cap: Any,
+        facts: PlantMethodFacts,
+        cap: PlantCapacity,
         cfg: PlantConfiguration,
         *,
         target_date: date,
@@ -1016,7 +1039,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
     add_issue(
         plant_a,
         facts_a,
-        cap_a,
+        cap_a_v2,
         plant_a.current_configuration,
         target_date=today - timedelta(days=1),
         reference_at=now - timedelta(days=2),
@@ -1026,7 +1049,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
     add_issue(
         plant_a,
         facts_a,
-        cap_a,
+        cap_a_v2,
         moved_cfg,
         target_date=today + timedelta(days=5),
         reference_at=now - timedelta(hours=1),
@@ -1036,7 +1059,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
     add_issue(
         plant_a,
         facts_a,
-        cap_a,
+        cap_a_v2,
         plant_a.current_configuration,
         target_date=today,
         reference_at=now - timedelta(hours=3),
@@ -1046,29 +1069,29 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
     a_today_win = add_issue(
         plant_a,
         facts_a,
-        cap_a,
+        cap_a_orig,
         plant_a.current_configuration,
         target_date=today,
         reference_at=now - timedelta(hours=2),
         slot_at=now - timedelta(hours=2),
-        diagnostics={"method": {"levels": {"icon_global": 1.35}}},
+        diagnostics={"method": {"levels": {"icon_global": 1.45}}},
     )
     a_last_win = add_issue(
         plant_a,
         facts_a,
-        cap_a,
+        cap_a_v2,
         plant_a.current_configuration,
         target_date=today + timedelta(days=2),
         reference_at=now - timedelta(hours=2),
         slot_at=now - timedelta(hours=1),
-        diagnostics={"tag": "a-last"},
+        diagnostics={"method": {"levels": {"icon_global": 1.35}}},
     )
-    # Committed version with empty diagnostics overrides the issue's warning;
+    # Committed version with distinct capacity and empty diagnostics overrides a_today_win;
     # future version is ignored.
     MethodIssueVersion.objects.create(
         issue=a_today_win,
         plant=plant_a,
-        capacity=cap_a,
+        capacity=cap_a_v1,
         version_number=1,
         call_fingerprint="1" * 64,
         day_fingerprint="2" * 64,
@@ -1082,7 +1105,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
     MethodIssueVersion.objects.create(
         issue=a_today_win,
         plant=plant_a,
-        capacity=cap_a,
+        capacity=cap_a_v2,
         version_number=2,
         call_fingerprint="3" * 64,
         day_fingerprint="4" * 64,
@@ -1136,25 +1159,40 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
         diagnostics={"tag": "b-last-win"},
     )
 
-    with django_assert_num_queries(1):
+    with CaptureQueriesContext(connection) as queries:
         grouped = _latest_checks(now, [plant_a.pk, plant_b.pk])
 
+    assert len(queries) == 1
+    assert "OVER (PARTITION BY" in queries[0]["sql"]
     assert [row.pk for row in grouped[plant_a.pk]] == [a_today_win.pk, a_last_win.pk]
     assert [row.pk for row in grouped[plant_b.pk]] == [b_first.pk, b_last_win.pk]
-    assert grouped[plant_a.pk][0].shown_capacity == cap_a.pk
+    assert grouped[plant_a.pk][0].shown_capacity == cap_a_v1.pk
     assert grouped[plant_a.pk][0].shown_diagnostics == {}
     assert grouped[plant_b.pk][1].shown_diagnostics == {"tag": "b-last-win"}
+    assert list(_latest_checks(now, [plant_a.pk])) == [plant_a.pk]
 
-    # Tenant isolation on SitesView: each tenant sees only its own plant and cleared warning.
+    notices_a = plants_notices([plant_a], now=now)[plant_a.pk]
+    assert len(notices_a) == 1
+    assert notices_a[0].code == ForecastWaitCode.PRODUCTION_ABOVE_POWER
+    assert notices_a[0].mean_level == pytest.approx(1.35)
+
+    # Tenant isolation on SitesView: readings succeed and each tenant sees only its own plant.
     client_a = Client()
     client_a.force_login(sys_a.member)
     resp_a = client_a.get(_sites(plant_a))
     assert resp_a.status_code == 200
-    assert [row["plant"]["id"] for row in resp_a.json()["results"]] == [plant_a.pk]
-    assert resp_a.json()["results"][0]["plant"]["parameters"]["forecast_reasons"] == []
+    body_a = resp_a.json()["results"]
+    assert [row["plant"]["id"] for row in body_a] == [plant_a.pk]
+    assert body_a[0]["plant"]["readings_unavailable"] is False
+    assert [r["code"] for r in body_a[0]["plant"]["parameters"]["forecast_reasons"]] == [
+        "production_above_power"
+    ]
 
     client_b = Client()
     client_b.force_login(sys_b.member)
     resp_b = client_b.get(_sites(plant_b))
     assert resp_b.status_code == 200
-    assert [row["plant"]["id"] for row in resp_b.json()["results"]] == [plant_b.pk]
+    body_b = resp_b.json()["results"]
+    assert [row["plant"]["id"] for row in body_b] == [plant_b.pk]
+    assert body_b[0]["plant"]["readings_unavailable"] is False
+    assert body_b[0]["plant"]["parameters"]["forecast_reasons"] == []

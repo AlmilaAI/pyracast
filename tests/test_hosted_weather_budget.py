@@ -360,9 +360,9 @@ def test_inventory_selects_exact_hours_and_preserves_every_run_state(
 
     plan = (
         HistoryItem(Model.ICON_GLOBAL, "single_run", t0, HourWindow(t0, t0 + timedelta(days=3))),
-        HistoryItem(Model.ICON_GLOBAL, "fixed_24h", t0, HourWindow(t0, t0 + timedelta(days=1))),
+        HistoryItem(Model.ICON_GLOBAL, "fixed_24h", None, HourWindow(t0, t0 + timedelta(days=1))),
         HistoryItem(Model.ECMWF_IFS025, "single_run", t0, HourWindow(t0, t0 + timedelta(days=3))),
-        HistoryItem(Model.GFS_GLOBAL, "fixed_24h", t0, HourWindow(t0, t0 + timedelta(days=1))),
+        HistoryItem(Model.GFS_GLOBAL, "fixed_24h", None, HourWindow(t0, t0 + timedelta(days=1))),
         HistoryItem(
             Model.ECMWF_AIFS025_SINGLE, "single_run", t0, HourWindow(t0, t0 + timedelta(days=3))
         ),
@@ -376,12 +376,12 @@ def test_inventory_selects_exact_hours_and_preserves_every_run_state(
             Model.ECMWF_IFS025, "single_run", t_last, HourWindow(t_last, t_last + timedelta(days=3))
         ),
         HistoryItem(
-            Model.ECMWF_IFS025, "fixed_24h", t_last, HourWindow(t_last, t_last + timedelta(days=1))
+            Model.ECMWF_IFS025, "fixed_24h", None, HourWindow(t_last, t_last + timedelta(days=1))
         ),
         HistoryItem(
             Model.ECMWF_AIFS025_SINGLE,
             "fixed_24h",
-            t_last,
+            None,
             HourWindow(t_last, t_last + timedelta(days=1)),
         ),
     )
@@ -390,7 +390,10 @@ def test_inventory_selects_exact_hours_and_preserves_every_run_state(
         inv = _inventory(point, Mode.PAID, plan, AS_OF)
 
     _no_arrays(queries, reads=1)
-    assert "BETWEEN" not in queries[0]["sql"]
+    sql = queries[0]["sql"]
+    assert '"hosted_weather_hostedrun"."first_hour" IN (' in sql
+    assert "BETWEEN" not in sql
+    assert t_middle.date().isoformat() not in sql
     assert inv.versions[("icon_global", "single_run", t0)] == [summary(valid_run)]
     assert inv.versions[("ecmwf_aifs025_single", "fixed_24h", t_last)] == [summary(legacy_run)]
     assert ("gfs_global", "single_run", t0) not in inv.physical
