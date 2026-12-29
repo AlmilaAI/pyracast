@@ -355,6 +355,24 @@
           "plants_at_recipient_limit": 0
         }
       ],
+      "/api/tenants/1/outage-acknowledgements/?scope=all": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
+        }
+      ],
+      "/api/tenants/1/outage-acknowledgements/?scope=pending": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
+        }
+      ],
       "/api/tenants/1/regions/1/location-change-requests/": [
         200,
         {
@@ -2244,6 +2262,50 @@
           "message": "The requested item was not found."
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/forecast/market-clock/?date=2026-11-09": [
+        200,
+        {
+          "as_of": "2026-11-09T13:00:00Z",
+          "cause": null,
+          "date": "2026-11-09",
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "forecasts_off_since": null,
+          "gates": {
+            "gop": {
+              "closes_at": "2026-11-08T09:30:00Z",
+              "open": false
+            },
+            "kgup": {
+              "closes_at": "2026-11-08T12:30:00Z",
+              "open": false
+            },
+            "last_plan_update": {
+              "closes_at": "2026-11-09T19:30:00Z",
+              "open": true
+            },
+            "standard_schedule": true,
+            "timezone": "Europe/Istanbul"
+          },
+          "hours": [],
+          "latest": null,
+          "measurement_basis": "net_export",
+          "morning": null,
+          "plant_id": 1,
+          "timezone": "Europe/Istanbul",
+          "unavailable_reason": "forecast_unavailable"
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/return-hours/?date=2026-11-09": [
         200,
         {
@@ -2319,6 +2381,19 @@
               "updated_at": "2026-11-09T13:00:00Z"
             }
           ]
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/outages/1/acknowledgements/": [
+        200,
+        {
+          "acknowledgement_status": "pending",
+          "acknowledgement_status_label": "Not seen yet",
+          "count": 0,
+          "incident_id": 1,
+          "next": null,
+          "previous": null,
+          "results": [],
+          "revision": 1
         }
       ],
       "/api/tenants/1/regions/1/plants/1/performance/": [
@@ -3941,6 +4016,24 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "/api/tenants/1/outage-acknowledgements/?scope=all": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
+        }
+      ],
+      "/api/tenants/1/outage-acknowledgements/?scope=pending": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
         }
       ],
       "/api/tenants/1/regions/1/location-change-requests/": [
@@ -5824,6 +5917,50 @@
           "message": "The requested item was not found."
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/forecast/market-clock/?date=2026-11-09": [
+        200,
+        {
+          "as_of": "2026-11-09T13:00:00Z",
+          "cause": null,
+          "date": "2026-11-09",
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "forecasts_off_since": null,
+          "gates": {
+            "gop": {
+              "closes_at": "2026-11-08T09:30:00Z",
+              "open": false
+            },
+            "kgup": {
+              "closes_at": "2026-11-08T12:30:00Z",
+              "open": false
+            },
+            "last_plan_update": {
+              "closes_at": "2026-11-09T19:30:00Z",
+              "open": true
+            },
+            "standard_schedule": true,
+            "timezone": "Europe/Istanbul"
+          },
+          "hours": [],
+          "latest": null,
+          "measurement_basis": "net_export",
+          "morning": null,
+          "plant_id": 1,
+          "timezone": "Europe/Istanbul",
+          "unavailable_reason": "forecast_unavailable"
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/return-hours/?date=2026-11-09": [
         200,
         {
@@ -5899,6 +6036,19 @@
               "updated_at": "2026-11-09T13:00:00Z"
             }
           ]
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/outages/1/acknowledgements/": [
+        200,
+        {
+          "acknowledgement_status": "pending",
+          "acknowledgement_status_label": "Not seen yet",
+          "count": 0,
+          "incident_id": 1,
+          "next": null,
+          "previous": null,
+          "results": [],
+          "revision": 1
         }
       ],
       "/api/tenants/1/regions/1/plants/1/performance/": [
@@ -7134,6 +7284,16 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/acknowledge/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/cancel/": [
         400,
         {
@@ -7620,6 +7780,16 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/acknowledge/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/cancel/": [

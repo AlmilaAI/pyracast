@@ -127,12 +127,14 @@ def test_unhandled_error_in_allauth_view_answers_json_500(
     assert re.fullmatch(r"[0-9a-f]{32}", body["request_id"])
     assert "private failure detail" not in response.content.decode()
     [record] = api_errors(pyracast_logs)
-    assert record.exc_info is not None
-    assert record.exc_info[0] is RuntimeError
-    assert record.getMessage() == (
+    assert record.exc_info is None
+    message = record.getMessage()
+    assert message.startswith(
         f"api_server_error request_id={body['request_id']} method=POST "
-        "path=/api/auth/browser/v1/auth/login view=-"
+        "path=/api/auth/browser/v1/auth/login view=- error_type=RuntimeError origin="
     )
+    assert "frames=" in message
+    assert "private failure detail" not in message
 
 
 def test_server_error_logs_the_handled_exception_with_an_escaped_path(
@@ -145,11 +147,14 @@ def test_server_error_logs_the_handled_exception_with_an_escaped_path(
     body = json.loads(response.content)
     assert re.fullmatch(r"[0-9a-f]{32}", body["request_id"])
     [record] = api_errors(pyracast_logs)
-    assert record.exc_info is not None
-    assert record.exc_info[0] is RuntimeError
-    assert record.getMessage() == (
-        f"api_server_error request_id={body['request_id']} method=GET path=/api/x\\nforged view=-"
+    assert record.exc_info is None
+    message = record.getMessage()
+    assert message.startswith(
+        f"api_server_error request_id={body['request_id']} method=GET path=/api/x\\nforged "
+        "view=- error_type=RuntimeError origin="
     )
+    assert "frames=" in message
+    assert "private failure detail" not in message
 
 
 def configured_handlers(name: str) -> list[logging.Handler]:

@@ -1408,6 +1408,17 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         NO_CONTENT,
         NO_CONTENT,
     ),
+    (TENANT + "outage-acknowledgements/", "GET"): read(
+        TENANT_SLOTS,
+        Outcome(
+            200,
+            shows=lambda body: {row["incident_id"] for row in body["results"]},
+            of=lambda objects: {
+                objects.incident.pk,
+                objects.partial_incident.pk,
+            },
+        ),
+    ),
     (TENANT + "registered-plants/", "GET"): read(
         TENANT_SLOTS,
         OK,
@@ -1709,6 +1720,11 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
         unknown=INVALID,
     ),
+    (PLANT + "forecast/market-clock/", "GET"): read(
+        PLANT_SLOTS,
+        Outcome(200),
+        build=query(lambda _pair, _values: {"date": local_day(1).isoformat()}),
+    ),
     (PLANT + "forecast/return-hours/", "GET"): read(
         {**PLANT_SLOTS, "query:forecast_id": lambda objects: objects.issue.pk},
         Outcome(200),
@@ -1826,6 +1842,18 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
             }
         ),
         by_input={"body:/previous_answer_id": INCIDENT_REVISION_CHANGED},
+    ),
+    (OUTAGE + "acknowledge/", "POST"): write(
+        INCIDENT_SLOTS,
+        body(lambda pair, _values: {"expected_revision": _incident_revision(pair.b)}),
+    ),
+    (OUTAGE + "acknowledgements/", "GET"): read(
+        INCIDENT_SLOTS,
+        Outcome(
+            200,
+            shows=lambda body: body["incident_id"],
+            of=lambda objects: objects.incident.pk,
+        ),
     ),
     (PLANT + "export/", "GET"): read(
         PLANT_SLOTS, metered(_measured_in_plant_export), build=query(lambda _pair, _values: PERIOD)
@@ -2030,12 +2058,14 @@ def _query(inputs: Mapping[str, str]) -> dict[str, str]:
 PAGED = (
     "api/tenants/",
     CHANGE_REQUESTS,
+    TENANT + "outage-acknowledgements/",
     TENANT + "sites/",
     TENANT + "trash/regions/",
     REGION + "location-change-requests/",
     REGION + "plants/",
     PLANT + "outage-candidates/",
     PLANT + "outages/",
+    OUTAGE + "acknowledgements/",
 )
 REPORTS = (PLANT + "performance/", PLANT + "performance/export/")
 INCIDENT_FORM = _body(
@@ -2126,6 +2156,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         "GET",
         _query({"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION}),
     ),
+    (PLANT + "forecast/market-clock/", "GET", "query:date"): TIME,
     **_noted(
         PLANT + "forecast/return-hours/",
         "GET",
@@ -2163,6 +2194,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         _body({"/expected_revision": VERSION, "/ends_at": TIME, "/stations_back/*": STATION}),
     ),
     (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
+    (OUTAGE + "acknowledge/", "POST", "body:/expected_revision"): VERSION,
     (PLANT + "export/", "GET", "query:start_date"): TIME,
     (PLANT + "export/", "GET", "query:end_date"): TIME,
     (PLANT + "error-cost/", "GET", "query:month"): TIME,

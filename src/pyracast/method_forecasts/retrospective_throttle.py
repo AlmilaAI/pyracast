@@ -11,6 +11,7 @@ from django.db.models import (
     OuterRef,
     Q,
     QuerySet,
+    Subquery,
     Value,
     When,
 )
@@ -96,7 +97,9 @@ def _foreground_projection_open(
     classify: ProjectionClassifier,
 ) -> bool:
     current = current_projection_filter(now, withdrawn_editions=withdrawn_editions)
-    candidates = list(
+    # Narrow the join graph to PKs first so PostgreSQL does not plan an 11-table join
+    # around the CASE/EXISTS filter, then hydrate only the surviving candidates.
+    eligible_ids = (
         base.alias(last_day=Coalesce("period_end_day", "target_date"))
         # Thousands of jobs may wait for readings that have not arrived. Only CASE keeps PostgreSQL
         # from looking up the known days of each of them before it drops them.
@@ -107,9 +110,15 @@ def _foreground_projection_open(
                 output_field=BooleanField(),
             )
         )
+        .order_by()
+        .values("pk")
+        .distinct()
+    )
+    candidates = list(
+        EpiasCollectionJob.objects.filter(pk__in=Subquery(eligible_ids))
+        .alias(last_day=Coalesce("period_end_day", "target_date"))
         .select_related(
-            "subscription__collection",
-            "connection",
+            "subscription",
             "configuration",
             "plant__region",
             "requirement",

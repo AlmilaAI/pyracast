@@ -467,7 +467,7 @@ def test_a_delivery_that_loses_its_job_to_a_purge_is_harmless(
         monkeypatch.setattr(trash, "PURGE_STATEMENT_BUDGET", 1)
     lock = Region.objects.select_for_update
 
-    def purge_before_lock() -> Any:
+    def purge_before_lock(*, nowait: bool = False) -> Any:
         monkeypatch.setattr(Region.objects, "select_for_update", lock)
         for _ in range(100):
             trash.purge_expired(NOW + trash.RETENTION)
@@ -476,7 +476,7 @@ def test_a_delivery_that_loses_its_job_to_a_purge_is_harmless(
         else:
             pytest.fail("The purge never removed the import")
         assert Region.objects.filter(pk=region.pk).exists() == partial
-        return lock()
+        return lock(nowait=nowait)
 
     monkeypatch.setattr(Region.objects, "select_for_update", purge_before_lock)
     deliver(job["id"])
@@ -493,11 +493,11 @@ def test_retention_does_not_reclassify_a_cancelled_job_as_expired(
     expires = ProductionImportJob.objects.get().expires_at
     lock = jobs.lock_job
 
-    def cancel_first(job_id: int) -> ProductionImportJob | None:
+    def cancel_first(job_id: int, *, nowait: bool = False) -> ProductionImportJob | None:
         assert job_id == job["id"]
         response = client.post(f"{root}{job_id}/cancel/", {}, content_type="application/json")
         assert response.status_code == 200
-        return lock(job_id)
+        return lock(job_id, nowait=nowait)
 
     monkeypatch.setattr(jobs, "lock_job", cancel_first)
     assert jobs.expire_abandoned_production_imports(expires, 1) == 0

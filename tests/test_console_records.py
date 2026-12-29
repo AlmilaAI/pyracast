@@ -462,12 +462,30 @@ VISIT_ACTIVITY = (
     ("GET", "regions/plants/forecast/export", "Forecast spreadsheet", "Tahmin tablosu"),
     (
         "GET",
+        "regions/plants/forecast/market-clock",
+        "Market-clock forecast delta",
+        "Piyasa saati tahmin fark\u0131",
+    ),
+    (
+        "GET",
         "regions/plants/forecast/return-hours",
         "Forecast return hours",
         "Tahmin dönüş saatleri",
     ),
     ("GET", "regions/plants/outage-candidates", "Possible outages", "Olas\u0131 kesintiler"),
     ("GET", "regions/plants/outages", "Outages", "Kesintiler"),
+    (
+        "GET",
+        "outage-acknowledgements",
+        "Outage acknowledgements",
+        "Kesinti g\xf6r\xfcld\xfc onaylar\u0131",
+    ),
+    (
+        "GET",
+        "regions/plants/outages/acknowledgements",
+        "Outage acknowledgement history",
+        "Kesinti g\xf6r\xfcld\xfc ge\xe7mi\u015fi",
+    ),
     ("GET", "regions/plants/performance", "Plant performance", "Santral performans\u0131"),
     (
         "GET",

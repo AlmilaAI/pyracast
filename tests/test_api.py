@@ -136,11 +136,14 @@ def test_unknown_error_answers_json_with_reference_and_logs_traceback(
     records = [record for record in pyracast_logs.records if record.name == "pyracast.api"]
     assert len(records) == 1
     assert records[0].levelno == logging.ERROR
-    assert records[0].exc_info is not None
-    assert records[0].getMessage() == (
+    assert records[0].exc_info is None
+    message = records[0].getMessage()
+    assert message.startswith(
         f"api_server_error request_id={body['request_id']} method=GET path=/api/tenants/ "
-        "view=TenantsView"
+        "view=TenantsView error_type=RuntimeError origin="
     )
+    assert "frames=" in message
+    assert "private failure detail" not in message
 
 
 def test_missing_object_logs_its_model_and_answers_404(

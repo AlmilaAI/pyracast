@@ -215,51 +215,99 @@ class WeatherInventory:
     invalid: dict[ItemKey, tuple[int, datetime]] = field(default_factory=dict)
 
 
+_INVENTORY_FIELDS = (
+    "id",
+    "model",
+    "kind",
+    "first_hour",
+    "hour_count",
+    "version",
+    "fetched_at",
+    "elevation_m",
+    "sha256",
+    "cell_latitude",
+    "cell_longitude",
+    "withdrawal__withdrawn_at",
+    "evidence__contract_version",
+    "evidence__contract_sha256",
+    "evidence__legacy",
+    "availability__available_at",
+    *(f"evidence__{name}" for name in REQUIRED_MASKS),
+)
+
+
 def _inventory(
     point: Point, mode: Mode, plan: tuple[HistoryItem, ...], cutoff: datetime
 ) -> WeatherInventory:
     keys = {(item.model, item.kind, item.window.start) for item in plan}
-    hours = [item.window.start for item in plan]
-    rows = at_point(
-        HostedRun.objects.filter(mode=mode, first_hour__range=(min(hours), max(hours))), point
+    hours = sorted({item.window.start for item in plan})
+    rows = at_point(HostedRun.objects.filter(mode=mode, first_hour__in=hours), point).values_list(
+        *_INVENTORY_FIELDS
     )
     inventory = WeatherInventory(defaultdict(list), {}, set(), set())
-    for row in summaries(rows):
-        key = (row.model, row.kind, row.first_hour)
+    for (
+        run_id,
+        model,
+        kind,
+        first_hour,
+        hour_count,
+        version,
+        fetched_at,
+        elevation_m,
+        sha256,
+        cell_latitude,
+        cell_longitude,
+        withdrawn_at,
+        contract_version,
+        evidence_sha256,
+        legacy,
+        available_at,
+        *masks,
+    ) in rows:
+        key = (model, kind, first_hour)
         if key not in keys:
             continue
-        inventory.physical[key] = max(row.version, inventory.physical.get(key, 0))
-        if (withdrawal := getattr(row, "withdrawal", None)) and withdrawal.withdrawn_at <= cutoff:
-            at = withdrawal.withdrawn_at
-            inventory.withdrawn[key] = max(at, inventory.withdrawn.get(key, at))
-            if row.kind != "single_run":
+        inventory.physical[key] = max(version, inventory.physical.get(key, 0))
+        if withdrawn_at is not None and withdrawn_at <= cutoff:
+            inventory.withdrawn[key] = max(withdrawn_at, inventory.withdrawn.get(key, withdrawn_at))
+            if kind != "single_run":
                 inventory.blocked.add(key)
             continue
-        evidence = getattr(row, "evidence", None)
-        if (
-            evidence is None
-            or evidence.contract_version != CONTRACT_VERSION
-            or evidence.contract_sha256 != contract_sha256(mode, row.model, row.kind)
+        if contract_version != CONTRACT_VERSION or evidence_sha256 != contract_sha256(
+            mode, model, kind
         ):
-            if row.kind != "single_run":
+            if kind != "single_run":
                 inventory.blocked.add(key)
             continue
-        if not hasattr(row, "availability") or row.availability.available_at > cutoff:
+        if available_at is None or available_at > cutoff:
             inventory.pending.add(key)
-            if hasattr(row, "availability"):
-                at = row.availability.available_at
-                inventory.publication[key] = min(at, inventory.publication.get(key, at))
+            if available_at is not None:
+                inventory.publication[key] = min(
+                    available_at, inventory.publication.get(key, available_at)
+                )
             continue
-        if not evidence.legacy and not metadata_valid(
-            row.cell_latitude, row.cell_longitude, row.elevation_m
-        ):
-            if row.kind == "single_run":
-                invalid = (row.version, row.fetched_at)
+        if not legacy and not metadata_valid(cell_latitude, cell_longitude, elevation_m):
+            if kind == "single_run":
+                invalid = (version, fetched_at)
                 inventory.invalid[key] = max(invalid, inventory.invalid.get(key, invalid))
             else:
                 inventory.blocked.add(key)
             continue
-        inventory.versions[key].append(summary(row))
+        inventory.versions[key].append(
+            RunSummary(
+                run_id,
+                Member(model),
+                kind,
+                first_hour,
+                hour_count,
+                version,
+                fetched_at,
+                available_at,
+                elevation_m,
+                sha256,
+                usable_hours(masks),
+            )
+        )
     return inventory
 
 

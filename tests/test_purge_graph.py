@@ -160,6 +160,7 @@ FOREIGN_KEYS = {
     ("change_requests.ProductionChangeItem", "expected_head"): ORDERED,
     ("change_requests.ProductionChangeItem", "request"): ORDERED,
     ("incidents.IncidentRevision", "incident"): ORDERED,
+    ("incidents.IncidentAcknowledgement", "revision"): ORDERED,
     ("incidents.OpenLossAnswer", "revision"): ORDERED,
     ("incidents.PartialLossContradiction", "plant"): ORDERED,
     ("incidents.PartialLossContradiction", "incident"): ORDERED,
