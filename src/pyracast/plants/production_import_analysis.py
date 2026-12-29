@@ -699,26 +699,25 @@ def analyse_file(  # noqa: C901
     site = Site(zone, latitude, longitude)
     explicit = last is not None
     if review["questions"]:
-        preview_unit = unit or (option["unit_choices"][0] if option["unit_choices"] else "")
-        if preview_unit:
-            preview_grouped = _readings(
-                Analysis(), table, written, slots, first, index, tz, preview_unit, cutoff, dated
-            )
-            preview_conditions = day_conditions(
-                meter, {day: dated[day] for day in preview_grouped}, zone, latitude, longitude
-            )
-            preview_edge: Literal["start", "end", ""] = (
-                "" if explicit else cast(Literal["start", "end"], edge or "start")
-            )
-            if sample := daylight_sample(
-                preview_grouped,
-                preview_conditions,
-                zone,
-                explicit=explicit,
-                base_edge=preview_edge,
-                unit_known=bool(unit),
-            ):
-                review["daylight_sample"] = sample
+        preview_unit = unit or option["unit_choices"][0]
+        preview_grouped = _readings(
+            Analysis(), table, written, slots, first, index, tz, preview_unit, cutoff, dated
+        )
+        preview_conditions = day_conditions(
+            meter, {day: dated[day] for day in preview_grouped}, zone, latitude, longitude
+        )
+        preview_edge: Literal["start", "end", ""] = (
+            "" if explicit else cast(Literal["start", "end"], edge or "start")
+        )
+        if sample := daylight_sample(
+            preview_grouped,
+            preview_conditions,
+            zone,
+            explicit=explicit,
+            base_edge=preview_edge,
+            unit_known=bool(unit),
+        ):
+            review["daylight_sample"] = sample
         return result
     grouped = _readings(result, table, written, slots, first, index, tz, unit, cutoff, dated)
     conditions = day_conditions(
