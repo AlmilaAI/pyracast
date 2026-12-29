@@ -192,6 +192,7 @@ def read_source(
             include_today=include_today,
             place=place,
             missing=missing,
+            shared=recorded is None,
         )
         runs = list(held.values())
     reading = _ChosenReading if recorded is None else SourceReading
