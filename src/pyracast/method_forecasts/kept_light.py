@@ -9,9 +9,8 @@ from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import (
     Place,
     RunCacheKey,
-    cache_in_transaction,
+    cache_transaction_has_writes,
     run_cache_key,
-    stamp_versioned_run,
 )
 
 type Light = FloatArray | MetOfficeLight
@@ -44,9 +43,8 @@ def get(run: CentreRun, place: Place) -> Light | None:
 def keep(run: CentreRun, places: dict[Place, Light]) -> None:
     global _bytes
     target = run_cache_key(run)
-    if target is None or cache_in_transaction(target[0]):
+    if target is None or cache_transaction_has_writes(run, target[0]):
         return
-    stamp_versioned_run(run)
     _, key = target
     with _lock:
         held = _runs.setdefault(key, {})

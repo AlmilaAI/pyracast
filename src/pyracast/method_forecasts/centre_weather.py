@@ -130,14 +130,7 @@ class SourceReading:
         replacement = refresh()
         if replacement is None:
             return
-        rechecked = versioned_runs().filter(pk=replacement.id).first()
-        with decoding("centre_run", replacement.id):
-            if rechecked is None or (rechecked.sha256, rechecked.row_version) != (
-                replacement.sha256,
-                replacement.row_version,
-            ):
-                raise ValueError("Centre run changed during target refresh.")
-        yield from self._decode_stored_run(rechecked)
+        yield from self._decode_stored_run(replacement)
 
     def _stored(self, runs: list[CentreRun]) -> Iterator[tuple[RunValues, Place, Light]]:
         # With their values the runs of a year are a hundred megabytes.
@@ -154,6 +147,7 @@ class SourceReading:
                     yield from self._refreshed_target(refresh)
                     continue
                 expected.content = None if run.content is None else bytes(run.content)
+                expected.__dict__["_tx_has_writes"] = run.__dict__.get("_tx_has_writes", False)
                 stamp_versioned_run(expected)
             yield from self._decode_stored_run(run)
         for _, refresh in warm_checks.values():
@@ -197,6 +191,24 @@ class _ChosenReading(SourceReading):
                     continue
             kept_light.keep(row.run, places)
         return by_day
+
+
+def _has_warm_target_refresh(runs: Iterable[CentreRun]) -> bool:
+    return any("_warm_target_refresh" in run.__dict__ for run in runs)
+
+
+class _ReadingRuns(list[CentreRun]):
+    """Run list of a chosen reading; a pending target refresh belongs only to its own day."""
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _ReadingRuns) and (
+            _has_warm_target_refresh(self) or _has_warm_target_refresh(other)
+        ):
+            return self is other
+        return super().__eq__(other)
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
 
 
 def _replace_day_run(runs: list[CentreRun], day: date, replacement: CentreRun | None) -> None:
@@ -264,9 +276,9 @@ def read_source(
         missing=missing,
         shared=shared,
     )
-    runs = list(held.values())
     if not shared:
-        return SourceReading(runs, site)
+        return SourceReading(list(held.values()), site)
+    runs = _ReadingRuns(held.values())
     target_run = held.get(day)
     if (
         target_run is not None

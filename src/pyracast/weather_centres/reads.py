@@ -93,7 +93,14 @@ SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta
 
 def versioned_runs() -> QuerySet[CentreRun]:
     # A repair can replace a map without changing the source's identifier or declared digest.
-    return CentreRun.objects.annotate(_map_version=RawSQL("ROW(xmin, ctid)::text", ()))
+    return CentreRun.objects.annotate(
+        _map_version=RawSQL("ROW(xmin, ctid)::text", ()),
+        _tx_has_writes=RawSQL(
+            "pg_current_xact_id_if_assigned() IS NOT NULL",
+            (),
+            output_field=BooleanField(),
+        ),
+    )
 
 
 def _target_condition(last: date, *, include_bid: bool, include_today: bool) -> Q:
@@ -718,16 +725,38 @@ _point_cache_points = 0
 _point_cache_lock = Lock()
 
 
+_MISSING = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _VersionStamp:
+    layout: object
+    content: object
+    layout_digest: str
+
+
 def _db_identity(alias: str) -> str:
     cfg = connections.databases.get(alias) or {}
     return f"{alias}:{cfg.get('HOST') or ''}:{cfg.get('PORT') or ''}:{cfg.get('NAME') or ''}"
 
 
-def cache_in_transaction(db: str) -> bool:
-    return db in connections.databases and (
-        (conn := connections[db]).in_atomic_block
-        or (conn.connection is not None and not conn.get_autocommit())
-    )
+def _db_xact_has_writes(db: str) -> bool:
+    if db not in connections.databases:
+        return False
+    conn = connections[db]
+    if conn.connection is None or (not conn.in_atomic_block and conn.get_autocommit()):
+        return False
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_current_xact_id_if_assigned() IS NOT NULL")
+        row = cursor.fetchone()
+    return bool(row and row[0])
+
+
+def cache_transaction_has_writes(run: CentreRun, db: str) -> bool:
+    annotated = run.__dict__.get("_tx_has_writes")
+    if isinstance(annotated, bool):
+        return annotated
+    return _db_xact_has_writes(db)
 
 
 def _layout_digest(layout: object) -> str:
@@ -739,34 +768,30 @@ def _layout_digest(layout: object) -> str:
 
 
 def stamp_versioned_run(run: CentreRun) -> None:
-    run.__dict__["_trusted_snapshot"] = (
-        id(run.__dict__.get("layout")),
-        id(run.__dict__.get("content")),
-    )
-
-
-def _trust_stamp_invalidated(run: CentreRun) -> bool:
-    stamp = run.__dict__.get("_trusted_snapshot")
-    return stamp is not None and stamp != (
-        id(run.__dict__.get("layout")),
-        id(run.__dict__.get("content")),
-    )
+    layout = run.__dict__.get("layout", _MISSING)
+    content = run.__dict__.get("content", _MISSING)
+    previous = run.__dict__.get("_trusted_snapshot")
+    if isinstance(previous, _VersionStamp) and previous.layout is layout:
+        digest = previous.layout_digest
+    else:
+        digest = _layout_digest(layout)
+    run.__dict__["_trusted_snapshot"] = _VersionStamp(layout, content, digest)
 
 
 def run_cache_key(run: CentreRun) -> tuple[str, RunCacheKey] | None:
+    stamp = run.__dict__.get("_trusted_snapshot")
+    if not isinstance(stamp, _VersionStamp):
+        return None
+    if stamp.layout is not run.__dict__.get(
+        "layout", _MISSING
+    ) or stamp.content is not run.__dict__.get("content", _MISSING):
+        return None
     pk = run.__dict__.get("id")
     db = run._state.db
     map_version = run.__dict__.get("_map_version")
-    if (
-        run._state.adding
-        or not isinstance(pk, int)
-        or db is None
-        or map_version is None
-        or _trust_stamp_invalidated(run)
-    ):
+    if run._state.adding or not isinstance(pk, int) or db is None or map_version is None:
         return None
-    layout = run.__dict__.get("layout")
-    return db, (_db_identity(db), pk, str(run.sha256), str(map_version), _layout_digest(layout))
+    return db, (_db_identity(db), pk, str(run.sha256), str(map_version), stamp.layout_digest)
 
 
 def _point_cache_key(run: CentreRun) -> tuple[str, RunCacheKey] | None:
@@ -906,24 +931,34 @@ def _outcome_from_index(index: _PointIndex, point: Point) -> _PointOutcome:
 
 def _fetch_versioned_point_row(
     db: str, pk: int
-) -> tuple[bytes | memoryview | None, Any, str, str] | None:
+) -> tuple[bytes | memoryview | None, Any, str, str, bool] | None:
     row = versioned_runs().using(db).only("content", "layout", "sha256").filter(pk=pk).first()
     if row is None:
         return None
-    return row.content, row.layout, str(row.sha256), row.row_version
+    tx_writes = bool(row.__dict__.get("_tx_has_writes", False))
+    return row.content, row.layout, str(row.sha256), row.row_version, tx_writes
 
 
-def _snapshot_run(run: CentreRun, content: bytes | memoryview | None, layout: Any) -> CentreRun:
+def _snapshot_run(
+    run: CentreRun,
+    content: bytes | memoryview | None,
+    layout: Any,
+    sha256: str = "",
+) -> CentreRun:
     return CentreRun(
         pk=run.pk,
         source=run.source,
         layout=layout,
+        sha256=sha256,
         content=None if content is None else bytes(content),
     )
 
 
-def _attach_verified_content(run: CentreRun, content: bytes | memoryview | None) -> None:
+def _attach_verified_content(
+    run: CentreRun, content: bytes | memoryview | None, *, tx_has_writes: bool
+) -> None:
     run.content = None if content is None else bytes(content)
+    run.__dict__["_tx_has_writes"] = tx_has_writes
     stamp_versioned_run(run)
 
 
@@ -936,12 +971,12 @@ def _resolved_run(run: CentreRun) -> CentreRun:
     db, key = target
     fetched = _fetch_versioned_point_row(db, key[1])
     if fetched is None:
-        return _snapshot_run(run, b"", run.layout)
-    content, layout, sha256, current_version = fetched
+        return _snapshot_run(run, b"", run.layout, run.sha256)
+    content, layout, sha256, current_version, tx_has_writes = fetched
     if (sha256, current_version) == (run.sha256, run.row_version):
-        _attach_verified_content(run, content)
+        _attach_verified_content(run, content, tx_has_writes=tx_has_writes)
         return run
-    return _snapshot_run(run, content, layout)
+    return _snapshot_run(run, content, layout, sha256)
 
 
 def _values(run: CentreRun) -> Values:
@@ -1008,12 +1043,10 @@ def _decode_loaded_point(
     content: bytes | memoryview | None,
     layout: Any,
     point: Point,
-    *,
-    cacheable: bool,
 ) -> _PointOutcome:
     prepared = _prepare_point_decode(layout)
     if prepared is None:
-        readable = _direct_readable(_snapshot_run(run, content, layout), point)
+        readable = _direct_readable(_snapshot_run(run, content, layout, run.sha256), point)
         return _PointOutcome.READABLE if readable else _PointOutcome.UNREADABLE
     first_index, shape, scale = prepared
     try:
@@ -1023,7 +1056,7 @@ def _decode_loaded_point(
         logger.warning("invalid_centre_values run=%s", run.pk)
         return _PointOutcome.UNREADABLE
     index = _pack_point_index(key, first_index, values)
-    if cacheable and not cache_in_transaction(db):
+    if not cache_transaction_has_writes(run, db):
         _store_cached_point_index(key, index)
     return _outcome_from_index(index, point)
 
@@ -1034,53 +1067,35 @@ def _read_versioned_point(
     run: CentreRun,
     place: Point,
     point: Point,
-    *,
-    allow_stale: bool,
 ) -> _PointOutcome:
     cached = _get_cached_point_index(key)
     if cached is not None:
-        stamp_versioned_run(run)
         return _outcome_from_index(cached, point)
     if not covers(run, place):
         return _PointOutcome.NOT_COVERED
     if "content" in run.__dict__:
-        trusted = "_trusted_snapshot" in run.__dict__
-        return _decode_loaded_point(db, key, run, run.content, run.layout, point, cacheable=trusted)
+        return _decode_loaded_point(db, key, run, run.content, run.layout, point)
     fetched = _fetch_versioned_point_row(db, key[1])
     if fetched is None:
-        return _PointOutcome.NOT_COVERED if allow_stale else _PointOutcome.STALE
-    content, layout, sha256, map_version = fetched
+        return _PointOutcome.STALE
+    content, layout, sha256, map_version, tx_has_writes = fetched
     if (sha256, map_version) != (run.sha256, run.row_version):
-        if not allow_stale:
-            return _PointOutcome.STALE
-        snapshot = _snapshot_run(run, content, layout)
-        if not covers(snapshot, place):
-            return _PointOutcome.NOT_COVERED
-        return (
-            _PointOutcome.READABLE
-            if _direct_readable(snapshot, point)
-            else _PointOutcome.UNREADABLE
-        )
-    _attach_verified_content(run, content)
-    return _decode_loaded_point(db, key, run, content, layout, point, cacheable=True)
+        return _PointOutcome.STALE
+    _attach_verified_content(run, content, tx_has_writes=tx_has_writes)
+    return _decode_loaded_point(db, key, run, content, layout, point)
 
 
 def _scan_point_targets(
-    candidates: Iterable[CentreRun], place: Point, *, allow_stale: bool
+    candidates: Iterable[CentreRun], place: Point
 ) -> tuple[CentreRun | None, bool, bool]:
     point = rounded_point(place.latitude, place.longitude)
     saw_unreadable = False
     for run in candidates:
         stamp_versioned_run(run)
+        stamp: _VersionStamp = run.__dict__["_trusted_snapshot"]
         db = str(run._state.db)
-        key = (
-            _db_identity(db),
-            run.id,
-            str(run.sha256),
-            run.row_version,
-            _layout_digest(run.layout),
-        )
-        outcome = _read_versioned_point(db, key, run, place, point, allow_stale=allow_stale)
+        key = (_db_identity(db), run.id, str(run.sha256), run.row_version, stamp.layout_digest)
+        outcome = _read_versioned_point(db, key, run, place, point)
         if outcome == _PointOutcome.STALE:
             return None, False, True
         if outcome == _PointOutcome.NOT_COVERED:
@@ -1099,12 +1114,12 @@ def _choose_point_target(
     place: Point,
     missing: set[date] | None,
 ) -> CentreRun | None:
-    winner, saw_unreadable, saw_stale = _scan_point_targets(target_runs, place, allow_stale=False)
+    winner, saw_unreadable, saw_stale = _scan_point_targets(target_runs, place)
     if saw_stale:
         # Load filtered target candidates with `content` in one atomic SELECT so eligibility
         # (`known_at`, `read_at`, `gap`) and payload come from the same snapshot.
         refreshed = held.filter(day=last).order_by("-starts_at", "part")
-        winner, saw_unreadable, _ = _scan_point_targets(refreshed, place, allow_stale=True)
+        winner, saw_unreadable, _ = _scan_point_targets(refreshed, place)
     if saw_unreadable and missing is not None:
         missing.add(last)
     return winner
@@ -1133,7 +1148,7 @@ def refresh_point_target(
         )
         .order_by("-starts_at", "part")
     )
-    winner, saw_unreadable, _ = _scan_point_targets(candidates, place, allow_stale=True)
+    winner, saw_unreadable, _ = _scan_point_targets(candidates, place)
     if saw_unreadable and missing is not None:
         missing.add(last)
     return winner
@@ -1168,7 +1183,9 @@ def _readable(run: CentreRun, place: Point, *, shared: bool = True) -> bool:
     point = rounded_point(place.latitude, place.longitude)
     if not shared or (target := _point_cache_key(run)) is None:
         return _direct_readable(run, point)
-    outcome = _read_versioned_point(target[0], target[1], run, place, point, allow_stale=True)
+    outcome = _read_versioned_point(target[0], target[1], run, place, point)
+    if outcome == _PointOutcome.STALE:
+        return _direct_readable(run, point)
     return outcome == _PointOutcome.READABLE
 
 
