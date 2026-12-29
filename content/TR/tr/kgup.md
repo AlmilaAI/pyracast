@@ -22,6 +22,9 @@ sources:
   - dbpMinimumDataDecision
   - deviationDecision
   - imbalanceCoefficientsDecision
+cover:
+  url: "/content-media/kgup-kapak.webp"
+  alt: "KGÜP ve gün öncesi üretim planı: saatlik güneş enerjisi planlama hassasiyeti."
 topic:
   id: "kgup"
   title: "KGÜP ve piyasa saatleri"

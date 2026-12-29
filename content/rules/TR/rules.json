@@ -211,6 +211,16 @@
             "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=18985&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
             "readOn": "2026-12-28"
         },
+        "energyBenchMethodology": {
+            "title": "EnergyBench Methodology — Gate-aligned day-ahead forecasting benchmark",
+            "url": "https://energybench.live/methodology.html",
+            "readOn": "2026-12-29"
+        },
+        "ieaWindTask36Part2": {
+            "title": "IEA Wind Task 36 Recommended Practice Part 2: Designing and Executing Forecasting Benchmarks and Trials (2nd ed.)",
+            "url": "https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf",
+            "readOn": "2026-12-29"
+        },
         "law5346": {
             "title": "5346 sayılı Yenilenebilir Enerji Kaynaklarının Elektrik Enerjisi Üretimi Amaçlı Kullanımına İlişkin Kanun (güncel metin)",
             "url": "https://www.mevzuat.gov.tr/MevzuatMetin/1.5.5346.pdf",
@@ -736,34 +746,34 @@
                 "article": "15174 sayılı karar, madde 1/A"
             }
         ],
-        "aggregator.portfolioMaxTotal": [
-            {
-                "value": 2000,
-                "unit": "MW",
-                "appliesTo": "Toplayıcı portföyündeki toplam işletmedeki elektriksel kurulu güç üst sınırı",
-                "validFrom": "2025-01-01",
-                "source": "aggregationRegulation",
-                "article": "madde 10/1"
-            }
-        ],
-        "aggregator.portfolioMaxUnlicensed": [
-            {
-                "value": 500,
-                "unit": "MW",
-                "appliesTo": "Toplayıcı portföyündeki lisanssız tesislerin toplam işletmedeki elektriksel kurulu güç üst sınırı",
-                "validFrom": "2025-01-01",
-                "source": "aggregationRegulation",
-                "article": "madde 10/1"
-            }
-        ],
-        "aggregator.licensedPlantMaxPower": [
+        "aggregator.licensedPlantLimit": [
             {
                 "value": 100,
                 "unit": "MW",
-                "appliesTo": "Toplayıcı portföyüne girebilecek tek lisanslı tesisin azami işletmedeki elektriksel kurulu gücü",
+                "appliesTo": "Toplayıcı portföyüne alınabilecek lisanslı üretim tesisinin işletmedeki elektriksel kurulu güç üst sınırı",
                 "validFrom": "2025-01-01",
                 "source": "aggregationRegulation",
-                "article": "madde 8/2"
+                "article": "madde 8/2 ve 10/5"
+            }
+        ],
+        "aggregator.portfolioTotalLimit": [
+            {
+                "value": 2000,
+                "unit": "MW",
+                "appliesTo": "Toplayıcı portföyündeki lisanslı ve lisanssız üretim tesislerinin toplam işletmedeki elektriksel kurulu güç üst sınırı",
+                "validFrom": "2025-01-01",
+                "source": "aggregationRegulation",
+                "article": "madde 10/1"
+            }
+        ],
+        "aggregator.portfolioUnlicensedLimit": [
+            {
+                "value": 500,
+                "unit": "MW",
+                "appliesTo": "Toplayıcı portföyündeki lisanssız üretim tesislerinin toplam işletmedeki elektriksel kurulu güç üst sınırı",
+                "validFrom": "2025-01-01",
+                "source": "aggregationRegulation",
+                "article": "madde 10/1"
             }
         ]
     },

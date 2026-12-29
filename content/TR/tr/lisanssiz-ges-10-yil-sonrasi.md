@@ -158,7 +158,7 @@ Toplayıcıya geçince satış tavanınız değişmez. Tavan yine güncel güne�
 
 İlk 10 yıl boyunca lisanssız santralinizi bir toplayıcının portföyüne katamazsınız. On yıl dolunca LÜY Ek Madde 2 ve Toplayıcılık Yönetmeliği'nin 9. maddesi buna izin verir. Santral OSB tüzel kişiliğine aitse süre dolsa da portföye giremez.
 
-Santraliniz için **alt güç sınırı yok**. Elektriksel kurulu gücünüz {rule:unlicensed.licensedConversionMinPower} eşiğinin altında da olsa toplayıcıyla çalışabilirsiniz. Toplayıcının portföyündeki tesislerin işletmedeki toplam elektriksel kurulu gücü en fazla {rule:aggregator.portfolioMaxTotal} olabilir. Lisanssız tesislerin toplam gücü için üst sınır {rule:aggregator.portfolioMaxUnlicensed}.
+Santraliniz için **alt güç sınırı yok**. Elektriksel kurulu gücünüz {rule:unlicensed.licensedConversionMinPower} eşiğinin altında da olsa toplayıcıyla çalışabilirsiniz. Toplayıcının portföyündeki tesislerin işletmedeki toplam elektriksel kurulu gücü en fazla {rule:aggregator.portfolioTotalLimit} olabilir. Lisanssız tesislerin toplam gücü için üst sınır {rule:aggregator.portfolioUnlicensedLimit}.
 
 Peki, ek gelir nereden gelebilir? Aynı dengeleme bölgesindeki tesisler TEİAŞ'ın onayıyla bir dengeleme birimi veya yan hizmet birimi oluşturabilir. Bu gelirden alacağınız payı toplayıcıyla baştan konuşun.
 
@@ -175,8 +175,8 @@ Santraliniz büyükse veya iletime bağlıysa ertesi günün üretim programın�
 
 {% source doc="unlicensedRegulation" article="madde 24/5, 34/2 ve ek madde 2" /%}
 {% source doc="aggregationRegulation" article="madde 2/2, 9, 10 ve 14" /%}
-{% source rule="aggregator.portfolioMaxTotal" /%}
-{% source rule="aggregator.portfolioMaxUnlicensed" /%}
+{% source rule="aggregator.portfolioTotalLimit" /%}
+{% source rule="aggregator.portfolioUnlicensedLimit" /%}
 {% source doc="consolidatedDuy" article="madde 22/4 (h), 32/C-2, 69/8, 69/10–11, 75/3–4 ve 110/6" /%}
 
 ## Lisansa geçmek hangi santralde kazandırır? {% #lisansliya-gecis %}
@@ -197,7 +197,7 @@ Gün Öncesi Piyasası'nda (GÖP) işlem yapıyorsanız teklifinizi bir gün ön
 
 Sattığınız miktarla ürettiğiniz miktar farklıysa [enerji dengesizliği](/tr/rehber/enerji-dengesizligi/) oluşur. Üretiminiz plandan saparsa yalnızca toleransı aşan kısım için [KÜPST](/tr/hesapla/kupst/) ödersiniz. Depolamasız lisanslı GES'te tolerans {rule:kupst.tolerance.licensed}. KÜPST hesabında taban fiyat {rule:kupst.priceFloor}.
 
-Lisans aldıktan sonra da toplayıcıyla çalışabilirsiniz. Bunun için santralinizin işletmedeki elektriksel kurulu gücü **{rule:aggregator.licensedPlantMaxPower} ve altında** olmalı.
+Lisans aldıktan sonra da toplayıcıyla çalışabilirsiniz. Bunun için santralinizin işletmedeki elektriksel kurulu gücü **{rule:aggregator.licensedPlantLimit} ve altında** olmalı.
 
 {% source rule="unlicensed.licensedConversionMinPower" /%}
 {% source rule="licensed.distributionExportSingleTerm" /%}
