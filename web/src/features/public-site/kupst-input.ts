@@ -72,7 +72,6 @@ export function readDay(
     kind: PlantKind,
 ): { hours: Hour[] } | { problem: InputProblem; row?: number } {
     const lines = text
-        .replace(/(?:\r?\n)+$/, "")
         .split(/\r?\n/)
         .filter(
             (line) =>

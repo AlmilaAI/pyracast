@@ -96,6 +96,25 @@ test("Stage 6B model computes exact signed revenue, EEG Anlage 1 premium, and un
     expect(formatEurCents(ppaPos.curtailAdvantageCents, true)).toBe("−€240.00");
 });
 
+test("formatEurCents formats zero, grouping boundaries, signs, and cents padding", () => {
+    expect(formatEurCents(0)).toBe("€0.00");
+    expect(formatEurCents(0, true)).toBe("€0.00");
+    expect(formatEurCents(-0)).toBe("€0.00");
+    expect(formatEurCents(5)).toBe("€0.05");
+    expect(formatEurCents(5, true)).toBe("+€0.05");
+    expect(formatEurCents(-5)).toBe("−€0.05");
+    expect(formatEurCents(999)).toBe("€9.99");
+    expect(formatEurCents(1000)).toBe("€10.00");
+    expect(formatEurCents(99999)).toBe("€999.99");
+    expect(formatEurCents(100000)).toBe("€1,000.00");
+    expect(formatEurCents(1234567)).toBe("€12,345.67");
+    expect(formatEurCents(1234567, true)).toBe("+€12,345.67");
+    expect(formatEurCents(-1234567)).toBe("−€12,345.67");
+    expect(formatEurCents(-1234567, true)).toBe("−€12,345.67");
+    expect(formatEurCents(123456789)).toBe("€1,234,567.89");
+    expect(formatEurCents(-123456789, true)).toBe("−€1,234,567.89");
+});
+
 test("eu-15min is SSR-readable without JavaScript, indexable, and has valid SEO metadata and OG image", async ({
     browser,
     baseURL,
