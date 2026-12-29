@@ -4,6 +4,10 @@ import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
 import { eu15Path, eu15Updated } from "@/lib/eu15-metadata";
 import {
+    methodologyPath,
+    methodologyUpdated,
+} from "@/lib/methodology-metadata";
+import {
     guideListPath,
     marketPages,
     publicPages,
@@ -54,6 +58,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
         {
             url: `${siteOrigin}${eu15Path}`,
             lastModified: eu15Updated,
+        },
+        {
+            url: `${siteOrigin}${methodologyPath}`,
+            lastModified: methodologyUpdated,
         },
     ];
     return [...translated, ...market, ...english, ...guides];

@@ -7,6 +7,10 @@ import { legalCopy } from "../src/features/public-site/legal-copy";
 import { signUpPath } from "../src/lib/chosen-plant";
 import { eu15Path, eu15Updated } from "../src/lib/eu15-metadata";
 import {
+    methodologyPath,
+    methodologyUpdated,
+} from "../src/lib/methodology-metadata";
+import {
     guideListPath,
     marketPages,
     publicMetadata,
@@ -370,6 +374,10 @@ test("search discovery contains only public canonical pages", async ({
         {
             loc: `https://pyracast.app${eu15Path}`,
             lastmod: eu15Updated,
+        },
+        {
+            loc: `https://pyracast.app${methodologyPath}`,
+            lastmod: methodologyUpdated,
         },
         ...readBundle().articles.map(({ meta }) => ({
             loc: `https://pyracast.app${meta.path}`,
