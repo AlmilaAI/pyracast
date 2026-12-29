@@ -19,6 +19,10 @@ import {
     methodologyUpdated,
 } from "../src/lib/methodology-metadata";
 import {
+    timestampAlignmentPath,
+    timestampAlignmentUpdated,
+} from "../src/lib/timestamp-alignment-metadata";
+import {
     guideListPath,
     marketPages,
     publicMetadata,
@@ -409,6 +413,10 @@ test("search discovery contains only public canonical pages", async ({
         {
             loc: `https://pyracast.app${methodologyPath}`,
             lastmod: methodologyUpdated,
+        },
+        {
+            loc: `https://pyracast.app${timestampAlignmentPath}`,
+            lastmod: timestampAlignmentUpdated,
         },
         ...readBundle().articles.map(({ meta }) => ({
             loc: `https://pyracast.app${meta.path}`,

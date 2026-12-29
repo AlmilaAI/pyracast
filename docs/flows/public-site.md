@@ -15,7 +15,8 @@ the language link).
 - Standalone app-shipped routes (outside `public-metadata.ts`, registered in `web/src/proxy.ts`
   and `web/src/app/sitemap.ts`): `/tr/hesapla/kirpma/` (`clipping-lab-metadata.ts`),
   `/tr/hesapla/tahmin-dosyasi/` (`forecast-file-metadata.ts`), `/eu-15min/`
-  (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`) under
+  (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`),
+  `/solar-timestamp-alignment/` (`timestamp-alignment-metadata.ts`) under
   `web/src/lib/`.
 - `scripts/watch_market_rules.py`, `.github/workflows/market-rules-watch.yml` — Resmî Gazete
   rule watcher.
@@ -24,7 +25,7 @@ the language link).
 
 1. `web/src/proxy.ts` issues 308 redirects for `/en/` -> `/`, `legacyKupstPath` -> `kupstPath`,
    `/tr/hesapla/` -> `/tr/rehber/#hesaplayicilar`, and missing trailing slashes, then resolves
-   static pages, the four standalone app routes, and content-backed routes (`/tr/rehber/*` and
+   static pages, the standalone app routes, and content-backed routes (`/tr/rehber/*` and
    `/tr/hesapla/kupst/`).
 2. Content-backed guides (`content/TR/tr/<slug>.md`, `content/rules/TR/rules.json`,
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`

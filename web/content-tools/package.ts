@@ -3,6 +3,7 @@ import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
+import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { marketPages } from "@/lib/public-metadata";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -34,6 +35,7 @@ const staticAppPaths = new Set<string>([
     "/tr/contact/",
     eu15Path,
     methodologyPath,
+    timestampAlignmentPath,
     clippingLabPath,
     forecastFilePath,
     ...Object.values(marketPages).map((page) => page.path),

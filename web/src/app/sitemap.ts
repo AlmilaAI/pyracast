@@ -16,6 +16,10 @@ import {
     methodologyUpdated,
 } from "@/lib/methodology-metadata";
 import {
+    timestampAlignmentPath,
+    timestampAlignmentUpdated,
+} from "@/lib/timestamp-alignment-metadata";
+import {
     guideListPath,
     marketPages,
     publicPages,
@@ -80,6 +84,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
         {
             url: `${siteOrigin}${methodologyPath}`,
             lastModified: methodologyUpdated,
+        },
+        {
+            url: `${siteOrigin}${timestampAlignmentPath}`,
+            lastModified: timestampAlignmentUpdated,
         },
     ];
     return [...translated, ...market, ...english, ...guides];

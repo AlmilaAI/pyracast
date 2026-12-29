@@ -14,6 +14,7 @@ import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
 import { forecastFilePath } from "../src/lib/forecast-file-metadata";
 import { methodologyPath } from "../src/lib/methodology-metadata";
+import { timestampAlignmentPath } from "../src/lib/timestamp-alignment-metadata";
 import {
     marketPages,
     publicPages,
@@ -432,6 +433,7 @@ test("every link between public pages has a target", async ({ page }) => {
         ),
         eu15Path,
         methodologyPath,
+        timestampAlignmentPath,
         clippingLabPath,
         marketPages.outageCalculator.path,
         forecastFilePath,
