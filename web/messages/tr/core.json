@@ -55,6 +55,10 @@
         "verificationFailed": "E-posta adresi doğrulanamadı",
         "resetFailed": "Şifre sıfırlanamadı",
         "passwordHint": "En az 15 karakter kullanın.",
+        "passwordLength": "{count}/15",
+        "trialSubline": "Deneme ücretsiz. Kart bilgisi istenmez, taahhüt yok.",
+        "chosenPlantNamed": "Seçili santral: {name} ({eic}) · Ücretsiz deneme, taahhüt yok",
+        "chosenPlantCode": "Seçili santral: {eic} · Ücretsiz deneme, taahhüt yok",
         "guide": {
             "forgot": "Hesabınızın e-posta adresini girin; size bir kod gönderelim.",
             "verify": "{address} adresine gelen kodu girin.",

@@ -7,9 +7,10 @@ export function landscape(
     scene:
         | "dusk"
         | { path: SolarDay; position: Sun; time: number; rotation: number },
-) {
+): boolean {
     const width = canvas.clientWidth,
         height = canvas.clientHeight;
+    if (width <= 0 || height <= 0) return false;
     const dusk = scene === "dusk";
     const mobile = !dusk && width <= 740;
     const scale = Math.min(devicePixelRatio, 2, 2400 / width);
@@ -32,6 +33,7 @@ export function landscape(
     const rotation = dusk ? 0 : scene.rotation;
     const night = h < -5,
         warm = Math.min(1, Math.max(0, 1 - h / 28));
+    if (!dusk) canvas.dataset.night = String(night);
     const mix = (a: number[], b: number[], k: number) =>
         skyTone(a.map((v, i) => Math.round(v * (1 - k) + b[i]! * k)));
     const paper = night ? paint.midnight : paint.paper;
@@ -813,7 +815,7 @@ export function landscape(
         array(-50, 743, 60, 408);
         array(295, 816, 100, 1480);
         array(920, 671, 60, 1510);
-        return;
+        return true;
     }
     for (let i = 0; i < 4; i++)
         array(260 + 84 * i, 626 + i * 20, 12 + i * 5, 1470);
@@ -822,4 +824,5 @@ export function landscape(
     array(470, 667, 78, 1470);
     array(550, 778, 125, 1480);
     array(754, 956, 166, 1470);
+    return true;
 }

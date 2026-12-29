@@ -13,11 +13,24 @@ import {
 export const dynamic = "force-dynamic";
 
 export default function sitemap(): MetadataRoute.Sitemap {
+    const articles = tryReadBundle()?.articles ?? [];
+    const indexUpdated = latestGuideUpdate(
+        articles,
+        marketPages.guideIndex.updated,
+    );
+    const legalLatest = (language: (typeof languages)[number]) =>
+        publicPages
+            .filter((page) => page !== "home")
+            .map((page) => legalCopy(language, page).updated)
+            .reduce(
+                (latest, value) => (value > latest ? value : latest),
+                indexUpdated,
+            );
     const translated = publicPages.flatMap((page) =>
         languages.map((language) => ({
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
-                ? { lastModified: "2026-12-27" }
+                ? { lastModified: legalLatest(language) }
                 : { lastModified: legalCopy(language, page).updated }),
             alternates: {
                 languages: {
@@ -27,11 +40,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
                 },
             },
         })),
-    );
-    const articles = tryReadBundle()?.articles ?? [];
-    const indexUpdated = latestGuideUpdate(
-        articles,
-        marketPages.guideIndex.updated,
     );
     const market = Object.values(marketPages).map(({ path, updated }) => ({
         url: `${siteOrigin}${path}`,

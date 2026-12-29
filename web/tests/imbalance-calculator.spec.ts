@@ -662,3 +662,30 @@ test.describe("a phone", () => {
         await expect(pole(page, "sale")).toHaveCSS("transition-duration", "0s");
     });
 });
+
+test("2026 | 2027 toggle compares rules in place, shows live TL delta and keeps uncertainty caveat", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    const toggle = page.getByRole("group", { name: "Mevzuat yılı" });
+    const btn2026 = toggle.getByRole("button", { name: "2026" });
+    const btn2027 = toggle.getByRole("button", { name: "2027" });
+    await expect(btn2026).toHaveAttribute("aria-pressed", "true");
+    await expect(btn2027).toHaveAttribute("aria-pressed", "false");
+
+    // Enable DSG so 2026 vs 2027 imbalance produces a real non-zero TL delta.
+    await settings(page);
+    await page.getByLabel("Dengeden sorumlu grupta (DSG)").check();
+
+    await btn2027.click();
+    await expect(btn2027).toHaveAttribute("aria-pressed", "true");
+    await expect(btn2026).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle.locator("..")).toContainText(/2026'ya göre [+\u2212]/);
+    await expect(
+        page.getByText("Dengesizlik hesabı kesinleşmedi.", { exact: true }),
+    ).toBeVisible();
+
+    await btn2026.click();
+    await expect(btn2026).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle.locator("..")).toContainText(/2027'de fark: [+\u2212]/);
+});

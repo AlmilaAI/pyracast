@@ -65,7 +65,12 @@ export type State = {
         prices: MarketHour[];
     };
     own: Own | null;
-    sheet: { day: string; hours: Hour[]; index: number } | null;
+    sheet: {
+        day: string;
+        hours: Hour[];
+        index: number;
+        prices: MarketHour[] | null;
+    } | null;
     frame: Frame;
 };
 export type Action =
@@ -149,7 +154,7 @@ function withPrices(own: Own, kind: PlantKind): Own {
 function currentHour(state: State): Own {
     if (state.show === "own") return state.own!;
     if (state.show === "sheet") {
-        const { day, hours, index } = state.sheet!;
+        const { day, hours, index, prices } = state.sheet!;
         const read = hours[index]!;
         return {
             day,
@@ -157,7 +162,7 @@ function currentHour(state: State): Own {
             text: textOf(read),
             read,
             priced: true,
-            prices: null,
+            prices,
             typedPrices: true,
         };
     }
@@ -248,7 +253,7 @@ function moved(state: State, action: Action): State {
         case "day": {
             const { day, prices } = action;
             if (state.show === "sheet")
-                return { ...state, sheet: { ...state.sheet!, day } };
+                return { ...state, sheet: { ...state.sheet!, day, prices } };
             if (state.show === "example" && prices)
                 return { ...state, example: { ...example, day, prices } };
             return {
@@ -268,16 +273,19 @@ function moved(state: State, action: Action): State {
             };
             return { ...state, plant, own };
         }
-        case "paste":
+        case "paste": {
+            const before = currentHour(state);
             return {
                 ...state,
                 show: "sheet",
                 sheet: {
-                    day: currentHour(state).day,
+                    day: before.day,
                     hours: action.hours,
                     index: action.index,
+                    prices: before.prices,
                 },
             };
+        }
         case "show":
             return { ...state, show: action.show };
         case "open":
@@ -400,6 +408,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         // The last figures that could be read stay on screen while one is typed.
         stale: current.priced && Object.keys(problems).length > 0,
         label: hourLabel(state, picked),
+        dayPrices: current.prices,
         total: Number(charges.reduce((sum, c) => sum + c.amount, 0).toFixed(9)),
         whole: state.show !== "sheet" || state.sheet!.hours.length === 24,
         // The sun is up between these hours on the longest day.

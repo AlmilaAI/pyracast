@@ -205,7 +205,9 @@ test("a running site keeps the last good package during a failed publication", a
         const healthy = await (await fetch(feedPath)).text();
         expect(healthy).toContain("<updated>2026-12-27T00:00:00Z</updated>");
         expect(healthy).toContain("45,00");
-        expect(healthy).toContain("Bir saati veya günü hesaplayın");
+        expect(healthy).toContain("KÜPST nasıl hesaplanır?");
+        expect(healthy).not.toContain("Bir saati veya günü hesaplayın");
+        expect(healthy).not.toContain("(#");
         expect(healthy).not.toMatch(/\{%|%\}|\{rule:/);
         expect(await (await fetch(feedPath)).text()).toBe(healthy);
 
@@ -224,9 +226,14 @@ test("a running site keeps the last good package during a failed publication", a
         unlinkSync(pointer);
         symlinkSync("releases/missing", pointer);
         expect(await (await fetch(feedPath)).text()).toBe(healthy);
-        expect((await fetch(origin + "/content-media/ornek.svg")).status).toBe(
-            404,
+        const missingMedia = await fetch(origin + "/content-media/ornek.svg");
+        expect(missingMedia.status).toBe(404);
+        expect(missingMedia.headers.get("cache-control")).toBe("no-store");
+        const traversalMedia = await fetch(
+            origin + "/content-media/..%2Fsecret",
         );
+        expect(traversalMedia.status).toBe(404);
+        expect(traversalMedia.headers.get("cache-control")).toBe("no-store");
     });
 });
 

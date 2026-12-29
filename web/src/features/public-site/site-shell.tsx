@@ -1,7 +1,7 @@
 import { kupstPath } from "@/lib/content/paths";
 import { tryRequestBundle } from "@/lib/content/request";
 import type { ReactNode } from "react";
-import { signUpPath } from "@/lib/chosen-plant";
+import { signUpPath } from "@/lib/sign-up-path";
 import {
     marketPages,
     publicPath,
@@ -64,7 +64,15 @@ export function SiteShell({
             </a>
             <header className={styles.header}>
                 <div className={styles.headerInner}>
-                    <a className={styles.brand} href={home}>
+                    <a
+                        className={styles.brand}
+                        href={home}
+                        aria-label={
+                            language === "tr"
+                                ? "Pyracast ana sayfa"
+                                : "Pyracast home"
+                        }
+                    >
                         <Brand surface="light" />
                     </a>
                     <nav className={styles.desktop}>{links}</nav>
@@ -89,7 +97,14 @@ export function SiteShell({
                             >
                                 <svg width="24" height="24" aria-hidden="true">
                                     <path
+                                        className={styles.iconMenu}
                                         d="M1 8h22M1 16h22"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                    />
+                                    <path
+                                        className={styles.iconClose}
+                                        d="M4 4l16 16M20 4L4 20"
                                         stroke="currentColor"
                                         strokeWidth="2"
                                     />
@@ -107,7 +122,15 @@ export function SiteShell({
             <footer className={styles.footer}>
                 <div className={styles.footerInner}>
                     <div>
-                        <a className={styles.footerBrand} href={home}>
+                        <a
+                            className={styles.footerBrand}
+                            href={home}
+                            aria-label={
+                                language === "tr"
+                                    ? "Pyracast ana sayfa"
+                                    : "Pyracast home"
+                            }
+                        >
                             <Brand surface="light" />
                         </a>
                     </div>

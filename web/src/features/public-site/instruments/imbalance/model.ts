@@ -20,7 +20,6 @@ import {
     type ImbalanceProblem,
     type ImbalanceText,
 } from "@/features/public-site/imbalance-input";
-import { countsConsumption } from "@/features/public-site/kupst-input";
 import {
     formatInputNumber,
     readNumber,
@@ -68,6 +67,7 @@ type Entries = {
 export type State = Entries & {
     ready: ReadyPrices;
     own: Moment | null;
+    day2026: string;
     read: Reading;
     frame: Frame;
 };
@@ -81,6 +81,7 @@ export type Action =
     | { type: "settle" }
     | { type: "ready"; day: ReadyDay }
     | { type: "own" }
+    | { type: "ruleYear"; year: 2026 | 2027 }
     | { type: "hour"; hour: number }
     | {
           type: "day";
@@ -143,7 +144,8 @@ function readTexts(
     else if (plan.value < 0) problems.planMwh = "negativePlan";
     // Decision 14907, article 1(3): an unlicensed plant has no net production.
     if (
-        !countsConsumption(plant.kind) &&
+        plant.kind !== "licensed" &&
+        plant.kind !== "storage" &&
         "values" in input &&
         input.values.producedMwh < 0
     )
@@ -313,6 +315,15 @@ function moved(state: State, action: Action): State {
             );
         case "own":
             return state.own ? show(state, state.own) : state;
+        case "ruleYear": {
+            const day = action.year === 2027 ? "2027-01-01" : state.day2026;
+            return moment.day === day
+                ? state
+                : {
+                      ...state,
+                      moment: { ...moment, day, known: null, mine: true },
+                  };
+        }
         case "hour": {
             const { hour } = action;
             return {
@@ -368,8 +379,10 @@ export function reduce(
     action: Action,
 ): State {
     const next = moved(state, action);
+    const day2026 =
+        next.moment.day < "2027-01-01" ? next.moment.day : next.day2026;
     const { reading } = readTexts(next, rulesAt(book, next.moment.day)!);
-    const read = { ...next, read: reading ?? state.read };
+    const read = { ...next, day2026, read: reading ?? state.read };
     // A scale never changes under the finger or while a number is typed.
     return action.type === "field" || action.type === "pull"
         ? read
@@ -388,6 +401,7 @@ export function startOf(book: MarketRuleBook, ready: ReadyPrices): State {
         ...entries,
         ready,
         own: null,
+        day2026: id,
         read: readTexts(entries, rulesAt(book, id)!).reading!,
         frame: { low: 0, high: 1, moneyTop: 1 },
     };
@@ -409,9 +423,33 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const { settlement, charge } = result;
     const loss = priced && seller ? settlement.netLoss : null;
     const cost = priced && charge ? charge.amount : null;
+    const total =
+        loss === null || cost === null || settlement.inGroup
+            ? null
+            : Number((loss + cost).toFixed(9));
+    const is2027 = day >= "2027-01-01";
+    const otherDay = is2027 ? state.day2026 : "2027-01-01";
+    const billed = (r: ReturnType<typeof settle>) =>
+        !seller
+            ? (r.charge?.amount ?? null)
+            : r.settlement.netLoss +
+              (r.settlement.inGroup ? 0 : (r.charge?.amount ?? 0));
+    const other =
+        priced &&
+        canPriceImbalance(book, "2027-01-01") &&
+        canPriceImbalance(book, otherDay)
+            ? billed(settle(book, otherDay, plant, read.hour))
+            : null;
+    const now = priced ? billed(result) : null;
+    const yearDelta =
+        now !== null && other !== null
+            ? Number((is2027 ? now - other : other - now).toFixed(9))
+            : null;
     return {
         ...result,
         day,
+        is2027,
+        yearDelta,
         hour,
         label: hourSpan(hour),
         // The sun is up between these hours on the longest day.
@@ -433,10 +471,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         loss,
         cost,
         // What a group member pays on the group's behalf is not the plant's bill.
-        total:
-            loss === null || cost === null || settlement.inGroup
-                ? null
-                : Number((loss + cost).toFixed(9)),
+        total,
         shown: mine
             ? ("own" as const)
             : hour === noon

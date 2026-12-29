@@ -36,7 +36,14 @@ import {
     type View,
 } from "./model";
 import { Scene } from "./scene";
-import { amountOf, lineOf, noticesOf, priceNote, summaryOf } from "./texts";
+import {
+    amountOf,
+    lineOf,
+    lira,
+    noticesOf,
+    priceNote,
+    summaryOf,
+} from "./texts";
 import styles from "./page.module.css";
 
 export type StageProps = {
@@ -70,6 +77,33 @@ export function Stage(props: StageProps) {
                     selected={view.shown === "own" ? null : view.shown}
                     onSelect={(day) => act({ type: "ready", day })}
                 />
+                {view.yearDelta !== null && (
+                    <div className={styles.yearRow}>
+                        <div role="group" aria-label="Mevzuat yılı">
+                            {([2026, 2027] as const).map((year) => (
+                                <button
+                                    key={year}
+                                    type="button"
+                                    aria-pressed={
+                                        (year === 2027) === view.is2027
+                                    }
+                                    onClick={() =>
+                                        act({ type: "ruleYear", year })
+                                    }
+                                >
+                                    {year}
+                                </button>
+                            ))}
+                        </div>
+                        <span data-diff={view.yearDelta ? "" : undefined}>
+                            {!view.yearDelta
+                                ? view.is2027
+                                    ? "2026 ile aynı"
+                                    : "2027'de de aynı"
+                                : `${view.is2027 ? "2026'ya göre " : "2027'de fark: "}${view.yearDelta > 0 ? "+" : "−"}${lira(Math.abs(view.yearDelta))}`}
+                        </span>
+                    </div>
+                )}
                 {view.hasOwn && (
                     <CaseChips
                         label="Sizin değerleriniz"
@@ -132,6 +166,8 @@ function Ask() {
         <div className={shared.ask}>
             <p className={shared.sentence}>
                 <select
+                    id="imbalance-hour"
+                    name="hour"
                     aria-label="Saat"
                     className={kit.inlineSelect}
                     value={view.hour}
@@ -149,6 +185,7 @@ function Ask() {
                 {seller ? (
                     <InlineNumber
                         key="sale"
+                        name="soldMwh"
                         label={tr.fields.soldMwh}
                         onSettle={settle}
                         {...sale}
@@ -156,6 +193,7 @@ function Ask() {
                 ) : (
                     <InlineNumber
                         key="plan"
+                        name="planMwh"
                         label="Plan (MWh)"
                         onSettle={settle}
                         {...plan}
@@ -163,6 +201,7 @@ function Ask() {
                 )}{" "}
                 MWh {seller ? "sattınız" : "planladınız"},{" "}
                 <InlineNumber
+                    name="producedMwh"
                     label={seller ? tr.fields.producedMwh : "Üretim (MWh)"}
                     onSettle={settle}
                     {...made}
@@ -294,6 +333,7 @@ function Settings({ days, source, period }: StageProps) {
                     {(control) => (
                         <input
                             {...control}
+                            name="day"
                             type="date"
                             value={date}
                             min={days.start}
@@ -308,8 +348,13 @@ function Settings({ days, source, period }: StageProps) {
                     className={shared.prices}
                     onBlur={() => act({ type: "settle" })}
                 >
-                    <NumberField label={tr.fields.dayAheadPrice} {...ptf} />
                     <NumberField
+                        name="dayAheadPrice"
+                        label={tr.fields.dayAheadPrice}
+                        {...ptf}
+                    />
+                    <NumberField
+                        name="systemMarginalPrice"
                         label={tr.fields.systemMarginalPrice}
                         {...smf}
                     />
@@ -322,6 +367,7 @@ function Settings({ days, source, period }: StageProps) {
                             {(control) => (
                                 <select
                                     {...control}
+                                    name="direction"
                                     value={read.direction}
                                     onChange={(event) =>
                                         act({
@@ -358,6 +404,7 @@ function Settings({ days, source, period }: StageProps) {
                     {(control) => (
                         <select
                             {...control}
+                            name="plantKind"
                             value={kind}
                             onChange={(event) =>
                                 setPlant({
@@ -374,10 +421,14 @@ function Settings({ days, source, period }: StageProps) {
                         </select>
                     )}
                 </Labelled>
-                {seller && <NumberField label="KGÜP (MWh)" {...plan} />}
+                {seller && (
+                    <NumberField name="plan" label="KGÜP (MWh)" {...plan} />
+                )}
                 {seller && (
                     <label className={shared.check}>
                         <input
+                            id="imbalance-group"
+                            name="inGroup"
                             type="checkbox"
                             checked={inGroup}
                             onChange={(event) =>
@@ -390,6 +441,8 @@ function Settings({ days, source, period }: StageProps) {
                 {kind === "licensed" && threshold && (
                     <label className={shared.check}>
                         <input
+                            id="imbalance-faults"
+                            name="faults"
                             type="checkbox"
                             checked={faults}
                             onChange={(event) =>

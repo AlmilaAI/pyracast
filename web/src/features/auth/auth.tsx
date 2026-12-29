@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/errors";
 import { authRequest, type AuthData, type AuthResult } from "@/lib/auth-api";
 import { usePasskeySupport } from "@/lib/passkeys";
@@ -16,13 +16,19 @@ import {
     type SocialCallback,
 } from "@/lib/routes";
 import { ActionForm } from "@/ui/form";
+import { usePageTitle } from "@/ui/page-title";
 import { Notice } from "@/ui/ui";
+import AuthFields from "./steps/auth-fields";
+import "./auth.css";
 import {
     confirmProviderSignIn,
     forgetProviderLanding,
     receiveProviderReturn,
 } from "./provider-return";
-import { SocialProviderButtons } from "./social-provider-buttons";
+import {
+    SocialProviderButtons,
+    useSocialProviders,
+} from "./social-provider-buttons";
 import { PasskeySignIn } from "./passkey-sign-in";
 import { usePasskeyAutofill } from "./passkey-autofill";
 import { LanguageSelect } from "@/ui/language-select";
@@ -30,18 +36,16 @@ import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitat
 import { LaunchCard } from "@/features/session/app-root";
 import { AuthStory } from "./steps/auth-story";
 import {
+    hasPendingAuth,
     isPending,
     modeForPendingFlow,
+    setPendingAuth,
     takePasswordChanged,
     type AuthMessage,
     type Mode,
     type Refusal,
 } from "./steps/modes";
-import { ResendCode } from "./steps/resend-code";
-import { LeaveStage, RefusalStage, StageGuide } from "./steps/stage";
-import { submitAuth } from "./steps/submit";
-
-import AuthFields from "./steps/auth-fields";
+const StagePart = lazy(() => import("./steps/stage"));
 
 type ProviderCompletion = "signedIn" | "pending" | "refused";
 
@@ -81,6 +85,33 @@ function callbackOutcome() {
     return appQuery(new URL(window.location.href).searchParams).socialCallback;
 }
 
+function readChosenPlant(): { eic: string; name?: string } | undefined {
+    if (typeof window === "undefined") return undefined;
+    const valid = (raw: string | null) => {
+        const c = raw?.replace(/\s+/g, "").toUpperCase();
+        if (!c || !/^\d\d[XYZWTVA][0-9A-Z-]{12}[0-9A-Z]$/.test(c))
+            return undefined;
+        const a = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-";
+        let w = 0;
+        for (let i = 0; i < 15; i++) w += a.indexOf(c[i]!) * (16 - i);
+        return c[15] === a[36 - ((w - 1) % 37)] ? c : undefined;
+    };
+    const q = valid(new URLSearchParams(window.location.search).get("plant"));
+    try {
+        const s = window.sessionStorage;
+        const stored = s.getItem("pyracast.chosenPlant");
+        const name = s.getItem("pyracast.chosenPlantName") ?? undefined;
+        if (q) {
+            s.setItem("pyracast.chosenPlant", q);
+            return { eic: q, name: stored === q ? name : undefined };
+        }
+        const eic = valid(stored);
+        return eic ? { eic, name } : undefined;
+    } catch {
+        return q ? { eic: q } : undefined;
+    }
+}
+
 export function Auth({
     invitationToken,
     initialMode,
@@ -93,15 +124,26 @@ export function Auth({
     const passkeys = useTranslations("Passkeys");
     const passkeySupported = usePasskeySupport();
     const { ended } = useSessionState();
+    const { providers: socialProviders, passkeyLogin: passkeyConfigured } =
+        useSocialProviders();
     const locale = useLocale();
     const language = isLanguage(locale) ? locale : "en";
     const [mode, setMode] = useState<Mode>(initialMode);
-    const [message, setMessage] = useState<AuthMessage>("");
+    const [message, setMessage] = useState<AuthMessage>(() =>
+        typeof window !== "undefined" &&
+        callbackOutcome() === "none" &&
+        !hasPendingAuth() &&
+        takePasswordChanged()
+            ? "passwordChanged"
+            : "",
+    );
     const social = useTranslations("SocialAuth");
-    const callbackErrorRef = useRef<boolean | undefined>(undefined);
-    const completionRef = useRef<
-        Promise<ProviderCompletion | undefined> | undefined
-    >(undefined);
+    const bootRef = useRef<{
+        outcome: ReturnType<typeof callbackOutcome>;
+        callbackError: boolean;
+        shouldProbe: boolean;
+        completion: Promise<ProviderCompletion | undefined>;
+    } | null>(null);
     const [socialEmail, setSocialEmail] = useState("");
     const [socialError, setSocialError] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -112,6 +154,7 @@ export function Auth({
     const [completing, setCompleting] = useState(
         () => callbackOutcome() === "succeeded",
     );
+    const [chosenPlant] = useState(readChosenPlant);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const pending = isPending(mode);
     const mfaTypes = flows?.find(
@@ -123,11 +166,30 @@ export function Auth({
         mfaTypes?.some((type) => type === "totp" || type === "recovery_codes");
     const passkeyLogin =
         mode === "login" &&
-        flows?.some((flow) => flow.id === "mfa_login_webauthn");
+        (passkeyConfigured ||
+            Boolean(flows?.some((flow) => flow.id === "mfa_login_webauthn")));
     const autofill = usePasskeyAutofill(
         Boolean(passkeySupported && passkeyLogin && !completing),
         finish,
     );
+
+    const createLabel = t("createAccount");
+    const titles: Record<Mode, string> = {
+        login: t(invitationToken ? "signIn" : "welcome"),
+        register: createLabel,
+        verify: t("verifyTitle"),
+        mfa: t("twoFactor"),
+        forgot: t("forgotTitle"),
+        reset: t("resetTitle"),
+        socialSignup: social("completeSignup"),
+    };
+    const screenTitle =
+        pending && refusal
+            ? t(`${refusal}.title`)
+            : mode === "login"
+              ? t("signIn")
+              : titles[mode];
+    usePageTitle(screenTitle);
 
     useEffect(() => {
         if (refusal) headingRef.current?.focus();
@@ -136,6 +198,7 @@ export function Auth({
     function enter(next: Mode, notice: AuthMessage = "") {
         if (next !== mode) autofill.pause();
         if (!continuesProviderReturn(next)) forgetProviderLanding();
+        setPendingAuth(isPending(next));
         setMode(next);
         setMessage(notice);
         setRefusal(null);
@@ -143,6 +206,7 @@ export function Auth({
 
     async function leave() {
         forgetProviderLanding();
+        setPendingAuth(false);
         await signOut();
         setAddress("");
         enter("login");
@@ -150,6 +214,7 @@ export function Auth({
 
     async function finish(result: AuthResult) {
         if (result.meta?.is_authenticated) {
+            setPendingAuth(false);
             confirmProviderSignIn();
             await loadSession();
             return;
@@ -171,22 +236,34 @@ export function Auth({
 
     useEffect(() => {
         let active = true;
-        const callback = new URL(window.location.href);
-        const outcome = callbackOutcome();
-        const callbackError = (callbackErrorRef.current ??=
-            outcome === "failed");
-        const completion = (completionRef.current ??=
-            completeProviderReturn(outcome));
+        if (!bootRef.current) {
+            const outcome = callbackOutcome();
+            bootRef.current = {
+                outcome,
+                callbackError: outcome === "failed",
+                shouldProbe: outcome !== "none" || hasPendingAuth(),
+                completion: completeProviderReturn(outcome),
+            };
+            if (outcome !== "none")
+                window.history.replaceState(
+                    window.history.state,
+                    "",
+                    addressWithout(
+                        new URL(window.location.href),
+                        callbackParams,
+                    ),
+                );
+        }
+        const { callbackError, shouldProbe, completion } = bootRef.current;
+        if (!shouldProbe) return;
         let refused = false;
-        if (outcome !== "none")
-            window.history.replaceState(
-                window.history.state,
-                "",
-                addressWithout(callback, callbackParams),
-            );
         completion
             .then(async (completed) => {
-                if (completed === "signedIn" || !active) return;
+                if (completed === "signedIn") {
+                    setPendingAuth(false);
+                    return;
+                }
+                if (!active) return;
                 refused = completed === "refused";
                 const result = await authRequest("auth/session", "GET");
                 if (!active) return;
@@ -194,6 +271,7 @@ export function Auth({
                 setSocialError(callbackError || refused);
                 if (takePasswordChanged()) setMessage("passwordChanged");
                 const next = modeForPendingFlow(result);
+                setPendingAuth(Boolean(next));
                 if (!continuesProviderReturn(next)) forgetProviderLanding();
                 setCompleting(false);
                 if (next === "socialSignup") {
@@ -227,17 +305,25 @@ export function Auth({
         };
     }, []);
 
-    const createLabel = t("createAccount");
     if (completing) return <LaunchCard />;
-    const titles: Record<Mode, string> = {
-        login: t(invitationToken ? "signIn" : "welcome"),
-        register: createLabel,
-        verify: t("verifyTitle"),
-        mfa: t("twoFactor"),
-        forgot: t("forgotTitle"),
-        reset: t("resetTitle"),
-        socialSignup: social("completeSignup"),
-    };
+    const showLoginPasskey = !pending && passkeySupported && passkeyLogin;
+    const showEmailDivider =
+        (mode === "login" || mode === "register") &&
+        (socialProviders.length > 0 || showLoginPasskey);
+    const showPlantChip =
+        Boolean(chosenPlant) &&
+        (mode === "register" || mode === "socialSignup");
+    const passkeyButton = (secondFactor: boolean) => (
+        <div className="pw-action">
+            <PasskeySignIn
+                key={`passkey-${mode}`}
+                secondFactor={secondFactor}
+                onResult={finish}
+                onStart={autofill.pause}
+                onFailure={autofill.resume}
+            />
+        </div>
+    );
     return (
         <main className="auth-page">
             <div className="auth-layout">
@@ -270,16 +356,26 @@ export function Auth({
                             </button>
                         </nav>
                     )}
-                    <h1
-                        id="auth-title"
-                        ref={headingRef}
-                        tabIndex={-1}
-                        className={mode === "register" ? "sr-only" : undefined}
-                    >
+                    <h1 id="auth-title" ref={headingRef} tabIndex={-1}>
                         {pending && refusal
                             ? t(`${refusal}.title`)
                             : titles[mode]}
                     </h1>
+                    {showPlantChip && chosenPlant && (
+                        <p className="auth-chip">
+                            {chosenPlant.name
+                                ? t("chosenPlantNamed", {
+                                      name: chosenPlant.name,
+                                      eic: chosenPlant.eic,
+                                  })
+                                : t("chosenPlantCode", {
+                                      eic: chosenPlant.eic,
+                                  })}
+                        </p>
+                    )}
+                    {mode === "register" && !showPlantChip && (
+                        <p className="auth-sub">{t("trialSubline")}</p>
+                    )}
                     {ended && <Notice>{security("sessionExpired")}</Notice>}
                     {socialError && (
                         <p className="notice error" role="alert">
@@ -287,131 +383,157 @@ export function Auth({
                         </p>
                     )}
                     {(mode === "login" || mode === "register") && (
-                        <SocialProviderButtons
-                            process={mode === "login" ? "login" : "signup"}
-                        />
+                        <div className="auth-quick">
+                            <SocialProviderButtons
+                                process={mode === "login" ? "login" : "signup"}
+                                showDivider={false}
+                            />
+                            {showLoginPasskey && passkeyButton(false)}
+                            {showEmailDivider && (
+                                <div className="auth-divider">
+                                    <span>{social("emailDivider")}</span>
+                                </div>
+                            )}
+                        </div>
                     )}
                     {message && <p role="status">{t(message)}</p>}
-                    {pending && refusal ? (
-                        <RefusalStage
-                            refusal={refusal}
-                            mode={mode}
-                            onRetry={() => setRefusal(null)}
-                            onLeave={leave}
-                        />
-                    ) : (
-                        <>
-                            <StageGuide mode={mode} address={address} />
-                            {passkeySupported &&
-                                (passkeyLogin || passkeyMfa) && (
-                                    <PasskeySignIn
-                                        key={`passkey-${mode}`}
-                                        secondFactor={passkeyMfa}
-                                        onResult={finish}
-                                        onStart={autofill.pause}
-                                        onFailure={autofill.resume}
+                    <Suspense fallback={null}>
+                        {pending && refusal ? (
+                            <StagePart
+                                kind="refusal"
+                                refusal={refusal}
+                                mode={mode}
+                                onRetry={() => setRefusal(null)}
+                                onLeave={leave}
+                            />
+                        ) : (
+                            <>
+                                {mode !== "login" && mode !== "register" && (
+                                    <StagePart
+                                        kind="guide"
+                                        mode={mode}
+                                        address={address}
                                     />
                                 )}
-                            {autofill.failed && (
-                                <Notice error>
-                                    {passkeys("autofillFailed")}
-                                </Notice>
-                            )}
-                            {!passkeySupported && passkeyMfa && !codeMfa && (
-                                <Notice>{passkeys("unsupported")}</Notice>
-                            )}
-                            {codeMfa && (
-                                <ActionForm
-                                    key={mode}
-                                    guard={false}
-                                    permitted
-                                    variant={
-                                        passkeyMfa && passkeySupported
-                                            ? "secondary"
-                                            : "primary"
-                                    }
-                                    success={null}
-                                    errorTitle={
-                                        {
-                                            login: t("signInFailed"),
-                                            mfa: t("signInFailed"),
-                                            register: t("registrationFailed"),
-                                            socialSignup:
-                                                t("registrationFailed"),
-                                            verify: t("verificationFailed"),
-                                            forgot: t("resetFailed"),
-                                            reset: t("resetFailed"),
-                                        }[mode]
-                                    }
-                                    submit={
-                                        {
-                                            login: t("signIn"),
-                                            register: createLabel,
-                                            verify: t("verifyEmail"),
-                                            mfa: t("verifyCode"),
-                                            forgot: t("sendReset"),
-                                            reset: t("resetPassword"),
-                                            socialSignup: createLabel,
-                                        }[mode]
-                                    }
-                                    onSubmit={async (data) => {
-                                        const payload =
-                                            Object.fromEntries(data);
-                                        if (
-                                            (mode === "register" ||
-                                                mode === "socialSignup") &&
-                                            invitationToken
-                                        )
-                                            payload.invitation_token =
-                                                invitationToken;
-                                        if (typeof payload.email === "string")
-                                            setAddress(payload.email);
-                                        const step = await submitAuth(
-                                            mode,
-                                            payload,
-                                            t,
-                                        ).catch((error: unknown) => {
-                                            if (mode === "login")
-                                                autofill.resume();
-                                            throw error;
-                                        });
-                                        if ("refusal" in step) {
-                                            setMessage("");
-                                            setRefusal(step.refusal);
-                                            return;
+                                {passkeySupported &&
+                                    passkeyMfa &&
+                                    passkeyButton(true)}
+                                {autofill.failed && (
+                                    <Notice error>
+                                        {passkeys("autofillFailed")}
+                                    </Notice>
+                                )}
+                                {!passkeySupported &&
+                                    passkeyMfa &&
+                                    !codeMfa && (
+                                        <Notice>
+                                            {passkeys("unsupported")}
+                                        </Notice>
+                                    )}
+                                {codeMfa && (
+                                    <ActionForm
+                                        key={mode}
+                                        guard={false}
+                                        permitted
+                                        variant={
+                                            passkeyMfa && passkeySupported
+                                                ? "secondary"
+                                                : "primary"
                                         }
-                                        if ("result" in step) {
-                                            await finish(step.result);
-                                            return;
+                                        success={null}
+                                        errorTitle={
+                                            {
+                                                login: t("signInFailed"),
+                                                mfa: t("signInFailed"),
+                                                register:
+                                                    t("registrationFailed"),
+                                                socialSignup:
+                                                    t("registrationFailed"),
+                                                verify: t("verificationFailed"),
+                                                forgot: t("resetFailed"),
+                                                reset: t("resetFailed"),
+                                            }[mode]
                                         }
-                                        enter(step.mode, step.message);
-                                    }}
-                                >
-                                    <AuthFields
-                                        mode={mode}
-                                        language={language}
-                                        invitationToken={invitationToken}
-                                        socialEmail={socialEmail}
-                                        showPassword={showPassword}
-                                        onShowPassword={setShowPassword}
+                                        submit={
+                                            {
+                                                login: t("signIn"),
+                                                register: createLabel,
+                                                verify: t("verifyEmail"),
+                                                mfa: t("verifyCode"),
+                                                forgot: t("sendReset"),
+                                                reset: t("resetPassword"),
+                                                socialSignup: createLabel,
+                                            }[mode]
+                                        }
+                                        onSubmit={async (data) => {
+                                            const payload =
+                                                Object.fromEntries(data);
+                                            if (
+                                                (mode === "register" ||
+                                                    mode === "socialSignup") &&
+                                                invitationToken
+                                            )
+                                                payload.invitation_token =
+                                                    invitationToken;
+                                            if (
+                                                typeof payload.email ===
+                                                "string"
+                                            )
+                                                setAddress(payload.email);
+                                            const { submitAuth } =
+                                                await import("./steps/submit");
+                                            const step = await submitAuth(
+                                                mode,
+                                                payload,
+                                                t,
+                                            ).catch((error: unknown) => {
+                                                if (mode === "login")
+                                                    autofill.resume();
+                                                throw error;
+                                            });
+                                            if ("refusal" in step) {
+                                                setMessage("");
+                                                setRefusal(step.refusal);
+                                                return;
+                                            }
+                                            if ("result" in step) {
+                                                await finish(step.result);
+                                                return;
+                                            }
+                                            enter(step.mode, step.message);
+                                        }}
+                                    >
+                                        <AuthFields
+                                            mode={mode}
+                                            language={language}
+                                            invitationToken={invitationToken}
+                                            socialEmail={socialEmail}
+                                            showPassword={showPassword}
+                                            onShowPassword={setShowPassword}
+                                        />
+                                    </ActionForm>
+                                )}
+                                {mode === "verify" && (
+                                    <StagePart
+                                        kind="resend"
+                                        key={codeSentAt}
+                                        sentAt={codeSentAt}
+                                        onSent={() => {
+                                            setCodeSentAt(Date.now());
+                                            setMessage("codeRequested");
+                                        }}
                                     />
-                                </ActionForm>
-                            )}
-                            {mode === "verify" && (
-                                <ResendCode
-                                    key={codeSentAt}
-                                    sentAt={codeSentAt}
-                                    onSent={() => {
-                                        setCodeSentAt(Date.now());
-                                        setMessage("codeRequested");
-                                    }}
-                                />
-                            )}
-                            {pending && (
-                                <LeaveStage mode={mode} onLeave={leave} />
-                            )}
-                        </>
-                    )}
+                                )}
+                                {pending && (
+                                    <StagePart
+                                        kind="leave"
+                                        mode={mode}
+                                        onLeave={leave}
+                                    />
+                                )}
+                            </>
+                        )}
+                    </Suspense>
                     {invitationToken && (
                         <button
                             type="button"

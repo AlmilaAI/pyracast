@@ -134,6 +134,8 @@
 }
 .language {
     font-size: 0.85rem;
+    min-width: 44px;
+    justify-content: center;
 }
 .mobile {
     display: none;
@@ -143,6 +145,10 @@
 .mobile summary {
     color: inherit;
     padding: 0;
+}
+.mobile:not([open]) .iconClose,
+.mobile[open] .iconMenu {
+    display: none;
 }
 @media (scripting: enabled) {
     .site:has(canvas[data-night="true"]) .header {
@@ -173,7 +179,7 @@
         place-items: center;
         cursor: pointer;
         min-height: 44px;
-        width: 36px;
+        width: 44px;
         list-style: none;
     }
     .mobile summary::-webkit-details-marker {
@@ -194,6 +200,10 @@
         display: flex;
         align-items: center;
         min-height: 48px;
+    }
+    .mobile .trial {
+        justify-content: center;
+        margin-top: var(--space-2);
     }
 }
 @media (max-width: 740px) {
@@ -222,7 +232,7 @@
     }
 }
 .eyebrow {
-    font-size: 0.72rem;
+    font-size: 0.75rem;
     line-height: 1.5;
     font-weight: 650;
     letter-spacing: 0.12em;
@@ -258,6 +268,8 @@
 .footer nav a {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-width: 44px;
     min-height: 44px;
     overflow-wrap: anywhere;
 }

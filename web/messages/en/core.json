@@ -55,6 +55,10 @@
         "verificationFailed": "Could not verify the email address",
         "resetFailed": "Could not reset the password",
         "passwordHint": "Use at least 15 characters.",
+        "passwordLength": "{count}/15",
+        "trialSubline": "Free trial. No card required, no commitment.",
+        "chosenPlantNamed": "Selected plant: {name} ({eic}) · Free trial, no commitment",
+        "chosenPlantCode": "Selected plant: {eic} · Free trial, no commitment",
         "guide": {
             "forgot": "Enter your account's email; we will send you a code.",
             "verify": "Enter the code sent to {address}.",

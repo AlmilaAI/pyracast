@@ -2,8 +2,9 @@
 import { useTranslations } from "next-intl";
 import { AsyncButton } from "@/ui/form";
 import type { Mode, PendingMode, Refusal } from "./modes";
+import { ResendCode } from "./resend-code";
 
-export function StageGuide({ mode, address }: { mode: Mode; address: string }) {
+function StageGuide({ mode, address }: { mode: Mode; address: string }) {
     const t = useTranslations("Auth.guide");
     const social = useTranslations("SocialAuth");
     const text = {
@@ -18,7 +19,7 @@ export function StageGuide({ mode, address }: { mode: Mode; address: string }) {
     return text ? <p>{text}</p> : null;
 }
 
-export function LeaveStage({
+function LeaveStage({
     mode,
     onLeave,
 }: {
@@ -38,7 +39,7 @@ export function LeaveStage({
     );
 }
 
-export function RefusalStage({
+function RefusalStage({
     refusal,
     mode,
     onRetry,
@@ -77,5 +78,34 @@ export function RefusalStage({
             </div>
             <LeaveStage mode={mode} onLeave={onLeave} />
         </>
+    );
+}
+
+export default function StagePart(
+    props:
+        | { kind: "guide"; mode: Mode; address: string }
+        | { kind: "leave"; mode: PendingMode; onLeave: () => Promise<void> }
+        | { kind: "resend"; sentAt: number; onSent: () => void }
+        | {
+              kind: "refusal";
+              refusal: Refusal;
+              mode: PendingMode;
+              onRetry: () => void;
+              onLeave: () => Promise<void>;
+          },
+) {
+    if (props.kind === "guide")
+        return <StageGuide mode={props.mode} address={props.address} />;
+    if (props.kind === "leave")
+        return <LeaveStage mode={props.mode} onLeave={props.onLeave} />;
+    if (props.kind === "resend")
+        return <ResendCode sentAt={props.sentAt} onSent={props.onSent} />;
+    return (
+        <RefusalStage
+            refusal={props.refusal}
+            mode={props.mode}
+            onRetry={props.onRetry}
+            onLeave={props.onLeave}
+        />
     );
 }

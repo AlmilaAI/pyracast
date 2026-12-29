@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 import type { Language } from "@/i18n/language";
 import { publicPath } from "@/lib/public-metadata";
@@ -21,6 +22,7 @@ export default function AuthFields({
     onShowPassword: (shown: boolean) => void;
 }) {
     const t = useTranslations("Auth");
+    const [passwordLength, setPasswordLength] = useState(0);
     return (
         <>
             {(mode === "register" || mode === "socialSignup") &&
@@ -61,30 +63,44 @@ export default function AuthFields({
                 />
             )}
             {(mode === "login" || mode === "register" || mode === "reset") && (
-                <>
-                    <Field
-                        label={t("password")}
-                        name="password"
-                        type={showPassword ? "text" : "password"}
-                        autoComplete={
-                            mode === "login"
-                                ? "current-password"
-                                : "new-password"
-                        }
-                        hint={mode === "login" ? undefined : t("passwordHint")}
-                        minLength={mode === "login" ? undefined : 15}
-                        maxLength={1024}
-                        required
-                    />
-                    <button
-                        type="button"
-                        className="text-button password-toggle"
-                        aria-pressed={showPassword}
-                        onClick={() => onShowPassword(!showPassword)}
-                    >
-                        {showPassword ? t("hidePassword") : t("showPassword")}
-                    </button>
-                </>
+                <Field
+                    label={t("password")}
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={
+                        mode === "login" ? "current-password" : "new-password"
+                    }
+                    hint={mode === "login" ? undefined : t("passwordHint")}
+                    hintEnd={
+                        mode === "login" ? undefined : (
+                            <span
+                                className="pw-count"
+                                aria-hidden="true"
+                                data-met={passwordLength >= 15 ? "" : undefined}
+                            >
+                                {t("passwordLength", { count: passwordLength })}
+                            </span>
+                        )
+                    }
+                    action={
+                        <button
+                            type="button"
+                            className="pw-toggle"
+                            aria-pressed={showPassword}
+                            onClick={() => onShowPassword(!showPassword)}
+                        >
+                            {showPassword
+                                ? t("hidePassword")
+                                : t("showPassword")}
+                        </button>
+                    }
+                    minLength={mode === "login" ? undefined : 15}
+                    maxLength={1024}
+                    required
+                    onChange={(event) =>
+                        setPasswordLength(event.target.value.length)
+                    }
+                />
             )}
             {mode === "mfa" && (
                 <Field

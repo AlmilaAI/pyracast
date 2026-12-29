@@ -191,6 +191,19 @@ for (const entry of pages) {
                                 availableLanguage: ["en", "tr"],
                             },
                         },
+                        {
+                            "@type": "SoftwareApplication",
+                            "@id": "https://pyracast.app/#software",
+                            name: "Pyracast",
+                            applicationCategory: "BusinessApplication",
+                            operatingSystem: "Web",
+                            url: `https://pyracast.app${entry.path}`,
+                            inLanguage: entry.path === "/" ? "en" : "tr",
+                            description: expect.any(String),
+                            publisher: {
+                                "@id": "https://pyracast.app/#organization",
+                            },
+                        },
                     ],
                 });
             }
@@ -381,16 +394,24 @@ test("search discovery contains only public canonical pages", async ({
     }
 });
 
-test("every page names the brand mark as its SVG favicon", async ({
+test("every page names the brand mark as its SVG, PNG and ICO favicons", async ({
     page,
     request,
 }) => {
     for (const path of ["/", "/tr/", "/app/"]) {
         await page.goto(path);
-        const link = page.locator('link[rel="icon"]');
-        await expect(link, path).toHaveAttribute("type", "image/svg+xml");
-        const href = await link.getAttribute("href");
+        const svgLink = page.locator('link[rel="icon"][type="image/svg+xml"]');
+        await expect(svgLink, path).toHaveCount(1);
+        const href = await svgLink.getAttribute("href");
         expect(new URL(href!, page.url()).pathname, path).toBe("/icon.svg");
+        const pngLink = page.locator('link[rel="icon"][type="image/png"]');
+        await expect(pngLink, path).toHaveAttribute(
+            "href",
+            /\/app\/icons\/any-192\.png$/,
+        );
+        await expect(pngLink, path).toHaveAttribute("sizes", "192x192");
+        const icoLink = page.locator('link[rel="icon"][href$="/favicon.ico"]');
+        await expect(icoLink, path).toHaveCount(1);
     }
     const icon = await request.get("/icon.svg");
     expect(icon.status()).toBe(200);
@@ -400,6 +421,13 @@ test("every page names the brand mark as its SVG favicon", async ({
         '<path fill="#FFB545" d="M0 48a48 48 0 0 1 96 0Z"/>',
     );
     expect(mark).toContain('aria-label="pyracast"');
+
+    const ico = await request.get("/favicon.ico");
+    expect(ico.status()).toBe(200);
+    const icoBytes = await ico.body();
+    expect(icoBytes.readUInt16LE(0)).toBe(0);
+    expect(icoBytes.readUInt16LE(2)).toBe(1);
+    expect(icoBytes.readUInt16LE(4)).toBe(3);
 });
 
 test("discovery files are served without page headers", async ({ request }) => {

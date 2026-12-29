@@ -8,12 +8,12 @@ export function AuthStory() {
         <section className="auth-story" aria-label="Pyracast">
             <Brand surface="dark" />
             <div>
-                <h2>
+                <p className="auth-story-headline">
                     {t("portfolio")}
                     <br />
 
                     {t("oneView")}
-                </h2>
+                </p>
                 <p>{t("intro")}</p>
             </div>
             <div className="auth-story-footer">{t("builtForEnergy")}</div>

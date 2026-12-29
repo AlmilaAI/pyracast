@@ -94,24 +94,41 @@ function useLandscape(
     visible: boolean,
 ) {
     const sun = useMemo(() => day.at(minute), [day, minute]);
-    const redraw = useEffectEvent(() =>
-        landscape(canvas.current!, {
+    const targetNight = sun.altitude < -5;
+    const [paintedNight, setPaintedNight] = useState(targetNight);
+    const paintedNightRef = useRef(targetNight);
+    const redraw = useEffectEvent(() => {
+        const element = canvas.current;
+        if (!element) return;
+        const painted = landscape(element, {
             path: day,
             position: sun,
             time: minute,
             rotation: tracker && sun.altitude > 0 ? tilt(sun) / 60 : 0,
-        }),
-    );
+        });
+        if (!painted) return;
+        paintedNightRef.current = targetNight;
+        setPaintedNight(targetNight);
+    });
     useEffect(() => {
-        if (visible) redraw();
-    }, [day, minute, tracker, visible]);
+        if (visible || targetNight !== paintedNightRef.current) redraw();
+    }, [day, minute, tracker, visible, targetNight]);
     useEffect(() => {
-        if (!visible) return;
+        const element = canvas.current;
+        if (!element) return;
         const observer = new ResizeObserver(() => redraw());
-        observer.observe(canvas.current!);
+        observer.observe(element);
         return () => observer.disconnect();
-    }, [canvas, visible]);
-    return sun.altitude < -5;
+    }, [canvas]);
+    useEffect(() => {
+        const onVisibility = () => {
+            if (document.visibilityState === "visible") redraw();
+        };
+        document.addEventListener("visibilitychange", onVisibility);
+        return () =>
+            document.removeEventListener("visibilitychange", onVisibility);
+    }, []);
+    return paintedNight;
 }
 
 export function Daylight({
@@ -136,6 +153,14 @@ export function Daylight({
         });
         observer.observe(canvas.current!);
         return () => observer.disconnect();
+    }, []);
+    useEffect(() => {
+        const onVisibility = () => {
+            if (document.visibilityState === "visible") setNow(Date.now());
+        };
+        document.addEventListener("visibilitychange", onVisibility);
+        return () =>
+            document.removeEventListener("visibilitychange", onVisibility);
     }, []);
     useEffect(() => {
         if (!visible) return;

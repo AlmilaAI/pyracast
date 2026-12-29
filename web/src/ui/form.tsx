@@ -174,12 +174,14 @@ export function useFieldError(name: string) {
 function Messages({
     id,
     hint,
+    hintEnd,
     warningHint,
     error,
     feedback,
 }: {
     id: string;
     hint?: string;
+    hintEnd?: ReactNode;
     warningHint?: boolean;
     error?: string;
     feedback?: FieldFeedback;
@@ -202,12 +204,17 @@ function Messages({
             )}
             {hint && (
                 <span
-                    className={
-                        warningHint ? "field-hint field-warning" : "field-hint"
-                    }
+                    className={`field-hint${warningHint ? " field-warning" : hintEnd ? " pw-hint" : ""}`}
                     id={`${id}-hint`}
                 >
-                    {hint}
+                    {hintEnd ? (
+                        <>
+                            <span>{hint}</span>
+                            {hintEnd}
+                        </>
+                    ) : (
+                        hint
+                    )}
                 </span>
             )}
         </>
@@ -220,6 +227,8 @@ export function Field({
     type = "text",
     required = false,
     hint,
+    hintEnd,
+    action,
     warningHint,
     feedback,
     onChange,
@@ -244,6 +253,8 @@ export function Field({
     spellCheck?: boolean;
     inputMode?: "decimal" | "numeric";
     hint?: string;
+    hintEnd?: ReactNode;
+    action?: ReactNode;
     warningHint?: boolean;
     feedback?: FieldFeedback;
     maxLength?: number;
@@ -258,19 +269,30 @@ export function Field({
     ref?: Ref<HTMLInputElement>;
 }) {
     const control = useControl(name, hint, feedback);
+    const inputEl = (
+        <input
+            {...input}
+            {...control.props}
+            type={type}
+            required={required}
+            onChange={onChange}
+        />
+    );
     return (
         <div className="field">
             <label htmlFor={control.id}>{label}</label>
-            <input
-                {...input}
-                {...control.props}
-                type={type}
-                required={required}
-                onChange={onChange}
-            />
+            {action ? (
+                <div className="pw-wrap">
+                    {inputEl}
+                    {action}
+                </div>
+            ) : (
+                inputEl
+            )}
             <Messages
                 id={control.id}
                 hint={hint}
+                hintEnd={hintEnd}
                 warningHint={warningHint}
                 error={control.error}
                 feedback={feedback}

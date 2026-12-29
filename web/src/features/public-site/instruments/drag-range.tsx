@@ -1,6 +1,7 @@
 "use client";
 
 import {
+    useId,
     useRef,
     type ChangeEvent,
     type KeyboardEvent,
@@ -65,6 +66,7 @@ function useSwipeSafe(onChange: (value: number) => void) {
 
 export function DragRange({
     label,
+    name,
     min,
     max,
     step = 1,
@@ -74,6 +76,7 @@ export function DragRange({
     className,
 }: {
     label: string;
+    name?: string;
     min: number;
     max: number;
     step?: number;
@@ -82,9 +85,12 @@ export function DragRange({
     onChange: (value: number) => void;
     className?: string;
 }) {
+    const id = useId();
     const handlers = useSwipeSafe(onChange);
     return (
         <input
+            id={id}
+            name={name ?? id}
             className={
                 className ? `${styles.range} ${className}` : styles.range
             }

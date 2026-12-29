@@ -29,8 +29,31 @@ const askPasskey = {
     },
 };
 
-function loginFlows(page: Page, flows: object[]) {
-    return page.route(`${base}/auth/session`, (route) =>
+async function loginFlows(
+    page: Page,
+    flows: ({ id?: string; is_pending?: boolean } & Record<string, unknown>)[],
+) {
+    const passkeyEnabled = flows.some(
+        (flow) => flow.id === "mfa_login_webauthn",
+    );
+    const hasPending = flows.some((flow) => flow.is_pending);
+    if (hasPending) {
+        await page.addInitScript(() =>
+            sessionStorage.setItem("pyracast.pendingAuth", "1"),
+        );
+    }
+    await page.route(`${base}/config`, (route) =>
+        route.fulfill({
+            json: {
+                status: 200,
+                data: {
+                    socialaccount: { providers: [] },
+                    mfa: { passkey_login_enabled: passkeyEnabled },
+                },
+            },
+        }),
+    );
+    await page.route(`${base}/auth/session`, (route) =>
         route.request().method() === "GET"
             ? route.fulfill({
                   status: 401,

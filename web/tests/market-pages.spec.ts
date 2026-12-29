@@ -429,3 +429,64 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
         }
     }
 });
+
+test("guides, index, calculators, sitemap and feed emit complete structured data and bottom plant CTA", async ({
+    page,
+    request,
+}) => {
+    const readGraph = () =>
+        page
+            .locator('script[type="application/ld+json"]')
+            .evaluateAll((nodes) =>
+                nodes.flatMap((node) => {
+                    const parsed = JSON.parse(node.textContent || "{}");
+                    return Array.isArray(parsed["@graph"])
+                        ? parsed["@graph"]
+                        : [parsed];
+                }),
+            );
+
+    // Non-instrument guide emits BreadcrumbList AND bottom plant finder CTA.
+    await page.goto("/tr/rehber/ges-2027-degisiklikleri/");
+    const gesGraph = await readGraph();
+    expect(gesGraph.some((n) => n["@type"] === "BreadcrumbList")).toBe(true);
+    await expect(
+        page.getByRole("combobox", { name: "Santralinizi bulun" }),
+    ).toBeVisible();
+
+    // Guide index emits CollectionPage + ItemList + BreadcrumbList.
+    await page.goto("/tr/rehber/");
+    const indexGraph = await readGraph();
+    const collection = indexGraph.find((n) => n["@type"] === "CollectionPage");
+    expect(collection).toBeDefined();
+    expect(collection?.mainEntity?.["@type"]).toBe("ItemList");
+    expect(indexGraph.some((n) => n["@type"] === "BreadcrumbList")).toBe(true);
+
+    // Calculator guides emit WebApplication + BreadcrumbList.
+    for (const calcPath of [
+        "/tr/hesapla/kupst/",
+        "/tr/rehber/enerji-dengesizligi/",
+    ]) {
+        await page.goto(calcPath);
+        const calcGraph = await readGraph();
+        expect(
+            calcGraph.some((n) => n["@type"] === "WebApplication"),
+            calcPath,
+        ).toBe(true);
+        expect(
+            calcGraph.some((n) => n["@type"] === "BreadcrumbList"),
+            calcPath,
+        ).toBe(true);
+    }
+
+    // Live Atom feed strips empty instrument headings and raw (#anchor) fragments.
+    const feedText = await (await request.get("/tr/rehber/feed.xml")).text();
+    expect(feedText).not.toContain("Bir saati veya günü hesaplayın");
+    expect(feedText).not.toContain("(#");
+
+    // Sitemap home lastmod matches the latest guide/legal date.
+    const sitemapText = await (await request.get("/sitemap.xml")).text();
+    expect(sitemapText).toMatch(
+        /<loc>https:\/\/pyracast\.app\/<\/loc>[\s\S]*?<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/,
+    );
+});

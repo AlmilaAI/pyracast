@@ -97,7 +97,7 @@ async function expectServedHead(
     expect(served.favicon.elsewhere).toBe(0);
     expect(
         served.favicon.head.map(({ href }) => resolvedPath(reference, href)),
-    ).toEqual(["/icon.svg"]);
+    ).toEqual(["/icon.svg", "/app/icons/any-192.png", "/favicon.ico"]);
     expect(manifest.theme_color).toBe(brand.forest);
     expect(served.themeColour).toEqual(
         layout === "app"
@@ -119,10 +119,16 @@ async function expectLiveHead(page: Page, layout: Layout, reference: string) {
         await expect(name).toHaveAttribute("content", manifest.name);
     }
     await expect(tag("launchCapability")).toHaveCount(0);
-    await expect(tag("favicon")).toHaveCount(1);
+    await expect(tag("favicon")).toHaveCount(3);
     expect(
-        resolvedPath(reference, await tag("favicon").getAttribute("href")),
-    ).toBe("/icon.svg");
+        await tag("favicon").evaluateAll(
+            (links, ref) =>
+                links.map(
+                    (el) => new URL(el.getAttribute("href")!, ref).pathname,
+                ),
+            reference,
+        ),
+    ).toEqual(["/icon.svg", "/app/icons/any-192.png", "/favicon.ico"]);
     if (layout === "app")
         await expect(tag("themeColour")).toHaveAttribute(
             "content",

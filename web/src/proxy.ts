@@ -109,6 +109,11 @@ export function proxy(request: NextRequest) {
             new URL(kupstPath + request.nextUrl.search, request.url),
             308,
         );
+    if (withSlash === "/en/")
+        return NextResponse.redirect(
+            new URL(`/${request.nextUrl.search}`, request.url),
+            308,
+        );
 
     const bundle = tryReadBundle();
     if (isContentBackedPath(pathname)) {

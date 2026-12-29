@@ -39,6 +39,23 @@ export function modeForPendingFlow(result: AuthResult): Mode | undefined {
               : undefined;
 }
 
+export function hasPendingAuth() {
+    try {
+        return sessionStorage.getItem("pyracast.pendingAuth") === "1";
+    } catch {
+        return false;
+    }
+}
+
+export function setPendingAuth(pending: boolean) {
+    try {
+        if (pending) sessionStorage.setItem("pyracast.pendingAuth", "1");
+        else sessionStorage.removeItem("pyracast.pendingAuth");
+    } catch {
+        return;
+    }
+}
+
 export function takePasswordChanged() {
     try {
         if (!window.sessionStorage.getItem("pyracast.passwordChanged"))

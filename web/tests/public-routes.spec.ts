@@ -21,9 +21,14 @@ test("every public path round-trips through publicRoute", () => {
         expect(publicRoute(path)).toBeUndefined();
 });
 
-test("slash-less public paths redirect permanently", async ({ request }) => {
+test("slash-less public paths and /en aliases redirect permanently", async ({
+    request,
+}) => {
     for (const [path, target] of [
         ["/tr", "/tr/"],
+        ["/en", "/"],
+        ["/en/", "/"],
+        ["/en/?ref=mail", "/?ref=mail"],
         ["/privacy", "/privacy/"],
         ["/data-processing", "/data-processing/"],
         ["/tr/contact", "/tr/contact/"],
