@@ -210,6 +210,16 @@
             "title": "Elektrik Piyasası Lisans Yönetmeliği (güncel metin)",
             "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=18985&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
             "readOn": "2026-12-28"
+        },
+        "energyBenchMethodology": {
+            "title": "EnergyBench Methodology — Gate-aligned day-ahead forecasting benchmark",
+            "url": "https://energybench.live/methodology.html",
+            "readOn": "2026-12-29"
+        },
+        "ieaWindTask36Part2": {
+            "title": "IEA Wind Task 36 Recommended Practice Part 2: Designing and Executing Forecasting Benchmarks and Trials (2nd ed.)",
+            "url": "https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf",
+            "readOn": "2026-12-29"
         }
     },
     "rules": {
