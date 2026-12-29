@@ -508,12 +508,43 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
             name: "Bildirim gecikmesi (DBP 1 saat sınırı)",
         });
         const cdp = await page.context().newCDPSession(page);
+        const waitForScrollIdle = () =>
+            page.evaluate(
+                () =>
+                    new Promise<void>((resolve) => {
+                        let last = scrollY;
+                        let stable = 0;
+                        const tick = () => {
+                            if (scrollY === last) {
+                                stable += 1;
+                                if (stable >= 3) {
+                                    resolve();
+                                    return;
+                                }
+                            } else {
+                                last = scrollY;
+                                stable = 0;
+                            }
+                            requestAnimationFrame(tick);
+                        };
+                        requestAnimationFrame(tick);
+                    }),
+            );
         async function swipe(at: number, dx: number, dy: number) {
+            await waitForScrollIdle();
             await delaySlider.evaluate((element) =>
                 element.scrollIntoView({
                     block: "center",
                     behavior: "instant",
                 }),
+            );
+            await page.evaluate(
+                () =>
+                    new Promise<void>((resolve) =>
+                        requestAnimationFrame(() =>
+                            requestAnimationFrame(() => resolve()),
+                        ),
+                    ),
             );
             const box = (await delaySlider.boundingBox())!;
             const x = box.x + box.width * at;
@@ -529,6 +560,12 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
                         { x: x + (dx * step) / 8, y: y + (dy * step) / 8 },
                     ],
                 });
+                await page.evaluate(
+                    () =>
+                        new Promise<void>((resolve) =>
+                            requestAnimationFrame(() => resolve()),
+                        ),
+                );
             }
             await cdp.send("Input.dispatchTouchEvent", {
                 type: "touchEnd",
