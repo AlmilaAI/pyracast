@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 from pyracast.accounts.invitations import compose_invitation
 from pyracast.accounts.models import InvitationDeliveryStatus, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT
+from pyracast.plants.portfolio_csv import CSV_MIME
 from pyracast.xlsx import XLSX_MIME
 from tests.support.domain import NOW
 from tests.support.workspace_screens import WorkspaceScreens, client_for, workspace_screens
@@ -45,6 +46,8 @@ def body(response: Any) -> Any:
             [sheet.title, [list(row) for row in sheet.iter_rows(values_only=True)]]
             for sheet in load_workbook(BytesIO(response.getvalue())).worksheets
         ]
+    if response.get("Content-Type") == CSV_MIME:
+        return response.content.decode("utf-8")
     return response.json() if response.content else None
 
 
@@ -70,6 +73,7 @@ def writes(client: Client, screens: WorkspaceScreens) -> dict[str, Any]:
         "incident_id": screens.outage.pk,
         "candidate_id": screens.candidate.pk,
         "job_id": screens.import_id,
+        "token_id": 1,
     }
     answers = {}
     for route, methods in ROUTE_POLICIES.items():

@@ -690,6 +690,13 @@ CUSTOMER_FIELDS = {
     "stop_reason",
     "timestamp_edge",
     "zero_price_hours",
+    "expected_generation",
+    "generation",
+    "last_used_at",
+    "revoked_at",
+    "rotated_at",
+    "token_id",
+    "tokens",
 }
 PRIVATE_VALUES = (
     "987654.321",
@@ -731,6 +738,8 @@ FORECAST_EXPORT_ROUTE = (
 PLANT_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/export/"
 )
+PORTFOLIO_XLSX_ROUTE = "api/tenants/<int:tenant_id>/portfolio.xlsx"
+PORTFOLIO_CSV_ROUTE = "api/tenants/<int:tenant_id>/portfolio.csv"
 
 
 def _name_tokens(text: str) -> str:
@@ -970,7 +979,9 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         yield {}
 
 
-def _workbook_strings(content: bytes, disposition: str, *, expected_sheets: int = 2) -> set[str]:
+def _workbook_strings(
+    content: bytes, disposition: str, *, expected_sheets: int = 2, portfolio: bool = False
+) -> set[str]:
     header = Message()
     header["Content-Disposition"] = disposition
     filename = header.get_filename()
@@ -983,6 +994,17 @@ def _workbook_strings(content: bytes, disposition: str, *, expected_sheets: int 
             (forecast_sheet,) = workbook.worksheets
             assert forecast_sheet.title in ("Forecast", "Tahmin")
             assert forecast_sheet.max_row > 1
+        elif expected_sheets == 3 and portfolio:
+            summary, matrix, import_table = workbook.worksheets
+            assert summary.title in ("Portfolio summary", "Portföy özeti")
+            assert matrix.title in (
+                "Plant matrix",
+                "Santral baz\N{LATIN SMALL LETTER DOTLESS I}nda tahmin",
+            )
+            assert import_table.title in ("Import table", "İçe aktarma tablosu")
+            assert summary.max_row > 1
+            assert matrix.max_row > 1
+            assert import_table.max_row > 1
         elif expected_sheets == 3:
             daily, hourly, about = workbook.worksheets
             assert daily.title in ("Days", "Günler")
@@ -1123,7 +1145,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 33
+    assert len(routes) == 36
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1142,11 +1164,21 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                     assert "formula_cell" not in cells
                     content = "\n".join([sheet.title, *cells])
                     keys, strings = set(cells), {content}
+                elif route == PORTFOLIO_CSV_ROUTE:
+                    header = Message()
+                    header["Content-Disposition"] = response.headers["Content-Disposition"]
+                    filename = header.get_filename()
+                    assert filename
+                    decoded = response.getvalue().decode("utf-8-sig")
+                    assert decoded.strip()
+                    strings = {filename, *decoded.splitlines()}
+                    content, keys = "\n".join(strings), strings
                 elif route in {
                     COMPARISON_EXPORT_ROUTE,
                     ERROR_COST_EXPORT_ROUTE,
                     FORECAST_EXPORT_ROUTE,
                     PLANT_EXPORT_ROUTE,
+                    PORTFOLIO_XLSX_ROUTE,
                 }:
                     expected_sheets = (
                         1
@@ -1159,6 +1191,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                         response.getvalue(),
                         response.headers["Content-Disposition"],
                         expected_sheets=expected_sheets,
+                        portfolio=route == PORTFOLIO_XLSX_ROUTE,
                     )
                     content, keys = "\n".join(strings), strings
                 else:

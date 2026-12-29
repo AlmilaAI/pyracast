@@ -113,6 +113,8 @@ class WorkspaceScreens:
                 paths["outage_acknowledgements"] + "?scope=pending",
                 paths["outage_acknowledgements"] + "?scope=all",
             ),
+            TENANT + "portfolio.csv": (self.base + "portfolio.csv?date=2026-11-09",),
+            TENANT + "portfolio.xlsx": (self.base + "portfolio.xlsx?date=2026-11-09",),
             TENANT + "registered-plants/": (self.base + "registered-plants/?name=solar",),
             TENANT + "sites/": (paths["sites"],),
             TENANT + "trash/regions/": (paths["trash"],),

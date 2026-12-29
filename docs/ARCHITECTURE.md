@@ -61,6 +61,9 @@ New code uses these names only; stored names stay. Trade words:
 
 - django-allauth's headless browser API is the only sign-in path; social sign-in never matches accounts by
   email. One origin serves pages, `/api/` and `/admin/`, so the session cookie stays `HttpOnly` and host-only.
+- Revocable, tenant-scoped read-only portfolio feed tokens (`PortfolioFeedToken`) authenticate only
+  `/api/feeds/<tenant_id>/portfolio.{csv,xlsx}` via HTTP Basic or Bearer headers (never query strings);
+  only SHA-256 digests are stored, and feed tokens never act as user sessions or reach any other route.
 - The browser reads the CSRF token from the session endpoint, again after each sign-in, which rotates it. DRF
   checks CSRF only for signed-in callers: a view that anonymous callers can change adds `csrf_protect`.
 - The console needs a recent proof by authenticator app or passkey, the sign-in included, to read and to write

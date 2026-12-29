@@ -7,7 +7,7 @@ Every spreadsheet Pyracast writes must open silently in Excel (desktop and phone
 Build a file where its data already lives:
 
 - **Browser** (`web/src/lib/workbook.ts`): screen downloads whose data the page already holds (production day, retrospective forecast, all-plants summary, outages, settings).
-- **Server** (`src/pyracast/xlsx/`): everything without a browser, shared between mail and screen, or not wholly on the page (daily mail and forecast page download via `src/pyracast/notifications/workbook.py`, multi-day ranges, comparisons, error cost, refused rows, outreach tables, mail test probe). Builders construct a typed `Workbook` (`TableSheet`, `FactsSheet`, `DocumentSheet`, closed cell values) and call `render` or `render_to` on `xlsxwriter` (`constant_memory=True` for multi-day exports). Ruff `TID251` bans direct `xlsxwriter` and `openpyxl` writer imports outside `src/pyracast/xlsx/`; `openpyxl` stays only for reading uploads and tests.
+- **Server** (`src/pyracast/xlsx/`): everything without a browser, shared between mail and screen, or not wholly on the page (daily mail and forecast page download via `src/pyracast/notifications/workbook.py`, multi-day ranges, portfolio workbooks, comparisons, error cost, refused rows, outreach tables, mail test probe). Builders construct a typed `Workbook` (`TableSheet`, `FactsSheet`, `DocumentSheet`, closed cell values) and call `render` or `render_to` on `xlsxwriter` (`constant_memory=True` for multi-day exports). Ruff `TID251` bans direct `xlsxwriter` and `openpyxl` writer imports outside `src/pyracast/xlsx/`; `openpyxl` stays only for reading uploads and tests.
 
 ## Non-obvious rules
 - Outage rows keep the temporary AC maximum separate from panel MWp. Forecast files show its

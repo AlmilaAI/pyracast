@@ -179,6 +179,64 @@ class Membership(models.Model):
         )
 
 
+class PortfolioFeedToken(models.Model):
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE)
+    label = models.CharField(max_length=80)
+    token_hash = models.CharField(max_length=64, unique=True, null=True)
+    generation = models.PositiveIntegerField(default=1, db_default=1)
+    created_at = models.DateTimeField()
+    rotated_at = models.DateTimeField(null=True)
+    expires_at = models.DateTimeField()
+    last_used_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("membership", "-created_at"),
+                name="portfoliofeedtoken_member_idx",
+            ),
+        )
+        constraints = (
+            models.CheckConstraint(
+                condition=~models.Q(label__regex=r"^\s*$"),
+                name="portfoliofeedtoken_label_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    revoked_at__isnull=True,
+                    token_hash__isnull=False,
+                    token_hash__regex=r"^[0-9a-f]{64}$",  # noqa: S106
+                )
+                | models.Q(revoked_at__isnull=False, token_hash__isnull=True),
+                name="portfoliofeedtoken_hash_state_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(generation__gte=1),
+                name="portfoliofeedtoken_generation_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(expires_at__gt=models.F("created_at")),
+                name="portfoliofeedtoken_expires_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(rotated_at__isnull=True)
+                | models.Q(rotated_at__gte=models.F("created_at")),
+                name="portfoliofeedtoken_rotated_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(last_used_at__isnull=True)
+                | models.Q(last_used_at__gte=models.F("created_at")),
+                name="portfoliofeedtoken_last_used_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(revoked_at__isnull=True)
+                | models.Q(revoked_at__gte=models.F("created_at")),
+                name="portfoliofeedtoken_revoked_chk",
+            ),
+        )
+
+
 class SupportClosing(models.TextChoices):
     LEFT = "left", gettext_lazy("Left")
     EXPIRED = "expired", gettext_lazy("Expired")
