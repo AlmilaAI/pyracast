@@ -40,7 +40,6 @@ export function ProductionSection({
     basis,
     marketReadings,
     errorCostAvailable,
-    showMeteringChecklist = false,
     view,
     address,
     baseDay,
@@ -58,7 +57,6 @@ export function ProductionSection({
     basis: Vocabulary["MeasurementBasis"] | undefined;
     marketReadings: boolean;
     errorCostAvailable: boolean;
-    showMeteringChecklist?: boolean;
     view: PlantView<"production">;
     address: PlantAddress;
     baseDay: string | undefined;
@@ -140,7 +138,6 @@ export function ProductionSection({
                         configuration={configurationId}
                         basis={basis}
                         marketReadings={marketReadings}
-                        showMeteringChecklist={showMeteringChecklist}
                         timezone={timezone}
                         day={day}
                         baseDay={baseDay}

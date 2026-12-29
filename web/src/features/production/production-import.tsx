@@ -623,7 +623,6 @@ export function ProductionImport({
     children,
     footerAction,
     primaryUpload = false,
-    showMeteringChecklist = false,
     historyLoading = false,
     awaitsApproval = false,
     editing,
@@ -635,7 +634,6 @@ export function ProductionImport({
     children?: ReactNode;
     footerAction?: ReactNode;
     primaryUpload?: boolean;
-    showMeteringChecklist?: boolean;
     historyLoading?: boolean;
     awaitsApproval?: boolean;
     editing: boolean;
@@ -915,7 +913,9 @@ export function ProductionImport({
                     <span id="import-hint" className="fine">
                         {t("hint")}
                     </span>
-                    {showMeteringChecklist && <UnlicensedMeteringChecklist />}
+                    {plant.needsUnlicensedFile && (
+                        <UnlicensedMeteringChecklist showPeriod />
+                    )}
                     <input
                         ref={picker}
                         hidden

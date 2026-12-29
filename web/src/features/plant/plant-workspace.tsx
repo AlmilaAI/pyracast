@@ -28,17 +28,17 @@ import { Notice } from "@/ui/ui";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
-import {
-    isErrorCostAvailable,
-    isNeverApprovedPlant,
-    isUnlicensedPlant,
-} from "./eligibility";
 import { onDemandSection, PlantSectionLoading } from "./on-demand-section";
 import { sufficientFileRequest, takesFile } from "./forecast-notice";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
-import { latestPlant } from "./workspace/latest-plant";
+import {
+    isErrorCostAvailable,
+    isNeverApprovedPlant,
+    isUnlicensedPlant,
+    latestPlant,
+} from "./latest-plant";
 import { usePlantNavigation } from "./workspace/navigation";
 
 const ProductionImport = dynamic(() =>
@@ -124,7 +124,7 @@ export function PlantWorkspace({
     const [exportOpen, setExportOpen] = useState(false);
     const offline = useOffline();
     const { manage, propose, write } = useWorkspaceCapabilities();
-    const { tenant } = useWorkspace();
+    const { tenant, setActivePlant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
     const {
@@ -195,6 +195,13 @@ export function PlantWorkspace({
         name: currentName,
         workspace: tenant.name,
     });
+    useEffect(() => {
+        setActivePlant({ siteId: regionId, plant: currentPlant });
+        return () =>
+            setActivePlant((current) =>
+                current?.siteId === regionId ? null : current,
+            );
+    }, [setActivePlant, regionId, currentPlant]);
     return (
         <PlantUnits value={currentPlant.display_units}>
             <ExportPlant
@@ -207,6 +214,10 @@ export function PlantWorkspace({
                     timezone,
                     displayUnits: currentPlant.display_units,
                     unlicensed,
+                    measurementBasis:
+                        configuration?.measurement_basis ??
+                        currentPlant.parameters?.measurement_basis,
+                    needsUnlicensedFile: showMeteringChecklist,
                 }}
             >
                 <button
@@ -352,9 +363,6 @@ export function PlantWorkspace({
                                     current
                                     awaitsApproval
                                     primaryUpload
-                                    showMeteringChecklist={
-                                        showMeteringChecklist
-                                    }
                                     editing={false}
                                     onChanged={() => void changed()}
                                 />
@@ -384,7 +392,6 @@ export function PlantWorkspace({
                                         "net_export"
                                 }
                                 errorCostAvailable={errorCostAvailable}
-                                showMeteringChecklist={showMeteringChecklist}
                                 view={productionView}
                                 address={address}
                                 baseDay={base.date}

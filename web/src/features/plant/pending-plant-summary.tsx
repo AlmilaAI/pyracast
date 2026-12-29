@@ -384,7 +384,11 @@ export function PendingPlantSummary({
                                         </p>
                                         {!item.after_approval &&
                                             lk === "unlicensed" && (
-                                                <UnlicensedMeteringChecklist />
+                                                <UnlicensedMeteringChecklist
+                                                    basis={
+                                                        params?.measurement_basis
+                                                    }
+                                                />
                                             )}
                                     </>
                                 )}

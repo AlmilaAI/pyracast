@@ -1,8 +1,9 @@
 import {
     isErrorCostAvailable,
     isNeverApprovedPlant,
-} from "@/features/plant/eligibility";
-import type { Site, Tenant } from "@/lib/api";
+    latestPlant,
+} from "@/features/plant/latest-plant";
+import type { Plant, Site, Tenant } from "@/lib/api";
 import { workspaceLabel } from "@/lib/identity";
 import { plantSections, routes, type PlantSection } from "@/lib/routes";
 
@@ -39,6 +40,7 @@ export function buildQuickItems({
     tenant,
     tenants,
     sites,
+    activePlant,
     pathname,
     canManage,
     visit,
@@ -47,6 +49,7 @@ export function buildQuickItems({
     tenant?: Tenant;
     tenants: readonly Tenant[];
     sites: readonly Site[];
+    activePlant?: { siteId: number; plant: Plant } | null;
     pathname: string;
     canManage: boolean;
     visit: boolean;
@@ -88,12 +91,17 @@ export function buildQuickItems({
                 });
             }
             const activeSite = sites.find((site) => site.id === currentSiteId);
+            const activeSitePlant =
+                activeSite?.plant && activePlant?.siteId === currentSiteId
+                    ? latestPlant(activeSite.plant, activePlant.plant)
+                    : activeSite?.plant;
             if (
-                activeSite?.plant &&
-                !isNeverApprovedPlant(activeSite.status, activeSite.plant)
+                activeSite &&
+                activeSitePlant &&
+                !isNeverApprovedPlant(activeSite.status, activeSitePlant)
             ) {
                 const views: ("comparison" | "error-cost")[] =
-                    isErrorCostAvailable(activeSite.timezone, activeSite.plant)
+                    isErrorCostAvailable(activeSite.timezone, activeSitePlant)
                         ? ["comparison", "error-cost"]
                         : ["comparison"];
                 for (const view of views) {

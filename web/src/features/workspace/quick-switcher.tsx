@@ -12,7 +12,7 @@ import {
     type KeyboardEvent,
     type PointerEvent,
 } from "react";
-import type { Tenant } from "@/lib/api";
+import type { Plant, Tenant } from "@/lib/api";
 import { useApiList } from "@/lib/api/query";
 import {
     buildQuickItems,
@@ -44,6 +44,7 @@ function isOutsideDialog(
 export function WorkspaceQuickSwitcher({
     tenant,
     tenants,
+    activePlant,
     canManage,
     visit,
     onSelect,
@@ -51,6 +52,7 @@ export function WorkspaceQuickSwitcher({
 }: {
     tenant?: Tenant;
     tenants: readonly Tenant[];
+    activePlant?: { siteId: number; plant: Plant } | null;
     canManage: boolean;
     visit: boolean;
     onSelect: (href: string) => void;
@@ -86,6 +88,7 @@ export function WorkspaceQuickSwitcher({
                 tenant,
                 tenants,
                 sites: sites.data?.results ?? [],
+                activePlant,
                 pathname,
                 canManage,
                 visit,
@@ -102,6 +105,7 @@ export function WorkspaceQuickSwitcher({
             tenant,
             tenants,
             sites.data?.results,
+            activePlant,
             pathname,
             canManage,
             visit,

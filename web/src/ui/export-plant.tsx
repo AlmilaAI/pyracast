@@ -1,9 +1,12 @@
 "use client";
 import { createContext, useContext } from "react";
 import type { PlantRef } from "@/lib/exports";
+import type { Vocabulary } from "@/lib/vocabulary";
 
 export type PlantContext = PlantRef & {
     unlicensed?: boolean;
+    measurementBasis?: Vocabulary["MeasurementBasis"];
+    needsUnlicensedFile?: boolean;
 };
 
 // The plant that every export on the plant screens names; the plant workspace provides it.

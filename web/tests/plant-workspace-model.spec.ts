@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Plant, Site, Tenant } from "../src/lib/api";
-import { latestPlant } from "../src/features/plant/workspace/latest-plant";
+import { latestPlant } from "../src/features/plant/latest-plant";
 import {
     buildQuickItems,
     filterQuickItems,
@@ -219,4 +219,78 @@ test("buildQuickItems indexes comparison and error-cost per #539 eligibility and
     expect(
         filterQuickItems(items, "hata maliyeti").map((item) => item.id),
     ).toEqual(["section-error-cost"]);
+});
+
+test("buildQuickItems merges activePlant latest revision when /sites/ is stale", () => {
+    const staleLicensed = siteWith({ id: 11, licenceKind: "licensed" });
+    const savedUnlicensed = plant(1, {
+        id: 111,
+        name: "Plant 11",
+        current_configuration: { id: 31 } as Plant["current_configuration"],
+        regime: {
+            revision: 2,
+            rows: [{ state: "current", licence_kind: "unlicensed" }],
+        } as unknown as Plant["regime"],
+        capacity: staleLicensed.plant!.capacity,
+    });
+
+    const idsAfterSwitchToUnlicensed = buildQuickItems({
+        tenant,
+        tenants: [tenant],
+        sites: [staleLicensed],
+        activePlant: { siteId: 11, plant: savedUnlicensed },
+        pathname: "/app/w/1/plants/11/settings/",
+        canManage: true,
+        visit: false,
+        labels: quickLabels,
+    })
+        .filter((item) => item.group === "sections")
+        .map((item) => item.id);
+
+    expect(idsAfterSwitchToUnlicensed).toContain("section-comparison");
+    expect(idsAfterSwitchToUnlicensed).not.toContain("section-error-cost");
+
+    // Reverse transition: stale unlicensed server record, newer saved licensed record.
+    const staleUnlicensed = siteWith({ id: 12, licenceKind: "unlicensed" });
+    const savedLicensed = plant(1, {
+        id: 112,
+        name: "Plant 12",
+        current_configuration: { id: 31 } as Plant["current_configuration"],
+        regime: {
+            revision: 2,
+            rows: [{ state: "current", licence_kind: "licensed" }],
+        } as unknown as Plant["regime"],
+        capacity: staleUnlicensed.plant!.capacity,
+    });
+
+    const idsAfterSwitchToLicensed = buildQuickItems({
+        tenant,
+        tenants: [tenant],
+        sites: [staleUnlicensed],
+        activePlant: { siteId: 12, plant: savedLicensed },
+        pathname: "/app/w/1/plants/12/settings/",
+        canManage: true,
+        visit: false,
+        labels: quickLabels,
+    })
+        .filter((item) => item.group === "sections")
+        .map((item) => item.id);
+
+    expect(idsAfterSwitchToLicensed).toContain("section-error-cost");
+
+    // Different siteId in activePlant must never override another site.
+    const idsOtherSite = buildQuickItems({
+        tenant,
+        tenants: [tenant],
+        sites: [staleLicensed],
+        activePlant: { siteId: 99, plant: savedUnlicensed },
+        pathname: "/app/w/1/plants/11/settings/",
+        canManage: true,
+        visit: false,
+        labels: quickLabels,
+    })
+        .filter((item) => item.group === "sections")
+        .map((item) => item.id);
+
+    expect(idsOtherSite).toContain("section-error-cost");
 });

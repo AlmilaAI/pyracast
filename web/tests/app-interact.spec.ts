@@ -1137,9 +1137,10 @@ test("MarketClockDelta toggle sits above the forecast panel on today/tomorrow wi
     await expect(toggle).toBeVisible();
     await expect(forecastPanel).toBeVisible();
 
-    // Collapsed by default: zero market-clock network fetches.
+    // Collapsed by default: zero market-clock network fetches and no dangling aria-controls.
     expect(marketClockFetches).toBe(0);
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).not.toHaveAttribute("aria-controls");
 
     // Toggle sits above the forecast panel (discoverable without scrolling past rows).
     const positions = await Promise.all([
@@ -1150,9 +1151,12 @@ test("MarketClockDelta toggle sits above the forecast panel on today/tomorrow wi
         positions[1]!.y + 1,
     );
 
-    // Clicking fetches once and opens the panel.
+    // Clicking fetches once, sets aria-controls to a live panel id, and opens the panel.
     await toggle.click();
     await expect(page.locator('[data-market-clock="ready"]')).toBeVisible();
+    const controlsId = await toggle.getAttribute("aria-controls");
+    expect(controlsId).toBeTruthy();
+    await expect(page.locator(`[id="${controlsId}"]`)).toBeVisible();
     expect(marketClockFetches).toBe(1);
 
     // On a past day, the past-day comparison link takes the top slot and market-clock toggle sits below the forecast panel.
@@ -1418,6 +1422,124 @@ test("Ctrl+K indexes Comparison and eligible Error cost for active plant while r
     await expect(
         switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
     ).toHaveCount(0);
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+});
+
+test("Ctrl+K merges active plant latest revision after regime save even when /sites/ refresh fails", async ({
+    page,
+}) => {
+    await setupWorkspace(page, {
+        language: "tr",
+        viewport: { width: 1280, height: 844 },
+    });
+
+    const baseRegimeRow = {
+        entry: 1,
+        first_day: "2025-01-01",
+        state: "current" as const,
+        licence_power_mwe: null,
+        connection_power_mw: null,
+        seller_other: null,
+        scheme: null,
+        scheme_ends_on: null,
+        purchase_start: null,
+        grid_level: null,
+        field_sources: {},
+        warnings: [] as const,
+    };
+
+    const trLicensed = {
+        ...region,
+        id: 11,
+        name: "Antalya GES",
+        timezone: "Europe/Istanbul",
+        status: "approved" as const,
+        plant: {
+            ...plant,
+            id: 21,
+            name: "Antalya Güneş 1",
+            regime: {
+                revision: 1,
+                rows: [
+                    {
+                        ...baseRegimeRow,
+                        licence_kind: "licensed" as const,
+                        seller: "self" as const,
+                        feeds_consumer_at_connection_point: false,
+                    },
+                ],
+            },
+        },
+    };
+
+    let failSitesRefresh = false;
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (failSitesRefresh) {
+            return route.fulfill({
+                status: 500,
+                json: errorBody("server_error", "Liste yenilenemedi."),
+            });
+        }
+        return route.fulfill({ json: paged([trLicensed]) });
+    });
+    await page.route("**/plants/21/regime/", (route) =>
+        route.fulfill({
+            json: {
+                ...trLicensed.plant,
+                regime: {
+                    revision: 2,
+                    rows: [
+                        {
+                            ...baseRegimeRow,
+                            licence_kind: "unlicensed",
+                            seller: "incumbent_supplier",
+                            feeds_consumer_at_connection_point: true,
+                        },
+                    ],
+                },
+            },
+        }),
+    );
+
+    const openSwitcher = async () => {
+        await page.keyboard.press("Control+k");
+        const switcher = page.locator("dialog[data-quick-switcher]");
+        await expect(switcher).toBeVisible();
+        return switcher;
+    };
+
+    await page.goto("/app/w/1/plants/11/settings/?view=sales");
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Antalya Güneş 1" }),
+    ).toBeVisible();
+    let switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    failSitesRefresh = true;
+    await page
+        .getByRole("button", { name: "Bu kaydı düzelt", exact: true })
+        .click();
+    await page.getByRole("radio", { name: "Lisanssız", exact: true }).check();
+    await page
+        .getByRole("button", {
+            name: "Lisans ve satış bilgilerini kaydet",
+            exact: true,
+        })
+        .click();
+    await expect(page.locator(".notice.error[role='alert']")).toContainText(
+        "Liste yenilenemedi.",
+    );
+
+    switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
+    ).toBeVisible();
     await expect(
         switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
     ).toHaveCount(0);

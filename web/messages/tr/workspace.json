@@ -304,9 +304,11 @@
         "unitChangedDuringEdit": "Bu santralin gösterim birimi {current} olarak değişti. Açık formdaki değerler hâlâ {form} cinsindendir.",
         "fileGuide": {
             "title": "Dosyayı nereden alabilirsiniz?",
-            "meter": "Üretim sayacını veya inverter portalını belirleyin.",
+            "meterAc": "Üretim sayacını veya inverter portalını belirleyin.",
+            "meterExport": "Şebekeye veriş (uzlaştırma/OSOS) sayacını belirleyin.",
             "fields": "Tarih, saat, enerji birimi ve burada istenen dönemi içeren dosyayı isteyin.",
-            "export": "Öz tüketim varsa şebekeye veriş ≠ toplam üretim (500 kWh üretim − 400 kWh tüketim = 100 kWh veriş)."
+            "exportAc": "Öz tüketim varsa şebekeye veriş toplam üretim değildir: 500 kWh üretip 400 kWh tüketen tesiste 500 kWh üretimi yükleyin, şebekeye verilen 100 kWh'ı kullanmayın.",
+            "exportNet": "Bu santral şebekeye verişe göre ayarlı; tesiste öz tüketim varsa net veriş toplam üretim değildir (500 kWh − 400 kWh = 100 kWh), ölçüm noktasını kontrol edin."
         }
     },
     "PlantCode": {

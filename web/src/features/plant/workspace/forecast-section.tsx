@@ -211,23 +211,20 @@ export function ForecastSection({
     }
     const clockDisclosure = (
         <>
-            <div className={isPast ? "mc-toggle" : styles.dayAction}>
+            <div className={isPast ? "mc-toggle" : "mc-toggle-top"}>
                 <button
                     type="button"
                     className="button secondary"
                     data-market-clock-toggle=""
                     aria-expanded={clockOpen}
-                    aria-controls={clockPanelId}
+                    aria-controls={clockOpen ? clockPanelId : undefined}
                     onClick={() => setClockOpen((open) => !open)}
                 >
                     {t("marketClockDelta")}
                 </button>
             </div>
             {clockOpen && (
-                <div
-                    id={clockPanelId}
-                    className={isPast ? undefined : styles.clockPanelTop}
-                >
+                <div id={clockPanelId}>
                     <MarketClockDelta
                         scope={scope}
                         date={date}
@@ -268,7 +265,7 @@ export function ForecastSection({
             ) : (
                 <>
                     {isPast ? (
-                        <div className={styles.dayAction}>
+                        <div className="mc-toggle-top">
                             <AppLink
                                 className="button secondary"
                                 href={routes.plant(

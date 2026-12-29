@@ -908,6 +908,7 @@ for (const language of ["tr", "en"] as const) {
 
         let state: {
             licenceKind: "unlicensed" | "licensed";
+            measurementBasis: "ac_generation" | "net_export";
             pending: boolean;
             role: "admin" | "viewer";
             reasons: {
@@ -918,6 +919,7 @@ for (const language of ["tr", "en"] as const) {
             }[];
         } = {
             licenceKind: "unlicensed",
+            measurementBasis: "ac_generation",
             pending: false,
             role: "admin",
             reasons: [production("production_file")],
@@ -952,7 +954,10 @@ for (const language of ["tr", "en"] as const) {
                             ...plant,
                             current_configuration: state.pending
                                 ? null
-                                : plant.current_configuration,
+                                : {
+                                      ...plant.current_configuration,
+                                      measurement_basis: state.measurementBasis,
+                                  },
                             regime: {
                                 revision: 1,
                                 rows: [
@@ -966,13 +971,15 @@ for (const language of ["tr", "en"] as const) {
                                                 ? "incumbent_supplier"
                                                 : "self",
                                         feeds_consumer_at_connection_point:
-                                            state.licenceKind === "unlicensed",
+                                            state.measurementBasis ===
+                                            "ac_generation",
                                         field_sources: {},
                                     },
                                 ],
                             },
                             parameters: {
                                 ...plant.parameters,
+                                measurement_basis: state.measurementBasis,
                                 forecast_reasons: state.reasons,
                             },
                         },
@@ -1004,7 +1011,7 @@ for (const language of ["tr", "en"] as const) {
                 json: {
                     date: "2026-12-13",
                     timezone: region.timezone,
-                    measurement_basis: "ac_generation",
+                    measurement_basis: state.measurementBasis,
                     interval_minutes: 60,
                     display_units: plant.display_units,
                     intervals: [],
@@ -1014,13 +1021,18 @@ for (const language of ["tr", "en"] as const) {
 
         const checklist = page.locator("[data-unlicensed-metering-checklist]");
 
-        // 1) Approved unlicensed plant needing historical file, admin -> visible on Forecast AND Production.
+        // 1a) Approved unlicensed ac_generation plant needing file -> inverter/generation meter & explicit 500 vs 100 upload warning on Forecast AND Production (with period explanation).
         await page.goto(forecast);
         await expect(checklist).toBeVisible();
         await expect(checklist.locator("li")).toHaveCount(3);
-        await expect(checklist).toContainText("500 kWh");
-        await expect(checklist).toContainText("400 kWh");
-        await expect(checklist).toContainText("100 kWh");
+        await expect(checklist.locator("li").first()).toContainText(
+            tr ? "inverter" : "inverter",
+        );
+        await expect(checklist.locator("li").nth(2)).toContainText(
+            tr
+                ? "500 kWh üretimi yükleyin, şebekeye verilen 100 kWh'ı kullanmayın"
+                : "upload the 500 kWh generated, not the 100 kWh exported",
+        );
         await expect(checklist).not.toContainText(
             /12 ay|12 months|dilekçe|petition/i,
         );
@@ -1035,6 +1047,9 @@ for (const language of ["tr", "en"] as const) {
         await expect(
             page.getByRole("button", { name: upload(tr) }),
         ).toBeVisible();
+        await expect(
+            page.getByText(fileLength(tr), { exact: true }),
+        ).toBeVisible();
         await expect(checklist).toBeVisible();
         await expect(checklist.locator("li")).toHaveCount(3);
         expect(
@@ -1044,9 +1059,29 @@ for (const language of ["tr", "en"] as const) {
         ).toBe(true);
         expect(await accessibilityViolations(page, "main")).toEqual([]);
 
+        // 1b) Approved unlicensed net_export plant needing file -> grid export / settlement meter guidance, NOT ac_generation instruction.
+        state = {
+            licenceKind: "unlicensed",
+            measurementBasis: "net_export",
+            pending: false,
+            role: "admin",
+            reasons: [production("production_file")],
+        };
+        await page.goto(forecast);
+        await expect(checklist).toBeVisible();
+        await expect(checklist.locator("li")).toHaveCount(3);
+        await expect(checklist.locator("li").first()).toContainText(
+            tr ? "Şebekeye veriş" : "grid export",
+        );
+        await expect(checklist.locator("li").nth(2)).not.toContainText(
+            tr ? "500 kWh üretimi yükleyin" : "upload the 500 kWh generated",
+        );
+        expect(await accessibilityViolations(page, "main")).toEqual([]);
+
         // 2) Pending unlicensed plant needing file before approval -> visible on Pending summary AND Production import.
         state = {
             licenceKind: "unlicensed",
+            measurementBasis: "ac_generation",
             pending: true,
             role: "admin",
             reasons: [production("production_file"), review],
@@ -1054,11 +1089,15 @@ for (const language of ["tr", "en"] as const) {
         await page.goto(forecast);
         await expect(checklist).toBeVisible();
         await page.goto("/app/w/1/plants/11/production/");
+        await expect(
+            page.getByText(fileLength(tr), { exact: true }),
+        ).toBeVisible();
         await expect(checklist).toBeVisible();
 
         // 3) Unlicensed plant whose file was ALREADY received -> HIDDEN (sufficientFileRequest is satisfied).
         state = {
             licenceKind: "unlicensed",
+            measurementBasis: "ac_generation",
             pending: false,
             role: "admin",
             reasons: [production("production_file_received")],
@@ -1082,6 +1121,7 @@ for (const language of ["tr", "en"] as const) {
         // 4) Unlicensed plant back in review (after_approval: true) -> HIDDEN.
         state = {
             licenceKind: "unlicensed",
+            measurementBasis: "ac_generation",
             pending: false,
             role: "admin",
             reasons: [production("production_file", true), review],
@@ -1100,6 +1140,7 @@ for (const language of ["tr", "en"] as const) {
         // 5) Licensed plant asking for file -> HIDDEN.
         state = {
             licenceKind: "licensed",
+            measurementBasis: "net_export",
             pending: false,
             role: "admin",
             reasons: [production("production_file")],
@@ -1121,6 +1162,7 @@ for (const language of ["tr", "en"] as const) {
         // 6) Read-only viewer on unlicensed plant -> HIDDEN.
         state = {
             licenceKind: "unlicensed",
+            measurementBasis: "ac_generation",
             pending: false,
             role: "viewer",
             reasons: [production("production_file")],

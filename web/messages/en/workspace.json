@@ -304,9 +304,11 @@
         "unitChangedDuringEdit": "This plant's display unit changed to {current}. Values in this open form are still in {form}.",
         "fileGuide": {
             "title": "Getting your file",
-            "meter": "Find the generation meter or inverter portal.",
+            "meterAc": "Find the generation meter or inverter portal.",
+            "meterExport": "Find the grid export (settlement) meter.",
             "fields": "Request date, hour, energy unit, and the period shown here.",
-            "export": "With self-consumption, grid export ≠ generation (500 kWh generated − 400 kWh used = 100 kWh exported)."
+            "exportAc": "With self-consumption, grid export ≠ generation: for 500 kWh generated and 400 kWh used, upload the 500 kWh generated, not the 100 kWh exported.",
+            "exportNet": "This plant uses grid export; with self-consumption, net export ≠ generation (500 kWh − 400 kWh = 100 kWh), so check the meter point."
         }
     },
     "PlantCode": {
