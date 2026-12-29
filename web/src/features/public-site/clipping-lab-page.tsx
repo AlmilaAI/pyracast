@@ -1,4 +1,5 @@
 import {
+    clippingLabPath,
     clippingLabSources,
     clippingLabStructuredGraph,
     clippingLabUpdated,
@@ -88,6 +89,7 @@ export function ClippingLabPage() {
             <SiteShell
                 language="tr"
                 page="guide"
+                currentPath={clippingLabPath}
                 languageHref={`${publicPath("en", "home")}?language=en`}
                 adaptiveSurface={false}
             >

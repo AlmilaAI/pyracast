@@ -555,6 +555,32 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
         /noindex/,
     );
 
+    // Without motion.css on 404, phone mobile sheet and footer still align cleanly.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const notFoundDetails = page.locator("header details[data-mobile-menu]");
+    await notFoundDetails.locator("summary").click();
+    await expect(notFoundDetails.locator("[data-mobile-top]")).toHaveCSS(
+        "display",
+        "flex",
+    );
+    await expect(notFoundDetails.locator("[data-mobile-top]")).toHaveCSS(
+        "justify-content",
+        "space-between",
+    );
+    const termsLink = page
+        .locator("footer nav")
+        .getByRole("link", { name: "Terms" });
+    await expect(termsLink).toHaveCSS("justify-content", /^(flex|flow)-start$/);
+    const termsTextOffset = await termsLink.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return (
+            range.getBoundingClientRect().left - el.getBoundingClientRect().left
+        );
+    });
+    expect(termsTextOffset).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     // Under /app/, 404 keeps app-return links and omits public guide link.
     const appResponse = await page.goto("/app/no-such-page/");
     expect(appResponse?.status()).toBe(404);
@@ -864,6 +890,8 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
 
         await summary.click();
         await expect(details).toHaveAttribute("open", "");
+        await expect(details).toHaveCSS("border-top-width", "0px");
+        await expect(summary).toHaveCSS("margin-bottom", "0px");
         const panel = details.locator("nav");
         const panelBox = (await panel.boundingBox())!;
         expect(
@@ -888,9 +916,17 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
             name: "Nasıl çalışır",
             exact: true,
         });
+        await expect(firstNavLink).toHaveCSS("font-size", "16px");
         const langBox = (await sheetLang.boundingBox())!;
         const loginBox = (await sheetLogin.boundingBox())!;
         const firstNavBox = (await firstNavLink.boundingBox())!;
+        if (width === 390) {
+            const brandBox = (await page
+                .locator("header > div > a")
+                .first()
+                .boundingBox())!;
+            expect(Math.abs(firstNavBox.x - brandBox.x)).toBeLessThanOrEqual(2);
+        }
         expect(langBox.width).toBeGreaterThanOrEqual(44);
         expect(langBox.height).toBeGreaterThanOrEqual(44);
         expect(loginBox.width).toBeGreaterThanOrEqual(44);
@@ -908,18 +944,21 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
         expect(scrimBox.width).toBeGreaterThanOrEqual(width - 2);
         expect(scrimBox.height).toBeGreaterThan(200);
 
-        const trial = panel.getByRole("link", {
-            name: "Ücretsiz deneyin",
-            exact: true,
-        });
-        await expect(trial).toBeVisible();
-        expect((await trial.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        await expect(
+            panel.getByRole("link", {
+                name: "Ücretsiz deneyin",
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await expect(barTrial).toBeVisible();
 
-        // Escape closes disclosure and returns focus to summary.
-        await trial.focus();
+        // Escape closes disclosure immediately, returns focus to summary, and Tab never enters closed sheet.
+        await sheetLogin.focus();
         await page.keyboard.press("Escape");
         await expect(details).not.toHaveAttribute("open", "");
         await expect(summary).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(page.locator("header details :focus")).toHaveCount(0);
 
         // Outside tap on backdrop scrim dismisses disclosure.
         await summary.click();

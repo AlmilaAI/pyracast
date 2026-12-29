@@ -4,6 +4,7 @@ import { methodologyPath } from "@/lib/methodology-metadata";
 import { publicPath } from "@/lib/public-metadata";
 import { signUpPath } from "@/lib/sign-up-path";
 import {
+    timestampAlignmentPath,
     timestampAlignmentSources,
     timestampAlignmentStructuredGraph,
     timestampAlignmentUpdated,
@@ -48,6 +49,7 @@ export function TimestampAlignmentPage() {
             <SiteShell
                 language="en"
                 page="guide"
+                currentPath={timestampAlignmentPath}
                 languageHref={`${publicPath("tr", "home")}?language=tr`}
                 adaptiveSurface={false}
             >

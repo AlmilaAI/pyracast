@@ -147,6 +147,8 @@
 }
 .mob {
     display: none;
+    margin: 0;
+    border: 0;
 }
 @media (max-width: 1140px) {
     .nav,
@@ -156,7 +158,10 @@
     .mob {
         display: block;
     }
-    .mob summary {
+    .hdr .mob summary {
+        color: inherit;
+        margin: 0;
+        padding: 0;
         display: grid;
         place-items: center;
         cursor: pointer;
@@ -174,18 +179,26 @@
         top: 100%;
         z-index: 1;
         display: grid;
+        max-height: calc(100dvh - 100% - var(--space-2));
+        overflow-y: auto;
         padding: var(--space-3) 6% var(--space-5);
+        font-size: 1rem;
         background: var(--paper);
+        border-bottom: 1px solid var(--rule);
+    }
+    .mobTop {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-3);
+        padding-bottom: var(--space-2);
+        margin-bottom: var(--space-1);
         border-bottom: 1px solid var(--rule);
     }
     .mob nav > a {
         display: flex;
         align-items: center;
         min-height: 48px;
-    }
-    .mob .trial {
-        justify-content: center;
-        margin-top: var(--space-2);
     }
 }
 @media (max-width: 740px) {
@@ -194,6 +207,9 @@
         font-size: 0.82rem;
         gap: var(--space-2);
         width: 91%;
+    }
+    .mob nav {
+        padding-inline: 4.5%;
     }
     .act {
         gap: var(--space-2-5);
@@ -367,6 +383,9 @@
     }
     .ftr nav {
         gap: var(--space-1) var(--space-4-8);
+    }
+    .ftr nav a {
+        justify-content: flex-start;
     }
     .legalMain {
         padding: var(--space-8) var(--space-6) var(--space-12);

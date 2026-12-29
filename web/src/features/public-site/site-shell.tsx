@@ -17,51 +17,16 @@ import { LanguageLink } from "./language-link";
 import styles from "./public-site.module.css";
 
 const NAV_ENHANCEMENT = `(()=>{
-const h=document.currentScript?.closest("header");
-if(!h)return;
-const m=h.querySelector("details[data-mobile-menu]");
-const closeMob=(focus)=>{if(m?.open){m.open=false;if(focus)m.querySelector("summary")?.focus();}};
-h.addEventListener("click",(e)=>{
-const t=e.target;if(!(t instanceof Element))return;
-if(m&&(t.closest("[data-scrim]")||(t.closest("details[data-mobile-menu] a")&&!t.closest("summary"))))closeMob(false);
-});
-h.addEventListener("focusout",(e)=>{
-const r=e.relatedTarget;if(!(r instanceof Node))return;
-if(m&&!m.contains(r))closeMob(false);
-});
-document.addEventListener("pointerdown",(e)=>{
-const t=e.target;if(!(t instanceof Node))return;
-if(m&&!m.contains(t))closeMob(false);
-});
-document.addEventListener("keydown",(e)=>{
-if(e.key==="Escape"&&m?.open)closeMob(true);
-});
-if(!h.querySelector('[aria-current="page"]')){
-let n=0;
-const sync=()=>{
-if(!Object.keys(h).some((k)=>k.startsWith("__reactFiber"))&&++n<40){requestAnimationFrame(sync);return;}
-const p=location.pathname.endsWith("/")?location.pathname:location.pathname+"/";
-if(p==="/"||p==="/tr/")return;
-for(const a of document.querySelectorAll("header a[href], footer a[href]")){
-const u=new URL(a.href,location.origin);
-if(!u.hash&&(u.pathname===p||u.pathname+"/"===p))a.setAttribute("aria-current","page");
-}
-};
-requestAnimationFrame(sync);
-}
+const h=document.currentScript?.closest("header"),m=h?.querySelector("details[data-mobile-menu]");
+if(!h||!m)return;
+const close=(f)=>{if(m.open){m.open=false;if(f)m.querySelector("summary")?.focus();}};
+h.addEventListener("click",(e)=>{const t=e.target;if(t instanceof Element&&(t.closest("[data-scrim]")||(t.closest("details[data-mobile-menu] a")&&!t.closest("summary"))))close(false);});
+h.addEventListener("focusout",(e)=>{if(e.relatedTarget instanceof Node&&!m.contains(e.relatedTarget))close(false);});
+document.addEventListener("pointerdown",(e)=>{if(e.target instanceof Node&&!m.contains(e.target))close(false);});
+document.addEventListener("keydown",(e)=>{if(e.key==="Escape"&&m.open)close(true);});
 })();`;
 
-async function NavEnhancement() {
-    const nonce = (await headers()).get("x-nonce") ?? undefined;
-    return (
-        <script
-            nonce={nonce}
-            dangerouslySetInnerHTML={{ __html: NAV_ENHANCEMENT }}
-        />
-    );
-}
-
-export function SiteShell({
+export async function SiteShell({
     language,
     page = "home",
     currentPath,
@@ -78,6 +43,9 @@ export function SiteShell({
     includeMotion?: boolean;
     children: ReactNode;
 }) {
+    const nonce = includeMotion
+        ? ((await headers()).get("x-nonce") ?? undefined)
+        : undefined;
     const copy = homeCopy[language];
     const other = language === "en" ? "tr" : "en";
     const otherLabel = other === "tr" ? "Türkçe" : "English";
@@ -129,12 +97,6 @@ export function SiteShell({
         </>
     );
 
-    const trial = (
-        <a className={styles.trial} href={trialHref}>
-            {copy.trial}
-        </a>
-    );
-
     return (
         <div
             className={styles.site}
@@ -176,7 +138,9 @@ export function SiteShell({
                         >
                             {copy.login}
                         </a>
-                        {trial}
+                        <a className={styles.trial} href={trialHref}>
+                            {copy.trial}
+                        </a>
                         <details className={styles.mob} data-mobile-menu="">
                             <summary
                                 aria-label={language === "tr" ? "Menü" : "Menu"}
@@ -211,7 +175,10 @@ export function SiteShell({
                             </summary>
                             <div data-scrim="" aria-hidden="true" />
                             <nav aria-label={navLabel}>
-                                <div data-mobile-top="">
+                                <div
+                                    className={styles.mobTop}
+                                    data-mobile-top=""
+                                >
                                     <LanguageLink
                                         className={styles.lang}
                                         href={switchHref}
@@ -227,12 +194,16 @@ export function SiteShell({
                                     </a>
                                 </div>
                                 {links}
-                                {trial}
                             </nav>
                         </details>
                     </div>
                 </div>
-                {includeMotion && <NavEnhancement />}
+                {includeMotion && (
+                    <script
+                        nonce={nonce}
+                        dangerouslySetInnerHTML={{ __html: NAV_ENHANCEMENT }}
+                    />
+                )}
             </header>
             {children}
             <footer className={styles.ftr}>
@@ -242,13 +213,7 @@ export function SiteShell({
                             <Brand surface="light" />
                         </a>
                     </div>
-                    <nav
-                        aria-label={
-                            language === "en"
-                                ? "Legal and contact"
-                                : "Yasal bilgiler ve iletişim"
-                        }
-                    >
+                    <nav aria-label={language === "en" ? "Footer" : "Alt menü"}>
                         {language === "tr" ? (
                             <a
                                 href={marketPages.guideIndex.path}

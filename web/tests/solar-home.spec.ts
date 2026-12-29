@@ -728,16 +728,24 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
     );
     const topBar = menuSummary.locator('[data-menu-bar="top"]');
     const bottomBar = menuSummary.locator('[data-menu-bar="bottom"]');
+    await expect(menuDetails).toHaveCSS("border-top-width", "0px");
     await expect(topBar).toHaveCSS("transform", "none");
     await menuSummary.click();
     await expect(menuDetails).toHaveAttribute("open", "");
+    await expect(menuSummary).toHaveCSS("margin-bottom", "0px");
     await expect(topBar).not.toHaveCSS("transform", "none");
     await expect(bottomBar).not.toHaveCSS("transform", "none");
 
-    const drawerCta = menuDetails
-        .locator("nav")
-        .getByRole("link", { name: "Start free trial" });
-    await expect(drawerCta).toHaveCSS("justify-content", "center");
+    await expect(
+        menuDetails
+            .locator("nav")
+            .getByRole("link", { name: "Start free trial" }),
+    ).toHaveCount(0);
+    await expect(
+        page
+            .locator("header > div > div > a")
+            .filter({ hasText: "Start free trial" }),
+    ).toBeVisible();
     await menuSummary.click();
     await expect(menuDetails).not.toHaveAttribute("open", "");
 
@@ -818,8 +826,9 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
     expect(cspViolations).toEqual([]);
 });
 
-// 29 Dec 2026 07:44 TRT is -4.036° in Konya (dark dusk); 07:46 TRT crosses above -4° (light low).
+// 29 Dec 2026 02:00 TRT is deep night; 07:44 TRT is -4.036° in Konya (dark dusk); 07:46 TRT crosses above -4° (light low).
 for (const [label, iso] of [
+    ["night", "2026-12-29T02:00:00+03:00"],
     ["dusk", "2026-12-29T07:44:00+03:00"],
     ["low", "2026-12-29T07:46:00+03:00"],
 ] as const)
@@ -855,7 +864,7 @@ for (const [label, iso] of [
             await expect(homeRoot).toHaveAttribute("data-solar-ready", "");
             await expect(homeRoot).toHaveAttribute("data-sky", label);
 
-            const minContrast = await page.evaluate(() => {
+            const result = await page.evaluate(() => {
                 const canvas = document.querySelector(
                     "canvas[data-solar-canvas]",
                 ) as HTMLCanvasElement;
@@ -883,20 +892,10 @@ for (const [label, iso] of [
                     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
                     return (hi! + 0.05) / (lo! + 0.05);
                 };
-                const targets = [
-                    document.querySelector("header a"),
-                    document.querySelector("h1"),
-                    ...Array.from(document.querySelectorAll("main section p")),
-                ].filter(
-                    (el): el is HTMLElement =>
-                        Boolean(el) &&
-                        el!.getBoundingClientRect().height > 0 &&
-                        el!.getBoundingClientRect().bottom <= cRect.bottom,
-                );
-                let worst = Infinity;
-                for (const el of targets) {
+                const contrastBehind = (el: HTMLElement) => {
                     const rect = el.getBoundingClientRect();
                     const fg = parseRgb(getComputedStyle(el).color);
+                    let w = Infinity;
                     for (const fx of [0.2, 0.5, 0.8]) {
                         const px = Math.min(
                             canvas.width - 1,
@@ -925,15 +924,51 @@ for (const [label, iso] of [
                             ),
                         );
                         const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
-                        worst = Math.min(worst, contrast(fg, [r!, g!, b!]));
+                        w = Math.min(w, contrast(fg, [r!, g!, b!]));
                     }
+                    return w;
+                };
+                const targets = [
+                    document.querySelector("header a"),
+                    document.querySelector("h1"),
+                    ...Array.from(document.querySelectorAll("main section p")),
+                ].filter(
+                    (el): el is HTMLElement =>
+                        Boolean(el) &&
+                        el!.getBoundingClientRect().height > 0 &&
+                        el!.getBoundingClientRect().bottom <= cRect.bottom,
+                );
+                let worst = Infinity;
+                for (const el of targets) {
+                    worst = Math.min(worst, contrastBehind(el));
                 }
-                return worst;
+                const header = document.querySelector("header")!;
+                const details = header.querySelector("details") as HTMLElement;
+                const summary = details.querySelector("summary") as HTMLElement;
+                const summaryVisible =
+                    summary.getBoundingClientRect().height > 0;
+                return {
+                    worst,
+                    detailsBorderTop: getComputedStyle(details).borderTopWidth,
+                    summaryColor: getComputedStyle(summary).color,
+                    headerColor: getComputedStyle(header).color,
+                    summaryContrast: summaryVisible
+                        ? contrastBehind(summary)
+                        : null,
+                };
             });
             expect(
-                minContrast,
+                result.worst,
                 `${label} at ${viewport.width}px`,
             ).toBeGreaterThanOrEqual(4.5);
+            expect(result.detailsBorderTop).toBe("0px");
+            if (viewport.width <= 768) {
+                expect(result.summaryColor).toBe(result.headerColor);
+                expect(
+                    result.summaryContrast,
+                    `${label} summary contrast at ${viewport.width}px`,
+                ).toBeGreaterThanOrEqual(label === "low" ? 4.5 : 7);
+            }
         }
     });
 

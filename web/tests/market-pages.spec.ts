@@ -923,7 +923,7 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
         }
     }
 
-    // TR public pages include a single footer link to /tr/rehber/; EN pages link How we measure, EU 15-min, and The Sunrise Test.
+    // TR public pages include a single footer link to /tr/rehber/; EN pages link How we measure, EU 15-min, and Timestamp alignment.
     await page.goto("/tr/");
     const trFooterGuide = page.locator("footer").getByRole("link", {
         name: "Rehberler ve hesaplayıcılar",
@@ -945,6 +945,53 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
         await expect(footerLink).toHaveCount(1);
         await expect(footerLink).toHaveAttribute("href", href);
     }
+});
+
+test("SSR marks aria-current without JavaScript and clears guide filter on #hesaplayicilar navigation", async ({
+    browser,
+    page,
+}) => {
+    const noJsContext = await browser.newContext({
+        javaScriptEnabled: false,
+        viewport: { width: 1440, height: 900 },
+    });
+    const noJsPage = await noJsContext.newPage();
+
+    await noJsPage.goto(methodologyPath);
+    await expect(
+        noJsPage.locator('header > div > nav a[aria-current="page"]'),
+    ).toHaveAttribute("href", methodologyPath);
+    await expect(
+        noJsPage.locator('footer nav a[aria-current="page"]'),
+    ).toHaveAttribute("href", methodologyPath);
+
+    await noJsPage.goto(timestampAlignmentPath);
+    await expect(
+        noJsPage.locator('header > div > nav a[aria-current="page"]'),
+    ).toHaveCount(0);
+    await expect(
+        noJsPage.locator('footer nav a[aria-current="page"]'),
+    ).toHaveAttribute("href", timestampAlignmentPath);
+
+    for (const trToolPath of [forecastFilePath, clippingLabPath]) {
+        await noJsPage.goto(trToolPath);
+        await expect(
+            noJsPage.locator('header > div > nav a[aria-current="page"]'),
+        ).toHaveCount(0);
+    }
+    await noJsContext.close();
+
+    // When /tr/rehber/ search hides #hesaplayicilar, clicking the Hesaplayıcılar nav link clears the filter and reveals it.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/tr/rehber/");
+    const search = page.locator("#guide-search");
+    await search.fill("zzzz");
+    await expect(page.locator("section#hesaplayicilar")).toHaveCount(0);
+    await page
+        .locator('header > div > nav a[href="/tr/rehber/#hesaplayicilar"]')
+        .click();
+    await expect(search).toHaveValue("");
+    await expect(page.locator("section#hesaplayicilar")).toBeVisible();
 });
 
 test("normalizeTurkishSearch folds Turkish diacritics, dotted/dotless I, and combining marks consistently", () => {

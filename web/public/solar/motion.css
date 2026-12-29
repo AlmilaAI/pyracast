@@ -47,16 +47,6 @@
     transform: translateY(-4px) rotate(-45deg);
 }
 
-[data-mobile-top] {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding-bottom: var(--space-2);
-    margin-bottom: var(--space-1);
-    border-bottom: 1px solid var(--rule);
-}
-
 @media (max-width: 1140px) {
     [data-mobile-menu] [data-scrim] {
         position: absolute;
@@ -67,8 +57,6 @@
         background: var(--dialog-backdrop);
     }
     [data-mobile-menu] nav {
-        max-height: calc(100dvh - 100% - var(--space-2));
-        overflow-y: auto;
         overscroll-behavior: contain;
         box-shadow: var(--dialog-shadow);
     }
@@ -78,36 +66,16 @@
     [data-mobile-menu] [data-menu-bar] {
         transition: transform var(--dur-med) var(--ease-snappy);
     }
-    @supports selector(::details-content) {
-        [data-mobile-menu]::details-content {
-            transition:
-                content-visibility var(--dur-med),
-                display var(--dur-med);
-            transition-behavior: allow-discrete;
-        }
-    }
-    [data-mobile-menu] [data-scrim] {
-        opacity: 0;
-        transition:
-            opacity var(--dur-med) var(--ease-standard),
-            display var(--dur-med);
-        transition-behavior: allow-discrete;
-    }
     [data-mobile-menu][open] [data-scrim] {
         opacity: 1;
-    }
-    [data-mobile-menu] nav {
-        opacity: 0;
-        transform: translateY(-6px);
-        transition:
-            opacity var(--dur-med) var(--ease-snappy),
-            transform var(--dur-med) var(--ease-snappy),
-            display var(--dur-med);
-        transition-behavior: allow-discrete;
+        transition: opacity var(--dur-med) var(--ease-standard);
     }
     [data-mobile-menu][open] nav {
         opacity: 1;
         transform: translateY(0);
+        transition:
+            opacity var(--dur-med) var(--ease-snappy),
+            transform var(--dur-med) var(--ease-snappy);
     }
     @starting-style {
         [data-mobile-menu][open] [data-scrim] {

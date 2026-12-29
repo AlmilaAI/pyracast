@@ -1,5 +1,6 @@
 import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import {
+    forecastFilePath,
     forecastFileStructuredGraph,
     forecastFileUpdated,
 } from "@/lib/forecast-file-metadata";
@@ -39,6 +40,7 @@ export function ForecastFilePage() {
             <SiteShell
                 language="tr"
                 page="guide"
+                currentPath={forecastFilePath}
                 languageHref={`${publicPath("en", "home")}?language=en`}
                 adaptiveSurface={false}
             >
