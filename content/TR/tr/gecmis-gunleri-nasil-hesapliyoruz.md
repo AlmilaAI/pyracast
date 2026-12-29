@@ -15,7 +15,7 @@ sources:
   - energyBenchMethodology
   - ieaWindTask36Part2
 cover:
-  url: "/content-media/tahmin-dogruluk-kapak.webp"
+  url: "/guides/tahmin-dogruluk-kapak-1344.jpg"
   alt: "Güneş üretim tahminini dürüstçe ölçme: bulut gölgesi, gün ışığı hatası ve kesim saati."
 topic:
   id: "tahmin-dogrulugu"

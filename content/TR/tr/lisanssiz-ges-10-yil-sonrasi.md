@@ -28,7 +28,7 @@ sources:
   - scadaPenaltyDecision
   - licenceRegulation
 cover:
-  url: "/content-media/lisanssiz-10-yil-kapak.webp"
+  url: "/guides/lisanssiz-10-yil-kapak-1344.jpg"
   alt: "10 yıl sonrası lisanssız güneş santrali: şebekeye bağlanan paneller ve piyasa geçişi."
 topic:
   id: "lisanssiz"
