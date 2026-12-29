@@ -12,7 +12,7 @@
 - Today and later use `live_selection`, including intraday issues. Show `Updating`, `Updated` or
   failure with the displayed time. Copy and Excel wait during updates unless late or unreachable.
   Only scheduled retries send `Retry-After`.
-- All historical views use `past_days` (`src/pyracast/plants/issue_choice.py`).
+- Historical comparison views use `past_days` (`src/pyracast/plants/issue_choice.py`).
   [Morning](forecast-issuance.md) candidates from D−1 until first daylight must cover every
   scored interval at the day's resolution. If none qualify, remove intervals awaiting any
   candidate's outage update from every score and retry. Other gaps disqualify.
@@ -43,6 +43,10 @@
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`), falling
   back from `15` to `60`.
+- Market-clock deltas (`/forecast/market-clock/`, `src/pyracast/method_forecasts/market_clock.py`)
+  compare daylight hours from the D−1 09:00 `Europe/Istanbul` morning issue with the latest live
+  forecast (newest chronological live issue on past days), attributing deltas strictly from
+  persisted weather, outage and export-limit metadata beside `12:30`/`15:30`/`H−30` gates.
 
 ## Comparison
 - Screens and workbooks (`src/pyracast/plants/comparison_workbook.py`) share full-precision

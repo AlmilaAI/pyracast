@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }} · {{ plant_name }}</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #172f2a; font-size: 10pt; line-height: 1.35; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid #09383a; padding-bottom: 6px; margin-bottom: 10px; }
+    h1 { margin: 0; font-size: 16pt; color: #09383a; }
+    .sub { margin: 2px 0 0; color: #5c6d65; font-size: 9.5pt; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 3px; background: #f3f7f3; border: 1px solid #a8c4b7; font-size: 8.5pt; font-weight: 600; color: #09383a; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .card { border: 1px solid #dfe6df; border-radius: 4px; padding: 8px 10px; background: #fff; }
+    .card h2 { margin: 0 0 6px; font-size: 10.5pt; color: #09383a; }
+    .kpi { display: flex; gap: 14px; margin-bottom: 4px; }
+    .kpi strong { font-size: 13pt; color: #09383a; display: block; }
+    .muted { color: #5c6d65; font-size: 8.5pt; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 8.8pt; }
+    th, td { border-bottom: 1px solid #dfe6df; padding: 3px 5px; text-align: left; }
+    th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    th { background: #f3f7f3; color: #09383a; font-weight: 600; }
+    section { margin-bottom: 8px; page-break-inside: avoid; }
+    section h2 { margin: 0 0 3px; font-size: 10.5pt; color: #09383a; }
+    .caveat { border-left: 3px solid #ffb545; background: #f9faf8; padding: 6px 9px; font-size: 8.5pt; margin-top: 6px; }
+    .caveat p { margin: 2px 0; }
+    footer { border-top: 1px solid #dfe6df; padding-top: 4px; margin-top: 8px; font-size: 8pt; color: #5c6d65; display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>{{ title }}</h1>
+      <p class="sub">{{ plant_name }} · {{ period_label }}</p>
+    </div>
+    <div><span class="badge">{{ meter_badge }}</span></div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Saatlik ortalama hata</h2>
+      <div class="kpi">
+        <div><span class="muted">Pyracast</span><strong>{{ forecast_mae }} MWh</strong></div>
+        <div><span class="muted">İlk üretim planı (KGÜP)</span><strong>{{ kgup_mae }} MWh</strong></div>
+      </div>
+      <p class="muted">{{ paired_days }} gün · {{ paired_hours }} / {{ expected_hours }} saat (kapsam %{{ coverage_percent }})</p>
+      <p class="muted">Üretim, ilk KGÜP ve zamanında hazırlanan tahmin aynı saat için varsa o saati hesaba kattık.</p>
+    </div>
+
+    <div class="card">
+      <h2>Tahmini hata maliyeti</h2>
+      {% if costs.available %}
+        <p class="muted">{{ costs.basis }} Hesaba giren saatler: {{ costs.priced_ratio }}.</p>
+        <table>
+          <thead>
+            <tr><th scope="col">Senaryo</th><th scope="col" class="num">Dengesizlik (TL)</th><th scope="col" class="num">Sapma bedeli (TL)</th><th scope="col" class="num">{{ costs.total_column }}</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Pyracast tahmini</td><td class="num">{{ costs.forecast_imbalance }}</td><td class="num">{{ costs.forecast_kupst }}</td><td class="num"><strong>{{ costs.forecast_total }}</strong></td></tr>
+            <tr><td>İlk KGÜP</td><td class="num">{{ costs.plan_imbalance }}</td><td class="num">{{ costs.plan_kupst }}</td><td class="num">{{ costs.plan_total }}</td></tr>
+          </tbody>
+        </table>
+        <p class="muted">Tahmini hata maliyeti farkı (Pyracast − ilk KGÜP): <strong>{{ costs.delta }} TL</strong>. {% if costs.partial_note %}{{ costs.partial_note }}{% endif %}</p>
+        {% if costs.non_final_note %}<p class="muted">{{ costs.non_final_note }}</p>{% endif %}
+        <p class="muted">{{ costs.caveat }}</p>
+      {% else %}
+        <p class="muted">{{ costs.unavailable_note }}</p>
+        {% if costs.non_final_note %}<p class="muted">{{ costs.non_final_note }}</p>{% endif %}
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid">
+    <section>
+      <h2>İlk plana göre en iyi 3 gün</h2>
+      <p class="muted">İlk KGÜP'ün günlük toplam mutlak hatasından Pyracast'ınkini çıkardık ve en yüksek üç farkı gösterdik.</p>
+      <table>
+        <thead><tr><th scope="col">Gün</th><th scope="col" class="num">Saat</th><th scope="col" class="num">Üretim</th><th scope="col" class="num">KGÜP</th><th scope="col" class="num">Pyracast</th><th scope="col" class="num">Fark</th></tr></thead>
+        <tbody>
+          {% for row in strongest_days %}
+          <tr><td>{{ row.day }}</td><td class="num">{{ row.hours }}</td><td class="num">{{ row.actual }}</td><td class="num">{{ row.plan_error }}</td><td class="num">{{ row.forecast_error }}</td><td class="num">{{ row.lead }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Pyracast'ın en çok yanıldığı 3 gün</h2>
+      <p class="muted">Günleri, karşılaştırdığımız saatlerdeki ortalama tahmin hatasına göre sıraladık.</p>
+      <table>
+        <thead><tr><th scope="col">Gün</th><th scope="col" class="num">Saat</th><th scope="col" class="num">Üretim</th><th scope="col" class="num">KGÜP ort.</th><th scope="col" class="num">Pyracast ort.</th></tr></thead>
+        <tbody>
+          {% for row in worst_days %}
+          <tr><td>{{ row.day }}</td><td class="num">{{ row.hours }}</td><td class="num">{{ row.actual }}</td><td class="num">{{ row.plan_mae }}</td><td class="num">{{ row.forecast_mae }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
+
+  <section>
+    <h2>Pyracast'ın en çok yanıldığı 3 saat</h2>
+    <p class="muted">Tahmin üretimin altında da üstünde de kalsa farkın büyüklüğüne baktık.</p>
+    <table>
+      <thead><tr><th scope="col">Gün</th><th scope="col">Saat başı</th><th scope="col" class="num">Üretim (MWh)</th><th scope="col" class="num">İlk KGÜP hatası (MWh)</th><th scope="col" class="num">Pyracast hatası (MWh)</th></tr></thead>
+      <tbody>
+        {% for row in worst_hours %}
+        <tr><td>{{ row.day }}</td><td>{{ row.hour }}</td><td class="num">{{ row.actual }}</td><td class="num">{{ row.plan_error }}</td><td class="num">{{ row.forecast_error }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="caveat">
+    <h2>Hangi verileri karşılaştırdık?</h2>
+    <p>{{ cutoff_caveat }}</p>
+    {% for note in forecast_notes %}<p>{{ note }}</p>{% endfor %}
+    {% for note in meter_notes %}<p>{{ note }}</p>{% endfor %}
+  </section>
+
+  <footer>
+    <span>Üretim: {{ meter_source }} · İlk plan: EPİAŞ Şeffaflık Platformu, ilk KGÜP</span>
+    <span>{{ timezone_label }} · Okuma: {{ generated_at }}</span>
+  </footer>
+</body>
+</html>

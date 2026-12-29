@@ -43,6 +43,7 @@ from pyracast.platform_admin import (
     pages,
     passkeys,
     plant_review,
+    sales_packs,
     tenant_views,
     weather_withdrawal,
 )
@@ -334,6 +335,7 @@ class PlatformAdminSite(admin.AdminSite):
                 outreach_offers.pages(self),
                 outreach_invoices.pages(self),
                 outreach_several.pages(self),
+                sales_packs.pages(self),
             ),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
             ("password_change/", RedirectView.as_view(url=ACCOUNT), "password_change"),

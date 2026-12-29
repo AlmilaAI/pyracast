@@ -74,6 +74,7 @@ API_ROUTES = sorted(
         (PLANT + "export/", ("GET",)),
         (PLANT + "forecast/", ("GET",)),
         (PLANT + "forecast/export/", ("GET",)),
+        (PLANT + "forecast/market-clock/", ("GET",)),
         (PLANT + "forecast/return-hours/", ("GET",)),
         (PLANT + "panel-care/", ("GET", "PUT")),
         (PLANT + "forecast-interval/", ("PUT",)),
@@ -230,6 +231,8 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/revocation/",
         "admin/workspaces/<int:tenant_id>/members/<int:user_id>/removal/",
         "admin/workspaces/<int:tenant_id>/name/",
+        "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/evidence-pack/",
+        "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/trial-pack/",
         "admin/workspaces/<int:tenant_id>/plants/new/",
         "admin/workspaces/<int:tenant_id>/open/",
     ]

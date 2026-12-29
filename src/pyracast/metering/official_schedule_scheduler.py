@@ -48,6 +48,7 @@ from pyracast.metering.official_schedule_policy import (
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
+    preferred_schedule_receipts,
 )
 from pyracast.metering.official_subscriptions import verified_by_current_meter
 from pyracast.plants.models import Plant, active_plant
@@ -216,13 +217,16 @@ def _history_jobs(
 
 
 def _requeue_outdated_days(first: date, now: datetime) -> None:
-    mappings = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
-    outdated = outdated_receipts().filter(
-        target_date__gte=first, mapping__collection_jobs__target_date=F("target_date")
+    outdated = preferred_schedule_receipts(
+        outdated_receipts().filter(
+            mapping__in=eligible_collection_mappings(),
+            target_date__gte=first,
+            mapping__collection_jobs__target_date=F("target_date"),
+        )
     )
+    job_ids = outdated.order_by().values("mapping__collection_jobs__pk").distinct()
     OfficialScheduleJob.objects.filter(
-        Exists(mappings.filter(pk=OuterRef("mapping_id"))),
-        pk__in=outdated.values("mapping__collection_jobs__pk"),
+        pk__in=job_ids,
         target_date__gte=first,
         status=EpiasJobStatus.SUCCEEDED,
     ).update(
