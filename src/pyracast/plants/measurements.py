@@ -22,7 +22,6 @@ from pyracast.metering.meter_periods import (
     MeterIdentity,
     current_meter_period_start,
     meter_identity_at,
-    meter_period_start,
 )
 from pyracast.metering.models import (
     EpiasConnection,
@@ -1075,7 +1074,11 @@ def winning_meter_snapshots(
 
 
 def winning_meter_snapshot_rows(ranked: QuerySet[EpiasSnapshot]) -> QuerySet[EpiasSnapshot]:
-    """Load full winning rows after ranking only the partition keys and primary keys."""
+    """Load full winning EpiasSnapshot rows (raw_payload deferred) from ranked PKs.
+
+    The returned queryset uses a fresh EpiasSnapshot query so it does not inherit
+    ordering, select_related, or field deferrals from `ranked`.
+    """
     winner_ids = ranked.distinct(*SNAPSHOT_PARTITION).values("pk")
     return EpiasSnapshot.objects.filter(pk__in=Subquery(winner_ids)).defer("raw_payload")
 
@@ -1148,7 +1151,10 @@ def effective_meter_snapshots(
     pinned_ids: list[int] | None = None,
     evidence: MeterEvidence | None = None,
 ) -> list[EpiasSnapshot]:
-    winners = list(winning_meter_snapshot_rows(ranked))
+    winners = sorted(
+        winning_meter_snapshot_rows(ranked),
+        key=lambda s: (s.configuration_id, s.target_date, s.source_kind),
+    )
     publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
     if not publications:
         if evidence is not None:
@@ -1291,24 +1297,8 @@ def effective_connection_snapshots(
     start, _ = local_day_bounds(configuration.production_start, configuration.timezone)
     if not connection.enabled or start >= cutoff:
         return []
-    identity = Q(
-        source_kind=EpiasSourceKind.REALTIME_GENERATION,
-        provider_plant__id=connection.provider_plant_id,
-        job__provider_plant__id=connection.provider_plant_id,
-    )
-    if connection.settlement_plant_id is not None:
-        identity |= Q(
-            source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-            provider_plant__id=connection.settlement_plant_id,
-            job__provider_plant__id=connection.settlement_plant_id,
-        )
-    snapshots = published_meter_snapshots(cutoff).filter(
-        identity,
-        connection=connection,
-        configuration=configuration,
-        provider_plant__eic=connection.eic,
-        job__provider_plant__eic=connection.eic,
-        job__connection_revision__range=(meter_period_start(connection), connection.revision),
+    snapshots = current_meter_publications(cutoff).filter(
+        connection=connection, configuration=configuration
     )
     return _effective_snapshots(snapshots, start, cutoff, MEASUREMENT_POLICY, cutoff, None, None)
 

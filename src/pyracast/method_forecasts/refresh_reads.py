@@ -325,12 +325,7 @@ def _current_meter_winners(
                     s.meter_publication_id,
                     s.content_sha256,
                     s.collected_at,
-                    s.available_at,
-                    c.period_start,
-                    c.period_end,
-                    c.expected_eic,
-                    c.realtime_id,
-                    c.settlement_id
+                    s.available_at
                 FROM scoped_connections c
                 JOIN metering_epiassnapshot s
                   ON s.connection_id = c.connection_id
@@ -361,6 +356,8 @@ def _current_meter_winners(
                 f.plant_id,
                 f.revision
             FROM candidate_snapshots s
+            JOIN scoped_connections c
+              ON c.connection_id = s.connection_id
             JOIN plants_plantconfiguration f
               ON f.id = s.configuration_id
             JOIN metering_epiascollectionjob j
@@ -370,14 +367,14 @@ def _current_meter_winners(
               AND j.connection_id = s.connection_id
               AND j.configuration_id = s.configuration_id
               AND j.source_kind = s.source_kind
-              AND j.connection_revision BETWEEN s.period_start AND s.period_end
-              AND j.provider_plant -> 'eic' = s.expected_eic
+              AND j.connection_revision BETWEEN c.period_start AND c.period_end
+              AND j.provider_plant -> 'eic' = c.expected_eic
               AND (
-                  (s.source_kind = %s AND j.provider_plant -> 'id' = s.realtime_id)
+                  (s.source_kind = %s AND j.provider_plant -> 'id' = c.realtime_id)
                   OR (
                       s.source_kind = %s
-                      AND s.settlement_id IS NOT NULL
-                      AND j.provider_plant -> 'id' = s.settlement_id
+                      AND c.settlement_id IS NOT NULL
+                      AND j.provider_plant -> 'id' = c.settlement_id
                   )
               )
             ORDER BY
@@ -433,6 +430,8 @@ def meter_states(
 ) -> dict[int, Meter]:
     """What of the production makes a forecast due: all that a person entered or withdrew, which
     meter it is, where the history starts, and the market's readings of the last days."""
+    if not history:
+        return {}
     recent = today - MARKET_READINGS_KEPT_CURRENT
     net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
     before_yesterday = (today - 2 * DAY).isoformat()

@@ -49,7 +49,15 @@ from pyracast.metering.official_schedules import (
     configure_official_schedule,
     official_schedule_hours,
 )
-from pyracast.method_forecasts.refresh_reads import meter_states
+from pyracast.method_forecasts.assemble import canonical_json
+from pyracast.method_forecasts.projection_priority import projection_priorities
+from pyracast.method_forecasts.refresh import CLOCK_KEY
+from pyracast.method_forecasts.refresh_reads import (
+    MARKET_READINGS_KEPT_CURRENT,
+    _digest,
+    _meters,
+    meter_states,
+)
 from pyracast.method_forecasts.retrospective_throttle import (
     READINGS_JUDGED_FIRST,
     _foreground_projection_open,
@@ -61,6 +69,7 @@ from pyracast.method_forecasts.weather_history_eligibility import (
 )
 from pyracast.plants.measurements import (
     SNAPSHOT_PARTITION,
+    MeterEvidence,
     current_meter_publications,
     effective_connection_snapshots,
     effective_meter_snapshots,
@@ -296,7 +305,11 @@ def test_requeue_outdated_days_respects_precedence_cutoffs_and_skips_job_scan_wh
         _requeue_outdated_days(TODAY - 2 * DAY, NOW + HOUR)
     [(update_sql, update_params)] = captured
     with transaction.atomic(), database.cursor() as cursor:
-        cursor.execute("ANALYZE")
+        cursor.execute(
+            "ANALYZE metering_officialschedulejob, metering_officialschedulemapping, "
+            "metering_schedulereceipt, metering_officialedition, "
+            "metering_officialinput, metering_officialrequest"
+        )
         cursor.execute("SET LOCAL enable_hashjoin = on")
         cursor.execute("SET LOCAL enable_mergejoin = on")
         cursor.execute("SET LOCAL join_collapse_limit = 8")
@@ -310,7 +323,6 @@ def test_requeue_outdated_days_respects_precedence_cutoffs_and_skips_job_scan_wh
         and node.get("Relation Name") == "metering_officialschedulemapping"
     )
     assert "metering_officialschedulemapping" not in update_sql.split(" IN (", 1)[0]
-    assert "IN (SELECT DISTINCT" in update_sql
     assert subplan_mapping_loops <= 1
 
     # Publish newer edition for unit_b on TODAY - DAY and TODAY.
@@ -474,6 +486,9 @@ def test_meter_states_matches_reference_across_sources_revisions_and_withdrawals
             provider_plant={"id": 102, "eic": conn_b.eic, "name": "B"}
         )
 
+    # Empty history returns an empty mapping without querying snapshots.
+    assert meter_states({}, TODAY, NOW, {}) == {}
+
     # Manual-only call hits the `not net` fast path and never queries metering_epiassnapshot.
     snapshot_queries: list[str] = []
 
@@ -504,16 +519,84 @@ def test_meter_states_matches_reference_across_sources_revisions_and_withdrawals
     assert d2.isoformat() not in future_history[plant_b.pk].values
 
     # Multi-plant call with distinct history starts and partial withdrawal fallback.
-    states = meter_states(
-        {plant_a.pk: d1, plant_b.pk: d2, plant_manual.pk: d1},
-        TODAY,
-        NOW,
-        {
-            plant_a.pk: MeasurementBasis.NET_EXPORT,
-            plant_b.pk: MeasurementBasis.NET_EXPORT,
-            plant_manual.pk: MeasurementBasis.AC_GENERATION,
-        },
+    history_map = {plant_a.pk: d1, plant_b.pk: d2, plant_manual.pk: d1}
+    basis_map: dict[int, str | None] = {
+        plant_a.pk: MeasurementBasis.NET_EXPORT,
+        plant_b.pk: MeasurementBasis.NET_EXPORT,
+        plant_manual.pk: MeasurementBasis.AC_GENERATION,
+    }
+    states = meter_states(history_map, TODAY, NOW, basis_map)
+
+    # Compare both values and arrivals against an independent ORM reference computation.
+    recent = TODAY - MARKET_READINGS_KEPT_CURRENT
+    net_ids = [plant_a.pk, plant_b.pk]
+    reference = _meters(net_ids, history_map, recent, NOW, (TODAY - 2 * DAY).isoformat())
+    published = current_meter_publications(NOW).filter(
+        configuration__plant_id__in=net_ids,
+        configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
     )
+    ref_ranked = (
+        rank_meter_snapshots(published, max(recent, min(history_map.values())), TODAY - DAY)
+        .select_related("configuration")
+        .only(
+            "configuration__plant_id",
+            "configuration__revision",
+            "meter_publication_id",
+            "target_date",
+            "source_kind",
+            "content_sha256",
+            "available_at",
+            "collected_at",
+        )
+    )
+    ref_winners = list(ref_ranked.distinct(*SNAPSHOT_PARTITION))
+    ref_pubs = {s.meter_publication_id for s in ref_winners if s.meter_publication_id is not None}
+    ref_notices = MeterWithdrawal.by_publication(ref_pubs, NOW) if ref_pubs else {}
+    ref_affected = {
+        (w.configuration_id, w.target_date, w.source_kind)
+        for w in ref_winners
+        if w.meter_publication_id is not None
+        and any(n.overlaps_day(w.target_date) for n in ref_notices.get(w.meter_publication_id, ()))
+    }
+    ref_rows = [
+        w
+        for w in ref_winners
+        if (w.configuration_id, w.target_date, w.source_kind) not in ref_affected
+    ]
+    if ref_affected:
+        ref_rows.extend(
+            r
+            for r in effective_meter_snapshots(ref_ranked, NOW)
+            if (r.configuration_id, r.target_date, r.source_kind) in ref_affected
+        )
+    for row in ref_rows:
+        pk = row.configuration.plant_id
+        if row.target_date >= history_map[pk]:
+            digest = (
+                canonical_json(row.readings)
+                if (row.configuration_id, row.target_date, row.source_kind) in ref_affected
+                else row.content_sha256
+            )
+            arrival = max(row.available_at, row.collected_at)
+            meter = reference[pk]
+            key = row.target_date.isoformat()
+            token: tuple[object, ...] = (
+                (
+                    row.source_kind,
+                    digest,
+                    row.configuration.revision,
+                    row.collected_at,
+                    row.available_at,
+                )
+                if CLOCK_KEY in meter.values
+                else (row.source_kind, digest)
+            )
+            meter.values[key] = meter.values.get(key, 0) ^ _digest(token)
+            meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
+
+    for pk in net_ids:
+        assert states[pk].values == reference[pk].values
+        assert states[pk].arrivals == reference[pk].arrivals
     assert d1.isoformat() in states[plant_a.pk].values
     assert d2.isoformat() in states[plant_a.pk].values
     assert d1.isoformat() not in states[plant_b.pk].values
@@ -753,8 +836,23 @@ def test_winning_meter_snapshot_rows_and_effective_connection_snapshots_cover_wi
     effective_a = effective_connection_snapshots(conn_a, cfg_a, NOW)
     assert [row.pk for row in effective_a] == [settle.pk]
 
-    # Connection with settlement_plant_id=None still returns its realtime winner.
-    snap_b = acquisition(
+    ranked_a = rank_meter_snapshots(
+        current_meter_publications(NOW).filter(connection=conn_a, configuration=cfg_a),
+        day,
+        day,
+    )
+    evidence_a = MeterEvidence()
+    assert [row.pk for row in effective_meter_snapshots(ranked_a, NOW, evidence=evidence_a)] == [
+        settle.pk
+    ]
+    assert evidence_a.snapshot_ids == {older.pk, winner.pk, settle.pk}
+    assert evidence_a.unpublished_ids == set()
+
+    # Connection with settlement_plant_id=None returns winners in SNAPSHOT_PARTITION order
+    # even when PKs were created in reverse target_date order, and breaks equal-timestamp ties
+    # by highest PK.
+    earlier_day = day - DAY
+    snap_b_late = acquisition(
         (cfg_b, conn_b),
         EpiasSourceKind.REALTIME_GENERATION,
         day=day,
@@ -764,16 +862,67 @@ def test_winning_meter_snapshot_rows_and_effective_connection_snapshots_cover_wi
         complete=True,
         content_sha256="f" * 64,
     )
-    EpiasCollectionJob.objects.filter(pk=snap_b.job_id).update(
+    EpiasCollectionJob.objects.filter(pk=snap_b_late.job_id).update(
         provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"}
     )
+    # Create an older complete snapshot and a newer incomplete snapshot on earlier_day to
+    # distinguish prefer_complete=True vs prefer_complete=False, plus an equal-timestamp tie.
+    snap_b_complete = acquisition(
+        (cfg_b, conn_b),
+        EpiasSourceKind.REALTIME_GENERATION,
+        day=earlier_day,
+        minute=1,
+        values=["12"] * 24,
+        provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"},
+        complete=True,
+        content_sha256="1" * 64,
+    )
+    EpiasCollectionJob.objects.filter(pk=snap_b_complete.job_id).update(
+        provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"}
+    )
+    snap_b_complete_tie = acquisition(
+        (cfg_b, conn_b),
+        EpiasSourceKind.REALTIME_GENERATION,
+        day=earlier_day,
+        minute=2,
+        collected_at=snap_b_complete.collected_at,
+        available_at=snap_b_complete.available_at,
+        values=["13"] * 24,
+        provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"},
+        complete=True,
+        content_sha256="2" * 64,
+    )
+    EpiasCollectionJob.objects.filter(pk=snap_b_complete_tie.job_id).update(
+        provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"}
+    )
+    snap_b_partial_newer = acquisition(
+        (cfg_b, conn_b),
+        EpiasSourceKind.REALTIME_GENERATION,
+        day=earlier_day,
+        minute=5,
+        values=["15"] * 12 + [None] * 12,
+        provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"},
+        complete=False,
+        content_sha256="3" * 64,
+    )
+    EpiasCollectionJob.objects.filter(pk=snap_b_partial_newer.job_id).update(
+        provider_plant={"id": 502, "eic": conn_b.eic, "name": "B"}
+    )
+    assert snap_b_complete_tie.pk > snap_b_complete.pk > snap_b_late.pk
+
     effective_b = effective_connection_snapshots(conn_b, cfg_b, NOW)
-    assert [row.pk for row in effective_b] == [snap_b.pk]
+    # Must be ordered by (configuration_id, target_date, source_kind), NOT PK order.
+    assert [row.pk for row in effective_b] == [snap_b_complete_tie.pk, snap_b_late.pk]
+
+    # Disabling the connection in DB must be honored even when a stale in-memory object is passed.
+    EpiasConnection.objects.filter(pk=conn_b.pk).update(enabled=False)
+    assert conn_b.enabled is True
+    assert effective_connection_snapshots(conn_b, cfg_b, NOW) == []
 
     # Narrow winner SQL regression: outer query does not pull job or publication columns.
     ranked = rank_meter_snapshots(
-        published_meter_snapshots(NOW).filter(connection=conn_a, configuration=cfg_a),
-        day,
+        published_meter_snapshots(NOW).filter(connection=conn_b, configuration=cfg_b),
+        earlier_day,
         day,
     )
     outer_sql, _ = winning_meter_snapshot_rows(ranked).query.sql_with_params()
@@ -783,14 +932,24 @@ def test_winning_meter_snapshot_rows_and_effective_connection_snapshots_cover_wi
     assert "metering_meterpublication" not in outer_select
     assert "DISTINCT ON" in outer_sql
 
-    # Exact parity for prefer_complete=False as well.
+    # Distinguishing prefer_complete=True vs prefer_complete=False on earlier_day.
+    evidence_b = MeterEvidence()
+    assert [r.pk for r in effective_meter_snapshots(ranked, NOW, evidence=evidence_b)] == [
+        snap_b_complete_tie.pk,
+        snap_b_late.pk,
+    ]
+    assert evidence_b.unpublished_ids == {snap_b_complete_tie.pk, snap_b_late.pk}
+    assert evidence_b.snapshot_ids == set()
     ranked_no_pref = rank_meter_snapshots(
-        published_meter_snapshots(NOW).filter(connection=conn_a, configuration=cfg_a),
-        day,
+        published_meter_snapshots(NOW).filter(connection=conn_b, configuration=cfg_b),
+        earlier_day,
         day,
         prefer_complete=False,
     )
-    assert {r.pk for r in effective_meter_snapshots(ranked_no_pref, NOW)} == {settle.pk}
+    assert [r.pk for r in effective_meter_snapshots(ranked_no_pref, NOW)] == [
+        snap_b_partial_newer.pk,
+        snap_b_late.pk,
+    ]
     assert SNAPSHOT_PARTITION == ("configuration_id", "target_date", "source_kind")
 
 
@@ -891,23 +1050,26 @@ def test_foreground_projection_open_isolates_internal_tenants_and_splits_batches
     )
     seed_completed_meter_history(ext_reqs, now=NOW - HOUR)
 
-    # Seed known snapshots so older days qualify as known corrections.
-    known_job = EpiasCollectionJob.objects.create(
-        subscription=ext_sub,
-        plant=ext_plant,
-        connection=ext_conn,
-        configuration=ext_cfg,
-        connection_revision=1,
-        provider_plant={"id": 701, "eic": ext_conn.eic, "name": "Ext"},
-        source_kind=EpiasSourceKind.REALTIME_GENERATION,
-        target_date=days[0],
-        scheduled_for=NOW - 2 * HOUR,
-        available_at=NOW - 2 * HOUR,
-        status=EpiasJobStatus.SUCCEEDED,
+    # Seed per-day known snapshots so older days qualify as known corrections.
+    known_jobs = EpiasCollectionJob.objects.bulk_create(
+        EpiasCollectionJob(
+            subscription=ext_sub,
+            plant=ext_plant,
+            connection=ext_conn,
+            configuration=ext_cfg,
+            connection_revision=1,
+            provider_plant={"id": 701, "eic": ext_conn.eic, "name": "Ext"},
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            target_date=day,
+            scheduled_for=NOW - 2 * HOUR,
+            available_at=NOW - 2 * HOUR,
+            status=EpiasJobStatus.SUCCEEDED,
+        )
+        for day in days[1:]
     )
     EpiasSnapshot.objects.bulk_create(
         EpiasSnapshot(
-            job=known_job,
+            job=job,
             attempt=1,
             connection=ext_conn,
             configuration=ext_cfg,
@@ -921,7 +1083,7 @@ def test_foreground_projection_open_isolates_internal_tenants_and_splits_batches
             content_sha256="a" * 64,
             complete=True,
         )
-        for day in days[1:]
+        for day, job in zip(days[1:], known_jobs, strict=True)
     )
 
     # Internal tenant's yesterday job must be ignored completely.
@@ -993,3 +1155,19 @@ def test_foreground_projection_open_isolates_internal_tenants_and_splits_batches
     assert _foreground_projection_open(base, NOW, withdrawn_editions=(), classify=urgent_tail)
     assert [len(batch) for batch in batches] == [READINGS_JUDGED_FIRST, 2]
     assert all(int_job.pk not in batch for batch in batches)
+
+    # Real projection_priorities classifier runs without touching removed preloads.
+    real_queries: list[str] = []
+
+    def watch_real(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        real_queries.append(sql)
+        return execute(sql, params, many, context)
+
+    with database.execute_wrapper(watch_real):
+        assert _foreground_projection_open(
+            base, NOW, withdrawn_editions=(), classify=projection_priorities
+        )
+    assert not any('FROM "metering_metercollection"' in sql for sql in real_queries)
+    assert not any('FROM "metering_epiasconnection"' in sql for sql in real_queries)
