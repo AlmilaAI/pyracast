@@ -4,16 +4,21 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID
 
-from django.db import OperationalError, transaction
+from django.db import DatabaseError, OperationalError, transaction
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
-from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE
+from pyracast.background.claims import claim_unless_contended, is_lock_contention
+from pyracast.background.deadlines import (
+    DATABASE_LOCK_SECONDS,
+    DATABASE_STATEMENT_SECONDS,
+    LEASE,
+    TIME_LIMIT,
+)
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
@@ -80,6 +85,7 @@ from .retrospective_swap import (
 from .runtime import lock_plant_for_forecast, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
+_FINISH_RETRY_DELAYS = (0.25, 1.0)
 
 
 @dataclass(frozen=True)
@@ -201,14 +207,22 @@ class UnitScope:
     tenant_id: int
     forget_mails: ForgetMails = no_mails
 
-    def lock(self) -> RetrospectiveUnit | None:
-        plant = lock_plant_for_forecast(self.tenant_id, self.region_id, self.plant_id)
+    def lock(self, *, nowait: bool = False) -> RetrospectiveUnit | None:
+        plant = lock_plant_for_forecast(
+            self.tenant_id, self.region_id, self.plant_id, nowait=nowait
+        )
         if plant is None or plant.region.status != RegionStatus.APPROVED:
             return None
-        unit = RetrospectiveUnit.objects.select_for_update().filter(pk=self.unit_id).first()
+        unit = (
+            RetrospectiveUnit.objects.select_for_update(nowait=nowait)
+            .filter(pk=self.unit_id)
+            .first()
+        )
         if unit is None:
             return None
-        request = RetrospectiveRequest.objects.select_for_update().get(pk=self.request_id)
+        request = RetrospectiveRequest.objects.select_for_update(nowait=nowait).get(
+            pk=self.request_id
+        )
         if request.status != RequestStatus.OPEN:
             return None
         request.plant = plant
@@ -221,6 +235,7 @@ class UnitLease:
     unit: RetrospectiveUnit
     token: UUID
     region_revision: int
+    expires_at: datetime
 
 
 def _present(unit: RetrospectiveUnit) -> SlotAssessment:
@@ -369,7 +384,12 @@ def _claim(scope: UnitScope) -> UnitLease | None:
             is_internal=tenant.is_internal,
             now=now,
         )
-        return UnitLease(unit, token, unit.request.plant.region.revision)
+        return UnitLease(
+            unit,
+            token,
+            unit.request.plant.region.revision,
+            cast(datetime, unit.lease_expires_at),
+        )
 
 
 def _retry(unit: RetrospectiveUnit, at: datetime) -> None:
@@ -477,63 +497,220 @@ def _withdrawn_inputs(unit: RetrospectiveUnit, row: MethodIssue, now: datetime) 
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Contended:
+    error_type: str
+
+
+def _finish_locked(
+    unit: RetrospectiveUnit,
+    lease: UnitLease,
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    now: datetime,
+    forget_mails: ForgetMails,
+) -> None:
+    creating = unit.replaces_issue_id is None
+    exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
+    if creating and (present := _present(unit)).state != SlotState.ABSENT:
+        _stop(unit, now, present, (UnitOutcome.ALREADY_THERE, ""), forget_mails)
+    elif creating and unit.request.plant.region.revision != lease.region_revision:
+        # A location change voids the result without spending the attempt.
+        unit.attempts -= 1
+        _retry(unit, now)
+    elif isinstance(result, RetrospectiveResult) and (exhausted or not result.is_fault):
+        if result.reason is None and result.rows and _withdrawn_inputs(unit, result.rows[0], now):
+            _done(
+                unit,
+                now,
+                UnitOutcome.NOT_COMPUTED,
+                RetrospectiveRefusalReason.SUPERSEDED_INPUTS,
+            )
+        elif not creating:
+            _finish_replacement(unit, lease, now, result, forget_mails)
+        elif (
+            result.reason is None
+            and len(result.rows) == 1
+            and result.rows[0].version == present_version.PRESENT_VERSION
+        ):
+            _swap(unit, result.rows[0], forget_mails)
+            _done(unit, now, UnitOutcome.COMPUTED)
+        else:
+            refused = result.reason or MethodIssueStatus.METHOD_ERROR
+            if refused not in KEEPS_THE_DAY:
+                _discard_others(unit, forget_mails)
+            _done(unit, now, UnitOutcome.NOT_COMPUTED, refused)
+    elif exhausted:
+        _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
+    else:
+        retry_after = result.retry_after_seconds if isinstance(result, OpenMeteoError) else None
+        _retry(unit, next_retry_at(now, unit.attempts, retry_after))
+
+
+def _finish_once(
+    scope: UnitScope,
+    lease: UnitLease,
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    *,
+    nowait: bool,
+) -> Literal["finished", "ownership_lost"] | _Contended:
+    acquired = False
+    try:
+        with transaction.atomic():
+            unit = scope.lock(nowait=nowait)
+            acquired = True
+            now = timezone.now()
+            if unit is None or not owns(unit, lease.token, UnitStatus.RUNNING, now):
+                return "ownership_lost"
+            _finish_locked(unit, lease, result, now, scope.forget_mails)
+            return "finished"
+    except DatabaseError as error:
+        if acquired or not is_lock_contention(error):
+            raise
+        return _Contended(type(error.__cause__).__name__)
+
+
+def _finish_budget_seconds(
+    lease: UnitLease,
+    *,
+    monotonic: Callable[[], float],
+    deadline: float,
+) -> float:
+    actor_left = deadline - monotonic()
+    lease_left = (lease.expires_at - timezone.now()).total_seconds()
+    return min(actor_left, lease_left)
+
+
+def _refunds_attempt(
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    *,
+    exhausted: bool,
+) -> bool:
+    return isinstance(result, RetrospectiveResult) and (exhausted or not result.is_fault)
+
+
+def _defer_contended(
+    scope: UnitScope,
+    lease: UnitLease,
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    try:
+        with transaction.atomic():
+            unit = (
+                RetrospectiveUnit.objects.select_for_update(skip_locked=True)
+                .filter(pk=scope.unit_id)
+                .first()
+            )
+            if unit is None:
+                return (
+                    "lease_fallback"
+                    if RetrospectiveUnit.objects.filter(pk=scope.unit_id).exists()
+                    else "ownership_lost"
+                )
+            now = timezone.now()
+            if not owns(unit, lease.token, UnitStatus.RUNNING, now):
+                return "ownership_lost"
+            exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
+            if _refunds_attempt(result, exhausted=exhausted):
+                unit.attempts = max(0, unit.attempts - 1)
+                retry_at = next_retry_at(now, 0)
+            elif exhausted:
+                retry_at = next_retry_at(now, 0)
+            else:
+                retry_after = (
+                    result.retry_after_seconds if isinstance(result, OpenMeteoError) else None
+                )
+                retry_at = next_retry_at(now, unit.attempts, retry_after)
+            _retry(unit, retry_at)
+            return "deferred"
+    except DatabaseError as error:
+        if is_lock_contention(error):
+            return "lease_fallback"
+        raise
+
+
+def _finish_fallback(
+    scope: UnitScope,
+    lease: UnitLease,
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    *,
+    monotonic: Callable[[], float],
+    deadline: float,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    if lease.expires_at <= timezone.now():
+        return "ownership_lost"
+    if (
+        _finish_budget_seconds(lease, monotonic=monotonic, deadline=deadline)
+        <= DATABASE_LOCK_SECONDS
+    ):
+        return "lease_fallback"
+    return _defer_contended(scope, lease, result)
+
+
 def _finish(
     scope: UnitScope,
     lease: UnitLease,
     result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    *,
+    monotonic: Callable[[], float] = time.monotonic,
+    wait: Callable[[float], None] = time.sleep,
+    deadline: float,
 ) -> None:
-    with transaction.atomic():
-        unit = scope.lock()
-        now = timezone.now()
-        if unit is None or not owns(unit, lease.token, UnitStatus.RUNNING, now):
+    outcome = _finish_once(scope, lease, result, nowait=False)
+    if not isinstance(outcome, _Contended):
+        return
+    last_error = outcome.error_type
+    retries = 0
+    for delay in _FINISH_RETRY_DELAYS:
+        if (
+            _finish_budget_seconds(lease, monotonic=monotonic, deadline=deadline)
+            <= delay + DATABASE_STATEMENT_SECONDS
+        ):
+            break
+        wait(delay)
+        if (
+            _finish_budget_seconds(lease, monotonic=monotonic, deadline=deadline)
+            <= DATABASE_STATEMENT_SECONDS
+        ):
+            break
+        retries += 1
+        outcome = _finish_once(scope, lease, result, nowait=True)
+        if outcome == "finished":
+            logger.info(
+                "job_finish_recovered kind=retrospective job_id=%s error_type=%s retries=%s",
+                scope.unit_id,
+                last_error,
+                retries,
+            )
             return
-        creating = unit.replaces_issue_id is None
-        exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
-        if creating and (present := _present(unit)).state != SlotState.ABSENT:
-            _stop(unit, now, present, (UnitOutcome.ALREADY_THERE, ""), scope.forget_mails)
-        elif creating and unit.request.plant.region.revision != lease.region_revision:
-            # A location change voids the result without spending the attempt.
-            unit.attempts -= 1
-            _retry(unit, now)
-        elif isinstance(result, RetrospectiveResult) and (exhausted or not result.is_fault):
-            if (
-                result.reason is None
-                and result.rows
-                and _withdrawn_inputs(unit, result.rows[0], now)
-            ):
-                _done(
-                    unit,
-                    now,
-                    UnitOutcome.NOT_COMPUTED,
-                    RetrospectiveRefusalReason.SUPERSEDED_INPUTS,
-                )
-            elif not creating:
-                _finish_replacement(unit, lease, now, result, scope.forget_mails)
-            elif (
-                result.reason is None
-                and len(result.rows) == 1
-                and result.rows[0].version == present_version.PRESENT_VERSION
-            ):
-                _swap(unit, result.rows[0], scope.forget_mails)
-                _done(unit, now, UnitOutcome.COMPUTED)
-            else:
-                refused = result.reason or MethodIssueStatus.METHOD_ERROR
-                if refused not in KEEPS_THE_DAY:
-                    _discard_others(unit, scope.forget_mails)
-                _done(unit, now, UnitOutcome.NOT_COMPUTED, refused)
-        elif exhausted:
-            _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
-        else:
-            retry_after = result.retry_after_seconds if isinstance(result, OpenMeteoError) else None
-            _retry(unit, next_retry_at(now, unit.attempts, retry_after))
+        if outcome == "ownership_lost":
+            logger.warning(
+                "job_finish_contended kind=retrospective job_id=%s error_type=%s "
+                "retries=%s outcome=ownership_lost",
+                scope.unit_id,
+                last_error,
+                retries,
+            )
+            return
+        last_error = outcome.error_type
+    deferred = _finish_fallback(scope, lease, result, monotonic=monotonic, deadline=deadline)
+    logger.warning(
+        "job_finish_contended kind=retrospective job_id=%s error_type=%s retries=%s outcome=%s",
+        scope.unit_id,
+        last_error,
+        retries,
+        deferred,
+    )
 
 
 def deliver_retrospective_unit(
     unit_id: int,
     *,
     monotonic: Callable[[], float] = time.monotonic,
+    wait: Callable[[float], None] = time.sleep,
     forget_mails: ForgetMails = no_mails,
 ) -> None:
+    entered = monotonic()
+    deadline = entered + TIME_LIMIT.total_seconds()
     identity = (
         RetrospectiveUnit.objects.filter(pk=unit_id)
         .values_list(
@@ -576,4 +753,4 @@ def deliver_retrospective_unit(
             )
     except (OpenMeteoError, OperationalError) as error:
         result = error
-    _finish(scope, lease, result)
+    _finish(scope, lease, result, monotonic=monotonic, wait=wait, deadline=deadline)
