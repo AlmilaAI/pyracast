@@ -68,7 +68,13 @@ from pyracast.weather_centres.runs import (
     weathernext_runs,
 )
 from tests.support.centre_weather import keep
-from tests.support.clouded_morning import SITE, clouded_plant, share_of_light, updated
+from tests.support.clouded_morning import (
+    SITE,
+    clouded_environment,
+    clouded_plant,
+    share_of_light,
+    updated,
+)
 from tests.support.concurrency import committed_elsewhere, paused_in, short_lock_timeout
 from tests.support.delivery_health import health_count
 from tests.support.morning_history import (
@@ -116,6 +122,9 @@ def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
         return plant.pk
 
     pk = prepared("kept_past_issues", build)
+    # Re-apply per-test socket guard, mock transport, frozen clock and solar curve on every test,
+    # including cache hits where prepared() skips build().
+    clouded_environment(monkeypatch, settings)
     return Plant.objects.select_related("region__tenant", "current_configuration").get(pk=pk)
 
 

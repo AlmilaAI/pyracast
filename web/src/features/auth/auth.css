@@ -97,8 +97,11 @@
         right: var(--space-4);
         margin: 0;
     }
-    .auth-form-panel > .language-control select {
+    .auth-form-panel > .language-control .language-select {
         color: var(--cream);
+    }
+    .auth-form-panel > .language-control select {
+        color: inherit;
         background: var(--forest);
         border-color: var(--green-322-a22);
     }

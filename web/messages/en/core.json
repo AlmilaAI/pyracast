@@ -276,7 +276,8 @@
         "terms": "Terms",
         "privacy": "Privacy",
         "dataProcessing": "Data processing",
-        "contact": "Contact"
+        "contact": "Contact",
+        "quickSwitch": "Quick jump"
     },
     "Session": {
         "signingOut": "Signing out…",
@@ -597,6 +598,22 @@
         "RegimeWarning": {
             "aggregator_before_ten_years": "An unlicensed plant can join an aggregator's portfolio only after its ten-year purchase period ends.",
             "aggregator_over_100_mw": "If more than 100 MW of electrical installed power is in operation, a licensed plant cannot join an aggregator's portfolio."
+        }
+    },
+    "QuickSwitcher": {
+        "title": "Quick jump",
+        "searchLabel": "Jump to a plant, section or workspace",
+        "placeholder": "Search plant, EIC or workspace…",
+        "resultsLabel": "Matching destinations",
+        "close": "Close",
+        "loadingPlants": "Loading plants…",
+        "plantsFailed": "Could not load plants.",
+        "noMatches": "No matching plant or workspace.",
+        "groups": {
+            "plants": "Plants",
+            "sections": "This plant",
+            "pages": "Workspace",
+            "workspaces": "Other workspaces"
         }
     }
 }

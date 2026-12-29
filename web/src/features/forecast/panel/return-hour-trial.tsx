@@ -74,15 +74,19 @@ function trialView(
     };
 }
 
-export function useReturnHourTrial({
+function useReturnHourTrial({
     forecast,
     issued,
     resolutionMinutes,
+    retired: externalRetired = false,
+    onRetire,
     onRefresh,
 }: {
     forecast: Forecast;
     issued: boolean;
     resolutionMinutes: 15 | 60;
+    retired?: boolean;
+    onRetire?: () => void;
     onRefresh?: () => void;
 }) {
     const queryClient = useQueryClient();
@@ -95,9 +99,18 @@ export function useReturnHourTrial({
         choices: string[] | null;
     } | null>(null);
     const [retiredScope, setRetiredScope] = useState<string | null>(null);
+    const [ackedExternalRetired, setAckedExternalRetired] = useState<
+        string | null
+    >(null);
     if (picked && picked.key !== scopeKey) setPicked(null);
     if (retiredScope && retiredScope !== scopeKey) setRetiredScope(null);
-    const retired = retiredScope === scopeKey;
+    if (!externalRetired && ackedExternalRetired !== null) {
+        setAckedExternalRetired(null);
+    } else if (externalRetired && ackedExternalRetired !== scopeKey) {
+        setAckedExternalRetired(scopeKey);
+        if (picked?.key === scopeKey) setPicked(null);
+    }
+    const retired = externalRetired || retiredScope === scopeKey;
     const open = Boolean(allowed && picked?.key === scopeKey);
     const activeChoices = open && !retired ? (picked?.choices ?? null) : null;
     const returnAt = activeChoices?.length
@@ -114,10 +127,18 @@ export function useReturnHourTrial({
     }, [scopeKey]);
 
     const queryKey = ["return-hours", owner, plantId, forecast.date, stamp];
+    useEffect(() => {
+        if (!externalRetired) return;
+        queryClient.removeQueries({
+            queryKey: ["return-hours", owner, plantId, forecast.date, stamp],
+        });
+    }, [externalRetired, queryClient, owner, plantId, forecast.date, stamp]);
+
     const retire = () => {
         queryClient.removeQueries({ queryKey });
         if (currentScope.current !== scopeKey) return false;
         setRetiredScope(scopeKey);
+        onRetire?.();
         setPicked((prev) => (prev?.key === scopeKey ? null : prev));
         return true;
     };
@@ -177,7 +198,57 @@ export function useReturnHourTrial({
     };
 }
 
-export function ReturnHourTrial({
+export type ReturnHourTrialSnapshot = {
+    scopeKey: string;
+    data: ReturnHourTrialData | null;
+    pending: boolean;
+};
+
+export function ReturnHourTrialSection({
+    forecast,
+    resolutionMinutes,
+    refreshing = false,
+    retired = false,
+    onRetire,
+    onRefresh,
+    onSnapshot,
+}: {
+    forecast: Forecast;
+    resolutionMinutes: 15 | 60;
+    refreshing?: boolean;
+    retired?: boolean;
+    onRetire?: () => void;
+    onRefresh?: () => void;
+    onSnapshot: (snapshot: ReturnHourTrialSnapshot) => void;
+}) {
+    const plant = useExportPlant();
+    const plantId = forecast.plant_id ?? plant.id;
+    const { scopeKey } = trialScope(forecast, plantId, true);
+    const trial = useReturnHourTrial({
+        forecast,
+        issued: true,
+        resolutionMinutes,
+        retired,
+        onRetire,
+        onRefresh,
+    });
+    useEffect(() => {
+        onSnapshot({
+            scopeKey,
+            data: trial.data,
+            pending: trial.pending,
+        });
+    }, [scopeKey, trial.data, trial.pending, onSnapshot]);
+    return (
+        <ReturnHourTrial
+            {...trial}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+        />
+    );
+}
+
+function ReturnHourTrial({
     open,
     retired,
     refreshing = false,
