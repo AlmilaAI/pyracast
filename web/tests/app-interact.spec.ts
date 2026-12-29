@@ -1094,14 +1094,20 @@ test("reduced motion disables skeleton shimmer and dialog motion", async ({
     release();
     await expect(page.locator('[data-market-clock="ready"]')).toBeVisible();
 
-    // Also verify reduced-motion disables dialog transition and transform.
+    // Also verify reduced-motion disables dialog and backdrop transitions and transform.
     await page.keyboard.press("Control+k");
     const switcher = page.locator("dialog[data-quick-switcher]");
     await expect(switcher).toBeVisible();
     const motion = await switcher.evaluate((el) => {
         const s = getComputedStyle(el);
-        return { duration: s.transitionDuration, transform: s.transform };
+        const backdrop = getComputedStyle(el, "::backdrop");
+        return {
+            duration: s.transitionDuration,
+            transform: s.transform,
+            backdropDuration: backdrop.transitionDuration,
+        };
     });
     expect(motion.duration).toBe("0s");
     expect(motion.transform).toBe("none");
+    expect(motion.backdropDuration).toBe("0s");
 });

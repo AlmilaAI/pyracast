@@ -82,19 +82,25 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
             clear[index]!,
         ]);
 
-    const committedRef = useRef(series[0]![index]!);
-    const [wash, setWash] = useState<{
-        key: number;
-        dir: "up" | "down";
-    } | null>(null);
-    function triggerWash(nextValue: number) {
-        const prev = committedRef.current;
-        committedRef.current = nextValue;
-        if (Math.abs(nextValue - prev) < 0.05) return;
-        setWash((cur) => ({
-            key: (cur?.key ?? 0) + 1,
-            dir: nextValue > prev ? "up" : "down",
-        }));
+    const current = series[0]![index]!;
+    const dragBaselineRef = useRef<number | null>(null);
+    const [wash, setWash] = useState({ id: 0, active: false });
+    function triggerWash(nextValue: number, previous: number) {
+        dragBaselineRef.current = null;
+        if (Math.abs(nextValue - previous) < 0.05) return;
+        if (
+            typeof window !== "undefined" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ) {
+            setWash((cur) => (cur.active ? { ...cur, active: false } : cur));
+            return;
+        }
+        setWash((cur) => ({ id: cur.id + 1, active: true }));
+    }
+    function clearWash(id: number) {
+        setWash((cur) =>
+            cur.id === id && cur.active ? { ...cur, active: false } : cur,
+        );
     }
 
     return (
@@ -109,7 +115,7 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             aria-pressed={i === scenario}
                             onClick={() => {
                                 select(i);
-                                triggerWash(cases[i]![0]![index]!);
+                                triggerWash(cases[i]![0]![index]!, current);
                             }}
                         >
                             {day}
@@ -173,8 +179,22 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                                     .join(", ")
                             }
                             onChange={inspect}
+                            onStart={() => {
+                                dragBaselineRef.current ??= current;
+                                setWash((cur) =>
+                                    cur.active
+                                        ? { ...cur, active: false }
+                                        : cur,
+                                );
+                            }}
+                            onCancel={() => {
+                                dragBaselineRef.current = null;
+                            }}
                             onCommit={(committed) =>
-                                triggerWash(series[0]![committed]!)
+                                triggerWash(
+                                    series[0]![committed]!,
+                                    dragBaselineRef.current ?? current,
+                                )
                             }
                             onPointerMove={(e) => {
                                 if (e.pointerType !== "mouse" || e.buttons)
@@ -212,12 +232,14 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             <div key={label}>
                                 <dt>{label}</dt>
                                 <dd className="solar-figure-wrap">
-                                    {i === 0 && wash && (
+                                    {i === 0 && wash.active && (
                                         <span
-                                            key={wash.key}
+                                            key={wash.id}
                                             aria-hidden="true"
                                             className="solar-settle-wash"
-                                            data-dir={wash.dir}
+                                            onAnimationEnd={() =>
+                                                clearWash(wash.id)
+                                            }
                                         />
                                     )}
                                     <span className="figure">

@@ -53,33 +53,52 @@ export function DayAxis({
             maximumFractionDigits: digits,
         });
     const dark = day.hours[hour]![mode] === 0;
-    const past = minute >= 720;
-    const total = (past ? tomorrow : today).hours.reduce(
-        (sum, value) => sum + value[mode],
-        0,
-    );
-    const currentValue = dark ? total : day.hours[hour]![mode];
-    const reading = dark
-        ? (past ? (tr ? "Yarın " : "Tomorrow ") : tr ? "Bugün " : "Today ") +
-          format(total, 1) +
-          " MWh"
-        : format(day.hours[hour]![mode], 2) + " MWh";
-
-    const committedValueRef = useRef(currentValue);
-    const [wash, setWash] = useState<{
-        key: number;
-        dir: "up" | "down";
-    } | null>(null);
-    function triggerWash(
-        nextValue: number,
-        previous = committedValueRef.current,
+    function readingFor(
+        sourceDay: SolarDay,
+        atMinute: number,
+        forMode: "fixed" | "tracker",
     ) {
-        committedValueRef.current = nextValue;
-        if (Math.abs(nextValue - previous) < 0.005) return;
-        setWash((prev) => ({
-            key: (prev?.key ?? 0) + 1,
-            dir: nextValue > previous ? "up" : "down",
-        }));
+        const h = Math.floor(atMinute / 60);
+        if (sourceDay.hours[h]![forMode] === 0) {
+            const isPast = atMinute >= 720;
+            const dayTotal = (isPast ? tomorrow : today).hours.reduce(
+                (sum, value) => sum + value[forMode],
+                0,
+            );
+            return (
+                (isPast
+                    ? tr
+                        ? "Yarın "
+                        : "Tomorrow "
+                    : tr
+                      ? "Bugün "
+                      : "Today ") +
+                format(dayTotal, 1) +
+                " MWh"
+            );
+        }
+        return format(sourceDay.hours[h]![forMode], 2) + " MWh";
+    }
+    const reading = readingFor(day, minute, mode);
+
+    const dragBaselineRef = useRef<string | null>(null);
+    const [wash, setWash] = useState({ id: 0, active: false });
+    function triggerWash(nextReading: string, previous: string) {
+        dragBaselineRef.current = null;
+        if (nextReading === previous) return;
+        if (
+            typeof window !== "undefined" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ) {
+            setWash((cur) => (cur.active ? { ...cur, active: false } : cur));
+            return;
+        }
+        setWash((cur) => ({ id: cur.id + 1, active: true }));
+    }
+    function clearWash(id: number) {
+        setWash((cur) =>
+            cur.id === id && cur.active ? { ...cur, active: false } : cur,
+        );
     }
 
     const percent = (value: number) => timelineScale(value) + "%";
@@ -105,13 +124,8 @@ export function DayAxis({
     function handleCommit(value: number, via: CommitSource) {
         const snapped = via === "pointer" ? softSnapGate(value, turkey) : value;
         if (snapped !== value) seek(snapped);
-        const h = Math.floor(snapped / 60);
-        const isDark = day.hours[h]![mode] === 0;
-        const nextTotal = (snapped >= 720 ? tomorrow : today).hours.reduce(
-            (sum, item) => sum + item[mode],
-            0,
-        );
-        triggerWash(isDark ? nextTotal : day.hours[h]![mode]);
+        const previous = dragBaselineRef.current ?? reading;
+        triggerWash(readingFor(day, snapped, mode), previous);
     }
 
     return (
@@ -129,14 +143,9 @@ export function DayAxis({
                         aria-pressed={live}
                         onClick={() => {
                             seek(null);
-                            const h = Math.floor(liveMinute / 60);
-                            const isDark = today.hours[h]![mode] === 0;
-                            const nextTotal = (
-                                liveMinute >= 720 ? tomorrow : today
-                            ).hours.reduce((sum, item) => sum + item[mode], 0);
                             triggerWash(
-                                isDark ? nextTotal : today.hours[h]![mode],
-                                currentValue,
+                                readingFor(today, liveMinute, mode),
+                                reading,
                             );
                         }}
                     >
@@ -226,6 +235,15 @@ export function DayAxis({
                         value={minute}
                         valueText={time + ", " + reading}
                         onChange={seek}
+                        onStart={() => {
+                            dragBaselineRef.current ??= reading;
+                            setWash((cur) =>
+                                cur.active ? { ...cur, active: false } : cur,
+                            );
+                        }}
+                        onCancel={() => {
+                            dragBaselineRef.current = null;
+                        }}
                         onCommit={handleCommit}
                     />
                     <div aria-hidden="true" className={styles.hours}>
@@ -251,12 +269,12 @@ export function DayAxis({
                             : "Example: 10 MW, clear sky"}
                     </small>
                     <strong className="solar-figure-wrap">
-                        {wash && (
+                        {wash.active && (
                             <span
-                                key={wash.key}
+                                key={wash.id}
                                 aria-hidden="true"
                                 className="solar-settle-wash"
-                                data-dir={wash.dir}
+                                onAnimationEnd={() => clearWash(wash.id)}
                             />
                         )}
                         <span className="figure">{reading}</span>
@@ -275,20 +293,13 @@ export function DayAxis({
                             aria-pressed={value === tracker}
                             onClick={() => {
                                 setTracker(value);
-                                const nextMode = value ? "tracker" : "fixed";
-                                const nextDark =
-                                    day.hours[hour]![nextMode] === 0;
-                                const nextTotal = (
-                                    past ? tomorrow : today
-                                ).hours.reduce(
-                                    (sum, item) => sum + item[nextMode],
-                                    0,
-                                );
                                 triggerWash(
-                                    nextDark
-                                        ? nextTotal
-                                        : day.hours[hour]![nextMode],
-                                    currentValue,
+                                    readingFor(
+                                        day,
+                                        minute,
+                                        value ? "tracker" : "fixed",
+                                    ),
+                                    reading,
                                 );
                             }}
                         >

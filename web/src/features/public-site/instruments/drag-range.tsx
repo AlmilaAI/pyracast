@@ -51,6 +51,8 @@ export function DragRange({
     disabled,
     onChange,
     onCommit,
+    onStart,
+    onCancel,
     onPointerMove: onMove,
     className,
 }: {
@@ -65,6 +67,8 @@ export function DragRange({
     disabled?: boolean;
     onChange: (value: number) => void;
     onCommit?: (value: number, via: CommitSource) => void;
+    onStart?: () => void;
+    onCancel?: () => void;
     onPointerMove?: (event: PointerEvent<HTMLInputElement>) => void;
     className?: string;
 }) {
@@ -95,6 +99,7 @@ export function DragRange({
             onChange(pend);
         }
         if (flush && via) onCommit?.(s.v, via);
+        else if (!flush) onCancel?.();
     };
 
     const poison = () => {
@@ -193,6 +198,7 @@ export function DragRange({
                     e.pointerType === "touch"
                         ? { id: e.pointerId, x: e.clientX, y: e.clientY, m: 0 }
                         : null;
+                onStart?.();
                 watchWindow();
             }}
             onPointerMove={(e: PointerEvent<HTMLInputElement>) => {
@@ -218,6 +224,7 @@ export function DragRange({
             onBlur={() => end(false)}
             onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
                 if (e.key !== "Tab") {
+                    if (!e.repeat) onStart?.();
                     ref.current.aborted = false;
                     ref.current.v = value;
                     lock(e.currentTarget);

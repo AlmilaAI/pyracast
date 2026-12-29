@@ -54,6 +54,15 @@ export function Eu15Page() {
                     data-instrument-page=""
                     style={eu15Colours as CSSProperties}
                 >
+                    <link
+                        rel="stylesheet"
+                        href={
+                            "/solar/guides.css?v=" +
+                            (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
+                        }
+                        precedence="default"
+                    />
+                    <div data-guide-progress="" aria-hidden="true" />
                     <nav className={styles.bar} aria-label="Page navigation">
                         <a href={publicPath("en", "home")}>← Back to home</a>
                         <details>

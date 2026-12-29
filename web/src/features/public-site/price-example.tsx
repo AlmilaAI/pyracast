@@ -26,14 +26,44 @@ const pct = (value: number) => value * 100 + "%";
 
 export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
     const [scenario, choose] = useState<Scenario>("short");
+    const [kupstWash, setKupstWash] = useState({ id: 0, active: false });
     const result = comparison(day, scenario);
     const { rows } = result;
     const { scale } = day;
     const fault = scenario === "fault" || scenario === "revised";
+    function clearKupstWash(id: number) {
+        setKupstWash((current) =>
+            current.id === id && current.active
+                ? { ...current, active: false }
+                : current,
+        );
+    }
+    function selectOption(next: Scenario) {
+        if (next === "fault" && fault) return;
+        setKupstWash((current) =>
+            current.active ? { ...current, active: false } : current,
+        );
+        choose(next);
+    }
+    function selectPlan(next: Scenario) {
+        if (next === scenario) return;
+        choose(next);
+        if (
+            typeof window !== "undefined" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ) {
+            setKupstWash((current) =>
+                current.active ? { ...current, active: false } : current,
+            );
+            return;
+        }
+        setKupstWash((current) => ({ id: current.id + 1, active: true }));
+    }
     function choices(
         name: string,
         items: typeof options | typeof plans,
         selected: Scenario,
+        onSelect: (id: Scenario) => void,
     ) {
         return (
             <CaseChips
@@ -41,7 +71,7 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                 label={name}
                 cases={items.map(([id, label]) => ({ id, label }))}
                 selected={selected}
-                onSelect={choose}
+                onSelect={onSelect}
             />
         );
     }
@@ -88,7 +118,19 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                                 Dengesizlik{" "}
                                 <strong>{lira.format(result.loss)} TL</strong>,
                                 KÜPST{" "}
-                                <strong>{lira.format(result.charge)} TL</strong>{" "}
+                                <strong className="solar-figure-wrap">
+                                    {kupstWash.active && (
+                                        <span
+                                            key={kupstWash.id}
+                                            aria-hidden="true"
+                                            className="solar-settle-wash"
+                                            onAnimationEnd={() =>
+                                                clearKupstWash(kupstWash.id)
+                                            }
+                                        />
+                                    )}
+                                    {lira.format(result.charge)} TL
+                                </strong>{" "}
                                 tuttu.
                             </>
                         )}
@@ -99,11 +141,17 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                         "Üretim senaryosu",
                         options,
                         fault ? "fault" : scenario,
+                        selectOption,
                     )}
                     {fault && (
                         <>
                             <small aria-hidden="true">Arıza sonrası plan</small>
-                            {choices("Arıza sonrası plan", plans, scenario)}
+                            {choices(
+                                "Arıza sonrası plan",
+                                plans,
+                                scenario,
+                                selectPlan,
+                            )}
                         </>
                     )}
                     <div className="solar-price-legend" aria-hidden="true">
