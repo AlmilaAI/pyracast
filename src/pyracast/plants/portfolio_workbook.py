@@ -83,7 +83,7 @@ def _effect_label(effect: str) -> str:
     labels: dict[str, str] = {
         "plant_stopped": _("Full outage"),
         "stations_out": _("Inverter stations out"),
-        "less_dc": _("Less panel capacity in service"),
+        "reduced_capacity": _("Less panel capacity in service"),
         "grid_limit": _("Grid limit"),
         "unknown": _("Effect unknown"),
     }
@@ -104,13 +104,56 @@ def _complete_and_known_total(
     return complete_sum, known_sum
 
 
-def _known_impact_total(plants: Sequence[PortfolioPlantForecast]) -> float | None:
-    impacts = [
+def _complete_and_known_impact(
+    plants: Sequence[PortfolioPlantForecast],
+) -> tuple[float | None, float | None, int, int]:
+    if not plants:
+        return None, None, 0, 0
+    affected = [plant for plant in plants if plant.outage_status is not PortfolioOutageStatus.NONE]
+    if not affected:
+        return 0.0, 0.0, 0, 0
+    complete_values = [
         plant.daily_outage_impact_mwh
-        for plant in plants
+        for plant in affected
         if plant.daily_outage_impact_mwh is not None
     ]
-    return fsum(impacts) if impacts else None
+    partial_values = [
+        value
+        for plant in affected
+        if (
+            value := (
+                plant.daily_outage_impact_mwh
+                if plant.daily_outage_impact_mwh is not None
+                else plant.known_outage_impact_mwh
+            )
+        )
+        is not None
+    ]
+    complete_sum = fsum(complete_values) if len(complete_values) == len(affected) else None
+    known_sum = fsum(partial_values) if partial_values else None
+    return complete_sum, known_sum, len(complete_values), len(affected)
+
+
+def _hourly_complete_impact(
+    subset: Sequence[PortfolioPlantForecast], start_utc: datetime
+) -> float | None:
+    if not subset:
+        return None
+    affected = False
+    impacts: list[float] = []
+    for plant in subset:
+        hour = plant.hours.get(start_utc)
+        if hour is None:
+            if plant.outage_status is not PortfolioOutageStatus.NONE:
+                return None
+            continue
+        if hour.outage_status is PortfolioOutageStatus.NONE:
+            continue
+        affected = True
+        if hour.outage_impact_mwh is None:
+            return None
+        impacts.append(hour.outage_impact_mwh)
+    return fsum(impacts) if affected else 0.0
 
 
 def _hourly_summary_row(
@@ -126,12 +169,6 @@ def _hourly_summary_row(
         for plant in expected
         if (hour := plant.hours.get(start_utc)) is not None and hour.forecast_mwh is not None
     ]
-    impacts = [
-        hour.outage_impact_mwh
-        for plant in expected
-        if (hour := plant.hours.get(start_utc)) is not None and hour.outage_impact_mwh is not None
-    ]
-    impact_cell = number(fsum(impacts), decimals=_MWH_DECIMALS) if impacts else number(None)
     coverage_cell = text(f"{len(complete)} / {len(expected)}")
     local_start = start_utc.astimezone(zone)
     if not mixed_basis:
@@ -140,15 +177,18 @@ def _hourly_summary_row(
             if expected and len(complete) == len(expected)
             else None
         )
+        impact = _hourly_complete_impact(expected, start_utc)
         return (
             clock_time(local_start.time()),
             number(total, decimals=_MWH_DECIMALS),
-            impact_cell,
+            number(impact, decimals=_MWH_DECIMALS),
             coverage_cell,
         )
 
-    def basis_sum(basis: MeasurementBasis) -> float | None:
-        subset = [plant for plant in expected if plant.measurement_basis is basis]
+    def basis_subset(basis: MeasurementBasis) -> list[PortfolioPlantForecast]:
+        return [plant for plant in expected if plant.measurement_basis is basis]
+
+    def basis_sum(subset: Sequence[PortfolioPlantForecast]) -> float | None:
         if not subset:
             return None
         present = [
@@ -160,11 +200,14 @@ def _hourly_summary_row(
             return None
         return fsum(value for value in present if value is not None)
 
+    net_subset = basis_subset(MeasurementBasis.NET_EXPORT)
+    ac_subset = basis_subset(MeasurementBasis.AC_GENERATION)
     return (
         clock_time(local_start.time()),
-        number(basis_sum(MeasurementBasis.NET_EXPORT), decimals=_MWH_DECIMALS),
-        number(basis_sum(MeasurementBasis.AC_GENERATION), decimals=_MWH_DECIMALS),
-        impact_cell,
+        number(basis_sum(net_subset), decimals=_MWH_DECIMALS),
+        number(basis_sum(ac_subset), decimals=_MWH_DECIMALS),
+        number(_hourly_complete_impact(net_subset, start_utc), decimals=_MWH_DECIMALS),
+        number(_hourly_complete_impact(ac_subset, start_utc), decimals=_MWH_DECIMALS),
         coverage_cell,
     )
 
@@ -235,27 +278,76 @@ def _summary_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> FactsSheet:
                     number(known_total, decimals=_MWH_DECIMALS),
                 )
             )
+        complete_impact, known_impact, impact_known_count, impact_affected_count = (
+            _complete_and_known_impact(plants)
+        )
+        facts.append(
+            FactRow(_("Outage loss (MWh)"), number(complete_impact, decimals=_MWH_DECIMALS))
+        )
+        if complete_impact is None and known_impact is not None:
+            facts.append(
+                FactRow(
+                    _("Known outage loss subtotal (MWh)"),
+                    number(known_impact, decimals=_MWH_DECIMALS),
+                )
+            )
+        if impact_affected_count > 0 and impact_known_count < impact_affected_count:
+            facts.append(
+                FactRow(
+                    _("Outage loss coverage"),
+                    text(f"{impact_known_count} / {impact_affected_count}"),
+                )
+            )
     else:
-        for basis, label in (
-            (MeasurementBasis.NET_EXPORT, _("Grid export (MWh)")),
-            (MeasurementBasis.AC_GENERATION, _("Inverter output (MWh)")),
+        for basis, forecast_label, loss_label, known_loss_label, coverage_label in (
+            (
+                MeasurementBasis.NET_EXPORT,
+                _("Grid export (MWh)"),
+                _("Grid export outage loss (MWh)"),
+                _("Known grid export outage loss (MWh)"),
+                _("Grid export outage loss coverage"),
+            ),
+            (
+                MeasurementBasis.AC_GENERATION,
+                _("Inverter output (MWh)"),
+                _("Inverter output outage loss (MWh)"),
+                _("Known inverter output outage loss (MWh)"),
+                _("Inverter output outage loss coverage"),
+            ),
         ):
             subset = [plant for plant in plants if plant.measurement_basis is basis]
             complete_total, _known = _complete_and_known_total(subset)
-            facts.append(FactRow(label, number(complete_total, decimals=_MWH_DECIMALS)))
-    facts.append(
-        FactRow(
-            _("Outage loss (MWh)"),
-            number(_known_impact_total(plants), decimals=_MWH_DECIMALS),
-        )
-    )
+            facts.append(FactRow(forecast_label, number(complete_total, decimals=_MWH_DECIMALS)))
+            complete_impact, known_impact, impact_known_count, impact_affected_count = (
+                _complete_and_known_impact(subset)
+            )
+            facts.append(FactRow(loss_label, number(complete_impact, decimals=_MWH_DECIMALS)))
+            if complete_impact is None and known_impact is not None:
+                facts.append(
+                    FactRow(
+                        known_loss_label,
+                        number(known_impact, decimals=_MWH_DECIMALS),
+                    )
+                )
+            if impact_affected_count > 0 and impact_known_count < impact_affected_count:
+                facts.append(
+                    FactRow(
+                        coverage_label,
+                        text(f"{impact_known_count} / {impact_affected_count}"),
+                    )
+                )
 
     hourly_columns = (
         (
             Column(_("Start"), ColumnKind.TIME),
             Column(_("Grid export (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
             Column(_("Inverter output (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
-            Column(_("Outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
+            Column(_("Grid export outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
+            Column(
+                _("Inverter output outage loss (MWh)"),
+                ColumnKind.NUMBER,
+                decimals=_MWH_DECIMALS,
+            ),
             Column(_("Plants included"), ColumnKind.TEXT),
         )
         if mixed_basis
@@ -358,6 +450,7 @@ def _import_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> TableSheet:
         Column(_("Measurement basis"), ColumnKind.TEXT),
         Column(_("Forecast (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
         Column(_("Forecast status"), ColumnKind.TEXT),
+        Column(_("Provisional"), ColumnKind.TEXT),
         Column(_("Outage status"), ColumnKind.TEXT),
         Column(_("Outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
     )
@@ -371,6 +464,7 @@ def _import_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> TableSheet:
             text(row.measurement_basis.value),
             number(row.forecast_mwh, decimals=_MWH_DECIMALS),
             text(row.status.value),
+            text("true" if row.provisional else "false"),
             text(row.outage_status.value),
             number(row.outage_impact_mwh, decimals=_MWH_DECIMALS),
         )

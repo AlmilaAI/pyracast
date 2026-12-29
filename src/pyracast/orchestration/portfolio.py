@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from math import fsum
 from typing import Any, cast
 
-from django.db.models import OuterRef, Q
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
@@ -17,20 +17,27 @@ from pyracast.accounts.models import Tenant
 from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents_from_revisions
+from pyracast.incidents.evidence import (
+    IncidentEvidence,
+    select_incidents_from_revisions,
+    select_pinned_incidents_from_revisions,
+)
 from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.forecast_update_scope import due_call_keys
 from pyracast.method_forecasts.other_figure import (
     current_outage_figure,
     forecast_under_outages,
 )
 from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
 from pyracast.plants.capacity import capacity_rows_subquery, with_latest_capacity
-from pyracast.plants.forecasting import stored_figure
+from pyracast.plants.day_overlays import answered_outages
+from pyracast.plants.forecasting import stored_figure, stored_instant
 from pyracast.plants.history import FORECAST_DAYS
 from pyracast.plants.incident_forecasts import KnownOutages
+from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import (
     call_key_tuple,
     issue_at_current_basis,
@@ -63,15 +70,22 @@ from pyracast.plants.portfolio_types import (
     PortfolioOutageStatus,
     PortfolioPlantForecast,
 )
+from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import clean_label
 from pyracast.regions.delivery import last_delivered_day
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 
-PORTFOLIO_SCHEMA_VERSION = "1"
+PORTFOLIO_SCHEMA_VERSION = "2"
+_HOUR = timedelta(hours=1)
 _ACTIVE_UPDATE_STATUSES = frozenset({ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING})
 _FAILED_UPDATE_STATUSES = frozenset(
-    {ForecastUpdateStatus.FAILED, ForecastUpdateStatus.REFUSED, ForecastUpdateStatus.RETRY}
+    {
+        ForecastUpdateStatus.FAILED,
+        ForecastUpdateStatus.REFUSED,
+        ForecastUpdateStatus.RETRY,
+        "unassessable",
+    }
 )
 
 
@@ -96,7 +110,7 @@ def _display_names(plants: Sequence[Plant]) -> dict[int, str]:
     counts: dict[str, int] = defaultdict(int)
     for label in base_labels.values():
         counts[label.casefold()] += 1
-    return {
+    candidates = {
         plant.pk: (
             f"{base_labels[plant.pk]} (#{plant.region_id})"
             if counts[base_labels[plant.pk].casefold()] > 1
@@ -104,14 +118,26 @@ def _display_names(plants: Sequence[Plant]) -> dict[int, str]:
         )
         for plant in plants
     }
+    final_counts: dict[str, int] = defaultdict(int)
+    for label in candidates.values():
+        final_counts[label.casefold()] += 1
+    resolved: dict[int, str] = {}
+    used: set[str] = set()
+    for plant in plants:
+        label = candidates[plant.pk]
+        if final_counts[label.casefold()] > 1 or label.casefold() in used:
+            label = f"{base_labels[plant.pk]} (#{plant.pk})"
+            if label.casefold() in used:
+                label = f"{base_labels[plant.pk]} [#{plant.pk}]"
+        used.add(label.casefold())
+        resolved[plant.pk] = label
+    return resolved
 
 
 def _batch_issues(
     plant_ids: Sequence[int],
     target_date: date,
     now: datetime,
-    *,
-    is_past: bool,
 ) -> dict[int, MethodIssue]:
     if not plant_ids:
         return {}
@@ -119,6 +145,7 @@ def _batch_issues(
         MethodIssue.objects.customer_visible()
         .filter(
             issue_at_current_basis(),
+            issue_at_current_location(),
             plant_id__in=plant_ids,
             origin=MethodIssueOrigin.LIVE,
             status=MethodIssueStatus.ISSUED,
@@ -129,8 +156,6 @@ def _batch_issues(
         .select_related("configuration", "capacity")
         .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
     )
-    if not is_past:
-        queryset = queryset.filter(issue_at_current_location())
     ordered = queryset.order_by(
         "plant_id", "-reference_at", "-slot_at", "-issued_at", "-pk"
     ).distinct("plant_id")
@@ -150,22 +175,89 @@ def _batch_versions(issue_ids: Sequence[int], now: datetime) -> dict[int, Method
 
 
 def _batch_revisions(
-    plant_ids: Sequence[int], now: datetime
+    plant_ids: Sequence[int], start: datetime, now: datetime
 ) -> dict[int, dict[int, tuple[IncidentRevision, ...]]]:
     if not plant_ids:
         return {}
-    rows = (
-        IncidentRevision.objects.filter(incident__plant_id__in=plant_ids, created_at__lte=now)
-        .select_related("incident")
-        .order_by("incident__plant_id", "incident_id", "revision")
+    known = Q(created_at__lte=now)
+    latest = (
+        IncidentRevision.objects.filter(known, incident_id=OuterRef("incident_id"))
+        .order_by("-revision")
+        .values("pk")[:1]
     )
-    grouped: dict[int, dict[int, list[IncidentRevision]]] = defaultdict(lambda: defaultdict(list))
+    retired = Q(revision=F("incident__revision")) & (
+        Q(incident__cancelled_at__isnull=False) | Q(incident__ends_at__lte=start)
+    )
+    rows = (
+        IncidentRevision.objects.filter(
+            known,
+            incident__plant_id__in=plant_ids,
+            pk=Subquery(latest),
+        )
+        .exclude(retired)
+        .select_related("incident")
+        .order_by("incident__plant_id", "incident_id")
+    )
+    grouped: dict[int, dict[int, tuple[IncidentRevision, ...]]] = defaultdict(dict)
     for row in rows:
-        grouped[row.incident.plant_id][row.incident_id].append(row)
-    return {
-        plant_id: {incident_id: tuple(revs) for incident_id, revs in by_incident.items()}
-        for plant_id, by_incident in grouped.items()
-    }
+        grouped[row.incident.plant_id][row.incident_id] = (row,)
+    return dict(grouped)
+
+
+def _source_counted_ids(source: MethodIssue | MethodIssueVersion) -> list[int]:
+    whole = source.stages.get("whole_plant") if isinstance(source.stages, dict) else None
+    if whole is not None:
+        return []
+    if isinstance(source, MethodIssueVersion):
+        raw: object = source.incident_revision_ids
+    else:
+        raw = (
+            source.inputs.get("incident_revision_ids") if isinstance(source.inputs, dict) else None
+        )
+    return [key for key in raw if isinstance(key, int)] if isinstance(raw, list) else []
+
+
+def _step_bounds(steps: object) -> tuple[datetime, datetime] | None:
+    if not isinstance(steps, list) or not steps:
+        return None
+    try:
+        start = stored_instant(steps[0]["start"])
+        end = stored_instant(steps[-1]["end"])
+    except LookupError, TypeError, ValueError, OverflowError:
+        return None
+    return (start, end) if start < end else None
+
+
+def _batch_counted_losses(
+    sources_by_plant: Sequence[tuple[int, MethodIssue | MethodIssueVersion]],
+) -> None:
+    held: list[tuple[int, MethodIssue | MethodIssueVersion, list[int]]] = []
+    for plant_id, source in sources_by_plant:
+        if hasattr(source, "counted_losses"):
+            continue
+        ids = _source_counted_ids(source)
+        if not ids:
+            vars(source)["counted_losses"] = ()
+            continue
+        held.append((plant_id, source, ids))
+    if not held:
+        return
+    plant_ids = {plant_id for plant_id, _, _ in held}
+    revision_ids = {rev_id for _, _, ids in held for rev_id in ids}
+    revisions_by_plant: dict[int, dict[int, IncidentRevision]] = defaultdict(dict)
+    for rev in IncidentRevision.objects.filter(
+        incident__plant_id__in=plant_ids, pk__in=revision_ids
+    ).select_related("incident"):
+        revisions_by_plant[rev.incident.plant_id][rev.pk] = rev
+    for plant_id, source, ids in held:
+        bounds = _step_bounds(source.steps)
+        vars(source)["counted_losses"] = (
+            ()
+            if bounds is None
+            else select_pinned_incidents_from_revisions(
+                revisions_by_plant.get(plant_id, {}), ids, bounds[0], bounds[1]
+            )
+        )
 
 
 def _batch_update_states(
@@ -184,7 +276,8 @@ def _batch_update_states(
 
 
 def _daylight_hours_from_windows(
-    intervals: Sequence[Mapping[str, Any]],
+    day_start: datetime,
+    day_end: datetime,
     windows: Sequence[Mapping[str, Any]],
 ) -> tuple[datetime, ...]:
     parsed_windows = [
@@ -197,11 +290,13 @@ def _daylight_hours_from_windows(
     if not parsed_windows:
         return ()
     hours: list[datetime] = []
-    for row in intervals:
-        start = datetime.fromisoformat(str(row["start"])).astimezone(UTC)
-        end = datetime.fromisoformat(str(row["end"])).astimezone(UTC)
-        if any(start < w_end and end > w_start for w_start, w_end in parsed_windows):
-            hours.append(start)
+    cursor = day_start.astimezone(UTC)
+    end_utc = day_end.astimezone(UTC)
+    while cursor < end_utc:
+        nxt = cursor + _HOUR
+        if any(cursor < w_end and nxt > w_start for w_start, w_end in parsed_windows):
+            hours.append(cursor)
+        cursor = nxt
     return tuple(hours)
 
 
@@ -214,7 +309,7 @@ def _solar_daylight_hours(target_date: date, config: PlantConfiguration) -> tupl
     cursor = day_start.astimezone(UTC)
     end_utc = day_end.astimezone(UTC)
     while cursor < end_utc:
-        nxt = cursor + timedelta(hours=1)
+        nxt = cursor + _HOUR
         if any(cursor < w_end and nxt > w_start for w_start, w_end in window.windows):
             hours.append(cursor)
         cursor = nxt
@@ -223,13 +318,18 @@ def _solar_daylight_hours(target_date: date, config: PlantConfiguration) -> tupl
 
 def _parse_hourly_energy(
     result: Mapping[str, Any],
-) -> dict[datetime, tuple[datetime, float | None]]:
+) -> tuple[dict[datetime, tuple[datetime, float | None]], set[datetime]]:
     parsed: dict[datetime, tuple[datetime, float | None]] = {}
+    invalid: set[datetime] = set()
     for row in cast(Sequence[Mapping[str, Any]], result.get("intervals") or ()):
         start = datetime.fromisoformat(str(row["start"])).astimezone(UTC)
         end = datetime.fromisoformat(str(row["end"])).astimezone(UTC)
+        if start in parsed or end - start != _HOUR or row.get("complete") is False:
+            invalid.add(start)
+            parsed[start] = (end, None)
+            continue
         parsed[start] = (end, stored_figure(row.get("energy_mwh")))
-    return parsed
+    return parsed, invalid
 
 
 def _without_outage_baseline(
@@ -272,7 +372,7 @@ def _without_outage_baseline(
 
 
 def _classify_outage_status(
-    known: KnownOutages, scenario: Mapping[str, Any] | None
+    known: KnownOutages, scenario: Mapping[str, Any] | None = None
 ) -> PortfolioOutageStatus:
     if (scenario is not None and scenario.get("status") == "unknown_impact") or any(
         row.effect_unknown for row in known.stops
@@ -322,6 +422,63 @@ def _known_outages_for_day(
     )
 
 
+def _missing_plant_forecast(
+    plant: Plant,
+    *,
+    display_name: str,
+    eic: str,
+    basis: MeasurementBasis,
+    target_date: date,
+    config: PlantConfiguration,
+    outage_status: PortfolioOutageStatus,
+    outage_details: tuple[PortfolioOutageDetail, ...],
+) -> PortfolioPlantForecast:
+    return PortfolioPlantForecast(
+        plant_id=plant.pk,
+        region_id=plant.region_id,
+        name=plant.name,
+        display_name=display_name,
+        eic=eic,
+        measurement_basis=basis,
+        status=PortfolioForecastStatus.MISSING,
+        outage_status=outage_status,
+        provisional=False,
+        issued_at=None,
+        daylight_hours=_solar_daylight_hours(target_date, config),
+        hours={},
+        daily_forecast_mwh=None,
+        daily_outage_impact_mwh=None,
+        known_outage_impact_mwh=None,
+        active_outages=outage_details,
+        issue_id=None,
+        version_id=None,
+    )
+
+
+def _resolve_update_status(
+    plant: Plant,
+    issue: MethodIssue,
+    *,
+    is_past: bool,
+    withheld: bool,
+    update_states: Mapping[tuple[int, datetime, datetime, str], str],
+    due_by_plant: Mapping[int, Mapping[tuple[datetime, datetime, str], str]],
+) -> PortfolioForecastStatus | None:
+    if is_past:
+        return PortfolioForecastStatus.UPDATING if withheld else None
+    call_key = call_key_tuple(issue, cast(PlantConfiguration, issue.configuration).timezone)
+    status = (
+        due_by_plant[plant.pk].get(call_key)
+        if plant.pk in due_by_plant
+        else update_states.get((plant.pk, *call_key))
+    )
+    if withheld or status in _ACTIVE_UPDATE_STATUSES:
+        return PortfolioForecastStatus.UPDATING
+    if status in _FAILED_UPDATE_STATUSES:
+        return PortfolioForecastStatus.UPDATE_FAILED
+    return None
+
+
 def _build_plant_forecast(
     plant: Plant,
     *,
@@ -331,32 +488,37 @@ def _build_plant_forecast(
     is_past: bool,
     issue: MethodIssue | None,
     version: MethodIssueVersion | None,
-    revisions: Mapping[int, tuple[IncidentRevision, ...]],
+    known: KnownOutages | None,
+    damaged: bool,
     update_states: Mapping[tuple[int, datetime, datetime, str], str],
+    due_by_plant: Mapping[int, Mapping[tuple[datetime, datetime, str], str]],
 ) -> PortfolioPlantForecast:
     config = cast(PlantConfiguration, plant.current_configuration)
     basis = MeasurementBasis(config.measurement_basis)
     eic = _verified_eic(plant)
     day_start, day_end = local_day_bounds(target_date, config.timezone)
-    known = _known_outages_for_day(revisions, day_start, day_end, now)
-    outage_details = _outage_details(plant.pk, display_name, known)
-    if issue is None:
-        return PortfolioPlantForecast(
-            plant_id=plant.pk,
-            region_id=plant.region_id,
-            name=plant.name,
+    if damaged or known is None:
+        return _missing_plant_forecast(
+            plant,
             display_name=display_name,
             eic=eic,
-            measurement_basis=basis,
-            status=PortfolioForecastStatus.MISSING,
-            outage_status=_classify_outage_status(known, None),
-            provisional=False,
-            issued_at=None,
-            daylight_hours=_solar_daylight_hours(target_date, config),
-            hours={},
-            daily_forecast_mwh=None,
-            daily_outage_impact_mwh=None,
-            active_outages=outage_details,
+            basis=basis,
+            target_date=target_date,
+            config=config,
+            outage_status=PortfolioOutageStatus.UNKNOWN_IMPACT,
+            outage_details=(),
+        )
+    outage_details = _outage_details(plant.pk, display_name, known)
+    if issue is None:
+        return _missing_plant_forecast(
+            plant,
+            display_name=display_name,
+            eic=eic,
+            basis=basis,
+            target_date=target_date,
+            config=config,
+            outage_status=_classify_outage_status(known),
+            outage_details=outage_details,
         )
 
     try:
@@ -374,56 +536,58 @@ def _build_plant_forecast(
         baseline = _without_outage_baseline(issue, version, stored, hourly_steps, known, now)
     except DamagedStoredDataError as damage:
         log_fault("plant", plant.pk, target_date, "portfolio", damage)
-        return PortfolioPlantForecast(
-            plant_id=plant.pk,
-            region_id=plant.region_id,
-            name=plant.name,
+        return _missing_plant_forecast(
+            plant,
             display_name=display_name,
             eic=eic,
-            measurement_basis=basis,
-            status=PortfolioForecastStatus.MISSING,
-            outage_status=_classify_outage_status(known, None),
-            provisional=False,
-            issued_at=None,
-            daylight_hours=_solar_daylight_hours(target_date, config),
-            hours={},
-            daily_forecast_mwh=None,
-            daily_outage_impact_mwh=None,
-            active_outages=outage_details,
+            basis=basis,
+            target_date=target_date,
+            config=config,
+            outage_status=_classify_outage_status(known),
+            outage_details=outage_details,
         )
 
     acted = result_to_act_on(result, scenario)
     outage_status = _classify_outage_status(known, scenario)
-    intervals = cast(Sequence[Mapping[str, Any]], acted.get("intervals") or ())
     daylight_block = cast(Mapping[str, Any], acted.get("daylight") or {})
     daylight_hours = _daylight_hours_from_windows(
-        intervals, cast(Sequence[Mapping[str, Any]], daylight_block.get("windows") or ())
+        day_start,
+        day_end,
+        cast(Sequence[Mapping[str, Any]], daylight_block.get("windows") or ()),
     )
     if not daylight_hours:
         daylight_hours = _solar_daylight_hours(target_date, config)
 
-    effective_map = _parse_hourly_energy(acted)
-    baseline_map = _parse_hourly_energy(baseline) if baseline is not None else {}
+    effective_map, invalid_effective = _parse_hourly_energy(acted)
+    baseline_map, invalid_baseline = (
+        _parse_hourly_energy(baseline) if baseline is not None else ({}, set())
+    )
 
     hours: dict[datetime, PortfolioHourValue] = {}
     daylight_values: list[float] = []
     impact_values: list[float] = []
     has_missing_daylight = False
+    has_unknown_impact = False
     for start_utc in daylight_hours:
         eff_pair = effective_map.get(start_utc)
-        end_utc = eff_pair[0] if eff_pair is not None else start_utc + timedelta(hours=1)
-        eff_mwh = eff_pair[1] if eff_pair is not None else None
+        end_utc = eff_pair[0] if eff_pair is not None else start_utc + _HOUR
+        eff_mwh = None if start_utc in invalid_effective or eff_pair is None else eff_pair[1]
         base_pair = baseline_map.get(start_utc)
-        base_mwh = base_pair[1] if base_pair is not None else None
+        base_mwh = None if start_utc in invalid_baseline or base_pair is None else base_pair[1]
+        hour_known = known.during(start_utc, end_utc)
+        hour_outage_status = _classify_outage_status(hour_known)
         if eff_mwh is None:
             has_missing_daylight = True
-            impact_mwh = None
+            impact_mwh: float | None = None
+            if hour_outage_status is not PortfolioOutageStatus.NONE:
+                has_unknown_impact = True
         else:
             daylight_values.append(eff_mwh)
-            if outage_status is PortfolioOutageStatus.NONE:
+            if hour_outage_status is PortfolioOutageStatus.NONE:
                 impact_mwh = 0.0
-            elif outage_status is PortfolioOutageStatus.UNKNOWN_IMPACT or base_mwh is None:
+            elif hour_outage_status is PortfolioOutageStatus.UNKNOWN_IMPACT or base_mwh is None:
                 impact_mwh = None
+                has_unknown_impact = True
             else:
                 impact_mwh = max(0.0, base_mwh - eff_mwh)
                 impact_values.append(impact_mwh)
@@ -433,29 +597,42 @@ def _build_plant_forecast(
             forecast_mwh=eff_mwh,
             without_outage_mwh=base_mwh,
             outage_impact_mwh=impact_mwh,
+            outage_status=hour_outage_status,
         )
 
     flags = set(cast(Sequence[str], acted.get("quality_flags") or ()))
-    call_key = call_key_tuple(issue, cast(PlantConfiguration, issue.configuration).timezone)
-    update_state = update_states.get((plant.pk, *call_key))
-    if "outage_update_pending" in flags or update_state in _ACTIVE_UPDATE_STATUSES:
-        status = PortfolioForecastStatus.UPDATING
-    elif update_state in _FAILED_UPDATE_STATUSES:
-        status = PortfolioForecastStatus.UPDATE_FAILED
+    daylight_complete = bool(daylight_block.get("complete", False))
+    update_status = _resolve_update_status(
+        plant,
+        issue,
+        is_past=is_past,
+        withheld="outage_update_pending" in flags,
+        update_states=update_states,
+        due_by_plant=due_by_plant,
+    )
+    if update_status is not None:
+        status = update_status
     elif not is_past and issue_is_stale(issue, now):
         status = PortfolioForecastStatus.STALE
-    elif has_missing_daylight or not daylight_block.get("complete", False):
+    elif has_missing_daylight or not daylight_complete:
         status = PortfolioForecastStatus.INCOMPLETE
     else:
         status = PortfolioForecastStatus.READY
 
-    daily_forecast = None if has_missing_daylight or not daylight_hours else fsum(daylight_values)
+    daily_forecast = (
+        None
+        if has_missing_daylight or not daylight_complete or not daylight_hours
+        else fsum(daylight_values)
+    )
     if outage_status is PortfolioOutageStatus.NONE:
         daily_impact: float | None = 0.0
-    elif outage_status is PortfolioOutageStatus.UNKNOWN_IMPACT or not impact_values:
+        known_impact: float | None = 0.0
+    elif outage_status is PortfolioOutageStatus.UNKNOWN_IMPACT or has_unknown_impact:
         daily_impact = None
+        known_impact = fsum(impact_values) if impact_values else None
     else:
-        daily_impact = fsum(impact_values)
+        daily_impact = fsum(impact_values) if impact_values else 0.0
+        known_impact = daily_impact
 
     issued_at = version.committed_at if version is not None else public_issue.issued_at
     provisional = provisional_record_days(issue, version) is not None
@@ -474,8 +651,15 @@ def _build_plant_forecast(
         hours=hours,
         daily_forecast_mwh=daily_forecast,
         daily_outage_impact_mwh=daily_impact,
+        known_outage_impact_mwh=known_impact,
         active_outages=outage_details,
+        issue_id=issue.pk,
+        version_id=None if version is None else version.pk,
     )
+
+
+def _exact_float(value: float | None) -> str | None:
+    return None if value is None else repr(value + 0.0)
 
 
 def _data_fingerprint(
@@ -498,17 +682,24 @@ def _data_fingerprint(
                 "status": plant.status.value,
                 "outage": plant.outage_status.value,
                 "provisional": plant.provisional,
+                "issue_id": plant.issue_id,
+                "version_id": plant.version_id,
                 "issued_at": plant.issued_at.isoformat() if plant.issued_at else None,
+                "daily_forecast_mwh": _exact_float(plant.daily_forecast_mwh),
+                "daily_outage_impact_mwh": _exact_float(plant.daily_outage_impact_mwh),
+                "known_outage_impact_mwh": _exact_float(plant.known_outage_impact_mwh),
                 "hours": [
                     [
                         start.isoformat(),
                         None
-                        if (hour := plant.hours.get(start)) is None or hour.forecast_mwh is None
-                        else round(hour.forecast_mwh, 6),
+                        if (hour := plant.hours.get(start)) is None
+                        else _exact_float(hour.forecast_mwh),
                         None
                         if (hour := plant.hours.get(start)) is None
-                        or hour.outage_impact_mwh is None
-                        else round(hour.outage_impact_mwh, 6),
+                        else hour.outage_status.value,
+                        None
+                        if (hour := plant.hours.get(start)) is None
+                        else _exact_float(hour.outage_impact_mwh),
                     ]
                     for start in plant.daylight_hours
                 ],
@@ -517,8 +708,8 @@ def _data_fingerprint(
                         o.starts_at.isoformat(),
                         o.ends_at.isoformat() if o.ends_at else None,
                         o.effect,
-                        o.grid_limit_mw,
-                        o.available_dc_mw,
+                        _exact_float(o.grid_limit_mw),
+                        _exact_float(o.available_dc_mw),
                     ]
                     for o in plant.active_outages
                 ],
@@ -533,6 +724,124 @@ def _data_fingerprint(
 def portfolio_http_etag(portfolio: PortfolioDay, *, fmt: str, language: str | None) -> str:
     tag_input = f"{portfolio.etag}:{fmt}:{language or ''}".encode()
     return f'W/"{hashlib.sha256(tag_input).hexdigest()[:32]}"'
+
+
+def _load_past_snapshot(
+    eligible: Sequence[Plant],
+    delivery_date: date,
+    moment_now: datetime,
+) -> tuple[
+    dict[int, MethodIssue],
+    dict[int, MethodIssueVersion],
+    dict[int, KnownOutages],
+    set[int],
+]:
+    issues_by_plant: dict[int, MethodIssue] = {}
+    versions_by_issue: dict[int, MethodIssueVersion] = {}
+    known_by_plant: dict[int, KnownOutages] = {}
+    damaged_plants: set[int] = set()
+    for plant in eligible:
+        try:
+            picked = chosen_days(
+                plant,
+                delivery_date,
+                delivery_date,
+                now=moment_now,
+                mode="auto",
+                replay=current_outage_figure,
+            )[delivery_date]
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant.pk, delivery_date, "portfolio", damage)
+            damaged_plants.add(plant.pk)
+            continue
+        known_by_plant[plant.pk] = picked.known
+        if picked.issue is not None:
+            issues_by_plant[plant.pk] = picked.issue
+            if picked.version is not None:
+                versions_by_issue[picked.issue.pk] = picked.version
+    _batch_counted_losses(
+        [
+            (plant_id, versions_by_issue.get(issue.pk) or issue)
+            for plant_id, issue in issues_by_plant.items()
+        ]
+    )
+    return issues_by_plant, versions_by_issue, known_by_plant, damaged_plants
+
+
+def _load_live_snapshot(
+    eligible: Sequence[Plant],
+    delivery_date: date,
+    moment_now: datetime,
+) -> tuple[
+    dict[int, MethodIssue],
+    dict[int, MethodIssueVersion],
+    dict[int, KnownOutages],
+    set[int],
+    dict[tuple[int, datetime, datetime, str], str],
+    dict[int, Mapping[tuple[datetime, datetime, str], str]],
+]:
+    plant_ids = [plant.pk for plant in eligible]
+    issues_by_plant = _batch_issues(plant_ids, delivery_date, moment_now)
+    versions_by_issue = _batch_versions(
+        [issue.pk for issue in issues_by_plant.values()], moment_now
+    )
+    _batch_counted_losses(
+        [
+            (plant_id, versions_by_issue.get(issue.pk) or issue)
+            for plant_id, issue in issues_by_plant.items()
+        ]
+    )
+    min_day_start = (
+        min(
+            local_day_bounds(
+                delivery_date, cast(PlantConfiguration, p.current_configuration).timezone
+            )[0]
+            for p in eligible
+        )
+        if eligible
+        else local_day_bounds(delivery_date, MARKET_ZONE.key)[0]
+    )
+    revisions_by_plant = _batch_revisions(plant_ids, min_day_start, moment_now)
+    known_by_plant: dict[int, KnownOutages] = {}
+    damaged_plants: set[int] = set()
+    for plant in eligible:
+        config = cast(PlantConfiguration, plant.current_configuration)
+        day_start, day_end = local_day_bounds(delivery_date, config.timezone)
+        try:
+            known = _known_outages_for_day(
+                revisions_by_plant.get(plant.pk, {}), day_start, day_end, moment_now
+            )
+            if any(row.planned and row.overlaps(day_start, moment_now) for row in known.stops):
+                known = answered_outages(plant, known, moment_now, {})
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant.pk, delivery_date, "portfolio", damage)
+            damaged_plants.add(plant.pk)
+            continue
+        known_by_plant[plant.pk] = known
+    update_states = _batch_update_states(issues_by_plant)
+    due_by_plant: dict[int, Mapping[tuple[datetime, datetime, str], str]] = {}
+    for plant in eligible:
+        if (
+            plant.pk not in damaged_plants
+            and plant.pk in issues_by_plant
+            and plant.forecast_updates_dirty_since is not None
+        ):
+            try:
+                due_by_plant[plant.pk] = cast(
+                    Mapping[tuple[datetime, datetime, str], str],
+                    due_call_keys(plant, moment_now, target_dates=(delivery_date,)),
+                )
+            except DamagedStoredDataError as damage:
+                log_fault("plant", plant.pk, delivery_date, "portfolio", damage)
+                damaged_plants.add(plant.pk)
+    return (
+        issues_by_plant,
+        versions_by_issue,
+        known_by_plant,
+        damaged_plants,
+        update_states,
+        due_by_plant,
+    )
 
 
 def load_portfolio_day(
@@ -560,29 +869,39 @@ def load_portfolio_day(
         tenant_name = (
             Tenant.objects.filter(pk=tenant_id).values_list("name", flat=True).first() or ""
         )
-        raw_plants = list(
-            with_latest_capacity(
-                Plant.objects.filter(
-                    eligible_update_plant(),
-                    Q(region__tenant_id=tenant_id),
-                )
-                .select_related("region__tenant", "current_configuration", "epiasconnection")
-                .order_by("id")
+        plant_qs: QuerySet[Plant] = (
+            Plant.objects.filter(
+                eligible_update_plant(),
+                Q(region__tenant_id=tenant_id),
             )
+            .select_related("region__tenant", "current_configuration", "epiasconnection")
+            .order_by("id")
         )
-        eligible: list[Plant] = []
-        for plant in raw_plants:
-            last_day = last_delivered_day(plant.region)
-            if last_day is None or delivery_date <= last_day:
-                eligible.append(plant)
+        plant_qs = with_latest_capacity(plant_qs)
+        if is_past:
+            plant_qs = with_latest_regime(plant_qs)
+        raw_plants = list(plant_qs)
+        eligible = [
+            plant
+            for plant in raw_plants
+            if (last_day := last_delivered_day(plant.region)) is None or delivery_date <= last_day
+        ]
 
-        plant_ids = [plant.pk for plant in eligible]
-        issues_by_plant = _batch_issues(plant_ids, delivery_date, moment_now, is_past=is_past)
-        versions_by_issue = _batch_versions(
-            [issue.pk for issue in issues_by_plant.values()], moment_now
-        )
-        revisions_by_plant = _batch_revisions(plant_ids, moment_now)
-        update_states = _batch_update_states(issues_by_plant)
+        update_states: dict[tuple[int, datetime, datetime, str], str] = {}
+        due_by_plant: dict[int, Mapping[tuple[datetime, datetime, str], str]] = {}
+        if is_past:
+            issues_by_plant, versions_by_issue, known_by_plant, damaged_plants = (
+                _load_past_snapshot(eligible, delivery_date, moment_now)
+            )
+        else:
+            (
+                issues_by_plant,
+                versions_by_issue,
+                known_by_plant,
+                damaged_plants,
+                update_states,
+                due_by_plant,
+            ) = _load_live_snapshot(eligible, delivery_date, moment_now)
 
     names = _display_names(eligible)
     forecasts = tuple(
@@ -598,8 +917,10 @@ def load_portfolio_day(
                 if (issue := issues_by_plant.get(plant.pk)) is not None
                 else None
             ),
-            revisions=revisions_by_plant.get(plant.pk, {}),
+            known=known_by_plant.get(plant.pk),
+            damaged=plant.pk in damaged_plants,
             update_states=update_states,
+            due_by_plant=due_by_plant,
         )
         for plant in eligible
     )

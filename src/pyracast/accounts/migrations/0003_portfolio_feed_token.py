@@ -48,6 +48,7 @@ class Migration(migrations.Migration):
                         condition=models.Q(
                             models.Q(
                                 ("revoked_at__isnull", True),
+                                ("token_hash__isnull", False),
                                 ("token_hash__regex", "^[0-9a-f]{64}$"),
                             ),
                             models.Q(("revoked_at__isnull", False), ("token_hash__isnull", True)),

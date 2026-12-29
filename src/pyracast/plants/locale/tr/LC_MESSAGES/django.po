@@ -466,6 +466,12 @@ msgstr "Şebeke"
 msgid "Grid export (MWh)"
 msgstr "Şebekeye veriş (MWh)"
 
+msgid "Grid export outage loss (MWh)"
+msgstr "Şebekeye veriş kesinti kaybı (MWh)"
+
+msgid "Grid export outage loss coverage"
+msgstr "Şebekeye veriş kesinti kaybı kapsamı"
+
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
 
@@ -558,6 +564,12 @@ msgstr "İnverter gücü bilinmiyor"
 msgid "Inverter output (MWh)"
 msgstr "İnvertör çıkışı (MWh)"
 
+msgid "Inverter output outage loss (MWh)"
+msgstr "İnverter çıkışı kesinti kaybı (MWh)"
+
+msgid "Inverter output outage loss coverage"
+msgstr "İnverter çıkışı kesinti kaybı kapsamı"
+
 msgid "Inverter power (AC)"
 msgstr "İnverter gücü (AC)"
 
@@ -584,6 +596,15 @@ msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
 msgid "Known forecast subtotal (MWh)"
 msgstr "Bilinen tahmin ara toplamı (MWh)"
+
+msgid "Known grid export outage loss (MWh)"
+msgstr "Bilinen şebekeye veriş kesinti kaybı (MWh)"
+
+msgid "Known inverter output outage loss (MWh)"
+msgstr "Bilinen inverter çıkışı kesinti kaybı (MWh)"
+
+msgid "Known outage loss subtotal (MWh)"
+msgstr "Bilinen kesinti kaybı ara toplamı (MWh)"
 
 msgid "KÜPST difference (TL)"
 msgstr "KÜPST farkı (TL)"
@@ -775,6 +796,9 @@ msgstr "Kesinti saatleri"
 
 msgid "Outage loss (MWh)"
 msgstr "Kesinti kaybı (MWh)"
+
+msgid "Outage loss coverage"
+msgstr "Kesinti kaybı kapsamı"
 
 msgid "Outage start"
 msgstr "Kesinti başlangıcı"

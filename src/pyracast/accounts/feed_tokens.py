@@ -279,6 +279,21 @@ def list_feed_tokens(member: Member, tenant_id: int) -> list[PortfolioFeedToken]
     )
 
 
+def _require_active_token_slot(membership: Membership, now: datetime) -> None:
+    active_count = PortfolioFeedToken.objects.filter(
+        membership=membership, revoked_at__isnull=True, expires_at__gt=now
+    ).count()
+    if active_count >= MAX_ACTIVE_FEED_TOKENS:
+        raise DomainError(
+            ErrorCode.FEED_TOKEN_LIMIT_REACHED,
+            _(
+                "You can have up to %(limit)d active feed tokens. "
+                "Revoke one before creating another."
+            )
+            % {"limit": MAX_ACTIVE_FEED_TOKENS},
+        )
+
+
 @sensitive_variables("secret")
 @transaction.atomic
 def mint_feed_token(
@@ -293,18 +308,7 @@ def mint_feed_token(
     authority = authorize_change(member, tenant_id, role=WorkspaceRole.ADMIN)
     membership = own_membership(authority)
     now = timezone.now()
-    active_count = PortfolioFeedToken.objects.filter(
-        membership=membership, revoked_at__isnull=True, expires_at__gt=now
-    ).count()
-    if active_count >= MAX_ACTIVE_FEED_TOKENS:
-        raise DomainError(
-            ErrorCode.FEED_TOKEN_LIMIT_REACHED,
-            _(
-                "You can have up to %(limit)d active feed tokens. "
-                "Revoke one before creating another."
-            )
-            % {"limit": MAX_ACTIVE_FEED_TOKENS},
-        )
+    _require_active_token_slot(membership, now)
     secret = issue_feed_secret()
     token = PortfolioFeedToken.objects.create(
         membership=membership,
@@ -349,6 +353,8 @@ def rotate_feed_token(
     if token.generation != expected_generation:
         raise ConflictError(ErrorCode.FEED_TOKEN_CHANGED)
     now = max(timezone.now(), token.created_at)
+    if token.expires_at <= now:
+        _require_active_token_slot(membership, now)
     secret = issue_feed_secret()
     token.token_hash = feed_token_digest(secret)
     token.generation += 1

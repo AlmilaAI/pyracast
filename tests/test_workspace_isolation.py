@@ -520,15 +520,17 @@ def _without_the_callers_session(
     """A request may save its caller's session and device; it removes them only by a new key."""
     own = session_rows({key for key in (before, after) if key is not None})
     replaced = session_rows({before} - {after} if before is not None else set())
-    auth_cache = frozenset(
+    feed_counters = frozenset(
         key
-        for key in changes.added | changes.changed | changes.removed
+        for key in changes.added | changes.changed
         if key[0] == "pyracast_authentication_cache"
+        and isinstance(key[1], str)
+        and ":feed:" in key[1]
     )
     return RowChanges(
-        changes.added - own - auth_cache,
-        changes.changed - own - auth_cache,
-        changes.removed - replaced - auth_cache,
+        changes.added - own - feed_counters,
+        changes.changed - own - feed_counters,
+        changes.removed - replaced,
     )
 
 

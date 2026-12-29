@@ -42,6 +42,7 @@ class PortfolioHourValue:
     forecast_mwh: float | None
     without_outage_mwh: float | None
     outage_impact_mwh: float | None
+    outage_status: PortfolioOutageStatus = PortfolioOutageStatus.NONE
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +62,9 @@ class PortfolioPlantForecast:
     daily_forecast_mwh: float | None
     daily_outage_impact_mwh: float | None
     active_outages: tuple[PortfolioOutageDetail, ...]
+    known_outage_impact_mwh: float | None = None
+    issue_id: int | None = None
+    version_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +77,7 @@ class PortfolioFlatRow:
     measurement_basis: MeasurementBasis
     forecast_mwh: float | None
     status: PortfolioForecastStatus
+    provisional: bool
     outage_status: PortfolioOutageStatus
     outage_impact_mwh: float | None
 

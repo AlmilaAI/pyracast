@@ -221,7 +221,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "change-requests/seen/": {"POST": OK},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": NOT_FOUND},
     TENANT + "feed-tokens/": {"GET": OK, "POST": INVALID},
-    TENANT + "feed-tokens/<int:token_id>/": {"DELETE": NOT_FOUND},
+    TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (401, "not_authenticated")},
     TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": INVALID},
     TENANT + "invitations/": {"GET": OK, "POST": INVALID},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (400, "invitation_unavailable")},

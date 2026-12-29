@@ -3429,7 +3429,7 @@
   ["accounts_portfoliofeedtoken", "accounts_portfoliofeedtoken_token_hash_key", "u", "UNIQUE (token_hash)", "false", "false", "true", "true", "true"],
   ["accounts_portfoliofeedtoken", "portfoliofeedtoken_expires_chk", "c", "CHECK ((expires_at > created_at))", "false", "false", "true", "false", "true"],
   ["accounts_portfoliofeedtoken", "portfoliofeedtoken_generation_chk", "c", "CHECK ((generation >= 1))", "false", "false", "true", "false", "true"],
-  ["accounts_portfoliofeedtoken", "portfoliofeedtoken_hash_state_chk", "c", "CHECK ((((revoked_at IS NULL) AND ((token_hash)::text ~ '^[0-9a-f]{64}$'::text)) OR ((revoked_at IS NOT NULL) AND (token_hash IS NULL))))", "false", "false", "true", "false", "true"],
+  ["accounts_portfoliofeedtoken", "portfoliofeedtoken_hash_state_chk", "c", "CHECK ((((revoked_at IS NULL) AND (token_hash IS NOT NULL) AND ((token_hash)::text ~ '^[0-9a-f]{64}$'::text)) OR ((revoked_at IS NOT NULL) AND (token_hash IS NULL))))", "false", "false", "true", "false", "true"],
   ["accounts_portfoliofeedtoken", "portfoliofeedtoken_label_chk", "c", "CHECK ((NOT ((label)::text ~ '^\\s*$'::text)))", "false", "false", "true", "false", "true"],
   ["accounts_portfoliofeedtoken", "portfoliofeedtoken_last_used_chk", "c", "CHECK (((last_used_at IS NULL) OR (last_used_at >= created_at)))", "false", "false", "true", "false", "true"],
   ["accounts_portfoliofeedtoken", "portfoliofeedtoken_revoked_chk", "c", "CHECK (((revoked_at IS NULL) OR (revoked_at >= created_at)))", "false", "false", "true", "false", "true"],

@@ -159,6 +159,7 @@ class PortfolioFeedToken(models.Model):
             models.CheckConstraint(
                 condition=models.Q(
                     revoked_at__isnull=True,
+                    token_hash__isnull=False,
                     token_hash__regex=r"^[0-9a-f]{64}$",  # noqa: S106
                 )
                 | models.Q(revoked_at__isnull=False, token_hash__isnull=True),

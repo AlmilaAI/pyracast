@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
+import threading
 from datetime import timedelta
 from typing import Any
 
 import pytest
+from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
 from django.contrib.auth.models import User
 from django.core.cache import caches
-from django.db import DatabaseError, connection
+from django.db import DatabaseError, IntegrityError, connection, connections
 from django.test import Client, override_settings
 
 from pyracast.accounts import feed_tokens
@@ -41,9 +44,17 @@ from tests.support.concurrency import row_locked_elsewhere
 from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll
+from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+
+
+def _confirmed_admin_client(user: User) -> Client:
+    client = Client()
+    client.force_login(user)
+    with_proof(client, user, "password", age=5, reauthenticated=True)
+    return client
 
 
 def _basic_header(secret: str, *, username: str = BASIC_USERNAME) -> dict[str, str]:
@@ -88,12 +99,12 @@ def test_feed_token_lifecycle_basic_and_bearer_auth_and_zero_log_leakage(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    caplog.set_level(logging.DEBUG)
     lines = capture_security_events(caplog, monkeypatch)
     system, _plant = _make_approved_workspace(
         monkeypatch, name="Solar One", plant_name="Alpha Plant", power_mw=12.5
     )
-    admin_client = Client()
-    admin_client.force_login(system.member)
+    admin_client = _confirmed_admin_client(system.member)
 
     mint = admin_client.post(
         f"/api/tenants/{system.tenant.pk}/feed-tokens/",
@@ -191,7 +202,7 @@ def test_feed_token_lifecycle_basic_and_bearer_auth_and_zero_log_leakage(
     assert rotate_revoked.status_code == 400
     assert rotate_revoked.json()["code"] == "feed_token_revoked"
 
-    # Security audit trail contains minted, rotated, revoked, and auth_failed with ZERO secret leak.
+    # Security audit trail and ALL captured root log records have ZERO secret leakage.
     events = lines()
     names = [entry["event"] for entry in events]
     assert "feed_token_minted" in names
@@ -199,6 +210,7 @@ def test_feed_token_lifecycle_basic_and_bearer_auth_and_zero_log_leakage(
     assert "feed_token_revoked" in names
     assert "feed_auth_failed" in names
     dump = "\n".join(json.dumps(entry) for entry in events)
+    all_logs = "\n".join(record.getMessage() for record in caplog.records)
     for forbidden in (
         raw_secret,
         new_secret,
@@ -208,6 +220,7 @@ def test_feed_token_lifecycle_basic_and_bearer_auth_and_zero_log_leakage(
         _basic_header(new_secret)["Authorization"],
     ):
         assert forbidden not in dump
+        assert forbidden not in all_logs
 
 
 def test_strict_tenant_isolation_and_role_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,8 +256,7 @@ def test_strict_tenant_isolation_and_role_boundaries(monkeypatch: pytest.MonkeyP
         assert cross_xlsx.json()["code"] == "feed_auth_invalid"
 
     # Tenant B admin cannot delete or rotate Tenant A's token_id (404 identical to absent).
-    client_b = Client()
-    client_b.force_login(sys_b.member)
+    client_b = _confirmed_admin_client(sys_b.member)
     assert (
         client_b.delete(f"/api/tenants/{sys_b.tenant.pk}/feed-tokens/{token_a.pk}/").status_code
         == 404
@@ -381,8 +393,7 @@ def test_active_token_limit_and_throttled_last_used_and_skip_locked(
     current = NOW
     monkeypatch.setattr("django.utils.timezone.now", lambda: current)
     system = make_system(approved=True)
-    admin_client = Client()
-    admin_client.force_login(system.member)
+    admin_client = _confirmed_admin_client(system.member)
 
     tokens = []
     for idx in range(MAX_ACTIVE_FEED_TOKENS):
@@ -564,6 +575,10 @@ def test_feed_authentication_and_route_policy_defense_in_depth() -> None:
     with pytest.raises(feed_tokens.FeedAuthError):
         auth.authenticate(drf_request)
 
+    from pyracast.accounts.security import has_strongest_confirmation
+
+    raw_request.user = AnonymousUser()
+    assert not has_strongest_confirmation(raw_request)
     raw_request.resolver_match = resolve("/api/feeds/7/portfolio.csv")
     view = APIView()
     view.kwargs = {"tenant_id": 7}
@@ -576,3 +591,233 @@ def test_feed_authentication_and_route_policy_defense_in_depth() -> None:
     )
     with pytest.raises(feed_tokens.FeedAuthError):
         RoutePolicy().has_permission(mismatched_grant_request, view)
+
+
+def test_feed_token_writes_require_strongest_factor_step_up(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    lines = capture_security_events(caplog, monkeypatch)
+    system = make_system(approved=True, label="stepup")
+    existing, _secret = mint_feed_token(Member(system.member), system.tenant.pk, label="Existing")
+
+    # Plain sign-in without recent reauthentication is refused on mint, rotate, and revoke.
+    plain_client = Client()
+    plain_client.force_login(system.member)
+    for method, path, body in (
+        ("post", f"/api/tenants/{system.tenant.pk}/feed-tokens/", {"name": "Blocked"}),
+        (
+            "post",
+            f"/api/tenants/{system.tenant.pk}/feed-tokens/{existing.pk}/rotate/",
+            {"expected_generation": 1},
+        ),
+        ("delete", f"/api/tenants/{system.tenant.pk}/feed-tokens/{existing.pk}/", None),
+    ):
+        res = (
+            getattr(plain_client, method)(path, body, content_type="application/json")
+            if body is not None
+            else getattr(plain_client, method)(path)
+        )
+        assert res.status_code == 401
+        payload = res.json()
+        assert payload["errors"][0]["code"] == "reauthentication_required"
+        assert payload["data"]["flows"][0]["id"] == "reauthenticate"
+    assert PortfolioFeedToken.objects.filter(membership__tenant=system.tenant).count() == 1
+    assert any(event["event"] == "authorization_denied" for event in lines())
+
+    # If the admin enrolls MFA, a password confirmation is no longer strong enough.
+    totp = TOTP.activate(system.member, generate_totp_secret())
+    mfa_client = Client()
+    mfa_client.force_login(system.member)
+    with_proof(mfa_client, system.member, "password", age=5, reauthenticated=True)
+    refused_mfa = mfa_client.post(
+        f"/api/tenants/{system.tenant.pk}/feed-tokens/",
+        {"name": "Needs MFA"},
+        content_type="application/json",
+    )
+    assert refused_mfa.status_code == 401
+    assert refused_mfa.json()["errors"][0]["code"] == "mfa_reauthentication_required"
+
+    # Fresh MFA confirmation succeeds.
+    with_proof(
+        mfa_client,
+        system.member,
+        "mfa",
+        age=5,
+        reauthenticated=True,
+        id=totp.instance.pk,
+        type=totp.instance.type,
+    )
+    allowed_mfa = mfa_client.post(
+        f"/api/tenants/{system.tenant.pk}/feed-tokens/",
+        {"name": "With MFA"},
+        content_type="application/json",
+    )
+    assert allowed_mfa.status_code == 201
+
+
+def test_feed_token_db_check_constraint_and_expired_rotation_quota(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    system = make_system(approved=True, label="chk")
+    membership = Membership.objects.get(tenant=system.tenant, user=system.member)
+
+    # PostgreSQL rejects active token with NULL token_hash (F11).
+    with pytest.raises(IntegrityError):
+        PortfolioFeedToken.objects.create(
+            membership=membership,
+            label="Null active hash",
+            token_hash=None,
+            generation=1,
+            created_at=NOW,
+            expires_at=NOW + timedelta(days=30),
+            revoked_at=None,
+        )
+
+    # PostgreSQL rejects revoked token with non-NULL token_hash (F11).
+    with pytest.raises(IntegrityError):
+        PortfolioFeedToken.objects.create(
+            membership=membership,
+            label="Non-null revoked hash",
+            token_hash="a" * 64,
+            generation=1,
+            created_at=NOW,
+            expires_at=NOW + timedelta(days=30),
+            revoked_at=NOW,
+        )
+
+    # Expired token rotation enforces MAX_ACTIVE_FEED_TOKENS quota (F10).
+    expired = PortfolioFeedToken.objects.create(
+        membership=membership,
+        label="Expired one",
+        token_hash="b" * 64,
+        generation=1,
+        created_at=NOW - timedelta(days=10),
+        expires_at=NOW - timedelta(seconds=1),
+        revoked_at=None,
+    )
+    active_tokens = [
+        mint_feed_token(Member(system.member), system.tenant.pk, label=f"Active {i}")[0]
+        for i in range(MAX_ACTIVE_FEED_TOKENS)
+    ]
+    with pytest.raises(DomainError) as exc:
+        feed_tokens.rotate_feed_token(
+            Member(system.member),
+            system.tenant.pk,
+            expired.pk,
+            expected_generation=1,
+        )
+    assert exc.value.code == "feed_token_limit_reached"
+
+    # After revoking one active token, rotating the expired token succeeds.
+    feed_tokens.revoke_feed_token(Member(system.member), system.tenant.pk, active_tokens[0].pk)
+    rotated, new_secret = feed_tokens.rotate_feed_token(
+        Member(system.member),
+        system.tenant.pk,
+        expired.pk,
+        expected_generation=1,
+    )
+    assert rotated.generation == 2
+    assert rotated.expires_at > NOW
+    assert new_secret.startswith(FEED_TOKEN_PREFIX)
+
+
+def test_feed_token_concurrent_mint_rotate_and_304_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    system, _plant = _make_approved_workspace(
+        monkeypatch, name="Conc Solar", plant_name="Conc Plant", power_mw=8.0
+    )
+    # Fill 9 of 10 active slots; two threads race for the 10th slot.
+    for i in range(MAX_ACTIVE_FEED_TOKENS - 1):
+        mint_feed_token(Member(system.member), system.tenant.pk, label=f"Slot {i}")
+
+    barrier = threading.Barrier(2)
+    mint_results: list[str] = []
+
+    def _race_mint(idx: int) -> None:
+        try:
+            barrier.wait(timeout=5)
+            mint_feed_token(Member(system.member), system.tenant.pk, label=f"Race {idx}")
+            mint_results.append("ok")
+        except DomainError as err:
+            mint_results.append(str(err.code))
+        finally:
+            connections.close_all()
+
+    t1 = threading.Thread(target=_race_mint, args=(1,))
+    t2 = threading.Thread(target=_race_mint, args=(2,))
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+    assert sorted(mint_results) == ["feed_token_limit_reached", "ok"]
+    assert (
+        PortfolioFeedToken.objects.filter(
+            membership__tenant=system.tenant, revoked_at__isnull=True, expires_at__gt=NOW
+        ).count()
+        == MAX_ACTIVE_FEED_TOKENS
+    )
+
+    # Two threads race to rotate the same token with expected_generation=1.
+    target_token = PortfolioFeedToken.objects.filter(
+        membership__tenant=system.tenant, revoked_at__isnull=True
+    ).first()
+    assert target_token is not None
+    rotate_barrier = threading.Barrier(2)
+    rotate_results: list[str] = []
+
+    def _race_rotate() -> None:
+        try:
+            rotate_barrier.wait(timeout=5)
+            feed_tokens.rotate_feed_token(
+                Member(system.member),
+                system.tenant.pk,
+                target_token.pk,
+                expected_generation=1,
+            )
+            rotate_results.append("ok")
+        except DomainError as err:
+            rotate_results.append(str(err.code))
+        finally:
+            connections.close_all()
+
+    r1 = threading.Thread(target=_race_rotate)
+    r2 = threading.Thread(target=_race_rotate)
+    r1.start()
+    r2.start()
+    r1.join(timeout=10)
+    r2.join(timeout=10)
+    assert sorted(rotate_results) == ["feed_token_changed", "ok"]
+    target_token.refresh_from_db()
+    assert target_token.generation == 2
+
+    # Revocation during a conditional 304 read fails closed with 401 (never 304).
+    feed_tokens.revoke_feed_token(Member(system.member), system.tenant.pk, target_token.pk)
+    token_for_304, secret_for_304 = mint_feed_token(
+        Member(system.member), system.tenant.pk, label="304 recheck"
+    )
+    url = f"/api/feeds/{system.tenant.pk}/portfolio.csv"
+    first = Client().get(url, headers=_bearer_header(secret_for_304))
+    assert first.status_code == 200
+    etag = first["ETag"]
+
+    from pyracast.api import portfolio as portfolio_api
+    from pyracast.orchestration.portfolio import load_portfolio_day as real_load
+
+    def _revoke_mid_read(*args: Any, **kwargs: Any) -> Any:
+        result = real_load(*args, **kwargs)
+        PortfolioFeedToken.objects.filter(pk=token_for_304.pk).update(
+            revoked_at=NOW, token_hash=None
+        )
+        return result
+
+    monkeypatch.setattr(portfolio_api, "load_portfolio_day", _revoke_mid_read)
+    conditional = Client().get(
+        url, headers={**_bearer_header(secret_for_304), "If-None-Match": etag}
+    )
+    assert conditional.status_code == 401
+    assert conditional.json()["code"] == "feed_auth_invalid"

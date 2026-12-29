@@ -551,8 +551,19 @@ def build_pair(monkeypatch: pytest.MonkeyPatch) -> WorkspacePair:
     b = workspace_objects(monkeypatch)
     operator, visit = operator_in_visit(b.screens.tenant)
     editing_on(operator, visit)
+    admin_client = client_for(b.screens.admin)
+    from pyracast.accounts.security import strongest_factor
+    from tests.support.step_up import with_proof
+
+    with_proof(
+        admin_client,
+        b.screens.admin,
+        strongest_factor(b.screens.admin).value,
+        age=5,
+        reauthenticated=True,
+    )
     clients: dict[Actor, Client] = {
-        "administrator": client_for(b.screens.admin),
+        "administrator": admin_client,
         "viewer": client_for(b.screens.viewer),
         "visit": operator,
     }

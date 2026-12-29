@@ -106,6 +106,20 @@ def has_mfa_evidence(request: HttpRequest, *, within: ProofWindow | None = None)
     return _has_evidence(request, settings.MFA_SUPPORTED_TYPES, within)
 
 
+def has_strongest_confirmation(request: HttpRequest) -> bool:
+    user = request.user
+    if not user.is_authenticated or not user.is_active:
+        return False
+    factor = strongest_factor(user)
+    if factor is Factor.MFA:
+        return has_mfa_evidence(request, within=CONFIRMATION)
+    now = time.time()
+    return any(
+        record.get("method") == factor.value and _inside(record, CONFIRMATION, now)
+        for record in get_authentication_records(request, user)
+    )
+
+
 def has_passkey_evidence(request: HttpRequest, *, within: ProofWindow) -> bool:
     return _has_evidence(request, [Authenticator.Type.WEBAUTHN], within)
 

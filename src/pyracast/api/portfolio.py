@@ -111,7 +111,10 @@ def _serve_portfolio(
             request.headers.get("If-None-Match"), etag
         ):
             if isinstance(access, FeedGrant):
-                touch_feed_token_last_used(access, timezone.now())
+                now = timezone.now()
+                if not feed_grant_is_active(access, now):
+                    raise FeedAuthError(ErrorCode.FEED_AUTH_INVALID)
+                touch_feed_token_last_used(access, now)
             return HttpResponse(status=304, headers=headers)
 
         if fmt == "xlsx":
