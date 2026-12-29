@@ -524,44 +524,6 @@
     border-color: var(--forest);
 }
 
-.range {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    opacity: 0;
-    cursor: ew-resize;
-    touch-action: pan-y pinch-zoom;
-}
-
-.range:focus-visible {
-    opacity: 1;
-    outline: 3px solid var(--amber-684);
-    outline-offset: 2px;
-    border-radius: 6px;
-    appearance: none;
-    background: transparent;
-}
-
-.range:focus-visible::-webkit-slider-thumb {
-    width: 16px;
-    height: 16px;
-    appearance: none;
-}
-
-.range:focus-visible::-moz-range-thumb {
-    opacity: 0;
-}
-
-@media (forced-colors: active) {
-    .range,
-    .range:focus-visible {
-        opacity: 1;
-        appearance: auto;
-    }
-}
-
 .chipRow {
     display: flex;
     flex-wrap: wrap;

@@ -2,14 +2,11 @@
 
 import {
     useId,
-    useRef,
     useState,
     useSyncExternalStore,
-    type ChangeEvent,
     type CSSProperties,
-    type KeyboardEvent,
-    type PointerEvent,
 } from "react";
+import { DragRange } from "../drag-range";
 import {
     DAYLIGHT_START_HOURS,
     GATE_LOCK_STEP,
@@ -36,8 +33,6 @@ import {
 } from "./model";
 import styles from "./page.module.css";
 
-const SWIPE_THRESHOLD_PX = 8;
-const HORIZONTAL_RATIO = 1.25;
 const Y_TICKS = [0, 20, 40, 60, 80, 100] as const;
 const X_EDGE_LABELS = [0, 3, 6, 9, 12, 14] as const; // 06:00, 09:00, 12:00, 15:00, 18:00, 20:00
 
@@ -48,136 +43,6 @@ function useHydrated(): boolean {
         noopSubscribe,
         () => true,
         () => false,
-    );
-}
-
-function setDragging(input: HTMLInputElement) {
-    const main = input.closest("main");
-    if (!main || "dragging" in main.dataset) return;
-    main.dataset.dragging = "";
-    const ends = ["pointerup", "pointercancel", "keyup", "blur"];
-    const release = () => {
-        delete main.dataset.dragging;
-        for (const end of ends) window.removeEventListener(end, release);
-    };
-    for (const end of ends) window.addEventListener(end, release);
-}
-
-function ScrubRange({
-    label,
-    name,
-    min,
-    max,
-    value,
-    valueText,
-    disabled,
-    onChange,
-}: {
-    label: string;
-    name: string;
-    min: number;
-    max: number;
-    value: number;
-    valueText: string;
-    disabled: boolean;
-    onChange: (value: number) => void;
-}) {
-    const id = useId();
-    const touch = useRef<{
-        pointerId: number;
-        x: number;
-        y: number;
-        mode: "pending" | "horizontal" | "vertical";
-        held?: number;
-    } | null>(null);
-
-    return (
-        <input
-            id={id}
-            name={name}
-            className={styles.range}
-            type="range"
-            aria-label={label}
-            aria-valuetext={valueText}
-            min={min}
-            max={max}
-            step={1}
-            value={value}
-            disabled={disabled}
-            onPointerDown={(event: PointerEvent<HTMLInputElement>) => {
-                if (!event.isPrimary) {
-                    // Multi-touch (pinch-zoom): lock out drag mutation for this gesture
-                    if (touch.current) {
-                        touch.current.mode = "vertical";
-                        touch.current.held = undefined;
-                    } else {
-                        touch.current = {
-                            pointerId: event.pointerId,
-                            x: event.clientX,
-                            y: event.clientY,
-                            mode: "vertical",
-                        };
-                    }
-                    return;
-                }
-                touch.current =
-                    event.pointerType === "touch"
-                        ? {
-                              pointerId: event.pointerId,
-                              x: event.clientX,
-                              y: event.clientY,
-                              mode: "pending",
-                          }
-                        : null;
-            }}
-            onPointerMove={(event: PointerEvent<HTMLInputElement>) => {
-                const state = touch.current;
-                if (state) {
-                    if (event.pointerId !== state.pointerId) return;
-                    if (state.mode === "pending") {
-                        const dx = Math.abs(event.clientX - state.x);
-                        const dy = Math.abs(event.clientY - state.y);
-                        if (
-                            dx > SWIPE_THRESHOLD_PX &&
-                            dx >= HORIZONTAL_RATIO * dy
-                        ) {
-                            state.mode = "horizontal";
-                            setDragging(event.currentTarget);
-                            if (state.held !== undefined) {
-                                const pending = state.held;
-                                state.held = undefined;
-                                onChange(pending);
-                            }
-                        } else if (dy >= SWIPE_THRESHOLD_PX) {
-                            state.mode = "vertical";
-                            state.held = undefined;
-                        }
-                    }
-                } else if (event.buttons) {
-                    setDragging(event.currentTarget);
-                }
-            }}
-            onPointerUp={(event: PointerEvent<HTMLInputElement>) => {
-                const state = touch.current;
-                if (state && event.pointerId === state.pointerId) {
-                    touch.current = null;
-                    if (state.mode === "pending" && state.held !== undefined)
-                        onChange(state.held);
-                }
-            }}
-            onPointerCancel={() => {
-                touch.current = null;
-            }}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                if (event.key !== "Tab") setDragging(event.currentTarget);
-            }}
-            onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                const next = event.currentTarget.valueAsNumber;
-                const state = touch.current;
-                if (!state || state.mode === "horizontal") onChange(next);
-                else if (state.mode === "pending") state.held = next;
-            }}
-        />
     );
 }
 
@@ -438,7 +303,13 @@ function ForecastChart({
                         key={edge}
                         x={edgeToX(edge)}
                         y={PLOT_BOTTOM + 24}
-                        textAnchor="middle"
+                        textAnchor={
+                            edge === 0
+                                ? "start"
+                                : edge === 14
+                                  ? "end"
+                                  : "middle"
+                        }
                         className={styles.axisText}
                     >
                         {`${String(6 + edge).padStart(2, "0")}:00`}
@@ -693,7 +564,7 @@ export function MethodologyStage() {
                                     }
                                 />
                             </div>
-                            <ScrubRange
+                            <DragRange
                                 label="Forecast freeze timeline"
                                 name="forecast-freeze-step"
                                 min={0}
