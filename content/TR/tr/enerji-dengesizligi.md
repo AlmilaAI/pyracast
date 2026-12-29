@@ -6,8 +6,8 @@ description: "Sattığınızdan az ya da fazla üretirseniz o saat ne kaybedersi
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-28"
-checked: "2026-12-28"
+updated: "2026-12-30"
+checked: "2026-12-30"
 sources:
     - consolidatedDuy
     - amendmentDecember2025
@@ -112,7 +112,7 @@ Kırpmanın bulutu nasıl emdiğini, düşük PTF saatinde {rule:kupst.priceFloo
 
 ## 2026 ve 2027 kuralları {% #ne-degisiyor %}
 
-| Kural               | 2026                                          | 2027                                   |
+| Kural               | Kasım–Aralık 2026                             | 2027                                   |
 | ------------------- | --------------------------------------------- | -------------------------------------- |
 | Genel DSG sınırı    | {rule:imbalance.groupLimit@2026-12-31}        | {rule:imbalance.groupLimit@2027-01-01} |
 | Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | İki metin ayrışıyor                    |
