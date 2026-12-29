@@ -224,3 +224,194 @@ def test_altitude_discovery_filters_unavailable_and_unsuitable_runs_before_locki
     _no_arrays(usable, reads=2)
     assert selected.source_run_id == valid.pk
     assert weather.requests == []
+
+
+def test_inventory_selects_exact_hours_and_preserves_every_run_state(
+    weather: WeatherScenario,
+) -> None:
+    from datetime import datetime
+
+    from pyracast.hosted_weather.contracts import evidence_values
+    from pyracast.hosted_weather.models import (
+        HostedRunAvailability,
+        HostedRunEvidence,
+        HostedRunWithdrawal,
+        WithdrawalReplacementState,
+    )
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.selection import _inventory, summary
+    from pyracast.openmeteo.access import Mode
+    from pyracast.openmeteo.series import HourWindow, Model, Point
+    from tests.support.api import verified_admin
+
+    _, actor = verified_admin()
+    point = Point(39.0, 35.0)
+    base = AS_OF.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=10)
+    t0 = base
+    t_middle = base + timedelta(days=5)
+    t_last = base + timedelta(days=9)
+
+    def make_run(
+        *,
+        model: Model,
+        kind: str,
+        first_hour: datetime,
+        version: int = 1,
+        elevation_m: float = 900.0,
+        cell_latitude: float = 39.0,
+        fetched_at: datetime | None = None,
+        with_evidence: bool = True,
+        digest: str | None = None,
+        legacy: bool = False,
+        available_at: datetime = AS_OF,
+        with_availability: bool = True,
+        withdrawn_at: datetime | None = None,
+    ) -> HostedRun:
+        hours = 72 if kind == "single_run" else 24
+        row = HostedRun.objects.create(
+            model=model,
+            kind=kind,
+            run_time=first_hour if kind == "single_run" else None,
+            first_hour=first_hour,
+            version=version,
+            hour_count=hours,
+            latitude=Decimal("39.00"),
+            longitude=Decimal("35.00"),
+            mode=Mode.PAID,
+            cell_latitude=cell_latitude,
+            cell_longitude=35.0,
+            elevation_m=elevation_m,
+            ghi=[100.0] * hours,
+            dni=[100.0] * hours,
+            dhi=[20.0] * hours,
+            temperature_2m=[15.0] * hours,
+            wind_speed_10m=[2.0] * hours,
+            request={},
+            fetched_at=fetched_at or (AS_OF - HOUR),
+            sha256=f"{HostedRun.objects.count() + 1:064x}",
+        )
+        if with_evidence:
+            ev = evidence_values(row, received_at=None if legacy else AS_OF)
+            if digest is not None:
+                ev["contract_sha256"] = digest
+            HostedRunEvidence.objects.create(run=row, **ev)
+        if with_availability:
+            HostedRunAvailability.objects.create(run=row, available_at=available_at)
+        if withdrawn_at is not None:
+            HostedRunWithdrawal.objects.create(
+                run=row,
+                actor=actor,
+                withdrawn_at=withdrawn_at,
+                reason="test",
+                replacement_state=WithdrawalReplacementState.NO_FEED,
+            )
+        return row
+
+    # 1. Valid run + future withdrawal (still valid at AS_OF).
+    valid_run = make_run(
+        model=Model.ICON_GLOBAL, kind="single_run", first_hour=t0, withdrawn_at=AS_OF + HOUR
+    )
+    # 2. Same hour t0, different model NOT in plan -> must be ignored.
+    make_run(model=Model.GFS_GLOBAL, kind="single_run", first_hour=t0)
+    # 3. Intermediate hour NOT in plan -> excluded by SQL first_hour__in.
+    make_run(model=Model.ICON_GLOBAL, kind="single_run", first_hour=t_middle)
+    # 4. Withdrawn fixed_24h (blocked) and withdrawn single_run (not blocked).
+    make_run(
+        model=Model.ICON_GLOBAL,
+        kind="fixed_24h",
+        first_hour=t0,
+        available_at=AS_OF - timedelta(minutes=10),
+        withdrawn_at=AS_OF - timedelta(minutes=5),
+    )
+    make_run(
+        model=Model.ECMWF_IFS025,
+        kind="single_run",
+        first_hour=t0,
+        available_at=AS_OF - timedelta(minutes=10),
+        withdrawn_at=AS_OF - timedelta(minutes=5),
+    )
+    # 5. Missing evidence on fixed_24h (blocked) and wrong contract on single_run (not blocked).
+    make_run(model=Model.GFS_GLOBAL, kind="fixed_24h", first_hour=t0, with_evidence=False)
+    make_run(model=Model.ECMWF_AIFS025_SINGLE, kind="single_run", first_hour=t0, digest="b" * 64)
+    # 6. Pending: missing availability (no publication) and future availability (with publication).
+    make_run(model=Model.ICON_GLOBAL, kind="single_run", first_hour=t_last, with_availability=False)
+    make_run(
+        model=Model.GFS_GLOBAL,
+        kind="single_run",
+        first_hour=t_last,
+        available_at=AS_OF + timedelta(hours=2),
+    )
+    # 7. Invalid metadata: single_run -> invalid, fixed_24h -> blocked, legacy=True -> accepted.
+    make_run(
+        model=Model.ECMWF_IFS025,
+        kind="single_run",
+        first_hour=t_last,
+        cell_latitude=95.0,
+        fetched_at=AS_OF - timedelta(minutes=10),
+    )
+    make_run(model=Model.ECMWF_IFS025, kind="fixed_24h", first_hour=t_last, cell_latitude=95.0)
+    legacy_run = make_run(
+        model=Model.ECMWF_AIFS025_SINGLE,
+        kind="fixed_24h",
+        first_hour=t_last,
+        cell_latitude=95.0,
+        legacy=True,
+    )
+
+    plan = (
+        HistoryItem(Model.ICON_GLOBAL, "single_run", t0, HourWindow(t0, t0 + timedelta(days=3))),
+        HistoryItem(Model.ICON_GLOBAL, "fixed_24h", None, HourWindow(t0, t0 + timedelta(days=1))),
+        HistoryItem(Model.ECMWF_IFS025, "single_run", t0, HourWindow(t0, t0 + timedelta(days=3))),
+        HistoryItem(Model.GFS_GLOBAL, "fixed_24h", None, HourWindow(t0, t0 + timedelta(days=1))),
+        HistoryItem(
+            Model.ECMWF_AIFS025_SINGLE, "single_run", t0, HourWindow(t0, t0 + timedelta(days=3))
+        ),
+        HistoryItem(
+            Model.ICON_GLOBAL, "single_run", t_last, HourWindow(t_last, t_last + timedelta(days=3))
+        ),
+        HistoryItem(
+            Model.GFS_GLOBAL, "single_run", t_last, HourWindow(t_last, t_last + timedelta(days=3))
+        ),
+        HistoryItem(
+            Model.ECMWF_IFS025, "single_run", t_last, HourWindow(t_last, t_last + timedelta(days=3))
+        ),
+        HistoryItem(
+            Model.ECMWF_IFS025, "fixed_24h", None, HourWindow(t_last, t_last + timedelta(days=1))
+        ),
+        HistoryItem(
+            Model.ECMWF_AIFS025_SINGLE,
+            "fixed_24h",
+            None,
+            HourWindow(t_last, t_last + timedelta(days=1)),
+        ),
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        inv = _inventory(point, Mode.PAID, plan, AS_OF)
+
+    _no_arrays(queries, reads=1)
+    sql = queries[0]["sql"]
+    assert '"hosted_weather_hostedrun"."first_hour" IN (' in sql
+    assert "BETWEEN" not in sql
+    assert t_middle.date().isoformat() not in sql
+    assert inv.versions[("icon_global", "single_run", t0)] == [summary(valid_run)]
+    assert inv.versions[("ecmwf_aifs025_single", "fixed_24h", t_last)] == [summary(legacy_run)]
+    assert ("gfs_global", "single_run", t0) not in inv.physical
+    assert ("icon_global", "single_run", t_middle) not in inv.physical
+    assert inv.withdrawn == {
+        ("icon_global", "fixed_24h", t0): AS_OF - timedelta(minutes=5),
+        ("ecmwf_ifs025", "single_run", t0): AS_OF - timedelta(minutes=5),
+    }
+    assert inv.blocked == {
+        ("icon_global", "fixed_24h", t0),
+        ("gfs_global", "fixed_24h", t0),
+        ("ecmwf_ifs025", "fixed_24h", t_last),
+    }
+    assert inv.pending == {
+        ("icon_global", "single_run", t_last),
+        ("gfs_global", "single_run", t_last),
+    }
+    assert inv.publication == {("gfs_global", "single_run", t_last): AS_OF + timedelta(hours=2)}
+    assert inv.invalid == {
+        ("ecmwf_ifs025", "single_run", t_last): (1, AS_OF - timedelta(minutes=10))
+    }
