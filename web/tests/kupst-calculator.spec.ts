@@ -541,7 +541,7 @@ test.describe("a phone", () => {
             sum(page).getByRole("slider", { name: /Net üretim/ }),
             sum(page).getByRole("slider", { name: /PTF/ }),
         ]) {
-            await expect(range).toHaveCSS("touch-action", "pan-y");
+            await expect(range).toHaveCSS("touch-action", "pan-y pinch-zoom");
             const send = await touch(page, range);
             await send("touchStart");
             for (let step = 1; step <= 8; step++)
@@ -718,4 +718,21 @@ test("2-column paste, sample 24h fill, night price guard, hero imbalance link an
         .selectOption("unlicensedDistribution");
     await page.getByRole("button", { name: "Örnek 24 saat doldur" }).click();
     await expect(result(page)).toHaveText(/^0,00\sTL$/);
+});
+
+test("reduced motion keeps the late-arrival cloud static", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(guide.path);
+    await page.getByRole("button", { name: "Geç geldi" }).click();
+    const running = await page.evaluate(() =>
+        document
+            .getAnimations()
+            .filter((anim) => anim.playState === "running")
+            .map((anim) =>
+                anim instanceof CSSAnimation
+                    ? anim.animationName
+                    : "transition",
+            ),
+    );
+    expect(running).toEqual([]);
 });

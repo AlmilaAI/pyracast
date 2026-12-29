@@ -1,6 +1,7 @@
 "use client";
 import { type ReactNode, useState } from "react";
 import { PlantFinder } from "./plant-finder";
+import type { PlantFinderCopy } from "./plant-finder-copy";
 import { type Plant } from "./match-plant";
 import { province } from "./places";
 import { type Place } from "./solar";
@@ -10,6 +11,7 @@ import styles from "./home.module.css";
 
 export function Opening({
     tr,
+    finderCopy,
     initial,
     place,
     children,
@@ -18,6 +20,7 @@ export function Opening({
     contact,
 }: {
     tr: boolean;
+    finderCopy: PlantFinderCopy;
     initial: number;
     place: Place;
     children: ReactNode;
@@ -26,12 +29,12 @@ export function Opening({
     contact: ReactNode;
 }) {
     const [chosen, choose] = useState<Plant | null>(null);
-    const finder = { tr, chosen, choose };
+    const finder = { tr, copy: finderCopy, chosen, choose };
     return (
         <>
-            <section className={styles.opening}>
+            <section className={styles.opening} data-solar-opening="">
                 <div className={styles.wrap}>
-                    <div className={styles.lead}>
+                    <div className={styles.lead} data-solar-lead="">
                         {lead}
                         <PlantFinder {...finder} />
                         {elsewhere}
@@ -45,7 +48,7 @@ export function Opening({
                 />
             </section>
             {children}
-            <SiteClose tr={tr} selection={finder}>
+            <SiteClose tr={tr} copy={finderCopy} selection={finder}>
                 {contact}
             </SiteClose>
         </>

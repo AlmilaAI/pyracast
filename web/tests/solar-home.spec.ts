@@ -6,6 +6,11 @@ import {
     sunAt,
     exampleMW,
 } from "../src/features/public-site/solar";
+import {
+    skyState,
+    TWILIGHT_HOP_ALTITUDE,
+    type RGB,
+} from "../src/features/public-site/solar-palette";
 import { konya } from "../src/features/public-site/places";
 import { matchPlants } from "../src/features/public-site/match-plant";
 import plants from "../src/features/public-site/licensed-plants.json";
@@ -135,12 +140,11 @@ test("the keyboard turns the plant from daylight to night without an opening und
     expect(
         await page.evaluate(() => sessionStorage.getItem("sunrise")),
     ).toBeNull();
-    for (const night of [false, true]) {
-        if (night) await axis.press("End");
-        await expect(page.locator("canvas[data-night]")).toHaveAttribute(
-            "data-night",
-            String(night),
-        );
+    const homeRoot = page.locator('[data-page="home"]');
+    for (const expectedSky of ["day", "night"] as const) {
+        if (expectedSky === "night") await axis.press("End");
+        await expect(homeRoot).toHaveAttribute("data-sky", expectedSky);
+        await expect(homeRoot).toHaveAttribute("data-solar-ready", "");
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBe(390);
@@ -238,9 +242,9 @@ test("night selection and a manual drag stay usable on a phone", async ({
     await page.mouse.down();
     await page.mouse.move(x + width / 2, y + height / 2, { steps: 6 });
     await page.mouse.up();
-    await expect(page.locator("canvas[data-night]")).toHaveAttribute(
-        "data-night",
-        "false",
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "day",
     );
     expect(Number(await axis.inputValue())).toBeCloseTo(720, -1);
 });
@@ -513,7 +517,75 @@ for (const width of [360, 390])
         ).toBe(width);
     });
 
-test("nighttime first-visit sweep paused by scroll keeps canvas sky and data-night polarity in sync", async ({
+test("solar-palette keeps WCAG contrast across every 0.1 degree step with one hop at -4 degrees", () => {
+    const channel = (v: number) => {
+        const s = v / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    const lum = ([r, g, b]: RGB) =>
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    const contrast = (a: RGB, b: RGB) => {
+        const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+        return (hi! + 0.05) / (lo! + 0.05);
+    };
+
+    let hops = 0;
+    let prevPolarity: string | null = null;
+    for (let tenth = 300; tenth >= -200; tenth--) {
+        const alt = tenth / 10;
+        const p = skyState(alt);
+        expect(
+            contrast(p.skyTop, p.ink),
+            `ink at ${alt}`,
+        ).toBeGreaterThanOrEqual(6.1);
+        expect(
+            contrast(p.skyTop, p.muted),
+            `muted at ${alt}`,
+        ).toBeGreaterThanOrEqual(4.7);
+        if (prevPolarity && p.polarity !== prevPolarity) {
+            hops++;
+            expect(alt).toBeLessThan(TWILIGHT_HOP_ALTITUDE);
+            expect(alt).toBeGreaterThanOrEqual(TWILIGHT_HOP_ALTITUDE - 0.11);
+        }
+        prevPolarity = p.polarity;
+    }
+    expect(hops).toBe(1);
+
+    const lightEdge = skyState(-4);
+    expect(lightEdge.polarity).toBe("light");
+    expect(lightEdge.phase).toBe("low");
+    expect(lightEdge.skyTop).toEqual([210, 171, 155]);
+    expect(
+        Number(contrast(lightEdge.skyTop, lightEdge.ink).toFixed(2)),
+    ).toBeGreaterThanOrEqual(6.13);
+
+    const darkEdge = skyState(-4.01);
+    expect(darkEdge.polarity).toBe("dark");
+    expect(darkEdge.phase).toBe("dusk");
+    expect(
+        Number(contrast(darkEdge.skyTop, darkEdge.ink).toFixed(2)),
+    ).toBeGreaterThanOrEqual(7.8);
+    expect(skyState(30).stripBg).toEqual([255, 255, 255]);
+    expect(skyState(0).stripBg).toEqual([251, 243, 230]);
+    expect(skyState(-18).stripBg).toEqual([15, 46, 64]);
+
+    // Console strip blends smoothly across +10° without a second discontinuity.
+    const belowTen = skyState(9.99);
+    const atTen = skyState(10);
+    for (let i = 0; i < 3; i++) {
+        expect(
+            Math.abs(belowTen.stripBg[i]! - atTen.stripBg[i]!),
+        ).toBeLessThanOrEqual(1);
+        expect(
+            Math.abs(belowTen.stripCurve[i]! - atTen.stripCurve[i]!),
+        ).toBeLessThanOrEqual(1);
+        expect(
+            Math.abs(belowTen.stripFill[i]! - atTen.stripFill[i]!),
+        ).toBeLessThanOrEqual(1);
+    }
+});
+
+test("nighttime first-visit sweep paused by scroll keeps canvas sky, console strip and data-sky in sync", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1280, height: 844 });
@@ -537,8 +609,11 @@ test("nighttime first-visit sweep paused by scroll keeps canvas sky and data-nig
     }, nightEpoch);
 
     await page.goto("/tr/");
-    const canvas = page.locator("canvas[data-night]");
+    const homeRoot = page.locator('[data-page="home"]');
+    const canvas = page.locator("canvas[data-solar-canvas]");
+    const strip = page.locator("[data-solar-strip]");
     await expect(canvas).toBeVisible();
+    await expect(homeRoot).toHaveAttribute("data-solar-ready", "");
 
     const sampleSkyLuminance = () =>
         canvas.evaluate((el: HTMLCanvasElement) => {
@@ -553,33 +628,62 @@ test("nighttime first-visit sweep paused by scroll keeps canvas sky and data-nig
             return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
         });
 
-    // Wait until the first-visit sweep actually enters daytime (data-night="false"),
-    // then scroll away so the observer pauses the sweep and snaps back to nighttime.
-    await expect(canvas).toHaveAttribute("data-night", "false");
+    // Wait until the first-visit sweep actually enters light sky, then scroll away.
+    await expect(homeRoot).toHaveAttribute("data-sky", /day|low/);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 
-    // Even BEFORE scrolling back to the hero, canvas polarity and painted sky must both be night.
-    await expect(canvas).toHaveAttribute("data-night", "true");
+    // Even BEFORE scrolling back to the hero, data-sky, console strip and painted sky must be night.
+    await expect(homeRoot).toHaveAttribute("data-sky", "night");
+    await expect(strip).toHaveCSS("background-color", "rgb(15, 46, 64)");
     await expect.poll(sampleSkyLuminance).toBeLessThan(80);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await expect(canvas).toHaveAttribute("data-night", "true");
+    await expect(homeRoot).toHaveAttribute("data-sky", "night");
     await expect.poll(sampleSkyLuminance).toBeLessThan(80);
 
-    // Scrubbing to solar noon switches both polarity attribute and painted sky to daylight cream.
+    // Scrubbing to solar noon switches data-sky, strip and painted sky to daylight.
     const slider = page.getByRole("slider").first();
     await slider.fill("750");
-    await expect(canvas).toHaveAttribute("data-night", "false");
+    await expect(homeRoot).toHaveAttribute("data-sky", "day");
+    await expect(strip).toHaveCSS("background-color", "rgb(255, 255, 255)");
     await expect.poll(sampleSkyLuminance).toBeGreaterThan(180);
 });
 
-test("mobile 390px home keeps schedule labels, scrubber ticks, touch targets, search listbox and menu clean", async ({
+test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, menu, reduced-motion and CSP clean", async ({
     page,
+    request,
 }) => {
+    const consoleErrors: string[] = [];
+    const cspViolations: string[] = [];
+    page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.exposeFunction("__reportCsp", (entry: string) => {
+        cspViolations.push(entry);
+    });
+    await page.addInitScript(() => {
+        window.addEventListener("securitypolicyviolation", (event) => {
+            const report = (
+                window as unknown as { __reportCsp?: (entry: string) => void }
+            ).__reportCsp;
+            report?.(
+                `${location.pathname}:${event.violatedDirective}:${event.blockedURI}`,
+            );
+        });
+    });
     await page.goto("/");
 
-    const scheduleLabel = page.getByText("15:30 schedule");
+    // Primary output figure keeps its full reading size (not shrunk by helper span rules).
+    const mobileFigureSize = await page
+        .locator("[data-solar-strip] strong .figure")
+        .first()
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(mobileFigureSize).toBeGreaterThanOrEqual(16);
+
+    const scheduleLabel = page.getByText("15:30 plan");
     const sunsetLabel = page
         .locator("span", { hasText: /Sunset\s+\d{2}:\d{2}/ })
         .first();
@@ -594,20 +698,27 @@ test("mobile 390px home keeps schedule labels, scrubber ticks, touch targets, se
         sBox.y + sBox.height > sunBox.y;
     expect(overlaps).toBe(false);
 
-    // Scrubber thumb stays above the 03 hour tick.
+    // Scrubber thumb stays above the 03 hour tick (5-row axis grid).
     const slider = page.getByRole("slider").first();
     await slider.fill("180");
     const track = slider.locator("..");
     const tick03 = track.locator("span", { hasText: /^03$/ });
     const tickBox = (await tick03.boundingBox())!;
-    const plotBox = (await track.locator("> div").first().boundingBox())!;
+    const plotBox = (await track.locator("svg").first().boundingBox())!;
     expect(tickBox.y).toBeGreaterThanOrEqual(plotBox.y + plotBox.height);
 
-    // Mobile buttons and menu toggle meet 44px height.
+    // Reduced-motion preserves no running spatial animations.
+    const activeAnims = await page.evaluate(
+        () => document.getAnimations().length,
+    );
+    expect(activeAnims).toBe(0);
+
+    // Mobile buttons and menu toggle meet 44x44px target size.
     for (const name of ["Now", "Fixed", "Tracker"]) {
         const box = (await page
             .getByRole("button", { name, exact: true })
             .boundingBox())!;
+        expect(box.width, name).toBeGreaterThanOrEqual(44);
         expect(box.height, name).toBeGreaterThanOrEqual(44);
     }
     const menuDetails = page.locator("header details");
@@ -615,12 +726,13 @@ test("mobile 390px home keeps schedule labels, scrubber ticks, touch targets, se
     expect((await menuSummary.boundingBox())!.height).toBeGreaterThanOrEqual(
         44,
     );
-    await expect(menuSummary.locator("path").first()).toBeVisible();
-    await expect(menuSummary.locator("path").last()).toBeHidden();
+    const topBar = menuSummary.locator('[data-menu-bar="top"]');
+    const bottomBar = menuSummary.locator('[data-menu-bar="bottom"]');
+    await expect(topBar).toHaveCSS("transform", "none");
     await menuSummary.click();
     await expect(menuDetails).toHaveAttribute("open", "");
-    await expect(menuSummary.locator("path").first()).toBeHidden();
-    await expect(menuSummary.locator("path").last()).toBeVisible();
+    await expect(topBar).not.toHaveCSS("transform", "none");
+    await expect(bottomBar).not.toHaveCSS("transform", "none");
 
     const drawerCta = menuDetails
         .locator("nav")
@@ -639,4 +751,293 @@ test("mobile 390px home keeps schedule labels, scrubber ticks, touch targets, se
     expect(
         Math.abs(listBox.y - (inputBox.y + inputBox.height)),
     ).toBeLessThanOrEqual(8);
+
+    // Desktop 1440px layout + soft-snap near 12:30 (750) on pointer release.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/tr/");
+    const desktopFigureSize = await page
+        .locator("[data-solar-strip] strong .figure")
+        .first()
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(desktopFigureSize).toBeGreaterThanOrEqual(20);
+    const trSlider = page.getByRole("slider").first();
+    await trSlider.scrollIntoViewIfNeeded();
+    const sRect = (await trSlider.boundingBox())!;
+    // Drag into the +-6 min soft-snap zone around 12:30 (750), proving smooth drag then snap on release.
+    const yMid = sRect.y + sRect.height / 2;
+    let curX = sRect.x + sRect.width * 0.4;
+    await page.mouse.move(curX, yMid);
+    await page.mouse.down();
+    curX = sRect.x + sRect.width * (750 / 1439);
+    await page.mouse.move(curX, yMid, { steps: 6 });
+    let draggedVal = Number(await trSlider.inputValue());
+    for (let step = 0; step < 8 && Math.abs(draggedVal - 753) > 2; step++) {
+        curX += ((753 - draggedVal) / 1439) * sRect.width;
+        await page.mouse.move(curX, yMid);
+        draggedVal = Number(await trSlider.inputValue());
+    }
+    expect(draggedVal).toBeGreaterThanOrEqual(751);
+    expect(draggedVal).toBeLessThanOrEqual(756);
+    await page.mouse.up();
+    await expect(trSlider).toHaveValue("750");
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(1440);
+
+    // KGUP guide renders responsive AVIF/WebP <picture> cover, OG metadata & cacheable static cover headers.
+    await page.goto("/tr/rehber/kgup/");
+    const coverImg = page.locator("picture img").first();
+    await expect(coverImg).toHaveAttribute("width", "1344");
+    await expect(coverImg).toHaveAttribute("height", "756");
+    await expect(coverImg).toHaveAttribute("loading", "lazy");
+    await expect(coverImg).toHaveAttribute("alt", /güneş panelleri/);
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute(
+        "content",
+        "https://pyracast.app/guides/kgup-kapak-1344.jpg",
+    );
+    await expect(
+        page.locator('meta[property="og:image:width"]'),
+    ).toHaveAttribute("content", "1344");
+    await expect(
+        page.locator('meta[property="og:image:height"]'),
+    ).toHaveAttribute("content", "756");
+    await expect(
+        page.locator('picture source[type="image/avif"]').first(),
+    ).toHaveAttribute("srcset", /kgup-kapak-480\.avif/);
+    await expect(
+        page.locator('picture source[type="image/webp"]').first(),
+    ).toHaveAttribute("srcset", /kgup-kapak-480\.webp/);
+    await expect(page.locator("[data-guide-progress]")).toHaveCount(1);
+
+    const coverRes = await request.get("/guides/kgup-kapak-480.avif");
+    expect(coverRes.status()).toBe(200);
+    expect(coverRes.headers()["cache-control"] ?? "").not.toContain("no-store");
+    expect(coverRes.headers()["x-robots-tag"] ?? "").not.toContain("noindex");
+
+    expect(consoleErrors).toEqual([]);
+    expect(cspViolations).toEqual([]);
+});
+
+// 29 Dec 2026 07:44 TRT is -4.036° in Konya (dark dusk); 07:46 TRT crosses above -4° (light low).
+for (const [label, iso] of [
+    ["dusk", "2026-12-29T07:44:00+03:00"],
+    ["low", "2026-12-29T07:46:00+03:00"],
+] as const)
+    test(`real painted canvas maintains >= 4.5:1 text contrast behind header and hero copy in ${label} at 390, 768 and 1440px`, async ({
+        page,
+    }) => {
+        const epoch = Date.parse(iso);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.addInitScript((fixed) => {
+            const RealDate = Date;
+            class FrozenDate extends RealDate {
+                constructor(...args: unknown[]) {
+                    super(
+                        ...(args.length
+                            ? (args as [number])
+                            : ([fixed] as [number])),
+                    );
+                }
+                static override now() {
+                    return fixed;
+                }
+            }
+            window.Date = FrozenDate as DateConstructor;
+        }, epoch);
+        for (const viewport of [
+            { width: 390, height: 844 },
+            { width: 768, height: 1024 },
+            { width: 1440, height: 900 },
+        ]) {
+            await page.setViewportSize(viewport);
+            await page.goto("/tr/");
+            const homeRoot = page.locator('[data-page="home"]');
+            await expect(homeRoot).toHaveAttribute("data-solar-ready", "");
+            await expect(homeRoot).toHaveAttribute("data-sky", label);
+
+            const minContrast = await page.evaluate(() => {
+                const canvas = document.querySelector(
+                    "canvas[data-solar-canvas]",
+                ) as HTMLCanvasElement;
+                const ctx = canvas.getContext("2d")!;
+                const cRect = canvas.getBoundingClientRect();
+                const parseRgb = (css: string) =>
+                    css
+                        .match(/[\d.]+/g)!
+                        .slice(0, 3)
+                        .map(Number) as [number, number, number];
+                const channel = (v: number) => {
+                    const s = v / 255;
+                    return s <= 0.04045
+                        ? s / 12.92
+                        : ((s + 0.055) / 1.055) ** 2.4;
+                };
+                const lum = ([r, g, b]: [number, number, number]) =>
+                    0.2126 * channel(r) +
+                    0.7152 * channel(g) +
+                    0.0722 * channel(b);
+                const contrast = (
+                    a: [number, number, number],
+                    b: [number, number, number],
+                ) => {
+                    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+                    return (hi! + 0.05) / (lo! + 0.05);
+                };
+                const targets = [
+                    document.querySelector("header a"),
+                    document.querySelector("h1"),
+                    ...Array.from(document.querySelectorAll("main section p")),
+                ].filter(
+                    (el): el is HTMLElement =>
+                        Boolean(el) &&
+                        el!.getBoundingClientRect().height > 0 &&
+                        el!.getBoundingClientRect().bottom <= cRect.bottom,
+                );
+                let worst = Infinity;
+                for (const el of targets) {
+                    const rect = el.getBoundingClientRect();
+                    const fg = parseRgb(getComputedStyle(el).color);
+                    for (const fx of [0.2, 0.5, 0.8]) {
+                        const px = Math.min(
+                            canvas.width - 1,
+                            Math.max(
+                                0,
+                                Math.round(
+                                    ((rect.left +
+                                        rect.width * fx -
+                                        cRect.left) /
+                                        cRect.width) *
+                                        canvas.width,
+                                ),
+                            ),
+                        );
+                        const py = Math.min(
+                            canvas.height - 1,
+                            Math.max(
+                                0,
+                                Math.round(
+                                    ((rect.top +
+                                        rect.height * 0.5 -
+                                        cRect.top) /
+                                        cRect.height) *
+                                        canvas.height,
+                                ),
+                            ),
+                        );
+                        const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+                        worst = Math.min(worst, contrast(fg, [r!, g!, b!]));
+                    }
+                }
+                return worst;
+            });
+            expect(
+                minContrast,
+                `${label} at ${viewport.width}px`,
+            ).toBeGreaterThanOrEqual(4.5);
+        }
+    });
+
+test("Now button triggers settle-wash from midnight and nighttime settle-wash stays readable", async ({
+    page,
+}) => {
+    const noonEpoch = Date.parse("2026-12-29T12:45:00+03:00");
+    await page.addInitScript((fixed) => {
+        const RealDate = Date;
+        class FrozenDate extends RealDate {
+            constructor(...args: unknown[]) {
+                super(
+                    ...(args.length
+                        ? (args as [number])
+                        : ([fixed] as [number])),
+                );
+            }
+            static override now() {
+                return fixed;
+            }
+        }
+        window.Date = FrozenDate as DateConstructor;
+    }, noonEpoch);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/tr/");
+    const slider = page.getByRole("slider").first();
+    await slider.fill("0");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "night",
+    );
+
+    // Clicking Şimdi from 00:00 (daily total) to live 12:45 (hourly output) triggers settle-wash.
+    await page.getByRole("button", { name: "Şimdi" }).click();
+    await expect(page.locator(".solar-settle-wash")).toHaveAttribute(
+        "data-dir",
+        "down",
+    );
+
+    // Clicking Şimdi from low morning output (08:30) to live 12:45 triggers upward wash.
+    await slider.fill("510");
+    await page.getByRole("button", { name: "Şimdi" }).click();
+    await expect(page.locator(".solar-settle-wash")).toHaveAttribute(
+        "data-dir",
+        "up",
+    );
+
+    // Nighttime discrete commit triggers dark-safe wash and keeps >= 4.5:1 contrast over dark strip.
+    await slider.fill("0");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "night",
+    );
+    for (const [buttonName, expectedDir] of [
+        ["Takipçi", "down"],
+        ["Sabit", "up"],
+    ] as const) {
+        await page.getByRole("button", { name: buttonName }).click();
+        const washEl = page.locator(".solar-settle-wash");
+        await expect(washEl).toHaveAttribute("data-dir", expectedDir);
+        const nightWash = await page
+            .locator(".solar-figure-wrap")
+            .first()
+            .evaluate((el) => {
+                const parse = (css: string) =>
+                    css.match(/[\d.]+/g)!.map(Number) as [
+                        number,
+                        number,
+                        number,
+                        number?,
+                    ];
+                const fg = parse(getComputedStyle(el).color);
+                const strip = document.querySelector("[data-solar-strip]")!;
+                const bg = parse(getComputedStyle(strip).backgroundColor);
+                const wash = el.querySelector(".solar-settle-wash")!;
+                const animName = getComputedStyle(wash).animationName;
+                const washBg = parse(getComputedStyle(wash).backgroundColor);
+                const ch = (v: number) => {
+                    const s = v / 255;
+                    return s <= 0.04045
+                        ? s / 12.92
+                        : ((s + 0.055) / 1.055) ** 2.4;
+                };
+                const lum = ([r, g, b]: [number, number, number]) =>
+                    0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+                const contrastAt = (alpha: number) => {
+                    const comp: [number, number, number] = [
+                        Math.round(washBg[0] * alpha + bg[0] * (1 - alpha)),
+                        Math.round(washBg[1] * alpha + bg[1] * (1 - alpha)),
+                        Math.round(washBg[2] * alpha + bg[2] * (1 - alpha)),
+                    ];
+                    const [hi, lo] = [
+                        lum([fg[0], fg[1], fg[2]]),
+                        lum(comp),
+                    ].sort((a, b) => b - a);
+                    return (hi! + 0.05) / (lo! + 0.05);
+                };
+                return {
+                    animName,
+                    worstContrast: Math.min(contrastAt(0.55), contrastAt(1)),
+                };
+            });
+        expect(nightWash.animName, buttonName).toBe("solarSettleWash");
+        expect(nightWash.worstContrast, buttonName).toBeGreaterThanOrEqual(4.5);
+    }
 });

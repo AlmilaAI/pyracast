@@ -160,10 +160,9 @@ for (const entry of pages) {
                     ),
                 ).toHaveCount(2);
                 await expect(page.getByRole("combobox")).toHaveCount(0);
-                await expect(page.locator("canvas[data-night]")).toHaveCSS(
-                    "background-image",
-                    /field.jpg/,
-                );
+                await expect(
+                    page.locator("canvas[data-solar-canvas]"),
+                ).toHaveCSS("background-image", /field.jpg/);
                 const schema = await page
                     .locator('script[type="application/ld+json"]')
                     .textContent();

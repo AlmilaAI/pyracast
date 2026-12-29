@@ -125,6 +125,14 @@ export function GuideIndex({
             <GuideIndexData articles={articles} ruleData={ruleData} day={day} />
             <SiteShell language="tr" page="guideIndex">
                 <main id="main-content" tabIndex={-1} className={styles.index}>
+                    <link
+                        rel="stylesheet"
+                        href={
+                            "/solar/guides.css?v=" +
+                            (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
+                        }
+                        precedence="default"
+                    />
                     <header>
                         <div>
                             <p>Güneş santralleri için</p>

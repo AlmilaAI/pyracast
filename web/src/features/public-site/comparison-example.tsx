@@ -1,6 +1,7 @@
 "use client";
-import { useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { clock } from "./solar";
+import { DragRange } from "./instruments/drag-range";
 import { linePath, linearScale, svgPoints } from "./instruments/drawing";
 import styles from "./home.module.css";
 
@@ -28,6 +29,37 @@ const percent = (index: number) => horizontal(index) + "%";
 const points = (values: number[]) =>
     values.map((value, index) => [index * 10, vertical(value)] as const);
 
+const StaticCurves = memo(function StaticCurves({
+    scenario,
+}: {
+    scenario: number;
+}) {
+    const geometry = useMemo(() => {
+        const series = cases[scenario]!;
+        return {
+            area: svgPoints(points(series[1]!)),
+            before: scenario === outage ? linePath(points(clear)) : null,
+            lines: series.map((line) => svgPoints(points(line))),
+        };
+    }, [scenario]);
+
+    return (
+        <svg
+            viewBox="0 0 130 100"
+            aria-hidden="true"
+            preserveAspectRatio="none"
+        >
+            <polygon points={geometry.area} />
+            {geometry.before && (
+                <path className={styles.before} d={geometry.before} />
+            )}
+            {geometry.lines.map((line, i) => (
+                <polyline key={i} points={line} />
+            ))}
+        </svg>
+    );
+});
+
 export function ComparisonExample({ tr }: { tr: boolean }) {
     const [scenario, select] = useState(1);
     const [index, inspect] = useState(7);
@@ -49,6 +81,22 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
             tr ? "Girişten önceki tahmin" : "Forecast before entry",
             clear[index]!,
         ]);
+
+    const committedRef = useRef(series[0]![index]!);
+    const [wash, setWash] = useState<{
+        key: number;
+        dir: "up" | "down";
+    } | null>(null);
+    function triggerWash(nextValue: number) {
+        const prev = committedRef.current;
+        committedRef.current = nextValue;
+        if (Math.abs(nextValue - prev) < 0.05) return;
+        setWash((cur) => ({
+            key: (cur?.key ?? 0) + 1,
+            dir: nextValue > prev ? "up" : "down",
+        }));
+    }
+
     return (
         <div className={styles.example} data-nosnippet="">
             <div className={styles.tools}>
@@ -59,7 +107,10 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             key={day}
                             type="button"
                             aria-pressed={i === scenario}
-                            onClick={() => select(i)}
+                            onClick={() => {
+                                select(i);
+                                triggerWash(cases[i]![0]![index]!);
+                            }}
                         >
                             {day}
                         </button>
@@ -79,25 +130,7 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                                 {v}
                             </span>
                         ))}
-                        <svg
-                            viewBox="0 0 130 100"
-                            aria-hidden="true"
-                            preserveAspectRatio="none"
-                        >
-                            <polygon points={svgPoints(points(series[1]!))} />
-                            {scenario === outage && (
-                                <path
-                                    className={styles.before}
-                                    d={linePath(points(clear))}
-                                />
-                            )}
-                            {series.map((line, i) => (
-                                <polyline
-                                    key={labels[i]}
-                                    points={svgPoints(points(line))}
-                                />
-                            ))}
-                        </svg>
+                        <StaticCurves scenario={scenario} />
                         {scenario === outage && (
                             <span
                                 className={styles.entry}
@@ -118,15 +151,15 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                                 />
                             ))}
                         </div>
-                        <input
-                            type="range"
+                        <DragRange
+                            name="comparisonHour"
+                            label={
+                                tr ? "Karşılaştırma saati" : "Comparison hour"
+                            }
                             min={0}
                             max={last}
                             value={index}
-                            aria-label={
-                                tr ? "Karşılaştırma saati" : "Comparison hour"
-                            }
-                            aria-valuetext={
+                            valueText={
                                 period +
                                 ", " +
                                 readings
@@ -139,7 +172,10 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                                     )
                                     .join(", ")
                             }
-                            onChange={(e) => inspect(e.target.valueAsNumber)}
+                            onChange={inspect}
+                            onCommit={(committed) =>
+                                triggerWash(series[0]![committed]!)
+                            }
                             onPointerMove={(e) => {
                                 if (e.pointerType !== "mouse" || e.buttons)
                                     return;
@@ -172,11 +208,21 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                 <div className={styles.numbers}>
                     <strong>{period}</strong>
                     <dl>
-                        {readings.map(([label, value]) => (
+                        {readings.map(([label, value], i) => (
                             <div key={label}>
                                 <dt>{label}</dt>
-                                <dd>
-                                    {format(value)} <small>MWh</small>
+                                <dd className="solar-figure-wrap">
+                                    {i === 0 && wash && (
+                                        <span
+                                            key={wash.key}
+                                            aria-hidden="true"
+                                            className="solar-settle-wash"
+                                            data-dir={wash.dir}
+                                        />
+                                    )}
+                                    <span className="figure">
+                                        {format(value)} <small>MWh</small>
+                                    </span>
                                 </dd>
                             </div>
                         ))}
