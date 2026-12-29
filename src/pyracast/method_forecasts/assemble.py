@@ -24,7 +24,6 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.forecast_method.weather_selection import (
     RunSummary,
-    daylight_by_day,
     newest_complete,
 )
 from pyracast.forecast_method.weather_selection import (
@@ -85,8 +84,9 @@ def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[
 
 
 type _DaylightCalculate = Callable[[Site, tuple[datetime, ...]], frozenset[datetime]]
-type _DaylightKey = tuple[_DaylightCalculate, bytes, str, date, tuple[datetime, ...]]
+type _DaylightKey = tuple[bytes, str, date, tuple[datetime, ...]]
 
+_DEFAULT_DAYLIGHT_STARTS: _DaylightCalculate = daylight_starts
 _DAYLIGHT_CACHE_LIMIT = 32_768
 _daylight_lock = Lock()
 _daylight_cache: OrderedDict[_DaylightKey, frozenset[datetime]] = OrderedDict()
@@ -101,6 +101,15 @@ def _site_cache_bytes(site: Site) -> bytes | None:
     return struct.pack(">ddd", site.latitude, site.longitude, site.altitude_m)
 
 
+def _compute_daylight_from_hours(
+    site: Site,
+    hours_by_day: Mapping[date, tuple[datetime, ...]],
+    calculate: _DaylightCalculate,
+) -> dict[date, frozenset[datetime]]:
+    light = calculate(site, tuple(start for starts in hours_by_day.values() for start in starts))
+    return {day: light.intersection(starts) for day, starts in hours_by_day.items()}
+
+
 def cached_daylight_by_day(
     site: Site,
     days: Iterable[date],
@@ -112,29 +121,30 @@ def cached_daylight_by_day(
     ordered_days = sorted(set(days))
     if not ordered_days:
         return {}
-    site_bytes = _site_cache_bytes(site)
-    if site_bytes is None:
-        return daylight_by_day(site, ordered_days, zone, calculate=active)
     hours_by_day = {day: hours_on(day, zone) for day in ordered_days}
+    site_bytes = _site_cache_bytes(site) if active is _DEFAULT_DAYLIGHT_STARTS else None
+    if site_bytes is None:
+        return _compute_daylight_from_hours(site, hours_by_day, active)
     found: dict[date, frozenset[datetime]] = {}
     missing: list[date] = []
     with _daylight_lock:
         for day in ordered_days:
-            key: _DaylightKey = (active, site_bytes, zone, day, hours_by_day[day])
+            key: _DaylightKey = (site_bytes, zone, day, hours_by_day[day])
             if (cached := _daylight_cache.get(key)) is not None:
                 _daylight_cache.move_to_end(key)
                 found[day] = cached
             else:
                 missing.append(day)
     if missing:
-        computed = daylight_by_day(site, missing, zone, calculate=active)
+        computed = _compute_daylight_from_hours(
+            site, {day: hours_by_day[day] for day in missing}, active
+        )
         with _daylight_lock:
-            for day in missing:
-                light = computed[day]
-                key = (active, site_bytes, zone, day, hours_by_day[day])
-                _daylight_cache[key] = light
+            for day, day_light in computed.items():
+                key = (site_bytes, zone, day, hours_by_day[day])
+                _daylight_cache[key] = day_light
                 _daylight_cache.move_to_end(key)
-                found[day] = light
+                found[day] = day_light
             while len(_daylight_cache) > _DAYLIGHT_CACHE_LIMIT:
                 _daylight_cache.popitem(last=False)
     return {day: found[day] for day in ordered_days}
@@ -314,11 +324,15 @@ class SharedWeather:
         self.site = site
         self.zone = zone
         self.slot = slot
+        self.slot_utc = slot.astimezone(UTC)
         self.as_of = as_of
+        self.as_of_utc = as_of.astimezone(UTC)
         self._calculate = daylight_starts if calculate is None else calculate
         self._rows: tuple[RunSummary, ...] | None = rows if isinstance(rows, tuple) else None
         self.live_days = _horizons(slot, zone)
-        self.index = CoverageIndex(row for row in rows if row.available_at <= as_of)
+        self.index = CoverageIndex(
+            row for row in rows if row.available_at.astimezone(UTC) <= self.as_of_utc
+        )
         self._history_by_day: dict[date, tuple[SelectedHistoryRun, ...]] = {}
 
     def matches(
@@ -335,8 +349,8 @@ class SharedWeather:
             and rows is self._rows
             and self.site == site
             and self.zone == zone
-            and self.slot == slot
-            and self.as_of == as_of
+            and self.slot_utc == slot.astimezone(UTC)
+            and self.as_of_utc == as_of.astimezone(UTC)
             and self._calculate is calculate
         )
 
@@ -530,18 +544,27 @@ def history_refusal(
     as_of: datetime,
     shared_weather: SharedWeather | None = None,
 ) -> dict[date, HistoryCoverageRefusal] | None:
-    if not target_days or _initial_ready_members(thresholds) >= thresholds.min_members:
+    if not target_days:
         return None
     meter_hours = frozenset(start.astimezone(UTC) for start in meter_starts)
     live_days = _horizons(slot, plant.timezone)
-    max_cutoff = max(target_days) - timedelta(days=thresholds.meter_lag_days)
+    lag = timedelta(days=thresholds.meter_lag_days)
+    cutoffs = tuple((day, day - lag) for day in target_days)
+    max_cutoff = max(cutoff for _, cutoff in cutoffs)
     history_end = min(max_cutoff + DAY, live_days[0])
+    initially_ready = _initial_ready_members(thresholds) >= thresholds.min_members
     covered_by_member: dict[Member, dict[date, int]] = {member: {} for member in Member}
     if meter_hours and first < history_end:
         weather = _resolve_shared_weather(
             shared_weather, plant.site, plant.timezone, slot, rows, as_of
         )
         days = weather.index.history_days(first, history_end, plant.timezone)
+        if initially_ready:
+            if days:
+                cached_daylight_by_day(
+                    plant.site, (days[-1],), plant.timezone, calculate=weather._calculate
+                )
+            return None
         batch_size = min(max(thresholds.min_meter_days + 4, 16), 64)
         counted_days = {member: 0 for member in Member}
         counted_hours = {member: 0 for member in Member}
@@ -573,15 +596,16 @@ def history_refusal(
                             ready_members.add(member)
                 if len(ready_members) >= thresholds.min_members:
                     return None
-    lag = timedelta(days=thresholds.meter_lag_days)
+    if initially_ready:
+        return None
     return {
         day: HistoryCoverageRefusal(
             tuple(
-                _covered_counts(member_days, day - lag, thresholds)
+                _covered_counts(member_days, cutoff, thresholds)
                 for member_days in covered_by_member.values()
             )
         )
-        for day in target_days
+        for day, cutoff in cutoffs
     }
 
 
@@ -595,7 +619,8 @@ def assemble_with_weather(
     as_of: datetime,
     target_days: tuple[date, ...] | None = None,
 ) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
-    by_id = {row.id: row for row in rows if row.available_at <= as_of}
+    as_of_utc = as_of.astimezone(UTC)
+    by_id = {row.id: row for row in rows if row.available_at.astimezone(UTC) <= as_of_utc}
     selection = select_weather(
         plant,
         slot,

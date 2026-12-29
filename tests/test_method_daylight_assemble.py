@@ -272,24 +272,40 @@ def test_per_day_daylight_memoizer_matches_direct_spa_across_dst_and_avoids_reco
         min_members=2,
     )
 
-    # Reference outputs computed before wrapping daylight_starts with a fresh callable.
+    # Reference outputs computed before isolating the per-day daylight cache.
+    from collections import OrderedDict
+
+    from pyracast.forecast_method import weather_selection
+    from pyracast.forecast_method.sun import daylight_hours as real_daylight_hours
+    from pyracast.method_forecasts.assemble import cached_daylight_by_day
+
     expected_all_days = tuple(
         first + offset * DAY for offset in range((day_after - first).days + 1)
     )
     direct_daylight = daylight_by_day(
         site, expected_all_days, zone, calculate=direct_daylight_starts
     )
+    assert direct_daylight[spring_dst]
+    assert direct_daylight[autumn_dst]
 
     evaluated_hours = 0
-    evaluated_calls = 0
 
-    def spy_daylight_starts(target_site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
-        nonlocal evaluated_hours, evaluated_calls
-        evaluated_calls += 1
-        evaluated_hours += len(starts)
-        return direct_daylight_starts(target_site, starts)
+    def spy_daylight_hours(target_site: Site, epochs: Any) -> Any:
+        nonlocal evaluated_hours
+        evaluated_hours += len(epochs)
+        return real_daylight_hours(target_site, epochs)
 
-    monkeypatch.setattr(assemble, "daylight_starts", spy_daylight_starts)
+    isolated_cache: OrderedDict[Any, frozenset[datetime]] = OrderedDict()
+    monkeypatch.setattr(assemble, "_daylight_cache", isolated_cache)
+    direct_daylight_starts.cache_clear()
+    monkeypatch.setattr(weather_selection, "daylight_hours", spy_daylight_hours)
+
+    # Cold cache direct equality on 23h and 25h DST days.
+    cold_dst = cached_daylight_by_day(site, (spring_dst, autumn_dst), zone)
+    assert cold_dst == {
+        spring_dst: direct_daylight[spring_dst],
+        autumn_dst: direct_daylight[autumn_dst],
+    }
 
     refusal = history_refusal(
         plant,
@@ -301,6 +317,10 @@ def test_per_day_daylight_memoizer_matches_direct_spa_across_dst_and_avoids_reco
         thresholds,
         as_of=slot,
     )
+    # Partial cache direct equality (DST days + newest history_refusal days cached, older missing).
+    partial_all = cached_daylight_by_day(site, expected_all_days, zone)
+    assert partial_all == direct_daylight
+
     ahead_selection = select_weather(
         plant, slot, first, rows, as_of=slot, target_days=(tomorrow, day_after)
     )
@@ -308,11 +328,12 @@ def test_per_day_daylight_memoizer_matches_direct_spa_across_dst_and_avoids_reco
 
     assert refusal is None
     total_unique_hours = sum(len(hours_on(day, zone)) for day in expected_all_days)
-    # Across history_refusal + ahead + today, no day's SPA hours may be computed more than once.
-    assert evaluated_hours <= total_unique_hours
+    # Across cold DST + history_refusal + partial + ahead + today, no day's SPA hours run twice.
+    assert evaluated_hours == total_unique_hours
 
-    # A repeat pass on the same site/zone/days hits the per-day cache with zero new SPA hours.
+    # Warm cache direct equality and repeat selections run zero new SPA hours.
     hours_after_first_round = evaluated_hours
+    assert cached_daylight_by_day(site, expected_all_days, zone) == direct_daylight
     repeat_ahead = select_weather(
         plant, slot, first, rows, as_of=slot, target_days=(tomorrow, day_after)
     )
@@ -321,11 +342,8 @@ def test_per_day_daylight_memoizer_matches_direct_spa_across_dst_and_avoids_reco
     assert repeat_ahead == ahead_selection
     assert repeat_today == today_selection
 
-    # Verify bit-equal WeatherSelection against uncached direct SPA calculation.
-    expected_ahead_targets = tuple(
-        entry for entry in ahead_selection.targets if entry.run.complete(direct_daylight[entry.day])
-    )
-    assert ahead_selection.targets == expected_ahead_targets
+    assert all(entry.run.complete(direct_daylight[entry.day]) for entry in ahead_selection.targets)
+    assert len(ahead_selection.targets) == 2 * len(Member)
     assert today_selection.days == (today,)
     assert all(entry.day < today for entry in today_selection.history)
     assert any(entry.day == spring_dst for entry in today_selection.history)
@@ -344,6 +362,15 @@ def test_per_day_daylight_memoizer_matches_direct_spa_across_dst_and_avoids_reco
         (site, istanbul),
         (high_site, istanbul),
     ):
+        direct_probe = daylight_by_day(
+            check_site,
+            (spring_dst, autumn_dst),
+            check_zone,
+            calculate=direct_daylight_starts,
+        )
+        assert cached_daylight_by_day(check_site, (spring_dst, autumn_dst), check_zone) == (
+            direct_probe
+        )
         probe_plant = PlantFacts(check_site, check_zone, (), ())
         probe_slot = datetime(2026, 10, 26, 5, 50, tzinfo=UTC)
         probe_rows = _seed_full_history_summaries(
@@ -361,12 +388,7 @@ def test_per_day_daylight_memoizer_matches_direct_spa_across_dst_and_avoids_reco
             as_of=probe_slot,
             target_days=(autumn_dst,),
         )
-        direct_probe = daylight_by_day(
-            check_site,
-            (spring_dst, autumn_dst),
-            check_zone,
-            calculate=direct_daylight_starts,
-        )
+        assert len(got.targets) == len(Member)
         for target_entry in got.targets:
             assert target_entry.run.complete(direct_probe[target_entry.day])
 
@@ -1046,15 +1068,42 @@ def test_daylight_cache_eviction_validation_and_night_gap_branches(
     with pytest.raises(ValueError, match="Invalid site coordinates or altitude"):
         cached_daylight_by_day(Site(39.0, 35.0, float("nan")), (date(2026, 6, 1),), zone)
 
-    # Bounded LRU eviction keeps the newest entries and evicts the oldest.
+    # Bounded LRU eviction order: capacity 2 with A, B, A, C keeps A and evicts B.
+    from pyracast.forecast_method import weather_selection
+    from pyracast.forecast_method.sun import daylight_hours as real_dh
+
     with monkeypatch.context() as patch:
         isolated_cache: OrderedDict[Any, frozenset[datetime]] = OrderedDict()
         patch.setattr(assemble, "_daylight_cache", isolated_cache)
         patch.setattr(assemble, "_DAYLIGHT_CACHE_LIMIT", 2)
-        days = (date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3))
-        got = cached_daylight_by_day(site, days, zone)
-        assert set(got) == set(days)
+        direct_daylight_starts.cache_clear()
+        lru_spa_calls = 0
+
+        def count_dh(target_site: Site, epochs: Any) -> Any:
+            nonlocal lru_spa_calls
+            lru_spa_calls += 1
+            return real_dh(target_site, epochs)
+
+        patch.setattr(weather_selection, "daylight_hours", count_dh)
+        day_1, day_2, day_3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+        assert cached_daylight_by_day(site, (day_1,), zone)
+        assert lru_spa_calls == 1
+        assert cached_daylight_by_day(site, (day_2,), zone)
+        assert lru_spa_calls == 2
+        # Touching A promotes A to MRU without recomputing.
+        assert cached_daylight_by_day(site, (day_1,), zone)
+        assert lru_spa_calls == 2
+        # Inserting C evicts LRU entry B while keeping A.
+        assert cached_daylight_by_day(site, (day_3,), zone)
+        assert lru_spa_calls == 3
         assert len(isolated_cache) == 2
+        # A is still cached in _daylight_cache (0 new SPA calls even after clearing
+        # daylight_starts's inner @lru_cache); B was evicted and must be recomputed (+1 SPA call).
+        direct_daylight_starts.cache_clear()
+        assert cached_daylight_by_day(site, (day_1,), zone)
+        assert lru_spa_calls == 3
+        assert cached_daylight_by_day(site, (day_2,), zone)
+        assert lru_spa_calls == 4
 
     # CoverageIndex.history_days handles empty index and first >= end cleanly.
     empty_index = CoverageIndex(())
@@ -1160,3 +1209,363 @@ def test_daylight_cache_eviction_validation_and_night_gap_branches(
         thresh_12,
         as_of=multi_slot,
     )
+
+
+def test_dst_fallback_fold_as_of_and_slot_never_collide_or_leak_future_versions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+    from zoneinfo import ZoneInfo
+
+    import pyracast.plants.capacity as plant_capacity
+    from pyracast.method_forecasts.assemble import SharedWeather
+
+    ny = ZoneInfo("America/New_York")
+    zone = "America/New_York"
+    location = Site(40.7128, -74.0060, 10.0)
+    first = date(2026, 10, 20)
+    fold_0 = datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=0)  # 05:30 UTC
+    fold_1 = datetime(2026, 11, 1, 1, 30, tzinfo=ny, fold=1)  # 06:30 UTC
+    assert fold_0 == fold_1  # PEP 495 same-zone fold equality hazard
+    assert fold_0.astimezone(UTC) < fold_1.astimezone(UTC)
+
+    slot = datetime(2026, 11, 1, 10, 50, tzinfo=UTC)
+    tomorrow, day_after = horizons(slot, zone)
+
+    region = Region(
+        pk=1, tenant_id=1, latitude=40.7128, longitude=-74.0060, timezone=zone, revision=1
+    )
+    plant_model = Plant(pk=11, region=region)
+    facts = PlantMethodFacts(
+        pk=21,
+        plant=plant_model,
+        revision=1,
+        latitude=40.7128,
+        longitude=-74.0060,
+        altitude_m=10.0,
+        history_from=first,
+    )
+    capacity = PlantCapacity(pk=31, plant=plant_model, revision=1)
+    config = PlantConfiguration(
+        pk=41,
+        plant=plant_model,
+        region=region,
+        revision=1,
+        region_revision=1,
+        latitude=40.7128,
+        longitude=-74.0060,
+        timezone=zone,
+        production_start=first,
+        measurement_basis=MeasurementBasis.AC_GENERATION,
+        code_run=1,
+    )
+    array = CapacityArray(
+        dc_share=Decimal("1.000000"),
+        placement=ArrayPlacement.GROUND,
+        mount=MountKind.SINGLE_AXIS,
+        axis_azimuth=180.0,
+        gcr=0.35,
+        max_angle=55.0,
+        backtrack=True,
+        gamma_pdc=-0.0035,
+        thermal_class=ThermalClass.FREESTANDING,
+    )
+    cap_rows = (Row(1, first, 40.0, 50.0, inverter_capacity_mw=40.0, arrays=(array,)),)
+    site = WeatherSite(
+        plant=PlantFacts(location, zone, (), ()),
+        facts=facts,
+        capacity=capacity,
+        slot=slot,
+        mode=Mode.PAID,
+        measurement_basis=MeasurementBasis.AC_GENERATION,
+    )
+
+    run_start = gate_run(Member.ICON_GLOBAL, slot)
+    v1 = _summary(
+        101,
+        Member.ICON_GLOBAL,
+        run_start,
+        version=1,
+        available_at=datetime(2026, 11, 1, 5, 0, tzinfo=UTC),
+    )
+    v2 = _summary(
+        102,
+        Member.ICON_GLOBAL,
+        run_start,
+        version=2,
+        available_at=datetime(2026, 11, 1, 6, 0, tzinfo=UTC),
+    )
+    v_fold1 = _summary(103, Member.GFS, gate_run(Member.GFS, slot), version=2, available_at=fold_1)
+    all_rows = (v1, v2, v_fold1)
+    stored_by_id = {row.id: _stored_from_summary(row) for row in all_rows}
+
+    monkeypatch.setattr(plant_capacity, "capacity_rows", lambda _cap: cap_rows)
+    monkeypatch.setattr(inputs, "capacity_rows", lambda _cap: cap_rows)
+    monkeypatch.setattr(inputs, "select_incidents", lambda *_a, **_kw: ())
+    monkeypatch.setattr(inputs, "meter_configuration_snapshot", lambda *_a, **_kw: ([config], 1))
+    monkeypatch.setattr(inputs, "meter_configurations_at", lambda *_a, **_kw: [config])
+    monkeypatch.setattr(inputs, "stood_hours", lambda *_a, **_kw: ())
+    monkeypatch.setattr(inputs, "false_zeros", lambda *_a, **_kw: ())
+    monkeypatch.setattr(inputs, "select_configuration_meter", lambda *_a, **_kw: ([], 0))
+    monkeypatch.setattr(
+        inputs,
+        "visible_weather_snapshot",
+        lambda _s, *, as_of, weather_ids=None, withdrawal_as_of=None: tuple(
+            r for r in all_rows if r.available_at.astimezone(UTC) <= as_of.astimezone(UTC)
+        ),
+    )
+    monkeypatch.setattr(
+        SharedWork,
+        "read_weather_rows",
+        lambda _self, chosen_ids: [stored_by_id[pk] for pk in sorted(chosen_ids)],
+    )
+
+    # Test both (fold_1 -> fold_0) and (fold_0 -> fold_1) orders on the same SharedWork.
+    for first_as_of, second_as_of, first_expected, second_expected in (
+        (fold_1, fold_0, v2.id, v1.id),
+        (fold_0, fold_1, v1.id, v2.id),
+    ):
+        shared = SharedWork()
+        res_first = inputs.prepare(
+            site, first_as_of, {}, target_days=(tomorrow, day_after), shared=shared
+        )
+        res_second = inputs.prepare(
+            site, second_as_of, {}, target_days=(tomorrow, day_after), shared=shared
+        )
+        assert res_first.target_runs[tomorrow.isoformat()][Member.ICON_GLOBAL.value]["id"] == (
+            first_expected
+        )
+        assert res_second.target_runs[tomorrow.isoformat()][Member.ICON_GLOBAL.value]["id"] == (
+            second_expected
+        )
+
+    # Direct SharedWeather fold isolation on both `as_of` and `slot`, including same-zone fold_1
+    # available_at rows.
+    sw_fold1 = SharedWeather(location, zone, fold_1, all_rows, as_of=fold_1)
+    assert not sw_fold1.matches(location, zone, fold_1, all_rows, fold_0, assemble.daylight_starts)
+    assert not sw_fold1.matches(location, zone, fold_0, all_rows, fold_1, assemble.daylight_starts)
+    sel_fold0 = select_weather(
+        PlantFacts(location, zone, (), ()),
+        slot,
+        first,
+        all_rows,
+        as_of=fold_0,
+        target_days=(tomorrow,),
+    )
+    assert [t.run.id for t in sel_fold0.targets] == [v1.id]
+
+    site_slot_0 = replace(site, slot=fold_0)
+    site_slot_1 = replace(site, slot=fold_1)
+    slot_shared = SharedWork()
+    _, sw0 = slot_shared.shared_weather(site_slot_0, as_of=fold_1)
+    _, sw1 = slot_shared.shared_weather(site_slot_1, as_of=fold_1)
+    assert sw0 is not sw1
+
+
+def test_custom_unhashable_and_closure_calculators_bypass_global_cache_without_leaks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gc
+    import weakref
+    from dataclasses import dataclass
+
+    from pyracast.forecast_method import weather_selection
+    from pyracast.method_forecasts.assemble import cached_daylight_by_day
+
+    site = Site(52.52, 13.405, 34.0)
+    zone = "Europe/Berlin"
+    autumn_dst = date(2026, 10, 25)
+    assert len(hours_on(autumn_dst, zone)) == 25
+
+    # 1. Equal-but-distinct callable instances must never collide.
+    class EqualCalc:
+        def __init__(self, all_lit: bool) -> None:
+            self.all_lit = all_lit
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, EqualCalc)
+
+        def __hash__(self) -> int:
+            return 7
+
+        def __call__(self, _site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
+            return frozenset(starts) if self.all_lit else frozenset()
+
+    calc_all = EqualCalc(True)
+    calc_none = EqualCalc(False)
+    assert calc_all == calc_none
+    assert calc_all is not calc_none
+    assert (
+        len(cached_daylight_by_day(site, (autumn_dst,), zone, calculate=calc_all)[autumn_dst]) == 25
+    )
+    assert (
+        len(cached_daylight_by_day(site, (autumn_dst,), zone, calculate=calc_none)[autumn_dst]) == 0
+    )
+
+    # 2. Unhashable callable dataclass works in both cached_daylight_by_day and SharedWork.
+    @dataclass(eq=True)
+    class UnhashableCalc:
+        keep_first: bool
+
+        def __call__(self, _site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
+            return frozenset(starts[:1]) if self.keep_first else frozenset()
+
+    unhashable = UnhashableCalc(True)
+    with pytest.raises(TypeError):
+        hash(unhashable)
+    got_unhashable = cached_daylight_by_day(site, (autumn_dst,), zone, calculate=unhashable)
+    assert len(got_unhashable[autumn_dst]) == 1
+
+    region = Region(pk=2, tenant_id=1, latitude=52.52, longitude=13.405, timezone=zone, revision=1)
+    plant_model = Plant(pk=12, region=region)
+    slot = datetime(2026, 10, 26, 5, 50, tzinfo=UTC)
+    ws = WeatherSite(
+        plant=PlantFacts(site, zone, (), ()),
+        facts=PlantMethodFacts(
+            pk=22,
+            plant=plant_model,
+            revision=1,
+            latitude=52.52,
+            longitude=13.405,
+            altitude_m=34.0,
+            history_from=date(2026, 10, 20),
+        ),
+        capacity=PlantCapacity(pk=32, plant=plant_model, revision=1),
+        slot=slot,
+        mode=Mode.PAID,
+        measurement_basis=MeasurementBasis.AC_GENERATION,
+    )
+    sample = _seed_full_history_summaries(
+        slot, date(2026, 10, 24), date(2026, 10, 28), zone, available_at=slot
+    )
+    monkeypatch.setattr(inputs, "visible_weather_snapshot", lambda *_a, **_kw: sample)
+    shared = SharedWork()
+    with monkeypatch.context() as patch:
+        patch.setattr(assemble, "daylight_starts", unhashable)
+        _, sw_a = shared.shared_weather(ws, as_of=slot)
+        patch.setattr(assemble, "daylight_starts", UnhashableCalc(False))
+        _, sw_b = shared.shared_weather(ws, as_of=slot)
+        assert sw_a is not sw_b
+
+    # 3. Closure calculator leaves zero strong reference in _daylight_cache after use.
+    class Payload:
+        pass
+
+    def run_with_closure() -> weakref.ReferenceType[Payload]:
+        box = Payload()
+        ref = weakref.ref(box)
+
+        def closure(_site: Site, starts: tuple[datetime, ...]) -> frozenset[datetime]:
+            assert box is not None
+            return frozenset(starts[:2])
+
+        assert (
+            len(cached_daylight_by_day(site, (autumn_dst,), zone, calculate=closure)[autumn_dst])
+            == 2
+        )
+        return ref
+
+    payload_ref = run_with_closure()
+    gc.collect()
+    assert payload_ref() is None
+
+    # 4. Temporary patch of weather_selection.hours_on during a miss never poisons _daylight_cache
+    # because cached_daylight_by_day partitions directly against assemble.hours_on tuples.
+    probe_day = date(2026, 8, 15)
+    expected_probe = daylight_by_day(site, (probe_day,), zone, calculate=direct_daylight_starts)[
+        probe_day
+    ]
+    assert expected_probe
+    with monkeypatch.context() as patch:
+        patch.setattr(assemble, "_daylight_cache", type(assemble._daylight_cache)())
+        patch.setattr(weather_selection, "hours_on", lambda _d, _z: ())
+        during = cached_daylight_by_day(site, (probe_day,), zone)[probe_day]
+        assert during == expected_probe
+        after = cached_daylight_by_day(site, (probe_day,), zone)[probe_day]
+        assert after == expected_probe
+
+
+def test_history_refusal_validates_lag_and_inputs_before_zero_threshold_early_return() -> None:
+    from typing import cast
+
+    site = Site(39.0, 35.0, 1000.0)
+    zone = "Europe/Istanbul"
+    slot = datetime(2026, 6, 10, 5, 40, tzinfo=UTC)
+    first = date(2026, 6, 1)
+    target = (date(2026, 6, 10),)
+    plant = PlantFacts(site, zone, (), ())
+    rows = _seed_full_history_summaries(slot, first, date(2026, 6, 12), zone, available_at=slot)
+    meter = hours_on(date(2026, 6, 5), zone)
+
+    with pytest.raises(OverflowError):
+        history_refusal(
+            plant,
+            slot,
+            first,
+            rows,
+            meter,
+            target,
+            HistoryThresholds(1_000_000_000, 0, 0, 0, 0),
+            as_of=slot,
+        )
+
+    with pytest.raises(ValueError, match="NaN"):
+        history_refusal(
+            plant,
+            slot,
+            first,
+            rows,
+            meter,
+            target,
+            HistoryThresholds(cast(int, float("nan")), 0, 0, 0, 0),
+            as_of=slot,
+        )
+
+    with pytest.raises(OverflowError):
+        history_refusal(
+            plant,
+            slot,
+            first,
+            rows,
+            meter,
+            target,
+            HistoryThresholds(cast(int, float("inf")), 0, 0, 0, 0),
+            as_of=slot,
+        )
+
+    invalid_plant = PlantFacts(Site(95.0, 35.0, 1000.0), zone, (), ())
+    with pytest.raises(ValueError, match="Invalid site coordinates or altitude"):
+        history_refusal(
+            invalid_plant,
+            slot,
+            first,
+            rows,
+            meter,
+            target,
+            ZERO_HISTORY_THRESHOLDS,
+            as_of=slot,
+        )
+
+    # Valid zero-threshold and empty-target calls return None.
+    assert (
+        history_refusal(plant, slot, first, rows, meter, (), ZERO_HISTORY_THRESHOLDS, as_of=slot)
+        is None
+    )
+    assert (
+        history_refusal(
+            plant, slot, first, rows, meter, target, ZERO_HISTORY_THRESHOLDS, as_of=slot
+        )
+        is None
+    )
+    assert (
+        history_refusal(plant, slot, first, (), meter, target, ZERO_HISTORY_THRESHOLDS, as_of=slot)
+        is None
+    )
+    assert (
+        history_refusal(plant, slot, first, rows, (), target, ZERO_HISTORY_THRESHOLDS, as_of=slot)
+        is None
+    )
+
+    sel = select_weather(plant, slot, first, rows, as_of=slot, target_days=target)
+    assert sel.first_history_day == first
+    assert sel.digest(zone, up_to=date(2026, 6, 4)) == sel.digest(zone, up_to=date(2026, 6, 4))

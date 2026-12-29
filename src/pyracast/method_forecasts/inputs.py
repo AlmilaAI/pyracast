@@ -2,7 +2,7 @@ import json
 from bisect import bisect_left
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal, Required, TypedDict, Unpack, cast
@@ -629,6 +629,17 @@ def _paired_period(configurations: Sequence[PlantConfiguration]) -> PairedReadin
     return PairedReadings(frozenset(eligible)) if eligible else None
 
 
+def _weather_snapshot_key(
+    site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
+) -> _Key:
+    return (
+        site,
+        site.slot.astimezone(UTC),
+        as_of.astimezone(UTC),
+        None if weather_ids is None else tuple(sorted(set(weather_ids))),
+    )
+
+
 class SharedWork:
     """Readings, weather and base calculations shared across the target days of one job. What a
     person can still change while it runs (stop decisions, configurations) is read each time."""
@@ -709,7 +720,7 @@ class SharedWork:
         as_of: datetime,
         weather_ids: list[int] | None = None,
     ) -> tuple[RunSummary, ...]:
-        key: _Key = (site, as_of, None if weather_ids is None else tuple(sorted(weather_ids)))
+        key = _weather_snapshot_key(site, as_of, weather_ids)
         if key not in self._weather_snapshots:
             self._weather_snapshots[key] = visible_weather_snapshot(
                 site, as_of=as_of, weather_ids=weather_ids
@@ -724,21 +735,26 @@ class SharedWork:
         weather_ids: list[int] | None = None,
     ) -> tuple[tuple[RunSummary, ...], SharedWeather]:
         snapshot = self.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
-        key: _Key = (
-            site,
+        key = _weather_snapshot_key(site, as_of, weather_ids)
+        cached = self._shared_weather.get(key)
+        if cached is None or not cached.matches(
+            site.plant.site,
+            site.plant.timezone,
+            site.slot,
+            snapshot,
             as_of,
-            None if weather_ids is None else tuple(sorted(weather_ids)),
             assemble.daylight_starts,
-        )
-        if key not in self._shared_weather:
-            self._shared_weather[key] = SharedWeather(
+        ):
+            cached = SharedWeather(
                 site.plant.site,
                 site.plant.timezone,
                 site.slot,
                 snapshot,
                 as_of=as_of,
+                calculate=assemble.daylight_starts,
             )
-        return snapshot, self._shared_weather[key]
+            self._shared_weather[key] = cached
+        return snapshot, cached
 
     def read_weather_rows(self, chosen_ids: Iterable[int]) -> list[StoredWeather]:
         wanted = sorted(chosen_ids)
