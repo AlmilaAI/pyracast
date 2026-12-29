@@ -108,6 +108,12 @@ function buildTopics(
             });
         }
     }
+    add("toplayici", "Toplayıcı ve arıza bildirimi", {
+        question:
+            "Köşk veya inverter arızasında hangi saatler açık, DBP süresi ne zaman biter?",
+        type: "Arıza simülatörü",
+        href: marketPages.outageCalculator.path,
+    });
     return [...grouped.values()];
 }
 
