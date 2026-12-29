@@ -3,6 +3,9 @@
     padding-top: var(--space-8);
     border-top: 1px solid var(--rule);
 }
+section.taskStrip h2 {
+    margin: 0 0 var(--space-5);
+}
 .tasks {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -213,6 +213,18 @@ test("eu-15min is SSR-readable without JavaScript, indexable, and has valid SEO 
                 'a[href="https://dserver.bundestag.de/btd/21/096/2109691.pdf"]',
             ),
         ).toHaveCount(1);
+        const noteStrongStyles = await transitionNote.evaluate((el) => {
+            const title = el.querySelector<HTMLElement>(":scope > strong");
+            const inlines = [...el.querySelectorAll<HTMLElement>("p strong")];
+            return {
+                titleDisplay: title ? getComputedStyle(title).display : null,
+                inlineDisplays: inlines.map(
+                    (node) => getComputedStyle(node).display,
+                ),
+            };
+        });
+        expect(noteStrongStyles.titleDisplay).toBe("block");
+        expect(noteStrongStyles.inlineDisplays).toEqual(["inline", "inline"]);
 
         // Interactive controls stay hidden/disabled without JavaScript
         await expect(

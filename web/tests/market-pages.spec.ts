@@ -163,10 +163,15 @@ test("the Turkish front page leads to the market pages, the English one does not
                 await page.goto(home);
                 const strip = page.getByTestId("home-decision-strip");
                 await expect(strip).toBeVisible();
+                const headingBox = (await strip.locator("h2").boundingBox())!;
                 const cards = strip.locator("a");
                 await expect(cards).toHaveCount(3);
                 const firstBox = (await cards.nth(0).boundingBox())!;
                 const secondBox = (await cards.nth(1).boundingBox())!;
+                expect(
+                    firstBox.y - (headingBox.y + headingBox.height),
+                    `${home} heading gap at ${viewport.width}px`,
+                ).toBeGreaterThanOrEqual(16);
                 if (viewport.width === 1440) {
                     expect(Math.abs(firstBox.y - secondBox.y)).toBeLessThan(8);
                     expect(secondBox.x).toBeGreaterThan(
@@ -327,6 +332,16 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
         expect(headingBox.x, `horizontal thumb at ${width}px`).toBeGreaterThan(
             thumbBox.x + thumbBox.width - 1,
         );
+        const topicLinks = page.locator('nav[aria-label="Konular"] a');
+        const topicCount = await topicLinks.count();
+        expect(topicCount).toBeGreaterThan(1);
+        for (let i = 0; i < topicCount; i++) {
+            const box = (await topicLinks.nth(i).boundingBox())!;
+            expect(
+                box.height,
+                `topic link ${i} height at ${width}px`,
+            ).toBeGreaterThanOrEqual(44);
+        }
         expect(
             await page.evaluate(
                 () => document.documentElement.scrollWidth <= window.innerWidth,

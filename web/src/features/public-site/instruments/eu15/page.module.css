@@ -575,7 +575,7 @@
     line-height: 1.5;
 }
 
-.methodBox strong {
+.methodBox > strong {
     display: block;
     margin-bottom: var(--space-1);
 }

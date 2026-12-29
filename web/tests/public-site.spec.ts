@@ -703,6 +703,37 @@ test("privacy tables turn rows into stacked blocks at 390 px without horizontal 
     await expect(page.locator("main nav")).toHaveCount(0);
 });
 
+test("mobile header sign-in link keeps at least a 44x44 touch target without overflow", async ({
+    page,
+}) => {
+    for (const viewport of [
+        { width: 390, height: 844 },
+        { width: 320, height: 800 },
+    ]) {
+        await page.setViewportSize(viewport);
+        await page.goto("/");
+        const signIn = page
+            .locator("header")
+            .getByRole("link", { name: "Sign in", exact: true });
+        await expect(signIn).toBeVisible();
+        const box = (await signIn.boundingBox())!;
+        expect(
+            box.width,
+            `Sign in width at ${viewport.width}px`,
+        ).toBeGreaterThanOrEqual(44);
+        expect(
+            box.height,
+            `Sign in height at ${viewport.width}px`,
+        ).toBeGreaterThanOrEqual(44);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+            `overflow at ${viewport.width}px`,
+        ).toBe(true);
+    }
+});
+
 test("the link preview image is described as the page metadata describes it", () => {
     for (const [language, route] of [
         ["en", "src/app/opengraph-image.tsx"],

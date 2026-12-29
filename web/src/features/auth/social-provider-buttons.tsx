@@ -21,6 +21,7 @@ export function useSocialProviders() {
     return {
         providers: data?.providers ?? [],
         passkeyLogin: data?.passkeyLogin ?? false,
+        pending: !data && failureCount === 0,
         unread: !data && failureCount > 0,
     };
 }

@@ -2404,6 +2404,10 @@ details details {
     padding: var(--space-5);
     background: var(--cream-39);
 }
+.auth-page:where(:has(.auth-layout)) {
+    align-items: start;
+    padding-top: var(--space-8);
+}
 .auth-layout {
     position: relative;
     display: grid;
@@ -2486,7 +2490,6 @@ details details {
 .auth-form-panel {
     display: flex;
     flex-direction: column;
-    justify-content: center;
     min-width: 0;
     padding: var(--space-8) var(--space-12);
 }
@@ -2780,7 +2783,6 @@ details details {
     .auth-layout {
         grid-template-columns: minmax(0, 1fr);
         max-width: 620px;
-        min-height: 0;
     }
     .auth-story {
         padding: var(--space-8);

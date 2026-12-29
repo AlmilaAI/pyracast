@@ -142,6 +142,9 @@
     margin-bottom: var(--space-8);
 }
 .topicNav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
     padding: var(--space-2) 0;
     text-decoration: underline;
     text-underline-offset: 4px;
