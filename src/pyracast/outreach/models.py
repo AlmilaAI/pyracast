@@ -659,3 +659,27 @@ class SenderDetails(models.Model):
 
     def __str__(self) -> str:
         return "Sender details"
+
+
+class WorkspaceCallRecord(models.Model):
+    """Internal super-admin CRM call note and do-not-call flag for an ordinary workspace."""
+
+    tenant = models.OneToOneField(
+        Tenant, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
+    call_note = models.CharField(max_length=1000, blank=True, default="")
+    do_not_call = models.BooleanField(default=False)
+    revision = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(condition=Q(revision__gte=1), name="%(class)s_revision_chk"),
+            models.CheckConstraint(
+                condition=Q(call_note="") | ~Q(call_note__regex=r"^\s*$"),
+                name="%(class)s_call_note_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Call record {self.tenant_id}"

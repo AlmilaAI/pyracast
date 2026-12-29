@@ -36,6 +36,7 @@ from pyracast.accounts.models import (
     UserLanguagePreference,
     WorkspaceInvitation,
     WorkspaceRole,
+    WorkspaceTrialRoles,
 )
 from pyracast.accounts.processes import PROCESSES, PROVIDER_SIGNUP_SESSION_KEY, lock_account
 from pyracast.json_transforms import KT
@@ -45,7 +46,13 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
-from pyracast.outreach.models import TRANSMITTED, Contact, OutreachMail, OutreachRecipient
+from pyracast.outreach.models import (
+    TRANSMITTED,
+    Contact,
+    OutreachMail,
+    OutreachRecipient,
+    WorkspaceCallRecord,
+)
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -263,6 +270,43 @@ def _forget_outreach(account_id: int, addresses: Collection[str], changes: Count
     locked_unsent = _locked(unsent)
     _count(changes, unsent.filter(pk__in=locked_unsent).delete())
     _count(changes, contacts.filter(pk__in=locked_contacts).delete())
+    _scrub_workspace_notes(account_id, addresses, changes)
+
+
+def _scrub_workspace_notes(
+    account_id: int, addresses: Collection[str], changes: Counter[str]
+) -> None:
+    unheld = sorted(set(addresses) - _held_elsewhere(account_id, addresses))
+    if not unheld:
+        return
+    now = timezone.now()
+    note_match = reduce(or_, (Q(call_note__icontains=address) for address in unheld))
+    for record in WorkspaceCallRecord.objects.select_for_update().filter(note_match).order_by("pk"):
+        record.call_note = ""
+        record.revision += 1
+        record.updated_at = now
+        record.save(update_fields=("call_note", "revision", "updated_at"))
+        changes["outreach.WorkspaceCallRecord"] += 1
+    role_match = reduce(
+        or_,
+        (
+            Q(kgup_filer_label__icontains=address) | Q(outage_reporter_label__icontains=address)
+            for address in unheld
+        ),
+    )
+    for roles in WorkspaceTrialRoles.objects.select_for_update().filter(role_match).order_by("pk"):
+        lowered_filer = roles.kgup_filer_label.casefold()
+        lowered_reporter = roles.outage_reporter_label.casefold()
+        if any(address in lowered_filer for address in unheld):
+            roles.kgup_filer_label = ""
+        if any(address in lowered_reporter for address in unheld):
+            roles.outage_reporter_label = ""
+        roles.revision += 1
+        roles.updated_at = now
+        roles.save(
+            update_fields=("kgup_filer_label", "outage_reporter_label", "revision", "updated_at")
+        )
+        changes["accounts.WorkspaceTrialRoles"] += 1
 
 
 def _strings(value: object) -> Iterator[str]:

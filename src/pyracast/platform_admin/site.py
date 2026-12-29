@@ -44,6 +44,7 @@ from pyracast.platform_admin import (
     passkeys,
     plant_review,
     tenant_views,
+    trial_setup_views,
     weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
@@ -291,6 +292,21 @@ class PlatformAdminSite(admin.AdminSite):
                 f"{WORKSPACE}name/",
                 partial(tenant_views.workspace_name, site=self),
                 "workspace_tenant_name",
+            ),
+            (
+                f"{WORKSPACE}trial-roles/",
+                trial_setup_views.workspace_trial_roles_view,
+                "workspace_tenant_trial_roles",
+            ),
+            (
+                f"{WORKSPACE}call-record/",
+                trial_setup_views.workspace_call_record_view,
+                "workspace_tenant_call_record",
+            ),
+            (
+                f"{WORKSPACE}plants/<int:plant_id>/trial-adoption/",
+                trial_setup_views.plant_trial_adoption_view,
+                "workspace_plant_trial_adoption",
             ),
             (
                 f"{WORKSPACE}administrator/",

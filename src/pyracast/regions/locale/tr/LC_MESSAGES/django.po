@@ -1321,6 +1321,9 @@ msgstr "Devre dışı olan istasyonları seçin."
 msgid "Choose the verified basis"
 msgstr "Doğrulanmış esası seçin"
 
+msgid "Choose true or false for do_not_call."
+msgstr "Aramama tercihi için doğru veya yanlış seçin."
+
 msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."
 msgstr[0] "En çok %(days)s gün seçebilirsiniz."
@@ -1804,6 +1807,9 @@ msgstr "Bekleyen"
 msgid "Due day"
 msgstr "Vade günü"
 
+msgid "Duplicate keys are not allowed."
+msgstr "Yinelenen anahtarlara izin verilmez."
+
 msgid "Duration"
 msgstr "Süre"
 
@@ -2049,6 +2055,9 @@ msgstr ""
 msgid "End the active support visit before writing emails."
 msgstr "E-posta yazmadan önce açık destek ziyaretini bitirin."
 
+msgid "End the support visit before editing the call record."
+msgstr "Görüşme kaydını düzenlemek için önce destek ziyaretini sonlandırın."
+
 msgid "End this rate"
 msgstr "Oranı sonlandır"
 
@@ -2084,6 +2093,9 @@ msgstr "Gir"
 
 msgid "Enter 16 characters."
 msgstr "16 karakter girin."
+
+msgid "Enter a JSON object."
+msgstr "Bir JSON nesnesi gönderin."
 
 msgid "Enter a direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir yön girin."
@@ -2220,6 +2232,9 @@ msgid ""
 msgstr ""
 "Tüm inverterlerin toplamını girin. Şebekeye veriş sınırından az, panel "
 "gücünden çok olamaz. Bilmiyorsanız boş bırakın."
+
+msgid "Enter valid JSON."
+msgstr "Geçerli JSON gönderin."
 
 msgid "Enter when the outage ended."
 msgstr "Kesintinin bittiği zamanı girin."
@@ -5671,6 +5686,13 @@ msgstr "Değişiklikleri kaydet"
 msgid "Save corrected location"
 msgstr "Düzeltilmiş konumu kaydet"
 
+msgid ""
+"Save email addresses and phone numbers in Contacts. Remove them from the "
+"call note."
+msgstr ""
+"E-posta adreslerini ve telefon numaralarını Kişiler bölümüne kaydedin. "
+"Görüşme notundan kaldırın."
+
 msgid "Save limit"
 msgstr "Sınırı kaydet"
 
@@ -6334,6 +6356,9 @@ msgstr "Yanıtın tarihi teklif günü ile bugün arasında olmalı."
 
 msgid "The answer changed after you opened this page. Open it again."
 msgstr "Bu sayfayı açtıktan sonra yanıt değişti. Sayfayı yeniden açın."
+
+msgid "The call record has changed. Refresh the page and try again."
+msgstr "Görüşme kaydı değişti. Sayfayı yenileyip tekrar deneyin."
 
 msgid "The ceiling must exceed the minimum price."
 msgstr "Tavan fiyat asgari fiyatı aşmalı."
@@ -7705,6 +7730,9 @@ msgstr ""
 
 msgid "Undo"
 msgstr "Geri al"
+
+msgid "Unexpected fields in request."
+msgstr "İstekte beklenmeyen alanlar var."
 
 msgid "Unit absent from catalogue"
 msgstr "Ünite katalogda yok"
