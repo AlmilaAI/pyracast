@@ -652,6 +652,7 @@ export function Eu15Stage() {
                         />
                         <span
                             className={styles.zeroAxisLabel}
+                            data-testid="zero-axis-label"
                             aria-hidden="true"
                         >
                             €0/MWh
