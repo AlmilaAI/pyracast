@@ -60,7 +60,11 @@ from pyracast.metering.requirements import (
     supersedes_generation,
 )
 from pyracast.metering.subscriptions import matches, private_start
-from pyracast.plants.measurements import published_meter_snapshots, winning_meter_snapshots
+from pyracast.plants.measurements import (
+    published_meter_snapshots,
+    rank_meter_snapshots,
+    winning_meter_snapshot_rows,
+)
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
 from pyracast.update_clock import in_update_window
@@ -450,21 +454,23 @@ def _write_days(job: EpiasCollectionJob, receipt: Receipt, now: datetime) -> Non
         job.last_error = EpiasJobError.RESPONSE_CHANGED
         job.last_call = job.last_call_status = ""
         return
-    prior = winning_meter_snapshots(
-        published_meter_snapshots(now).filter(
-            connection_id=job.connection_id,
-            configuration_id=job.configuration_id,
-            source_kind=job.source_kind,
-            provider_plant__id=data.plant.id,
-            provider_plant__eic=data.plant.eic,
-            job__provider_plant__id=data.plant.id,
-            job__provider_plant__eic=data.plant.eic,
-            job__connection_revision__gte=sub.meter_period_start,
-            job__connection_revision__lte=job.connection_revision,
-            complete=True,
-        ),
-        data.day,
-        data.end_day or data.day,
+    prior = winning_meter_snapshot_rows(
+        rank_meter_snapshots(
+            published_meter_snapshots(now).filter(
+                connection_id=job.connection_id,
+                configuration_id=job.configuration_id,
+                source_kind=job.source_kind,
+                provider_plant__id=data.plant.id,
+                provider_plant__eic=data.plant.eic,
+                job__provider_plant__id=data.plant.id,
+                job__provider_plant__eic=data.plant.eic,
+                job__connection_revision__gte=sub.meter_period_start,
+                job__connection_revision__lte=job.connection_revision,
+                complete=True,
+            ),
+            data.day,
+            data.end_day or data.day,
+        )
     )
     previous = {row.target_date: row for row in prior}
     pub_ids = [

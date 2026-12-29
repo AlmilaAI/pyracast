@@ -30,7 +30,9 @@ from pyracast.plants.measurements import (
     meter_configurations_at,
     meter_snapshot_candidates,
     published_meter_snapshots,
+    rank_meter_snapshots,
     select_configuration_provider_hours,
+    winning_meter_snapshot_rows,
     winning_meter_snapshots,
 )
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
@@ -666,9 +668,9 @@ def projection_priorities(  # noqa: C901
             job__connection_revision__lte=conn_rev,
         )
         prior_rows = list(
-            winning_meter_snapshots(base_snapshots, min_day, max_day).select_related(
-                "configuration"
-            )
+            winning_meter_snapshot_rows(
+                rank_meter_snapshots(base_snapshots, min_day, max_day)
+            ).select_related("configuration")
         )
         if not prior_rows:
             continue

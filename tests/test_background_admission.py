@@ -659,8 +659,7 @@ def acquisition_scopes(cycle: DispatchCycle) -> list[str]:
     return [
         query["sql"].partition(" WHERE ")[2].partition(" ORDER BY ")[0]
         for query in queries.captured_queries
-        if 'FROM "hosted_weather_hostedrun"' in query["sql"]
-        and '"first_hour" BETWEEN' in query["sql"]
+        if 'FROM "hosted_weather_hostedrun"' in query["sql"] and '"first_hour" IN (' in query["sql"]
     ]
 
 

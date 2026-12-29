@@ -2031,6 +2031,108 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/outage-acknowledgements/": {
+            "get": {
+                "operationId": "tenants_outage_acknowledgements_list",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "page",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "in": "query",
+                        "name": "scope",
+                        "schema": {
+                            "enum": ["pending", "all"],
+                            "type": "string",
+                            "default": "pending",
+                            "minLength": 1
+                        },
+                        "description": "* `pending` - pending\n* `all` - all"
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/WorkspaceOutageAcknowledgementPage"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/": {
             "delete": {
                 "operationId": "tenants_regions_destroy",
@@ -4251,6 +4353,123 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/market-clock/": {
+            "get": {
+                "operationId": "tenants_regions_plants_forecast_market_clock_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MarketClockOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/return-hours/": {
             "get": {
                 "operationId": "tenants_regions_plants_forecast_return_hours_retrieve",
@@ -5430,6 +5649,248 @@
                     },
                     "415": {
                         "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledge/": {
+            "post": {
+                "operationId": "tenants_regions_plants_outages_acknowledge_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "incident_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RevisionInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IncidentAcknowledgementOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/IncidentConflict"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledgements/": {
+            "get": {
+                "operationId": "tenants_regions_plants_outages_acknowledgements_list",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "incident_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "page",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OutageAcknowledgementHistoryPage"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -9222,6 +9683,20 @@
                     "state"
                 ]
             },
+            "AcknowledgedByOutput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    }
+                },
+                "required": ["name"]
+            },
+            "AcknowledgementStatusEnum": {
+                "enum": ["pending", "acknowledged", "stale"],
+                "type": "string",
+                "description": "* `pending` - Not seen yet\n* `acknowledged` - Seen\n* `stale` - Changed since seen"
+            },
             "AddedAddressOutput": {
                 "type": "object",
                 "properties": {
@@ -9842,6 +10317,18 @@
                     "power_mw",
                     "present"
                 ]
+            },
+            "CauseEnum": {
+                "enum": [
+                    "weather_update",
+                    "outage_edit",
+                    "export_limit",
+                    "both",
+                    "unchanged",
+                    "missing_morning"
+                ],
+                "type": "string",
+                "description": "* `weather_update` - weather_update\n* `outage_edit` - outage_edit\n* `export_limit` - export_limit\n* `both` - both\n* `unchanged` - unchanged\n* `missing_morning` - missing_morning"
             },
             "CertaintyEnum": {
                 "enum": ["required", "possible"],
@@ -11781,6 +12268,36 @@
                 },
                 "required": ["review_version"]
             },
+            "IncidentAcknowledgementOutput": {
+                "type": "object",
+                "properties": {
+                    "incident_id": {
+                        "type": "integer"
+                    },
+                    "revision_acknowledged": {
+                        "type": "integer"
+                    },
+                    "acknowledged_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "acknowledged_by": {
+                        "$ref": "#/components/schemas/AcknowledgedByOutput"
+                    },
+                    "estimated_impact_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "acknowledged_at",
+                    "acknowledged_by",
+                    "estimated_impact_mwh",
+                    "incident_id",
+                    "revision_acknowledged"
+                ]
+            },
             "IncidentBeforeOutput": {
                 "type": "object",
                 "properties": {
@@ -13098,6 +13615,243 @@
                 },
                 "required": ["token"]
             },
+            "MarketClockGateOutput": {
+                "type": "object",
+                "properties": {
+                    "closes_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "open": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["closes_at", "open"]
+            },
+            "MarketClockGatesOutput": {
+                "type": "object",
+                "properties": {
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "standard_schedule": {
+                        "type": "boolean"
+                    },
+                    "gop": {
+                        "$ref": "#/components/schemas/MarketClockGateOutput"
+                    },
+                    "kgup": {
+                        "$ref": "#/components/schemas/MarketClockGateOutput"
+                    },
+                    "last_plan_update": {
+                        "$ref": "#/components/schemas/MarketClockGateOutput"
+                    }
+                },
+                "required": [
+                    "gop",
+                    "kgup",
+                    "last_plan_update",
+                    "standard_schedule",
+                    "timezone"
+                ]
+            },
+            "MarketClockHourOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "morning_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "latest_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "delta_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "cause": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/CauseEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "plan_update_closes_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "plan_update_open": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "cause",
+                    "delta_mwh",
+                    "end",
+                    "latest_mwh",
+                    "morning_mwh",
+                    "plan_update_closes_at",
+                    "plan_update_open",
+                    "start"
+                ]
+            },
+            "MarketClockOutput": {
+                "type": "object",
+                "properties": {
+                    "plant_id": {
+                        "type": "integer"
+                    },
+                    "date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "as_of": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "measurement_basis": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MeasurementBasisEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
+                    "unavailable_reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockOutputUnavailableReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "forecasts_off_since": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "morning": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockSnapshotOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "latest": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockSnapshotOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "cause": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/CauseEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "gates": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketClockGatesOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MarketClockHourOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "as_of",
+                    "cause",
+                    "date",
+                    "display_units",
+                    "forecasts_off_since",
+                    "gates",
+                    "hours",
+                    "latest",
+                    "measurement_basis",
+                    "morning",
+                    "plant_id",
+                    "timezone",
+                    "unavailable_reason"
+                ]
+            },
+            "MarketClockOutputUnavailableReasonEnum": {
+                "enum": [
+                    "configuration_unavailable",
+                    "forecast_unavailable",
+                    "forecasts_off"
+                ],
+                "type": "string",
+                "description": "* `configuration_unavailable` - configuration_unavailable\n* `forecast_unavailable` - forecast_unavailable\n* `forecasts_off` - forecasts_off"
+            },
+            "MarketClockSnapshotOutput": {
+                "type": "object",
+                "properties": {
+                    "issued_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "provisional_record_days": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "outage_adjusted": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "issued_at",
+                    "outage_adjusted",
+                    "provisional_record_days",
+                    "updated_at"
+                ]
+            },
             "MarketCodeOutput": {
                 "type": "object",
                 "properties": {
@@ -13519,6 +14273,231 @@
                     }
                 },
                 "required": ["assumption", "result"]
+            },
+            "OutageAcknowledgementHistoryItemOutput": {
+                "type": "object",
+                "properties": {
+                    "incident_id": {
+                        "type": "integer"
+                    },
+                    "revision_acknowledged": {
+                        "type": "integer"
+                    },
+                    "acknowledged_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "acknowledged_by": {
+                        "$ref": "#/components/schemas/AcknowledgedByOutput"
+                    },
+                    "estimated_impact_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/IncidentKindEnum"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "notes": {
+                        "type": "string"
+                    },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "acknowledged_at",
+                    "acknowledged_by",
+                    "available_dc_mw",
+                    "effect",
+                    "ends_at",
+                    "estimated_impact_mwh",
+                    "grid_limit_mw",
+                    "incident_id",
+                    "kind",
+                    "notes",
+                    "planned",
+                    "revision_acknowledged",
+                    "starts_at",
+                    "stations_out",
+                    "title"
+                ]
+            },
+            "OutageAcknowledgementHistoryPage": {
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "type": "integer"
+                    },
+                    "next": {
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
+                    "previous": {
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
+                    "incident_id": {
+                        "type": "integer"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "acknowledgement_status": {
+                        "$ref": "#/components/schemas/AcknowledgementStatusEnum"
+                    },
+                    "acknowledgement_status_label": {
+                        "type": "string"
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OutageAcknowledgementHistoryItemOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "acknowledgement_status",
+                    "acknowledgement_status_label",
+                    "count",
+                    "incident_id",
+                    "next",
+                    "previous",
+                    "results",
+                    "revision"
+                ]
+            },
+            "OutageAcknowledgementItemOutput": {
+                "type": "object",
+                "properties": {
+                    "region_id": {
+                        "type": "integer"
+                    },
+                    "plant_id": {
+                        "type": "integer"
+                    },
+                    "plant_name": {
+                        "type": "string"
+                    },
+                    "incident_id": {
+                        "type": "integer"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/IncidentKindEnum"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "notes": {
+                        "type": "string"
+                    },
+                    "effect": {
+                        "$ref": "#/components/schemas/OutageEffectEnum"
+                    },
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean"
+                    },
+                    "stations_out": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "acknowledgement_status": {
+                        "$ref": "#/components/schemas/AcknowledgementStatusEnum"
+                    },
+                    "acknowledgement_status_label": {
+                        "type": "string"
+                    },
+                    "acknowledgement": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentAcknowledgementOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "last_acknowledged_revision": {
+                        "type": "integer",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "acknowledgement",
+                    "acknowledgement_status",
+                    "acknowledgement_status_label",
+                    "available_dc_mw",
+                    "effect",
+                    "ends_at",
+                    "grid_limit_mw",
+                    "incident_id",
+                    "kind",
+                    "last_acknowledged_revision",
+                    "notes",
+                    "planned",
+                    "plant_id",
+                    "plant_name",
+                    "region_id",
+                    "revision",
+                    "starts_at",
+                    "stations_out",
+                    "title"
+                ]
             },
             "OutageCandidate": {
                 "type": "object",
@@ -19248,6 +20227,31 @@
                     }
                 },
                 "required": ["members", "plants_at_recipient_limit"]
+            },
+            "WorkspaceOutageAcknowledgementPage": {
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "type": "integer"
+                    },
+                    "next": {
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
+                    "previous": {
+                        "type": "string",
+                        "format": "uri",
+                        "nullable": true
+                    },
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/OutageAcknowledgementItemOutput"
+                        }
+                    }
+                },
+                "required": ["count", "next", "previous", "results"]
             },
             "WorkspaceRoleEnum": {
                 "enum": ["admin", "viewer"],

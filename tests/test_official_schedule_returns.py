@@ -646,7 +646,7 @@ def test_due_returns_share_the_single_reservation_and_keep_daily_priority(
     lease = claim_official_schedule(daily.pk, current)
     assert lease is not None
     assert reserve_official_schedule_jobs(current) == []
-    assert not _finish(lease, current, REFUSAL, collected=False)
+    assert not _finish(lease, current, REFUSAL, collected=False).succeeded
     assert reserve_official_schedule_jobs(current) == [catchup.pk]
     assert reserve_official_schedule_jobs(current) == []
     provider.error = None
@@ -707,7 +707,7 @@ def test_a_worker_restart_spends_the_return_and_ignores_the_stale_finish(
     assert provider.requests == [day]
     jobs = OfficialScheduleJob.objects.filter(pk=job.pk)
     saved = jobs.values().get()
-    assert not _finish(lease, expired, REFUSAL, collected=False)
+    assert not _finish(lease, expired, REFUSAL, collected=False).succeeded
     assert jobs.values().get() == saved
 
 

@@ -162,6 +162,8 @@ PAGES = (
     ("workspace_invitation_new", ("tenant_id",), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
     ("workspace_plant_new", ("tenant_id",), 200),
+    ("workspace_plant_evidence_pack", ("tenant_id", "plant_id"), 200),
+    ("workspace_plant_trial_pack", ("tenant_id", "plant_id"), 200),
     ("workspace_emails", (), 200),
     ("workspace_emails_sent", (), 200),
     ("workspace_email", ("mail_id",), 200),
@@ -470,9 +472,19 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     pages = dict(console_pages(console_records, pending.pk, passkey.pk))
     if not uses_passkey:
         pages[removal_url] = 404
-        # Emails open only with a passkey.
+        # Emails and sales packs open only with a passkey.
         emails = reverse("admin:workspace_emails")
-        pages |= {url: 403 for url in pages if url.startswith(emails)}
+        passkey_only = {
+            reverse(
+                "admin:workspace_plant_evidence_pack",
+                args=(system.tenant.pk, console_records.plant.pk),
+            ),
+            reverse(
+                "admin:workspace_plant_trial_pack",
+                args=(system.tenant.pk, console_records.plant.pk),
+            ),
+        }
+        pages |= {url: 403 for url in pages if url.startswith(emails) or url in passkey_only}
     leaks = []
     if markers := leaked_markers(workspace_html):
         leaks.append(f"{workspace_url} {markers}")

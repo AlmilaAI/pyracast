@@ -1,9 +1,7 @@
 import logging
-import traceback
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from django.db import OperationalError, close_old_connections, connection
 from dramatiq import Actor
@@ -17,8 +15,12 @@ from pika.exceptions import (  # type: ignore[import-untyped]
 
 from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
 from pyracast.db import limited_transaction
+from pyracast.log_redact import (
+    format_error_summary,
+    sanitize_field,
+    summarize_error,
+)
 
-_PACKAGE = Path(__file__).resolve().parents[1]
 BACK_OFF = timedelta(minutes=15)
 # A broker name that does not resolve is raised as the socket's own error.
 BROKER_ERRORS = (AMQPConnectionError, AMQPChannelError, OSError)
@@ -61,36 +63,36 @@ class PhaseOutcome:
     error: str = ""
 
 
-def _chain(error: BaseException) -> list[BaseException]:
-    chain: list[BaseException] = []
-    current: BaseException | None = error
-    while current is not None and all(current is not seen for seen in chain):
-        chain.append(current)
-        current = current.__cause__ or (
-            None if current.__suppress_context__ else current.__context__
-        )
-    return chain
-
-
-def failure_origin(error: BaseException) -> str:
-    for exception in reversed(_chain(error)):
-        for frame in reversed(traceback.extract_tb(exception.__traceback__)):
-            path = Path(frame.filename).resolve()
-            if path.is_relative_to(_PACKAGE):
-                module = ".".join(path.relative_to(_PACKAGE.parent).with_suffix("").parts)
-                return f"{module}:{frame.lineno}:{frame.name}"
-    return "unknown"
+def _log_structured(
+    log: Callable[..., None],
+    event: str,
+    error: BaseException,
+    fields: Mapping[str, object],
+    *,
+    outcome: str | None = None,
+) -> None:
+    names = "".join(f" {name}=%s" for name in fields)
+    values = [sanitize_field(name, value) for name, value in fields.items()]
+    summary = format_error_summary(summarize_error(error))
+    if outcome is None:
+        log(f"{event}{names} %s", *values, summary)
+    else:
+        log(f"{event}{names} %s outcome=%s", *values, summary, outcome)
 
 
 def log_failure(logger: logging.Logger, event: str, error: BaseException, **fields: object) -> None:
     """Never logs str(error) or the traceback: provider errors and URLs can carry secrets."""
-    names = "".join(f" {name}=%s" for name in fields)
-    logger.error(
-        f"{event}{names} error_type=%s origin=%s",
-        *fields.values(),
-        type(error).__name__,
-        failure_origin(error),
-    )
+    _log_structured(logger.error, event, error, fields)
+
+
+def log_retry(logger: logging.Logger, event: str, error: BaseException, **fields: object) -> None:
+    """Logs a deferred retryable failure at WARNING without str(error) or traceback."""
+    _log_structured(logger.warning, event, error, fields, outcome="deferred")
+
+
+def log_yield(logger: logging.Logger, event: str, error: BaseException, **fields: object) -> None:
+    """Logs a normal account yield at INFO without str(error) or traceback."""
+    _log_structured(logger.info, event, error, fields, outcome="yielded")
 
 
 def limited_read[T](

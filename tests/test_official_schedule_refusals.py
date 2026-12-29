@@ -99,7 +99,12 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
         f"official_schedule_fetch_failed job={job.pk} call={call} status=400 "
         "error_type=EpiasError origin="
     )
-    details, origin = line.split(" call=", 1)[1].split(" origin=", 1)
+    details, tail = line.split(" call=", 1)[1].split(" origin=", 1)
+    if daily and call == "plan":
+        origin, outcome = tail.split(" ", 1)
+        assert outcome == "outcome=deferred"
+    else:
+        origin = tail
     assert re.fullmatch(r"pyracast(\.[a-z_]+)+:\d+:([a-z_]+|<[a-z]+>)", origin), origin
     for value in (
         str(UNIT.uevcb_id),

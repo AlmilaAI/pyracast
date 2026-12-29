@@ -28,7 +28,7 @@ from pyracast.regions.models import (
 from pyracast.update_clock import QUALIFIED_ZONES
 
 from .background_admission import QuietCheck, quiet_for_planning
-from .weather_extension_budget import ordinary_commitments
+from .weather_extension_budget import ordinary_work_ready
 from .weather_history_eligibility import HistorySite, history_site
 from .weather_history_state import PointFields, active_feeds, lock_history_plant
 
@@ -183,11 +183,8 @@ def discover_weather_extensions(
     batch = list(candidates.filter(pk__gt=last)[:BATCH])
     if last and len(batch) < BATCH:
         batch.extend(candidates.filter(pk__lte=last)[: BATCH - len(batch)])
-    if (
-        not batch
-        or ordinary_commitments(
-            None, max(now, timezone.now()), WeatherHistorySettings.objects.get(pk=1)
-        ).ready
+    if not batch or ordinary_work_ready(
+        max(now, timezone.now()), WeatherHistorySettings.objects.get(pk=1)
     ):
         return
 
