@@ -4,10 +4,9 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal, localcontext
+from decimal import Decimal
+from fractions import Fraction
 from typing import Any, Final, Literal
-
-from pyracast.energy import ENERGY_ROUNDING
 
 type MeterSource = Literal["settlement", "provisional", "unmetered"]
 type AdoptionClassification = Literal[
@@ -33,7 +32,7 @@ TIGHT_BAND_FLOOR_MWH: Final[Decimal] = Decimal("0.001")
 TIGHT_BAND_CAPACITY_SHARE: Final[Decimal] = Decimal("0.005")
 
 NEAR_COPY_MIN_INFORMATIVE_HOURS: Final[int] = 6
-NEAR_COPY_MIN_TIGHT_SHARE: Final[Decimal] = Decimal("0.95")
+NEAR_COPY_MIN_TIGHT_SHARE: Final[Fraction] = Fraction(95, 100)
 NEAR_COPY_MAX_NMAE: Final[Decimal] = Decimal("0.003")
 
 MIN_WINDOW_DAYS: Final[int] = 3
@@ -41,17 +40,18 @@ MIN_WINDOW_HOURS: Final[int] = 18
 MIN_HALF_DAYS: Final[int] = 2
 MIN_HALF_HOURS: Final[int] = 12
 
-CONVERGING_MIN_IMPROVEMENT: Final[Decimal] = Decimal("0.25")
-CONVERGING_MIN_NMAE_DROP: Final[Decimal] = Decimal("0.005")
-CONVERGING_MIN_TIGHT_GAIN_PP: Final[Decimal] = Decimal("15")
+CONVERGING_MIN_IMPROVEMENT: Final[Fraction] = Fraction(25, 100)
+CONVERGING_MIN_NMAE_DROP: Final[Fraction] = Fraction(5, 1000)
+CONVERGING_MIN_TIGHT_GAIN_PP: Final[Fraction] = Fraction(15, 1)
 
-INDEPENDENT_MAX_INFORMATIVE_TIGHT_SHARE: Final[Decimal] = Decimal("0.50")
-INDEPENDENT_MIN_NMAE: Final[Decimal] = Decimal("0.015")
+INDEPENDENT_MAX_INFORMATIVE_TIGHT_SHARE: Final[Fraction] = Fraction(50, 100)
+INDEPENDENT_MIN_NMAE: Final[Fraction] = Fraction(15, 1000)
 
-_MAE_QUANTUM: Final[Decimal] = Decimal("0.001")
-_NMAE_QUANTUM: Final[Decimal] = Decimal("0.0001")
-_PERCENT_QUANTUM: Final[Decimal] = Decimal("0.01")
+_MAE_PLACES: Final[int] = 3
+_NMAE_PLACES: Final[int] = 4
+_PERCENT_PLACES: Final[int] = 2
 _HUNDRED: Final[Decimal] = Decimal("100")
+_HUNDRED_FRAC: Final[Fraction] = Fraction(100, 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +157,7 @@ class _EvaluatedDay:
     paired_hours: int
     informative_hours: int
     error_sum_mwh: Decimal
-    norm_error_sum: Decimal
+    norm_error_sum: Fraction
     tight_hours: int
     informative_tight_hours: int
     settlement_hours: int
@@ -173,15 +173,19 @@ class _EvaluatedDay:
 class _HalfStats:
     days: int
     paired_hours: int
-    mae: Decimal
-    nmae: Decimal
-    informative_tight_percent: Decimal
+    mae: Fraction
+    nmae: Fraction
+    informative_tight_percent: Fraction
 
 
-def _round(value: Decimal, quantum: Decimal) -> float:
-    with localcontext() as ctx:
-        ctx.prec = max(ctx.prec, 28)
-        rounded = value.quantize(quantum, rounding=ENERGY_ROUNDING)
+def _round_fraction(value: Fraction, places: int) -> float:
+    scaled = value * (10**places)
+    sign = -1 if scaled < 0 else 1
+    magnitude = abs(scaled)
+    whole, remainder = divmod(magnitude.numerator, magnitude.denominator)
+    if remainder * 2 >= magnitude.denominator:
+        whole += 1
+    rounded = Decimal(sign * whole).scaleb(-places)
     return float(rounded) if rounded else 0.0
 
 
@@ -205,7 +209,6 @@ def _evaluate_day(item: AdoptionDayInput) -> _EvaluatedDay | str:
     tight_band = max(TIGHT_BAND_FLOOR_MWH, TIGHT_BAND_CAPACITY_SHARE * capacity)
 
     error_sum = Decimal(0)
-    norm_error_sum = Decimal(0)
     tight_hours = 0
     informative_hours = 0
     informative_tight_hours = 0
@@ -216,7 +219,6 @@ def _evaluate_day(item: AdoptionDayInput) -> _EvaluatedDay | str:
     for hour in item.hours:
         error = abs(hour.plan_mwh - hour.forecast_mwh)
         error_sum += error
-        norm_error_sum += error / capacity
         in_tight = error <= tight_band
         if in_tight:
             tight_hours += 1
@@ -234,19 +236,19 @@ def _evaluate_day(item: AdoptionDayInput) -> _EvaluatedDay | str:
     if informative_hours < MIN_DAY_INFORMATIVE_HOURS:
         return "low_generation"
 
-    day_nmae = norm_error_sum / Decimal(paired)
-    informative_tight_share = Decimal(informative_tight_hours) / Decimal(informative_hours)
+    informative_tight_share = Fraction(informative_tight_hours, informative_hours)
+    # Exact division-free check: error_sum / (capacity * paired) <= NEAR_COPY_MAX_NMAE.
     near_copy = (
         informative_hours >= NEAR_COPY_MIN_INFORMATIVE_HOURS
         and informative_tight_share >= NEAR_COPY_MIN_TIGHT_SHARE
-        and day_nmae <= NEAR_COPY_MAX_NMAE
+        and error_sum <= NEAR_COPY_MAX_NMAE * capacity * paired
     )
     return _EvaluatedDay(
         day=item.day,
         paired_hours=paired,
         informative_hours=informative_hours,
         error_sum_mwh=error_sum,
-        norm_error_sum=norm_error_sum,
+        norm_error_sum=Fraction(error_sum) / Fraction(capacity),
         tight_hours=tight_hours,
         informative_tight_hours=informative_tight_hours,
         settlement_hours=settlement_hours,
@@ -269,9 +271,9 @@ def _half_stats(days: Sequence[_EvaluatedDay]) -> _HalfStats | None:
     return _HalfStats(
         days=len(days),
         paired_hours=paired,
-        mae=sum((day.error_sum_mwh for day in days), Decimal(0)) / Decimal(paired),
-        nmae=sum((day.norm_error_sum for day in days), Decimal(0)) / Decimal(paired),
-        informative_tight_percent=Decimal(info_tight) * _HUNDRED / Decimal(informative),
+        mae=Fraction(sum((day.error_sum_mwh for day in days), Decimal(0))) / paired,
+        nmae=sum((day.norm_error_sum for day in days), Fraction(0)) / paired,
+        informative_tight_percent=Fraction(info_tight * 100, informative),
     )
 
 
@@ -313,40 +315,40 @@ def score_window(
         unmetered=sum(day.unmetered_hours for day in evaluated),
     )
 
-    mae_dec: Decimal | None = None
-    nmae_dec: Decimal | None = None
-    tight_pct_dec: Decimal | None = None
-    info_tight_share: Decimal | None = None
+    mae_frac: Fraction | None = None
+    nmae_frac: Fraction | None = None
+    tight_pct_frac: Fraction | None = None
+    info_tight_share: Fraction | None = None
     if paired_hours > 0:
-        mae_dec = sum((day.error_sum_mwh for day in evaluated), Decimal(0)) / Decimal(paired_hours)
-        nmae_dec = sum((day.norm_error_sum for day in evaluated), Decimal(0)) / Decimal(
-            paired_hours
+        mae_frac = (
+            Fraction(sum((day.error_sum_mwh for day in evaluated), Decimal(0))) / paired_hours
         )
-        tight_pct_dec = (
-            Decimal(sum(day.tight_hours for day in evaluated)) * _HUNDRED / Decimal(paired_hours)
-        )
+        nmae_frac = sum((day.norm_error_sum for day in evaluated), Fraction(0)) / paired_hours
+        tight_pct_frac = Fraction(sum(day.tight_hours for day in evaluated) * 100, paired_hours)
     if informative_hours > 0:
-        info_tight_share = Decimal(sum(day.informative_tight_hours for day in evaluated)) / Decimal(
-            informative_hours
+        info_tight_share = Fraction(
+            sum(day.informative_tight_hours for day in evaluated), informative_hours
         )
 
     prior = _half_stats([day for day in evaluated if day.day <= prior_end])
     recent = _half_stats([day for day in evaluated if day.day > prior_end])
     trend: ConvergenceTrend | None = None
-    improvement: Decimal | None = None
-    nmae_drop: Decimal | None = None
-    info_tight_gain_pp: Decimal | None = None
+    improvement: Fraction | None = None
+    nmae_drop: Fraction | None = None
+    info_tight_gain_pp: Fraction | None = None
     if prior is not None and recent is not None:
         nmae_drop = prior.nmae - recent.nmae
         if prior.nmae > 0:
-            improvement = Decimal(1) - (recent.nmae / prior.nmae)
+            improvement = Fraction(1, 1) - (recent.nmae / prior.nmae)
         info_tight_gain_pp = recent.informative_tight_percent - prior.informative_tight_percent
         trend = ConvergenceTrend(
-            prior_mae_mwh=_round(prior.mae, _MAE_QUANTUM),
-            recent_mae_mwh=_round(recent.mae, _MAE_QUANTUM),
-            delta_mae_mwh=_round(recent.mae - prior.mae, _MAE_QUANTUM),
+            prior_mae_mwh=_round_fraction(prior.mae, _MAE_PLACES),
+            recent_mae_mwh=_round_fraction(recent.mae, _MAE_PLACES),
+            delta_mae_mwh=_round_fraction(recent.mae - prior.mae, _MAE_PLACES),
             normalized_improvement_percent=(
-                None if improvement is None else _round(improvement * _HUNDRED, _PERCENT_QUANTUM)
+                None
+                if improvement is None
+                else _round_fraction(improvement * _HUNDRED_FRAC, _PERCENT_PLACES)
             ),
         )
 
@@ -375,9 +377,9 @@ def score_window(
     elif (
         not possible_contamination
         and info_tight_share is not None
-        and nmae_dec is not None
+        and nmae_frac is not None
         and info_tight_share < INDEPENDENT_MAX_INFORMATIVE_TIGHT_SHARE
-        and nmae_dec >= INDEPENDENT_MIN_NMAE
+        and nmae_frac >= INDEPENDENT_MIN_NMAE
     ):
         classification = "independent"
     else:
@@ -390,15 +392,15 @@ def score_window(
         eligible_days=eligible_days,
         paired_hours=paired_hours,
         informative_hours=informative_hours,
-        mae_mwh=None if mae_dec is None else _round(mae_dec, _MAE_QUANTUM),
-        normalized_mae=None if nmae_dec is None else _round(nmae_dec, _NMAE_QUANTUM),
+        mae_mwh=None if mae_frac is None else _round_fraction(mae_frac, _MAE_PLACES),
+        normalized_mae=None if nmae_frac is None else _round_fraction(nmae_frac, _NMAE_PLACES),
         tight_band_percent=(
-            None if tight_pct_dec is None else _round(tight_pct_dec, _PERCENT_QUANTUM)
+            None if tight_pct_frac is None else _round_fraction(tight_pct_frac, _PERCENT_PLACES)
         ),
         informative_tight_band_percent=(
             None
             if info_tight_share is None
-            else _round(info_tight_share * _HUNDRED, _PERCENT_QUANTUM)
+            else _round_fraction(info_tight_share * _HUNDRED_FRAC, _PERCENT_PLACES)
         ),
         meter_hours=meter_hours,
         trend=trend,

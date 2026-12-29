@@ -104,7 +104,7 @@ class ErrorCostBearer(models.TextChoices):
     UNKNOWN = "unknown", gettext_lazy("Unknown")
 
 
-SINGLE_LINE_ROLE_LABEL_REGEX = r"^\S([^\r\n]*\S)?$"
+SINGLE_LINE_ROLE_LABEL_REGEX = r"^\S([^\r\n\u2028\u2029]*\S)?$"
 
 
 class WorkspaceTrialRoles(models.Model):

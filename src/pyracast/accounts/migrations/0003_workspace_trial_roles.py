@@ -62,7 +62,7 @@ class Migration(migrations.Migration):
                     models.CheckConstraint(
                         condition=models.Q(
                             ("kgup_filer_label", ""),
-                            ("kgup_filer_label__regex", r"^\S([^\r\n]*\S)?$"),
+                            ("kgup_filer_label__regex", r"^\S([^\r\n\u2028\u2029]*\S)?$"),
                             _connector="OR",
                         ),
                         name="workspacetrialroles_kgup_filer_chk",
@@ -70,7 +70,7 @@ class Migration(migrations.Migration):
                     models.CheckConstraint(
                         condition=models.Q(
                             ("outage_reporter_label", ""),
-                            ("outage_reporter_label__regex", r"^\S([^\r\n]*\S)?$"),
+                            ("outage_reporter_label__regex", r"^\S([^\r\n\u2028\u2029]*\S)?$"),
                             _connector="OR",
                         ),
                         name="workspacetrialroles_outage_reporter_chk",

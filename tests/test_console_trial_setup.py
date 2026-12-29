@@ -101,6 +101,26 @@ def test_console_trial_roles_endpoint_full_contract() -> None:
         ).status_code
         == 400
     )
+    # Deeply nested JSON (RecursionError) maps cleanly to 400.
+    assert (
+        client.post(
+            url,
+            data="[" * 2000 + "]" * 2000,
+            content_type="application/json",
+        ).status_code
+        == 400
+    )
+
+    # CSRF protection enforced on console POST endpoints.
+    csrf_client, _csrf_op = verified_admin(enforce_csrf_checks=True)
+    assert (
+        csrf_client.post(
+            url,
+            data=json.dumps({"expected_revision": 0, "error_cost_bearer": "plant"}),
+            content_type="application/json",
+        ).status_code
+        == 403
+    )
 
     # Valid save & partial update.
     saved = client.post(

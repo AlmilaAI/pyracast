@@ -6,6 +6,8 @@ from datetime import timedelta
 from typing import Any, cast
 
 import pytest
+from allauth.account.models import EmailAddress
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.db import connections
 from django.utils import timezone
@@ -115,17 +117,23 @@ def test_default_read_partial_update_noop_and_no_note_logging(
     assert str(WorkspaceCallRecord.objects.get(tenant=system.tenant)) == (
         f"Call record {system.tenant.pk}"
     )
+    entries = list(LogEntry.objects.filter(user=operator, object_id=str(system.tenant.pk)))
+    assert len(entries) == 1
+    assert entries[0].change_message == "Updated call record."
+    assert internal_note not in entries[0].change_message
 
-    # Partial update of call_note must NEVER reset do_not_call to False.
+    # Calendar dates in call notes are allowed (M5), while partial update preserves do_not_call.
     updated_note = change_workspace_call_record(
         access,
         system.tenant.pk,
-        change=CallRecordChange(call_note="Second call after January 16 settlement."),
+        change=CallRecordChange(
+            call_note="Call again on 2026-12-29 or 29.12.2026 after settlement."
+        ),
         expected_revision=1,
     )
     assert updated_note.revision == 2
     assert updated_note.do_not_call is True
-    assert updated_note.call_note == "Second call after January 16 settlement."
+    assert updated_note.call_note == "Call again on 2026-12-29 or 29.12.2026 after settlement."
 
     # Partial update of do_not_call preserves call_note; whitespace clears call_note.
     toggled = change_workspace_call_record(
@@ -136,9 +144,12 @@ def test_default_read_partial_update_noop_and_no_note_logging(
     )
     assert toggled.revision == 3
     assert toggled.do_not_call is False
-    assert toggled.call_note == "Second call after January 16 settlement."
+    assert toggled.call_note == "Call again on 2026-12-29 or 29.12.2026 after settlement."
 
-    # No-op does not bump revision.
+    # No-op does not bump revision or add LogEntry.
+    entry_count_before = LogEntry.objects.filter(
+        user=operator, object_id=str(system.tenant.pk)
+    ).count()
     same = change_workspace_call_record(
         access,
         system.tenant.pk,
@@ -146,6 +157,10 @@ def test_default_read_partial_update_noop_and_no_note_logging(
         expected_revision=3,
     )
     assert same == toggled
+    assert (
+        LogEntry.objects.filter(user=operator, object_id=str(system.tenant.pk)).count()
+        == entry_count_before
+    )
 
     cleared = change_workspace_call_record(
         access,
@@ -158,7 +173,7 @@ def test_default_read_partial_update_noop_and_no_note_logging(
 
     assert any(f"tenant_id={system.tenant.pk}" in rec.message for rec in caplog.records)
     assert all(internal_note not in rec.message for rec in caplog.records)
-    assert all("January 16" not in rec.message for rec in caplog.records)
+    assert all("29.12.2026" not in rec.message for rec in caplog.records)
 
 
 def test_internal_and_missing_tenants_return_identical_404() -> None:
@@ -192,6 +207,7 @@ def test_call_record_validation_and_concurrent_conflict() -> None:
         (CallRecordChange(call_note="x" * 1001), 0, "call_note"),
         (CallRecordChange(call_note="Mail: trader@hidden.tr"), 0, "call_note"),
         (CallRecordChange(call_note="Tel: 0532 444 55 66"), 0, "call_note"),
+        (CallRecordChange(call_note="Call on 2026-12-29 at 0532 444 55 66"), 0, "call_note"),
         (CallRecordChange(do_not_call=cast(Any, "false")), 0, "do_not_call"),
         (CallRecordChange(do_not_call=True), False, "expected_revision"),
         (CallRecordChange(do_not_call=True), -2, "expected_revision"),
@@ -254,3 +270,40 @@ def test_account_erasure_scrubs_matching_call_note_and_preserves_do_not_call() -
     assert row.call_note == ""
     assert row.do_not_call is True
     assert row.revision == 2
+
+    # Substring email (ann@ vs joann@) must NOT scrub joann's call note or bump revision.
+    ann = User.objects.create_user(username="ann-crm", email="ann@example.test")
+    WorkspaceCallRecord.objects.filter(tenant=system.tenant).update(
+        call_note="Legacy reference joann@example.test"
+    )
+    res_sub = erase_account(ann.pk, execute=True)
+    assert "outreach.WorkspaceCallRecord" not in res_sub.changes
+    row.refresh_from_db()
+    assert row.call_note == "Legacy reference joann@example.test"
+    assert row.revision == 2
+
+    # Concurrent verification race (C4): another account verifies the address while erasure waits
+    # on a row lock -> re-evaluation after lock acquisition keeps the call note intact.
+    from django.db import transaction
+
+    from tests.support.concurrency import behind_open_transaction
+
+    leaver = User.objects.create_user(username="race-leaver", email="race@example.test")
+    other = User.objects.create_user(username="race-holder", email="race@example.test")
+    WorkspaceCallRecord.objects.filter(tenant=system.tenant).update(
+        call_note="Legacy race@example.test"
+    )
+
+    def holder() -> None:
+        with transaction.atomic():
+            WorkspaceCallRecord.objects.select_for_update().get(tenant=system.tenant)
+            EmailAddress.objects.create(
+                user=other, email="race@example.test", verified=True, primary=True
+            )
+
+    def waiter() -> object:
+        return erase_account(leaver.pk, execute=True)
+
+    behind_open_transaction(holder, waiter)
+    row.refresh_from_db()
+    assert row.call_note == "Legacy race@example.test"

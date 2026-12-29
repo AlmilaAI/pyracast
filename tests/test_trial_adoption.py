@@ -234,12 +234,12 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
     }
     official_day(read, mapping, -2, energy=plan_1215)
 
-    # Day -1: Desk matches ONLY the post-15:30 version -> must NOT count as pre-filing copy.
+    # Day -1: Desk matches ONLY the exact 15:30:00 version -> must NOT count as pre-filing copy.
     # Also attach D-2 issue, post-15:30 issue, provisional version, damaged version, provisional
     # base issue, and damaged base issue to verify all prefiling candidate filters.
     issue_1 = _morning_issue(read, -1)
-    ver_late = _add_version(
-        issue_1, version_number=1, committed_at=_local(-2, time(15, 31)), scale=0.60
+    ver_at_deadline = _add_version(
+        issue_1, version_number=1, committed_at=_local(-2, time(15, 30)), scale=0.60
     )
     _add_version(
         issue_1, version_number=2, committed_at=_local(-2, time(11, 0)), scale=0.80, record_days=13
@@ -252,13 +252,13 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
     prov_other = read.issue(-1, issued_at=_local(-2, time(12, 0)), slot_at=_local(-2, time(12, 0)))
     on_record_days(prov_other, 13)
     read.issue(-1, issued_at=_local(-2, time(13, 0)), slot_at=_local(-2, time(13, 0)), damage=True)
-    plan_late = {
+    plan_at_deadline = {
         datetime.fromisoformat(iv["start"]).astimezone(MARKET).hour: Decimal(
             repr(iv["energy_mwh"])
         ).quantize(Decimal("0.01"))
-        for iv in ver_late.payloads["60"]["intervals"]
+        for iv in ver_at_deadline.payloads["60"]["intervals"]
     }
-    official_day(read, mapping, -1, energy=plan_late)
+    official_day(read, mapping, -1, energy=plan_at_deadline)
 
     report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
     w7 = report.windows["7"]
@@ -267,6 +267,36 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
     assert w7.classification == "contaminated"
     assert w7.possible_contamination is True
     assert w7.independent_baseline_usable is False
+
+
+def test_invalid_daylight_figure_never_triggers_exact_match_regression(
+    series_reads: SeriesReads,
+) -> None:
+    # Regression for C2: an issue with daylight.complete=False (figure.reason != None) must be
+    # excluded as invalid_forecast even when most daylight intervals are present and match KGUP.
+    read = series_reads
+    operator = _platform_admin()
+    _open_trial(read, operator, started_at=_local(-5, time(8, 0)))
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+
+    issue = _morning_issue(read, -1, partial=True)
+    # Build plan matching the stored intervals verbatim.
+    assert issue.payloads is not None
+    plan = {
+        datetime.fromisoformat(iv["start"]).astimezone(MARKET).hour: Decimal(
+            repr(iv["energy_mwh"])
+        ).quantize(Decimal("0.01"))
+        for iv in issue.payloads["60"]["intervals"]
+        if iv.get("energy_mwh") is not None
+    }
+    official_day(read, mapping, -1, energy=plan)
+
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    w7 = report.windows["7"]
+    assert w7.eligible_days == 0
+    assert w7.exact_morning_match_days == 0
+    assert w7.excluded_days["invalid_forecast"] == 1
 
 
 def test_morning_cutoff_visibility_provisional_recalculated_and_invalid_exclusions(
@@ -357,7 +387,11 @@ def test_outage_curtailment_false_zero_and_plan_errors_are_excluded(
     read = series_reads
     operator = _platform_admin()
     _open_trial(read, operator, started_at=_local(-10, time(8, 0)))
-    meter_source(read.plant, read.system.member)
+    # Day -2: real meter readings (0 MWh on hour 11 so rejected stop produces a true false-zero
+    # exclusion), plus a curtailed quarter on hour 10 and missing plan hour 12!
+    config = read.plant.current_configuration
+    assert config is not None
+    source = (config, meter_source(read.plant, read.system.member))
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
     # Day -3: unplanned full stop covering whole day excludes all hours -> low_hour_coverage.
@@ -366,13 +400,14 @@ def test_outage_curtailment_false_zero_and_plan_errors_are_excluded(
     d3_start, d3_end = local_day_bounds(local_day(-3), MARKET.key)
     incident(read.system, read.plant, d3_start, d3_end)
 
-    # Day -2: curtailed quarter excludes full hour; false zero excludes hour; missing hour energy
-    # is skipped cleanly.
+    # Day -2: curtailed quarter on hour 10 + false-zero on hour 11 + missing energy on hour 12.
     i2 = _morning_issue(read, -2, missing_hour_energy=12)
-    official_day(read, mapping, -2, energy=_hourly_plan_from_issue(i2, delta=Decimal("2")))
+    full_plan_d2 = _hourly_plan_from_issue(i2, delta=Decimal("2"))
+    official_day(read, mapping, -2, energy=full_plan_d2)
+    d2_values: list[str | None] = ["20"] * 24
+    d2_values[11] = "0"
+    acquisition(source, day=local_day(-2), values=d2_values)
     d2_start = plan_day_start(read, -2)
-    config = read.plant.current_configuration
-    assert config is not None
     ProductionObservation.objects.create(
         plant=read.plant,
         configuration=config,
@@ -406,9 +441,14 @@ def test_outage_curtailment_false_zero_and_plan_errors_are_excluded(
         recorded_at=NOW - HOUR,
     )
 
+    from pyracast.method_forecasts.as_issued_reads import daylight_hours
+
+    expected_d2_daylight = len(daylight_hours(local_day(-2), config))
     report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
     assert report.windows["7"].excluded_days["low_hour_coverage"] == 1
-    assert report.windows["7"].capacity_fallback_days >= 1
+    assert report.windows["7"].capacity_fallback_days == 1
+    # Exactly 3 daylight hours excluded on Day -2: hour 10 (curtailed), 11 (false zero), 12.
+    assert report.windows["7"].paired_hours == expected_d2_daylight - 3
 
     # Ambiguous plan (duplicate interval_start) -> excluded as ambiguous_plan.
     dup_start = plan_day_start(read, -1) + 10 * HOUR
@@ -541,3 +581,82 @@ def test_trial_started_at_chain_and_st1_non_trial_and_auth_guards(
     )
     assert PlantCapacity.objects.filter(plant=read.plant).exists()
     assert OfficialScheduleMapping.objects.filter(plant=read.plant).count() == 0
+
+
+@pytest.mark.parametrize(
+    "closing",
+    [
+        LastMailDayEnd.WITHDRAWN,
+        LastMailDayEnd.ACCEPTED,
+        LastMailDayEnd.STOPPED,
+        LastMailDayEnd.RESTORED,
+    ],
+)
+def test_trial_chain_stops_at_equal_timestamp_closed_boundary(
+    series_reads: SeriesReads,
+    closing: LastMailDayEnd,
+) -> None:
+    # Regression for M2: equal-timestamp closed row between an older MOVED row and the open row
+    # must stop the chain immediately.
+    read = series_reads
+    operator = _platform_admin(f"chain-op-{closing}")
+    t_old = _local(-10, time(8, 0))
+    t_boundary = _local(-3, time(8, 0))
+
+    LastMailDay.objects.create(
+        plant=read.plant,
+        day=local_day(5),
+        trial=True,
+        set_by=operator,
+        set_at=t_old,
+        closed_as=LastMailDayEnd.MOVED,
+        closed_at=t_boundary,
+    )
+    LastMailDay.objects.create(
+        plant=read.plant,
+        day=local_day(10),
+        trial=True,
+        set_by=operator,
+        set_at=t_boundary,
+        closed_as=closing,
+        closed_at=t_boundary,
+    )
+    LastMailDay.objects.create(
+        plant=read.plant,
+        day=local_day(25),
+        trial=True,
+        set_by=operator,
+        set_at=t_boundary,
+    )
+
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    assert report.trial_started_at == t_boundary
+
+
+def test_30_day_multi_version_query_budget_stays_constant(series_reads: SeriesReads) -> None:
+    # Regression for L2: 30 full days with multiple versions must stay well within <= 35 queries.
+    read = series_reads
+    operator = _platform_admin("budget-op")
+    _open_trial(read, operator, started_at=_local(-35, time(8, 0)))
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-35)
+
+    for offset in range(-30, 0):
+        issue = _morning_issue(read, offset)
+        _add_version(
+            issue, version_number=1, committed_at=_local(offset - 1, time(11, 0)), scale=0.95
+        )
+        official_day(
+            read,
+            mapping,
+            offset,
+            energy=_hourly_plan_from_issue(issue, delta=Decimal("3.00")),
+        )
+
+    with CaptureQueriesContext(connection) as queries:
+        report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+
+    assert len(queries) <= 35
+    assert report.windows["30"].eligible_days == 30
+    assert report.windows["14"].eligible_days == 14
+    assert report.windows["7"].eligible_days == 7

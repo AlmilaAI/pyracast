@@ -6,8 +6,10 @@ from datetime import timedelta
 from typing import Any, cast
 
 import pytest
+from allauth.account.models import EmailAddress
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
-from django.db import connections
+from django.db import IntegrityError, connections, transaction
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform, Support, VisitAct
@@ -161,17 +163,23 @@ def test_viewer_outsider_support_and_platform_boundaries() -> None:
         )
     assert err_write.value.code == ErrorCode.PLATFORM_ADMIN_REQUIRED
 
-    # Platform admin can read and write when not in a support visit.
+    # Platform admin can read and write when not in a support visit, and logs a console LogEntry.
     saved = change_workspace_trial_roles(
         Platform(operator),
         system.tenant.pk,
-        change=TrialRolesChange(error_cost_bearer=ErrorCostBearer.SUPPLIER),
+        change=TrialRolesChange(
+            error_cost_bearer=ErrorCostBearer.SUPPLIER,
+            kgup_filer_label="Desk team 2026-12-29",
+        ),
         expected_revision=0,
     )
     assert saved.revision == 1
     assert workspace_trial_roles(Platform(operator), system.tenant.pk).error_cost_bearer == (
         "supplier"
     )
+    entry = LogEntry.objects.filter(user=operator, object_id=str(system.tenant.pk)).get()
+    assert entry.change_message == "Updated trial roles."
+    assert "Desk team" not in entry.change_message
 
     # Support visit access and Platform access during a live support visit are both refused.
     visit = _open_support_visit(operator, system.tenant)
@@ -233,6 +241,8 @@ def test_validation_rejects_pii_links_newlines_and_bad_revisions_without_echoing
         (TrialRolesChange(error_cost_bearer=cast(Any, 123)), 0, "error_cost_bearer"),
         (TrialRolesChange(kgup_filer_label=cast(Any, 123)), 0, "kgup_filer_label"),
         (TrialRolesChange(kgup_filer_label="Line 1\nLine 2"), 0, "kgup_filer_label"),
+        (TrialRolesChange(kgup_filer_label="Line 1\u2028Line 2"), 0, "kgup_filer_label"),
+        (TrialRolesChange(kgup_filer_label="Line 1\u2029Line 2"), 0, "kgup_filer_label"),
         (TrialRolesChange(kgup_filer_label="desk@secret-firm.tr"), 0, "kgup_filer_label"),
         (TrialRolesChange(kgup_filer_label="https://portal.example.tr"), 0, "kgup_filer_label"),
         (TrialRolesChange(kgup_filer_label="Ara +90 532 123 45 67"), 0, "kgup_filer_label"),
@@ -260,6 +270,12 @@ def test_validation_rejects_pii_links_newlines_and_bad_revisions_without_echoing
         ),
         expected_revision=0,
     )
+    # DB CheckConstraint also rejects Unicode line/paragraph separators directly.
+    with pytest.raises(IntegrityError), transaction.atomic():
+        WorkspaceTrialRoles.objects.filter(tenant=system.tenant).update(
+            kgup_filer_label="Bad\u2028Line"
+        )
+
     assert any(f"tenant_id={system.tenant.pk}" in rec.message for rec in caplog.records)
     assert all("Ticaret Masasi" not in rec.message for rec in caplog.records)
     assert str(WorkspaceTrialRoles.objects.get(tenant=system.tenant)) == (
@@ -329,6 +345,33 @@ def test_account_erasure_scrubs_matching_email_in_role_labels() -> None:
     assert row.outage_reporter_label == ""
     assert row.revision == 3
 
-    # Erasing a user with no email address hits the empty-unheld fast path cleanly.
+    # Substring email (ann@ vs joann@) must NOT be scrubbed and revision must NOT bump.
+    ann = User.objects.create_user(username="ann-sub", email="ann@example.test")
+    WorkspaceTrialRoles.objects.filter(tenant=system.tenant).update(
+        kgup_filer_label="joann@example.test"
+    )
+    res_sub = erase_account(ann.pk, execute=True)
+    assert "accounts.WorkspaceTrialRoles" not in res_sub.changes
+    row.refresh_from_db()
+    assert row.kgup_filer_label == "joann@example.test"
+    assert row.revision == 3
+
+    # Address verified by another account must NOT be scrubbed.
+    holder = User.objects.create_user(username="holder-role", email="shared-role@example.test")
+    EmailAddress.objects.create(
+        user=holder, email="shared-role@example.test", verified=True, primary=True
+    )
+    leaver = User.objects.create_user(username="leaver-role", email="shared-role@example.test")
+    WorkspaceTrialRoles.objects.filter(tenant=system.tenant).update(
+        kgup_filer_label="shared-role@example.test"
+    )
+    res_held = erase_account(leaver.pk, execute=True)
+    assert "accounts.WorkspaceTrialRoles" not in res_held.changes
+    row.refresh_from_db()
+    assert row.kgup_filer_label == "shared-role@example.test"
+
+    # Erasing a user with no email address and an unrelated user hit both fast-return paths.
     no_email = User.objects.create_user(username="no-email-user", email="")
     erase_account(no_email.pk, execute=True)
+    unrelated = User.objects.create_user(username="unrelated-user", email="nobody@unrelated.test")
+    erase_account(unrelated.pk, execute=True)

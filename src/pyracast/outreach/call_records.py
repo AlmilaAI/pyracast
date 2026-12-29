@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
+from django.contrib.admin.models import CHANGE
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
@@ -18,6 +19,7 @@ from pyracast.accounts.authorization import (
     lock_platform_operator,
 )
 from pyracast.accounts.models import Tenant
+from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.outreach.models import WorkspaceCallRecord
@@ -26,6 +28,7 @@ logger = logging.getLogger("pyracast.outreach.call_records")
 
 CALL_NOTE_MAX_LENGTH: Final[int] = 1000
 _EMAIL_PATTERN = re.compile(r"\S+@\S+\.\S+")
+_DATE_PATTERN = re.compile(r"\b(?:\d{4}[.-]\d{2}[.-]\d{2}|\d{2}[.-]\d{2}[.-]\d{4})\b")
 _PHONE_SPAN = re.compile(r"(?<!\d)\+?\d[\d\s().-]{6,}\d(?!\d)")
 
 
@@ -56,8 +59,10 @@ class CallRecordChange:
 
 
 def _contains_phone(text: str) -> bool:
+    without_dates = _DATE_PATTERN.sub(" ", text)
     return any(
-        sum(ch.isdigit() for ch in match.group(0)) >= 7 for match in _PHONE_SPAN.finditer(text)
+        sum(ch.isdigit() for ch in match.group(0)) >= 7
+        for match in _PHONE_SPAN.finditer(without_dates)
     )
 
 
@@ -211,11 +216,15 @@ def change_workspace_call_record(
         row.revision += 1
         row.updated_at = now
         row.save(update_fields=("call_note", "do_not_call", "revision", "updated_at"))
-    logger.info(
-        "workspace_call_record_saved tenant_id=%s actor_id=%s revision=%s do_not_call=%s",
-        tenant.pk,
-        actor.pk,
-        row.revision,
-        row.do_not_call,
+    log_workspace(actor, tenant, CHANGE, "Updated call record.")
+    tenant_pk, actor_pk, next_rev, flag = tenant.pk, actor.pk, row.revision, row.do_not_call
+    transaction.on_commit(
+        lambda: logger.info(
+            "workspace_call_record_saved tenant_id=%s actor_id=%s revision=%s do_not_call=%s",
+            tenant_pk,
+            actor_pk,
+            next_rev,
+            flag,
+        )
     )
     return _from_row(row)

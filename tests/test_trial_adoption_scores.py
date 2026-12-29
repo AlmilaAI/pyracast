@@ -228,3 +228,44 @@ def test_converging_trend_zero_prior_mae_and_all_windows() -> None:
     assert w_zero.trend is not None
     assert w_zero.trend.prior_mae_mwh == 0.0
     assert w_zero.trend.normalized_improvement_percent is None
+
+
+def test_order_invariance_at_exact_nmae_boundaries_on_3mw_plant() -> None:
+    # Regression for C1: exact rational nMAE must not flip classification when hours are reordered.
+    def _build(errors: list[str]) -> list[AdoptionDayInput]:
+        days: list[AdoptionDayInput] = []
+        for offset in range(3):
+            day = LAST_DAY - timedelta(days=offset)
+            pairs = [(str(Decimal("1.500") + Decimal(err)), "1.500") for err in errors]
+            days.append(
+                AdoptionDayInput(
+                    day=day,
+                    capacity_mwh=Decimal("3"),
+                    capacity_is_dc_fallback=False,
+                    total_daylight_hours=10,
+                    hours=_hours(day, pairs),
+                )
+            )
+        return days
+
+    near_copy_fwd = ["0.010"] * 5 + ["0.008"] * 5
+    near_copy_rev = list(reversed(near_copy_fwd))
+    w_fwd = score_window(
+        _build(near_copy_fwd), last_day=LAST_DAY, window_days=7, prior_days_count=4
+    )
+    w_rev = score_window(
+        _build(near_copy_rev), last_day=LAST_DAY, window_days=7, prior_days_count=4
+    )
+    assert w_fwd.near_copy_days == 3
+    assert w_rev.near_copy_days == 3
+    assert w_fwd.classification == "contaminated"
+    assert w_rev.classification == "contaminated"
+
+    indep_fwd = ["0.046"] * 5 + ["0.044"] * 5
+    indep_rev = list(reversed(indep_fwd))
+    i_fwd = score_window(_build(indep_fwd), last_day=LAST_DAY, window_days=7, prior_days_count=4)
+    i_rev = score_window(_build(indep_rev), last_day=LAST_DAY, window_days=7, prior_days_count=4)
+    assert i_fwd.classification == "independent"
+    assert i_rev.classification == "independent"
+    assert i_fwd.normalized_mae == 0.015
+    assert i_rev.normalized_mae == 0.015

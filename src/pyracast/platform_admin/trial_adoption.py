@@ -102,19 +102,16 @@ def _trial_started_at(plant_id: int) -> datetime | None:
         .only("pk", "set_at", "closed_as", "closed_at")
         .order_by("-set_at", "-pk")
     )
-    open_row = next((row for row in rows if row.closed_as == ""), None)
-    if open_row is None:
+    open_index = next((idx for idx, row in enumerate(rows) if row.closed_as == ""), None)
+    if open_index is None:
         return None
-    current = open_row
-    for candidate in rows:
-        if candidate.pk == current.pk:
-            continue
-        if (
-            candidate.closed_as == LastMailDayEnd.MOVED
-            and candidate.closed_at is not None
-            and candidate.closed_at == current.set_at
-        ):
+    current = rows[open_index]
+    # Walk strictly to the immediate predecessor; stop at any non-MOVED or broken chain boundary.
+    for candidate in rows[open_index + 1 :]:
+        if candidate.closed_as == LastMailDayEnd.MOVED and candidate.closed_at == current.set_at:
             current = candidate
+        else:
+            break
     return current.set_at
 
 
@@ -185,6 +182,8 @@ def _hourly_decimal_map(
     figure = comparison_figure(
         row.issue, context="trial_adoption", resolution_minutes=60, version=version
     )
+    if figure.reason is not None:
+        return {}
     parsed = parse_figure_intervals(
         plant_id, day, figure, target_minutes=60, context="trial_adoption"
     )

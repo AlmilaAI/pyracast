@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
+from django.contrib.admin.models import CHANGE
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
@@ -26,6 +27,7 @@ from pyracast.accounts.models import (
     WorkspaceRole,
     WorkspaceTrialRoles,
 )
+from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 
@@ -34,6 +36,7 @@ logger = logging.getLogger("pyracast.accounts.trial_roles")
 ROLE_LABEL_MAX_LENGTH: Final[int] = 100
 _EMAIL_PATTERN = re.compile(r"\S+@\S+\.\S+")
 _URL_PATTERN = re.compile(r"(?:https?://|www\.)", re.IGNORECASE)
+_DATE_PATTERN = re.compile(r"\b(?:\d{4}[.-]\d{2}[.-]\d{2}|\d{2}[.-]\d{2}[.-]\d{4})\b")
 _PHONE_SPAN = re.compile(r"(?<!\d)\+?\d[\d\s().-]{6,}\d(?!\d)")
 
 
@@ -62,13 +65,15 @@ class TrialRolesChange:
 
 
 def _contains_phone(text: str) -> bool:
+    without_dates = _DATE_PATTERN.sub(" ", text)
     return any(
-        sum(ch.isdigit() for ch in match.group(0)) >= 7 for match in _PHONE_SPAN.finditer(text)
+        sum(ch.isdigit() for ch in match.group(0)) >= 7
+        for match in _PHONE_SPAN.finditer(without_dates)
     )
 
 
 def _has_disallowed_control(text: str) -> bool:
-    return any(unicodedata.category(ch)[0] == "C" for ch in text)
+    return any((cat := unicodedata.category(ch))[0] == "C" or cat in {"Zl", "Zp"} for ch in text)
 
 
 def _clean_bearer(value: object) -> str:
@@ -182,7 +187,7 @@ def _authorize_write_under_lock(access: Member | Platform, tenant_id: int) -> tu
         return actor, _require_ordinary_tenant(tenant_id, locked=True)
     if isinstance(access, Member):
         authority = authorize_under_lock(access, tenant_id, role=WorkspaceRole.ADMIN)
-        return authority.user, _require_ordinary_tenant(tenant_id, locked=True)
+        return authority.user, _require_ordinary_tenant(tenant_id, locked=False)
     raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
 
 
@@ -262,10 +267,15 @@ def change_workspace_trial_roles(
                 "updated_at",
             )
         )
-    logger.info(
-        "workspace_trial_roles_saved tenant_id=%s actor_id=%s revision=%s",
-        tenant.pk,
-        actor.pk,
-        row.revision,
+    if isinstance(access, Platform):
+        log_workspace(actor, tenant, CHANGE, "Updated trial roles.")
+    tenant_pk, actor_pk, next_rev = tenant.pk, actor.pk, row.revision
+    transaction.on_commit(
+        lambda: logger.info(
+            "workspace_trial_roles_saved tenant_id=%s actor_id=%s revision=%s",
+            tenant_pk,
+            actor_pk,
+            next_rev,
+        )
     )
     return _from_row(row)

@@ -84,7 +84,9 @@ def _parse_json_body(request: HttpRequest, *, allowed_keys: Collection[str]) -> 
     try:
         decoded = raw.decode("utf-8")
         parsed = json.loads(decoded, object_pairs_hook=_unique_object_pairs)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except DomainError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise DomainError(ErrorCode.INVALID_REQUEST, _("Enter valid JSON.")) from error
     if not isinstance(parsed, dict):
         raise DomainError(ErrorCode.INVALID_REQUEST, _("Enter a JSON object."))
