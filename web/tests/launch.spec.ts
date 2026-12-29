@@ -212,20 +212,28 @@ test("a signed-in launch reaches the plants through one navigation behind the la
             (event) => event === "sent GET /api/auth/browser/v1/config",
         ),
     ).toHaveLength(1);
-    expect(
-        shown.filter(
-            (event) =>
-                event.startsWith("sent ") &&
-                event !== "sent GET /api/auth/browser/v1/config",
-        ),
-    ).toEqual([
+    const sent = shown.filter(
+        (event) =>
+            event.startsWith("sent ") &&
+            event !== "sent GET /api/auth/browser/v1/config",
+    );
+    expect(sent.slice(0, 4)).toEqual([
         "sent document /app/",
         "sent GET /api/session/",
         "sent GET /api/tenants/",
         "sent RSC /app/w/1/",
-        "sent GET /api/tenants/1/sites/",
-        `sent GET ${tomorrowRead}`,
     ]);
+    const workspaceReads = sent.slice(4);
+    expect([...workspaceReads].sort()).toEqual(
+        [
+            "sent GET /api/tenants/1/outage-acknowledgements/",
+            "sent GET /api/tenants/1/sites/",
+            `sent GET ${tomorrowRead}`,
+        ].sort(),
+    );
+    expect(
+        workspaceReads.indexOf("sent GET /api/tenants/1/sites/"),
+    ).toBeLessThan(workspaceReads.indexOf(`sent GET ${tomorrowRead}`));
     expect(shown).toEqual(
         expect.arrayContaining([
             "answered GET /api/session/",
@@ -488,13 +496,23 @@ test("a start address opened with a cached workspace list chooses from the list 
     await openStartAddress(page);
     await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
     await expect(page).toHaveURL("/app/w/1/");
-    expect(events.filter((event) => event.startsWith("sent "))).toEqual([
+    const sent = events.filter((event) => event.startsWith("sent "));
+    expect(sent.slice(0, 3)).toEqual([
         "sent RSC /app/",
         "sent GET /api/tenants/",
         "sent RSC /app/w/1/",
-        "sent GET /api/tenants/1/sites/",
-        `sent GET ${tomorrowRead}`,
     ]);
+    const workspaceReads = sent.slice(3);
+    expect([...workspaceReads].sort()).toEqual(
+        [
+            "sent GET /api/tenants/1/outage-acknowledgements/",
+            "sent GET /api/tenants/1/sites/",
+            `sent GET ${tomorrowRead}`,
+        ].sort(),
+    );
+    expect(
+        workspaceReads.indexOf("sent GET /api/tenants/1/sites/"),
+    ).toBeLessThan(workspaceReads.indexOf(`sent GET ${tomorrowRead}`));
     await expect(
         page.getByText("You do not have access to this workspace."),
     ).toHaveCount(0);

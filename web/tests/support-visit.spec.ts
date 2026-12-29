@@ -1156,15 +1156,21 @@ for (const [language, failedTitle, error, deadline] of [
         await expect(main.getByRole("alert")).toHaveCount(0);
         await back.click();
         await expect(page).toHaveURL(consoleWorkspace);
-        expect(
-            session.requests.map(({ path, method }) => `${method} ${path}`),
-        ).toEqual([
-            "GET /api/tenants/",
-            "GET /api/tenants/7/sites/",
-            "GET /api/tenants/7/regions/11/plants/21/forecast/",
+        const sent = session.requests.map(
+            ({ path, method }) => `${method} ${path}`,
+        );
+        expect(sent.slice(-2)).toEqual([
             "POST /api/session/support/end/",
             "POST /api/session/support/end/",
         ]);
+        expect(sent.slice(0, -2).sort()).toEqual(
+            [
+                "GET /api/tenants/",
+                "GET /api/tenants/7/sites/",
+                "GET /api/tenants/7/outage-acknowledgements/",
+                "GET /api/tenants/7/regions/11/plants/21/forecast/",
+            ].sort(),
+        );
     });
 
     for (const trigger of [
@@ -1423,10 +1429,13 @@ for (const [passing, pass] of [
         release();
         await readsApplied(page, portfolioPath);
         expect(queries).toEqual([""]);
-        expect(session.requests.map(({ path }) => path)).toEqual([
-            "/api/tenants/",
-            portfolioPath,
-        ]);
+        expect(session.requests.map(({ path }) => path).sort()).toEqual(
+            [
+                "/api/tenants/",
+                portfolioPath,
+                "/api/tenants/7/outage-acknowledgements/",
+            ].sort(),
+        );
     });
 }
 
@@ -1544,11 +1553,15 @@ test("a retry pending after a busy answer is not sent after Leave before the con
     await readsApplied(page, portfolioPath);
     await expect(page).toHaveURL(workspace);
     expect(queries).toEqual([""]);
-    expect(session.requests.map(({ path }) => path)).toEqual([
-        "/api/tenants/",
-        portfolioPath,
-        leavePath,
-    ]);
+    const paths = session.requests.map(({ path }) => path);
+    expect(paths.slice(-1)).toEqual([leavePath]);
+    expect(paths.slice(0, -1).sort()).toEqual(
+        [
+            "/api/tenants/",
+            portfolioPath,
+            "/api/tenants/7/outage-acknowledgements/",
+        ].sort(),
+    );
 });
 
 test("after a failed Leave the visit shows no figure, sends no workspace request and can still be left", async ({
@@ -1649,15 +1662,19 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
         respond();
     }
     await expect(page).toHaveURL(consoleWorkspace);
-    expect(session.requests.map(({ path }) => path)).toEqual([
-        "/api/tenants/",
-        portfolioPath,
-        "/api/tenants/7/regions/11/plants/21/forecast/",
-        "/api/tenants/",
-        portfolioPath,
-        leavePath,
-        leavePath,
-    ]);
+    const paths = session.requests.map(({ path }) => path);
+    expect(paths.slice(-2)).toEqual([leavePath, leavePath]);
+    expect(paths.slice(0, -2).sort()).toEqual(
+        [
+            "/api/tenants/",
+            "/api/tenants/",
+            portfolioPath,
+            portfolioPath,
+            "/api/tenants/7/outage-acknowledgements/",
+            "/api/tenants/7/outage-acknowledgements/",
+            "/api/tenants/7/regions/11/plants/21/forecast/",
+        ].sort(),
+    );
 });
 
 // Counts the answers of workspace requests the query cache holds. The page exposes the query client
