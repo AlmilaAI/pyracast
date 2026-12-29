@@ -301,7 +301,13 @@
         "confirmDecimalValue": "Use {decimal} {unit}",
         "multiDotThousands": "Remove the dots from {typed} (write {whole}).",
         "multiCommaThousands": "Remove the commas from {typed} (write {whole}).",
-        "unitChangedDuringEdit": "This plant's display unit changed to {current}. Values in this open form are still in {form}."
+        "unitChangedDuringEdit": "This plant's display unit changed to {current}. Values in this open form are still in {form}.",
+        "fileGuide": {
+            "title": "Getting your file",
+            "meter": "Find the generation meter or inverter portal.",
+            "fields": "Request date, hour, energy unit, and the period shown here.",
+            "export": "With self-consumption, grid export ≠ generation (500 kWh generated − 400 kWh used = 100 kWh exported)."
+        }
     },
     "PlantCode": {
         "title": "EIC code",
@@ -397,6 +403,7 @@
         "productionAfterApproval": "Production data appears here once the plant is approved.",
         "productionNotReadable": "Production cannot be read right now. This page refreshes itself.",
         "loadingGeneration": "Loading generation forecast…",
+        "openComparison": "Open in Comparison",
         "marketClockDelta": "09:00 vs latest delta & gates",
         "loadingSection": "Loading section…",
         "selectDateInRange": "Choose a date within {min} – {max}.",

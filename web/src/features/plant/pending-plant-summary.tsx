@@ -21,6 +21,7 @@ import {
 import { ContactText } from "@/ui/contact-email";
 import { FirstEmailAtApproval } from "./first-email-at-approval";
 import { ForecastNoticeLine } from "./forecast-notice-line";
+import { UnlicensedMeteringChecklist } from "./unlicensed-metering-checklist";
 import {
     asksForFile,
     formatForecastReason,
@@ -375,11 +376,17 @@ export function PendingPlantSummary({
                             <Fragment key={item.code}>
                                 <ForecastNoticeLine reason={item} text={text} />
                                 {item === fileRequest && (
-                                    <p className="fine">
-                                        {config(
-                                            "forecastNotice.production_file_length",
-                                        )}
-                                    </p>
+                                    <>
+                                        <p className="fine">
+                                            {config(
+                                                "forecastNotice.production_file_length",
+                                            )}
+                                        </p>
+                                        {!item.after_approval &&
+                                            lk === "unlicensed" && (
+                                                <UnlicensedMeteringChecklist />
+                                            )}
+                                    </>
                                 )}
                                 {item.code === "undeclared_array_direction" &&
                                     canWrite && (

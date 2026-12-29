@@ -1116,3 +1116,310 @@ test("reduced motion disables skeleton shimmer and dialog motion", async ({
     expect(motion.transform).toBe("none");
     expect(motion.backdropDuration).toBe("0s");
 });
+
+test("MarketClockDelta toggle sits above the forecast panel on today/tomorrow with zero collapsed fetches, and stays below on past days", async ({
+    page,
+}) => {
+    await setupWorkspace(page, {
+        language: "tr",
+        viewport: { width: 390, height: 844 },
+    });
+
+    let marketClockFetches = 0;
+    await page.route("**/api/**/forecast/market-clock/**", (route) => {
+        marketClockFetches += 1;
+        return route.fulfill({ json: sampleMarketClock() });
+    });
+
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    const toggle = page.locator("[data-market-clock-toggle]");
+    const forecastPanel = page.locator("section.panel").first();
+    await expect(toggle).toBeVisible();
+    await expect(forecastPanel).toBeVisible();
+
+    // Collapsed by default: zero market-clock network fetches.
+    expect(marketClockFetches).toBe(0);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    // Toggle sits above the forecast panel (discoverable without scrolling past rows).
+    const positions = await Promise.all([
+        toggle.boundingBox(),
+        forecastPanel.boundingBox(),
+    ]);
+    expect(positions[0]!.y + positions[0]!.height).toBeLessThanOrEqual(
+        positions[1]!.y + 1,
+    );
+
+    // Clicking fetches once and opens the panel.
+    await toggle.click();
+    await expect(page.locator('[data-market-clock="ready"]')).toBeVisible();
+    expect(marketClockFetches).toBe(1);
+
+    // On a past day, the past-day comparison link takes the top slot and market-clock toggle sits below the forecast panel.
+    await page.getByRole("button", { name: "Dün", exact: true }).click();
+    const comparisonLink = page.getByRole("link", {
+        name: "Karşılaştırmada aç",
+        exact: true,
+    });
+    await expect(comparisonLink).toBeVisible();
+    const pastPositions = await Promise.all([
+        toggle.boundingBox(),
+        page.locator("section.panel").first().boundingBox(),
+    ]);
+    expect(pastPositions[0]!.y).toBeGreaterThanOrEqual(
+        pastPositions[1]!.y + pastPositions[1]!.height - 1,
+    );
+});
+
+test("Ctrl+K indexes Comparison and eligible Error cost for active plant while respecting #539 rules and excluding Reminders/Sales", async ({
+    page,
+}) => {
+    await setupWorkspace(page, {
+        language: "tr",
+        viewport: { width: 1280, height: 844 },
+    });
+
+    const trLicensed = {
+        ...region,
+        id: 11,
+        name: "Antalya GES",
+        timezone: "Europe/Istanbul",
+        status: "approved" as const,
+        plant: {
+            ...plant,
+            id: 21,
+            name: "Antalya Güneş 1",
+            regime: {
+                revision: 1,
+                rows: [
+                    {
+                        entry: 1,
+                        first_day: "2025-01-01",
+                        state: "current" as const,
+                        licence_kind: "licensed" as const,
+                        seller: "self" as const,
+                        feeds_consumer_at_connection_point: false,
+                        field_sources: {},
+                    },
+                ],
+            },
+        },
+    };
+    const trUnlicensed = {
+        ...region,
+        id: 12,
+        name: "Konya Lisanssız GES",
+        timezone: "Europe/Istanbul",
+        status: "approved" as const,
+        plant: {
+            ...plant,
+            id: 22,
+            name: "Konya Lisanssız GES",
+            regime: {
+                revision: 1,
+                rows: [
+                    {
+                        entry: 1,
+                        first_day: "2025-01-01",
+                        state: "current" as const,
+                        licence_kind: "unlicensed" as const,
+                        seller: "incumbent_supplier" as const,
+                        feeds_consumer_at_connection_point: true,
+                        field_sources: {},
+                    },
+                ],
+            },
+        },
+    };
+    const trStorage = {
+        ...region,
+        id: 13,
+        name: "İzmir Depolamalı GES",
+        timezone: "Europe/Istanbul",
+        status: "approved" as const,
+        plant: {
+            ...plant,
+            id: 23,
+            name: "İzmir Depolamalı GES",
+            capacity: {
+                ...plant.capacity,
+                rows: [
+                    {
+                        ...plant.capacity.rows[0]!,
+                        storage: { present: true },
+                    },
+                ],
+            },
+        },
+    };
+    const deLicensed = {
+        ...region,
+        id: 14,
+        name: "Bavaria Solar",
+        timezone: "Europe/Berlin",
+        status: "approved" as const,
+        plant: {
+            ...plant,
+            id: 24,
+            name: "Bavaria Solar",
+        },
+    };
+    const pendingNew = {
+        ...region,
+        id: 15,
+        name: "Onay Bekleyen GES",
+        timezone: "Europe/Istanbul",
+        status: "pending" as const,
+        plant: {
+            ...plant,
+            id: 25,
+            name: "Onay Bekleyen GES",
+            current_configuration: null,
+        },
+    };
+
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                trLicensed,
+                trUnlicensed,
+                trStorage,
+                deLicensed,
+                pendingNew,
+            ]),
+        }),
+    );
+    await page.route("**/api/**/error-cost/**", (route) =>
+        route.fulfill({
+            status: 200,
+            json: {
+                tenant_id: 1,
+                workspace_name: "Güneş Enerji",
+                region_id: 11,
+                plant_id: 21,
+                timezone: "Europe/Istanbul",
+                month: "2027-01",
+                start_date: "2027-01-01",
+                end_date: "2027-01-05",
+                month_end: "2027-01-31",
+                is_partial_month: true,
+                evaluated_at: NOW_ISO,
+                display_units: defaultDisplayUnits,
+                quarter_hour_unsupported: false,
+                rates_missing_all: true,
+                plan_mode: "none",
+                production_basis: "none",
+                compared_hours: 0,
+                outage_hours: 0,
+                no_forecast_hours: 0,
+                not_calculated_hours: 0,
+                not_calculated_by_reason: {},
+                compared_plan: null,
+                compared_forecast: null,
+                compared_difference: null,
+                no_forecast_plan: null,
+                market_rules: null,
+                days: [],
+            },
+        }),
+    );
+
+    const openSwitcher = async () => {
+        await page.keyboard.press("Control+k");
+        const switcher = page.locator("dialog[data-quick-switcher]");
+        await expect(switcher).toBeVisible();
+        return switcher;
+    };
+
+    // 1) Approved TR licensed non-storage plant -> both Comparison and Error cost indexed; no Reminders/Sales.
+    await page.goto("/app/w/1/plants/11/forecast/");
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Antalya Güneş 1" }),
+    ).toBeVisible();
+    let switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
+    ).toBeVisible();
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toBeVisible();
+    await expect(
+        switcher.getByRole("option", { name: "Tahmin e-postası" }),
+    ).toHaveCount(0);
+    await expect(
+        switcher.getByRole("option", { name: "Lisans ve satış" }),
+    ).toHaveCount(0);
+
+    // Selecting Karşılaştırma via diacritic-free query navigates straight to ?view=comparison.
+    await switcher.getByRole("combobox").fill("karsilastirma");
+    await expect(switcher.getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(
+        /\/app\/w\/1\/plants\/11\/production\/\?view=comparison$/,
+    );
+
+    // Selecting Hata maliyeti navigates straight to ?view=error-cost.
+    switcher = await openSwitcher();
+    await switcher.getByRole("combobox").fill("hata maliyeti");
+    await expect(switcher.getByRole("option")).toHaveCount(1);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(
+        /\/app\/w\/1\/plants\/11\/production\/\?view=error-cost$/,
+    );
+
+    // 2) Unlicensed TR plant -> Comparison indexed, Error cost EXCLUDED (#539).
+    await page.goto("/app/w/1/plants/12/forecast/");
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Konya Lisanssız GES" }),
+    ).toBeVisible();
+    switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
+    ).toBeVisible();
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // 3) Storage TR plant -> Comparison indexed, Error cost EXCLUDED (#539).
+    await page.goto("/app/w/1/plants/13/forecast/");
+    await expect(
+        page.getByRole("heading", { level: 1, name: "İzmir Depolamalı GES" }),
+    ).toBeVisible();
+    switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
+    ).toBeVisible();
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // 4) Non-TR licensed plant -> Comparison indexed, Error cost EXCLUDED (#539).
+    await page.goto("/app/w/1/plants/14/forecast/");
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Bavaria Solar" }),
+    ).toBeVisible();
+    switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
+    ).toBeVisible();
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    // 5) Pending never-approved plant -> neither Comparison nor Error cost indexed.
+    await page.goto("/app/w/1/plants/15/forecast/");
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Onay Bekleyen GES" }),
+    ).toBeVisible();
+    switcher = await openSwitcher();
+    await expect(
+        switcher.getByRole("option", { name: "Karşılaştırma", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        switcher.getByRole("option", { name: "Hata maliyeti", exact: true }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+});

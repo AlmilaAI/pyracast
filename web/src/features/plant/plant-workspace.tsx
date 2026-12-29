@@ -28,8 +28,13 @@ import { Notice } from "@/ui/ui";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
+import {
+    isErrorCostAvailable,
+    isNeverApprovedPlant,
+    isUnlicensedPlant,
+} from "./eligibility";
 import { onDemandSection, PlantSectionLoading } from "./on-demand-section";
-import { takesFile } from "./forecast-notice";
+import { sufficientFileRequest, takesFile } from "./forecast-notice";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
@@ -118,7 +123,7 @@ export function PlantWorkspace({
     const exportButtonRef = useRef<HTMLButtonElement>(null);
     const [exportOpen, setExportOpen] = useState(false);
     const offline = useOffline();
-    const { manage, propose } = useWorkspaceCapabilities();
+    const { manage, propose, write } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
@@ -146,8 +151,7 @@ export function PlantWorkspace({
     const portfolio = routes.portfolio(tenantId);
     const changed = () => refresh.workspace(tenantId);
     const isPending = status === "pending";
-    const neverApproved =
-        (isPending || status === "rejected") && !configuration;
+    const neverApproved = isNeverApprovedPlant(status, currentPlant);
     const takesFileBeforeApproval =
         manage &&
         isPending &&
@@ -156,16 +160,15 @@ export function PlantWorkspace({
     const tomorrow = plantDay(timezone, 1);
     const forecastDate = date ?? tomorrow;
     const productionView = plantView("production", address);
-    const currentRegime =
-        currentPlant.regime?.rows.find((row) => row.state === "current") ??
-        currentPlant.regime?.rows.find((row) => row.state === "past");
-    const currentCapacity =
-        currentPlant.capacity.rows.find((row) => row.state === "current") ??
-        currentPlant.capacity.rows.find((row) => row.state === "past");
-    const errorCostAvailable =
-        timezone === "Europe/Istanbul" &&
-        currentRegime?.licence_kind !== "unlicensed" &&
-        currentCapacity?.storage.present !== true;
+    const unlicensed = isUnlicensedPlant(currentPlant);
+    const fileRequest = sufficientFileRequest(
+        currentPlant.parameters?.forecast_reasons ?? [],
+        write,
+    );
+    const showMeteringChecklist = Boolean(
+        unlicensed && fileRequest && !fileRequest.after_approval,
+    );
+    const errorCostAvailable = isErrorCostAvailable(timezone, currentPlant);
     const yesterday = plantDay(timezone, -1);
     const productionDay = date && date <= yesterday ? date : yesterday;
     const shownDays: PlantDays | undefined =
@@ -203,6 +206,7 @@ export function PlantWorkspace({
                     name: currentName,
                     timezone,
                     displayUnits: currentPlant.display_units,
+                    unlicensed,
                 }}
             >
                 <button
@@ -348,6 +352,9 @@ export function PlantWorkspace({
                                     current
                                     awaitsApproval
                                     primaryUpload
+                                    showMeteringChecklist={
+                                        showMeteringChecklist
+                                    }
                                     editing={false}
                                     onChanged={() => void changed()}
                                 />
@@ -377,6 +384,7 @@ export function PlantWorkspace({
                                         "net_export"
                                 }
                                 errorCostAvailable={errorCostAvailable}
+                                showMeteringChecklist={showMeteringChecklist}
                                 view={productionView}
                                 address={address}
                                 baseDay={base.date}

@@ -288,7 +288,7 @@ function ReadyDelta({
         <PlantUnits value={units}>
             <div className="mc-head">
                 <div>
-                    <h3>{t("title")}</h3>
+                    <h2>{t("title")}</h2>
                     <SnapshotMeta data={data} />
                 </div>
                 {dayCause && (
@@ -402,7 +402,7 @@ export function MarketClockDelta({
                 data-market-clock="error"
             >
                 <div className="mc-head">
-                    <h3>{t("title")}</h3>
+                    <h2>{t("title")}</h2>
                 </div>
                 <div className="notice error" role="alert">
                     <p>{state.message || t("loadFailed")}</p>
@@ -427,7 +427,7 @@ export function MarketClockDelta({
             >
                 <RefreshFailed resource={resource} />
                 <div className="mc-head">
-                    <h3>{t("title")}</h3>
+                    <h2>{t("title")}</h2>
                 </div>
                 <p className="fine">
                     {state.reason === "forecasts_off" && state.forecastsOffSince
@@ -452,7 +452,7 @@ export function MarketClockDelta({
             >
                 <RefreshFailed resource={resource} />
                 <div className="mc-head">
-                    <h3>{t("title")}</h3>
+                    <h2>{t("title")}</h2>
                 </div>
                 <GateBadges gates={state.data.gates} nowMs={nowMs} />
                 <p className="fine">{t("empty")}</p>

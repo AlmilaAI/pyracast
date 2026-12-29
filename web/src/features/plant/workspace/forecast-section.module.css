@@ -1,3 +1,11 @@
+.dayAction {
+    margin-bottom: var(--space-3);
+}
+.clockPanelTop :global(.mc-panel) {
+    margin-top: 0;
+    margin-bottom: var(--space-4);
+}
+
 /* The open losses stand above the chart. One with no question and no open form is a line, not a card. */
 .losses :global(.outage-candidates) {
     margin-top: var(--space-4-5);

@@ -1,0 +1,21 @@
+.checklist {
+    margin-top: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.title {
+    font-weight: 600;
+}
+
+.steps {
+    margin: var(--space-1-5) 0 0;
+    padding-left: var(--space-5);
+    display: grid;
+    gap: var(--space-1-5);
+}

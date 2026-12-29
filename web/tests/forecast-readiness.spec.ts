@@ -898,3 +898,242 @@ test("forecast tab renders measured progress, either-source, connecting and unsu
         panel.getByText("Connecting the EIC code.", { exact: true }),
     ).toBeVisible();
 });
+
+for (const language of ["tr", "en"] as const) {
+    test(`unlicensed 3-line metering checklist shows only when file is still needed and user can upload (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const tr = language === "tr";
+
+        let state: {
+            licenceKind: "unlicensed" | "licensed";
+            pending: boolean;
+            role: "admin" | "viewer";
+            reasons: {
+                code: string;
+                remedy?: string;
+                after_approval?: boolean;
+                actor?: string;
+            }[];
+        } = {
+            licenceKind: "unlicensed",
+            pending: false,
+            role: "admin",
+            reasons: [production("production_file")],
+        };
+
+        const account = await mockApi(page);
+        await page.clock.setFixedTime(new Date("2026-12-14T12:00:00Z"));
+        account.current = accountWith({ language_preference: language });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({
+                        id: 1,
+                        name: "Sunfield Energy",
+                        role: state.role,
+                    }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        status: state.pending ? "pending" : "approved",
+                        plant: {
+                            ...plant,
+                            current_configuration: state.pending
+                                ? null
+                                : plant.current_configuration,
+                            regime: {
+                                revision: 1,
+                                rows: [
+                                    {
+                                        entry: 1,
+                                        first_day: "2025-01-01",
+                                        state: "current",
+                                        licence_kind: state.licenceKind,
+                                        seller:
+                                            state.licenceKind === "unlicensed"
+                                                ? "incumbent_supplier"
+                                                : "self",
+                                        feeds_consumer_at_connection_point:
+                                            state.licenceKind === "unlicensed",
+                                        field_sources: {},
+                                    },
+                                ],
+                            },
+                            parameters: {
+                                ...plant.parameters,
+                                forecast_reasons: state.reasons,
+                            },
+                        },
+                        reminder: null,
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/plants/21/forecast/**", (route) =>
+            route.fulfill({
+                json: {
+                    date: new URL(route.request().url()).searchParams.get(
+                        "date",
+                    ),
+                    timezone: region.timezone,
+                    freshness: "missing",
+                    result: null,
+                    retrospective: null,
+                    configuration_id: 31,
+                    unavailable_reason: "forecast_unavailable",
+                    forecast_reasons: state.reasons,
+                },
+            }),
+        );
+        await page.route("**/api/**/production/**", (route) => {
+            if (route.request().url().includes("/imports/"))
+                return route.fulfill({ json: { active: null, latest: null } });
+            return route.fulfill({
+                json: {
+                    date: "2026-12-13",
+                    timezone: region.timezone,
+                    measurement_basis: "ac_generation",
+                    interval_minutes: 60,
+                    display_units: plant.display_units,
+                    intervals: [],
+                },
+            });
+        });
+
+        const checklist = page.locator("[data-unlicensed-metering-checklist]");
+
+        // 1) Approved unlicensed plant needing historical file, admin -> visible on Forecast AND Production.
+        await page.goto(forecast);
+        await expect(checklist).toBeVisible();
+        await expect(checklist.locator("li")).toHaveCount(3);
+        await expect(checklist).toContainText("500 kWh");
+        await expect(checklist).toContainText("400 kWh");
+        await expect(checklist).toContainText("100 kWh");
+        await expect(checklist).not.toContainText(
+            /12 ay|12 months|dilekçe|petition/i,
+        );
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+        ).toBe(true);
+        expect(await accessibilityViolations(page, "main")).toEqual([]);
+
+        await page.goto("/app/w/1/plants/11/production/");
+        await expect(
+            page.getByRole("button", { name: upload(tr) }),
+        ).toBeVisible();
+        await expect(checklist).toBeVisible();
+        await expect(checklist.locator("li")).toHaveCount(3);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+        ).toBe(true);
+        expect(await accessibilityViolations(page, "main")).toEqual([]);
+
+        // 2) Pending unlicensed plant needing file before approval -> visible on Pending summary AND Production import.
+        state = {
+            licenceKind: "unlicensed",
+            pending: true,
+            role: "admin",
+            reasons: [production("production_file"), review],
+        };
+        await page.goto(forecast);
+        await expect(checklist).toBeVisible();
+        await page.goto("/app/w/1/plants/11/production/");
+        await expect(checklist).toBeVisible();
+
+        // 3) Unlicensed plant whose file was ALREADY received -> HIDDEN (sufficientFileRequest is satisfied).
+        state = {
+            licenceKind: "unlicensed",
+            pending: false,
+            role: "admin",
+            reasons: [production("production_file_received")],
+        };
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Üretim dosyanız alındı; kaydediliyor."
+                    : "We have your production file; it is being saved.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(checklist).toHaveCount(0);
+        await page.goto("/app/w/1/plants/11/production/");
+        await expect(
+            page.getByRole("button", { name: upload(tr) }),
+        ).toBeVisible();
+        await expect(checklist).toHaveCount(0);
+
+        // 4) Unlicensed plant back in review (after_approval: true) -> HIDDEN.
+        state = {
+            licenceKind: "unlicensed",
+            pending: false,
+            role: "admin",
+            reasons: [production("production_file", true), review],
+        };
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. After approval, upload a production file on the Production screen.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(checklist).toHaveCount(0);
+
+        // 5) Licensed plant asking for file -> HIDDEN.
+        state = {
+            licenceKind: "licensed",
+            pending: false,
+            role: "admin",
+            reasons: [production("production_file")],
+        };
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(checklist).toHaveCount(0);
+        await page.goto("/app/w/1/plants/11/production/");
+        await expect(
+            page.getByRole("button", { name: upload(tr) }),
+        ).toBeVisible();
+        await expect(checklist).toHaveCount(0);
+
+        // 6) Read-only viewer on unlicensed plant -> HIDDEN.
+        state = {
+            licenceKind: "unlicensed",
+            pending: false,
+            role: "viewer",
+            reasons: [production("production_file")],
+        };
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz üretim verisi yok. Çalışma alanı yöneticisinin Üretim ekranından üretim dosyası yüklemesi gerekiyor."
+                    : "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(checklist).toHaveCount(0);
+    });
+}

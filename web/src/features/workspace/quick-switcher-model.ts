@@ -1,6 +1,12 @@
+import {
+    isErrorCostAvailable,
+    isNeverApprovedPlant,
+} from "@/features/plant/eligibility";
 import type { Site, Tenant } from "@/lib/api";
 import { workspaceLabel } from "@/lib/identity";
 import { plantSections, routes, type PlantSection } from "@/lib/routes";
+
+export type QuickPlantSection = PlantSection | "comparison" | "error-cost";
 
 export type QuickGroup = "plants" | "sections" | "workspaces" | "pages";
 
@@ -50,7 +56,7 @@ export function buildQuickItems({
         inbox: string;
         members: string;
         account: string;
-        section: (section: PlantSection) => string;
+        section: (section: QuickPlantSection) => string;
     };
 }): QuickItem[] {
     const items: QuickItem[] = [];
@@ -80,6 +86,31 @@ export function buildQuickItems({
                     keywords: `${label} ${section}`,
                     href: routes.plant(tenant.id, currentSiteId, section),
                 });
+            }
+            const activeSite = sites.find((site) => site.id === currentSiteId);
+            if (
+                activeSite?.plant &&
+                !isNeverApprovedPlant(activeSite.status, activeSite.plant)
+            ) {
+                const views: ("comparison" | "error-cost")[] =
+                    isErrorCostAvailable(activeSite.timezone, activeSite.plant)
+                        ? ["comparison", "error-cost"]
+                        : ["comparison"];
+                for (const view of views) {
+                    const label = labels.section(view);
+                    items.push({
+                        id: `section-${view}`,
+                        group: "sections",
+                        label,
+                        keywords: `${label} ${view}`,
+                        href: routes.plant(
+                            tenant.id,
+                            currentSiteId,
+                            "production",
+                            { view },
+                        ),
+                    });
+                }
             }
         }
 

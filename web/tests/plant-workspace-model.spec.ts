@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
-import type { Plant } from "../src/lib/api";
+import type { Plant, Site, Tenant } from "../src/lib/api";
 import { latestPlant } from "../src/features/plant/workspace/latest-plant";
+import {
+    buildQuickItems,
+    filterQuickItems,
+} from "../src/features/workspace/quick-switcher-model";
 import {
     licensed100MwUnits,
     unlicensed30KwUnits,
@@ -84,4 +88,135 @@ test("latestPlant preserves display_units from a newer regime or capacity revisi
     expect(
         latestPlant(server800Kw, saved30KwNewerCapacity).display_units,
     ).toEqual(unlicensed30KwUnits);
+});
+
+const quickLabels = {
+    workspaceFallback: "Çalışma alanı",
+    overview: "Genel bakış",
+    inbox: "Değişiklik talepleri",
+    members: "Üyeler",
+    account: "Hesap",
+    section: (section: string) =>
+        ({
+            forecast: "Tahmin",
+            production: "Üretim",
+            outages: "Kesintiler",
+            settings: "Ayarlar",
+            comparison: "Karşılaştırma",
+            "error-cost": "Hata maliyeti",
+        })[section] ?? section,
+};
+
+const tenant = { id: 1, name: "Güneş Enerji" } as Tenant;
+
+function siteWith(overrides: {
+    id: number;
+    timezone?: string;
+    status?: Site["status"];
+    configured?: boolean;
+    licenceKind?: "licensed" | "unlicensed";
+    storage?: boolean;
+}): Site {
+    return {
+        id: overrides.id,
+        name: `Site ${overrides.id}`,
+        timezone: overrides.timezone ?? "Europe/Istanbul",
+        status: overrides.status ?? "approved",
+        plant: plant(1, {
+            id: 100 + overrides.id,
+            name: `Plant ${overrides.id}`,
+            current_configuration:
+                overrides.configured === false
+                    ? null
+                    : ({ id: 31 } as Plant["current_configuration"]),
+            regime: {
+                revision: 1,
+                rows: [
+                    {
+                        state: "current",
+                        licence_kind: overrides.licenceKind ?? "licensed",
+                    },
+                ],
+            } as unknown as Plant["regime"],
+            capacity: {
+                revision: 1,
+                rows: [
+                    {
+                        state: "current",
+                        storage: { present: overrides.storage ?? false },
+                    },
+                ],
+            } as unknown as Plant["capacity"],
+        }),
+    } as Site;
+}
+
+test("buildQuickItems indexes comparison and error-cost per #539 eligibility and omits reminders/sales", () => {
+    const sites = [
+        siteWith({ id: 11 }),
+        siteWith({ id: 12, licenceKind: "unlicensed" }),
+        siteWith({ id: 13, storage: true }),
+        siteWith({ id: 14, timezone: "Europe/Berlin" }),
+        siteWith({ id: 15, status: "pending", configured: false }),
+        siteWith({ id: 16, status: "rejected", configured: false }),
+    ];
+
+    const sectionIds = (siteId: number) =>
+        buildQuickItems({
+            tenant,
+            tenants: [tenant],
+            sites,
+            pathname: `/app/w/1/plants/${siteId}/forecast/`,
+            canManage: true,
+            visit: false,
+            labels: quickLabels,
+        })
+            .filter((item) => item.group === "sections")
+            .map((item) => [item.id, item.href]);
+
+    expect(sectionIds(11)).toEqual([
+        ["section-forecast", "/app/w/1/plants/11/forecast/"],
+        ["section-production", "/app/w/1/plants/11/production/"],
+        ["section-outages", "/app/w/1/plants/11/outages/"],
+        ["section-settings", "/app/w/1/plants/11/settings/"],
+        [
+            "section-comparison",
+            "/app/w/1/plants/11/production/?view=comparison",
+        ],
+        [
+            "section-error-cost",
+            "/app/w/1/plants/11/production/?view=error-cost",
+        ],
+    ]);
+
+    // Unlicensed, storage, and non-TR plants get comparison but never error-cost.
+    for (const id of [12, 13, 14]) {
+        const ids = sectionIds(id).map(([key]) => key);
+        expect(ids).toContain("section-comparison");
+        expect(ids).not.toContain("section-error-cost");
+    }
+
+    // Never-approved pending/rejected plants get neither comparison nor error-cost.
+    for (const id of [15, 16]) {
+        const ids = sectionIds(id).map(([key]) => key);
+        expect(ids).not.toContain("section-comparison");
+        expect(ids).not.toContain("section-error-cost");
+    }
+
+    // Diacritic-free Turkish search finds both sub-views.
+    const items = buildQuickItems({
+        tenant,
+        tenants: [tenant],
+        sites,
+        pathname: "/app/w/1/plants/11/forecast/",
+        canManage: true,
+        visit: false,
+        labels: quickLabels,
+    });
+    expect(
+        filterQuickItems(items, "karsilastirma").map((item) => item.id),
+    ).toEqual(["section-comparison"]);
+    expect(
+        filterQuickItems(items, "hata maliyeti").map((item) => item.id),
+    ).toEqual(["section-error-cost"]);
 });

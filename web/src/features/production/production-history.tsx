@@ -79,6 +79,7 @@ export function ProductionHistory({
     configuration,
     basis,
     marketReadings,
+    showMeteringChecklist = false,
     timezone,
     day: requestedDay,
     baseDay,
@@ -92,6 +93,7 @@ export function ProductionHistory({
     basis?: Vocabulary["MeasurementBasis"];
     // Whether the plant's production also arrives from the market's meter.
     marketReadings: boolean;
+    showMeteringChecklist?: boolean;
     timezone: string;
     day?: string;
     baseDay: string | undefined;
@@ -995,6 +997,7 @@ export function ProductionHistory({
                     summary={historySummary}
                     footerAction={exportDownload}
                     primaryUpload={emptyDay}
+                    showMeteringChecklist={showMeteringChecklist}
                     historyLoading={historyLoading}
                     editing={editor.status !== "closed"}
                 >

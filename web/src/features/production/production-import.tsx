@@ -18,6 +18,7 @@ import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { saveFile } from "@/lib/save-file";
 import { useExportPlant } from "@/ui/export-plant";
+import { UnlicensedMeteringChecklist } from "@/features/plant/unlicensed-metering-checklist";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { SunriseTest } from "./sunrise-test";
@@ -622,6 +623,7 @@ export function ProductionImport({
     children,
     footerAction,
     primaryUpload = false,
+    showMeteringChecklist = false,
     historyLoading = false,
     awaitsApproval = false,
     editing,
@@ -633,6 +635,7 @@ export function ProductionImport({
     children?: ReactNode;
     footerAction?: ReactNode;
     primaryUpload?: boolean;
+    showMeteringChecklist?: boolean;
     historyLoading?: boolean;
     awaitsApproval?: boolean;
     editing: boolean;
@@ -912,6 +915,7 @@ export function ProductionImport({
                     <span id="import-hint" className="fine">
                         {t("hint")}
                     </span>
+                    {showMeteringChecklist && <UnlicensedMeteringChecklist />}
                     <input
                         ref={picker}
                         hidden
