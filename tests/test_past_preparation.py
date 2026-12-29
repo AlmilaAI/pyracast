@@ -4,7 +4,7 @@ import pytest
 from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.method_forecasts import kept_past, past_preparation, past_schedule
+from pyracast.method_forecasts import kept_past, past_delivery, past_preparation, past_schedule
 from pyracast.method_forecasts.background_admission import (
     Resource,
     free_places,
@@ -43,12 +43,12 @@ def test_a_failed_preparation_gives_its_place_to_the_other_plants(morning: Morni
     morning.now = AFTERNOON
     row = _due(morning)
 
-    def fail(*_: object) -> bool:
+    def fail(*_: object, **__: object) -> bool:
         assert free_places(AFTERNOON, Resource.COMPUTATION) == 0
         raise OperationalError("disk full")
 
-    morning.monkeypatch.setattr(past_preparation, "prepare_plant", fail)
-    past_preparation.deliver_past(row.pk)
+    morning.monkeypatch.setattr(past_delivery, "prepare_plant", fail)
+    past_delivery.deliver_past(row.pk)
     assert free_places(AFTERNOON, Resource.COMPUTATION) == 1
     assert not past_schedule.waiting(AFTERNOON + timedelta(minutes=29)).exists()
     assert past_schedule.waiting(AFTERNOON + timedelta(minutes=30)).get() == row
@@ -60,21 +60,21 @@ def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -
     changed = AFTERNOON + timedelta(seconds=1)
     ended = AFTERNOON + timedelta(seconds=2)
 
-    def change(*_: object) -> bool:
+    def change(*_: object, **__: object) -> bool:
         KeptPast.objects.update(due_at=changed)
         morning.now = ended
         return True
 
-    morning.monkeypatch.setattr(past_preparation, "prepare_plant", change)
-    past_preparation.deliver_past(row.pk)
+    morning.monkeypatch.setattr(past_delivery, "prepare_plant", change)
+    past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
     throttled = ended + past_schedule.BETWEEN
     assert (row.due_at, row.lease_expires_at, row.finished_at) == (throttled, None, ended)
     assert not past_schedule.waiting(throttled - timedelta(seconds=1)).exists()
     assert past_schedule.waiting(throttled).get() == row
     morning.now = throttled
-    morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: True)
-    past_preparation.deliver_past(row.pk)
+    morning.monkeypatch.setattr(past_delivery, "prepare_plant", lambda *_, **__: True)
+    past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
     assert (row.due_at, row.lease_expires_at, row.finished_at) == (None, None, throttled)
 
@@ -88,13 +88,13 @@ def test_a_full_look_during_preparation_keeps_the_plant_immediately_due(morning:
         plant=morning.plant, target_date=TOMORROW, members=b"members", due_at=started
     )
 
-    def wake_at_full_look(*_: object) -> bool:
+    def wake_at_full_look(*_: object, **__: object) -> bool:
         KeptPast.objects.update(due_at=full_look)
         morning.now = ended
         return True
 
-    morning.monkeypatch.setattr(past_preparation, "prepare_plant", wake_at_full_look)
-    past_preparation.deliver_past(row.pk)
+    morning.monkeypatch.setattr(past_delivery, "prepare_plant", wake_at_full_look)
+    past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
     assert (row.due_at, row.lease_expires_at, row.finished_at) == (full_look, None, ended)
     assert past_schedule.waiting(ended).get() == row
@@ -103,23 +103,23 @@ def test_a_full_look_during_preparation_keeps_the_plant_immediately_due(morning:
 def test_an_interrupted_preparation_does_not_mark_a_turn_finished(morning: Morning) -> None:
     morning.now = AFTERNOON
     row = _due(morning)
-    morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: False)
-    past_preparation.deliver_past(row.pk)
+    morning.monkeypatch.setattr(past_delivery, "prepare_plant", lambda *_, **__: False)
+    past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
     assert (row.due_at, row.lease_expires_at, row.finished_at) == (AFTERNOON, None, None)
 
 
 def test_a_plant_in_other_hands_or_in_the_morning_is_left(morning: Morning) -> None:
     morning.monkeypatch.setattr(
-        past_preparation, "prepare_plant", lambda *_: pytest.fail("prepared")
+        past_delivery, "prepare_plant", lambda *_, **__: pytest.fail("prepared")
     )
     morning.now = REFERENCE
     row = _due(morning)
     KeptPast.objects.update(due_at=REFERENCE)
-    past_preparation.deliver_past(row.pk)
+    past_delivery.deliver_past(row.pk)
     morning.now = AFTERNOON
     KeptPast.objects.update(lease_expires_at=AFTERNOON + timedelta(minutes=1))
-    past_preparation.deliver_past(row.pk)
+    past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
     assert row.due_at == REFERENCE
 
@@ -128,13 +128,22 @@ def test_a_plant_that_cannot_be_forecast_has_nothing_to_prepare(morning: Morning
     morning.hold_previous()
     morning.now = AFTERNOON
     row = _due(morning)
-    past_preparation.deliver_past(row.pk)
+    past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
     assert row.due_at is None
     assert row.finished_at == AFTERNOON
     PlantMethodFacts.objects.all().delete()
     assert past_preparation.prepare_plant(morning.plant.pk, AFTERNOON)
     assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
+
+
+def test_direct_preparation_refuses_an_unknown_build(morning: Morning) -> None:
+    morning.hold_previous()
+    morning.now = AFTERNOON
+    morning.monkeypatch.setattr(kept_past, "BUILD", b"")
+    assert not past_preparation.prepare_plant(morning.plant.pk, AFTERNOON)
+    assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
+    assert not kept_past.approved(morning.plant.pk)
 
 
 def test_preparation_waits_for_outage_updates_and_the_closing_of_the_bids(

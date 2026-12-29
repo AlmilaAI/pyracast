@@ -10,13 +10,23 @@ from django.db.models.functions import JSONObject
 
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
+    UNPROVEN_VERDICTS,
     IncidentRevision,
     OutageEffect,
     OutageReviewStatus,
     StopDecision,
+    StopVerdict,
 )
 from pyracast.outage_engine.stops import Span
 from pyracast.stored_data import DamagedStoredDataError, decoding
+
+
+@dataclass(frozen=True, slots=True)
+class ProvenStop:
+    span: Span
+    # The start of each reading that proves it.
+    proven: tuple[datetime, ...]
+    decided_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +412,36 @@ def refused_by(known_at: datetime) -> Q:
     return Q(
         candidate__review_status=OutageReviewStatus.REJECTED, candidate__reviewed_at__lte=known_at
     )
+
+
+def proven_stops(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> list[ProvenStop]:
+    """The proven stops between two moments, whatever their cause, not withdrawn by `known_at`.
+
+    A later judgement rewrites `decided_at`, so a stop decided after `known_at` is among them.
+    """
+    rows = (
+        StopDecision.objects.filter(
+            Q(withdrawn_at__isnull=True) | Q(withdrawn_at__gt=known_at),
+            plant_id=plant_id,
+            starts_at__lt=end,
+            ends_at__gt=start,
+        )
+        .exclude(verdict__in=(*UNPROVEN_VERDICTS, StopVerdict.SHARED_METER))
+        # A stop that a record explains may never have been proven itself.
+        .exclude(evidence__proven=[])
+        .exclude(refused_by(known_at))
+        .order_by("starts_at", "pk")
+    )
+    return [
+        ProvenStop(
+            (row.starts_at, row.ends_at),
+            tuple(datetime.fromisoformat(moment) for moment in row.evidence["proven"]),
+            row.decided_at,
+        )
+        for row in rows
+    ]
 
 
 def false_zeros(

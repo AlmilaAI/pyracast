@@ -19,7 +19,7 @@ from pyracast.incidents.models import OutageCandidate, StopDecision
 from pyracast.incidents.operations import save_incident
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.plants.capacity import with_latest_capacity
-from pyracast.plants.false_zeros import without_false_zeros
+from pyracast.plants.day_overlays import without_false_zeros
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import (

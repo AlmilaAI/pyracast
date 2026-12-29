@@ -14,7 +14,7 @@ issue then adds only the weather, the power in service and the age of the readin
   a past: an update pinned to an older fit leaves the current fit's stored past intact, and a skipped or
   locked write lets issuance succeed without storing a past.
 - At selection, outages and capacity are judged by their effect on the learnt period; every other past input
-  and the release build must match. Inside the transaction that publishes — before the first issue or
+  and the calculation build must match. Inside the transaction that publishes — before the first issue or
   updated version is written — the full question over every row (`past_inputs.py`), including outages,
   capacity and newer readings, is asked again; a failure rolls back and recalculates in full once without
   spending an attempt. A column the calculation reads anew belongs in that question:

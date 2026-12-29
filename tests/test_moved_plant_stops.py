@@ -10,8 +10,8 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.incidents.candidates import ConfirmCandidate
+from pyracast.incidents.evidence import proven_stops
 from pyracast.incidents.models import StopDecision
-from pyracast.incidents.stop_decisions import proven_stops
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.collection_models import Fault, MeterCollection
 from pyracast.metering.directory_reconcile import block_feed_for_directory

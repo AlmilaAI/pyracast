@@ -30,7 +30,7 @@ from pyracast.incidents.candidates import (
     RejectCandidate,
     available_candidates,
 )
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.evidence import proven_stops, select_incidents
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
@@ -41,7 +41,6 @@ from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.stop_decisions import (
     judged_from,
     plants_with_readings_missing,
-    proven_stops,
     settle_unseen_stop_questions,
 )
 from pyracast.method_forecasts import stop_judgement_runtime, stop_light

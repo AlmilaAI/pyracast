@@ -1,16 +1,12 @@
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from time import monotonic
 from typing import cast
 
-from django.db.models import Case, F, Q, Value, When
-from django.db.models.functions import Greatest
 from django.utils import timezone
 
-from pyracast.background.admission import try_admission_lock
-from pyracast.background.deadlines import LEASE
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.levels import MIN_METER_DAYS
@@ -31,7 +27,6 @@ from pyracast.update_clock import MORNING_UTC
 
 from . import issue, kept_past
 from .assemble import WeatherSelection
-from .background_admission import BackgroundKind, may_claim_background, may_prepare_past
 from .gate import horizons
 from .inputs import (
     DayCalculations,
@@ -48,11 +43,9 @@ from .models import KeptPast
 from .past_build import BUILD
 from .past_codec import DamagedPastError, KeptWeather, StoredPast
 from .past_inputs import PastInputs
-from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_look
+from .past_schedule import DAY, ORDINARY, WITH_CENTRES
 
 logger = logging.getLogger(__name__)
-# A preparation that fails or is cut off leaves the place to the other plants meanwhile.
-_RETRY_AFTER = timedelta(minutes=30)
 
 
 def _without(absent: Member, members: DayMembers) -> DayMembers:
@@ -185,7 +178,13 @@ def _day_maker(
     return make, last
 
 
-def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMembers, ...]) -> bool:
+def _prepare_day(
+    candidate: Candidate,
+    prepared: Prepared,
+    members: tuple[DayMembers, ...],
+    *,
+    may_continue: Callable[[datetime], bool] | None = None,
+) -> bool:
     day = candidate.source.day
     selection = cast(WeatherSelection, prepared.weather_selection)
     selection_digest = selection.digest(prepared.plant.timezone)
@@ -193,7 +192,7 @@ def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMem
     last: date | None = None
     weather: KeptWeather | None = None
     for variant in members:
-        if not may_prepare_past(timezone.now()):
+        if may_continue is not None and not may_continue(timezone.now()):
             return False
         existing = _existing(candidate, variant)
         if existing is not None:
@@ -216,86 +215,22 @@ def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMem
     return True
 
 
-def prepare_plant(plant_id: int, now: datetime) -> bool:
+def prepare_plant(
+    plant_id: int,
+    now: datetime,
+    *,
+    may_continue: Callable[[datetime], bool] | None = None,
+) -> bool:
+    if not kept_past.enabled():
+        return False
     judge = kept_past.judge_due(plant_id, now)
     for candidate, prepared, members in _read(plant_id, now):
-        if not _prepare_day(candidate, prepared, members):
+        if not _prepare_day(candidate, prepared, members, may_continue=may_continue):
             return False
         if not judge:
             continue
-        if not may_prepare_past(timezone.now()):
+        if may_continue is not None and not may_continue(timezone.now()):
             return False
         if _judge(candidate, prepared):
             judge = False
     return True
-
-
-def _claim(pk: int, now: datetime) -> KeptPast | None:
-    with storage():
-        if not try_admission_lock() or not may_claim_background(now, BackgroundKind.KEPT_PAST, pk):
-            return None
-        row = (
-            KeptPast.objects.select_for_update(skip_locked=True)
-            .filter(
-                Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lte=now),
-                pk=pk,
-                due_at__lte=now,
-                target_date=now.astimezone(ZONE).date() + DAY,
-            )
-            .first()
-        )
-        if row:
-            row.lease_expires_at = now + LEASE
-            row.due_at = now + _RETRY_AFTER
-            row.save(update_fields=["lease_expires_at", "due_at"])
-        return row
-
-
-def _release(claimed: KeptPast) -> None:
-    with storage():
-        KeptPast.objects.filter(pk=claimed.pk, lease_expires_at=claimed.lease_expires_at).update(
-            lease_expires_at=None, dispatched_at=None
-        )
-
-
-def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
-    """Clear `due_at` unless a change since the claim has asked for the plant anew."""
-    with storage():
-        if done:
-            ended = timezone.now()
-            next_due = (
-                F("due_at")
-                if crossed_full_look(now, ended)
-                else Greatest(F("due_at"), Value(ended + BETWEEN))
-            )
-            KeptPast.objects.filter(pk=claimed.pk).update(
-                finished_at=ended,
-                due_at=Case(
-                    When(Q(due_at=claimed.due_at) | Q(due_at__isnull=True), then=Value(None)),
-                    default=next_due,
-                ),
-            )
-        else:
-            KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)
-
-
-def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
-    try:
-        done = prepare_plant(claimed.plant_id, now)
-    except WithheldError:
-        done = True
-    _settle(claimed, now, done=done)
-
-
-def deliver_past(pk: int) -> None:
-    now = timezone.now()
-    try:
-        claimed = _claim(pk, now)
-        if not claimed:
-            return
-        try:
-            _prepare_claimed(claimed, now)
-        finally:
-            _release(claimed)
-    except Exception as error:
-        logger.warning("past_unavailable row=%s reason=%s", pk, type(error).__name__)

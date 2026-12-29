@@ -7,9 +7,7 @@ from django.db.models import Exists, Min, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.incidents.evidence import refused_by
 from pyracast.incidents.models import (
-    UNPROVEN_VERDICTS,
     WHOLE_PLANT_EFFECTS,
     OutageCandidate,
     OutageCandidateEvidence,
@@ -57,14 +55,6 @@ class PlantReadings:
     known: Sequence[Span]
 
 
-@dataclass(frozen=True, slots=True)
-class ProvenStop:
-    span: Span
-    # The start of each reading that proves it.
-    proven: tuple[datetime, ...]
-    decided_at: datetime
-
-
 @dataclass(slots=True)
 class _Judged:
     stop: Stop
@@ -104,36 +94,6 @@ def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | N
         .values_list("starts_at", flat=True)
         .first()
     )
-
-
-def proven_stops(
-    plant_id: int, start: datetime, end: datetime, known_at: datetime
-) -> list[ProvenStop]:
-    """The proven stops between two moments, whatever their cause, not withdrawn by `known_at`.
-
-    A later judgement rewrites `decided_at`, so a stop decided after `known_at` is among them.
-    """
-    rows = (
-        StopDecision.objects.filter(
-            Q(withdrawn_at__isnull=True) | Q(withdrawn_at__gt=known_at),
-            plant_id=plant_id,
-            starts_at__lt=end,
-            ends_at__gt=start,
-        )
-        .exclude(verdict__in=(*UNPROVEN_VERDICTS, StopVerdict.SHARED_METER))
-        # A stop that a record explains may never have been proven itself.
-        .exclude(evidence__proven=[])
-        .exclude(refused_by(known_at))
-        .order_by("starts_at", "pk")
-    )
-    return [
-        ProvenStop(
-            (row.starts_at, row.ends_at),
-            tuple(datetime.fromisoformat(moment) for moment in row.evidence["proven"]),
-            row.decided_at,
-        )
-        for row in rows
-    ]
 
 
 def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
