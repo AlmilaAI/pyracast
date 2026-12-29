@@ -28,7 +28,5 @@ export function Panorama() {
             size.disconnect();
         };
     }, []);
-    return (
-        <canvas className="solar-panorama" ref={canvas} aria-hidden="true" />
-    );
+    return <canvas className="solar-panorama" ref={canvas} inert />;
 }

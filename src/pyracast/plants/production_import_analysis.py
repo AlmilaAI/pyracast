@@ -77,7 +77,7 @@ ENERGY_UNITS = ("kWh", "MWh")
 NAMED_DAYS = 3
 DAY = timedelta(days=1)
 # kWh is also written kW/h, kW·h, kW-h, kW h or kW saat.
-_ENERGY_UNIT = re.compile(r"(?<![a-z])(k|M)W\s*[/\u00b7.*-]?\s*(?:h|saat)(?![a-z])", re.I)
+_ENERGY_UNIT = re.compile(r"(?<![a-z])(k|M)W\s*(?:[/\u00b7.*-]\s*)?(?:h|saat)(?![a-z])", re.I)
 _POWER_UNIT = re.compile(r"(?<![a-z])(k|M)W(?![a-z])", re.I)
 _GAP_MARK = re.compile(r"[-\u2013\u2014]*|nan|null|#?n/?a", re.I)
 _REFUSED_FAULTS = {

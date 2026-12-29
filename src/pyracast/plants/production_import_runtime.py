@@ -90,7 +90,7 @@ _MAX_SMALLINT = 32767
 
 type Admit = Callable[[int, datetime], bool]
 type Served = Callable[[int, datetime], None]
-type _ActionResult = Literal["stop"] | datetime
+type _ActionResult = datetime | None
 type _StepOutcome = _ActionResult | Literal["ownership_lost"]
 
 
@@ -266,7 +266,7 @@ def _locked_once(
             ):
                 return "ownership_lost"
             if stop_if_changed(current, now):
-                return "stop"
+                return None
             return action(current, now)
     except DatabaseError as error:
         if acquired or not is_lock_contention(error):
@@ -403,7 +403,7 @@ def _publish_locked(
     result: Analysis,
     progress: Progress,
     refused: bytes | None,
-) -> _ActionResult:
+) -> None:
     # Only a file confirmed before its plant's approval is read again after its confirmation.
     confirmed = current.confirmed_at is not None
     goes_on = confirmed and asks_nothing_new(current.review, result.review)
@@ -417,7 +417,7 @@ def _publish_locked(
     if code := result.review.get("refusal_code"):
         reason = Reason.NO_VALID_ROWS if code == "no_valid_rows" else Reason.FILE_REFUSED
         finish(current, Status.REFUSED, now, reason)
-        return "stop"
+        return
     if goes_on:
         current.status = Status.QUEUED
         current.available_at = now
@@ -429,7 +429,6 @@ def _publish_locked(
         current.review_version += 1
     release(current)
     current.save()
-    return "stop"
 
 
 def _publish(job: ProductionImportJob, run: _ImportRun, result: Analysis) -> None:
@@ -455,27 +454,26 @@ def _write_chunk_locked(
         "fingerprints"
     ].get(chunk.key):
         finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
-        return "stop"
+        return None
     commit_chunk(current, chunk, changes)
     if current.progress["days_done"] == current.progress["days_total"]:
         if not has_sensors:
             finish(current, Status.SUCCEEDED, now)
-            return "stop"
+            return None
     elif monotonic() >= write_until or not admit(current.pk, now):
         current.status = Status.QUEUED
         current.available_at = now
         release(current)
         current.save()
-        return "stop"
+        return None
     renewed = now + LEASE
     current.lease_expires_at = renewed
     current.save()
     return renewed
 
 
-def _stop_revisions_changed(current: ProductionImportJob, now: datetime) -> _ActionResult:
+def _stop_revisions_changed(current: ProductionImportJob, now: datetime) -> None:
     finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
-    return "stop"
 
 
 def _write(
@@ -515,7 +513,7 @@ def _write_sensor_batch_locked(
 ) -> _ActionResult:
     if not _production_saved(current):
         finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
-        return "stop"
+        return None
     replace_readings(current, series, batch)
     renewed = timezone.now() + LEASE
     current.lease_expires_at = renewed
@@ -528,13 +526,12 @@ def _finish_sensors_locked(
     now: datetime,
     *,
     total_readings: int,
-) -> _ActionResult:
+) -> None:
     if _production_saved(current):
         current.progress["sensor_readings"] = total_readings
         finish(current, Status.SUCCEEDED, now)
     else:
         finish(current, Status.STOPPED, now, Reason.REVISIONS_CHANGED)
-    return "stop"
 
 
 def _write_sensors(job: ProductionImportJob, run: _ImportRun, sensors: list[SensorSeries]) -> None:
@@ -570,10 +567,9 @@ def _refuse_locked(
     now: datetime,
     *,
     review: Review,
-) -> _ActionResult:
+) -> None:
     current.review = review
     finish(current, Status.REFUSED, now, Reason.FILE_REFUSED)
-    return "stop"
 
 
 def deliver_production_import(

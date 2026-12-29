@@ -17,8 +17,24 @@ const PORTRAIT_A4 =
 
 const partName = (part: string) => /^<(\w+)/.exec(part)?.[1] ?? "";
 
+function selfClosingTags(parts: string): string[] {
+    const tags: string[] = [];
+    let pos = 0;
+    while (pos < parts.length) {
+        const open = parts.indexOf("<", pos);
+        if (open === -1) break;
+        const close = parts.indexOf(">", open + 1);
+        if (close === -1) break;
+        if (close > open + 2 && parts[close - 1] === "/") {
+            tags.push(parts.slice(open, close + 1));
+        }
+        pos = close + 1;
+    }
+    return tags;
+}
+
 const orderedFont = (parts: string) =>
-    (parts.match(/<[^>]+\/>/g) ?? [])
+    selfClosingTags(parts)
         .filter((part) => !part.startsWith("<color theme"))
         .toSorted(
             (a, b) =>
@@ -77,7 +93,7 @@ function worksheet(xml: string): string {
         : base.replace("</worksheet>", `${PORTRAIT_A4}</worksheet>`);
 }
 
-export const conformance: Feature<FileContent | string> = {
+export const conformance = {
     files: {
         transform: {
             "xl/styles.xml": { transform: styles },
@@ -85,4 +101,4 @@ export const conformance: Feature<FileContent | string> = {
             "xl/worksheets/sheet{id}.xml": { transform: worksheet },
         },
     },
-};
+} satisfies Feature<FileContent | string>;

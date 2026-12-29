@@ -2845,3 +2845,124 @@ def test_only_the_watchdog_runs_the_delivery_health_check() -> None:
     )
 
     assert runners == ["deploy/watchdog.py"]
+
+
+def test_operations_template_table_regions_omit_noninteractive_tabindex() -> None:
+    from datetime import UTC, date, datetime
+
+    from django.contrib.auth.models import AnonymousUser
+    from django.template.loader import render_to_string
+    from django.test import RequestFactory
+
+    request = RequestFactory().get("/admin/operations/")
+    request.LANGUAGE_CODE = "en"
+    request.user = AnonymousUser()
+    moment = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    page = SimpleNamespace(
+        start_index=1, end_index=1, paginator=SimpleNamespace(count=1, num_pages=1)
+    )
+    html = render_to_string(
+        "admin/workspace/operations.html",
+        {
+            "workspace_section": "operations",
+            "checks": [],
+            "show_deliveries": True,
+            "deliveries": [
+                {
+                    "review_url": "/admin/plants/1/",
+                    "plant_name": "Alpha",
+                    "company": "Solar Co",
+                    "recipient_count": 2,
+                    "status": "sent",
+                    "status_label": "Sent",
+                    "scheduled_for": moment,
+                    "sent_at": moment,
+                    "attempts": 1,
+                    "error_label": "",
+                }
+            ],
+            "deliveries_page": page,
+            "deliveries_links": {},
+            "forecast_updates": {
+                "due_total": 1,
+                "failed_count": 0,
+                "refused_count": 0,
+                "oldest_due": None,
+                "recent_issues": [
+                    {
+                        "review_url": "/admin/plants/1/",
+                        "plant_name": "Alpha",
+                        "company": "Solar Co",
+                        "focus_date": date(2026, 12, 1),
+                        "status": "failed",
+                        "status_label": "Failed",
+                        "reason": "timeout",
+                    }
+                ],
+            },
+            "show_metering": True,
+            "metering": [
+                {
+                    "review_url": "/admin/plants/1/",
+                    "plant_name": "Alpha",
+                    "company": "Solar Co",
+                    "target_date": date(2026, 12, 1),
+                    "period_end_day": None,
+                    "source_label": "Realtime",
+                    "status": "pending",
+                    "status_label": "Pending",
+                    "scheduled_for": moment,
+                    "available_at": moment,
+                    "error_label": "",
+                }
+            ],
+            "metering_page": page,
+            "metering_links": {},
+            "show_production_imports": True,
+            "production_imports": [
+                {
+                    "review_url": "/admin/plants/1/",
+                    "plant_name": "Alpha",
+                    "company": "Solar Co",
+                    "status": "review",
+                    "status_label": "Review",
+                    "created_at": moment,
+                    "attempts": 1,
+                    "error_label": "",
+                }
+            ],
+            "production_imports_page": page,
+            "production_imports_links": {},
+            "show_dispatch": True,
+            "dispatch_phases": [
+                {
+                    "label": "Deliver",
+                    "state_label": "Healthy",
+                    "unhealthy": False,
+                    "attempted_at": moment,
+                    "succeeded_at": moment,
+                    "last_error": "",
+                }
+            ],
+            "broker": {
+                "reachable": True,
+                "queues": [{"queue": "default", "messages": 0, "consumers": 1, "dead_letters": 0}],
+            },
+        },
+        request=request,
+    )
+    wraps = re.findall(r'<div class="table-wrap"[^>]*>', html)
+    expected_titles = {
+        "deliveries-title",
+        "forecast-updates-title",
+        "metering-title",
+        "production_imports-title",
+        "dispatch-title",
+        "queues-title",
+    }
+    found_titles = {
+        match.group(1) for wrap in wraps if (match := re.search(r'aria-labelledby="([^"]+)"', wrap))
+    }
+    assert found_titles == expected_titles
+    for wrap in wraps:
+        assert "tabindex=" not in wrap, wrap

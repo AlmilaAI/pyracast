@@ -310,7 +310,12 @@ export function fitsDecimals(text: string, decimals: number): boolean {
     const trimmed = text.trim();
     const match = /^\d*[.,](\d+)$/.exec(trimmed);
     if (!match) return true;
-    return match[1]!.replace(/0+$/, "").length <= decimals;
+    const fraction = match[1]!;
+    let significant = fraction.length;
+    while (significant > 0 && fraction[significant - 1] === "0") {
+        significant -= 1;
+    }
+    return significant <= decimals;
 }
 
 export function mostFrequentReason(rows: Interval[]) {

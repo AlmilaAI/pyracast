@@ -399,3 +399,38 @@ def test_workbook_child_module_applies_limits_and_streams_rows(
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(BytesIO(b"")))
     workbook_child.main(["10", "10", "512"])
     assert exits == [child_process.LIMIT_EXIT]
+
+
+def test_energy_unit_header_matching_is_linear_on_long_whitespace() -> None:
+    import time
+
+    from pyracast.plants.production_import_analysis import _ENERGY_UNIT, _unit
+
+    for header, expected in (
+        ("Production (kWh)", "kWh"),
+        ("Üretim (MWh)", "MWh"),
+        ("kW/h", "kWh"),
+        ("kW\u00b7h", "kWh"),
+        ("kW-h", "kWh"),
+        ("kW.h", "kWh"),
+        ("kW*h", "kWh"),
+        ("kW h", "kWh"),
+        ("MW / h", "MWh"),
+        ("kW saat", "kWh"),
+        ("MW   saat", "MWh"),
+        ("Power (kW)", "kW"),
+        ("Power (MW)", "MW"),
+        ("kW//h", "kW"),
+        ("akWh", ""),
+        ("kWha", ""),
+        ("", ""),
+    ):
+        assert _unit(header) == expected, header
+
+    for rejected in ("kW", "MW", "akWh", "kWha", "kW//h", ""):
+        assert _ENERGY_UNIT.search(rejected) is None, rejected
+
+    adversarial = "kW" + (" " * 50_000) + "x"
+    started = time.perf_counter()
+    assert _unit(adversarial) == "kW"
+    assert time.perf_counter() - started < 2.0

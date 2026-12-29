@@ -306,7 +306,7 @@ export function Daylight({
                 ref={canvas}
                 className={styles.canvas}
                 data-solar-canvas=""
-                aria-hidden="true"
+                inert
             />
             <DayAxis
                 tr={tr}
