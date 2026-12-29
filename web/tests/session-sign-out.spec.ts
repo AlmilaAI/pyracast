@@ -363,6 +363,9 @@ test("leaving a pending sign-in stage keeps the pending invitation", async ({
     page,
 }) => {
     await mockApi(page, { anonymous: true });
+    await page.addInitScript(() =>
+        localStorage.setItem("pyracast.pendingAuth", String(Date.now())),
+    );
     await page.route("**/api/auth/browser/v1/auth/session", (route) =>
         route.request().method() === "GET"
             ? route.fulfill({

@@ -733,7 +733,7 @@ for (const {
     });
 }
 
-test("public home names the production a forecast needs and the sign-up heading is not shown twice", async ({
+test("public home names the production a forecast needs and the sign-up heading is visible", async ({
     page,
 }) => {
     await page.goto("/");
@@ -756,7 +756,8 @@ test("public home names the production a forecast needs and the sign-up heading 
         }),
     );
     await page.goto("/app/?signup=1");
-    await expect(page.locator("h1#auth-title")).toHaveClass(/\bsr-only\b/);
+    await expect(page.locator("h1#auth-title")).toBeVisible();
+    await expect(page.locator("h1#auth-title")).not.toHaveClass(/\bsr-only\b/);
 });
 
 test("inbox shows zoned short times when a pending request crosses a daylight-saving shift", async ({

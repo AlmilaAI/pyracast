@@ -64,15 +64,7 @@ export function SiteShell({
             </a>
             <header className={styles.header}>
                 <div className={styles.headerInner}>
-                    <a
-                        className={styles.brand}
-                        href={home}
-                        aria-label={
-                            language === "tr"
-                                ? "Pyracast ana sayfa"
-                                : "Pyracast home"
-                        }
-                    >
+                    <a className={styles.brand} href={home}>
                         <Brand surface="light" />
                     </a>
                     <nav className={styles.desktop}>{links}</nav>
@@ -122,15 +114,7 @@ export function SiteShell({
             <footer className={styles.footer}>
                 <div className={styles.footerInner}>
                     <div>
-                        <a
-                            className={styles.footerBrand}
-                            href={home}
-                            aria-label={
-                                language === "tr"
-                                    ? "Pyracast ana sayfa"
-                                    : "Pyracast home"
-                            }
-                        >
+                        <a className={styles.footerBrand} href={home}>
                             <Brand surface="light" />
                         </a>
                     </div>
