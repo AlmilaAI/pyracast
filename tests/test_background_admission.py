@@ -1189,14 +1189,16 @@ def test_morning_0837_restart_projects_yesterday_ahead_of_held_history_before_cu
     # 08:37 Istanbul = 05:37 UTC.
     start_at = datetime(2026, 11, 10, 5, 37, tzinfo=UTC)
     cycle.now = start_at
+    # Exceeds the 10-job projection batch cap so unprioritized held days would crowd out yesterday.
+    held_days = 15
     _plant, linked, _feed, yesterday_req = _seed_held_history_and_missing_yesterday(
-        monkeypatch, now=start_at, held_days=83
+        monkeypatch, now=start_at, held_days=held_days
     )
     assert (
         EpiasCollectionJob.objects.filter(
             connection=linked, requirement__isnull=True, background=True
         ).count()
-        == 83
+        == held_days
     )
     yesterday_job = EpiasCollectionJob.objects.get(connection=linked, requirement=yesterday_req)
     assert yesterday_job.background is False
