@@ -52,6 +52,9 @@ type RecoveryAction = Literal[
 ]
 
 
+type ApprovalSummaryState = Literal["connected", "accepted", "matched", "not_connected"]
+
+
 @dataclass(frozen=True, slots=True)
 class Recovery:
     action: RecoveryAction
@@ -93,9 +96,21 @@ class ProductionReview:
     held_code: str = ""
     connection: EpiasConnection | None = None
     approval_market_code: ReviewedMarketCode | None = None
+    approval_summary_state: ApprovalSummaryState = "not_connected"
     pending_replacement: PendingReplacementSummary | None = None
     card_state: EpiasCardState = "not_connected"
     pending_replacement_data: dict[str, str] | None = None
+
+
+def _approval_summary_state(code_state: PlantCodeState) -> ApprovalSummaryState:
+    live = code_state.connection
+    if isinstance(live, LiveConnection) and live.state == "connected":
+        return "connected"
+    if isinstance(code_state.proposal, AcceptedProposal):
+        return "accepted"
+    if isinstance(code_state.proposal, FoundProposal):
+        return "matched"
+    return "not_connected"
 
 
 def card_epias_state(
@@ -660,6 +675,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         review,
         version=code_state.version,
         approval_market_code=market_code,
+        approval_summary_state=_approval_summary_state(code_state),
         card_state=card_state,
         pending_replacement_data=pending_data,
         recovery=recovery,

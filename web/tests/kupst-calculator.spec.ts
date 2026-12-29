@@ -661,6 +661,28 @@ test("2-column paste, sample 24h fill, night price guard, hero imbalance link an
     await expect(note).toContainText("PTF ve SMF değerleri kullanıldı");
     await expect(page.locator("#tutar")).toContainText("1 satırın toplamı");
 
+    // Trailing blank CRLF lines are dropped while trailing tab empty cells remain significant.
+    await sheet.fill("10\t8\r\n10\t6\r\n\r\n");
+    await expect(sheet).toHaveAttribute("aria-invalid", "false");
+    await expect(page.locator("#tutar")).toContainText("2 satırın toplamı");
+
+    await sheet.fill("10\t8\t\r\n");
+    await expect(sheet).toHaveAttribute("aria-invalid", "true");
+    await expect(sheet).toHaveAccessibleDescription(
+        /^1\. satır: Her satırda 2 sütun/,
+    );
+
+    await sheet.fill("10\t8\t600\t\r\n");
+    await expect(sheet).toHaveAttribute("aria-invalid", "true");
+    await expect(sheet).toHaveAccessibleDescription(
+        /^1\. satır: Değer girin\./,
+    );
+
+    await sheet.fill(`${"\r\n".repeat(500)}10\t6\t600\t400\r\n\r\n`);
+    await expect(sheet).toHaveAttribute("aria-invalid", "false");
+    await expect(page.locator("#tutar")).toContainText("1 satırın toplamı");
+    await expect(result(page)).toHaveText(/^120,00\sTL$/);
+
     // 24-row 2-column paste with non-zero night hour rejects instead of fabricating night prices.
     const nightNonZero = Array.from({ length: 24 }, (_, h) =>
         h === 0 ? "5\t4" : "0\t0",
@@ -676,6 +698,8 @@ test("2-column paste, sample 24h fill, night price guard, hero imbalance link an
         ),
     ].join("\n");
     await sheet.fill(fourWithHeader);
+    await expect(sheet).toHaveAttribute("aria-invalid", "false");
+    await expect(page.locator("#tutar")).toContainText("gününüzün toplamı");
     await expect(result(page)).toHaveText(/^45,00\sTL$/);
 
     // 2-column Turkish uppercase header succeeds; reversed/unrelated 2-col headers are rejected.

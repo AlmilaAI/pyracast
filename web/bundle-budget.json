@@ -47,8 +47,10 @@
         "routes": [
             "/tr/hesapla/ariza",
             "/tr/hesapla/kupst",
+            "/tr/hesapla/oz-tuketim",
             "/tr/rehber/enerji-dengesizligi",
             "/tr/rehber/kgup",
+            "/tr/hesapla/kirpma",
             "/eu-15min",
             "/how-we-measure-forecasts"
         ],

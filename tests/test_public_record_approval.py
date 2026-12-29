@@ -22,7 +22,12 @@ from pyracast.metering.directory_reconcile import reconcile_pending_proposals
 from pyracast.metering.models import EpiasConnection, LookupOutcome, PlantCodeProposal
 from pyracast.metering.plant_codes import propose_code
 from pyracast.notifications.models import ReminderSchedule
-from pyracast.plants.approval import PUBLIC_RECORD_CHANGED, decide_review, resubmit_region
+from pyracast.plants.approval import (
+    PUBLIC_RECORD_CHANGED,
+    CheckedDocument,
+    decide_review,
+    resubmit_region,
+)
 from pyracast.plants.capacity import CapacityArray, plant_capacity
 from pyracast.plants.known_plants import KnownPlantCatalog, load_known_plants
 from pyracast.plants.known_plants.review import (
@@ -36,6 +41,7 @@ from pyracast.plants.models import (
     MountKind,
     Plant,
     PlantConfiguration,
+    RegimeEvidenceKind,
 )
 from pyracast.plants.regime import CorrectRegime, plant_regime, save_regime
 from pyracast.platform_admin.plant_review import _fmt_fact_value, _fmt_licence, _fmt_mount
@@ -43,6 +49,7 @@ from pyracast.regions.audit import _public_record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from tests.support.admin_setup import form_fields
 from tests.support.api import expired_admin, verified_admin
+from tests.support.approvals import approve_region
 from tests.support.domain import System, make_system
 from tests.support.market_directory import hold_directory
 
@@ -119,6 +126,16 @@ def _register_short_way(
     return region, plant
 
 
+def _approval_summary_text(html: str) -> str | None:
+    match = re.search(
+        r'<p class="production-state production-state--approval">\s*'
+        r'<a href="#production-data-title">(.*?)</a>',
+        html,
+        re.S,
+    )
+    return " ".join(match.group(1).split()) if match else None
+
+
 def _diff_labels(html: str) -> list[str]:
     return [
         re.sub(r"<[^>]+>", "", match).strip()
@@ -161,6 +178,9 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert ">Onayla</button>" in page_tr
     assert 'id="weather-approval-estimate"' not in page_tr
     assert "Üretim verisi EPİAŞ'tan kendiliğinden gelir." in page_tr
+    assert _approval_summary_text(page_tr) == (
+        f"Üretim verisi: EPİAŞ eşleşmesi kabul edildi · EIC {HAMAL_EIC}"
+    )
     assert "Sahadaki ekipman" not in page_tr
     assert "Tüm santral bilgileri ve işlemler" in page_tr
 
@@ -171,6 +191,9 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert ">Approve</button>" in page_en
     assert 'id="weather-approval-estimate"' not in page_en
     assert "Production data comes automatically from EPİAŞ." in page_en
+    assert _approval_summary_text(page_en) == (
+        f"Production data: EPİAŞ match accepted · EIC {HAMAL_EIC}"
+    )
     assert 'class="record-diff-list"' not in page_en
 
     # One press does everything approval needs today.
@@ -1051,3 +1074,66 @@ def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:
     assert not _public_record_audit({**valid, "verdict": "maybe"})
     assert not _public_record_audit({**valid, "compared": {**compared, "extra": {}}})
     assert date.fromisoformat(str(valid["as_of"])) > date(2020, 1, 1)
+
+
+def test_reapproval_with_matched_or_accepted_proposal_avoids_not_connected_summary() -> None:
+    client, admin = verified_admin()
+
+    # Case 1: previously approved plant with open FoundProposal, then suspended for re-approval.
+    s_found = make_system(label="reapprove-found")
+    r_found, p_found = _register_short_way(
+        s_found,
+        _hamal_payload(eic="", eic_registered_name=""),
+        reconcile=False,
+        seed_directory=False,
+    )
+    assert approve_region(
+        admin,
+        r_found.pk,
+        timezone.now(),
+        verified_market_code=False,
+        checked_document=CheckedDocument(RegimeEvidenceKind.EPDK_LICENCE, "EÜ/2018-01"),
+    )
+    hold_directory([("HAMAL GES", "PLANT", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL GES", "PLANT", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
+    propose_code(
+        Member(s_found.member),
+        s_found.tenant.pk,
+        r_found.pk,
+        p_found.pk,
+        HAMAL_EIC,
+        expected_version=workspace_code_state(p_found).version,
+    )
+    reconcile_pending_proposals(timezone.now())
+    assert decide_review(admin, r_found.pk, "suspend", reason="Recheck coordinates")
+    p_found.refresh_from_db()
+    assert p_found.current_configuration_id is not None
+
+    url_found = reverse("admin:workspace_plant", args=(r_found.pk,))
+    en_matched = unescape(client.get(url_found, headers={"Accept-Language": "en"}).content.decode())
+    tr_matched = unescape(client.get(url_found, headers={"Accept-Language": "tr"}).content.decode())
+    assert _approval_summary_text(en_matched) == (
+        f"Production data: Matched in EPİAŞ (awaiting customer) · EIC {HAMAL_EIC}"
+    )
+    assert _approval_summary_text(tr_matched) == (
+        f"Üretim verisi: EPİAŞ'ta eşleşti (müşteri onay\u0131 bekleniyor) · EIC {HAMAL_EIC}"
+    )
+
+    # Case 2: previously approved plant with open AcceptedProposal before connection, suspended.
+    s_acc = make_system(label="reapprove-accepted")
+    r_acc, p_acc = _register_short_way(s_acc, _hamal_payload(), seed_directory=False)
+    url_acc = reverse("admin:workspace_plant", args=(r_acc.pk,))
+    fields_acc = form_fields(client.get(url_acc).content, "approve")
+    assert client.post(url_acc, {**fields_acc, "action": "approve"}).status_code == 302
+    assert decide_review(admin, r_acc.pk, "suspend", reason="Recheck coordinates")
+    p_acc.refresh_from_db()
+    assert p_acc.current_configuration_id is not None
+
+    en_accepted = unescape(client.get(url_acc, headers={"Accept-Language": "en"}).content.decode())
+    tr_accepted = unescape(client.get(url_acc, headers={"Accept-Language": "tr"}).content.decode())
+    assert _approval_summary_text(en_accepted) == (
+        f"Production data: EPİAŞ match accepted · EIC {HAMAL_EIC}"
+    )
+    assert _approval_summary_text(tr_accepted) == (
+        f"Üretim verisi: EPİAŞ eşleşmesi kabul edildi · EIC {HAMAL_EIC}"
+    )

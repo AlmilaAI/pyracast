@@ -614,7 +614,10 @@ export function Eu15Stage() {
                         >
                             €0
                         </span>
-                        <span>+€60/MWh</span>
+                        <span data-testid="price-max-label">
+                            +€60
+                            <span className={styles.priceAxisUnit}>/MWh</span>
+                        </span>
                     </div>
 
                     <div

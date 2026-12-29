@@ -20,6 +20,7 @@ import {
     readDay,
     readHour,
 } from "../src/features/public-site/kupst-input";
+import { readPasteDay } from "../src/features/public-site/instruments/kupst/paste";
 import {
     checkedOnDay,
     imbalanceOptionalRuleIds,
@@ -332,6 +333,88 @@ test("a pasted day is read row by row and a faulty row is named", () => {
     });
     expect(readDay(Array(25).fill(row).join("\n"), "licensed")).toEqual({
         problem: "tooManyRows",
+    });
+});
+
+test("pasted days ignore trailing blank lines, keep trailing tab empty cells, and handle long newline runs", () => {
+    const row = "10\t8\t600\t400";
+    const fallback = {
+        hour: { dayAheadPrice: 600, systemMarginalPrice: 400 },
+    };
+
+    expect(readDay(`${row}\r\n\r\n`, "licensed")).toEqual({
+        hours: [exampleHour],
+    });
+    expect(readDay(`${row}\n\n\n`, "licensed")).toEqual({
+        hours: [exampleHour],
+    });
+    expect(readDay(`${row}\r\n   \r\n`, "licensed")).toEqual({
+        hours: [exampleHour],
+    });
+    expect(readPasteDay(`${row}\r\n\r\n`, "licensed", fallback)).toEqual({
+        hours: [exampleHour],
+    });
+    expect(readPasteDay("10\t8\r\n   \r\n", "licensed", fallback)).toEqual({
+        hours: [exampleHour],
+        priceSource: "hour",
+    });
+
+    // Trailing tabs and semicolons mark empty cells and must not be stripped away.
+    expect(readDay("10\t8\t600\t\r\n", "licensed")).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readDay("10;8;600;\r\n", "licensed")).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readDay("\t\t\t\r\n", "licensed")).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readPasteDay("10\t\r\n", "licensed", fallback)).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readPasteDay("10;\r\n", "licensed", fallback)).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readPasteDay("10\t8\t\r\n", "licensed", fallback)).toEqual({
+        problem: "twoOrFourColumns",
+        row: 1,
+    });
+    expect(readPasteDay("10;8;\r\n", "licensed", fallback)).toEqual({
+        problem: "twoOrFourColumns",
+        row: 1,
+    });
+    expect(readPasteDay("\t\r\n", "licensed", fallback)).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+
+    const manyNewlines = "\r\n".repeat(50_000);
+    expect(readDay(`${manyNewlines}${row}\r\n\r\n`, "licensed")).toEqual({
+        hours: [exampleHour],
+    });
+    expect(
+        readPasteDay(`${manyNewlines}10\t8\r\n\r\n`, "licensed", fallback),
+    ).toEqual({
+        hours: [exampleHour],
+        priceSource: "hour",
+    });
+    expect(readDay(`${row}${manyNewlines}\r`, "licensed")).toEqual({
+        hours: [exampleHour],
+    });
+    expect(
+        readPasteDay(`10\t8${manyNewlines}\r`, "licensed", fallback),
+    ).toEqual({
+        hours: [exampleHour],
+        priceSource: "hour",
+    });
+    expect(readDay(manyNewlines, "licensed")).toEqual({ problem: "missing" });
+    expect(readPasteDay(manyNewlines, "licensed", fallback)).toEqual({
+        problem: "missing",
     });
 });
 
