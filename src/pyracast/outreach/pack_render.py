@@ -7,14 +7,13 @@ from django.template.loader import render_to_string
 
 from pyracast.outreach.departure import local
 from pyracast.outreach.pack_copy import (
-    ALL_LIVE_FORECASTS_NOTE,
     ANNUAL_ENERGY_LABELS,
     ANNUAL_ENERGY_UNKNOWN_NOTE,
     COST_BASIS_TEXT,
+    COST_UNAVAILABLE_NOTE,
     CUTOFF_CAVEAT,
     ERROR_COST_CAVEAT,
     EVIDENCE_TITLE,
-    LATE_FORECASTS_EXCLUDED_NOTE,
     METER_STATUS_DESCRIPTIONS,
     METER_STATUS_LABELS,
     NO_DECLARED_STOPS_NOTE,
@@ -30,14 +29,13 @@ from pyracast.outreach.pack_copy import (
     TRIAL_INTERIM_TITLE,
     TRIAL_REVIEW_TITLE,
     breakeven_sentence,
+    forecast_origin_notes,
     format_tr_date,
     format_tr_datetime,
     format_tr_decimal,
     format_tr_int,
     format_tr_period,
-    missed_days_note,
     non_final_rate_note,
-    recalculated_note,
     seasonality_warning,
     settlement_review_sentence,
     trial_delivery_sentence,
@@ -56,7 +54,7 @@ def _cost_context(costs: CostSummary) -> dict[str, Any]:
     if not costs.eligible or costs.forecast is None or costs.plan is None:
         return {
             "available": False,
-            "unavailable_note": "Bu dönem için tahmini hata maliyetini hesaplayamadık.",
+            "unavailable_note": COST_UNAVAILABLE_NOTE,
             "non_final_note": non_final_rate_note(costs.non_final_year)
             if costs.any_rate_not_final
             else "",
@@ -88,19 +86,6 @@ def _cost_context(costs: CostSummary) -> dict[str, Any]:
         if costs.any_rate_not_final
         else "",
     }
-
-
-def _forecast_notes(*, live_late_days: int, recalculated_days: int, missing_days: int) -> list[str]:
-    notes: list[str] = []
-    if recalculated_days > 0:
-        notes.append(recalculated_note(recalculated_days))
-    if live_late_days > 0:
-        notes.append(LATE_FORECASTS_EXCLUDED_NOTE)
-    if missing_days > 0:
-        notes.append(missed_days_note(missing_days))
-    if not notes:
-        notes.append(ALL_LIVE_FORECASTS_NOTE)
-    return notes
 
 
 def _meter_notes(status: MeterStatus) -> list[str]:
@@ -175,7 +160,7 @@ def render_evidence_html(pack: EvidencePack) -> str:
             for row in pack.worst_hours
         ],
         "cutoff_caveat": CUTOFF_CAVEAT,
-        "forecast_notes": _forecast_notes(
+        "forecast_notes": forecast_origin_notes(
             live_late_days=pack.provenance.live_late_days,
             recalculated_days=pack.provenance.recalculated_days,
             missing_days=pack.provenance.missing_forecast_days,
@@ -295,7 +280,7 @@ def render_trial_html(pack: TrialPack) -> str:
         "settlement_calendar_note": SETTLEMENT_CALENDAR_NOTE,
         "settlement_review_sentence": settlement_review_sentence(pack.settlement.review_on),
         "cutoff_caveat": CUTOFF_CAVEAT,
-        "forecast_notes": _forecast_notes(
+        "forecast_notes": forecast_origin_notes(
             live_late_days=pack.provenance.live_late_days,
             recalculated_days=pack.provenance.recalculated_days,
             missing_days=pack.provenance.missing_forecast_days,

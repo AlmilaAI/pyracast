@@ -1023,7 +1023,7 @@ def test_clean_settled_internal_st1_plant_generates_consistent_evidence_html_jso
     assert "İlk plana göre en iyi 3 gün" in html
     assert "Pyracast'ın en çok yanıldığı 3 gün" in html
     assert "Pyracast'ın en çok yanıldığı 3 saat" in html
-    assert "UEVM yeniden okundu" in html
+    assert "Nihai bildirim tarihinden sonra okunan UEVM" in html
 
     wb_bytes = evidence_pack_workbook(result)
     assert evidence_pack_filename(result).endswith(".xlsx")
@@ -1973,7 +1973,7 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     ev_html = render_evidence_html(ev_pack)
     assert "sonradan hesaplanmış" in ev_html
     assert "09.00" in ev_html
-    assert "canlı tahmin yok" in ev_html
+    assert "önceden hazırlanmış tahminimiz yok" in ev_html
     ev_wb = openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
     ev_summary = {row[0]: row[1] for row in ev_wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert ev_summary["Piyasa oranları"] == "Henüz kesinleşmedi"
