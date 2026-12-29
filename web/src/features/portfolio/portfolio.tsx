@@ -13,6 +13,7 @@ import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { PlantList } from "./plant-list";
+import { PendingOutagesStrip } from "./pending-outages";
 import { matchesSearch } from "./portfolio-search";
 import { useTomorrow } from "./tomorrow";
 import { TomorrowFile } from "./tomorrow-file";
@@ -238,6 +239,7 @@ export function Portfolio() {
                     )}
                 </div>
             </div>
+            <PendingOutagesStrip key={tenant.id} tenantId={tenant.id} />
             {!creating && exportsOpen && (
                 <section
                     id={exportsPanelId}

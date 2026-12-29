@@ -7,6 +7,7 @@ import { DbpNoticeNote } from "./dbp-notice";
 import type { ApprovalLink } from "./loss-placement";
 import type { PlantScope } from "@/lib/api";
 import { DisplayError } from "@/lib/api/errors";
+import { formatClock } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { TextAreaField, formText, type Submitted } from "@/ui/form";
@@ -15,7 +16,8 @@ import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
 import { isPartial } from "@/lib/outages";
-import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
+import type { Outage, OutageChange, Workflow } from "./model";
+import { outageCardReceipt, type OutageCardRow } from "./outage-receipt-model";
 import {
     pastInstant,
     PastTimeField,
@@ -38,6 +40,45 @@ const OutageReceiptSheet = dynamic(
         ),
     { loading: () => null },
 );
+
+function OutageReceiptLine({
+    outage,
+    timezone,
+}: {
+    outage: OutageCardRow;
+    timezone: string;
+}) {
+    const receipt = useTranslations("OutageReceipt");
+    const summary = outageCardReceipt(outage);
+    if (summary.kind === "none") return null;
+    if (summary.kind === "acknowledged") {
+        return (
+            <p
+                className="fine outage-receipt-line"
+                data-outage-receipt-status="acknowledged"
+            >
+                {receipt("cardSeen", {
+                    name: summary.name,
+                    time: formatClock(summary.acknowledgedAt, timezone),
+                })}
+            </p>
+        );
+    }
+    const key =
+        summary.kind === "stale"
+            ? "cardStale"
+            : summary.kind === "pending"
+              ? "cardPending"
+              : "cardUnavailable";
+    return (
+        <p
+            className="fine outage-receipt-line"
+            data-outage-receipt-status={summary.kind}
+        >
+            {receipt(key)}
+        </p>
+    );
+}
 
 function OutagePeriod({
     outage,
@@ -120,7 +161,7 @@ function LossRecord({
     outage,
     timezone,
 }: {
-    outage: OutageRow;
+    outage: OutageCardRow;
     timezone: string;
 }) {
     const t = useTranslations("OpenLosses");
@@ -159,7 +200,7 @@ export function OutageCard({
     onReload,
     ...form
 }: OutageFormState & {
-    outage: OutageRow;
+    outage: OutageCardRow;
     scope: PlantScope;
     tenantId: number;
     pendingLink: ApprovalLink | null;
@@ -207,6 +248,7 @@ export function OutageCard({
                 </h3>
                 <StatusTag group="IncidentStatus" value={outage.status} />
             </div>
+            <OutageReceiptLine outage={outage} timezone={timezone} />
             <OutagePeriod outage={outage} timezone={timezone} />
             <OutageEffect outage={outage} />
             {outage.notes && <p>{outage.notes}</p>}

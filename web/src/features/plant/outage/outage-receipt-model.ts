@@ -25,10 +25,58 @@ export type AckActionState =
 
 export type CopyFeedback = "idle" | "copied" | "failed";
 
+export type OutageCardRow = Omit<
+    OutageRow,
+    "acknowledgement_status" | "acknowledgement"
+> &
+    Partial<Pick<OutageRow, "acknowledgement_status" | "acknowledgement">>;
+
+export type OutageCardReceipt =
+    | { kind: "none" }
+    | { kind: "pending" }
+    | { kind: "stale" }
+    | { kind: "acknowledged"; name: string; acknowledgedAt: string }
+    | { kind: "unavailable" };
+
+export function outageCardReceipt(outage: OutageCardRow): OutageCardReceipt {
+    if (outage.status === "cancelled") {
+        return { kind: "none" };
+    }
+    const status = outage.acknowledgement_status;
+    const ack = outage.acknowledgement;
+    if (status === "acknowledged") {
+        if (
+            ack &&
+            ack.revision_acknowledged === outage.revision &&
+            typeof ack.acknowledged_by?.name === "string" &&
+            ack.acknowledged_by.name.trim().length > 0 &&
+            typeof ack.acknowledged_at === "string" &&
+            Number.isFinite(Date.parse(ack.acknowledged_at))
+        ) {
+            return {
+                kind: "acknowledged",
+                name: ack.acknowledged_by.name,
+                acknowledgedAt: ack.acknowledged_at,
+            };
+        }
+        return { kind: "unavailable" };
+    }
+    if (status === "pending" || status === "stale") {
+        if (!("acknowledgement" in outage) || ack !== null) {
+            return { kind: "unavailable" };
+        }
+        if (outage.status === "resolved") {
+            return { kind: "none" };
+        }
+        return { kind: status };
+    }
+    return { kind: "unavailable" };
+}
+
 const MARKET_TIMEZONE = "Europe/Istanbul";
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
-export function dbpDeadlineOf(outage: OutageRow): DbpDeadline {
+export function dbpDeadlineOf(outage: OutageCardRow): DbpDeadline {
     const notice = outage.dbp_notice;
     if (!notice) return { kind: "none" };
     if (notice.filer === "aggregator") return { kind: "aggregator" };

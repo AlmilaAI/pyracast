@@ -375,6 +375,8 @@ async function workspace(
                 body: "forecast-workbook",
             });
             return;
+        } else if (path.endsWith("/outage-acknowledgements/")) {
+            data = paged([]);
         } else if (path === "/api/auth/browser/v1/config") {
             data = { status: 200, data: { socialaccount: { providers: [] } } };
         } else throw new Error(`Unmocked ${method} ${path}`);
@@ -1436,6 +1438,8 @@ function listedOutage(
         open_loss_confirmed_on: null,
         open_loss_stations_back: [],
         open_loss_reopened_from: null,
+        acknowledgement_status: "pending",
+        acknowledgement: null,
     };
 }
 

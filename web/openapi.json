@@ -13473,6 +13473,26 @@
                 "type": "string",
                 "description": "* `fault` - Fault\n* `inverter` - Inverter\n* `panels` - Panels\n* `maintenance` - Maintenance\n* `grid` - Grid\n* `price` - Price\n* `other` - Other\n* `multiple` - Multiple"
             },
+            "IncidentListAcknowledgementOutput": {
+                "type": "object",
+                "properties": {
+                    "revision_acknowledged": {
+                        "type": "integer"
+                    },
+                    "acknowledged_by": {
+                        "$ref": "#/components/schemas/AcknowledgedByOutput"
+                    },
+                    "acknowledged_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": [
+                    "acknowledged_at",
+                    "acknowledged_by",
+                    "revision_acknowledged"
+                ]
+            },
             "IncidentListOutput": {
                 "type": "object",
                 "properties": {
@@ -13641,9 +13661,28 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "acknowledgement_status": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AcknowledgementStatusEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "acknowledgement": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentListAcknowledgementOutput"
+                            }
+                        ],
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
                 "required": [
+                    "acknowledgement",
+                    "acknowledgement_status",
                     "available_dc_mw",
                     "created_at",
                     "declared_configuration_id",
@@ -20890,6 +20929,23 @@
                         ],
                         "nullable": true
                     },
+                    "acknowledgement_status": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AcknowledgementStatusEnum"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "acknowledgement": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentListAcknowledgementOutput"
+                            }
+                        ],
+                        "nullable": true,
+                        "readOnly": true
+                    },
                     "forecast_update": {
                         "allOf": [
                             {
@@ -20919,6 +20975,8 @@
                     }
                 },
                 "required": [
+                    "acknowledgement",
+                    "acknowledgement_status",
                     "available_dc_mw",
                     "created_at",
                     "declared_configuration_id",

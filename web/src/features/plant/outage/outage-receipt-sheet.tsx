@@ -19,7 +19,6 @@ import { exportStem } from "@/lib/identity";
 import { useExportPlant } from "@/ui/export-plant";
 import { usePlantUnits } from "@/ui/plant-units";
 import { SkeletonRows } from "@/ui/skeleton";
-import type { OutageRow } from "./model";
 import {
     buildWhatsappSummary,
     dbpDeadlineOf,
@@ -28,6 +27,7 @@ import {
     type AcknowledgementStatus,
     type CopyFeedback,
     type DbpDeadline,
+    type OutageCardRow,
 } from "./outage-receipt-model";
 
 const HISTORY_PATH =
@@ -372,7 +372,7 @@ export function OutageReceiptSheet({
     onClose,
     onReload,
 }: {
-    outage: OutageRow;
+    outage: OutageCardRow;
     title: string;
     scope: PlantScope;
     timezone: string;
@@ -512,6 +512,8 @@ export function OutageReceiptSheet({
                             revision: expectedRevision,
                             ack: refreshed.results[0],
                         });
+                        queueMicrotask(() => ackBannerRef.current?.focus());
+                        onReload?.();
                     }
                 } catch {
                     // Keep uncertain state so sharing stays blocked until resolved.
@@ -695,6 +697,7 @@ export function OutageReceiptSheet({
                         )}
 
                         <p className="fine">{t("boundaryNote")}</p>
+                        <p className="fine">{t("selfAckNote")}</p>
 
                         <ReceiptHistoryList
                             entries={serverHistory}

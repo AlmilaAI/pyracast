@@ -1,6 +1,8 @@
+import operator
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from functools import reduce
 
 from django.db import models, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -191,9 +193,21 @@ def outage_acknowledgement_summaries(
 ) -> list[OutageAcknowledgementSummary]:
     if not incidents:
         return []
+    incident_ids = [row.pk for row in incidents]
+    by_revision: dict[int, list[int]] = {}
+    for row in incidents:
+        by_revision.setdefault(row.revision, []).append(row.pk)
+    revision_bounds = reduce(
+        operator.or_,
+        (
+            Q(revision__incident_id__in=ids, revision__revision__lte=revision)
+            for revision, ids in by_revision.items()
+        ),
+    )
     acks = (
         IncidentAcknowledgement.objects.filter(
-            revision__incident_id__in=[row.pk for row in incidents]
+            revision_bounds,
+            revision__incident_id__in=incident_ids,
         )
         .select_related("revision", "acknowledged_by")
         .defer("revision__snapshot")

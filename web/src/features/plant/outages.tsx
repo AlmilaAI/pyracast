@@ -63,6 +63,7 @@ import { LossQuestions } from "./loss-questions";
 import { OutageCandidates } from "./outage/outage-candidates";
 import { useQuestionFocus } from "./outage/question-focus";
 import { OutageCard } from "./outage/outage-card";
+import type { OutageCardRow } from "./outage/outage-receipt-model";
 import { OutageEditor } from "./outage/outage-editor";
 import type { Ceilings } from "./outage/outage-fields";
 
@@ -403,7 +404,7 @@ export function Outages({
         );
     }
     const today = plantDay(timezone);
-    const card = (outage: OutageRow) => {
+    const card = (outage: OutageCardRow) => {
         const placement = openLossPlacement(outage, {
             propose,
             hasCard: true,
@@ -593,7 +594,7 @@ export function Outages({
                             ...activeRows.filter(hasOpenPrompt),
                             ...activeRows.filter((row) => !hasOpenPrompt(row)),
                         ];
-                        const gone =
+                        const gone: OutageCardRow[] =
                             carded &&
                             !list.results.some((outage) => outage.id === open)
                                 ? [

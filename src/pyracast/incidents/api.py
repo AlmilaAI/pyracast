@@ -25,6 +25,11 @@ from pyracast.change_requests.queries import (
 from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents import operations
+from pyracast.incidents.acknowledgements import (
+    AcknowledgementStatus,
+    OutageAcknowledgementSummary,
+    outage_acknowledgement_summaries,
+)
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.dbp_notice import DbpNotice, dbp_notices_for_list
 from pyracast.incidents.models import (
@@ -328,9 +333,21 @@ class _OptionalContradictionField(serializers.Field[Any, Any, Any, Any]):
         return OpenLossContradictionOutput(value).data
 
 
+class AcknowledgedByOutput(serializers.Serializer[dict[str, Any]]):
+    name = serializers.CharField()
+
+
+class IncidentListAcknowledgementOutput(serializers.Serializer[dict[str, Any]]):
+    revision_acknowledged = serializers.IntegerField()
+    acknowledged_by = AcknowledgedByOutput()
+    acknowledged_at = serializers.DateTimeField()
+
+
 class IncidentListOutput(IncidentOutput):
     dbp_notice = _OptionalDbpNoticeField(required=False, allow_null=True)
     open_loss_contradiction = _OptionalContradictionField(required=False, allow_null=True)
+    acknowledgement_status = serializers.SerializerMethodField()
+    acknowledgement = serializers.SerializerMethodField()
     pending_request_id = serializers.SerializerMethodField()
     pending_return_request_id = serializers.SerializerMethodField()
     open_loss_question = serializers.SerializerMethodField()
@@ -340,6 +357,35 @@ class IncidentListOutput(IncidentOutput):
     open_loss_confirmed_on = serializers.SerializerMethodField()
     open_loss_stations_back = serializers.SerializerMethodField()
     open_loss_reopened_from = serializers.SerializerMethodField()
+
+    def _acknowledgement(self, obj: PlantIncident) -> OutageAcknowledgementSummary | None:
+        summaries: Mapping[int, OutageAcknowledgementSummary] = self.context.get(
+            "acknowledgements", {}
+        )
+        return summaries.get(obj.pk)
+
+    @extend_schema_field(serializers.ChoiceField(choices=AcknowledgementStatus.choices))
+    def get_acknowledgement_status(self, obj: PlantIncident) -> str:
+        summary = self._acknowledgement(obj)
+        return AcknowledgementStatus.PENDING.value if summary is None else summary.status.value
+
+    @extend_schema_field(IncidentListAcknowledgementOutput(allow_null=True))
+    def get_acknowledgement(self, obj: PlantIncident) -> dict[str, Any] | None:
+        summary = self._acknowledgement(obj)
+        if (
+            summary is None
+            or summary.status != AcknowledgementStatus.ACKNOWLEDGED
+            or summary.acknowledgement is None
+        ):
+            return None
+        ack = summary.acknowledgement
+        return IncidentListAcknowledgementOutput(
+            {
+                "revision_acknowledged": ack.revision.revision,
+                "acknowledged_by": {"name": shown_actor(ack.acknowledged_by)},
+                "acknowledged_at": ack.acknowledged_at,
+            }
+        ).data
 
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
@@ -413,6 +459,8 @@ class IncidentListOutput(IncidentOutput):
             "open_loss_reopened_from",
             "open_loss_contradiction",
             "dbp_notice",
+            "acknowledgement_status",
+            "acknowledgement",
         )
         read_only_fields = tuple(
             f for f in fields if f not in ("dbp_notice", "open_loss_contradiction")
@@ -489,6 +537,9 @@ def outage_rows(
     pending = own_pending_outages(authority, plant.pk, [row.pk for row in rows])
     if open_loss_states is None:
         open_loss_states = open_loss_states_for_incidents(plant, rows, timezone.now())
+    acknowledgements = {
+        summary.incident.pk: summary for summary in outage_acknowledgement_summaries(rows)
+    }
     output = serializers.ListSerializer(
         rows,
         child=IncidentListOutput() if receipts is None else StillOpenOutput(),
@@ -497,6 +548,7 @@ def outage_rows(
             "open_loss_states": open_loss_states,
             "plant_timezone": plant.region.timezone,
             "dbp_notices": dbp_notices,
+            "acknowledgements": acknowledgements,
             **(receipts or {}),
         },
     )

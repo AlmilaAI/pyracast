@@ -2794,6 +2794,12 @@ export interface components {
             | "price"
             | "other"
             | "multiple";
+        IncidentListAcknowledgementOutput: {
+            revision_acknowledged: number;
+            acknowledged_by: components["schemas"]["AcknowledgedByOutput"];
+            /** Format: date-time */
+            acknowledged_at: string;
+        };
         IncidentListOutput: {
             readonly id: number;
             readonly revision: number;
@@ -2838,6 +2844,10 @@ export interface components {
             open_loss_contradiction?:
                 components["schemas"]["OpenLossContradictionOutput"] | null;
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
+            readonly acknowledgement_status: components["schemas"]["AcknowledgementStatusEnum"];
+            readonly acknowledgement:
+                | components["schemas"]["IncidentListAcknowledgementOutput"]
+                | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -5612,6 +5622,10 @@ export interface components {
             open_loss_contradiction?:
                 components["schemas"]["OpenLossContradictionOutput"] | null;
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
+            readonly acknowledgement_status: components["schemas"]["AcknowledgementStatusEnum"];
+            readonly acknowledgement:
+                | components["schemas"]["IncidentListAcknowledgementOutput"]
+                | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
             change_follow_up?:

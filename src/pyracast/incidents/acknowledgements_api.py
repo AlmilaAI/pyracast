@@ -22,7 +22,12 @@ from pyracast.incidents.acknowledgements import (
     outage_acknowledgement_summaries,
     workspace_outage_acknowledgements,
 )
-from pyracast.incidents.api import IncidentConflict, RevisionInput, current_on_conflict
+from pyracast.incidents.api import (
+    AcknowledgedByOutput,
+    IncidentConflict,
+    RevisionInput,
+    current_on_conflict,
+)
 from pyracast.incidents.models import (
     IncidentAcknowledgement,
     IncidentKind,
@@ -31,10 +36,6 @@ from pyracast.incidents.models import (
 )
 from pyracast.method_forecasts.outage_impact import estimate_incident_impact, read_impact_inputs
 from pyracast.plants.api import ScopedView
-
-
-class AcknowledgedByOutput(serializers.Serializer[dict[str, Any]]):
-    name = serializers.CharField()
 
 
 class IncidentAcknowledgementOutput(serializers.Serializer[dict[str, Any]]):

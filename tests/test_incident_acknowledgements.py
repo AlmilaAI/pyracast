@@ -16,6 +16,7 @@ from pyracast.incidents.acknowledgements import (
     ImpactEstimate,
     ImpactInputs,
     acknowledge_incident,
+    outage_acknowledgement_summaries,
 )
 from pyracast.incidents.models import (
     IncidentAcknowledgement,
@@ -1581,3 +1582,710 @@ def test_review_regressions_delivery_cutoff_full_stop_capacity_answered_and_subh
     bad_query = client.get(_history_url(system, plant, tmr_stop.pk) + "?scope=pending")
     assert bad_query.status_code == 400
     assert bad_query.json()["code"] == "invalid_request"
+
+
+def _outages_url(system: System, plant: Plant, query: str = "") -> str:
+    base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
+    return f"{base}?{query}" if query else base
+
+
+def test_outage_rows_show_only_current_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant, _ = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    deniz = User.objects.create_user(username="deniz-list", first_name="Deniz", last_name="Kaya")
+    ece = User.objects.create_user(username="ece-list", first_name="Ece", last_name="Yilmaz")
+    Membership.objects.create(tenant=system.tenant, user=deniz, role=WorkspaceRole.VIEWER)
+    Membership.objects.create(tenant=system.tenant, user=ece, role=WorkspaceRole.VIEWER)
+
+    pending_row = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Pending fault",
+        notes="",
+        starts_at=day_start + 8 * HOUR,
+        ends_at=day_start + 9 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    stale_row = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Stale maintenance v1",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    acknowledge_incident(
+        Member(deniz),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=stale_row.pk,
+        expected_revision=1,
+    )
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=stale_row.pk,
+        expected_revision=1,
+        kind=IncidentKind.MAINTENANCE,
+        title="Stale maintenance v2",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    acked_row = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Acked inverter v1",
+        notes="",
+        starts_at=day_start + 13 * HOUR,
+        ends_at=day_start + 14 * HOUR,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1],
+        available_dc_mw=None,
+    )
+    acknowledge_incident(
+        Member(deniz),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=acked_row.pk,
+        expected_revision=1,
+    )
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=acked_row.pk,
+        expected_revision=1,
+        kind=IncidentKind.INVERTER,
+        title="Acked inverter v2",
+        notes="",
+        starts_at=day_start + 13 * HOUR,
+        ends_at=day_start + 15 * HOUR,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1, 2],
+        available_dc_mw=None,
+    )
+    ack_v2 = acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=acked_row.pk,
+        expected_revision=2,
+    )
+    ended_now = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Ended exactly at now",
+        notes="",
+        starts_at=NOW - 2 * HOUR,
+        ends_at=NOW,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    cancelled = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Cancelled work",
+        notes="",
+        starts_at=day_start + 16 * HOUR,
+        ends_at=day_start + 17 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    finish_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=cancelled.pk,
+        expected_revision=1,
+        cancel=True,
+    )
+
+    client = Client()
+    client.force_login(deniz)
+    resp = client.get(_outages_url(system, plant))
+    assert resp.status_code == 200, resp.content
+    by_id = {row["id"]: row for row in resp.json()["results"]}
+
+    assert by_id[pending_row.pk]["acknowledgement_status"] == AcknowledgementStatus.PENDING
+    assert by_id[pending_row.pk]["acknowledgement"] is None
+
+    assert by_id[stale_row.pk]["acknowledgement_status"] == AcknowledgementStatus.STALE
+    assert by_id[stale_row.pk]["acknowledgement"] is None
+    assert "Deniz" not in str(by_id[stale_row.pk])
+
+    assert by_id[acked_row.pk]["acknowledgement_status"] == AcknowledgementStatus.ACKNOWLEDGED
+    assert by_id[acked_row.pk]["acknowledgement"] == {
+        "revision_acknowledged": 2,
+        "acknowledged_by": {"name": "Ece Yilmaz"},
+        "acknowledged_at": ack_v2.acknowledged_at.isoformat().replace("+00:00", "Z"),
+    }
+
+    assert by_id[ended_now.pk]["acknowledgement_status"] == AcknowledgementStatus.PENDING
+    assert by_id[ended_now.pk]["acknowledgement"] is None
+    assert by_id[cancelled.pk]["acknowledgement_status"] == AcknowledgementStatus.PENDING
+    assert by_id[cancelled.pk]["acknowledgement"] is None
+
+    # Workspace pending queue excludes ends_at == now and cancelled outages.
+    pending_ids = {
+        row["incident_id"]
+        for row in client.get(_list_url(system, "scope=pending")).json()["results"]
+    }
+    assert pending_ids == {pending_row.pk, stale_row.pk}
+
+
+def test_receipt_summary_is_bounded_by_each_row_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    deniz = User.objects.create_user(username="deniz-race", first_name="Deniz", last_name="Kaya")
+    ece = User.objects.create_user(username="ece-race", first_name="Ece", last_name="Yilmaz")
+    Membership.objects.create(tenant=system.tenant, user=deniz, role=WorkspaceRole.VIEWER)
+    Membership.objects.create(tenant=system.tenant, user=ece, role=WorkspaceRole.VIEWER)
+
+    def make_outage(hour_offset: int, title: str) -> PlantIncident:
+        return create_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            kind=IncidentKind.MAINTENANCE,
+            title=title,
+            notes="",
+            starts_at=day_start + hour_offset * HOUR,
+            ends_at=day_start + (hour_offset + 1) * HOUR,
+            effect=OutageEffect.PLANT_STOPPED,
+            stations_out=[],
+            available_dc_mw=None,
+        )
+
+    def bump(row: PlantIncident, expected_rev: int, title: str) -> PlantIncident:
+        return save_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=row.pk,
+            expected_revision=expected_rev,
+            kind=row.kind,
+            title=title,
+            notes="",
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            effect=row.effect,
+            stations_out=list(row.stations_out),
+            available_dc_mw=row.available_dc_mw,
+        )
+
+    # Case 0a: v1 read with v1 acked by Deniz, while v2 is later created and acked by Ece ->
+    # Deniz's v1 ack is kept (proving mixed v1 and v2 rows on the same page stay independently
+    # bounded to their own revision).
+    v1_and_v2 = make_outage(6, "v1 and v2 acked v1")
+    deniz_v1_ack = acknowledge_incident(
+        Member(deniz),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_and_v2.pk,
+        expected_revision=1,
+    )
+    snap_v1_and_v2 = PlantIncident.objects.get(pk=v1_and_v2.pk)
+    assert snap_v1_and_v2.revision == 1
+    bump(v1_and_v2, 1, "v1 and v2 acked v2")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_and_v2.pk,
+        expected_revision=2,
+    )
+
+    # Case 0b: v1 read with no v1 ack, while v2 is later created and acked by Ece -> pending.
+    v1_only_v2 = make_outage(7, "v1 only v2 acked v1")
+    snap_v1_only_v2 = PlantIncident.objects.get(pk=v1_only_v2.pk)
+    assert snap_v1_only_v2.revision == 1
+    bump(v1_only_v2, 1, "v1 only v2 acked v2")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_only_v2.pk,
+        expected_revision=2,
+    )
+
+    # Case 1: v2 read with no ack <= v2, while v3 is later created and acknowledged -> pending.
+    only_v3 = make_outage(8, "Only v3 acked v1")
+    bump(only_v3, 1, "Only v3 acked v2")
+    snap_only_v3 = PlantIncident.objects.get(pk=only_v3.pk)
+    assert snap_only_v3.revision == 2
+    bump(only_v3, 2, "Only v3 acked v3")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=only_v3.pk,
+        expected_revision=3,
+    )
+
+    # Case 2: v2 read with v1 acked, while v3 is later created and acknowledged -> stale at v1.
+    v1_and_v3 = make_outage(10, "v1 and v3 acked v1")
+    acknowledge_incident(
+        Member(deniz),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_and_v3.pk,
+        expected_revision=1,
+    )
+    bump(v1_and_v3, 1, "v1 and v3 acked v2")
+    snap_v1_and_v3 = PlantIncident.objects.get(pk=v1_and_v3.pk)
+    assert snap_v1_and_v3.revision == 2
+    bump(v1_and_v3, 2, "v1 and v3 acked v3")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_and_v3.pk,
+        expected_revision=3,
+    )
+
+    # Case 3: v2 read with v2 acked by Deniz, while v3 is later created and acked by Ece ->
+    # Deniz's v2 ack is kept.
+    v2_and_v3 = make_outage(12, "v2 and v3 acked v1")
+    bump(v2_and_v3, 1, "v2 and v3 acked v2")
+    deniz_v2_ack = acknowledge_incident(
+        Member(deniz),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v2_and_v3.pk,
+        expected_revision=2,
+    )
+    snap_v2_and_v3 = PlantIncident.objects.get(pk=v2_and_v3.pk)
+    assert snap_v2_and_v3.revision == 2
+    bump(v2_and_v3, 2, "v2 and v3 acked v3")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v2_and_v3.pk,
+        expected_revision=3,
+    )
+
+    with query_budget(1):
+        summaries = outage_acknowledgement_summaries(
+            [snap_v1_and_v2, snap_v1_only_v2, snap_only_v3, snap_v1_and_v3, snap_v2_and_v3]
+        )
+    by_id = {summary.incident.pk: summary for summary in summaries}
+
+    assert by_id[v1_and_v2.pk].status == AcknowledgementStatus.ACKNOWLEDGED
+    v1_ack = by_id[v1_and_v2.pk].acknowledgement
+    assert v1_ack is not None
+    assert v1_ack.pk == deniz_v1_ack.pk
+    assert v1_ack.acknowledged_by_id == deniz.pk
+    assert by_id[v1_and_v2.pk].last_acknowledged_revision == 1
+
+    assert by_id[v1_only_v2.pk].status == AcknowledgementStatus.PENDING
+    assert by_id[v1_only_v2.pk].acknowledgement is None
+    assert by_id[v1_only_v2.pk].last_acknowledged_revision is None
+
+    assert by_id[only_v3.pk].status == AcknowledgementStatus.PENDING
+    assert by_id[only_v3.pk].acknowledgement is None
+    assert by_id[only_v3.pk].last_acknowledged_revision is None
+
+    assert by_id[v1_and_v3.pk].status == AcknowledgementStatus.STALE
+    assert by_id[v1_and_v3.pk].acknowledgement is None
+    assert by_id[v1_and_v3.pk].last_acknowledged_revision == 1
+
+    assert by_id[v2_and_v3.pk].status == AcknowledgementStatus.ACKNOWLEDGED
+    v2_ack = by_id[v2_and_v3.pk].acknowledgement
+    assert v2_ack is not None
+    assert v2_ack.pk == deniz_v2_ack.pk
+    assert v2_ack.acknowledged_by_id == deniz.pk
+    assert by_id[v2_and_v3.pk].last_acknowledged_revision == 2
+
+
+def test_receipt_summary_preserves_shared_responses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    two_days_ago = NOW - timedelta(days=2)
+    started = two_days_ago - timedelta(hours=2)
+    system, plant, _ = _make_plant_and_facts(monkeypatch, at=two_days_ago)
+    viewer = User.objects.create_user(
+        username="shared-viewer", first_name="Deniz", last_name="Kaya"
+    )
+    Membership.objects.create(tenant=system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    admin_client = Client()
+    admin_client.force_login(system.member)
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+
+    # Create an ongoing partial outage two days ago so open_loss still_so question applies at NOW.
+    created_resp = admin_client.post(
+        _outages_url(system, plant),
+        {
+            "kind": IncidentKind.INVERTER,
+            "title": "Ongoing station outage",
+            "notes": "",
+            "starts_at": started.isoformat(),
+            "ends_at": None,
+            "effect": OutageEffect.STATIONS_OUT,
+            "stations_out": [1, 2],
+        },
+        content_type="application/json",
+    )
+    assert created_resp.status_code == 201, created_resp.content
+    created_body = created_resp.json()
+    assert "acknowledgement_status" not in created_body
+    assert "acknowledgement" not in created_body
+    incident_id = created_body["id"]
+
+    # Viewer submits a pending proposal on rev 1, then admin updates to rev 2 and viewer acks rev 2.
+    prop_url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/change-requests/incidents/"
+    )
+    own_prop = viewer_client.post(
+        prop_url,
+        {
+            "action": "update",
+            "idempotency_key": str(uuid4()),
+            "incident_id": incident_id,
+            "expected_revision": 1,
+            "values": {
+                "kind": IncidentKind.INVERTER,
+                "title": "Viewer proposal",
+                "notes": "",
+                "starts_at": started.isoformat(),
+                "ends_at": None,
+                "effect": OutageEffect.STATIONS_OUT,
+                "stations_out": [1, 2],
+            },
+        },
+        content_type="application/json",
+    )
+    assert own_prop.status_code == 201, own_prop.content
+
+    updated_resp = admin_client.put(
+        f"{_outages_url(system, plant)}{incident_id}/",
+        {
+            "kind": IncidentKind.INVERTER,
+            "title": "Ongoing station outage v2",
+            "notes": "",
+            "starts_at": started.isoformat(),
+            "ends_at": None,
+            "effect": OutageEffect.STATIONS_OUT,
+            "stations_out": [1, 2],
+            "expected_revision": 1,
+        },
+        content_type="application/json",
+    )
+    assert updated_resp.status_code == 200, updated_resp.content
+    assert "acknowledgement_status" not in updated_resp.json()
+
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+
+    ack_resp = viewer_client.post(
+        _ack_url(system, plant, incident_id),
+        {"expected_revision": 2},
+        content_type="application/json",
+    )
+    assert ack_resp.status_code == 200, ack_resp.content
+
+    admin_list_row = admin_client.get(_outages_url(system, plant)).json()["results"][0]
+    viewer_list_row = viewer_client.get(_outages_url(system, plant)).json()["results"][0]
+    assert admin_list_row["acknowledgement_status"] == AcknowledgementStatus.ACKNOWLEDGED
+    assert admin_list_row["acknowledgement"]["acknowledged_by"] == {"name": "Deniz Kaya"}
+    assert viewer_list_row["pending_request_id"] == own_prop.json()["id"]
+
+    # Every stale 409 response matches the caller's list row identically.
+    stale_calls = [
+        admin_client.put(
+            f"{_outages_url(system, plant)}{incident_id}/",
+            {
+                "kind": IncidentKind.INVERTER,
+                "title": "Stale",
+                "notes": "",
+                "starts_at": started.isoformat(),
+                "ends_at": None,
+                "effect": OutageEffect.STATIONS_OUT,
+                "stations_out": [1, 2],
+                "expected_revision": 1,
+            },
+            content_type="application/json",
+        ),
+        admin_client.post(
+            f"{_outages_url(system, plant)}{incident_id}/resolve/",
+            {"ends_at": NOW.isoformat(), "expected_revision": 1},
+            content_type="application/json",
+        ),
+        admin_client.post(
+            f"{_outages_url(system, plant)}{incident_id}/cancel/",
+            {"expected_revision": 1},
+            content_type="application/json",
+        ),
+        admin_client.post(
+            f"{_outages_url(system, plant)}{incident_id}/still-open/",
+            {"question": "still_so", "expected_revision": 1},
+            content_type="application/json",
+        ),
+        admin_client.post(
+            _ack_url(system, plant, incident_id),
+            {"expected_revision": 1},
+            content_type="application/json",
+        ),
+    ]
+    for conflict_resp in stale_calls:
+        assert conflict_resp.status_code == 409, conflict_resp.content
+        assert conflict_resp.json()["current"] == admin_list_row
+
+    stale_prop = viewer_client.post(
+        prop_url,
+        {
+            "action": "cancel",
+            "idempotency_key": str(uuid4()),
+            "incident_id": incident_id,
+            "expected_revision": 1,
+            "reason": "",
+        },
+        content_type="application/json",
+    )
+    assert stale_prop.status_code == 409, stale_prop.content
+    assert stale_prop.json()["current"] == viewer_list_row
+
+    # Open-loss scope and successful still-open preserve receipt summary & receipt fields.
+    open_loss_rows = admin_client.get(_outages_url(system, plant, "scope=open_loss")).json()[
+        "results"
+    ]
+    assert len(open_loss_rows) == 1
+    assert open_loss_rows[0]["acknowledgement_status"] == AcknowledgementStatus.ACKNOWLEDGED
+
+    still_open_ok = admin_client.post(
+        f"{_outages_url(system, plant)}{incident_id}/still-open/",
+        {"question": "still_so", "expected_revision": 2},
+        content_type="application/json",
+    )
+    assert still_open_ok.status_code == 200, still_open_ok.content
+    still_open_body = still_open_ok.json()
+    assert still_open_body["revision"] == 2
+    assert still_open_body["acknowledgement_status"] == AcknowledgementStatus.ACKNOWLEDGED
+    assert still_open_body["acknowledgement"]["acknowledged_by"] == {"name": "Deniz Kaya"}
+    assert "tomorrow_forecast" in still_open_body
+
+    # Successful resolve returns IncidentOutput without list-only acknowledgement fields.
+    resolved_resp = admin_client.post(
+        f"{_outages_url(system, plant)}{incident_id}/resolve/",
+        {"ends_at": NOW.isoformat(), "expected_revision": 2},
+        content_type="application/json",
+    )
+    assert resolved_resp.status_code == 200, resolved_resp.content
+    assert "acknowledgement_status" not in resolved_resp.json()
+
+
+def test_receipt_summary_respects_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    system_a, plant_a, _ = _make_plant_and_facts(monkeypatch)
+    system_b = make_system(approved=True, label="tenant-b")
+    day_start = local_day_bounds(TOMORROW, system_a.region.timezone)[0]
+
+    deniz = User.objects.create_user(username="deniz-access", first_name="Deniz", last_name="Kaya")
+    Membership.objects.create(tenant=system_a.tenant, user=deniz, role=WorkspaceRole.VIEWER)
+
+    outage_a = create_incident(
+        Member(system_a.member),
+        system_a.tenant.pk,
+        system_a.region.pk,
+        plant_a.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Tenant A outage",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    acknowledge_incident(
+        Member(deniz),
+        system_a.tenant.pk,
+        system_a.region.pk,
+        plant_a.pk,
+        incident_id=outage_a.pk,
+        expected_revision=1,
+    )
+
+    for actor in (system_a.member, deniz):
+        c = Client()
+        c.force_login(actor)
+        resp = c.get(_outages_url(system_a, plant_a))
+        assert resp.status_code == 200
+        assert resp.json()["results"][0]["acknowledgement"]["acknowledged_by"] == {
+            "name": "Deniz Kaya"
+        }
+
+    # Tenant B member gets 403 and no actor name leaks.
+    client_b = Client()
+    client_b.force_login(system_b.member)
+    denied = client_b.get(_outages_url(system_a, plant_a))
+    assert denied.status_code == 403
+    assert b"Deniz Kaya" not in denied.content
+
+    # Support visit (even with editing on) can read list summaries, cannot POST acknowledge.
+    support_client, visit = operator_in_visit(system_a.tenant)
+    editing_on(support_client, visit)
+    headers = support_headers(support_client, visit)
+    support_list = support_client.get(_outages_url(system_a, plant_a), headers=headers)
+    assert support_list.status_code == 200
+    assert support_list.json()["results"][0]["acknowledgement"]["acknowledged_by"] == {
+        "name": "Deniz Kaya"
+    }
+    assert (
+        support_client.post(
+            _ack_url(system_a, plant_a, outage_a.pk),
+            {"expected_revision": 1},
+            content_type="application/json",
+            headers=headers,
+        ).status_code
+        == 403
+    )
+
+    # Removed member gets 403 and no actor name leaks.
+    removed = User.objects.create_user(username="removed-access")
+    Membership.objects.create(tenant=system_a.tenant, user=removed, role=WorkspaceRole.VIEWER)
+    remove_workspace_member(Member(system_a.member), system_a.tenant.pk, removed.pk)
+    removed_client = Client()
+    removed_client.force_login(removed)
+    removed_resp = removed_client.get(_outages_url(system_a, plant_a))
+    assert removed_resp.status_code == 403
+    assert b"Deniz Kaya" not in removed_resp.content
+
+    # Trashed region returns 404.
+    trash_region(Member(system_a.member), system_a.tenant.pk, system_a.region.pk)
+    admin_a = Client()
+    admin_a.force_login(system_a.member)
+    assert admin_a.get(_outages_url(system_a, plant_a)).status_code == 404
+
+
+def test_receipt_summary_query_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant, _ = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    client = Client()
+    client.force_login(system.member)
+    assert client.get("/api/session/").status_code == 200
+
+    # Empty page executes zero acknowledgement queries.
+    with query_budget(0):
+        assert outage_acknowledgement_summaries([]) == []
+    with query_budget(25) as empty_sql:
+        empty_resp = client.get(_outages_url(system, plant))
+    assert empty_resp.status_code == 200
+    assert empty_resp.json()["results"] == []
+    assert not any("incidentacknowledgement" in stmt.lower() for stmt in empty_sql)
+
+    created: list[PlantIncident] = []
+
+    def seed(count: int) -> None:
+        while len(created) < count:
+            idx = len(created)
+            outage = create_incident(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                kind=IncidentKind.MAINTENANCE,
+                title=f"Budget outage {idx}",
+                notes="",
+                starts_at=day_start + (idx * 2) * HOUR,
+                ends_at=day_start + (idx * 2 + 1) * HOUR,
+                effect=OutageEffect.PLANT_STOPPED,
+                stations_out=[],
+                available_dc_mw=None,
+            )
+            if idx % 3 == 0:
+                acknowledge_incident(
+                    Member(system.member),
+                    system.tenant.pk,
+                    system.region.pk,
+                    plant.pk,
+                    incident_id=outage.pk,
+                    expected_revision=1,
+                )
+            elif idx % 3 == 1:
+                acknowledge_incident(
+                    Member(system.member),
+                    system.tenant.pk,
+                    system.region.pk,
+                    plant.pk,
+                    incident_id=outage.pk,
+                    expected_revision=1,
+                )
+                outage = save_incident(
+                    Member(system.member),
+                    system.tenant.pk,
+                    system.region.pk,
+                    plant.pk,
+                    incident_id=outage.pk,
+                    expected_revision=1,
+                    kind=IncidentKind.MAINTENANCE,
+                    title=f"Budget outage {idx} v2",
+                    notes="",
+                    starts_at=outage.starts_at,
+                    ends_at=outage.ends_at,
+                    effect=OutageEffect.PLANT_STOPPED,
+                    stations_out=[],
+                    available_dc_mw=None,
+                )
+            created.append(outage)
+
+    counts: dict[int, int] = {}
+    for size in (1, 10, 50):
+        seed(size)
+        with query_budget(1):
+            summaries = outage_acknowledgement_summaries(created[:size])
+        assert len(summaries) == size
+        with query_budget(35) as captured:
+            resp = client.get(_outages_url(system, plant))
+        assert resp.status_code == 200
+        assert len(resp.json()["results"]) == size
+        counts[size] = sum("incidentacknowledgement" in stmt.lower() for stmt in captured)
+
+    assert counts == {1: 1, 10: 1, 50: 1}
