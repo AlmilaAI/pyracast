@@ -39,7 +39,7 @@ else:
         validate_shards,
     )
 
-REPORT_FILES = ("coverage.xml", "test-results.json", "test-durations.json")
+REPORT_FILES = ("test-results.json", "test-durations.json")
 REFRESH = "Refresh tests/support/test-durations.json from this run's test-durations artifact."
 XDIST_WORKERS = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 # Each worker runs its own interpreter and test database; the cap bounds peak memory on 16 GB hosts.
@@ -289,10 +289,6 @@ def combine_stage(files: list[Path]) -> Stage:
     return Stage("coverage combine", command)
 
 
-def xml_stage() -> Stage:
-    return Stage("coverage xml", [sys.executable, "-m", "coverage", "xml", "--fail-under=0"])
-
-
 def floor_stage(floor: int) -> Stage:
     return Stage(
         "coverage report", [sys.executable, "-m", "coverage", "report", f"--fail-under={floor}"]
@@ -383,13 +379,7 @@ def combine_shards(
         coverage_environment = environment | {"COVERAGE_FILE": str(Path(temporary) / ".coverage")}
         if result := run_stages([combine_stage(evidence.files)], root, coverage_environment):
             return result
-        with ThreadPoolExecutor() as pool:
-            reported, verdict = pool.map(
-                lambda stage: run_stages([stage], root, coverage_environment),
-                (xml_stage(), floor_stage(floor)),
-            )
-        if reported:
-            return reported
+        verdict = run_stages([floor_stage(floor)], root, coverage_environment)
         write_json(root / "test-results.json", dict(sorted(evidence.results.items())))
         if not failures:
             # A failed or bounded test's time is not its healthy time.

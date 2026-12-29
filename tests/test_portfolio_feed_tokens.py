@@ -4,6 +4,7 @@ import base64
 import json
 import logging
 import threading
+from collections import OrderedDict
 from datetime import timedelta
 from typing import Any
 
@@ -15,6 +16,7 @@ from django.db import DatabaseError, IntegrityError, connection, connections
 from django.test import Client, override_settings
 
 from pyracast.accounts import feed_tokens
+from pyracast.accounts.audit import refusal_throttle
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.cache import AuthenticationCache
 from pyracast.accounts.feed_tokens import (
@@ -98,6 +100,7 @@ def test_feed_token_lifecycle_basic_and_bearer_auth_and_zero_log_leakage(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    monkeypatch.setattr(refusal_throttle, "_seen", OrderedDict())
     monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
     caplog.set_level(logging.DEBUG)
     lines = capture_security_events(caplog, monkeypatch)

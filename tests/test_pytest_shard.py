@@ -659,11 +659,10 @@ def test_downloaded_shards_require_complete_independently_collected_evidence(
         ]
     elif defect in {"failed collection", "failed combination", "failed floor"}:
         assert code == 2
-        assert any("xml" in command for command in commands) is (defect == "failed floor")
+        assert any("report" in command for command in commands) is (defect == "failed floor")
+        assert not any("xml" in command for command in commands)
         if defect == "failed collection":
             assert not any("combine" in command for command in commands)
-        if defect == "failed combination":
-            assert not any("report" in command for command in commands)
         written = defect == "failed floor"
         assert (tmp_path / "test-results.json").exists() is written
         assert (tmp_path / "test-durations.json").exists() is written
@@ -1177,7 +1176,8 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
     capfd.readouterr()
     assert check.main(arguments) == 2
     assert "Coverage failure:" in capfd.readouterr().out
-    assert (tmp_path / "coverage.xml").is_file()
+    assert (tmp_path / "test-results.json").is_file()
+    assert not (tmp_path / "coverage.xml").exists()
     (outputs[1] / "coverage.dat").write_bytes(full_data)
     if stale:
         stale_file = tmp_path / ".coverage.stale"
@@ -1201,7 +1201,8 @@ def test_real_xdist_shards_merge_at_the_unchanged_project_floor(
         assert "Coverage failure:" in report
     if stale:
         assert (tmp_path / ".coverage.stale").is_file()
-    assert (tmp_path / "coverage.xml").is_file()
+    assert (tmp_path / "test-results.json").is_file()
+    assert not (tmp_path / "coverage.xml").exists()
     assert outer_data.read_bytes() == b"outer coverage must be preserved"
 
 
@@ -1674,6 +1675,7 @@ def test_a_part_stopped_at_its_session_limit_still_writes_its_evidence_and_is_in
     assert (
         f"Python coverage not measured: part 1 is incomplete ({reason})." in capfd.readouterr().out
     )
+    assert not (tmp_path / "test-results.json").exists()
     assert not (tmp_path / "coverage.xml").exists()
 
 
@@ -1804,7 +1806,7 @@ def test_the_closer_reports_coverage_while_tests_failed(
     log = capsys.readouterr().out
     assert red in log
     assert all(node in log for node in CLOSER_NODES)
-    assert (tmp_path / "coverage.xml").is_file()
+    assert not (tmp_path / "coverage.xml").exists()
     assert set(read_manifest(tmp_path / "test-results.json")) == set(CLOSER_NODES)
     assert not (tmp_path / "test-durations.json").exists()
     assert red in step_file(tmp_path, "summary.md")
@@ -1864,6 +1866,7 @@ def test_an_incomplete_part_is_named_and_yields_no_percentage(
     log = capsys.readouterr().out
     assert [line for line in log.splitlines() if "coverage not measured" in line] == expected
     assert all(line in step_file(tmp_path, "summary.md") for line in expected)
+    assert not (tmp_path / "test-results.json").exists()
     assert not (tmp_path / "coverage.xml").exists()
     assert not step_file(tmp_path, "output")
 
@@ -1888,6 +1891,7 @@ def test_evidence_that_contradicts_its_run_is_refused_as_invalid(
     assert close_parts(tmp_path) == 2
 
     assert "Invalid test shards" in capsys.readouterr().err
+    assert not (tmp_path / "test-results.json").exists()
     assert not (tmp_path / "coverage.xml").exists()
 
 
@@ -1900,7 +1904,8 @@ def test_combined_coverage_below_the_floor_still_writes_the_report(
 
     assert close_parts(tmp_path) != 0
 
-    assert (tmp_path / "coverage.xml").is_file()
+    assert not (tmp_path / "coverage.xml").exists()
+    assert (tmp_path / "test-results.json").is_file()
     assert (tmp_path / "test-durations.json").is_file()
 
 
@@ -1952,3 +1957,26 @@ def test_the_closer_summary_shows_balance_missing_modules_and_the_bound_margin(
     margin = f"{CLOSER_NODES[0]} took 250 s, more than two thirds of the 360-s test limit."
     assert (margin in summary) is bounded_slow_test
     assert ("-s test limit." in summary) is bounded_slow_test
+
+
+@pytest.mark.parametrize("corrupt_part", [None, 3])
+def test_parallel_shard_coverage_validation_checks_every_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corrupt_part: int | None
+) -> None:
+    nodes = [f"tests/test_{letter}.py::test_ok" for letter in "abcd"]
+    parts = closer_checkout(tmp_path, monkeypatch, nodes=nodes)
+    outputs: dict[int, Path] = {}
+    for index in range(1, 5):
+        output = write_shard(parts, index, nodes, count=4)
+        if index == corrupt_part:
+            (output / "coverage.dat").write_bytes(b"corrupt")
+        outputs[index] = output
+
+    evidence = validate_shards(outputs, 4, durations=tmp_path / DURATIONS, inventory=nodes)
+
+    if corrupt_part is None:
+        assert not evidence.incomplete
+        assert [part.index for part in evidence.parts] == [1, 2, 3, 4]
+    else:
+        assert evidence.incomplete == {corrupt_part: "unreadable coverage data"}
+        assert [part.index for part in evidence.parts] == [1, 2, 4]
