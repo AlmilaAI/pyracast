@@ -362,7 +362,7 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
     ) -> tuple[
         list[tuple[date, dict[str, Any], dict[str, Any], Any]],
         tuple[str, str, str, bytes],
-        list[str],
+        list[dict[str, Any]],
         int,
         int,
     ]:
@@ -468,9 +468,10 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
                     assert row.payloads["60"] == pure_60
 
             logged = [
-                record.getMessage()
+                record.msg
                 for record in caplog.records
-                if "method_quarter_payload_failed" in record.getMessage()
+                if isinstance(record.msg, dict)
+                and record.msg.get("event") == "method_quarter_payload_failed"
             ]
             when = REFERENCE + 20 * MINUTE
             scene.cycle(when)
@@ -521,7 +522,7 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
     assert faulted_hourly == clean_hourly
     assert faulted_email == clean_email
     assert len(faulted_logs) == 3
-    assert all(f"plant_id={faulted_plant_id}" in message for message in faulted_logs)
+    assert all(entry.get("plant_id") == faulted_plant_id for entry in faulted_logs)
     assert faulted_served == 60
 
 
@@ -586,7 +587,10 @@ def test_figures_isolates_missing_dated_facts_and_mismatched_cap(
     assert isinstance(outage_scenarios, dict)
     assert set(payloads) == {"60"}
     assert set(outage_scenarios) == {"60"}
-    assert any("method_quarter_payload_failed" in r.getMessage() for r in caplog.records)
+    assert any(
+        isinstance(r.msg, dict) and r.msg.get("event") == "method_quarter_payload_failed"
+        for r in caplog.records
+    )
 
 
 def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
