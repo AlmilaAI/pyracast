@@ -28,6 +28,16 @@
     width: 100%;
     min-height: 44px;
 }
+.auth-form-panel .button.secondary {
+    border-color: var(--neutral-539);
+}
+.auth-form-panel .button.secondary:hover:not(:disabled) {
+    border-color: var(--neutral-624);
+}
+.auth-form-panel .button.secondary:active:not(:disabled) {
+    background: var(--neutral-43);
+    border-color: var(--ink);
+}
 .auth-form-panel .field {
     margin-bottom: var(--space-3-5);
 }

@@ -755,3 +755,230 @@ test("recovery code management follows authenticator app changes on the same pag
     ).toBeVisible();
     await expect(manage).toHaveCount(1);
 });
+
+async function settledButtonContrast(button: ReturnType<Page["getByRole"]>) {
+    return button.evaluate(async (el) => {
+        await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+        await Promise.allSettled(
+            el.getAnimations().map((animation) => animation.finished),
+        );
+        const parseColor = (css: string): [number, number, number, number] => {
+            const match = css.match(/rgba?\(([^)]+)\)/);
+            if (!match) throw new Error(`Unsupported color value: ${css}`);
+            const parts = match[1]!.split(/[\s,/]+/).filter(Boolean);
+            return [
+                Number(parts[0]),
+                Number(parts[1]),
+                Number(parts[2]),
+                parts[3] === undefined ? 1 : Number(parts[3]),
+            ];
+        };
+        const composite = (
+            fg: [number, number, number, number],
+            bg: [number, number, number],
+        ): [number, number, number] => [
+            fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+            fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+            fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+        ];
+        const effectiveBackground = (
+            node: Element | null,
+        ): [number, number, number] => {
+            const layers: [number, number, number, number][] = [];
+            let current = node;
+            while (current) {
+                const bg = parseColor(
+                    getComputedStyle(current).backgroundColor,
+                );
+                if (bg[3] > 0) layers.push(bg);
+                if (bg[3] === 1) break;
+                current = current.parentElement;
+            }
+            let base: [number, number, number] = [255, 255, 255];
+            for (let i = layers.length - 1; i >= 0; i -= 1) {
+                base = composite(layers[i]!, base);
+            }
+            return base;
+        };
+        const luminance = ([r, g, b]: [number, number, number]) => {
+            const channel = (value: number) => {
+                const s = value / 255;
+                return s <= 0.04045
+                    ? s / 12.92
+                    : Math.pow((s + 0.055) / 1.055, 2.4);
+            };
+            return (
+                0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+            );
+        };
+        const ratio = (
+            first: [number, number, number],
+            second: [number, number, number],
+        ) => {
+            const l1 = luminance(first);
+            const l2 = luminance(second);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        };
+
+        const style = getComputedStyle(el);
+        const panel = el.closest(".auth-form-panel");
+        const panelBg = effectiveBackground(panel);
+        const buttonBg = effectiveBackground(el);
+        const borders = [
+            {
+                side: "top",
+                width: Number.parseFloat(style.borderTopWidth),
+                style: style.borderTopStyle,
+                color: composite(parseColor(style.borderTopColor), buttonBg),
+            },
+            {
+                side: "right",
+                width: Number.parseFloat(style.borderRightWidth),
+                style: style.borderRightStyle,
+                color: composite(parseColor(style.borderRightColor), buttonBg),
+            },
+            {
+                side: "bottom",
+                width: Number.parseFloat(style.borderBottomWidth),
+                style: style.borderBottomStyle,
+                color: composite(parseColor(style.borderBottomColor), buttonBg),
+            },
+            {
+                side: "left",
+                width: Number.parseFloat(style.borderLeftWidth),
+                style: style.borderLeftStyle,
+                color: composite(parseColor(style.borderLeftColor), buttonBg),
+            },
+        ];
+        return {
+            focusVisible: el.matches(":focus-visible"),
+            outlineStyle: style.outlineStyle,
+            outlineWidth: Number.parseFloat(style.outlineWidth),
+            outlineColor: style.outlineColor,
+            outlineVsPanel: ratio(
+                composite(parseColor(style.outlineColor), panelBg),
+                panelBg,
+            ),
+            borderColor: style.borderTopColor,
+            backgroundColor: style.backgroundColor,
+            borders: borders.map((border) => ({
+                side: border.side,
+                width: border.width,
+                style: border.style,
+                vsButtonBg: ratio(border.color, buttonBg),
+                vsPanelBg: ratio(border.color, panelBg),
+            })),
+        };
+    });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+    test(`first-factor passkey and sibling auth buttons keep >= 3:1 border contrast in ${colorScheme} mode`, async ({
+        page,
+        baseURL,
+    }) => {
+        await page.emulateMedia({ colorScheme });
+        const account = await mockApi(page, { anonymous: true });
+        await browserCredentials(page, true);
+        await page
+            .context()
+            .addCookies([
+                { name: "pyracast_language", value: "en", url: baseURL! },
+            ]);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language: "en" },
+            }),
+        );
+        await page.route(`${base}/config`, (route) =>
+            route.fulfill({
+                json: {
+                    status: 200,
+                    data: {
+                        socialaccount: { providers: [{ id: "google" }] },
+                        mfa: { passkey_login_enabled: true },
+                    },
+                },
+            }),
+        );
+        await page.route(`${base}/auth/session`, (route) =>
+            route.request().method() === "GET"
+                ? route.fulfill({
+                      status: 401,
+                      json: {
+                          status: 401,
+                          data: { flows: [{ id: "mfa_login_webauthn" }] },
+                          meta: { is_authenticated: false },
+                      },
+                  })
+                : route.fallback(),
+        );
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto("/app/");
+
+        const google = page.getByRole("button", {
+            name: "Sign in with Google",
+            exact: true,
+        });
+        const passkey = page.getByRole("button", {
+            name: "Sign in with a passkey",
+            exact: true,
+        });
+        await expect(google).toBeVisible();
+        await expect(passkey).toBeVisible();
+
+        const checkBorders = async (
+            target: ReturnType<Page["getByRole"]>,
+            label: string,
+        ) => {
+            const state = await settledButtonContrast(target);
+            for (const border of state.borders) {
+                expect(border.style, `${label} ${border.side} style`).not.toBe(
+                    "none",
+                );
+                expect(
+                    border.width,
+                    `${label} ${border.side} width`,
+                ).toBeGreaterThanOrEqual(1);
+                expect(
+                    border.vsButtonBg,
+                    `${label} ${border.side} border (${state.borderColor}) vs button bg (${state.backgroundColor})`,
+                ).toBeGreaterThanOrEqual(3);
+                expect(
+                    border.vsPanelBg,
+                    `${label} ${border.side} border (${state.borderColor}) vs panel bg`,
+                ).toBeGreaterThanOrEqual(3);
+            }
+            return state;
+        };
+
+        await checkBorders(google, "Google resting");
+        await google.hover();
+        await checkBorders(google, "Google hover");
+
+        await checkBorders(passkey, "Passkey resting");
+        await passkey.hover();
+        await checkBorders(passkey, "Passkey hover");
+
+        // Verify pressed (:active) state without submitting the passkey click.
+        const box = (await passkey.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await checkBorders(passkey, "Passkey active");
+        await page.mouse.move(0, 0);
+        await page.mouse.up();
+
+        // Move keyboard focus from Google onto Passkey so :focus-visible engages.
+        await page.mouse.move(0, 0);
+        await google.focus();
+        await page.keyboard.press("Tab");
+        await expect(passkey).toBeFocused();
+        const focused = await checkBorders(passkey, "Passkey focus-visible");
+        expect(focused.focusVisible).toBe(true);
+        expect(focused.outlineStyle).not.toBe("none");
+        expect(focused.outlineWidth).toBeGreaterThanOrEqual(2);
+        expect(focused.outlineVsPanel).toBeGreaterThanOrEqual(3);
+    });
+}
