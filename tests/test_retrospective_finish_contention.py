@@ -1,14 +1,12 @@
 import logging
-from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import timedelta
-from threading import Event
 
 import psycopg.errors
 import pytest
 from django.conf import LazySettings
 from django.db import OperationalError, connection, transaction
-from django.db.models import Model
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -20,10 +18,14 @@ from pyracast.method_forecasts.models import RetrospectiveRequest, Retrospective
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.plants.models import MethodIssue, PlantMethodFacts
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.concurrency import committed_elsewhere, short_lock_timeout
+from tests.support.concurrency import (
+    committed_elsewhere,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.domain import System
 from tests.support.method_issues import capacity_of, fake_version, recorded_access
 from tests.support.retrospective import (
@@ -60,47 +62,6 @@ def finish_logs(logs: pytest.LogCaptureFixture, event: str, unit_id: int) -> lis
     ]
 
 
-class HeldRowLock:
-    """Holds a PostgreSQL FOR UPDATE row lock on a separate connection until released."""
-
-    def __init__(self, model: type[Model], pk: int) -> None:
-        self._model = model
-        self._pk = pk
-        self._held = Event()
-        self._release = Event()
-        self._pool: ThreadPoolExecutor | None = None
-        self._future: Future[None] | None = None
-
-    def acquire(self) -> None:
-        def hold() -> None:
-            try:
-                with transaction.atomic():
-                    self._model._default_manager.select_for_update().get(pk=self._pk)
-                    self._held.set()
-                    assert self._release.wait(timeout=30)
-            finally:
-                connection.close()
-
-        self._pool = ThreadPoolExecutor(max_workers=1)
-        self._future = self._pool.submit(hold)
-        assert self._held.wait(timeout=10), self._future.exception(timeout=0)
-
-    def release(self) -> None:
-        self._release.set()
-        if self._future is not None:
-            self._future.result(timeout=10)
-            self._future = None
-        if self._pool is not None:
-            self._pool.shutdown(wait=True)
-            self._pool = None
-
-    def __enter__(self) -> HeldRowLock:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self.release()
-
-
 def test_transient_region_lock_releases_tenant_and_commits_on_retry(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -113,13 +74,12 @@ def test_transient_region_lock_releases_tenant_and_commits_on_retry(
     compute_calls = 0
     delays: list[float] = []
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
+    with ExitStack() as locks:
 
         def hold_before_finish() -> None:
             nonlocal compute_calls
             compute_calls += 1
-            region_lock.acquire()
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
 
         def release_during_backoff(delay: float) -> None:
             delays.append(delay)
@@ -128,7 +88,7 @@ def test_transient_region_lock_releases_tenant_and_commits_on_retry(
                 lambda: Tenant.objects.select_for_update(nowait=True).get(pk=system.tenant.pk).pk
             )
             assert tenant_pk == system.tenant.pk
-            region_lock.release()
+            locks.close()
 
         fake_version(monkeypatch, before_return=hold_before_finish)
         with short_lock_timeout():
@@ -166,9 +126,13 @@ def test_persistent_region_lock_during_finish_defers_cleanly_for_reclaim(
     unit = request.units.get()
     delays: list[float] = []
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
-        fake_version(monkeypatch, before_return=region_lock.acquire)
+    with ExitStack() as locks:
+        fake_version(
+            monkeypatch,
+            before_return=lambda: locks.enter_context(
+                row_locked_elsewhere(Region, system.region.pk)
+            ),
+        )
         with short_lock_timeout():
             deliver_retrospective_unit(unit.pk, wait=delays.append)
         unit.refresh_from_db()
@@ -228,9 +192,13 @@ def test_final_attempt_contention_refunds_without_exhausting_budget(
         monkeypatch.setattr(timezone, "now", lambda at=unit.available_at: at)
 
     monkeypatch.setattr(retrospective_runtime, "compute_retrospective", original_compute)
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
-        fake_version(monkeypatch, before_return=region_lock.acquire)
+    with ExitStack() as locks:
+        fake_version(
+            monkeypatch,
+            before_return=lambda: locks.enter_context(
+                row_locked_elsewhere(Region, system.region.pk)
+            ),
+        )
         with short_lock_timeout():
             deliver_retrospective_unit(unit.pk, wait=lambda _: None)
 
@@ -246,6 +214,51 @@ def test_final_attempt_contention_refunds_without_exhausting_budget(
     assert MethodIssue.objects.filter(plant=plant).count() == 1
 
 
+def test_final_attempt_method_error_under_contention_preserves_method_error_reason(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    system, plant, facts = retrospective_plant(monkeypatch)
+    recorded_access(monkeypatch, settings)
+    request = start(system, facts)
+    unit = request.units.get()
+
+    def broken() -> None:
+        raise ArithmeticError("no figures")
+
+    fake_version(monkeypatch, before_return=broken)
+    for expected_attempts in (1, 2):
+        deliver_retrospective_unit(unit.pk)
+        unit.refresh_from_db()
+        assert (unit.status, unit.attempts) == ("retry", expected_attempts)
+        monkeypatch.setattr(timezone, "now", lambda at=unit.available_at: at)
+
+    with ExitStack() as locks:
+
+        def broken_and_contended() -> None:
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
+            raise ArithmeticError("no figures")
+
+        fake_version(monkeypatch, before_return=broken_and_contended)
+        with short_lock_timeout():
+            deliver_retrospective_unit(unit.pk, wait=lambda _: None)
+
+    unit.refresh_from_db()
+    assert (unit.status, unit.outcome, unit.attempts) == ("retry", "", 2)
+
+    monkeypatch.setattr(timezone, "now", lambda: unit.available_at)
+    fake_version(monkeypatch, before_return=broken)
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.status, unit.outcome, unit.reason, unit.attempts) == (
+        "done",
+        "not_computed",
+        MethodIssueStatus.METHOD_ERROR,
+        3,
+    )
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+
+
 def test_fault_result_under_persistent_contention_preserves_attempt_count(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -256,11 +269,10 @@ def test_fault_result_under_persistent_contention_preserves_attempt_count(
     request = start(system, facts)
     unit = request.units.get()
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
+    with ExitStack() as locks:
 
         def fail_while_contended(*_args: object, **_kwargs: object) -> object:
-            region_lock.acquire()
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
             raise OpenMeteoError("upstream_unavailable", retryable=True)
 
         monkeypatch.setattr(retrospective_runtime, "compute_retrospective", fail_while_contended)
@@ -291,11 +303,10 @@ def test_fault_result_under_persistent_contention_preserves_attempt_count(
 
     third_at = unit.available_at
     monkeypatch.setattr(timezone, "now", lambda: third_at)
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
+    with ExitStack() as locks:
 
         def fail_third_while_contended(*_args: object, **_kwargs: object) -> object:
-            region_lock.acquire()
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
             raise OpenMeteoError("upstream_unavailable", retryable=True, retry_after_seconds=900)
 
         monkeypatch.setattr(
@@ -330,12 +341,16 @@ def test_expired_and_reclaimed_lease_while_contended_is_not_overwritten(
     unit = request.units.get()
     inserted: list[int] = []
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
-        fake_version(monkeypatch, before_return=region_lock.acquire)
+    with ExitStack() as locks:
+        fake_version(
+            monkeypatch,
+            before_return=lambda: locks.enter_context(
+                row_locked_elsewhere(Region, system.region.pk)
+            ),
+        )
 
         def steal_after_expiry(_delay: float) -> None:
-            region_lock.release()
+            locks.close()
             unit.refresh_from_db()
             assert unit.lease_expires_at is not None
             expired_at = unit.lease_expires_at
@@ -375,12 +390,16 @@ def test_closed_scope_discovered_on_finish_retry_logs_ownership_lost(
     request = start(system, facts)
     unit = request.units.get()
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
-        fake_version(monkeypatch, before_return=region_lock.acquire)
+    with ExitStack() as locks:
+        fake_version(
+            monkeypatch,
+            before_return=lambda: locks.enter_context(
+                row_locked_elsewhere(Region, system.region.pk)
+            ),
+        )
 
         def trash_during_backoff(_delay: float) -> None:
-            region_lock.release()
+            locks.close()
             committed_elsewhere(
                 lambda: trash_region(
                     WorkspaceMember(system.member), system.tenant.pk, system.region.pk
@@ -412,16 +431,14 @@ def test_locked_region_and_unit_falls_back_to_lease_expiry_without_blocking(
     request = start(system, facts)
     unit = request.units.get()
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
-        unit_lock = stack.enter_context(HeldRowLock(RetrospectiveUnit, unit.pk))
+    with ExitStack() as locks:
 
         def hold_both() -> None:
-            region_lock.acquire()
-            unit_lock.acquire()
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
+            locks.enter_context(row_locked_elsewhere(RetrospectiveUnit, unit.pk))
 
         fake_version(monkeypatch, before_return=hold_both)
-        with short_lock_timeout():
+        with short_lock_timeout(), CaptureQueriesContext(connection) as queries:
             deliver_retrospective_unit(unit.pk, wait=lambda _: None)
         unit.refresh_from_db()
         assert (unit.status, unit.attempts) == ("running", 1)
@@ -429,6 +446,10 @@ def test_locked_region_and_unit_falls_back_to_lease_expiry_without_blocking(
         assert unit.lease_expires_at is not None
         expires_at = unit.lease_expires_at
 
+    assert any(
+        "method_forecasts_retrospectiveunit" in q["sql"] and "FOR UPDATE SKIP LOCKED" in q["sql"]
+        for q in queries
+    )
     assert finish_logs(pyracast_logs, "job_finish_contended", unit.pk) == [
         (
             logging.WARNING,
@@ -459,9 +480,13 @@ def test_contention_inside_replacement_business_logic_still_raises(
     assert unit.replaces_issue_id == existing.pk
     delays: list[float] = []
 
-    with ExitStack() as stack:
-        issue_lock = stack.enter_context(HeldRowLock(MethodIssue, existing.pk))
-        fake_version(monkeypatch, before_return=issue_lock.acquire)
+    with ExitStack() as locks:
+        fake_version(
+            monkeypatch,
+            before_return=lambda: locks.enter_context(
+                row_locked_elsewhere(MethodIssue, existing.pk)
+            ),
+        )
         with short_lock_timeout(), pytest.raises(OperationalError) as raised:
             deliver_retrospective_unit(unit.pk, wait=delays.append)
 
@@ -596,12 +621,11 @@ def test_finish_stops_retrying_when_actor_budget_is_insufficient(
 
     delays: list[float] = []
 
-    with ExitStack() as stack:
-        region_lock = stack.enter_context(HeldRowLock(Region, system.region.pk))
+    with ExitStack() as locks:
 
         def advance_and_hold() -> None:
             clock[0] = near_limit - (1.0 if exhaust_after_wait else 0.1)
-            region_lock.acquire()
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
 
         def slow_wait(delay: float) -> None:
             delays.append(delay)
@@ -624,7 +648,49 @@ def test_finish_stops_retrying_when_actor_budget_is_insufficient(
     ]
 
 
-def test_defer_contended_handles_contention_non_contention_and_deleted_unit(
+def test_finish_skips_defer_transaction_when_actor_time_limit_is_nearly_spent(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    system, plant, facts = retrospective_plant(monkeypatch)
+    recorded_access(monkeypatch, settings)
+    request = start(system, facts)
+    unit = request.units.get()
+
+    clock = [0.0]
+
+    def monotonic() -> float:
+        return clock[0]
+
+    delays: list[float] = []
+
+    with ExitStack() as locks:
+
+        def leave_one_second_and_hold() -> None:
+            clock[0] = TIME_LIMIT.total_seconds() - 1.0
+            locks.enter_context(row_locked_elsewhere(Region, system.region.pk))
+
+        fake_version(monkeypatch, before_return=leave_one_second_and_hold)
+        with short_lock_timeout(), CaptureQueriesContext(connection) as queries:
+            deliver_retrospective_unit(unit.pk, monotonic=monotonic, wait=delays.append)
+
+    unit.refresh_from_db()
+    assert delays == []
+    assert not any("FOR UPDATE SKIP LOCKED" in q["sql"] for q in queries)
+    assert (unit.status, unit.attempts) == ("running", 1)
+    assert unit.lease_token is not None
+    assert not MethodIssue.objects.filter(plant=plant).exists()
+    assert finish_logs(pyracast_logs, "job_finish_contended", unit.pk) == [
+        (
+            logging.WARNING,
+            f"job_finish_contended kind=retrospective job_id={unit.pk} "
+            "error_type=LockNotAvailable retries=0 outcome=lease_fallback",
+        )
+    ]
+
+
+def test_defer_contended_handles_contention_ownership_and_deleted_unit(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -655,5 +721,10 @@ def test_defer_contended_handles_contention_non_contention_and_deleted_unit(
         retrospective_runtime._defer_contended(scope, lease, result)
     assert caught.value is canceled
 
+    monkeypatch.setattr(timezone, "now", lambda: lease.expires_at)
+    assert retrospective_runtime._defer_contended(scope, lease, result) == "ownership_lost"
+
     RetrospectiveUnit.objects.filter(pk=unit.pk).delete()
     assert retrospective_runtime._defer_contended(scope, lease, result) == "ownership_lost"
+    with transaction.atomic():
+        assert scope.lock(nowait=True) is None

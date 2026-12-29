@@ -13,7 +13,12 @@ from django.utils import timezone
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended, is_lock_contention
-from pyracast.background.deadlines import DATABASE_STATEMENT_SECONDS, LEASE, TIME_LIMIT
+from pyracast.background.deadlines import (
+    DATABASE_LOCK_SECONDS,
+    DATABASE_STATEMENT_SECONDS,
+    LEASE,
+    TIME_LIMIT,
+)
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
@@ -575,8 +580,12 @@ def _finish_budget_seconds(
     return min(actor_left, lease_left)
 
 
-def _refunds_attempt(result: RetrospectiveResult | OpenMeteoError | OperationalError) -> bool:
-    return isinstance(result, RetrospectiveResult) and not result.is_fault
+def _refunds_attempt(
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    *,
+    exhausted: bool,
+) -> bool:
+    return isinstance(result, RetrospectiveResult) and (exhausted or not result.is_fault)
 
 
 def _defer_contended(
@@ -600,10 +609,11 @@ def _defer_contended(
             now = timezone.now()
             if not owns(unit, lease.token, UnitStatus.RUNNING, now):
                 return "ownership_lost"
-            if _refunds_attempt(result):
+            exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
+            if _refunds_attempt(result, exhausted=exhausted):
                 unit.attempts = max(0, unit.attempts - 1)
                 retry_at = next_retry_at(now, 0)
-            elif RETROSPECTIVE_UNIT.exhausted(unit.attempts):
+            elif exhausted:
                 retry_at = next_retry_at(now, 0)
             else:
                 retry_after = (
@@ -616,6 +626,24 @@ def _defer_contended(
         if is_lock_contention(error):
             return "lease_fallback"
         raise
+
+
+def _finish_fallback(
+    scope: UnitScope,
+    lease: UnitLease,
+    result: RetrospectiveResult | OpenMeteoError | OperationalError,
+    *,
+    monotonic: Callable[[], float],
+    deadline: float,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    if lease.expires_at <= timezone.now():
+        return "ownership_lost"
+    if (
+        _finish_budget_seconds(lease, monotonic=monotonic, deadline=deadline)
+        <= DATABASE_LOCK_SECONDS
+    ):
+        return "lease_fallback"
+    return _defer_contended(scope, lease, result)
 
 
 def _finish(
@@ -664,7 +692,7 @@ def _finish(
             )
             return
         last_error = outcome.error_type
-    deferred = _defer_contended(scope, lease, result)
+    deferred = _finish_fallback(scope, lease, result, monotonic=monotonic, deadline=deadline)
     logger.warning(
         "job_finish_contended kind=retrospective job_id=%s error_type=%s retries=%s outcome=%s",
         scope.unit_id,
