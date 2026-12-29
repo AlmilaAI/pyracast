@@ -131,7 +131,7 @@ function useSolarClock(
     place: Place,
     plant: string,
     now: number,
-    canvasRef: React.RefObject<HTMLCanvasElement | null>,
+    visible: boolean,
 ) {
     const [clock, setClock] = useState<ClockState>([0]);
     const { date, minute: current } = localTime(place, now);
@@ -151,10 +151,8 @@ function useSolarClock(
     const opening = useRef<number | null>(null);
     const detachOpening = useRef<(() => void) | null>(null);
     const played = useRef<string>(undefined);
-    const awaitingSweep = useRef(false);
 
     function cancelOpening() {
-        awaitingSweep.current = false;
         detachOpening.current?.();
         detachOpening.current = null;
         if (opening.current !== null) {
@@ -183,31 +181,24 @@ function useSolarClock(
     }
 
     useLayoutEffect(() => {
-        if (played.current === plant) return;
-        const el = canvasRef.current;
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        if (rect.bottom <= 0 || rect.top >= innerHeight) return;
-
+        // The first intersection also reconciles the server clock with the visitor's.
+        if (!visible || played.current === plant) return;
         const first = played.current === undefined;
         played.current = plant;
-        const motion = matchMedia("(prefers-reduced-motion: reduce)");
-        if (motion.matches || (!plant && !(first && firstOfSession()))) return;
-
         const sweepDate = hasPreview ? previewDate : date;
         const sweepDay = sweepDate === tomorrowDate ? tomorrow : today;
-        if (!sweepDay.samples.length) return;
+        const endMin = hasPreview ? PREVIEW_NOON_MINUTE : current;
+        if (!sweepDay.samples.length || endMin <= sweepDay.rise) return;
+        const motion = matchMedia("(prefers-reduced-motion: reduce)");
+        if (motion.matches || (!plant && !(first && firstOfSession()))) return;
 
         let cancelled = false;
         let start: number | null = null;
         let lastStep = -Infinity;
         const startY = scrollY;
-        const endMin = hasPreview ? PREVIEW_NOON_MINUTE : current;
         const events = ["pointerdown", "keydown", "wheel"] as const;
-        awaitingSweep.current = true;
 
         const detach = () => {
-            awaitingSweep.current = false;
             for (const t of events) removeEventListener(t, stop);
             removeEventListener("scroll", onScroll);
             document.removeEventListener("visibilitychange", onVis);
@@ -222,7 +213,8 @@ function useSolarClock(
                 cancelAnimationFrame(opening.current);
                 opening.current = null;
             }
-            setClock((p) => (p[0] === 2 ? [0] : p));
+            // A key or pointer can cancel before the first animation frame paints.
+            setClock((p) => (p[0] === 0 || p[0] === 2 ? [0] : p));
         };
         const onScroll = () => {
             if (Math.abs(scrollY - startY) > 2) stop();
@@ -242,7 +234,6 @@ function useSolarClock(
 
         function advance(t: number) {
             if (cancelled) return;
-            awaitingSweep.current = false;
             start ??= t;
             const f = Math.max(0, (t - start) / OPENING_DURATION_MS);
             if (f >= 1) {
@@ -274,7 +265,7 @@ function useSolarClock(
         opening.current = requestAnimationFrame(advance);
         return stop;
     }, [
-        canvasRef,
+        visible,
         current,
         date,
         tomorrowDate,
@@ -306,7 +297,6 @@ function useSolarClock(
         day,
         activeDate,
         sun,
-        today,
         tomorrow,
         minute,
         current,
@@ -316,20 +306,21 @@ function useSolarClock(
         activeDate === tomorrowDate,
         seek,
         reset,
-        awaitingSweep,
+        // Resize and page-show callbacks must wait for React's first sweep frame.
+        clock[0] === 2 ? null : opening,
     ] as const;
 }
 
 function useAtomicSolarCanvas(
     canvas: React.RefObject<HTMLCanvasElement | null>,
     frame: SolarFrame,
-    visible: boolean,
-    awaitingSweep: React.RefObject<boolean>,
+    visible: boolean | undefined,
+    pendingSweep: React.RefObject<number | null> | null,
 ) {
     const sizeRef = useRef<LandscapeSize>({ width: 0, height: 0 });
     const committedSkyRef = useRef<string | null>(null);
     const commit = useEffectEvent(() => {
-        if (awaitingSweep.current) return;
+        if (visible === undefined || pendingSweep?.current != null) return;
         const element = canvas.current;
         if (!element) return;
         const size = sizeRef.current;
@@ -388,9 +379,9 @@ export function Daylight({
     ];
 }) {
     const canvas = useRef<HTMLCanvasElement>(null);
-    const [tracker, setTracker] = useState(false);
+    const [tracker, setTracker] = useState(true);
     const [now, setNow] = useState(initial);
-    const [visible, show] = useState(false);
+    const [visible, show] = useState<boolean>();
 
     useEffect(() => {
         const element = canvas.current;
@@ -429,7 +420,6 @@ export function Daylight({
         day,
         dayDate,
         position,
-        today,
         tomorrow,
         minute,
         liveMinute,
@@ -439,12 +429,13 @@ export function Daylight({
         isTomorrow,
         seek,
         reset,
-        awaitingSweep,
-    ] = useSolarClock(place, plant, now, canvas);
-    const mountBlend = useMountBlend(tracker, visible);
+        pendingSweep,
+    ] = useSolarClock(place, plant, now, !!visible);
+    const mountBlend = useMountBlend(tracker, !!visible);
 
-    const frame = useMemo<SolarFrame>(
-        () => [
+    useAtomicSolarCanvas(
+        canvas,
+        [
             day,
             position,
             minute,
@@ -453,10 +444,9 @@ export function Daylight({
             place.latitude < 0,
             skyState(position.altitude),
         ],
-        [day, position, minute, mountBlend, place.latitude],
+        visible,
+        pendingSweep,
     );
-
-    useAtomicSolarCanvas(canvas, frame, visible, awaitingSweep);
 
     return (
         <>
@@ -480,7 +470,6 @@ export function Daylight({
                     day,
                     dayDate,
                     position,
-                    today,
                     tomorrow,
                     minute,
                     liveMinute,

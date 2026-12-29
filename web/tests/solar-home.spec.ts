@@ -151,12 +151,15 @@ test("the keyboard turns the plant from daylight to night without an opening und
         expect(await accessibilityViolations(page)).toEqual([]);
     }
     const tomorrow = solarDay(konya, "2026-12-27").hours.reduce(
-        (sum, hour) => sum + hour.fixed,
+        (sum, hour) => sum + hour.tracker,
         0,
     );
     const total =
-        "Yarın " +
-        tomorrow.toLocaleString("tr", { maximumFractionDigits: 1 }) +
+        "Yarın toplam " +
+        tomorrow.toLocaleString("tr", {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+        }) +
         " MWh";
     await expect(axis).toHaveAttribute("aria-valuetext", "23:59, " + total);
     await expect(page.getByText(total, { exact: true })).toBeVisible();
@@ -225,6 +228,10 @@ test("evening arrival opens on tomorrow's coherent daylight preview with a 1-tap
     );
 
     await page.reload();
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "day",
+    );
     await expect(axis).toHaveValue("720");
     await page.clock.runFor(650);
     await expect(axis).toHaveValue("720");
@@ -288,7 +295,7 @@ test("polar winter has no false sunrise or example production", async ({
     await expect(page.getByText("Longyearbyen")).toBeVisible();
     await expect(page.getByRole("slider").first()).toHaveAttribute(
         "aria-valuetext",
-        "12:00, Tomorrow 0.0 MWh",
+        "12:00, Tomorrow total 0.0 MWh",
     );
     await expect(page.getByText("Sunrise")).toHaveCount(0);
 });
@@ -883,7 +890,7 @@ for (const [label, minuteValue, expectedPolarity] of [
     ["dusk", "1081", "dark"],
     ["night", "1320", "dark"],
 ] as const)
-    test(`real painted canvas maintains >= 4.5:1 text contrast behind header and hero copy at minute ${minuteValue} (${label}) across 390, 768 and 1440px`, async ({
+    test(`real painted canvas maintains >= 4.5:1 text contrast behind header and hero copy at minute ${minuteValue} (${label}) from 320 to 1440px`, async ({
         page,
     }) => {
         const epoch = Date.parse("2026-12-29T12:00:00+03:00");
@@ -905,8 +912,10 @@ for (const [label, minuteValue, expectedPolarity] of [
             window.Date = FrozenDate as DateConstructor;
         }, epoch);
         for (const viewport of [
+            { width: 320, height: 700 },
             { width: 390, height: 844 },
             { width: 768, height: 1024 },
+            { width: 1120, height: 800 },
             { width: 1440, height: 900 },
         ]) {
             await page.setViewportSize(viewport);
@@ -914,6 +923,9 @@ for (const [label, minuteValue, expectedPolarity] of [
             const homeRoot = page.locator('[data-page="home"]');
             await expect(homeRoot).toHaveAttribute("data-solar-ready", "");
             await page.getByRole("slider").first().fill(minuteValue);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(viewport.width);
             await expect(homeRoot).toHaveAttribute("data-sky", label);
             await expect(homeRoot).toHaveAttribute(
                 "data-polarity",
@@ -1161,7 +1173,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     );
     let expectedStripCount = 2;
     let nightStripWashBg = "";
-    for (const buttonPattern of [/takipçi$/i, /^Sabit/] as const) {
+    for (const buttonPattern of [/^Sabit/, /takipçi$/i] as const) {
         const label = String(buttonPattern);
         await strip.getByRole("button", { name: buttonPattern }).click();
         expectedStripCount += 1;
@@ -1269,7 +1281,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
         page.locator("dd.solar-figure-wrap .solar-settle-wash"),
     ).toHaveCount(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await strip.getByRole("button", { name: /takipçi$/i }).click();
+    await strip.getByRole("button", { name: /^Sabit/ }).click();
     await page.getByRole("button", { name: "Bulutlu gün" }).click();
     await expect(strip.locator(".solar-settle-wash")).toHaveCount(0);
     await expect(
@@ -1315,22 +1327,22 @@ test("DayAxis tracks the live reading across clock ticks before keyboard commits
                     .__liveStripStarts ?? 0,
         );
 
-    await expect(output).toHaveText("7,46 MWh");
+    await expect(output).toHaveText("3,81 MWh");
     // Advance live clock across the 13:00 hour boundary: reading updates silently with zero wash.
     await page.clock.fastForward("01:00");
-    await expect(output).toHaveText("7,36 MWh");
+    await expect(output).toHaveText("3,84 MWh");
     expect(await stripStarts()).toBe(0);
 
-    // ArrowRight stays in the 13:00 hour (7,36 -> 7,36 MWh): must NOT falsely wash against stale 7,46 MWh.
+    // ArrowRight stays in the 13:00 hour (3,84 -> 3,84 MWh): must NOT falsely wash against stale 3,81 MWh.
     await slider.focus();
     await page.keyboard.press("ArrowRight");
-    await expect(output).toHaveText("7,36 MWh");
+    await expect(output).toHaveText("3,84 MWh");
     expect(await stripStarts()).toBe(0);
 
-    // ArrowLeft back into the 12:00 hour (7,36 -> 7,46 MWh): MUST wash once.
+    // ArrowLeft back into the 12:00 hour (3,84 -> 3,81 MWh): MUST wash once.
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
-    await expect(output).toHaveText("7,46 MWh");
+    await expect(output).toHaveText("3,81 MWh");
     await expect.poll(stripStarts).toBe(1);
 });
 
@@ -1709,17 +1721,21 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     const strip = page.locator("[data-solar-strip]");
     const cityBtn = strip.getByRole("button", { name: "Şanlıurfa" });
     await expect(cityBtn).toBeVisible();
-    await expect(strip.locator("[data-active-curve='fixed']")).toHaveCount(1);
-    await expect(strip.locator("[data-ghost-curve='tracker']")).toHaveCount(1);
+    const tracker = strip.getByRole("button", { name: "Yatay takipçi" });
+    await expect(tracker).toHaveAttribute("aria-pressed", "true");
+    await expect(
+        strip.locator("[data-solar-mount] button").first(),
+    ).toHaveAccessibleName("Yatay takipçi");
+    await expect(strip.locator("[data-active-curve='tracker']")).toHaveCount(1);
+    await expect(strip.locator("[data-ghost-curve='fixed']")).toHaveCount(1);
     const noonPhysics = await strip
         .locator("[data-physics-readout]")
         .textContent();
     expect(noonPhysics).toContain("30° güney");
 
-    // Toggling to Yatay takipçi swaps active and ghost curves; scrubbing to 08:30 updates physics readout.
-    await strip.getByRole("button", { name: "Yatay takipçi" }).click();
-    await expect(strip.locator("[data-active-curve='tracker']")).toHaveCount(1);
-    await expect(strip.locator("[data-ghost-curve='fixed']")).toHaveCount(1);
+    await strip.getByRole("button", { name: "Sabit, 30° güney" }).click();
+    await expect(strip.locator("[data-active-curve='fixed']")).toHaveCount(1);
+    await expect(strip.locator("[data-ghost-curve='tracker']")).toHaveCount(1);
     await strip.getByRole("slider").fill("510");
     await expect(strip.locator("[data-physics-readout]")).not.toHaveText(
         noonPhysics!,
@@ -1764,17 +1780,19 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     await expect(dialog).toHaveCount(0);
     await expect(vanBtn).toBeFocused();
 
-    // Midnight sun in Longyearbyen on June 21 at 00:30: Fixed 30°S outputs 0.00 MWh in daylight (00:00-01:00), NOT night daily total!
+    // Midnight sun lights even the back-facing fixed array through diffuse irradiance.
     await page.setExtraHTTPHeaders({ "cf-ipcountry": "SJ" });
     await page.clock.setFixedTime(new Date("2026-06-20T22:30:00Z"));
     await page.goto("/");
     await expect(
         strip.getByRole("button", { name: "Longyearbyen" }),
     ).toBeVisible();
-    await expect(strip.locator(".figure")).toHaveText("0.00 MWh");
+    await strip.getByRole("button", { name: "Fixed, 30° south" }).click();
+    const diffuse = await strip.locator(".figure").innerText();
+    expect(diffuse).toMatch(/^0\.[1-9]\d MWh$/);
     await expect(strip.getByText("00:00–01:00")).toBeVisible();
     await strip.getByRole("button", { name: "Horizontal tracker" }).click();
-    await expect(strip.locator(".figure")).not.toHaveText("0.00 MWh");
+    await expect(strip.locator(".figure")).not.toHaveText(diffuse);
 });
 
 test("normal-motion dusk polarity crossing switches ink and veil on the exact same frame with >= 4.5:1 contrast including phone small print", async ({
@@ -2126,4 +2144,275 @@ test("manual city choice cancels delayed plant-province load, blocked province c
         dialog.getByRole("button", { name: "Bitlis", exact: true }),
     ).toBeVisible();
     expect(pageErrors).toEqual([]);
+});
+
+test("all home range controls and the city search identify their fields", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/tr/");
+    for (const name of ["Örnek santralin yerel saati", "Karşılaştırma saati"]) {
+        const field = page.getByRole("slider", { name });
+        await expect(field).toHaveAttribute("name", /.+/);
+        await expect(field).toHaveAttribute("id", /.+/);
+    }
+    expect(
+        await page
+            .locator('input[type="range"]')
+            .evaluateAll((fields) =>
+                fields.every((field) => field.id && field.getAttribute("name")),
+            ),
+    ).toBe(true);
+    await page.locator("[data-place]").click();
+    await expect(
+        page.getByRole("searchbox", { name: "İl ara" }),
+    ).toHaveAttribute("name", /.+/);
+});
+
+test("16:55 compares the displayed hour even after the instantaneous lead changes", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.setFixedTime(new Date("2026-12-30T13:55:00Z"));
+    await page.goto("/tr/");
+    const strip = page.locator("[data-solar-strip]");
+    await expect(strip.getByRole("slider")).toHaveValue("1015");
+    const caption = strip.locator("[data-physics-readout]");
+    const figure = strip.locator(".figure");
+    await strip.getByRole("button", { name: "Yatay takipçi" }).click();
+    const tracking = await figure.innerText();
+    await expect(caption).toContainText(/takipçi bu saatte daha fazla/i);
+    await strip.getByRole("button", { name: /Sabit/ }).click();
+    const fixed = await figure.innerText();
+    const value = (label: string) => parseFloat(label.replace(",", "."));
+    expect(value(tracking)).toBeGreaterThan(value(fixed));
+    await expect(caption).toContainText(/sabit panel bu saatte daha az/i);
+});
+
+for (const tr of [true, false]) {
+    test(`scrubbing tomorrow keeps the exact time visible on phones in ${tr ? "Turkish" : "English"}`, async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.setExtraHTTPHeaders({
+            "cf-ipcountry": "TR",
+            "cf-ipcity": "Konya",
+        });
+        await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+        await page.goto(tr ? "/tr/" : "/");
+        const strip = page.locator("[data-solar-strip]");
+        const slider = strip.getByRole("slider");
+        await expect(slider).toHaveValue("720");
+        const summary = strip.locator("[data-solar-summary] [data-narrow]");
+        for (const width of [390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            await expect(summary).toBeVisible();
+            for (const hour of [12, 15]) {
+                await slider.fill(String(hour * 60 + 30));
+                await expect(summary).toHaveText(
+                    `${tr ? "Yarın" : "Tomorrow"} · ${hour}:30`,
+                );
+            }
+        }
+    });
+
+    test(`tomorrow at 07:30 shows a single-line total and winter comparison in ${tr ? "Turkish" : "English"}`, async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.setExtraHTTPHeaders({
+            "cf-ipcountry": "TR",
+            "cf-ipcity": "Konya",
+        });
+        await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+        await page.goto(tr ? "/tr/" : "/");
+        const strip = page.locator("[data-solar-strip]");
+        const slider = strip.getByRole("slider");
+        await expect(slider).toHaveValue("720");
+        const caption = strip.locator("[data-physics-readout]");
+        await expect(caption).toContainText(tr ? /yılda.*%17/ : /17%.*year/i);
+        await slider.fill("450");
+        await strip
+            .getByRole("button", { name: tr ? /Sabit/ : /Fixed/ })
+            .click();
+        await expect(caption).not.toContainText(
+            /Takipçi gece|Trackers lie flat/,
+        );
+        await expect(caption).toContainText(tr ? /yılda.*%17/ : /17%.*year/i);
+        await expect(caption).toContainText(
+            tr
+                ? "Güneşin en yüksek açısı 29°. Açık havada"
+                : "29°. In clear skies",
+        );
+        await page.evaluate(() => document.fonts.ready);
+        for (const [width, height] of [
+            [320, 700],
+            [390, 844],
+        ] as const) {
+            await page.setViewportSize({ width, height });
+            const summary = strip.locator("[data-solar-summary]");
+            const total = strip.locator(".figure");
+            await expect(summary).toHaveText(
+                tr ? /Yarın · 07:30/ : /Tomorrow · 07:30/,
+            );
+            await expect(total).toHaveText(
+                tr ? "Yarın toplam 37,3 MWh" : "Tomorrow total 37.3 MWh",
+            );
+            expect(
+                await caption.evaluate((el) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    return range.getClientRects().length;
+                }),
+            ).toBeLessThanOrEqual(2);
+            for (const part of [summary, total]) {
+                expect(
+                    await part.evaluate((el) => {
+                        const range = document.createRange();
+                        range.selectNodeContents(el);
+                        const rect = range.getBoundingClientRect();
+                        return (
+                            rect.height < 26 &&
+                            rect.left >= 0 &&
+                            rect.right <= innerWidth
+                        );
+                    }),
+                ).toBe(true);
+            }
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(width);
+        }
+    });
+}
+
+test("the city picker works without the Popover API", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+    });
+    await page.goto("/tr/");
+    const place = page.locator("[data-place]");
+    await place.click();
+    const dialog = page.getByRole("dialog", { name: "Örnek santralin ili" });
+    await dialog.getByRole("button", { name: "Kapat" }).click();
+    await expect(place).toBeFocused();
+    await place.click();
+    await dialog.getByRole("searchbox", { name: "İl ara" }).fill("Ankara");
+    await dialog.getByRole("button", { name: "Ankara" }).click();
+    await expect(place).toContainText("Ankara");
+});
+
+test("a failed city picker download leaves the dial usable and can be retried", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/tr/");
+    const place = page.locator("[data-place]");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
+    const chunks = "**/_next/static/chunks/*.js*";
+    await page.route(chunks, (route) => route.abort());
+    await place.click();
+    await expect(place).toContainText("Tekrar dene");
+    await page.unroute(chunks);
+    await page.getByRole("button", { name: /Sabit/ }).click();
+    await place.click();
+    await expect(page.getByRole("searchbox", { name: "İl ara" })).toBeFocused();
+});
+
+test("the first sunrise sweeps from morning to the visitor's afternoon in tracker mode", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        new MutationObserver(([change], observer) => {
+            const root = change!.target as HTMLElement;
+            root.dataset.firstSky = root.dataset.sky;
+            observer.disconnect();
+        }).observe(document, { subtree: true, attributeFilter: ["data-sky"] });
+    });
+    await page.clock.pauseAt(new Date("2026-12-30T12:55:00Z"));
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Yozgat",
+    });
+    await page.goto("/tr/");
+    const slider = page.getByRole("slider", {
+        name: "Örnek santralin yerel saati",
+    });
+    await expect
+        .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
+        .toBe("1");
+    await page.clock.runFor(16);
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-first-sky",
+        "low",
+    );
+    await page.clock.runFor(244);
+    await expect(page.locator("[data-active-curve]")).toHaveAttribute(
+        "data-active-curve",
+        "tracker",
+    );
+    const morning = Number(await slider.inputValue());
+    expect(morning).toBeGreaterThan(480);
+    expect(morning).toBeLessThan(720);
+    await page.clock.runFor(1500);
+    await expect(slider).toHaveValue("955");
+});
+
+test("cancelling before the first sunrise frame still paints the live sky", async ({
+    page,
+}) => {
+    await page.clock.pauseAt(new Date("2026-12-30T09:00:00Z"));
+    await page.goto("/tr/");
+    await expect
+        .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
+        .toBe("1");
+    await page.keyboard.press("Shift");
+    await page.clock.runFor(32);
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "day",
+    );
+});
+
+test("the clock stays live before sunrise without sweeping backwards", async ({
+    page,
+}) => {
+    await page.clock.pauseAt(new Date("2026-12-30T04:35:00Z"));
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Yozgat",
+    });
+    await page.goto("/tr/");
+    const slider = page.getByRole("slider", {
+        name: "Örnek santralin yerel saati",
+    });
+    await expect(slider).toHaveValue("455");
+    await page.clock.runFor(128);
+    expect(await slider.inputValue()).toBe("455");
+});
+
+test("the English daytime preview leaves room for the winter caption on a 320px phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Yozgat",
+    });
+    await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    const strip = page.locator("[data-solar-strip]");
+    const summary = strip.locator("[data-solar-summary]");
+    await expect(summary).toContainText("Tomorrow · 10 MW");
+    const box = (await summary.boundingBox())!;
+    const caption = (await strip
+        .locator("[data-physics-readout]")
+        .boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(caption.y);
 });

@@ -740,6 +740,14 @@
     }
 }
 @media (max-width: 370px) {
+    .row > [data-physics-readout] {
+        margin-inline: calc(-1 * var(--space-2));
+        letter-spacing: -0.04em;
+    }
+    .out small {
+        align-self: center;
+        line-height: 1.15;
+    }
     .mnt button,
     .rd button {
         padding: 0 var(--space-1-5);
@@ -752,6 +760,9 @@
     }
 }
 @media (max-width: 345px) {
+    .out strong:last-child {
+        font-size: 0.875rem;
+    }
     .rd time {
         display: none;
     }

@@ -1,23 +1,13 @@
-import {
-    useEffect,
-    useId,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-} from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { SettleWash, useSettleWash } from "./settle-wash";
 import {
     clock,
-    exampleMW,
-    fixedIncidence,
-    tilt,
+    annualTrackerGain,
+    nextIsoDay,
     type Place,
     type SolarDay,
     type Sun,
 } from "./solar";
-import { enSolarHubs, loadProvinces, trQuickHubs } from "./places";
-import { normalizeTurkishSearch } from "./turkish-search";
 import { ClockDigits } from "./instruments/clock-digits";
 import { DragRange, type CommitSource } from "./instruments/drag-range";
 import { linearScale, svgPoints } from "./instruments/drawing";
@@ -51,345 +41,152 @@ const fmtDayMonth = (iso: string, tr: boolean) =>
         timeZone: "UTC",
     }).format(new Date(`${iso}T00:00:00Z`));
 
-function readingFor(
-    sourceDay: SolarDay,
-    today: SolarDay,
-    tomorrow: SolarDay,
-    atMinute: number,
-    forMode: "fixed" | "tracker",
-    tr: boolean,
-    lockedTomorrow = false,
-    sun?: Sun,
-): string {
-    if (isDarkHourAt(sourceDay, atMinute, sun)) {
-        const useTom = lockedTomorrow || atMinute >= 720;
-        const total = (useTom ? tomorrow : today).hours.reduce(
-            (s, v) => s + v[forMode],
-            0,
-        );
-        return (
-            (useTom
-                ? tr
-                    ? "Yarın "
-                    : "Tomorrow "
-                : tr
-                  ? "Bugün "
-                  : "Today ") +
-            fmtNum(total, 1, tr) +
-            " MWh"
-        );
-    }
-    return (
-        fmtNum(sourceDay.hours[Math.floor(atMinute / 60)]![forMode], 2, tr) +
-        " MWh"
-    );
+function dayLabel(tomorrow: boolean, tr: boolean) {
+    return tomorrow ? (tr ? "Yarın" : "Tomorrow") : tr ? "Bugün" : "Today";
 }
 
 function physicsReadout(
     tr: boolean,
-    south: boolean,
+    tracker: boolean,
     eq: string,
     day: SolarDay,
-    today: SolarDay,
-    tomorrow: SolarDay,
     sun: Sun,
     minute: number,
     dark: boolean,
-    lockedTomorrow: boolean,
+    annualGain: number,
 ): string {
-    const polarNight = tr
-        ? "Güneş gün boyu ufkun altında; üretim olmaz."
-        : "The sun stays below the horizon all day, so there is no output.";
-    if (!day.samples.length) return polarNight;
+    if (!day.samples.length)
+        return tr
+            ? "Güneş gün boyu ufkun altında kaldığı için üretim yok."
+            : "The sun stays below the horizon all day, so there is no output.";
+    const fixed = tr ? `30° ${eq} sabit panel` : `Panels fixed at 30° ${eq}`;
+    const hour = day.hours[Math.floor(minute / 60)]!;
+    const diff = Math.round(hour.tracker * 100) - Math.round(hour.fixed * 100);
+    if (day.total.fixed > day.total.tracker && (dark || diff < 0)) {
+        const high = Math.round(day.high);
+        return tr
+            ? `Güneşin en yüksek açısı ${high}°. Açık havada günlük toplamda ${fixed}, yılda %${annualGain} farkla takipçi önde.`
+            : `The sun peaks at ${high}°. In clear skies, fixed panels lead for the day and trackers yield about ${annualGain}% more per year.`;
+    }
     if (dark) {
-        const ref = lockedTomorrow || minute >= 720 ? tomorrow : today;
-        if (!ref.samples.length) return polarNight;
-        const fTot = ref.hours.reduce((s, h) => s + h.fixed, 0);
-        const tTot = ref.hours.reduce((s, h) => s + h.tracker, 0);
-        if (fTot > tTot) {
+        if (tracker)
             return tr
-                ? `Takipçi gece yatay durur. Bu mevsimde 30° ${eq} sabit panel günlük toplamda daha çok üretir.`
-                : `Trackers lie flat at night. At this time of year, 30° ${eq} fixed panels produce more over the day.`;
-        }
+                ? "Takipçi gece yatay durur. Gündüz güneşe dönerek sabah ve akşam üretimini artırır."
+                : "Trackers lie flat at night and turn with the sun to capture more morning and evening light.";
         return tr
-            ? "Takipçi gece yatay durur; gündüz güneşi izleyerek sabah ve akşam üretimini artırır."
-            : "Trackers lie flat at night, then follow the sun, adding morning and evening output.";
+            ? `${fixed} gün boyu aynı açıda kalır. Takipçi sabah ve akşam daha çok ışık alır.`
+            : `${fixed} stay at the same angle. Trackers catch more morning and evening light.`;
     }
-    if (sun.altitude <= 0) {
+    if (sun.altitude <= 0)
         return tr
-            ? "Güneş ufkun altında; bu saatin üretimi gün ışığı olan bölümünden gelir."
-            : "The sun is below the horizon; this hour’s output comes from its daylit part.";
-    }
-    const altDeg = Math.max(1, Math.round(sun.altitude));
-    if (fixedIncidence(sun, south) <= 0) {
+            ? "Güneş ufkun altında. Bu saatin üretimi gün ışığı olan bölümünden gelir."
+            : "The sun is below the horizon. This hour’s output comes from its daylit part.";
+
+    if (!diff)
         return tr
-            ? `Güneş ufkun ${altDeg}° üstünde ama 30° ${eq} sabit panelin arkasında.`
-            : `The sun is ${altDeg}° up but behind the 30° ${eq} fixed panels.`;
-    }
-    const fNow = exampleMW(sun, false, south);
-    const tNow = exampleMW(sun, true, south);
-    if (fNow > tNow + 0.15) {
-        return tr
-            ? `Güneş ${altDeg}° yükseklikte: 30° ${eq} sabit panel ışığı yatay eksenli takipçiden daha dik alır.`
-            : `With the sun at ${altDeg}°, panels fixed at 30° ${eq} face it more directly than a horizontal N–S tracker.`;
-    }
-    if (tNow > fNow + 0.15) {
-        const tiltDeg = tilt(sun);
-        const ang = Math.round(Math.abs(tiltDeg));
-        const suffix = tr
-            ? `bu saatte 30° ${eq} sabit panelden fazla üretir.`
-            : `outproduces 30° ${eq} fixed panels this hour.`;
-        if (ang < 5) {
-            return tr
-                ? `Yataya yakın duran takipçi ${suffix}`
-                : `The near-flat tracker ${suffix}`;
-        }
-        const dir =
-            tiltDeg >= 0 ? (tr ? "doğuya" : "east") : tr ? "batıya" : "west";
-        return tr
-            ? `K–G eksenli takipçi ${ang}° ${dir} dönük; ${suffix}`
-            : `Tilted ${ang}° ${dir}, the N–S tracker ${suffix}`;
-    }
-    return tr
-        ? "Bu saatte sabit panel ile takipçinin üretimi birbirine yakın."
-        : "Fixed and tracking panels produce about the same this hour.";
+            ? "Bu saatte sabit panel ile takipçinin üretimi birbirine yakın."
+            : "Fixed and tracking panels produce about the same this hour.";
+    const ahead = tracker ? diff > 0 : diff < 0;
+    if (tr)
+        return tracker
+            ? `${fixed}e göre takipçi bu saatte daha ${ahead ? "fazla" : "az"} üretir.`
+            : `Takipçiye göre ${fixed} bu saatte daha ${ahead ? "fazla" : "az"} üretir.`;
+    return tracker
+        ? `Trackers produce ${ahead ? "more" : "less"} this hour than panels fixed at 30° ${eq}.`
+        : `${fixed} produce ${ahead ? "more" : "less"} this hour than trackers.`;
 }
 
-const samePlace = (a: Place, b: Place) =>
-    a.name === b.name && a.zone === b.zone;
+function useReading(
+    tr: boolean,
+    place: Place,
+    day: SolarDay,
+    dayDate: string,
+    sun: Sun,
+    tomorrow: SolarDay,
+    minute: number,
+    tracker: boolean,
+    night: boolean,
+    live: boolean,
+    scrubbingTomorrow: boolean,
+) {
+    const mode: "tracker" | "fixed" = tracker ? "tracker" : "fixed";
+    const altMode = tracker ? "fixed" : "tracker";
+    const south = place.latitude < 0;
+    const dark = isDarkHourAt(day, minute, sun);
+    const totalDay = (at: number) => (at >= 720 ? tomorrow : day);
+    const shownDay = dark ? totalDay(minute) : day;
+    const shownDate = shownDay === day ? dayDate : nextIsoDay(dayDate);
+    const year = Number(shownDate.slice(0, 4));
+    const gain = useMemo(() => annualTrackerGain(place, year), [place, year]);
 
-function CityPicker({
-    p: [id, tr, place, visitor, anchorRef, onSelect, onClose],
-}: {
-    p: readonly [
-        string,
-        boolean,
-        Place,
-        Place,
-        React.RefObject<HTMLButtonElement | null>,
-        (next: Place) => void,
-        () => void,
-    ];
-}) {
-    const panelRef = useRef<HTMLDivElement>(null);
-    const inputRef = useRef<HTMLInputElement>(null);
-    const [query, setQuery] = useState("");
-    const [provinces, setProvinces] = useState<readonly Place[]>(trQuickHubs);
-    const [loadErr, setLoadErr] = useState(false);
-    const [retry, setRetry] = useState(0);
-    const [box, setBox] = useState<
-        readonly [left: number, y: number, up: boolean, maxH: number]
-    >([16, 160, true, 360]);
-
-    useEffect(() => {
-        let active = true;
-        void loadProvinces()
-            .then((all) => {
-                if (active) {
-                    setProvinces(all);
-                    setLoadErr(false);
-                }
-            })
-            .catch(() => {
-                if (active) setLoadErr(true);
-            });
-        return () => {
-            active = false;
-        };
-    }, [retry]);
-
-    useLayoutEffect(() => {
-        const panel = panelRef.current;
-        if (panel && typeof panel.showPopover === "function") {
-            try {
-                panel.showPopover();
-            } catch {
-                // Already open.
-            }
+    function readingFor(at: number, mount = mode, position?: Sun) {
+        if (isDarkHourAt(day, at, position)) {
+            const ref = totalDay(at);
+            const prefix = dayLabel(ref === tomorrow, tr);
+            return `${prefix} ${tr ? "toplam" : "total"} ${fmtNum(ref.total[mount], 1, tr)} MWh`;
         }
-        inputRef.current?.focus({ preventScroll: true });
-        const placePanel = () => {
-            const btn = anchorRef.current;
-            if (!btn) return;
-            const r = btn.getBoundingClientRect();
-            const above = r.top - 16;
-            const below = innerHeight - r.bottom - 16;
-            const up = above >= 220 || above >= below;
-            setBox([
-                Math.max(12, Math.min(r.left, Math.max(12, innerWidth - 352))),
-                Math.max(
-                    8,
-                    Math.round(up ? innerHeight - r.top + 8 : r.bottom + 8),
-                ),
-                up,
-                Math.max(120, Math.min(396, Math.floor(up ? above : below))),
-            ]);
-        };
-        placePanel();
-        addEventListener("resize", placePanel);
-        addEventListener("scroll", placePanel, { passive: true });
-        return () => {
-            removeEventListener("resize", placePanel);
-            removeEventListener("scroll", placePanel);
-        };
-    }, [anchorRef]);
+        return fmtNum(day.hours[Math.floor(at / 60)]![mount], 2, tr) + " MWh";
+    }
+    const reading = readingFor(minute, mode, sun);
 
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                e.preventDefault();
-                onClose();
-                anchorRef.current?.focus();
-            }
-        };
-        const onDown = (e: PointerEvent) => {
-            const t = e.target as Node | null;
-            if (
-                t &&
-                !panelRef.current?.contains(t) &&
-                !anchorRef.current?.contains(t)
-            ) {
-                onClose();
-            }
-        };
-        document.addEventListener("keydown", onKey);
-        document.addEventListener("pointerdown", onDown);
-        return () => {
-            document.removeEventListener("keydown", onKey);
-            document.removeEventListener("pointerdown", onDown);
-        };
-    }, [anchorRef, onClose]);
-
-    const q = normalizeTurkishSearch(query);
-    const hubs = tr ? trQuickHubs : enSolarHubs;
-    const showVisitor =
-        !hubs.some((item) => samePlace(item, visitor)) ||
-        !samePlace(place, visitor);
-
-    const catalog = useMemo(() => {
-        if (tr) return provinces;
-        const seen = new Set<string>();
-        return [visitor, ...enSolarHubs, ...provinces].filter((item) => {
-            const k = `${item.name}|${item.zone}`;
-            if (seen.has(k)) return false;
-            seen.add(k);
-            return true;
-        });
-    }, [tr, visitor, provinces]);
-
-    const list = useMemo(
-        () =>
-            q
-                ? catalog.filter((i) =>
-                      normalizeTurkishSearch(i.name).includes(q),
-                  )
-                : catalog,
-        [catalog, q],
+    const h = Math.floor(minute / 60);
+    const time = clock(minute);
+    const hourWindow = `${clock(h * 60)}–${clock((h + 1) * 60)}`;
+    const ex = tr ? "örnek 10 MW" : "10 MW example";
+    const previewPrefix = dayLabel(day === tomorrow, tr);
+    const dateLabel = useMemo(
+        () => fmtDayMonth(shownDate, tr),
+        [shownDate, tr],
+    );
+    const total = fmtNum(day.total[mode], 1, tr);
+    const wideSummary =
+        `${dateLabel} · ${ex}, ` +
+        (night && !dark
+            ? tr
+                ? `açık havada ${total} MWh`
+                : `${total} MWh in clear sky`
+            : tr
+              ? "açık hava"
+              : "clear sky");
+    const narrowSummary =
+        dark || scrubbingTomorrow
+            ? `${live ? "10 MW" : previewPrefix} · ${time}`
+            : `${previewPrefix} · ${ex}`;
+    const equatorWord = south
+        ? tr
+            ? "kuzey"
+            : "north"
+        : tr
+          ? "güney"
+          : "south";
+    const physicsLine = physicsReadout(
+        tr,
+        tracker,
+        equatorWord,
+        shownDay,
+        sun,
+        minute,
+        dark,
+        gain,
     );
 
-    const title = tr ? "Örnek santralin ili" : "Example plant location";
-    const searchLabel = tr ? "İl ara" : "Search cities";
-
-    return (
-        <div
-            ref={panelRef}
-            id={id}
-            popover="manual"
-            role="dialog"
-            aria-label={title}
-            className={styles.pop}
-            style={{
-                left: box[0] + "px",
-                top: box[2] ? "auto" : box[1] + "px",
-                bottom: box[2] ? box[1] + "px" : "auto",
-                maxHeight: box[3] + "px",
-            }}
-        >
-            <div data-head="">
-                <strong>{title}</strong>
-                <button
-                    type="button"
-                    onClick={() => {
-                        onClose();
-                        anchorRef.current?.focus();
-                    }}
-                >
-                    {tr ? "Kapat" : "Close"}
-                </button>
-            </div>
-            <input
-                ref={inputRef}
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={searchLabel}
-                aria-label={searchLabel}
-            />
-            {loadErr && (
-                <div data-err="">
-                    <span>
-                        {tr
-                            ? "İl listesi yüklenemedi."
-                            : "Could not load city list."}
-                    </span>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            setLoadErr(false);
-                            setRetry((n) => n + 1);
-                        }}
-                    >
-                        {tr ? "Tekrar dene" : "Retry"}
-                    </button>
-                </div>
-            )}
-            {!q && (
-                <div data-hubs="">
-                    {showVisitor && (
-                        <button
-                            type="button"
-                            aria-pressed={samePlace(place, visitor)}
-                            onClick={() => onSelect(visitor)}
-                        >
-                            {visitor.name}
-                        </button>
-                    )}
-                    {hubs
-                        .filter((h) => !samePlace(h, visitor))
-                        .slice(0, 6)
-                        .map((h) => (
-                            <button
-                                key={h.name}
-                                type="button"
-                                aria-pressed={samePlace(place, h)}
-                                onClick={() => onSelect(h)}
-                            >
-                                {h.name}
-                            </button>
-                        ))}
-                </div>
-            )}
-            <div data-list="">
-                {list.length === 0 ? (
-                    <p data-empty="">
-                        {tr ? "Eşleşen il yok." : "No matching city."}
-                    </p>
-                ) : (
-                    list.map((item) => (
-                        <button
-                            key={`${item.name}-${item.zone}`}
-                            type="button"
-                            aria-pressed={samePlace(place, item)}
-                            onClick={() => onSelect(item)}
-                        >
-                            {item.name}
-                        </button>
-                    ))
-                )}
-            </div>
-        </div>
-    );
+    return {
+        mode,
+        altMode,
+        dark,
+        reading,
+        readingFor,
+        time,
+        hourWindow,
+        previewPrefix,
+        wideSummary,
+        narrowSummary,
+        equatorWord,
+        physicsLine,
+    } as const;
 }
+
+type Picker = "loading" | "failed" | typeof import("./city-picker") | null;
 
 type DayAxisCtx = readonly [
     tr: boolean,
@@ -401,7 +198,6 @@ type DayAxisCtx = readonly [
     day: SolarDay,
     dayDate: string,
     sun: Sun,
-    today: SolarDay,
     tomorrow: SolarDay,
     minute: number,
     nowMin: number,
@@ -426,7 +222,6 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
         day,
         dayDate,
         sun,
-        today,
         tomorrow,
         minute,
         nowMin,
@@ -440,26 +235,50 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
         turkey,
     ] = ctx;
 
-    const [pickerOpen, setPickerOpen] = useState(false);
+    const [picker, setPicker] = useState<Picker>(null);
+    const CityPicker = typeof picker === "object" ? picker?.default : undefined;
+    function togglePicker() {
+        if (picker && picker !== "failed") {
+            setPicker(null);
+            return;
+        }
+        setPicker("loading");
+        void import("./city-picker").then(
+            (module) => setPicker((p) => (p === "loading" ? module : p)),
+            () => setPicker((p) => (p === "loading" ? "failed" : p)),
+        );
+    }
     const pickerId = useId();
     const triggerRef = useRef<HTMLButtonElement>(null);
 
-    const mode = tracker ? "tracker" : "fixed";
-    const altMode = tracker ? "fixed" : "tracker";
-    const south = place.latitude < 0;
-    const dark = isDarkHourAt(day, minute, sun);
-    const lockedTomorrow = night && isTomorrow;
-    const reading = readingFor(
+    const scrubbingTomorrow = isTomorrow && !live && !preview;
+    const {
+        mode,
+        altMode,
+        dark,
+        reading,
+        readingFor,
+        time,
+        hourWindow,
+        previewPrefix,
+        wideSummary,
+        narrowSummary,
+        equatorWord,
+        physicsLine,
+    } = useReading(
+        tr,
+        place,
         day,
-        today,
+        dayDate,
+        sun,
         tomorrow,
         minute,
-        mode,
-        tr,
-        lockedTomorrow,
-        sun,
+        tracker,
+        night,
+        live,
+        scrubbingTomorrow,
     );
-
+    const showPreviewTime = preview || scrubbingTomorrow;
     const dragBaselineRef = useRef<string | null>(null);
     const { wash, trigger, clear, cancel } = useSettleWash();
     function triggerWash(nextReading: string, previous: string) {
@@ -468,122 +287,29 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
     }
 
     const percent = (value: number) => timelineScale(value) + "%";
-    const points = useMemo(
-        () =>
+    const curves = useMemo(() => {
+        const points = (mount: "fixed" | "tracker") =>
             svgPoints(
                 day.curve.map((v, i) => [
                     i * 5,
-                    Number(outputScale(v[mode]).toFixed(1)),
+                    Number(outputScale(v[mount]).toFixed(1)),
                 ]),
-            ),
-        [day, mode],
-    );
-    const ghostPoints = useMemo(
-        () =>
-            svgPoints(
-                day.curve.map((v, i) => [
-                    i * 5,
-                    Number(outputScale(v[altMode]).toFixed(1)),
-                ]),
-            ),
-        [day, altMode],
-    );
+            );
+        return { fixed: points("fixed"), tracker: points("tracker") };
+    }, [day]);
 
-    const [
-        time,
-        hourWindow,
-        previewPrefix,
-        wideSummary,
-        narrowSummary,
-        equatorWord,
-        marks,
-    ] = useMemo(() => {
-        const h = Math.floor(minute / 60);
-        const ex = tr ? "örnek 10 MW" : "10 MW example";
-        const prefix = isTomorrow
-            ? tr
-                ? "Yarın"
-                : "Tomorrow"
-            : tr
-              ? "Bugün"
-              : "Today";
-        const dateLabel = fmtDayMonth(dayDate, tr);
-        const total = fmtNum(
-            day.hours.reduce((s, v) => s + v[mode], 0),
-            1,
-            tr,
-        );
-        const wide =
-            night && !dark
-                ? `${dateLabel} · ${ex}, ` +
-                  (tr
-                      ? `açık havada ${total} MWh`
-                      : `${total} MWh in clear sky`)
-                : `${dateLabel} · ${ex}, ` + (tr ? "açık hava" : "clear sky");
-        return [
-            clock(minute),
-            `${clock(h * 60)}–${clock((h + 1) * 60)}`,
-            prefix,
-            wide,
-            night ? `${prefix} · ${ex}` : wide,
-            south ? (tr ? "kuzey" : "north") : tr ? "güney" : "south",
-            turkey
-                ? ([
-                      [750, "12:30 " + (tr ? "teklif" : "bid")],
-                      [930, "15:30 " + (tr ? "KGÜP" : "schedule")],
-                  ] as const)
-                : [],
-        ] as const;
-    }, [
-        tr,
-        south,
-        day,
-        dayDate,
-        mode,
-        minute,
-        night,
-        dark,
-        isTomorrow,
-        turkey,
-    ]);
-
-    const physicsLine = useMemo(
-        () =>
-            physicsReadout(
-                tr,
-                south,
-                equatorWord,
-                day,
-                today,
-                tomorrow,
-                sun,
-                minute,
-                dark,
-                lockedTomorrow,
-            ),
-        [
-            tr,
-            south,
-            equatorWord,
-            day,
-            today,
-            tomorrow,
-            sun,
-            minute,
-            dark,
-            lockedTomorrow,
-        ],
-    );
-
+    const marks = turkey
+        ? ([
+              [750, "12:30 " + (tr ? "teklif" : "bid")],
+              [930, "15:30 " + (tr ? "KGÜP" : "schedule")],
+          ] as const)
+        : [];
     const hasSunTimes = day.rise > 0 && day.set < 1439;
 
     function handleCommit(value: number, via: CommitSource) {
         const snapped = via === "pointer" ? softSnapGate(value, turkey) : value;
         if (snapped !== value) seek(snapped);
-        triggerWash(
-            readingFor(day, today, tomorrow, snapped, mode, tr, lockedTomorrow),
-            dragBaselineRef.current ?? reading,
-        );
+        triggerWash(readingFor(snapped), dragBaselineRef.current ?? reading);
     }
 
     return (
@@ -594,11 +320,21 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                         ref={triggerRef}
                         type="button"
                         data-place=""
-                        aria-expanded={pickerOpen}
-                        aria-controls={pickerOpen ? pickerId : undefined}
-                        onClick={() => setPickerOpen((o) => !o)}
+                        aria-expanded={!!CityPicker}
+                        aria-busy={picker === "loading"}
+                        aria-controls={CityPicker ? pickerId : undefined}
+                        onClick={togglePicker}
+                        onBlur={() => {
+                            if (picker === "loading") setPicker(null);
+                        }}
                     >
-                        <span>{place.name}</span>
+                        <span>
+                            {picker === "failed"
+                                ? tr
+                                    ? "Tekrar dene"
+                                    : "Retry"
+                                : place.name}
+                        </span>
                         <span aria-hidden="true">▾</span>
                     </button>
                     {provErr && onRetryProv && (
@@ -610,7 +346,7 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                             {tr ? "Tekrar dene" : "Retry"}
                         </button>
                     )}
-                    {preview ? (
+                    {showPreviewTime ? (
                         <b data-tag="">
                             {previewPrefix} · {time}
                         </b>
@@ -623,41 +359,19 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                         data-moon={night ? "" : undefined}
                         aria-pressed={live}
                         onClick={() => {
-                            const nextTarget =
-                                night && live
-                                    ? readingFor(
-                                          isTomorrow ? tomorrow : today,
-                                          today,
-                                          tomorrow,
-                                          720,
-                                          mode,
-                                          tr,
-                                          lockedTomorrow,
-                                      )
-                                    : readingFor(
-                                          day,
-                                          today,
-                                          tomorrow,
-                                          nowMin,
-                                          mode,
-                                          tr,
-                                          lockedTomorrow,
-                                      );
+                            const nextTarget = readingFor(
+                                night && live ? 720 : nowMin,
+                            );
                             seek(null);
                             triggerWash(nextTarget, reading);
                         }}
                     >
                         {tr ? "Şimdi" : "Now"}
-                        {night &&
-                            (live ? (
-                                <span data-wide=""> {clock(nowMin)}</span>
-                            ) : (
-                                ` ${clock(nowMin)}`
-                            ))}
+                        {night && <span data-wide=""> {clock(nowMin)}</span>}
                         {night && <span aria-hidden="true"> ☾</span>}
                     </button>
                 </div>
-                {pickerOpen && (
+                {CityPicker && (
                     <CityPicker
                         p={[
                             pickerId,
@@ -667,11 +381,11 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                             triggerRef,
                             (next) => {
                                 onPlace(next);
-                                setPickerOpen(false);
+                                setPicker(null);
                                 triggerRef.current?.focus();
                                 trigger();
                             },
-                            () => setPickerOpen(false),
+                            () => setPicker(null),
                         ]}
                     />
                 )}
@@ -719,11 +433,11 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                         >
                             <polyline
                                 data-ghost-curve={altMode}
-                                points={ghostPoints}
+                                points={curves[altMode]}
                             />
                             <polyline
                                 data-active-curve={mode}
-                                points={"0,100 " + points + " 1440,100"}
+                                points={"0,100 " + curves[mode] + " 1440,100"}
                             />
                         </svg>
                         {marks.map(([t]) => (
@@ -762,7 +476,9 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                         max={1439}
                         value={minute}
                         valueText={
-                            (preview ? `${previewPrefix} ${time}` : time) +
+                            (showPreviewTime
+                                ? `${previewPrefix} ${time}`
+                                : time) +
                             ", " +
                             reading
                         }
@@ -784,14 +500,8 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                 </div>
                 <div className={styles.out}>
                     <small data-solar-summary="">
-                        {wideSummary === narrowSummary ? (
-                            wideSummary
-                        ) : (
-                            <>
-                                <span data-wide="">{wideSummary}</span>
-                                <span data-narrow="">{narrowSummary}</span>
-                            </>
-                        )}
+                        <span data-wide="">{wideSummary}</span>
+                        <span data-narrow="">{narrowSummary}</span>
                     </small>
                     <strong className="solar-figure-wrap">
                         <SettleWash wash={wash} onClear={clear} />
@@ -807,7 +517,7 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                     )}
                 </div>
                 <div className={styles.mnt} data-solar-mount="">
-                    {[false, true].map((value) => (
+                    {[true, false].map((value) => (
                         <button
                             type="button"
                             key={String(value)}
@@ -816,13 +526,8 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                                 setTracker(value);
                                 triggerWash(
                                     readingFor(
-                                        day,
-                                        today,
-                                        tomorrow,
                                         minute,
                                         value ? "tracker" : "fixed",
-                                        tr,
-                                        lockedTomorrow,
                                         sun,
                                     ),
                                     reading,
