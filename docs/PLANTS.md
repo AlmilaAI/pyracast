@@ -51,6 +51,7 @@ The person who enters an outage is often not the one who files the plan: name wh
 - Ask only what the kind of plant needs. Commercial facts form a step the engineer can leave to the office.
 - An outage names its cause from a choice, counts affected stations and records an expected end, which the fault notice needs. For a partial return, ask site operations to check station or inverter records for what returned and give the expected return of the rest.
 - A peak alone cannot settle panel MW or meter scale: below clipping, twice the DC and half the fitted factor yield the same output. Check whether storage or another generator shares the meter before attributing readings to panels.
+- A zero-MWe ministry acceptance can accompany another inverter or a panel change; require the [signed equipment schedule](https://birlesimgrupenerji.com/files/yatirimci_iliskileri/halka_arz/izahname_ekleri/ek_8_glbahar_ges_deerleme_raporu_2022_zel_439.pdf#page=43) before assigning the event type. An [EPDK project return](https://www.epdk.gov.tr/Detay/Icerik/3-0-86/elektriklisans-islemleri) records status at reporting time and cannot date first delivery.
 
 ## Limits and units
 - The site engineer confirms the maximum left at the connection and the lifting time, and informs
