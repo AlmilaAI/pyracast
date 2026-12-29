@@ -10,6 +10,7 @@ import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import { formatDay, plantDay } from "../src/lib/format/time";
 import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
+import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
 import { methodologyPath } from "../src/lib/methodology-metadata";
 import {
@@ -115,6 +116,7 @@ test("every link between public pages has a target", async ({ page }) => {
         ),
         eu15Path,
         methodologyPath,
+        clippingLabPath,
         ...pages.map(({ path }) => path),
     ];
     const idsOf = new Map<string, string[]>();
