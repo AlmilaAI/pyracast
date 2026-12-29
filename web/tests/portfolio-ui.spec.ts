@@ -1110,3 +1110,348 @@ test("updates Istanbul date bounds across midnight and flips expired tokens live
         "pyracast-w1-sunfield-2027-01-08-portfolio.csv",
     );
 });
+
+test("decodes UTF-8 Content-Disposition filenames, handles missing clipboard API, and clears copy feedback after timeout", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date(NOW_ISO) });
+    await installMockClipboard(page, false);
+    const account = await mockApi(page);
+    account.current = accountWith({ language_preference: "en" });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "en" },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Güneş Enerji", role: "admin" }),
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    id: 11,
+                    name: "Antalya GES",
+                    status: "approved",
+                    plant: { ...plant, id: 21, name: "Antalya GES 1" },
+                },
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/feed-tokens/", (route) =>
+        route.fulfill({ json: { tokens: [] } }),
+    );
+    await page.route("**/api/tenants/1/portfolio.csv**", (route) =>
+        route.fulfill({
+            status: 200,
+            headers: {
+                "Content-Type": "text/csv; charset=utf-8",
+                "Content-Disposition":
+                    "attachment; filename*=UTF-8''pyracast-w1-g%C3%BCne%C5%9F-2027-01-06-portfolio.csv",
+            },
+            body: Buffer.from("\ufeffdelivery_date,start_time\r\n"),
+        }),
+    );
+    await page.route("**/api/tenants/1/portfolio.xlsx**", (route) =>
+        route.fulfill({
+            status: 200,
+            headers: { "Content-Type": XLSX_MIME },
+            body: Buffer.from("PK\x03\x04fake-xlsx-content"),
+        }),
+    );
+
+    await page.goto("/app/w/1/");
+    const panel = await openPortfolioPanel(page);
+
+    // RFC 5987 UTF-8 filename* decoded cleanly.
+    const csvDownload = page.waitForEvent("download");
+    await panel.locator('[data-portfolio-download="csv"]').click();
+    expect((await csvDownload).suggestedFilename()).toBe(
+        "pyracast-w1-güneş-2027-01-06-portfolio.csv",
+    );
+
+    // Missing Content-Disposition falls back cleanly.
+    const xlsxDownload = page.waitForEvent("download");
+    await panel.locator('[data-portfolio-download="xlsx"]').click();
+    expect((await xlsxDownload).suggestedFilename()).toBe(
+        `pyracast-w1-${TOMORROW}-portfolio.xlsx`,
+    );
+
+    // Repeated copy triggers deduplicated announcement and clears after 2.5s timeout.
+    const copyBtn = panel.locator('[data-copy-control="panel-url"]');
+    const copyStatus = panel.locator('[data-copy-status="panel-url"]');
+    await copyBtn.click();
+    await expect(copyStatus).toHaveText("Copied");
+    await copyBtn.click();
+    await expect(copyStatus).toContainText("Copied");
+    await page.clock.fastForward(3_000);
+    await expect(copyStatus).toHaveText("");
+
+    // Missing navigator.clipboard API reports copy failure cleanly.
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: undefined,
+        });
+    });
+    await copyBtn.click();
+    await expect(copyStatus).toHaveText("Copy failed");
+});
+
+test("handles token field errors, Retry-After header, feed_token_revoked, Cancel button, step-up on rotate/revoke, and session_ended 401", async ({
+    page,
+}) => {
+    const account = await setupPortfolioPage(page, { language: "en" });
+
+    let tokens: FeedToken[] = [
+        makeToken({ id: 801, name: "Desk Alpha", generation: 1 }),
+        makeToken({ id: 802, name: "Desk Beta", generation: 1 }),
+    ];
+    let postMode: "field_error" | "header_429" | "session_ended" =
+        "field_error";
+    let rotate801Mode: "revoked_400" | "step_up" = "revoked_400";
+    let revoke802Mode: "error_500" | "step_up" = "error_500";
+    let reauthenticated = false;
+    let sessionReads = 0;
+
+    await page.route("**/api/session/", (route) => {
+        sessionReads += 1;
+        return route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "en" },
+        });
+    });
+
+    await page.route("**/api/tenants/1/feed-tokens/", (route) => {
+        if (route.request().method() === "GET") {
+            return route.fulfill({ json: { tokens } });
+        }
+        if (postMode === "field_error") {
+            return route.fulfill({
+                status: 400,
+                json: errorBody("invalid_request", "Fix the name.", {
+                    fields: {
+                        name: "Name contains unsupported characters.",
+                    },
+                }),
+            });
+        }
+        if (postMode === "header_429") {
+            return route.fulfill({
+                status: 429,
+                headers: { "Retry-After": "25" },
+                json: errorBody("throttled", "Too many requests."),
+            });
+        }
+        return route.fulfill({
+            status: 401,
+            json: errorBody("session_ended", "Your session ended."),
+        });
+    });
+
+    await page.route("**/api/tenants/1/feed-tokens/801/rotate/", (route) => {
+        if (rotate801Mode === "revoked_400") {
+            tokens = tokens.map((item) =>
+                item.id === 801 ? { ...item, revoked_at: NOW_ISO } : item,
+            );
+            return route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "feed_token_revoked",
+                    "This token is already revoked.",
+                ),
+            });
+        }
+        return route.fulfill({
+            status: 404,
+            json: errorBody("not_found", "Missing"),
+        });
+    });
+
+    await page.route("**/api/tenants/1/feed-tokens/802/rotate/", (route) => {
+        if (!reauthenticated) {
+            return route.fulfill({
+                status: 401,
+                json: {
+                    status: 401,
+                    data: { flows: [{ id: "reauthenticate" }] },
+                    meta: { is_authenticated: true },
+                    errors: [
+                        {
+                            code: "reauthentication_required",
+                            message: "Confirm your password to continue.",
+                        },
+                    ],
+                },
+            });
+        }
+        const rotated: Schemas["FeedTokenSecretOutput"] = {
+            ...tokens.find((item) => item.id === 802)!,
+            generation: 2,
+            rotated_at: NOW_ISO,
+            token: ROTATED_SECRET,
+        };
+        tokens = tokens.map((item) =>
+            item.id === 802
+                ? ({ ...rotated, token: undefined } as unknown as FeedToken)
+                : item,
+        );
+        return route.fulfill({ status: 200, json: rotated });
+    });
+
+    await page.route("**/api/tenants/1/feed-tokens/802/", (route) => {
+        if (revoke802Mode === "error_500") {
+            return route.fulfill({
+                status: 500,
+                json: errorBody("server_error", "Temporary database error."),
+            });
+        }
+        if (!reauthenticated) {
+            return route.fulfill({
+                status: 401,
+                json: {
+                    status: 401,
+                    data: { flows: [{ id: "reauthenticate" }] },
+                    meta: { is_authenticated: true },
+                    errors: [
+                        {
+                            code: "reauthentication_required",
+                            message: "Confirm your password to continue.",
+                        },
+                    ],
+                },
+            });
+        }
+        tokens = tokens.map((item) =>
+            item.id === 802 ? { ...item, revoked_at: NOW_ISO } : item,
+        );
+        return route.fulfill({ status: 204 });
+    });
+
+    await page.route("**/api/auth/browser/v1/auth/reauthenticate", (route) => {
+        reauthenticated = true;
+        return route.fulfill({
+            status: 200,
+            json: { status: 200, meta: { is_authenticated: true }, data: {} },
+        });
+    });
+
+    await page.goto("/app/w/1/");
+    const panel = await openPortfolioPanel(page);
+    const nameInput = panel.getByLabel("Token name", { exact: true });
+
+    // 1) Server field error on name focuses input and shows inline error.
+    await nameInput.fill("Bad Name");
+    await panel.locator("[data-feed-create-btn]").click();
+    await expect(panel.locator("[data-token-name-error]")).toContainText(
+        "Name contains unsupported characters.",
+    );
+    await expect(nameInput).toBeFocused();
+
+    // 2) HTTP Retry-After header (without JSON retry_after) displays retry seconds.
+    postMode = "header_429";
+    await nameInput.fill("Desk Gamma");
+    await panel.locator("[data-feed-create-btn]").click();
+    await expect(panel.locator("[data-feed-action-error]")).toContainText(
+        "Too many requests. Try again in 25 s.",
+    );
+
+    // 3) Clicking Cancel button in ConfirmTokenDialog closes dialog and restores focus.
+    const rotateAlpha = panel.getByRole("button", {
+        name: "Rotate Desk Alpha",
+        exact: true,
+    });
+    await rotateAlpha.click();
+    const rotateDialog = page.locator(
+        'dialog[data-feed-confirm-dialog="rotate"]',
+    );
+    await rotateDialog
+        .getByRole("button", { name: "Cancel", exact: true })
+        .click();
+    await expect(rotateDialog).toBeHidden();
+    await expect(rotateAlpha).toBeFocused();
+
+    // 4) 400 feed_token_revoked refreshes token list to Revoked and shows server message.
+    await rotateAlpha.click();
+    await rotateDialog
+        .getByRole("button", { name: "Rotate", exact: true })
+        .click();
+    await expect(panel.locator("[data-feed-action-error]")).toContainText(
+        "This token is already revoked.",
+    );
+    await expect(panel.locator('[data-feed-token="801"]')).toHaveAttribute(
+        "data-token-status",
+        "revoked",
+    );
+
+    // 5) Step-up 401 on Rotate resumes automatically after password confirmation.
+    rotate801Mode = "step_up";
+    await panel
+        .getByRole("button", { name: "Rotate Desk Beta", exact: true })
+        .click();
+    await page
+        .locator('dialog[data-feed-confirm-dialog="rotate"]')
+        .getByRole("button", { name: "Rotate", exact: true })
+        .click();
+    const stepUpRegion = panel.locator("[data-feed-step-up]");
+    await expect(stepUpRegion).toBeVisible();
+    await stepUpRegion
+        .getByLabel("Current password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await stepUpRegion
+        .getByRole("button", { name: "Confirm password", exact: true })
+        .click();
+    const secretDialog = page.locator("dialog[data-feed-secret-dialog]");
+    await expect(secretDialog).toBeVisible();
+    await secretDialog
+        .getByRole("button", { name: "Done", exact: true })
+        .click();
+    await expect(secretDialog).toBeHidden();
+
+    // 6) 500 error on Revoke shows server message cleanly.
+    await panel
+        .getByRole("button", { name: "Revoke Desk Beta", exact: true })
+        .click();
+    await page
+        .locator('dialog[data-feed-confirm-dialog="revoke"]')
+        .getByRole("button", { name: "Revoke", exact: true })
+        .click();
+    await expect(panel.locator("[data-feed-action-error]")).toContainText(
+        "Temporary database error.",
+    );
+
+    // 7) Step-up 401 on Revoke resumes automatically after password confirmation.
+    revoke802Mode = "step_up";
+    reauthenticated = false;
+    await panel
+        .getByRole("button", { name: "Revoke Desk Beta", exact: true })
+        .click();
+    await page
+        .locator('dialog[data-feed-confirm-dialog="revoke"]')
+        .getByRole("button", { name: "Revoke", exact: true })
+        .click();
+    await expect(stepUpRegion).toBeVisible();
+    await stepUpRegion
+        .getByLabel("Current password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await stepUpRegion
+        .getByRole("button", { name: "Confirm password", exact: true })
+        .click();
+    await expect(panel.locator("[data-feed-revoked-notice]")).toContainText(
+        "Token Desk Beta was revoked.",
+    );
+
+    // 8) Non-step-up 401 session_ended triggers a fresh /api/session/ read.
+    const readsBefore = sessionReads;
+    postMode = "session_ended";
+    await nameInput.fill("Desk Delta");
+    await panel.locator("[data-feed-create-btn]").click();
+    await expect.poll(() => sessionReads).toBeGreaterThan(readsBefore);
+    await expect(panel.locator("[data-feed-action-error]")).toContainText(
+        "Your session ended.",
+    );
+});

@@ -735,7 +735,8 @@ function FeedTokensSection({
         if (error instanceof ApiError) {
             if (error.fields.name) {
                 setNameError(error.fields.name);
-                nameInputRef.current?.focus();
+                openerRef.current = nameInputRef.current;
+                setFocusRestoreTick((tick) => tick + 1);
                 return;
             }
             const needsRefresh =
