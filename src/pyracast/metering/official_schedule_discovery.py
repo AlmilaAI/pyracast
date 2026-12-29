@@ -11,10 +11,17 @@ from django.utils import timezone
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, log_failure
+from pyracast.background.failures import BACK_OFF, log_failure, log_retry, log_yield
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
-from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
+from pyracast.epias import (
+    CREDENTIALS_MISSING,
+    CREDENTIALS_REJECTED,
+    TIMEZONE,
+    EpiasCredentialsError,
+    EpiasError,
+    response_changed,
+)
 from pyracast.metering import official_schedules
 from pyracast.metering.market_admission import (
     claim_schedule,
@@ -58,6 +65,12 @@ class DiscoveryLease:
     revision: int
     token: UUID
     repair: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _FinishResult:
+    succeeded: bool
+    deferred: bool = False
 
 
 def _revisions() -> QuerySet[EpiasConnectionRevision]:
@@ -216,19 +229,19 @@ def _leased_job(lease: DiscoveryLease, now: datetime) -> ScheduleDiscoveryJob | 
 
 def _finish(
     lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
-) -> bool:
+) -> _FinishResult:
     if not finish_permit(lease.token, now, error):
-        return False
+        return _FinishResult(False)
     return _finish_private(lease, now, error=error, verified=verified)
 
 
 @transaction.atomic
 def _finish_private(
     lease: DiscoveryLease, now: datetime, *, verified: bool, error: Exception | None
-) -> bool:
+) -> _FinishResult:
     job = _leased_job(lease, now)
     if job is None:
-        return False
+        return _FinishResult(False)
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
     job.attempts -= int(rate_limited)
@@ -242,10 +255,10 @@ def _finish_private(
             )
             reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
         _save_outcome(job, EpiasJobStatus.SUPERSEDED, reason)
-        return False
+        return _FinishResult(False)
     if verified:
         _save_outcome(job, EpiasJobStatus.SUCCEEDED)
-        return True
+        return _FinishResult(True)
     if isinstance(error, EpiasCredentialsError):
         job.attempts -= 1
         job.available_at = now + BACK_OFF
@@ -253,7 +266,7 @@ def _finish_private(
         _save_outcome(
             job, EpiasJobStatus.PENDING, OfficialScheduleDiscoveryError.CREDENTIALS_UNAVAILABLE
         )
-        return False
+        return _FinishResult(False)
     reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
     if isinstance(error, EpiasError):
         if str(error) == UNMATCHED:
@@ -261,7 +274,7 @@ def _finish_private(
             job.dispatched_at = None
             job.attempts = 0
             _save_outcome(job, EpiasJobStatus.PENDING, OfficialScheduleDiscoveryError.UNMATCHED)
-            return False
+            return _FinishResult(False)
         identities = {
             "epias_schedule_discovery_ambiguous": OfficialScheduleDiscoveryError.AMBIGUOUS,
             "epias_schedule_unit_scope_overlap": OfficialScheduleDiscoveryError.AMBIGUOUS,
@@ -274,9 +287,25 @@ def _finish_private(
             now, job.attempts, job.provider_pause_until, minimum=DISCOVERY_RETRY
         )
         _save_outcome(job, EpiasJobStatus.PENDING, reason)
+        return _FinishResult(False, deferred=True)
+    _fail(job, now, reason)
+    return _FinishResult(False)
+
+
+def _log_discovery_failure(job_id: int, error: Exception, *, deferred: bool) -> None:
+    if (
+        deferred
+        and type(error) is EpiasError
+        and error.retryable
+        and not response_changed(error)
+        and str(error) not in (CREDENTIALS_MISSING, CREDENTIALS_REJECTED)
+    ):
+        if str(error) == "market_account_unavailable":
+            log_yield(logger, "official_schedule_discovery_failed", error, job=job_id)
+        else:
+            log_retry(logger, "official_schedule_discovery_failed", error, job=job_id)
     else:
-        _fail(job, now, reason)
-    return False
+        log_failure(logger, "official_schedule_discovery_failed", error, job=job_id)
 
 
 def run_official_schedule_discovery(
@@ -328,9 +357,10 @@ def run_official_schedule_discovery(
             )
     except Exception as failed:
         error = failed
-        if not isinstance(failed, EpiasError) or str(failed) != UNMATCHED:
-            log_failure(logger, "official_schedule_discovery_failed", failed, job=job_id)
-    return _finish(lease, clock.now(), verified=verified, error=error)
+    result = _finish(lease, clock.now(), verified=verified, error=error)
+    if error is not None and (not isinstance(error, EpiasError) or str(error) != UNMATCHED):
+        _log_discovery_failure(job_id, error, deferred=result.deferred)
+    return result.succeeded
 
 
 def deliver_official_schedule_discovery(

@@ -67,15 +67,6 @@ except RuntimeError as error:
     log_response("%s: %s", "Internal Server Error", request.path, response=response,
                  request=request, exception=error)
 """,
-    "api error log": DJANGO
-    + REQUEST
-    + r"""
-from pyracast.api.errors import log_server_error
-try:
-    raise RuntimeError("no plant at " + request.path)
-except RuntimeError as error:
-    log_server_error(request, "plants", error)
-""",
     "library logger": DJANGO
     + r"""
 import logging
@@ -221,6 +212,28 @@ def test_a_record_starts_one_line_whatever_line_break_its_text_carries(
     writer: str, security_line: str
 ) -> None:
     assert assert_one_line_start(WRITERS[writer], security_line) == ""
+
+
+def test_api_error_log_emits_a_single_line_without_raw_error_text(security_line: str) -> None:
+    script = (
+        DJANGO
+        + REQUEST
+        + r"""
+from pyracast.api.errors import log_server_error
+try:
+    raise RuntimeError("no plant at " + request.path)
+except RuntimeError as error:
+    log_server_error(request, "plants", error)
+"""
+    )
+    stdout, stderr = container_output(script, security_line)
+
+    assert stdout == ""
+    assert counted(stdout, stderr) == []
+    assert len(stderr.splitlines()) == 1
+    assert CONTINUATION not in stderr
+    assert "no plant at" not in stderr
+    assert "error_type=RuntimeError" in stderr
 
 
 @pytest.mark.parametrize("writer", GUNICORN_WRITERS)
