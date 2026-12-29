@@ -1061,7 +1061,8 @@ def test_daylight_cache_eviction_validation_and_night_gap_branches(
     site = Site(39.0, 35.0, 1000.0)
     zone = "Europe/Istanbul"
 
-    # Empty day list returns empty dict without touching SPA.
+    # Empty day list returns empty dict without touching SPA in both direct and cached helpers.
+    assert daylight_by_day(site, (), zone, calculate=direct_daylight_starts) == {}
     assert cached_daylight_by_day(site, (), zone) == {}
 
     # Non-finite coordinates/altitude bypass cache and raise the standard sun_path ValueError.
@@ -1568,4 +1569,13 @@ def test_history_refusal_validates_lag_and_inputs_before_zero_threshold_early_re
 
     sel = select_weather(plant, slot, first, rows, as_of=slot, target_days=target)
     assert sel.first_history_day == first
-    assert sel.digest(zone, up_to=date(2026, 6, 4)) == sel.digest(zone, up_to=date(2026, 6, 4))
+    assert rows[0].missing(()) == ()
+    assert rows[0].complete(frozenset()) is True
+    first_digest = sel.digest(zone, up_to=date(2026, 6, 4))
+    cached_digest = sel.digest(zone, up_to=date(2026, 6, 4))
+    fresh_digest = select_weather(plant, slot, first, rows, as_of=slot, target_days=target).digest(
+        zone, up_to=date(2026, 6, 4)
+    )
+    assert len(first_digest) == 64
+    assert first_digest == fresh_digest
+    assert cached_digest == fresh_digest
