@@ -708,6 +708,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/filed-plan/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_filed_plan_retrieve"];
+        put?: never;
+        post: operations["tenants_regions_plants_filed_plan_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/filed-plan/retract/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_filed_plan_retract_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/": {
         parameters: {
             query?: never;
@@ -1860,6 +1892,14 @@ export interface components {
             code: string;
             message: string;
         };
+        CopiedFigureInput: {
+            /** Format: int64 */
+            forecast_id: number;
+            figure_stamp: string;
+            /** Format: date-time */
+            copied_at: string;
+            copied_from_trial: boolean;
+        };
         /**
          * @description * `plant_stopped` - plant_stopped
          *     * `stations_out` - stations_out
@@ -2121,6 +2161,7 @@ export interface components {
          *     * `idempotency_key_reused` - Idempotency Key Reused
          *     * `pending_request_limit` - Pending Request Limit
          *     * `production_revision_changed` - Production Revision Changed
+         *     * `filed_plan_conflict` - Filed Plan Conflict
          *     * `production_plan_conflict` - Production Plan Conflict
          *     * `request_already_closed` - Request Already Closed
          *     * `request_conflict` - Request Conflict
@@ -2214,6 +2255,7 @@ export interface components {
             | "idempotency_key_reused"
             | "pending_request_limit"
             | "production_revision_changed"
+            | "filed_plan_conflict"
             | "production_plan_conflict"
             | "request_already_closed"
             | "request_conflict"
@@ -2336,6 +2378,99 @@ export interface components {
         FeedTokensOutput: {
             tokens: components["schemas"]["FeedTokenOutput"][];
         };
+        FiledHourInput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: decimal */
+            energy_mwh: string;
+        };
+        FiledHourOutput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: double */
+            energy_mwh: number;
+        };
+        /**
+         * @description * `copied_forecast` - Copied forecast confirmed
+         *     * `entered_values` - Entered values confirmed
+         *     * `retracted` - Confirmation retracted
+         * @enum {string}
+         */
+        FiledPlanActionEnum: "copied_forecast" | "entered_values" | "retracted";
+        FiledPlanConfirmInput: {
+            /** Format: date */
+            target_date: string;
+            action: components["schemas"]["FiledPlanConfirmInputActionEnum"];
+            expected_revision: number | null;
+            /** Format: date-time */
+            declared_filed_at?: string | null;
+            hours: components["schemas"]["FiledHourInput"][];
+            copied_figure?: components["schemas"]["CopiedFigureInput"] | null;
+        };
+        /**
+         * @description * `copied_forecast` - copied_forecast
+         *     * `entered_values` - entered_values
+         * @enum {string}
+         */
+        FiledPlanConfirmInputActionEnum: "copied_forecast" | "entered_values";
+        FiledPlanConflictOutput: {
+            code: components["schemas"]["ErrorCode"];
+            message: string;
+            current: components["schemas"]["FiledPlanStatusOutput"];
+        };
+        /**
+         * @description * `first_kgup` - First KGÜP
+         * @enum {string}
+         */
+        FiledPlanKindEnum: "first_kgup";
+        FiledPlanRetractInput: {
+            /** Format: date */
+            target_date: string;
+            expected_revision: number;
+        };
+        FiledPlanStatusOutput: {
+            /** Format: date */
+            target_date: string;
+            status: components["schemas"]["FiledPlanStatusOutputStatusEnum"];
+            outcome:
+                | (
+                      | components["schemas"]["OutcomeEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            revision: number;
+            action:
+                | (
+                      | components["schemas"]["FiledPlanActionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            measurement_basis:
+                | (
+                      | components["schemas"]["MeasurementBasisEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: double */
+            total_mwh: number | null;
+            /** Format: date-time */
+            recorded_at: string | null;
+            /** Format: date-time */
+            declared_filed_at: string | null;
+            readonly recorded_by: string | null;
+            /** @default false */
+            copied_from_trial?: boolean;
+            hours: components["schemas"]["FiledHourOutput"][];
+        };
+        /**
+         * @description * `none` - none
+         *     * `confirmed` - confirmed
+         *     * `retracted` - retracted
+         * @enum {string}
+         */
+        FiledPlanStatusOutputStatusEnum: "none" | "confirmed" | "retracted";
         /**
          * @description * `plant` - plant
          *     * `aggregator` - aggregator
@@ -3680,6 +3815,14 @@ export interface components {
          * @enum {string}
          */
         OutageScenarioStatusEnum: "estimated" | "planned" | "unknown_impact";
+        /**
+         * @description * `recorded` - recorded
+         *     * `revised` - revised
+         *     * `retracted` - retracted
+         *     * `unchanged` - unchanged
+         * @enum {string}
+         */
+        OutcomeEnum: "recorded" | "revised" | "retracted" | "unchanged";
         PaginatedChangeRequestSummaryOutputList: {
             /** @example 123 */
             count: number;
@@ -9226,6 +9369,281 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_filed_plan_retrieve: {
+        parameters: {
+            query: {
+                date: string;
+            };
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiledPlanStatusOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_filed_plan_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiledPlanConfirmInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiledPlanStatusOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiledPlanConflictOutput"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_filed_plan_retract_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiledPlanRetractInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiledPlanStatusOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiledPlanConflictOutput"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -163,6 +163,7 @@ KEPT = {
     "plants.ProductionImportJob.actor": HISTORY,
     "plants.ProductionImport.imported_by": HISTORY,
     "plants.ProductionObservation.recorded_by": HISTORY,
+    "plants.FiledPlanConfirmation.recorded_by": HISTORY,
     "plants.PlantProductionPlan.recorded_by": HISTORY,
     "plants.PlantProductionPlanHour.cost_recorded_by": HISTORY,
     "plants.PlantEvent.actor": HISTORY,
@@ -526,6 +527,9 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
     OfficialScheduleMapping.objects.create(
         plant=seed.plant, starts_on=NOW.date(), configured_by=person
     )
+    from tests.support.filed_plans import record_for
+
+    confirmation = record_for(seed.plant, person)
     plan = PlantProductionPlan.objects.create(
         plant=seed.plant,
         target_date=NOW.date(),
@@ -604,6 +608,9 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "notifications_reminderrecipient.key",
     ]
     assert bystanders_left() == seed.bystanders
+    confirmation.refresh_from_db()
+    assert confirmation.hours.count() == 24
+    assert confirmation.recorded_by.username == f"erased-{person.pk}"
     after = pointing_at(person)
     assert {relation: after[relation] for relation in ERASED} == dict.fromkeys(ERASED, 0)
     assert {relation: after[relation] for relation in KEPT} == {
@@ -625,6 +632,7 @@ def test_erasure_leaves_no_personal_data_and_keeps_the_history_that_points_at_th
         "plants.PlantEvent.actor",
         "plants.PlantMethodFacts.actor",
         "metering.OfficialScheduleMapping.configured_by",
+        "plants.FiledPlanConfirmation.recorded_by",
         "plants.PlantProductionPlan.recorded_by",
         "plants.PlantProductionPlanHour.cost_recorded_by",
         "plants.PlantSubmission.submitted_by",

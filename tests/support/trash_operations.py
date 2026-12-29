@@ -76,6 +76,8 @@ PURGED = frozenset(
         "plants.PlantConfiguration",
         "plants.PlantEvent",
         "plants.PlantMethodFacts",
+        "plants.FiledPlanConfirmation",
+        "plants.FiledPlanConfirmationHour",
         "plants.PlantProductionPlan",
         "plants.PlantProductionPlanHour",
         "plants.PlantRegime",

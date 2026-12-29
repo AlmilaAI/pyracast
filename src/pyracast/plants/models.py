@@ -22,6 +22,7 @@ from pyracast.db import (
     lease_check,
     provenance_check,
 )
+from pyracast.eic import EIC_PATTERN
 from pyracast.energy import ENERGY_MAX_MWH
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -1738,5 +1739,161 @@ class PlantRegimeEvidence(models.Model):
             choices_check("kind", RegimeEvidenceKind),
             models.CheckConstraint(
                 condition=~Q(reference__regex=r"^\s*$"), name="plantregimeevidence_reference_chk"
+            ),
+        )
+
+
+class FiledPlanKind(models.TextChoices):
+    FIRST_KGUP = "first_kgup", "First KGÜP"
+
+
+class FiledPlanAction(models.TextChoices):
+    COPIED_FORECAST = "copied_forecast", "Copied forecast confirmed"
+    ENTERED_VALUES = "entered_values", "Entered values confirmed"
+    RETRACTED = "retracted", "Confirmation retracted"
+
+
+class FiledPlanConfirmation(models.Model):
+    plant = models.ForeignKey(
+        Plant, on_delete=models.PROTECT, related_name="filed_plan_confirmations"
+    )
+    configuration = models.ForeignKey(
+        PlantConfiguration, on_delete=models.PROTECT, related_name="+"
+    )
+    target_date = models.DateField()
+    filing_kind = models.CharField(
+        max_length=16, choices=FiledPlanKind, default=FiledPlanKind.FIRST_KGUP
+    )
+    revision = models.PositiveIntegerField()
+    supersedes = models.OneToOneField(
+        "self", null=True, on_delete=models.RESTRICT, related_name="superseded_by"
+    )
+    action = models.CharField(max_length=20, choices=FiledPlanAction)
+    measurement_basis = models.CharField(max_length=16, choices=MeasurementBasis)
+    plant_eic = models.CharField(max_length=16, blank=True, default="")
+    declared_filed_at = models.DateTimeField(null=True)
+    recorded_at = models.DateTimeField()
+    available_at = models.DateTimeField(null=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    hour_count = models.PositiveSmallIntegerField()
+    content_sha256 = models.CharField(max_length=64, blank=True, default="")
+    method_issue = models.ForeignKey(
+        MethodIssue, null=True, on_delete=models.PROTECT, related_name="filed_plan_confirmations"
+    )
+    method_issue_version = models.ForeignKey(
+        MethodIssueVersion,
+        null=True,
+        on_delete=models.PROTECT,
+        related_name="filed_plan_confirmations",
+    )
+    incident_revision_ids = models.JSONField(default=list)
+    figure_stamp = models.CharField(max_length=16, blank=True, default="")
+    copied_from_trial = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("id", "plant"), name="filedplanconfirmation_id_plant_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=("plant", "target_date", "filing_kind", "revision"),
+                name="filedplanconfirmation_rev_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(revision=1, supersedes__isnull=True)
+                | Q(revision__gt=1, supersedes__isnull=False),
+                name="filedplanconfirmation_chain_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(available_at__isnull=True) | Q(available_at__gte=F("recorded_at")),
+                name="filedplanconfirmation_avail_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(declared_filed_at__isnull=True)
+                | (
+                    ~Q(action=FiledPlanAction.RETRACTED)
+                    & Q(declared_filed_at__lte=F("recorded_at"))
+                ),
+                name="filedplanconfirmation_filed_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(plant_eic="") | Q(plant_eic__regex=rf"^{EIC_PATTERN}$"),
+                name="filedplanconfirmation_eic_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    action=FiledPlanAction.RETRACTED,
+                    hour_count=0,
+                    content_sha256="",
+                    method_issue__isnull=True,
+                    method_issue_version__isnull=True,
+                    incident_revision_ids=[],
+                    figure_stamp="",
+                    copied_from_trial=False,
+                )
+                | (
+                    ~Q(action=FiledPlanAction.RETRACTED)
+                    & Q(hour_count__in=(23, 24, 25), content_sha256__regex=r"^[0-9a-f]{64}$")
+                ),
+                name="filedplanconfirmation_shape_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    action=FiledPlanAction.COPIED_FORECAST, figure_stamp__regex=r"^([0-9a-f]{16})?$"
+                )
+                | (
+                    ~Q(action=FiledPlanAction.COPIED_FORECAST)
+                    & Q(
+                        method_issue__isnull=True,
+                        method_issue_version__isnull=True,
+                        incident_revision_ids=[],
+                        figure_stamp="",
+                        copied_from_trial=False,
+                    )
+                ),
+                name="filedplanconfirmation_provenance_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(method_issue_version__isnull=True) | Q(method_issue__isnull=False),
+                name="filedplanconfirmation_ver_issue_chk",
+            ),
+            models.CheckConstraint(
+                condition=json_shape("incident_revision_ids", "array"),
+                name="filedplanconfirmation_incidents_chk",
+            ),
+            choices_check("filing_kind", FiledPlanKind),
+            choices_check("action", FiledPlanAction),
+            choices_check("measurement_basis", MeasurementBasis),
+        )
+        indexes = (
+            models.Index(
+                fields=("plant", "filing_kind", "target_date", "-revision"),
+                name="filedplanconfirmation_day_idx",
+            ),
+            models.Index(
+                fields=("plant", "id"),
+                condition=Q(available_at__isnull=True),
+                name="filedplanconfirmation_wait_idx",
+            ),
+        )
+
+
+class FiledPlanConfirmationHour(models.Model):
+    confirmation = models.ForeignKey(
+        FiledPlanConfirmation, on_delete=models.PROTECT, related_name="hours"
+    )
+    starts_at = models.DateTimeField()
+    energy_mwh = models.DecimalField(max_digits=15, decimal_places=6)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("confirmation", "starts_at"), name="filedplanconfirmationhour_start_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(energy_mwh__gte=0, energy_mwh__lt=ENERGY_MAX_MWH),
+                name="filedplanconfirmationhour_energy_chk",
             ),
         )

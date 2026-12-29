@@ -85,6 +85,13 @@ CUSTOMER_FIELDS = {
     "above_capacity",
     "any_rate_not_final",
     "article",
+    "copied_at",
+    "copied_figure",
+    "copied_from_trial",
+    "declared_filed_at",
+    "outcome",
+    "recorded_at",
+    "recorded_by",
     "base_edge",
     "billing_segments",
     "calculated_afterwards_days",
@@ -966,6 +973,7 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
 def _route_queries(route: str) -> Iterator[dict[str, str]]:
     if (
         route == FORECAST_EXPORT_ROUTE
+        or route.endswith("/filed-plan/")
         or route.endswith("/forecast/")
         or route.endswith("/forecast/market-clock/")
         or route.endswith("/forecast/return-hours/")
@@ -1151,7 +1159,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 36
+    assert len(routes) == 37
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1370,6 +1378,7 @@ def test_the_customer_schema_names_an_actor_only_by_the_name_shown_to_customers(
         "inviter",
         "open_loss_recorded_by",
         "proposed_by",
+        "recorded_by",
         "reviewed_by",
     ]
     actor_object = {
@@ -1380,6 +1389,7 @@ def test_the_customer_schema_names_an_actor_only_by_the_name_shown_to_customers(
     assert schema["components"]["schemas"]["UserOutput"] == actor_object
     assert schema["components"]["schemas"]["AcknowledgedByOutput"] == actor_object
     assert shapes["inviter"] == {"type": "string", "nullable": True}
+    assert shapes["recorded_by"] == shapes["open_loss_recorded_by"]
     assert shapes["open_loss_recorded_by"] == {
         "type": "string",
         "nullable": True,

@@ -326,6 +326,8 @@ SPECTACULAR_SETTINGS = {
         "ComparisonSideEnum": ["forecast", "plan"],
         "PlanComparisonStateEnum": ["none", "paired", "missing", "late"],
         "ObservationQualityEnum": "pyracast.plants.models.ObservationQuality",
+        "FiledPlanActionEnum": "pyracast.plants.models.FiledPlanAction",
+        "FiledPlanKindEnum": "pyracast.plants.models.FiledPlanKind",
         "ProductionPlanSourceEnum": "pyracast.plants.models.ProductionPlanSource",
         "PlantEventActionEnum": "pyracast.plants.models.PlantEventAction",
         "PlantEditBlockEnum": "pyracast.plants.operations.PlantEditBlock",

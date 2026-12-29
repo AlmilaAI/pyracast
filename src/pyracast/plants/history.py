@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
-from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
+from pyracast.errors import UNEXPECTED, UNKNOWN_FORECAST, ConflictError, DomainError, ErrorCode
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import plant_display_units
@@ -33,7 +33,7 @@ from pyracast.plants.method_outlook import (
     method_outlook,
     result_to_act_on,
 )
-from pyracast.plants.models import MethodIssueOrigin, Plant
+from pyracast.plants.models import MethodIssueOrigin, MethodIssueStatus, Plant
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -230,25 +230,8 @@ def plant_outlook(
                 log_fault("plant", plant.pk, target_date, "retrospective", damage)
                 chosen = Chosen(None, None)
                 outlook = missing_forecast(plant, target_date, now)
-            served_resolution = (
-                int(outlook["result"]["resolution_minutes"])
-                if isinstance(outlook["result"], Mapping)
-                else requested
-            )
-            acted = (
-                result_to_act_on(
-                    cast(dict[str, Any], outlook["result"]),
-                    cast(dict[str, Any] | None, outlook["outage_scenario"]),
-                )
-                if chosen.issue is not None
-                else None
-            )
-            outlook["figure_stamp"] = _checked_figure_stamp(
-                chosen,
-                known,
-                acted,
-                resolution_minutes=served_resolution,
-                expected_stamp=expected_stamp,
+            acted, outlook["figure_stamp"] = _display_figure(
+                chosen, outlook, requested, expected_stamp
             )
             flags = acted.get("quality_flags", ()) if acted else ()
             withheld = "outage_update_pending" in flags
@@ -352,6 +335,74 @@ def plant_outlook(
     ):
         outlook["refresh_state"] = refresh_state(plant, target_date, now)
     return outlook
+
+
+@dataclass(frozen=True, slots=True)
+class CopiedProvenance:
+    issue_id: int | None = None
+    version_id: int | None = None
+    incident_revision_ids: tuple[int, ...] = ()
+
+
+def resolve_copied_figure_provenance(
+    plant: Plant,
+    target_date: date,
+    *,
+    forecast_id: int,
+    figure_stamp: str,
+    copied_at: datetime,
+    official_plan_read: OfficialPlanRead | None,
+    replay: OutageReplay | None,
+) -> CopiedProvenance:
+    try:
+        chosen = chosen_days(
+            plant,
+            target_date,
+            target_date,
+            now=copied_at,
+            forecast_id=forecast_id,
+            official_plan_read=official_plan_read,
+            replay=replay,
+        )[target_date]
+    except ValidationError:
+        chosen = Chosen(None, None)
+    issue = chosen.issue
+    if issue is None or (
+        issue.pk,
+        issue.plant_id,
+        issue.target_date,
+        issue.origin,
+        issue.status,
+    ) != (forecast_id, plant.pk, target_date, MethodIssueOrigin.LIVE, MethodIssueStatus.ISSUED):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, UNKNOWN_FORECAST, field="copied_figure.forecast_id"
+        )
+    requested = plant_forecast_interval(plant)
+    outlook = day_outlook(
+        plant, target_date, copied_at, resolution_minutes=requested, chosen=chosen, replay=replay
+    )
+    _, stamp = _display_figure(chosen, outlook, requested, None)
+    if stamp != figure_stamp:
+        return CopiedProvenance(issue.pk)
+    known = chosen.known
+    revisions = {r.revision_id for r in (*known.stops, *(known.losses or ()), *known.orders)}
+    return CopiedProvenance(
+        issue.pk, chosen.version.pk if chosen.version else None, tuple(sorted(revisions))
+    )
+
+
+def _display_figure(
+    chosen: Chosen,
+    outlook: Mapping[str, Any],
+    requested: int,
+    expected_stamp: str | None,
+) -> tuple[Mapping[str, Any] | None, str | None]:
+    result = outlook["result"]
+    served = int(result["resolution_minutes"]) if isinstance(result, Mapping) else requested
+    acted = result_to_act_on(result, outlook["outage_scenario"]) if chosen.issue else None
+    return acted, _checked_figure_stamp(
+        chosen, chosen.known, acted, resolution_minutes=served, expected_stamp=expected_stamp
+    )
 
 
 def _checked_figure_stamp(

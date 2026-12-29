@@ -262,6 +262,12 @@ FOREIGN_KEYS = {
     ("plants.PlantFactsValidity", "plant"): ORDERED,
     ("plants.PlantFactsValidity", "facts"): ORDERED,
     ("plants.WithdrawalIssueImpact", "plant"): ORDERED,
+    ("plants.FiledPlanConfirmation", "plant"): ORDERED,
+    ("plants.FiledPlanConfirmation", "configuration"): ORDERED,
+    ("plants.FiledPlanConfirmation", "method_issue"): ORDERED,
+    ("plants.FiledPlanConfirmation", "method_issue_version"): ORDERED,
+    ("plants.FiledPlanConfirmation", "supersedes"): LEAVES_FIRST,
+    ("plants.FiledPlanConfirmationHour", "confirmation"): ORDERED,
     ("plants.PlantProductionPlan", "plant"): ORDERED,
     ("plants.PlantProductionPlanHour", "plan"): ORDERED,
     ("plants.PlantRegime", "plant"): ORDERED,
@@ -381,6 +387,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.incidents.models import OpenLossAnswer
+    from tests.support.filed_plans import record_for
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
     from tests.support.plant_operations import record_answered_partial_loss
@@ -434,6 +441,8 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
         target_date=NOW.date() + timedelta(days=1),
         cutoff_at=NOW + timedelta(days=1),
     )
+    record_for(plant, system.member)
+    record_for(plant, system.member, revision=1)
     revised_observation(system, plant, 2)
     holder = member(system, "holder@example.com")
     schedule = group(system, ["holder@example.com", "external@example.com"])
@@ -1509,3 +1518,57 @@ def test_purge_removes_every_meter_edition_and_reversal_without_changing_a_neigh
     start, end = local_day_bounds(DAY, kept.current_configuration.timezone)
     rows, ids = select_measurements(kept.current_configuration, start, end, NOW)
     assert (ids, [r.energy_mwh for r in rows]) == ([complete.pk], [26] * 24)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("workspace", [False, True])
+def test_purge_removes_the_filed_plan_chain_before_its_forecast(
+    monkeypatch: pytest.MonkeyPatch, workspace: bool
+) -> None:
+    from tests.support.filed_plans import HOUR, declaration, filed_url, signed_in
+    from tests.support.method_email import TOMORROW
+    from tests.support.updated_forecast_mail import lowered_version, mail_plant
+
+    site = mail_plant(monkeypatch)
+    system, plant = site.system, site.facts.plant
+    row = site.publish(SLOT - HOUR)
+    version = lowered_version(row, SLOT)
+    site.at(SLOT)
+    client = signed_in(system.member)
+    path = filed_url(plant)
+    day = TOMORROW.isoformat()
+    forecast = client.get(path.replace("filed-plan/", "forecast/"), {"date": day}).json()
+    saved = client.post(
+        path,
+        declaration(day=TOMORROW)
+        | {
+            "action": "copied_forecast",
+            "copied_figure": {
+                "forecast_id": row.pk,
+                "figure_stamp": forecast["figure_stamp"],
+                "copied_at": forecast["as_of"],
+                "copied_from_trial": False,
+            },
+        },
+        content_type="application/json",
+    )
+    assert saved.status_code == 200, saved.content
+    assert plant.filed_plan_confirmations.get().method_issue_version_id == version.pk
+    removed = client.post(
+        path + "retract/",
+        {"target_date": day, "expected_revision": 1},
+        content_type="application/json",
+    )
+    assert removed.status_code == 200
+    assert plant.filed_plan_confirmations.count() == 2
+    if workspace:
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+        assert client.get(path, {"date": day}).status_code == 404
+        assert trash.purge_expired(SLOT + RETENTION) == {"regions": 1, "plants": 1}
+    else:
+        with transaction.atomic():
+            type(system.tenant).objects.select_for_update().get(pk=system.tenant.pk)
+            Region.objects.select_for_update().get(pk=plant.region_id)
+            trash.empty_plant(Plant.objects.select_for_update().get(pk=plant.pk), SLOT)
+    assert not plant.filed_plan_confirmations.exists()
+    assert not MethodIssue.objects.filter(pk=row.pk).exists()

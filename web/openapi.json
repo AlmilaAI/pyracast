@@ -4667,6 +4667,400 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/filed-plan/": {
+            "get": {
+                "operationId": "tenants_regions_plants_filed_plan_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "date",
+                        "schema": {
+                            "type": "string",
+                            "format": "date"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiledPlanStatusOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "tenants_regions_plants_filed_plan_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/FiledPlanConfirmInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiledPlanStatusOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiledPlanConflictOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/filed-plan/retract/": {
+            "post": {
+                "operationId": "tenants_regions_plants_filed_plan_retract_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/FiledPlanRetractInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiledPlanStatusOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FiledPlanConflictOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/": {
             "get": {
                 "operationId": "tenants_regions_plants_forecast_retrieve",
@@ -11537,6 +11931,34 @@
                 },
                 "required": ["code", "message"]
             },
+            "CopiedFigureInput": {
+                "type": "object",
+                "properties": {
+                    "forecast_id": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "figure_stamp": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{16}$"
+                    },
+                    "copied_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "copied_from_trial": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "copied_at",
+                    "copied_from_trial",
+                    "figure_stamp",
+                    "forecast_id"
+                ]
+            },
             "CountedOutageEffectEnum": {
                 "enum": [
                     "plant_stopped",
@@ -12033,6 +12455,7 @@
                     "idempotency_key_reused",
                     "pending_request_limit",
                     "production_revision_changed",
+                    "filed_plan_conflict",
                     "production_plan_conflict",
                     "request_already_closed",
                     "request_conflict",
@@ -12060,7 +12483,7 @@
                     "feed_token_in_url"
                 ],
                 "type": "string",
-                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `server_error` - Server Error\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `production_import_waiting_limit` - Production Import Waiting Limit\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required\n* `feed_token_limit_reached` - Feed Token Limit Reached\n* `feed_token_revoked` - Feed Token Revoked\n* `feed_token_changed` - Feed Token Changed\n* `feed_auth_invalid` - Feed Auth Invalid\n* `feed_token_in_url` - Feed Token In Url"
+                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `server_error` - Server Error\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `production_import_waiting_limit` - Production Import Waiting Limit\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `filed_plan_conflict` - Filed Plan Conflict\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required\n* `feed_token_limit_reached` - Feed Token Limit Reached\n* `feed_token_revoked` - Feed Token Revoked\n* `feed_token_changed` - Feed Token Changed\n* `feed_auth_invalid` - Feed Auth Invalid\n* `feed_token_in_url` - Feed Token In Url"
             },
             "ErrorCostOutput": {
                 "type": "object",
@@ -12428,6 +12851,222 @@
                     }
                 },
                 "required": ["tokens"]
+            },
+            "FiledHourInput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "string",
+                        "format": "decimal",
+                        "pattern": "^-?\\d{0,9}(?:\\.\\d{0,6})?$"
+                    }
+                },
+                "required": ["energy_mwh", "starts_at"]
+            },
+            "FiledHourOutput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                },
+                "required": ["ends_at", "energy_mwh", "starts_at"]
+            },
+            "FiledPlanActionEnum": {
+                "enum": ["copied_forecast", "entered_values", "retracted"],
+                "type": "string",
+                "description": "* `copied_forecast` - Copied forecast confirmed\n* `entered_values` - Entered values confirmed\n* `retracted` - Confirmation retracted"
+            },
+            "FiledPlanConfirmInput": {
+                "type": "object",
+                "properties": {
+                    "target_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "action": {
+                        "$ref": "#/components/schemas/FiledPlanConfirmInputActionEnum"
+                    },
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "declared_filed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiledHourInput"
+                        },
+                        "maxItems": 25
+                    },
+                    "copied_figure": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/CopiedFigureInput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "action",
+                    "expected_revision",
+                    "hours",
+                    "target_date"
+                ]
+            },
+            "FiledPlanConfirmInputActionEnum": {
+                "enum": ["copied_forecast", "entered_values"],
+                "type": "string",
+                "description": "* `copied_forecast` - copied_forecast\n* `entered_values` - entered_values"
+            },
+            "FiledPlanConflictOutput": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "$ref": "#/components/schemas/ErrorCode"
+                    },
+                    "message": {
+                        "type": "string"
+                    },
+                    "current": {
+                        "$ref": "#/components/schemas/FiledPlanStatusOutput"
+                    }
+                },
+                "required": ["code", "current", "message"]
+            },
+            "FiledPlanKindEnum": {
+                "enum": ["first_kgup"],
+                "type": "string",
+                "description": "* `first_kgup` - First KGÜP"
+            },
+            "FiledPlanRetractInput": {
+                "type": "object",
+                "properties": {
+                    "target_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "expected_revision": {
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                },
+                "required": ["expected_revision", "target_date"]
+            },
+            "FiledPlanStatusOutput": {
+                "type": "object",
+                "properties": {
+                    "target_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/FiledPlanStatusOutputStatusEnum"
+                    },
+                    "outcome": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/OutcomeEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "action": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/FiledPlanActionEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "measurement_basis": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MeasurementBasisEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "total_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "recorded_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "declared_filed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "recorded_by": {
+                        "type": "string",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "copied_from_trial": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FiledHourOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "action",
+                    "declared_filed_at",
+                    "hours",
+                    "measurement_basis",
+                    "outcome",
+                    "recorded_at",
+                    "recorded_by",
+                    "revision",
+                    "status",
+                    "target_date",
+                    "total_mwh"
+                ]
+            },
+            "FiledPlanStatusOutputStatusEnum": {
+                "enum": ["none", "confirmed", "retracted"],
+                "type": "string",
+                "description": "* `none` - none\n* `confirmed` - confirmed\n* `retracted` - retracted"
             },
             "FilerEnum": {
                 "enum": ["plant", "aggregator"],
@@ -15772,6 +16411,11 @@
                 "enum": ["estimated", "planned", "unknown_impact"],
                 "type": "string",
                 "description": "* `estimated` - estimated\n* `planned` - planned\n* `unknown_impact` - unknown_impact"
+            },
+            "OutcomeEnum": {
+                "enum": ["recorded", "revised", "retracted", "unchanged"],
+                "type": "string",
+                "description": "* `recorded` - recorded\n* `revised` - revised\n* `retracted` - retracted\n* `unchanged` - unchanged"
             },
             "PaginatedChangeRequestSummaryOutputList": {
                 "type": "object",

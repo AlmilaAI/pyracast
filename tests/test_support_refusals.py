@@ -28,6 +28,7 @@ from pyracast.db import read_snapshot
 from pyracast.incidents.models import OutageCandidate, PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderRecipient, ReminderSchedule
 from pyracast.plants.models import (
+    FiledPlanConfirmation,
     Plant,
     PlantCapacity,
     PlantProductionPlan,
@@ -36,6 +37,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region, RegionLocationChangeRequest
 from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, make_system
+from tests.support.filed_plans import declaration
 from tests.support.plant_operations import make_plant
 from tests.support.support_visits import changes as support_changes
 from tests.support.support_visits import operator_in_visit, reads, support_headers
@@ -57,6 +59,7 @@ def state() -> dict[str, list[dict[str, Any]]]:
         ReminderSchedule,
         Plant,
         PlantCapacity,
+        FiledPlanConfirmation,
         PlantProductionPlan,
         ProductionObservation,
         Region,
@@ -154,6 +157,12 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         ("POST", request + "withdraw/", {}),
         ("POST", screens.paths()["decided"] + "seen/", {}),
         ("POST", tenant_url + "change-requests/seen/", {}),
+        ("POST", plant_url + "filed-plan/", declaration()),
+        (
+            "POST",
+            plant_url + "filed-plan/retract/",
+            {"target_date": "2026-11-08", "expected_revision": 1},
+        ),
         ("POST", plant_url + "production/changes/", changes),
         ("POST", plant_url + "production/changes/preview/", changes),
         ("POST", plant_url + "production/imports/", {}),
@@ -200,6 +209,8 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         tenant_url + "change-requests/seen/",
         plant_url + "change-requests/production/",
         plant_url + "change-requests/incidents/",
+        plant_url + "filed-plan/",
+        plant_url + "filed-plan/retract/",
     }
     before = state()
     codes = []

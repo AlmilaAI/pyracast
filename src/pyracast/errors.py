@@ -79,6 +79,7 @@ class ErrorCode(models.TextChoices):
     IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused"
     PENDING_REQUEST_LIMIT = "pending_request_limit"
     PRODUCTION_REVISION_CHANGED = "production_revision_changed"
+    FILED_PLAN_CONFLICT = "filed_plan_conflict"
     PRODUCTION_PLAN_CONFLICT = "production_plan_conflict"
     REQUEST_ALREADY_CLOSED = "request_already_closed"
     REQUEST_CONFLICT = "request_conflict"
@@ -211,6 +212,10 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.PRODUCTION_PARTIAL_HOUR_COVERAGE: _(
         "Change all four quarters of this hour together."
+    ),
+    ErrorCode.FILED_PLAN_CONFLICT: _(
+        "A different plan record was saved for this day in the meantime. "
+        "Check the current values and try again."
     ),
     ErrorCode.PRODUCTION_PLAN_CONFLICT: _(
         "A different plan or cost is already saved for this decision time."

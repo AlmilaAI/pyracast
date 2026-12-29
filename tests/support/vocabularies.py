@@ -104,6 +104,7 @@ from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
+    FiledPlanConfirmation,
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -661,6 +662,13 @@ def _official_schedule_discovery_job(
     return ScheduleDiscoveryJob.objects.create(connection_revision=revision, available_at=NOW)
 
 
+def _filed_plan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    from tests.support.filed_plans import record_for
+
+    system, plant = make_plant(monkeypatch)
+    return record_for(plant, system.member)
+
+
 def _production_plan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return PlantProductionPlan.objects.create(
@@ -1191,6 +1199,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(PlantCapacityArray, "thermal_class", _plant_capacity_array),
     StoredVocabulary(PlantProductionPlan, "measurement_basis", _production_plan),
     StoredVocabulary(PlantProductionPlan, "source", _production_plan),
+    StoredVocabulary(FiledPlanConfirmation, "action", _filed_plan),
+    StoredVocabulary(FiledPlanConfirmation, "filing_kind", _filed_plan),
+    StoredVocabulary(FiledPlanConfirmation, "measurement_basis", _filed_plan),
     StoredVocabulary(ProductionImportJob, "measurement_basis", _import_job, published=True),
     StoredVocabulary(ProductionImportJob, "status", _import_job, published=False),
     StoredVocabulary(ProductionImportJob, "file_format", _import_job, published=False),
@@ -1732,6 +1743,9 @@ FREE_TEXT = frozenset(
         ("plants.PlantCapacityStation", "inverter_make"),
         ("plants.PlantConfiguration", "eic"),
         ("plants.PlantConfiguration", "timezone"),
+        ("plants.FiledPlanConfirmation", "plant_eic"),
+        ("plants.FiledPlanConfirmation", "content_sha256"),
+        ("plants.FiledPlanConfirmation", "figure_stamp"),
         ("plants.PlantProductionPlan", "source_version"),
         ("plants.PlantProductionPlanHour", "currency"),
         ("plants.PlantRegimeRow", "seller_other"),

@@ -66,6 +66,13 @@ msgstr "Batarya"
 msgid "A different plan or cost is already saved for this decision time."
 msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
 
+msgid ""
+"A different plan record was saved for this day in the meantime. Check the "
+"current values and try again."
+msgstr ""
+"Bu günün plan kaydı bu sırada değişti. Güncel değerleri kontrol edip tekrar "
+"kaydedin."
+
 msgid "A mounting description applies only when mounting is Something else."
 msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir."
 
@@ -99,6 +106,13 @@ msgstr "15:30 sonrası"
 
 msgid "Aggregator"
 msgstr "Toplayıcı"
+
+msgid ""
+"An hourly value exceeds the plant's capacity. Check that you entered MWh, "
+"not kWh."
+msgstr ""
+"Saatlik değerlerden biri santral kapasitesini aşıyor. Birimin kWh değil MWh "
+"olduğunu kontrol edin."
 
 msgid ""
 "An unlicensed plant can join an aggregator's portfolio only after its ten-"
@@ -345,6 +359,11 @@ msgstr "Ayı YYYY-AA biçiminde girin."
 msgid "Enter a past decision time at or before the start of the delivery day."
 msgstr "Teslimat gününün başlangıcını aşmayan, geçmiş bir karar zamanı girin."
 
+msgid "Enter a past filing time at or before the start of the delivery day."
+msgstr ""
+"Geçmiş bir bildirim saati girin. Saat, teslimat gününün başlangıcını "
+"geçemez."
+
 msgid "Enter a valid array override."
 msgstr "Geçerli bir dizi düzeltmesi girin."
 
@@ -365,6 +384,9 @@ msgstr "Eksik ve fazla üretim maliyetlerini para birimiyle birlikte girin."
 
 msgid "Enter no more than 2,000 hours per import."
 msgstr "Bir içe aktarmada en fazla 2.000 saat girin."
+
+msgid "Enter one MWh value for every hour of the delivery day."
+msgstr "Teslimat gününün her saati için MWh cinsinden bir değer girin."
 
 msgid "Enter one plan per delivery day and decision time."
 msgstr "Her teslimat günü ve karar zamanı için bir plan girin."
@@ -530,6 +552,9 @@ msgstr "Dengesizlik farkı (TL)"
 msgctxt "workbook sheet"
 msgid "Import table"
 msgstr "İçe aktarma tablosu"
+
+msgid "Include the forecast only when confirming copied values."
+msgstr "Tahmini yalnızca kopyaladığınız değerleri onaylarken ekleyin."
 
 msgid "Incomplete forecast"
 msgstr "Eksik tahmin"
@@ -1200,6 +1225,9 @@ msgstr "Bu alan yalnızca lisanssız bir santral için geçerlidir."
 
 msgid "This field applies only when seller is Other."
 msgstr "Bu alan yalnızca satıcı Diğer seçildiğinde geçerlidir."
+
+msgid "This plant does not file a production plan for this day."
+msgstr "Bu santral için seçilen gün üretim planı bildirimi yapılmıyor."
 
 msgid "This plant has no tracking arrays in its current layout."
 msgstr "Santralin yürürlükteki diziliminde takip sistemi yok."

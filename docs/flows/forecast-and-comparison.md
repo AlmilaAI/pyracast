@@ -44,6 +44,11 @@ forecasts against meter readings and first KGÜP plans, and exporting portfolio 
   Stopped hours score at zero forecast; curtailed readings remove the whole hour;
   [false zeros](full-stops.md) appear as missing; [planned stops](outage-management.md) yield
   to valid production.
+- Workspace members can confirm or retract first KGÜP through `filed-plan/`. Support can
+  only read it. `filed_plan.py` preserves the submitted hourly MWh, meter identity and actor.
+  Historical reads use publication after commit and apply withdrawals before returning a day.
+  These declarations and batch imports stay separate from official comparisons. See
+  `tests/test_filed_plan_confirmation.py`.
 - **KGÜP pairing (`plan_comparison.py`):** with an official first-KGÜP link and matching basis
   and code, pre-filing slots pair on common daylight hours (`plan_state="paired"`), setting
   `lower_error` on displayed rounded values and `plan_matches_forecast` when pre-filing

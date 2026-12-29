@@ -1914,3 +1914,21 @@ def test_a_plants_forecast_delivery_locks_the_operator_the_workspace_and_then_th
     assert [*dict.fromkeys(locks)] == [PERSON, "accounts_tenant", "regions_region", *mails]
     assert order.late == []
     assert (Region.objects.get().delivery_ends_at is None) == (press != "stop")
+
+
+def test_filed_plan_writers_lock_person_then_workspace_region_and_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.filed_plans import DAY, declaration, filed_url, signed_in
+
+    system, plant = make_plant(monkeypatch)
+    client = signed_in(system.member)
+    for suffix, body in (
+        ("", declaration()),
+        ("retract/", {"target_date": DAY.isoformat(), "expected_revision": 1}),
+    ):
+        with lock_order() as order:
+            result = client.post(filed_url(plant) + suffix, body, content_type="application/json")
+        assert result.status_code == 200, result.content
+        assert [PERSON, "accounts_tenant", "regions_region", "plants_plant"] in order.row_locks
+        assert order.late == []
