@@ -24,6 +24,15 @@ export const marketPages = {
         description:
             "Güneş santraliniz için üretim planını ne zaman değiştirebileceğinizi öğrenin ve plandan sapmanın bedelini hesaplayın.",
     },
+    outageCalculator: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/hesapla/ariza/",
+        updated: "2026-12-29",
+        title: "GES arıza etkisi, piyasa kapıları ve DBP bildirim akışı",
+        description:
+            "Güneş santralinde köşk veya inverter devre dışı kalınca kalan kapasiteyi, GİP ve KGÜP saatlerini ve DBP bildirim sınırını görün.",
+    },
 } as const satisfies Record<
     string,
     {
