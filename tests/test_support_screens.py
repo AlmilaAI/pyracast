@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceInvitation
 from pyracast.accounts.terms import TERMS_VERSION
-from pyracast.api.permissions import ROUTE_POLICIES, TENANT
+from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
@@ -74,7 +74,9 @@ def tenant_read_routes() -> set[str]:
     return {
         route
         for route, methods in ROUTE_POLICIES.items()
-        if route.startswith(TENANT) and "GET" in methods
+        if route.startswith(TENANT)
+        and "GET" in methods
+        and methods["GET"].access != Access.DIRECT_ADMIN
     }
 
 

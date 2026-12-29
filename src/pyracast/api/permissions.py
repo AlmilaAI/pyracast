@@ -22,6 +22,7 @@ from pyracast.accounts.authorization import (
     authorize,
     visit_in_progress,
 )
+from pyracast.accounts.feed_tokens import FeedAuthError, FeedGrant
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ErrorCode, ForbiddenError
 from pyracast.log_context import bind_context
@@ -37,6 +38,10 @@ class Access(StrEnum):
     ADMIN = "admin"
     # A member acting for themself: no one else, not even a support visit, acts in their name.
     PERSONAL = "personal"
+    # A workspace administrator acting directly; never admitted during a support visit.
+    DIRECT_ADMIN = "direct_admin"
+    # A tenant-scoped read-only feed token for Excel Power Query and ETRM ingestion.
+    FEED = "feed"
 
 
 class Throttle(StrEnum):
@@ -48,6 +53,7 @@ class Throttle(StrEnum):
     SUBMISSION = "submission"
     PLANT_SEARCH = "plant_search"
     INVITATION = "invitation"
+    FEED_READ = "feed_read"
 
 
 @dataclass(frozen=True)
@@ -64,6 +70,7 @@ ACCOUNT = Policy(Access.ACCOUNT)
 MEMBER = Policy(Access.MEMBER)
 ADMIN = Policy(Access.ADMIN)
 PERSONAL = Policy(Access.PERSONAL)
+DIRECT_ADMIN = Policy(Access.DIRECT_ADMIN)
 READ_METHODS = frozenset({"GET", "HEAD"})
 
 # Keys are Django route patterns; a framework view whose route or method is missing is refused.
@@ -83,6 +90,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/forecast-email/stop/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
+    "api/feeds/<int:tenant_id>/portfolio.csv": {"GET": Policy(Access.FEED, Throttle.FEED_READ)},
+    "api/feeds/<int:tenant_id>/portfolio.xlsx": {"GET": Policy(Access.FEED, Throttle.FEED_READ)},
     TENANT + "change-requests/": {"GET": MEMBER},
     TENANT + "change-requests/<int:request_id>/": {"GET": MEMBER},
     TENANT + "change-requests/<int:request_id>/approve/": {"POST": ADMIN},
@@ -90,6 +99,16 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": PERSONAL},
     TENANT + "change-requests/seen/": {"POST": PERSONAL},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": PERSONAL},
+    TENANT + "feed-tokens/": {
+        "GET": DIRECT_ADMIN,
+        "POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),
+    },
+    TENANT + "feed-tokens/<int:token_id>/": {
+        "DELETE": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),
+    },
+    TENANT + "feed-tokens/<int:token_id>/rotate/": {
+        "POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),
+    },
     TENANT + "invitations/": {
         "GET": ADMIN,
         "POST": ADMIN,
@@ -100,6 +119,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
     TENANT + "outage-acknowledgements/": {"GET": MEMBER},
+    TENANT + "portfolio.csv": {"GET": Policy(Access.MEMBER, Throttle.PLANT_EXPORT)},
+    TENANT + "portfolio.xlsx": {"GET": Policy(Access.MEMBER, Throttle.PLANT_EXPORT)},
     TENANT + "registered-plants/": {"GET": Policy(Access.ADMIN, Throttle.PLANT_SEARCH)},
     TENANT + "sites/": {
         "GET": MEMBER,
@@ -223,7 +244,7 @@ def _visit(request: Request, tenant_id: int, region_id: int | None) -> Support:
 def _admit_visit(request: Request, policy: Policy, access: Support) -> None:
     # A visit acts as the workspace's administrator, for no one in person, and changes only while
     # its editing is on; the change itself checks the switch again under the visit's lock.
-    if policy.access == Access.PERSONAL:
+    if policy.access in {Access.PERSONAL, Access.DIRECT_ADMIN}:
         raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
     if request.method not in READ_METHODS and not support.is_editing(access.visit):
         raise ForbiddenError(ErrorCode.SUPPORT_READ_ONLY)
@@ -239,7 +260,9 @@ def _workspace_access(
         return visit, True
     member = Member(cast(User, request.user))
     authority = authorize(
-        member, tenant_id, role=WorkspaceRole.ADMIN if policy.access == Access.ADMIN else None
+        member,
+        tenant_id,
+        role=WorkspaceRole.ADMIN if policy.access in {Access.ADMIN, Access.DIRECT_ADMIN} else None,
     )
     return member, authority.administrator
 
@@ -247,7 +270,16 @@ def _workspace_access(
 class RoutePolicy(BasePermission):
     def has_permission(self, request: Request, view: APIView) -> bool:
         policy = route_policy(request)
-        if policy is None or not (policy.access == Access.PUBLIC or request.user.is_authenticated):
+        if policy is None:
+            return False
+        if policy.access == Access.FEED:
+            if support.VISIT_HEADER in request.headers:
+                raise FeedAuthError(ErrorCode.FEED_AUTH_INVALID)
+            grant = request.auth
+            if not isinstance(grant, FeedGrant) or grant.tenant_id != view.kwargs.get("tenant_id"):
+                raise FeedAuthError(ErrorCode.FEED_AUTH_INVALID)
+            return True
+        if not (policy.access == Access.PUBLIC or request.user.is_authenticated):
             return False
         if policy.access in {Access.PUBLIC, Access.ACCOUNT}:
             return True

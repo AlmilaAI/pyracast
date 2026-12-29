@@ -119,6 +119,10 @@ WRITTEN = frozenset(
         "support_closed",
         "support_editing",
         "support_changed",
+        "feed_token_minted",
+        "feed_token_rotated",
+        "feed_token_revoked",
+        "feed_auth_failed",
     }
 )
 CHANGES = frozenset(
@@ -155,6 +159,9 @@ CHANGES = frozenset(
         "invitation_accepted",
         "workspace_member_removed",
         "workspace_admin_reassigned",
+        "feed_token_minted",
+        "feed_token_rotated",
+        "feed_token_revoked",
     }
 )
 ADDRESS = "Private.Person@Example.com"

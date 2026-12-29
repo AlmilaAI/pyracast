@@ -258,6 +258,7 @@ REST_FRAMEWORK = {
         "submission": "30/hour",
         "plant_search": "60/min",
         "invitation": "60/hour",
+        "feed_read": "60/min",
     },
     "DEFAULT_SCHEMA_CLASS": "pyracast.api.schema.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",

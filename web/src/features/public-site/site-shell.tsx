@@ -1,5 +1,6 @@
 import { kupstPath } from "@/lib/content/paths";
 import { tryRequestBundle } from "@/lib/content/request";
+import { eu15Path } from "@/lib/eu15-metadata";
 import type { ReactNode } from "react";
 import { signUpPath } from "@/lib/sign-up-path";
 import {
@@ -33,6 +34,7 @@ export function SiteShell({
     const links = (
         <>
             <a href={home + "#how"}>{copy.how}</a>
+            {language === "en" && <a href={eu15Path}>EU 15-min</a>}
             {language === "tr" && (
                 <>
                     <a href={marketPages.guideIndex.path}>Rehberler</a>

@@ -857,6 +857,41 @@ CASES: dict[str, Case] = {
         "Bu değişiklik 31 günden fazla günün tahminini güncelliyor. Kaydetmek için onaylay\u0131n.",
         domain("ConflictError", "outage_update_confirmation_required"),
     ),
+    "feed_token_limit_reached": Case(
+        400,
+        "You can have up to 10 active feed tokens. Revoke one before creating another.",
+        "En fazla 10 etkin veri ak\u0131ş\u0131 anahtar\u0131n\u0131z olabilir. "
+        "Yeni anahtar oluşturmak için birini iptal edin.",
+        limit_refusal(
+            "feed_token_limit_reached",
+            "You can have up to %(limit)d active feed tokens. Revoke one before creating another.",
+            10,
+        ),
+    ),
+    "feed_token_revoked": Case(
+        400,
+        "This feed token has already been revoked.",
+        "Bu veri ak\u0131ş\u0131 anahtar\u0131 zaten iptal edilmiş.",
+        domain("DomainError", "feed_token_revoked"),
+    ),
+    "feed_token_changed": Case(
+        409,
+        "This feed token was rotated in another request. Refresh the list and try again.",
+        "Bu arada veri ak\u0131ş\u0131 anahtar\u0131 yenilendi. Listeyi yenileyip tekrar deneyin.",
+        domain("ConflictError", "feed_token_changed"),
+    ),
+    "feed_auth_invalid": Case(
+        401,
+        "Invalid or revoked feed token.",
+        "Veri ak\u0131ş\u0131 anahtar\u0131 geçersiz veya iptal edilmiş.",
+        domain("DomainError", "feed_auth_invalid", status=401),
+    ),
+    "feed_token_in_url": Case(
+        401,
+        "Feed tokens are not accepted in URLs.",
+        "Veri ak\u0131ş\u0131 anahtar\u0131n\u0131 URL'ye eklemeyin.",
+        domain("DomainError", "feed_token_in_url", status=401),
+    ),
 }
 
 
@@ -1024,6 +1059,7 @@ def test_csrf_refusal_outside_the_api_keeps_the_html_page() -> None:
 # Browsers send CSP violation reports without a CSRF token.
 REPORT_ROUTES = ("/api/csp-reports/",)
 COOKIELESS_MAIL_POST = "/api/forecast-email/one-click/1/"
+STATELESS_FEED_ROUTES = ("/api/feeds/1/portfolio.csv", "/api/feeds/1/portfolio.xlsx")
 NAVIGATION_ROUTES = (
     f"{ALLAUTH}auth/provider/redirect",
     "/api/accounts/google/login/callback/",
@@ -1050,7 +1086,11 @@ def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> N
     client.force_login(User.objects.create_user(username="person"))
     refusals = {}
     for path in sorted(
-        set(api_routes()) - set(NAVIGATION_ROUTES) - set(REPORT_ROUTES) - {COOKIELESS_MAIL_POST}
+        set(api_routes())
+        - set(NAVIGATION_ROUTES)
+        - set(REPORT_ROUTES)
+        - set(STATELESS_FEED_ROUTES)
+        - {COOKIELESS_MAIL_POST}
     ):
         response = client.post(
             path,

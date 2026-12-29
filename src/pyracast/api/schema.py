@@ -59,7 +59,7 @@ def documented_refusals(policy: Policy, method: str, operation: dict[str, Any]) 
         "401": policy.access != Access.PUBLIC,
         # Every unsafe method also answers 403 when the session's CSRF check fails.
         "403": method not in {"GET", "HEAD"}
-        or policy.access in {Access.MEMBER, Access.ADMIN, Access.PERSONAL},
+        or policy.access in {Access.MEMBER, Access.ADMIN, Access.PERSONAL, Access.DIRECT_ADMIN},
         "404": bool(path - {"tenant_id"}) or "page" in query,
         "415": "requestBody" in operation,
         "429": policy.throttle is not None,

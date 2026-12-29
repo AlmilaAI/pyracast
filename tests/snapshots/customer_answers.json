@@ -373,6 +373,482 @@
           "results": []
         }
       ],
+      "/api/tenants/1/portfolio.csv?date=2026-11-09": [
+        200,
+        "﻿delivery_date,start_time,plant_id,plant_name,eic,measurement_basis,forecast_mwh,status,provisional,outage_status,outage_impact_mwh\r\n2026-11-09,07:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,08:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,09:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,10:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,11:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,12:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,13:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,14:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,15:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,16:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,17:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n"
+      ],
+      "/api/tenants/1/portfolio.xlsx?date=2026-11-09": [
+        200,
+        [
+          [
+            "Portfolio summary",
+            [
+              [
+                "Summary",
+                "Value",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Workspace",
+                "Tenant",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Delivery day",
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Time zone",
+                "Türkiye time (UTC+3)",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant count",
+                1,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants with a forecast",
+                0,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants without a forecast",
+                1,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants with previous forecast",
+                0,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants updating",
+                0,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants with outages",
+                1,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Latest forecast issued",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Daily forecast (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Outage loss (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Outage loss coverage",
+                "0 / 1",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Hourly portfolio forecast",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Start",
+                "Forecast (MWh)",
+                "Outage loss (MWh)",
+                "Plants included",
+                null,
+                null
+              ],
+              [
+                "07:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "08:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "09:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "10:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "11:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "12:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "13:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "14:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "15:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "16:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "17:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant outages",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant",
+                "Outage start",
+                "Outage end",
+                "Effect",
+                "Temporary AC limit (MW)",
+                "Panels in service (MWp)"
+              ],
+              [
+                "Plant",
+                "2026-11-09 12:00:00",
+                "2026-11-09 13:00:00",
+                "Effect unknown",
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Plant matrix",
+            [
+              [
+                "Plant",
+                "EIC code",
+                "Measurement basis",
+                "Forecast status",
+                "Outage status",
+                "Forecast time",
+                "07:00",
+                "08:00",
+                "09:00",
+                "10:00",
+                "11:00",
+                "12:00",
+                "13:00",
+                "14:00",
+                "15:00",
+                "16:00",
+                "17:00",
+                "Daily total (MWh)"
+              ],
+              [
+                "Plant",
+                "40W000000000001A",
+                "Net export",
+                "No forecast",
+                "Outage effect unknown",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Import table",
+            [
+              [
+                "Delivery day",
+                "Start",
+                "Plant ID",
+                "Plant name",
+                "EIC code",
+                "Measurement basis",
+                "Forecast (MWh)",
+                "Forecast status",
+                "Provisional",
+                "Outage status",
+                "Outage loss (MWh)"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "07:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "08:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "09:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "10:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "11:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "12:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "13:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "14:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "15:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "16:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "17:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ]
+            ]
+          ]
+        ]
+      ],
       "/api/tenants/1/regions/1/location-change-requests/": [
         200,
         {
@@ -2396,6 +2872,14 @@
           "revision": 1
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/panel-care/": [
+        200,
+        {
+          "panel_washing": null,
+          "parameters_revision": 1,
+          "snow_clearing": null
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/performance/": [
         200,
         {
@@ -3210,14 +3694,6 @@
           ]
         ]
       ],
-      "/api/tenants/1/regions/1/plants/1/panel-care/": [
-        200,
-        {
-          "parameters_revision": 1,
-          "panel_washing": null,
-          "snow_clearing": null
-        }
-      ],
       "/api/tenants/1/regions/1/reminders/": [
         200,
         {
@@ -3368,15 +3844,15 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
+              "id": 1,
+              "latitude": 40.0,
+              "longitude": 29.0,
+              "name": "Site",
               "open_question": {
                 "effect": null,
                 "id": 1,
                 "kind": "candidate"
               },
-              "id": 1,
-              "latitude": 40.0,
-              "longitude": 29.0,
-              "name": "Site",
               "plant": {
                 "capacity": {
                   "revision": 1,
@@ -3506,11 +3982,11 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
-              "open_question": null,
               "id": 2,
               "latitude": 41.0,
               "longitude": 29.0,
               "name": "Second site",
+              "open_question": null,
               "plant": {
                 "capacity": {
                   "revision": 1,
@@ -4035,6 +4511,482 @@
           "previous": null,
           "results": []
         }
+      ],
+      "/api/tenants/1/portfolio.csv?date=2026-11-09": [
+        200,
+        "﻿delivery_date,start_time,plant_id,plant_name,eic,measurement_basis,forecast_mwh,status,provisional,outage_status,outage_impact_mwh\r\n2026-11-09,07:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,08:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,09:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,10:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,11:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,12:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,13:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,14:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,15:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,16:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n2026-11-09,17:00,1,Plant,40W000000000001A,net_export,,missing,false,unknown_impact,\r\n"
+      ],
+      "/api/tenants/1/portfolio.xlsx?date=2026-11-09": [
+        200,
+        [
+          [
+            "Portfolio summary",
+            [
+              [
+                "Summary",
+                "Value",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Workspace",
+                "Tenant",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Delivery day",
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Time zone",
+                "Türkiye time (UTC+3)",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant count",
+                1,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants with a forecast",
+                0,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants without a forecast",
+                1,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants with previous forecast",
+                0,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants updating",
+                0,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plants with outages",
+                1,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Latest forecast issued",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Daily forecast (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Outage loss (MWh)",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Outage loss coverage",
+                "0 / 1",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Hourly portfolio forecast",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Start",
+                "Forecast (MWh)",
+                "Outage loss (MWh)",
+                "Plants included",
+                null,
+                null
+              ],
+              [
+                "07:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "08:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "09:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "10:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "11:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "12:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "13:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "14:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "15:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "16:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                "17:00:00",
+                null,
+                null,
+                "0 / 1",
+                null,
+                null
+              ],
+              [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant outages",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant",
+                "Outage start",
+                "Outage end",
+                "Effect",
+                "Temporary AC limit (MW)",
+                "Panels in service (MWp)"
+              ],
+              [
+                "Plant",
+                "2026-11-09 12:00:00",
+                "2026-11-09 13:00:00",
+                "Effect unknown",
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Plant matrix",
+            [
+              [
+                "Plant",
+                "EIC code",
+                "Measurement basis",
+                "Forecast status",
+                "Outage status",
+                "Forecast time",
+                "07:00",
+                "08:00",
+                "09:00",
+                "10:00",
+                "11:00",
+                "12:00",
+                "13:00",
+                "14:00",
+                "15:00",
+                "16:00",
+                "17:00",
+                "Daily total (MWh)"
+              ],
+              [
+                "Plant",
+                "40W000000000001A",
+                "Net export",
+                "No forecast",
+                "Outage effect unknown",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Import table",
+            [
+              [
+                "Delivery day",
+                "Start",
+                "Plant ID",
+                "Plant name",
+                "EIC code",
+                "Measurement basis",
+                "Forecast (MWh)",
+                "Forecast status",
+                "Provisional",
+                "Outage status",
+                "Outage loss (MWh)"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "07:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "08:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "09:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "10:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "11:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "12:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "13:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "14:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "15:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "16:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "17:00:00",
+                "1",
+                "Plant",
+                "40W000000000001A",
+                "net_export",
+                null,
+                "missing",
+                "false",
+                "unknown_impact",
+                null
+              ]
+            ]
+          ]
+        ]
       ],
       "/api/tenants/1/regions/1/location-change-requests/": [
         200,
@@ -6051,6 +7003,13 @@
           "revision": 1
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/panel-care/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/performance/": [
         200,
         {
@@ -6701,13 +7660,6 @@
           "message": "Only the workspace administrator can do this."
         }
       ],
-      "/api/tenants/1/regions/1/plants/1/panel-care/": [
-        403,
-        {
-          "code": "workspace_admin_required",
-          "message": "Only the workspace administrator can do this."
-        }
-      ],
       "/api/tenants/1/regions/1/reminders/": [
         200,
         {
@@ -6794,15 +7746,15 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
+              "id": 1,
+              "latitude": 40.0,
+              "longitude": 29.0,
+              "name": "Site",
               "open_question": {
                 "effect": null,
                 "id": 1,
                 "kind": "candidate"
               },
-              "id": 1,
-              "latitude": 40.0,
-              "longitude": 29.0,
-              "name": "Site",
               "plant": {
                 "capacity": {
                   "revision": 1,
@@ -6932,11 +7884,11 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
-              "open_question": null,
               "id": 2,
               "latitude": 41.0,
               "longitude": 29.0,
               "name": "Second site",
+              "open_question": null,
               "plant": {
                 "capacity": {
                   "revision": 1,
@@ -7090,6 +8042,30 @@
   },
   "writes": {
     "administrator": {
+      "DELETE api/tenants/<int:tenant_id>/feed-tokens/<int:token_id>/": [
+        401,
+        {
+          "code": "not_authenticated",
+          "data": {
+            "flows": [
+              {
+                "id": "reauthenticate"
+              }
+            ]
+          },
+          "errors": [
+            {
+              "code": "reauthentication_required",
+              "message": "Confirm your password to continue."
+            }
+          ],
+          "message": "Confirm your password to continue.",
+          "meta": {
+            "is_authenticated": true
+          },
+          "status": 401
+        }
+      ],
       "DELETE api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/": [
         204,
         null
@@ -7140,6 +8116,26 @@
         200,
         {
           "marked": 0
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/feed-tokens/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "name": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/feed-tokens/<int:token_id>/rotate/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_generation": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
         }
       ],
       "POST api/tenants/<int:tenant_id>/invitations/": [
@@ -7547,12 +8543,12 @@
         400,
         {
           "code": "invalid_request",
-          "message": "Check the highlighted values and try again.",
           "fields": {
-            "parameters_revision": "This field is required.",
             "panel_washing": "This field is required.",
+            "parameters_revision": "This field is required.",
             "snow_clearing": "This field is required."
-          }
+          },
+          "message": "Check the highlighted values and try again."
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/reminders/": [
@@ -7571,6 +8567,13 @@
       ]
     },
     "viewer": {
+      "DELETE api/tenants/<int:tenant_id>/feed-tokens/<int:token_id>/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
       "DELETE api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/": [
         403,
         {
@@ -7672,6 +8675,20 @@
         200,
         {
           "marked": 1
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/feed-tokens/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/feed-tokens/<int:token_id>/rotate/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
         }
       ],
       "POST api/tenants/<int:tenant_id>/invitations/": [
