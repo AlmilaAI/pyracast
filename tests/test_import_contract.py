@@ -32,6 +32,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "outage_engine",
         "provider_readings",
         "provider_retry",
+        "settlement_calendar",
         "shared_correction",
         "shutdown",
         "solar",

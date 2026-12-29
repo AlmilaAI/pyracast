@@ -27,7 +27,8 @@ Shared at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#backgroun
    send-only grant so outreach limits or blocks never affect forecasts (without all four
    settings, only drafts exist). Plant figures come exclusively from `outreach/figures.py` on
    comparable closed months (frozen with the draft); sales packs assemble via `sales_packs.py`,
-   `pack_evidence.py` and `pack_guardrails.py`.
+   `pack_evidence.py` and `pack_guardrails.py`. Proof packs retain their 2026 and 2027
+   notification-year limit when the shared settlement calendar expands.
 
 ## Must hold
 

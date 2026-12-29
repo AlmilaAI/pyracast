@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from math import ceil, exp, radians, sin
 
-from pyracast.outreach.departure import FIXED_HOLIDAYS, RELIGIOUS_HOLIDAYS
+from pyracast import settlement_calendar as settlement
 from pyracast.outreach.pack_copy import format_refusal_message
 from pyracast.outreach.pack_types import (
     MeterStatus,
@@ -34,63 +34,32 @@ SATELLITE_DARK_MIN_WITNESSES = 2
 _HALF_HOUR = timedelta(minutes=30)
 _CLEAR_SKY_PR = Decimal("0.75")
 
-# Official Turkish religious holidays (Ramazan & Kurban Bayrami) for settlement workday shifts.
-SETTLEMENT_RELIGIOUS_HOLIDAYS: dict[int, frozenset[tuple[int, int]]] = {
-    2026: frozenset({(3, 20), (3, 21), (3, 22), (5, 27), (5, 28), (5, 29), (5, 30)}),
-    **RELIGIOUS_HOLIDAYS,
-}
-
-
-def next_month_first(day: date) -> date:
-    if day.month == 12:
-        return date(day.year + 1, 1, 1)
-    return date(day.year, day.month + 1, 1)
+# Preserve the notification years accepted by existing proof packs and their projections.
+_PACK_NOTIFICATION_YEARS = frozenset({2026, 2027})
 
 
 def is_settlement_workday(day: date) -> bool | None:
-    """Return whether `day` is a Turkish workday, or None if that year's holidays are unknown."""
-    if day.year not in SETTLEMENT_RELIGIOUS_HOLIDAYS:
+    if day.year not in _PACK_NOTIFICATION_YEARS:
         return None
-    holidays = FIXED_HOLIDAYS | SETTLEMENT_RELIGIOUS_HOLIDAYS[day.year]
-    return day.weekday() < 5 and (day.month, day.day) not in holidays
+    return settlement.is_settlement_workday(day)
+
+
+def _unknown_calendar(year: int) -> PackRefusal:
+    code = PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN
+    return PackRefusal(code, format_refusal_message(code), {"year": year})
 
 
 def settlement_calendar(last_production_day: date) -> SettlementCalendar | PackRefusal:
-    """Compute DUY 132/A preliminary (11th), final (15th/next workday), and review (+1 day)."""
-    settlement_month = next_month_first(last_production_day)
-    preliminary_due = settlement_month.replace(day=11)
-    candidate = settlement_month.replace(day=15)
-    while True:
-        workday = is_settlement_workday(candidate)
-        if workday is None:
-            return PackRefusal(
-                PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN,
-                format_refusal_message(PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN),
-                {"year": candidate.year},
-            )
-        if workday:
-            final_due = candidate
-            break
-        candidate += timedelta(days=1)
-    return SettlementCalendar(
-        production_month=last_production_day.replace(day=1),
-        preliminary_due=preliminary_due,
-        final_due=final_due,
-        review_on=final_due + timedelta(days=1),
-    )
+    year = settlement.next_month_first(last_production_day).year
+    if year not in _PACK_NOTIFICATION_YEARS:
+        return _unknown_calendar(year)
+    return settlement.settlement_calendar(last_production_day)
 
 
 def default_settled_month(today: date) -> tuple[date, date] | PackRefusal:
-    """Return (first_day, last_day) of the latest full month whose review day is <= today."""
-    prev_last = today.replace(day=1) - timedelta(days=1)
-    prev_first = prev_last.replace(day=1)
-    cal = settlement_calendar(prev_last)
-    if isinstance(cal, PackRefusal):
-        return cal
-    if cal.review_on <= today:
-        return prev_first, prev_last
-    older_last = prev_first - timedelta(days=1)
-    return older_last.replace(day=1), older_last
+    if today.year not in _PACK_NOTIFICATION_YEARS:
+        return _unknown_calendar(today.year)
+    return settlement.default_settled_month(today)
 
 
 def validate_period(first_day: date, last_day: date, today: date) -> PackRefusal | None:
