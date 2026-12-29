@@ -32,6 +32,7 @@ def _claim(pk: int, now: datetime) -> KeptPast | None:
                 due_at__lte=now,
                 target_date=now.astimezone(ZONE).date() + DAY,
             )
+            .only("pk", "plant_id", "lease_expires_at", "due_at")
             .first()
         )
         if row:

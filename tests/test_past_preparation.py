@@ -54,6 +54,50 @@ def test_a_failed_preparation_gives_its_place_to_the_other_plants(morning: Morni
     assert past_schedule.waiting(AFTERNOON + timedelta(minutes=30)).get() == row
 
 
+def test_claim_selects_only_id_lease_and_scheduling_fields_without_body(morning: Morning) -> None:
+    morning.now = AFTERNOON
+    row = KeptPast.objects.create(
+        plant=morning.plant,
+        target_date=TOMORROW,
+        members=b"members",
+        body=b"compressed-body",
+        due_at=AFTERNOON,
+    )
+    prepared_plants: list[int] = []
+
+    def prepare(plant_id: int, *_: object, **__: object) -> bool:
+        prepared_plants.append(plant_id)
+        return True
+
+    morning.monkeypatch.setattr(past_delivery, "prepare_plant", prepare)
+    with CaptureQueriesContext(connection) as queries:
+        past_delivery.deliver_past(row.pk)
+
+    claim_queries = [
+        item["sql"]
+        for item in queries
+        if 'FROM "method_forecasts_keptpast"' in item["sql"]
+        and "FOR UPDATE SKIP LOCKED" in item["sql"]
+    ]
+    assert len(claim_queries) == 1
+    projection = claim_queries[0].removeprefix("SELECT ").split(" FROM ", 1)[0]
+    assert [column.strip() for column in projection.split(",")] == [
+        '"method_forecasts_keptpast"."id"',
+        '"method_forecasts_keptpast"."plant_id"',
+        '"method_forecasts_keptpast"."due_at"',
+        '"method_forecasts_keptpast"."lease_expires_at"',
+    ]
+    assert all('"body"' not in item["sql"] for item in queries)
+    assert prepared_plants == [morning.plant.pk]
+    row.refresh_from_db()
+    assert (row.due_at, row.lease_expires_at, row.finished_at, bytes(row.body)) == (
+        None,
+        None,
+        AFTERNOON,
+        b"compressed-body",
+    )
+
+
 def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -> None:
     morning.now = AFTERNOON
     row = _due(morning)
