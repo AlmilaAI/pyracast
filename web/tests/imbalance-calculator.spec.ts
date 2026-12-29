@@ -25,10 +25,13 @@ const day = (page: Page, name: string) =>
     form(page)
         .getByRole("group", { name: /Örnek gün/ })
         .getByRole("button", { name });
-const settings = (page: Page) =>
-    form(page)
-        .locator("summary", { hasText: "Fiyatı, tarihi ve santrali değiştir" })
-        .click();
+const assumptions = (page: Page) =>
+    form(page).locator("summary", { hasText: "Değiştir" });
+const settings = (page: Page) => assumptions(page).click();
+const compare = (page: Page) =>
+    form(page).locator("summary", {
+        hasText: "Uzlaştırma bildirimiyle karşılaştır",
+    });
 const sun = (page: Page) =>
     form(page).getByRole("slider", { name: "Üretimi sürükleyin" });
 const scene = (page: Page) => sun(page).locator("..");
@@ -84,8 +87,11 @@ test("three days price the same miss while the sun and the sale stay", async ({
     await expect(loss(page)).toHaveText(lira("1.884"));
     await expect(cost(page)).toHaveText(lira("192"));
     await expect(total(page)).toHaveText(lira("2.076"));
+    await expect(assumptions(page)).toContainText(
+        /10 Aralık 2026 · PTF\s2\.450 · SMF\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
+    );
     await expect(form(page)).toContainText(
-        "Talimat ve frekans hizmeti olmayan saat içindir.",
+        "Kim öder? Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
     );
     await expect(form(page)).toContainText(
         /1\sMWh eksik 942\sTL, 1\sMWh fazla 73,50\sTL/,
@@ -144,7 +150,10 @@ test("each correction clears its own bill and the other flag stands", async ({
     await fixSale.click();
     await expect(loss(page)).toHaveText(lira("0"));
     await expect(cost(page)).toHaveText(lira("192"));
-    await expect(price(page)).toContainText("Satışla üretim eşit");
+    await compare(page).click();
+    await expect(compare(page).locator("..")).toContainText(
+        "Satışla üretim eşit; bildirimde dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.",
+    );
     expect(await left(pole(page, "plan"))).toBe(plan);
     expect(await left(pole(page, "sale"))).toBeLessThan(sold);
     await fixSale.click();
@@ -182,8 +191,10 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await smf.fill("900");
     await expect(loss(page)).toHaveText(lira("1.904"));
     await expect(price(page)).toContainText("Düşük fiyat: SMF");
-    await expect(price(page)).toContainText(
-        /EPİAŞ bu 1\sMWh için 846\sTL öder, PTF'den satılsaydı 2\.750\sTL ederdi/,
+    await expect(price(page)).not.toContainText("Bildirimde");
+    await compare(page).click();
+    await expect(compare(page).locator("..")).toContainText(
+        /Bildirimde bu 1\sMWh için 846\sTL alacak görürsünüz\. PTF ile satılsaydı geliriniz 2\.750\sTL olurdu; kaybınız aradaki 1\.904\sTL\. KÜPST ayrı satırdadır\./,
     );
 
     await ptf.fill("0");
@@ -191,8 +202,8 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await direction.selectOption("surplus");
     await expect(loss(page)).toHaveText(lira("106"));
     await expect(price(page)).toContainText("Ucuz saat borcu");
-    await expect(price(page)).toContainText(
-        /EPİAŞ bu 1\sMWh için 106\sTL alır/,
+    await expect(compare(page).locator("..")).toContainText(
+        /Bildirimde bu 1\sMWh için 106\sTL borç görürsünüz\. PTF ile satılsaydı geliriniz 0\sTL olurdu; toplam kaybınız 106\sTL\. KÜPST ayrı satırdadır\./,
     );
     await made(page).fill("9");
     await expect(price(page)).toContainText("Eşik fiyat");
@@ -238,8 +249,12 @@ test("a balancing group pays outside its limit and shows no total", async ({
     await group.check();
     await expect(loss(page)).toHaveText(lira("1.992"));
     await expect(total(page)).toHaveCount(0);
+    await expect(assumptions(page)).toContainText("DSG");
     await expect(form(page)).toContainText(
-        "Gruptaki payınızı sözleşmeniz belirler. Hesap, şebekeden çekişi olmayan santral içindir.",
+        "Kim öder? Tutar grup sorumlusuna yazılır, payınızı sözleşmeniz belirler.",
+    );
+    await expect(form(page)).toContainText(
+        "Hesap, şebekeden çekişi olmayan santral içindir.",
     );
     const limit = price(page).locator("p", { hasText: "Grup sınırı" });
     await expect(limit.getByRole("link")).toHaveAttribute(
@@ -257,8 +272,9 @@ test("a balancing group pays outside its limit and shows no total", async ({
     );
     await made(page).fill("48");
     await expect(loss(page)).toHaveText(lira("0"));
-    await expect(price(page)).toContainText(
-        "Farkın tamamı grup sınırı içinde kaldı.",
+    await compare(page).click();
+    await expect(compare(page).locator("..")).toContainText(
+        "Farkın tamamı grup sınırı içinde kaldı; bireysel dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.",
     );
 });
 
@@ -367,7 +383,9 @@ test("a date brings its prices and the reader's own hour stays one press away", 
     await field(page, "SMF (TL/MWh)").fill("700");
     await form(page).getByLabel("Saat", { exact: true }).selectOption("6");
     await expect(field(page, "SMF (TL/MWh)")).toHaveValue("700");
-    await expect(form(page)).toContainText("15 Kasım 2026 kuralları");
+    await expect(assumptions(page)).toContainText(
+        /15 Kasım 2026 · .*sizin fiyatınız/,
+    );
 });
 
 test("the later of two quick dates wins", async ({ page }) => {
@@ -384,7 +402,7 @@ test("the later of two quick dates wins", async ({ page }) => {
     await date.fill("2026-11-15");
     await date.fill("2026-11-16");
     release();
-    await expect(form(page)).toContainText("16 Kasım 2026: PTF");
+    await expect(assumptions(page)).toContainText(/16 Kasım 2026 · PTF/);
     await expect(date).toHaveValue("2026-11-16");
 });
 
@@ -407,8 +425,9 @@ test("the SMF on the price ruler and the sun move the same hour by keyboard", as
     await page.goto(guide.path);
     const smf = price(page).getByRole("slider", { name: /SMF/ });
     await expect(price(page)).toContainText(/2\sMWh × 942\sTL = 1\.884\sTL/);
-    await expect(price(page)).toContainText(
-        /EPİAŞ bu 2\sMWh için 6\.784\sTL alır, siz onu 4\.900\sTL'ye satmıştınız/,
+    await compare(page).click();
+    await expect(compare(page).locator("..")).toContainText(
+        /Bildirimde bu 2\sMWh için 6\.784\sTL borç görürsünüz\. Aynı enerji için satış geliriniz 4\.900\sTL; kaybınız aradaki 1\.884\sTL\. KÜPST ayrı satırdadır\./,
     );
     await smf.press("ArrowRight");
     await expect(loss(page)).toHaveText(lira("1.937"));
@@ -450,7 +469,7 @@ test("51 days show which side costs more and a picked day opens above", async ({
     ).toHaveCount(52);
     await made(page).fill("9");
     await button(page, /Bu saati aç/).click();
-    await expect(form(page)).toContainText(`${name}: PTF`);
+    await expect(assumptions(page)).toContainText(new RegExp(`${name} · PTF`));
     await expect(form(page).getByLabel("Saat", { exact: true })).toHaveValue(
         "8",
     );
@@ -554,10 +573,18 @@ test("without scripts the example stands with its drawing and nothing jumps when
         plainPage.getByText("Üretim 8\u00a0MWh", { exact: true }),
     ).toBeVisible();
     await expect(
-        plainPage.locator(
-            "#hesapla :is(button, summary, input[type=range]):visible",
-        ),
+        plainPage.locator("#hesapla :is(button, input[type=range]):visible"),
     ).toHaveCount(0);
+    await expect(
+        plainPage.locator("#hesapla summary", { hasText: "Paylaş" }),
+    ).toBeHidden();
+    await expect(plainPage.locator("#hesapla summary:visible")).toContainText([
+        /10 Aralık 2026 · PTF\s2\.450 · SMF\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
+        "Uzlaştırma bildirimiyle karşılaştır",
+    ]);
+    await expect(
+        plainPage.locator("#hesapla summary span", { hasText: "Değiştir" }),
+    ).toBeHidden();
     const before = (await loss(plainPage).boundingBox())!.y;
     await plain.close();
     await page.setViewportSize(viewport);
@@ -759,14 +786,18 @@ test("changing direction in 2027 keeps the zero-price hour manual back in 2026",
     await years.getByRole("button", { name: "2026" }).click();
     await expect(loss(page)).toHaveText(lira("212"));
     await expect(direction).toHaveValue("deficit");
-    await expect(form(page)).toContainText("20 Aralık 2026 kuralları");
+    await expect(assumptions(page)).toContainText(
+        /20 Aralık 2026 · .*sizin fiyatınız/,
+    );
 
     await years.getByRole("button", { name: "2027" }).click();
     await day(page, "10 Aralık").click();
     await expect(loss(page)).toHaveText(lira("1.884"));
     await button(page, "Sizin saatiniz").click();
     await years.getByRole("button", { name: "2026" }).click();
-    await expect(form(page)).toContainText("20 Aralık 2026 kuralları");
+    await expect(assumptions(page)).toContainText(
+        /20 Aralık 2026 · .*sizin fiyatınız/,
+    );
     await expect(direction).toHaveValue("deficit");
 });
 
@@ -778,13 +809,14 @@ test("equal prices give an unlicensed plant its KÜPST without a direction promp
     await field(page, "SMF (TL/MWh)").fill("2450");
     const prompt = form(page).getByText(/sistem yönünü seçin/);
     await expect(prompt).toBeVisible();
+    await expect(prompt).toContainText("“Değiştir”");
     await form(page)
         .getByLabel("Santral türü")
         .selectOption("unlicensedTransmission");
     await field(page, "Üretim (MWh)").fill("7");
     await expect(cost(page)).toHaveText(lira("49"));
     await expect(prompt).toHaveCount(0);
-    await expect(form(page)).toContainText(/PTF\s2\.450, SMF\s2\.450/);
+    await expect(assumptions(page)).toContainText(/PTF\s2\.450 · SMF\s2\.450/);
 });
 
 test("dragging SMF below PTF changes the direction with settings closed", async ({
@@ -842,4 +874,52 @@ test("sample day labels follow the values on screen", async ({ page }) => {
     ).toBeVisible();
     await made(page).fill("8");
     await expect(form(page).getByText("Örnek", { exact: true })).toBeVisible();
+});
+
+test("assumptions bar wraps within two lines at 390 and Kim öder covers plant kinds and YEKDEM", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(guide.path);
+    const bar = assumptions(page);
+    await expect(bar).toBeVisible();
+    const lineCount = await bar.evaluate((el) => {
+        const lh = parseFloat(getComputedStyle(el).lineHeight);
+        const pb =
+            parseFloat(getComputedStyle(el).paddingTop) +
+            parseFloat(getComputedStyle(el).paddingBottom);
+        return Math.round((el.getBoundingClientRect().height - pb) / lh);
+    });
+    expect(lineCount).toBeLessThanOrEqual(2);
+    await expect(form(page)).not.toContainText("YEKDEM'deyseniz");
+
+    await made(page).fill("12");
+    await expect(form(page)).toContainText(
+        "YEKDEM'deyseniz planı aşan üretimin desteği bazı saatlerde kesilebilir; bu tutara dahil değil.",
+    );
+
+    await settings(page);
+    await expect(
+        form(page).getByRole("link", { name: "EPİAŞ Şeffaflık Platformu" }),
+    ).toBeVisible();
+    const kind = form(page).getByLabel("Santral türü");
+    await kind.selectOption("unlicensedDistribution");
+    await expect(bar).not.toContainText("satış = plan");
+    await expect(compare(page)).toHaveCount(0);
+    await expect(form(page)).toContainText(
+        "Bu tutar tek santrale çıkmaz. Satışı yapan tedarik şirketinin veya toplayıcının portföyüne hesaplanır; size kesinti olarak yansıyabilir.",
+    );
+    const selfLink = form(page).getByRole("link", {
+        name: "Ek yükü kaçta çalıştırmalı? →",
+    });
+    await expect(selfLink).toHaveAttribute("href", "/tr/hesapla/oz-tuketim/");
+    expect((await selfLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+    await kind.selectOption("unlicensedTransmission");
+    await expect(form(page)).toContainText(
+        "Kim öder? KÜPST'yi santral sahibi öder.",
+    );
+    await expect(form(page)).toContainText(
+        "Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır.",
+    );
 });

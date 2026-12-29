@@ -47,7 +47,7 @@ const field = (page: Page, name: string) =>
     page.locator("#hesapla").getByRole("textbox", { name, exact: true });
 
 const openSettings = (page: Page) =>
-    page.getByText("Fiyatı, santrali ve tarihi değiştir").click();
+    page.locator("#hesapla summary", { hasText: "Değiştir" }).click();
 
 test("a market page exists in its own language only", async ({ request }) => {
     const xml = await (await request.get("/sitemap.xml")).text();
@@ -507,7 +507,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     expect(stated.length).toBeGreaterThan(10);
     for (const figure of stated) expect(ratios).toContain(figure);
     const prices = [...text.matchAll(/([\d.,]*\d) TL\/MWh/g)].map(([, p]) => p);
-    expect(new Set(prices)).toEqual(new Set(["750"]));
+    expect(new Set(prices)).toEqual(new Set(["750", "3.200"]));
     await expect(main).toContainText("45,00");
     const calculation = main.locator("#nasil-hesaplanir");
     await calculation.getByText("Dayanak", { exact: true }).click();
@@ -662,7 +662,8 @@ test("without scripts the figures and calculators show fixed examples without ed
         const page = await context.newPage();
         await page.goto(guide.path);
         const example = page.locator("#hesapla");
-        await expect(example).toContainText("örnek santral");
+        await expect(example).toContainText("Örnek");
+        await expect(example).toContainText("10 Aralık 2026");
         await expect(example.locator("output:visible")).toHaveText(
             /^192,00\sTL$/,
         );

@@ -6,7 +6,7 @@ import { Article } from "../article";
 import { Ruler } from "../ruler";
 import shared from "../stage.module.css";
 import { useCase } from "./case";
-import { amountOf, baseOf, lira, paymentOf } from "./texts";
+import { amountOf, baseOf, lira } from "./texts";
 
 export function Price() {
     const { view, act, opened } = useCase();
@@ -143,7 +143,6 @@ export function Price() {
                         <span>{lira(netLoss)}</span> ={" "}
                         <strong>{amountOf(view.loss)}</strong>
                     </output>
-                    <p className={shared.line}>{paymentOf(view)}</p>
                 </>
             )}
         </div>

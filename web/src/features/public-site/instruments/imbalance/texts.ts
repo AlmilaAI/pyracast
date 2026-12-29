@@ -18,30 +18,15 @@ export const amountOf = (value: number | null) =>
 
 const plantName = ({ plant }: View) => plants.kinds[plant.kind].name;
 
-export function priceNote({
-    day,
-    known,
-    seller,
-    read,
-    needsDirection,
-    priced,
-}: View) {
-    if (seller && needsDirection)
-        return "PTF ve SMF eşit. “Fiyatı, tarihi ve santrali değiştir” bölümünde sistem yönünü seçin.";
-    if (!priced && !needsDirection) return "PTF ve SMF'yi girin.";
-    const prices = `PTF\u00a0${decimal(read.dayAheadPrice)}, SMF\u00a0${energyPrice(read.systemMarginalPrice)}`;
-    return known
-        ? `${formatDay("tr", day)}: ${prices}`
-        : `${formatDay("tr", day)} kuralları, ${prices}`;
-}
-
 export function noticesOf(view: View) {
-    const { seller, deviation, settlement, rules } = view;
+    const { seller, deviation, rules, needsDirection, priced } = view;
     return [
-        seller && "Dengesizlik satışınıza, KÜPST planınıza bakar.",
-        seller && "Talimat ve frekans hizmeti olmayan saat içindir.",
-        settlement.inGroup &&
-            "Gruptaki payınızı sözleşmeniz belirler. Hesap, şebekeden çekişi olmayan santral içindir.",
+        seller &&
+            needsDirection &&
+            "PTF ve SMF eşit. “Değiştir” bölümünde sistem yönünü seçin.",
+        !priced &&
+            !needsDirection &&
+            "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin.",
         !deviation && "Bu gün için sapma bedeli oranı eksik.",
         seller &&
             Object.values(rules).some((rate) => rate.isFinal === false) &&
@@ -77,13 +62,21 @@ export function baseOf(pricingCase: ImbalancePricingCase, dayAhead: boolean) {
 }
 
 export function paymentOf({ settlement: s }: View) {
-    if (s.kind === "balanced") return "Satışla üretim eşit, bedel çıkmaz.";
-    if (!s.billedMwh) return "Farkın tamamı grup sınırı içinde kaldı.";
-    const what = `EPİAŞ bu ${energy(s.billedMwh)} için ${lira(s.epiasAmount)}`;
+    if (s.kind === "balanced")
+        return "Satışla üretim eşit; bildirimde dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
+    if (!s.billedMwh)
+        return "Farkın tamamı grup sınırı içinde kaldı; bireysel dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
+    const scope = s.inGroup
+        ? `grup sınırı dışındaki ${energy(s.billedMwh)}`
+        : `bu ${energy(s.billedMwh)}`;
+    const epias = lira(s.epiasAmount);
     const sale = lira(s.dayAheadAmount);
+    const loss = lira(s.netLoss);
     if (s.kind === "negative")
-        return `${what} alır, siz onu ${sale}'ye satmıştınız.`;
-    return `${what} ${s.epiasDirection === "takes" ? "alır" : "öder"}, PTF'den satılsaydı ${sale} ederdi.`;
+        return `Bildirimde ${scope} için ${epias} borç görürsünüz. Aynı enerji için satış geliriniz ${sale}; kaybınız aradaki ${loss}. KÜPST ayrı satırdadır.`;
+    if (s.epiasDirection === "takes")
+        return `Bildirimde ${scope} için ${epias} borç görürsünüz. PTF ile satılsaydı geliriniz ${sale} olurdu; toplam kaybınız ${loss}. KÜPST ayrı satırdadır.`;
+    return `Bildirimde ${scope} için ${epias} alacak görürsünüz. PTF ile satılsaydı geliriniz ${sale} olurdu; kaybınız aradaki ${loss}. KÜPST ayrı satırdadır.`;
 }
 
 export function summaryOf(view: View) {

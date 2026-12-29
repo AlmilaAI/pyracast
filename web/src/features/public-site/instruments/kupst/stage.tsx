@@ -16,6 +16,7 @@ import {
     countsConsumption,
     type HourField,
 } from "@/features/public-site/kupst-input";
+import { Assumptions } from "../assumptions";
 import { CaseChips } from "../case-chips";
 import { caseFragment } from "../case-fragment";
 import { dayProblem, type DayRange } from "../day-range";
@@ -25,11 +26,12 @@ import kit from "../instrument.module.css";
 import { pricesOf } from "../load-prices";
 import { ResultStrip } from "../result-strip";
 import { Share } from "../share";
+import { WhoPays } from "../who-pays";
 import { useCase } from "./case";
 import { imbalanceFields, linkFields, scenarios, type View } from "./model";
 import type { SystemDirection } from "@/lib/imbalance";
 import { Scene } from "./scene";
-import { lineOf, priceNote, summaryOf } from "./texts";
+import { lineOf, summaryOf } from "./texts";
 import shared from "../stage.module.css";
 import styles from "./page.module.css";
 
@@ -57,10 +59,7 @@ export function Stage(props: StageProps) {
             data-stage=""
             onSubmit={(event) => event.preventDefault()}
         >
-            <Ask />
-            {Object.values(view.rules).some(
-                (rate) => rate.isFinal === false,
-            ) && <p role="status">Sapma bedeli kesinleşmedi.</p>}
+            <Ask {...props} />
             <div className={shared.picture}>
                 <Scene
                     key={opened}
@@ -98,7 +97,6 @@ export function Stage(props: StageProps) {
                 <p className={shared.line}>{lineOf(view)}</p>
             </div>
             <div className={styles.more}>
-                <Settings {...props} />
                 <OwnDay key={opened} />
                 {view.priced && (
                     <Share
@@ -126,12 +124,34 @@ function useField(field: HourField) {
     };
 }
 
-function Ask() {
+function Ask(props: StageProps) {
     const { view, act } = useCase();
     const { show, hours, picked, label, sheet, whole } = view;
     const settle = () => act({ type: "settle" });
     const day = money(view.total);
     const amount = view.priced ? money(view.charge.amount) : "—";
+    const status =
+        view.requestedDay !== undefined
+            ? view.loading
+                ? "Fiyatlar yükleniyor…"
+                : "Bu tarihte bu santral için oran yok."
+            : view.pending
+              ? view.canUsePrice
+                  ? "Eksik saatleri tamamlayın veya tek fiyatı seçin."
+                  : "Her satıra PTF ve SMF ekleyin."
+              : view.netDraw
+                ? copy.problems.negativeProduction
+                : !view.priced
+                  ? "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin."
+                  : show === "example"
+                    ? `Günün toplamı ${day}`
+                    : show === "sheet"
+                      ? `${label}: ${amount}`
+                      : null;
+    const abovePlan =
+        show === "sheet"
+            ? view.charges.some((charge) => charge.producedMwh > charge.planMwh)
+            : view.charge.producedMwh > view.charge.planMwh;
     return (
         <div className={shared.ask}>
             <strong>{view.isExample ? "Örnek" : "Sizin hesabınız"}</strong>
@@ -186,51 +206,31 @@ function Ask() {
                 <output>
                     {show === "sheet" && view.priced ? day : amount}
                 </output>
-                <p>
-                    {show === "example" && view.priced && (
-                        <>Günün toplamı {day} · </>
-                    )}
-                    {view.requestedDay !== undefined ? (
-                        view.loading ? (
-                            "Fiyatlar yükleniyor…"
-                        ) : (
-                            "Bu tarihte bu santral için oran yok."
-                        )
-                    ) : view.pending ? (
-                        view.canUsePrice ? (
-                            "Eksik saatleri tamamlayın veya tek fiyatı seçin."
-                        ) : (
-                            "Her satıra PTF ve SMF ekleyin."
-                        )
-                    ) : show === "sheet" && !view.netDraw ? (
-                        <>
-                            {label}: {amount}
-                        </>
-                    ) : (
-                        priceNote(view)
-                    )}
-                </p>
+                {status && <p>{status}</p>}
             </div>
-            {view.canOpenImbalance &&
-                (view.direction ? (
-                    <div>
-                        <small>Varsayım: satış = plan</small>{" "}
-                        <a
-                            className={styles.heroImbalance}
-                            href={
-                                imbalancePath +
-                                caseFragment(imbalanceFields(view))
-                            }
-                        >
-                            Bu saatin dengesizliğini hesapla →
-                        </a>
-                    </div>
-                ) : (
-                    <p>
-                        Dengesizlik hesabı için “Fiyatı, santrali ve tarihi
-                        değiştir” bölümünde sistem yönünü seçin.
-                    </p>
-                ))}
+            {Object.values(view.rules).some(
+                (rate) => rate.isFinal === false,
+            ) && (
+                <p className={shared.notice} role="status">
+                    Sapma bedeli kesinleşmedi.
+                </p>
+            )}
+            {view.canOpenImbalance && !view.direction && (
+                <p className={shared.notice}>
+                    Dengesizlik hesabı için “Değiştir” bölümünde sistem yönünü
+                    seçin.
+                </p>
+            )}
+            <Settings {...props} />
+            <WhoPays kind={view.plant.kind} abovePlan={abovePlan} />
+            {view.canOpenImbalance && view.direction && (
+                <a
+                    className={styles.heroImbalance}
+                    href={imbalancePath + caseFragment(imbalanceFields(view))}
+                >
+                    Bu saatin dengesizliğini hesapla →
+                </a>
+            )}
         </div>
     );
 }
@@ -255,9 +255,32 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
             cancelled = true;
         };
     }, [act, day, loading]);
+    const hasPrices =
+        view.requestedDay === undefined && !view.pending && view.priced;
+    const missingPrices =
+        view.requestedDay === undefined &&
+        !view.pending &&
+        !view.netDraw &&
+        !view.priced;
     return (
-        <details className={`${kit.fold} ${kit.controls}`}>
-            <summary>Fiyatı, santrali ve tarihi değiştir</summary>
+        <Assumptions
+            day={view.day}
+            dayAheadPrice={hasPrices ? view.charge.dayAheadPrice : undefined}
+            systemMarginalPrice={
+                hasPrices ? view.charge.systemMarginalPrice : undefined
+            }
+            missingPrices={missingPrices}
+            typedPrices={hasPrices && view.typedPrices}
+            plantName={copy.kinds[kind].name}
+            faults={
+                kind === "licensed" && faults
+                    ? threshold
+                        ? `${decimal(threshold.value)}+ arıza`
+                        : "sık arıza"
+                    : undefined
+            }
+            saleEqualsPlan={!kind.startsWith("unlicensed")}
+        >
             <fieldset
                 className={shared.settings}
                 disabled={!useClientEnabled()}
@@ -393,7 +416,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                 )}
                 <p>{copy.kinds[kind].note}</p>
             </fieldset>
-        </details>
+        </Assumptions>
     );
 }
 

@@ -17,6 +17,7 @@ import {
 } from "@/features/public-site/calculator-parts";
 import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
+import { Assumptions } from "../assumptions";
 import { CaseChips } from "../case-chips";
 import { dayProblem, type DayRange } from "../day-range";
 import { clock, type DeliveryGates, hourSpan } from "../gates";
@@ -26,6 +27,7 @@ import { pricesOf } from "../load-prices";
 import { ResultStrip } from "../result-strip";
 import { Share } from "../share";
 import shared from "../stage.module.css";
+import { WhoPays } from "../who-pays";
 import { useCase } from "./case";
 import {
     linkFields,
@@ -40,7 +42,7 @@ import {
     lineOf,
     lira,
     noticesOf,
-    priceNote,
+    paymentOf,
     summaryOf,
 } from "./texts";
 import styles from "./page.module.css";
@@ -62,7 +64,7 @@ export function Stage(props: StageProps) {
             className={shared.stage}
             data-stage=""
         >
-            <Ask />
+            <Ask {...props} />
             <div className={shared.picture}>
                 <Scene
                     key={opened}
@@ -118,7 +120,6 @@ export function Stage(props: StageProps) {
                 <Corrections {...props} />
             </div>
             <div>
-                <Settings {...props} />
                 {view.priced && !view.stale && (
                     <Share
                         title="Enerji dengesizliği ve KÜPST"
@@ -158,19 +159,17 @@ function useField(field: keyof View["texts"]) {
     };
 }
 
-function Ask() {
+function Ask(props: StageProps) {
     const { view, act } = useCase();
-    const { seller, settlement, loss, cost, total } = view;
+    const { seller, settlement, loss, cost, total, plant, read } = view;
     const settle = () => act({ type: "settle" });
     const sale = useField("soldMwh");
     const plan = useField("planMwh");
     const made = useField("producedMwh");
+    const notices = noticesOf(view);
     return (
         <div className={shared.ask}>
             <strong>{view.example ? "Örnek" : "Sizin hesabınız"}</strong>
-            {seller && view.texts.planMwh === view.texts.soldMwh && (
-                <small> · satış = plan</small>
-            )}
             <p className={shared.sentence}>
                 <select
                     id="imbalance-hour"
@@ -241,12 +240,28 @@ function Ask() {
                     </div>
                 )}
             </div>
-            <div className={styles.note}>
-                <p>{priceNote(view)}</p>
-                {noticesOf(view).map((notice) => (
-                    <p key={notice}>{notice}</p>
-                ))}
-            </div>
+            {notices.length > 0 && (
+                <div className={styles.note}>
+                    {notices.map((notice) => (
+                        <p key={notice}>{notice}</p>
+                    ))}
+                </div>
+            )}
+            <Settings {...props} />
+            <WhoPays
+                kind={plant.kind}
+                inGroup={seller && plant.inGroup}
+                abovePlan={read.producedMwh > read.planMwh}
+            />
+            {seller && view.priced && (
+                <details
+                    className={`${kit.fold} ${shared.compare}`}
+                    data-stale={view.stale}
+                >
+                    <summary>Uzlaştırma bildirimiyle karşılaştır</summary>
+                    <p>{paymentOf(view)}</p>
+                </details>
+            )}
         </div>
     );
 }
@@ -326,9 +341,27 @@ function Settings({ days, source, period }: StageProps) {
     const ptf = useField("dayAheadPrice");
     const smf = useField("systemMarginalPrice");
     const plan = useField("planMwh");
+    const hasPrices = priced || needsDirection;
     return (
-        <details className={`${kit.fold} ${kit.controls}`}>
-            <summary>Fiyatı, tarihi ve santrali değiştir</summary>
+        <Assumptions
+            day={day}
+            dayAheadPrice={hasPrices ? read.dayAheadPrice : undefined}
+            systemMarginalPrice={
+                hasPrices ? read.systemMarginalPrice : undefined
+            }
+            missingPrices={!hasPrices}
+            typedPrices={!view.known && hasPrices}
+            plantName={plants.kinds[kind].name}
+            faults={
+                kind === "licensed" && faults
+                    ? threshold
+                        ? `${decimal(threshold.value)}+ arıza`
+                        : "sık arıza"
+                    : undefined
+            }
+            inGroup={seller && inGroup}
+            saleEqualsPlan={seller && view.texts.planMwh === view.texts.soldMwh}
+        >
             <fieldset
                 className={shared.settings}
                 disabled={!useClientEnabled()}
@@ -443,6 +476,9 @@ function Settings({ days, source, period }: StageProps) {
                         {tr.groupToggle}
                     </label>
                 )}
+                {seller && inGroup && (
+                    <p>Hesap, şebekeden çekişi olmayan santral içindir.</p>
+                )}
                 {kind === "licensed" && threshold && (
                     <label className={shared.check}>
                         <input
@@ -458,8 +494,11 @@ function Settings({ days, source, period }: StageProps) {
                         kaydı var
                     </label>
                 )}
+                {seller && (
+                    <p>Talimat ve frekans hizmeti olmayan saat içindir.</p>
+                )}
                 {!seller && <p>{plants.kinds[kind].note}</p>}
             </fieldset>
-        </details>
+        </Assumptions>
     );
 }
