@@ -107,10 +107,6 @@ function beamCos(sun: Sun, slopeDeg: number, bearingDeg: number) {
     );
 }
 
-export function fixedIncidence(sun: Sun, south: boolean, fixedTilt = 30) {
-    return beamCos(sun, fixedTilt, south ? 0 : 180);
-}
-
 export function exampleMW(
     sun: Sun,
     tracker: boolean,
@@ -118,14 +114,46 @@ export function exampleMW(
     fixedTilt = 30,
 ) {
     if (sun.altitude <= 0) return 0;
-    const incidence = tracker
-        ? beamCos(sun, tilt(sun), 90)
-        : fixedIncidence(sun, south, fixedTilt);
+    const slope = tracker ? tilt(sun) : fixedTilt;
+    const incidence = beamCos(sun, slope, tracker ? 90 : south ? 0 : 180);
+    const elevation = Math.sin(sun.altitude * RAD);
+    // Kasten–Young air mass and Meinel clear-sky beam, in W/m².
+    const mass =
+        1 / (elevation + 0.50572 * (sun.altitude + 6.07995) ** -1.6364);
+    const dni = 1361 * 0.7 ** (mass ** 0.678);
+    const dhi = 0.1 * dni;
+    const ghi = dni * elevation + dhi;
+    const sky = (1 + Math.cos(slope * RAD)) / 2;
+    const poa =
+        dni * Math.max(0, incidence) + dhi * sky + 0.2 * ghi * (1 - sky);
+    return Math.min(10, (10 * 0.85 * poa) / 1000);
+}
+
+// The priced example uses its original beam-only production schedule.
+function pricedFixedMW(sun: Sun, south: boolean, slope: number) {
+    if (sun.altitude <= 0) return 0;
     return (
         10 *
-        Math.max(0, incidence) *
+        Math.max(0, beamCos(sun, slope, south ? 0 : 180)) *
         Math.exp(0.12 * (1 - 1 / Math.sin(sun.altitude * RAD)))
     );
+}
+
+// Sample a representative day per month in UTC to avoid DST gaps and folds.
+export function annualTrackerGain(place: Place, year: number) {
+    let fixed = 0;
+    let tracker = 0;
+    const south = place.latitude < 0;
+    for (let month = 0; month < 12; month++) {
+        const middle = Date.UTC(year, month, 15);
+        const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+        for (let t = 0; t < DAY_MS; t += 900_000) {
+            const sun = sunAt(place, middle + t);
+            fixed += days * exampleMW(sun, false, south);
+            tracker += days * exampleMW(sun, true, south);
+        }
+    }
+    return Math.round(100 * (tracker / fixed - 1));
 }
 
 function dayInstantMapper(date: string, zone: string) {
@@ -165,7 +193,7 @@ function dayInstantMapper(date: string, zone: string) {
     };
 }
 
-export function solarDay(place: Place, date: string, fixedTilt = 30) {
+export function solarDay(place: Place, date: string, pricedTilt?: number) {
     const instantAt = dayInstantMapper(date, place.zone);
     const at = (minute: number) => sunAt(place, instantAt(minute));
     const samples: [number, number][] = [];
@@ -174,10 +202,14 @@ export function solarDay(place: Place, date: string, fixedTilt = 30) {
     const daylight = Array.from({ length: 24 }, () => false);
     let high = 0;
     const south = place.latitude < 0;
+    const fixedMW = (sun: Sun) =>
+        pricedTilt === undefined
+            ? exampleMW(sun, false, south)
+            : pricedFixedMW(sun, south, pricedTilt);
     for (let t = 0; t < 1440; t += 5) {
         const sun = at(t);
         curve.push({
-            fixed: exampleMW(sun, false, south, fixedTilt),
+            fixed: fixedMW(sun),
             tracker: exampleMW(sun, true, south),
         });
         if (sun.altitude >= 0) {
@@ -188,7 +220,7 @@ export function solarDay(place: Place, date: string, fixedTilt = 30) {
         const h = Math.floor(t / 60);
         const hour = hours[h]!;
         if (middle.altitude > 0) daylight[h] = true;
-        hour.fixed += exampleMW(middle, false, south, fixedTilt) / 12;
+        hour.fixed += fixedMW(middle) / 12;
         hour.tracker += exampleMW(middle, true, south) / 12;
     }
     let rise = samples[0]?.[0] ?? 0,
@@ -196,7 +228,11 @@ export function solarDay(place: Place, date: string, fixedTilt = 30) {
     while (rise > 0 && at(rise - 1).altitude >= -0.267) rise--;
     while (set < 1439 && at(set + 1).altitude >= -0.267) set++;
 
-    return { samples, high, rise, set, hours, daylight, curve, at };
+    const total = {
+        fixed: hours.reduce((sum, h) => sum + h.fixed, 0),
+        tracker: hours.reduce((sum, h) => sum + h.tracker, 0),
+    };
+    return { samples, high, rise, set, hours, total, daylight, curve, at };
 }
 
 export function localTime(place: Place, now: number) {

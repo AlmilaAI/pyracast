@@ -131,7 +131,7 @@ function useSolarClock(
     place: Place,
     plant: string,
     now: number,
-    canvasRef: React.RefObject<HTMLCanvasElement | null>,
+    visible: boolean,
 ) {
     const [clock, setClock] = useState<ClockState>([0]);
     const { date, minute: current } = localTime(place, now);
@@ -183,12 +183,8 @@ function useSolarClock(
     }
 
     useLayoutEffect(() => {
-        if (played.current === plant) return;
-        const el = canvasRef.current;
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        if (rect.bottom <= 0 || rect.top >= innerHeight) return;
-
+        // The first intersection also reconciles the server clock with the visitor's.
+        if (!visible || played.current === plant) return;
         const first = played.current === undefined;
         played.current = plant;
         const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -274,7 +270,7 @@ function useSolarClock(
         opening.current = requestAnimationFrame(advance);
         return stop;
     }, [
-        canvasRef,
+        visible,
         current,
         date,
         tomorrowDate,
@@ -306,7 +302,6 @@ function useSolarClock(
         day,
         activeDate,
         sun,
-        today,
         tomorrow,
         minute,
         current,
@@ -388,7 +383,7 @@ export function Daylight({
     ];
 }) {
     const canvas = useRef<HTMLCanvasElement>(null);
-    const [tracker, setTracker] = useState(false);
+    const [tracker, setTracker] = useState(true);
     const [now, setNow] = useState(initial);
     const [visible, show] = useState(false);
 
@@ -429,7 +424,6 @@ export function Daylight({
         day,
         dayDate,
         position,
-        today,
         tomorrow,
         minute,
         liveMinute,
@@ -440,7 +434,7 @@ export function Daylight({
         seek,
         reset,
         awaitingSweep,
-    ] = useSolarClock(place, plant, now, canvas);
+    ] = useSolarClock(place, plant, now, visible);
     const mountBlend = useMountBlend(tracker, visible);
 
     const frame = useMemo<SolarFrame>(
@@ -480,7 +474,6 @@ export function Daylight({
                     day,
                     dayDate,
                     position,
-                    today,
                     tomorrow,
                     minute,
                     liveMinute,

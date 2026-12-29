@@ -1,5 +1,6 @@
 import { test, expect } from "./support/test";
 import {
+    annualTrackerGain,
     exampleMW,
     localTime,
     solarDay,
@@ -241,12 +242,51 @@ test("solarDay aligns civil minutes across Berlin DST transitions (including rep
     }
 });
 
-test("Longyearbyen midnight sun distinguishes daylight zero fixed output from true night", () => {
+test("clear skies preserve the winter fixed advantage and annual tracking gain", () => {
+    for (const place of [
+        serverProvince("Yozgat"),
+        konya,
+        province("Antalya"),
+    ]) {
+        let fixed = 0;
+        let tracker = 0;
+        for (let d = 1; d <= 365; d++) {
+            const date = new Date(Date.UTC(2026, 0, d))
+                .toISOString()
+                .slice(0, 10);
+            const { hours } = solarDay(place, date);
+            const f = hours.reduce((sum, h) => sum + h.fixed, 0);
+            const t = hours.reduce((sum, h) => sum + h.tracker, 0);
+            fixed += f;
+            tracker += t;
+            if (date === "2026-12-30") {
+                expect(f, place.name).toBeGreaterThan(t);
+                expect(hours[12]!.fixed).toBeGreaterThan(hours[12]!.tracker);
+                expect
+                    .soft(hours[15]!.tracker, place.name)
+                    .toBeLessThan(1.1 * hours[12]!.tracker);
+            }
+            if (date === "2026-03-21" || date === "2026-06-21") {
+                expect(t, place.name).toBeGreaterThan(f * 1.1);
+                expect(hours[12]!.tracker).toBeGreaterThan(6);
+            }
+        }
+        expect(tracker / fixed, place.name).toBeGreaterThanOrEqual(1.15);
+        expect(
+            Math.abs(
+                annualTrackerGain(place, 2026) - 100 * (tracker / fixed - 1),
+            ),
+        ).toBeLessThan(1);
+    }
+});
+
+test("Longyearbyen midnight sun gives a back-facing panel diffuse light before polar night", () => {
     const summer = solarDay(longyearbyen, "2026-06-21");
     expect(summer.daylight).toHaveLength(24);
     expect(summer.daylight.every(Boolean)).toBe(true);
     expect(summer.at(30).altitude).toBeGreaterThan(10);
-    expect(summer.hours[0]!.fixed).toBe(0);
+    expect(summer.hours[0]!.fixed).toBeGreaterThan(0);
+    expect(summer.hours[0]!.fixed).toBeLessThan(summer.hours[0]!.tracker);
     expect(summer.hours[0]!.tracker).toBeGreaterThan(0.5);
 
     const winter = solarDay(longyearbyen, "2026-12-21");
