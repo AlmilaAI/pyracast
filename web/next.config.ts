@@ -54,91 +54,133 @@ export function appBuildHash(root = webRoot()): string {
     return hash.digest("hex").slice(0, 16);
 }
 
-const config = (phase: string): NextConfig => ({
-    output: "standalone",
-    distDir: process.env.NEXT_DIST_DIR ?? ".next",
-    ...(phase === PHASE_PRODUCTION_BUILD || phase === PHASE_DEVELOPMENT_SERVER
-        ? { env: { NEXT_PUBLIC_APP_BUILD: appBuildHash() } }
-        : {}),
-    productionBrowserSourceMaps: coverageBuild,
-    typescript: {
-        ignoreBuildErrors:
-            phase === PHASE_PRODUCTION_BUILD &&
-            process.env.CI_WEB_TEST_BUILD === "1",
-    },
-    experimental: {
-        // The default request cost merges the guide instruments' styles into the home page.
-        cssChunking: process.env.TURBOPACK
-            ? { type: "graph", requestCost: 5000 }
-            : true,
-        // The minifier shapes one source differently per chunk, so the measured branches would follow unrelated changes.
-        ...(coverageBuild && { turbopackMinify: false }),
-    },
-    poweredByHeader: false,
-    trailingSlash: true,
-    skipTrailingSlashRedirect: true,
-    headers() {
-        return Promise.resolve([
-            {
-                source: "/:path*",
-                // The gateway sets nosniff, HSTS and the permissions and opener policies.
-                headers: [
-                    { key: "Referrer-Policy", value: "same-origin" },
-                    { key: "X-Frame-Options", value: "DENY" },
-                ],
-            },
-            {
-                source: "/app/:file([^/]+\\.webmanifest)",
-                headers: [{ key: "Cache-Control", value: "no-cache" }],
-            },
-            {
-                source: "/app/icons/:file([^/]+\\.png)",
-                headers: [{ key: "Cache-Control", value: "no-cache" }],
-            },
-            {
-                source: "/app/sw.js",
-                headers: [
-                    { key: "Content-Type", value: "text/javascript" },
-                    { key: "Cache-Control", value: "no-store" },
-                    {
-                        key: "Content-Security-Policy",
-                        value: "default-src 'none'; connect-src 'self'",
-                    },
-                ],
-            },
-        ]);
-    },
-    redirects() {
-        return Promise.resolve([
-            {
-                source: "/app/:file(manifest\\.webmanifest|sw\\.js|icons/(?:any|maskable)-(?:192|512)\\.png|icons/apple-touch-icon\\.png)/",
-                destination: "/app/:file",
-                permanent: true,
-            },
-        ]);
-    },
-    rewrites() {
-        if (phase !== PHASE_DEVELOPMENT_SERVER) return Promise.resolve([]);
-        return Promise.resolve([
-            {
-                source: "/admin/:path*/",
-                destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/admin/:path*/`,
-            },
-            {
-                source: "/static/:path*",
-                destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/static/:path*`,
-            },
-            {
-                source: "/api/auth/:path*",
-                destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/api/auth/:path*`,
-            },
-            {
-                source: "/api/:path*/",
-                destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/api/:path*/`,
-            },
-        ]);
-    },
-});
+const config = (phase: string): NextConfig => {
+    const buildHash =
+        phase === PHASE_PRODUCTION_BUILD || phase === PHASE_DEVELOPMENT_SERVER
+            ? appBuildHash()
+            : undefined;
+    return {
+        output: "standalone",
+        distDir: process.env.NEXT_DIST_DIR ?? ".next",
+        ...(buildHash ? { env: { NEXT_PUBLIC_APP_BUILD: buildHash } } : {}),
+        productionBrowserSourceMaps: coverageBuild,
+        typescript: {
+            ignoreBuildErrors:
+                phase === PHASE_PRODUCTION_BUILD &&
+                process.env.CI_WEB_TEST_BUILD === "1",
+        },
+        experimental: {
+            // The default request cost merges the guide instruments' styles into the home page.
+            cssChunking: process.env.TURBOPACK
+                ? { type: "graph", requestCost: 5000 }
+                : true,
+            // The minifier shapes one source differently per chunk, so the measured branches would follow unrelated changes.
+            ...(coverageBuild && { turbopackMinify: false }),
+        },
+        poweredByHeader: false,
+        trailingSlash: true,
+        skipTrailingSlashRedirect: true,
+        headers() {
+            return Promise.resolve([
+                {
+                    source: "/:path*",
+                    // The gateway sets nosniff, HSTS and the permissions and opener policies.
+                    headers: [
+                        { key: "Referrer-Policy", value: "same-origin" },
+                        { key: "X-Frame-Options", value: "DENY" },
+                    ],
+                },
+                ...(phase !== PHASE_DEVELOPMENT_SERVER
+                    ? [
+                          {
+                              source: "/solar/:file([^/]+\\.css)",
+                              has: [
+                                  {
+                                      type: "query" as const,
+                                      key: "v",
+                                      value: buildHash ?? appBuildHash(),
+                                  },
+                              ],
+                              headers: [
+                                  {
+                                      key: "Cache-Control",
+                                      value: "public, max-age=31536000, immutable",
+                                  },
+                              ],
+                          },
+                          {
+                              source: "/solar/:file([^/]+\\.woff2)",
+                              headers: [
+                                  {
+                                      key: "Cache-Control",
+                                      value: "public, max-age=604800, stale-while-revalidate=86400",
+                                  },
+                              ],
+                          },
+                          {
+                              source: "/solar/:file([^/]+\\.(?:avif|jpg|png|webp))",
+                              headers: [
+                                  {
+                                      key: "Cache-Control",
+                                      value: "public, max-age=3600",
+                                  },
+                              ],
+                          },
+                      ]
+                    : []),
+                {
+                    source: "/app/:file([^/]+\\.webmanifest)",
+                    headers: [{ key: "Cache-Control", value: "no-cache" }],
+                },
+                {
+                    source: "/app/icons/:file([^/]+\\.png)",
+                    headers: [{ key: "Cache-Control", value: "no-cache" }],
+                },
+                {
+                    source: "/app/sw.js",
+                    headers: [
+                        { key: "Content-Type", value: "text/javascript" },
+                        { key: "Cache-Control", value: "no-store" },
+                        {
+                            key: "Content-Security-Policy",
+                            value: "default-src 'none'; connect-src 'self'",
+                        },
+                    ],
+                },
+            ]);
+        },
+        redirects() {
+            return Promise.resolve([
+                {
+                    source: "/app/:file(manifest\\.webmanifest|sw\\.js|icons/(?:any|maskable)-(?:192|512)\\.png|icons/apple-touch-icon\\.png)/",
+                    destination: "/app/:file",
+                    permanent: true,
+                },
+            ]);
+        },
+        rewrites() {
+            if (phase !== PHASE_DEVELOPMENT_SERVER) return Promise.resolve([]);
+            return Promise.resolve([
+                {
+                    source: "/admin/:path*/",
+                    destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/admin/:path*/`,
+                },
+                {
+                    source: "/static/:path*",
+                    destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/static/:path*`,
+                },
+                {
+                    source: "/api/auth/:path*",
+                    destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/api/auth/:path*`,
+                },
+                {
+                    source: "/api/:path*/",
+                    destination: `${process.env.DJANGO_API_ORIGIN ?? "http://127.0.0.1:8000"}/api/:path*/`,
+                },
+            ]);
+        },
+    };
+};
 const withNextIntl = createNextIntlPlugin({
     experimental: {
         messages: {

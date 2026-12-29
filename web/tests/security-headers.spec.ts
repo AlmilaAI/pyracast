@@ -175,3 +175,128 @@ test("the app worker address serves its script uncached under its own policy", a
         readFileSync(path.resolve(__dirname, "../public/app/sw.js"), "utf8"),
     );
 });
+
+test("versioned solar stylesheets and static solar assets send public cache headers only for the active production build", async ({
+    request,
+}) => {
+    const home = await request.get("/tr/");
+    expect(home.status()).toBe(200);
+    const activeVersion = (await home.text()).match(
+        /\/solar\/motion\.css\?v=([0-9a-f]{16})\b/,
+    )?.[1];
+    expect(activeVersion).toMatch(/^[0-9a-f]{16}$/);
+    const staleVersion =
+        activeVersion === "0000000000000000"
+            ? "1111111111111111"
+            : "0000000000000000";
+
+    for (const file of [
+        "/solar/motion.css",
+        "/solar/scenes.css",
+        "/solar/guides.css",
+    ]) {
+        const versioned = await request.get(`${file}?v=${activeVersion}`);
+        expect(versioned.status(), `${file}?v=${activeVersion}`).toBe(200);
+        expect(
+            versioned.headers()["content-type"]?.split(";")[0],
+            `${file}?v=${activeVersion}`,
+        ).toBe("text/css");
+        if (productionServer) {
+            expect(
+                versioned.headers()["cache-control"],
+                `${file}?v=${activeVersion}`,
+            ).toBe("public, max-age=31536000, immutable");
+        } else {
+            expect(
+                versioned.headers()["cache-control"],
+                `${file}?v=${activeVersion}`,
+            ).not.toContain("immutable");
+            expect(
+                versioned.headers()["cache-control"],
+                `${file}?v=${activeVersion}`,
+            ).toContain("max-age=0");
+        }
+        expect(
+            versioned.headers()["content-security-policy"],
+            `${file}?v=${activeVersion}`,
+        ).toBeUndefined();
+        expect(
+            versioned.headers()["x-robots-tag"],
+            `${file}?v=${activeVersion}`,
+        ).toBeUndefined();
+
+        for (const unpinned of [
+            file,
+            `${file}?v=`,
+            `${file}?v=dev`,
+            `${file}?v=${staleVersion}`,
+        ]) {
+            const response = await request.get(unpinned);
+            expect(response.status(), unpinned).toBe(200);
+            expect(response.headers()["cache-control"], unpinned).not.toContain(
+                "immutable",
+            );
+            expect(response.headers()["cache-control"], unpinned).toContain(
+                "max-age=0",
+            );
+        }
+    }
+
+    for (const font of ["/solar/dm.woff2", "/solar/nr.woff2"]) {
+        const response = await request.get(font);
+        expect(response.status(), font).toBe(200);
+        expect(response.headers()["content-type"]?.split(";")[0], font).toBe(
+            "font/woff2",
+        );
+        if (productionServer) {
+            expect(response.headers()["cache-control"], font).toBe(
+                "public, max-age=604800, stale-while-revalidate=86400",
+            );
+        } else {
+            expect(response.headers()["cache-control"], font).not.toContain(
+                "immutable",
+            );
+            expect(response.headers()["cache-control"], font).toContain(
+                "max-age=0",
+            );
+        }
+    }
+
+    for (const image of [
+        "/solar/eu-15min-cover-og.jpg",
+        "/solar/methodology-cover-og.jpg",
+        "/solar/field.jpg",
+        "/solar/dusk.avif",
+        "/solar/eu-15min-cover-480.webp",
+    ]) {
+        const response = await request.get(image);
+        expect(response.status(), image).toBe(200);
+        if (productionServer) {
+            expect(response.headers()["cache-control"], image).toBe(
+                "public, max-age=3600",
+            );
+        } else {
+            expect(response.headers()["cache-control"], image).not.toContain(
+                "immutable",
+            );
+            expect(response.headers()["cache-control"], image).toContain(
+                "max-age=0",
+            );
+        }
+    }
+
+    for (const missingPath of [
+        `/solar/missing.css?v=${activeVersion}`,
+        "/solar/missing.woff2",
+        "/solar/missing.webp",
+    ]) {
+        const missing = await request.get(missingPath);
+        expect(missing.status(), missingPath).toBe(404);
+        expect(missing.headers()["cache-control"], missingPath).toContain(
+            "no-store",
+        );
+        expect(missing.headers()["cache-control"], missingPath).not.toContain(
+            "immutable",
+        );
+    }
+});
