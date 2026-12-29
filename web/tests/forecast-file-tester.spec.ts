@@ -18,6 +18,7 @@ import {
     forecastFileTitle,
     forecastFileUpdated,
 } from "../src/lib/forecast-file-metadata";
+import { roundedEnergy } from "../src/lib/format/number";
 import { signUpPath } from "../src/lib/sign-up-path";
 
 test("model enforces planColumn contract and diagnoses every paste-back failure mode", () => {
@@ -371,11 +372,13 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
         page.getByRole("button", { name: "24 saati kopyala" }),
     ).toBeEnabled();
 
-    // 1. Copy 24-hour column and verify exact output.
+    // 1. Copy 24-hour column twice (verifying exact output and repeated announcement path).
     await page.getByRole("button", { name: "24 saati kopyala" }).click();
     const copyStatus = page.getByRole("status", {
         name: "Sütun kopyalama durumu",
     });
+    await expect(copyStatus).toContainText("24 saatlik sütun kopyalandı.");
+    await page.getByRole("button", { name: "24 saati kopyala" }).click();
     await expect(copyStatus).toContainText("24 saatlik sütun kopyalandı.");
     const copiedColumn = await page.evaluate(() =>
         (
@@ -465,6 +468,10 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
         name: "Bağlantı paylaşım durumu",
     });
     await expect(shareStatus).toContainText("Sayfa bağlantısı kopyalandı");
+    await page
+        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
+        .click();
+    await expect(shareStatus).toContainText("Sayfa bağlantısı kopyalandı");
     const sharedUrl = await page.evaluate(() =>
         (
             navigator.clipboard as unknown as { readCopied: () => string }
@@ -494,6 +501,12 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     });
     await expect(manualArea).toBeVisible();
     await expect(manualArea).toHaveValue(SAMPLE_PLAN_COLUMN);
+    await manualArea.focus();
+
+    await page
+        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
+        .click();
+    await expect(shareStatus).toContainText("Bağlantı kopyalanamadı.");
 
     // Zero CSP violations, zero horizontal overflow, zero axe violations at 1440x900.
     const cspViolations = await page.evaluate(
@@ -506,6 +519,177 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
         ),
     ).toBe(true);
     expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("browser paste-back validator exercises all edge cases, TSV columns, units, rounding and reset paths", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(forecastFilePath);
+    await expect(
+        page.getByRole("button", { name: "Doğru örneği dene" }),
+    ).toBeEnabled();
+
+    const textarea = page.getByRole("textbox", {
+        name: "Excel'den kopyaladığınız 24 saatlik sütunu yapıştırın",
+    });
+    const verdict = page.getByRole("status", {
+        name: "Yapıştırma doğrulama sonucu",
+    });
+    const lines = SAMPLE_PLAN_COLUMN.split("\n");
+
+    // Quick-case exact button and clear button.
+    await page.getByRole("button", { name: "Doğru örneği dene" }).click();
+    await expect(verdict).toHaveAttribute("data-status", "exact");
+    await page.getByRole("button", { name: "Temizle" }).click();
+    await expect(verdict).toHaveAttribute("data-status", "empty");
+
+    // Blank cell, non-numeric cell, and bare unit cell.
+    await textarea.fill(
+        lines
+            .map((line, idx) =>
+                idx === 10
+                    ? ""
+                    : idx === 11
+                      ? "#DEĞER!"
+                      : idx === 12
+                        ? "MWh"
+                        : line,
+            )
+            .join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "invalid_cell");
+    await expect(page.getByTestId("paste-diff-table")).toContainText("(boş)");
+
+    // Negative production value.
+    await textarea.fill(
+        lines.map((line, idx) => (idx === 10 ? "-5,729" : line)).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "negative_value");
+
+    // kWh suffix rejected cleanly.
+    await textarea.fill(
+        lines.map((line, idx) => (idx === 7 ? "1,234 kWh" : line)).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "scaling_1000x");
+    await expect(verdict).toContainText("1,234 kWh");
+
+    // Valid TSV shows multi-column extraction note.
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) => `${h.clock}\t${h.formattedTr}`).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-status", "exact");
+    await expect(verdict).toContainText("Çok sütunlu tablo algılandı");
+
+    // TSV with blank value column does not borrow left column.
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) =>
+            h.hour === 10
+                ? `${h.clock}\t${h.formattedTr}\t`
+                : `${h.clock}\t0,000\t${h.formattedTr}`,
+        ).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "invalid_cell");
+
+    // TSV with shifted clock labels and TSV with single wrong clock label.
+    await textarea.fill(
+        SAMPLE_HOURS.map(
+            (h) =>
+                `${String((h.hour + 1) % 24).padStart(2, "0")}:00\t${h.formattedTr}`,
+        ).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "row_shift");
+
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) =>
+            h.hour === 0
+                ? `05:00\t${h.formattedTr}`
+                : `${h.clock}\t${h.formattedTr}`,
+        ).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "value_mismatch");
+
+    // Upward 1-row shift (-1).
+    await textarea.fill(
+        [...SAMPLE_HOURS.slice(1).map((h) => h.formattedTr), "0,000"].join(
+            "\n",
+        ),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "row_shift");
+    await expect(verdict).toContainText("1 satır yukarı kayma");
+
+    // Scaled down (÷1000).
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) =>
+            ((h.energyMwh ?? 0) / 1000).toFixed(6).replace(".", ","),
+        ).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "scaling_1000x");
+    await expect(verdict).toContainText("binde biri");
+
+    // 0.01 MWh (2-decimal) rounding drift (Excel half-up rounding).
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) =>
+            roundedEnergy(h.energyMwh ?? 0, 1, 2)
+                .toFixed(2)
+                .replace(".", ","),
+        ).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "rounding_drift");
+    await expect(verdict).toContainText("0,01 MWh");
+
+    // Generic value mismatch exercising grouped TR/EN formats and dot-only diff row.
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) => {
+            if (h.hour === 7) return "1.234";
+            if (h.hour === 8) return "2.846,00";
+            if (h.hour === 9) return "4,512.00";
+            if (h.hour === 10) return "6,100";
+            return h.formattedTr;
+        }).join("\n"),
+    );
+    await expect(verdict).toHaveAttribute("data-issue", "value_mismatch");
+
+    // Ambiguous comma prompt + EN locale confirmation (1,234 treated as 1234 thousands).
+    await textarea.fill(
+        SAMPLE_HOURS.map((h) => {
+            if (h.energyMwh === 0) return "0";
+            if (h.energyMwh! < 1) return h.formattedTr.replace(",", ".");
+            return h.formattedTr;
+        }).join("\n"),
+    );
+    await expect(page.getByTestId("locale-confirmation")).toBeVisible();
+    await page
+        .getByRole("button", {
+            name: "İngilizce Excel (nokta = ondalık, virgül = binlik)",
+        })
+        .click();
+    await expect(verdict).toHaveAttribute("data-issue", "scaling_1000x");
+
+    // Header row + underlying decimal mismatch (25 lines).
+    await textarea.fill(`Tahmin (MWh)\n${QUICK_TEST_CASES.decimalSwap}`);
+    await expect(verdict).toHaveAttribute("data-status", "mismatch");
+    await expect(verdict).toContainText("Başlık satırı");
+
+    // 14 sunlit rows from Excel and 15 rows (header + 14 sunlit rows).
+    const sunlitText = SAMPLE_HOURS.filter((h) => h.sunlit)
+        .map((h) => h.formattedTr)
+        .join("\n");
+    await textarea.fill(sunlitText);
+    await expect(verdict).toHaveAttribute("data-issue", "row_count");
+    await expect(verdict).toContainText("06:00–19:00");
+
+    await textarea.fill(`Tahmin (MWh)\n${sunlitText}`);
+    await expect(verdict).toHaveAttribute("data-issue", "row_count");
+    await expect(verdict).toContainText("15 satır yapıştırıldı");
+
+    // Extra rows (26 lines) and non-numeric TSV.
+    await textarea.fill([...lines, "0,000", "0,000"].join("\n"));
+    await expect(verdict).toHaveAttribute("data-issue", "row_count");
+    await expect(verdict).toContainText("2 fazla satır");
+
+    await textarea.fill("Saat\tBirim");
+    await expect(verdict).toHaveAttribute("data-issue", "row_count");
 });
 
 test.describe("mobile 390x844 ergonomics and reduced-motion", () => {

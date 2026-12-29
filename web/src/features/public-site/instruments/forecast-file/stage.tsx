@@ -284,7 +284,7 @@ export function ForecastFileStage() {
                                     <td>
                                         {SAMPLE_PLANT.dailyTotalLabelTr} MWh
                                     </td>
-                                    <td aria-hidden="true" />
+                                    <td />
                                 </tr>
                             </tfoot>
                         </table>

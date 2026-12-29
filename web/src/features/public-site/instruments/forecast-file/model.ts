@@ -227,7 +227,7 @@ type AnalysisContext = {
     ambiguousExample: { clock: string; raw: string; expectedTr: string } | null;
 };
 
-const UNIT_SUFFIX_RE = /\s*(mwh|kwh)\s*$/i;
+const UNIT_SUFFIX_RE = /(mwh|kwh)$/i;
 const CLOCK_HOUR_RE = /^(\d{1,2}):00(?:\s*[–-]\s*\d{1,2}:00)?$/;
 const INTEGER_RE = /^-?\d+$/;
 const TR_GROUPED_RE = /^-?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/;
@@ -968,12 +968,12 @@ function checkRoundingDrift(
                 expectedTr: exp.formattedTr,
                 pastedRaw: numericCells[h]!.raw,
                 status: "rounding",
-                note: `${roundingStep === 0.1 ? "0,1" : "0,01"} MWh yuvarlama`,
+                note: `${decimals === 1 ? "0,1" : "0,01"} MWh yuvarlama`,
             });
         }
     }
     const focus = ctx.expectedHours[10]!;
-    const stepLabel = roundingStep === 0.1 ? "0,1 MWh GÖP" : "0,01 MWh";
+    const stepLabel = decimals === 1 ? "0,1 MWh GÖP" : "0,01 MWh";
     return makeResult(ctx, {
         status: "rounding",
         primaryIssue: "rounding_drift",
