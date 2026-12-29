@@ -116,6 +116,7 @@ test("every link between public pages has a target", async ({ page }) => {
         eu15Path,
         methodologyPath,
         marketPages.outageCalculator.path,
+        marketPages.selfConsumptionCalculator.path,
         ...pages.map(({ path }) => path),
     ];
     const idsOf = new Map<string, string[]>();

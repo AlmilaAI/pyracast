@@ -1,11 +1,8 @@
-import type { Metadata } from "next";
+import { marketPages } from "./public-metadata";
 import {
-    guideListPath,
-    marketPages,
-    previewImage,
-    siteName,
-    siteOrigin,
-} from "./public-metadata";
+    trInstrumentMetadata,
+    trInstrumentStructuredGraph,
+} from "./tr-instrument-metadata";
 
 export const outageRipplePath = marketPages.outageCalculator.path;
 export const outageRippleUpdated = marketPages.outageCalculator.updated;
@@ -36,98 +33,19 @@ export const outageRippleSources = [
     },
 ] as const;
 
-export function outageRippleMetadata(): Metadata {
-    const image = previewImage("tr");
-    return {
-        title: { absolute: `${outageRippleTitle} | ${siteName}` },
-        description: outageRippleDescription,
-        alternates: {
-            canonical: outageRipplePath,
-        },
-        robots: { index: true, follow: true },
-        openGraph: {
-            title: `${outageRippleTitle} | ${siteName}`,
-            description: outageRippleDescription,
-            siteName,
-            url: outageRipplePath,
-            type: "article",
-            publishedTime: outageRipplePublished,
-            modifiedTime: outageRippleUpdated,
-            locale: "tr_TR",
-            images: [{ ...image, width: 1200, height: 630 }],
-        },
-        twitter: {
-            card: "summary_large_image",
-            title: `${outageRippleTitle} | ${siteName}`,
-            description: outageRippleDescription,
-            images: [image],
-        },
-    };
+const outageRippleConfig = {
+    path: outageRipplePath,
+    title: outageRippleTitle,
+    description: outageRippleDescription,
+    published: outageRipplePublished,
+    updated: outageRippleUpdated,
+    sources: outageRippleSources,
+} as const;
+
+export function outageRippleMetadata() {
+    return trInstrumentMetadata(outageRippleConfig);
 }
 
 export function outageRippleStructuredGraph() {
-    const organization = {
-        "@type": "Organization",
-        "@id": `${siteOrigin}/#organization`,
-        name: siteName,
-        url: `${siteOrigin}/`,
-    };
-    const url = `${siteOrigin}${outageRipplePath}`;
-    const image = previewImage("tr");
-    return {
-        "@graph": [
-            {
-                "@type": "TechArticle",
-                headline: outageRippleTitle,
-                description: outageRippleDescription,
-                inLanguage: "tr",
-                url,
-                image: `${siteOrigin}${image.url}`,
-                datePublished: outageRipplePublished,
-                dateModified: outageRippleUpdated,
-                author: organization,
-                publisher: organization,
-                citation: outageRippleSources.map(
-                    ({ title, url: sourceUrl }) => ({
-                        "@type": "CreativeWork",
-                        name: title,
-                        url: sourceUrl,
-                    }),
-                ),
-            },
-            {
-                "@type": "WebApplication",
-                name: outageRippleTitle,
-                description: outageRippleDescription,
-                url,
-                inLanguage: "tr",
-                applicationCategory: "UtilitiesApplication",
-                operatingSystem: "Any",
-                isAccessibleForFree: true,
-                offers: {
-                    "@type": "Offer",
-                    price: "0",
-                    priceCurrency: "TRY",
-                },
-                publisher: organization,
-            },
-            {
-                "@type": "BreadcrumbList",
-                itemListElement: [
-                    {
-                        "@type": "ListItem",
-                        position: 1,
-                        name: "Rehberler",
-                        item: `${siteOrigin}${guideListPath}`,
-                    },
-                    {
-                        "@type": "ListItem",
-                        position: 2,
-                        name: outageRippleTitle,
-                        item: url,
-                    },
-                ],
-            },
-        ],
-    };
+    return trInstrumentStructuredGraph(outageRippleConfig);
 }
