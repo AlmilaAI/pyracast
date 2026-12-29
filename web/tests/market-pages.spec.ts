@@ -12,6 +12,7 @@ import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
 import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
+import { forecastFilePath } from "../src/lib/forecast-file-metadata";
 import { methodologyPath } from "../src/lib/methodology-metadata";
 import {
     marketPages,
@@ -118,6 +119,7 @@ test("every link between public pages has a target", async ({ page }) => {
         methodologyPath,
         clippingLabPath,
         marketPages.outageCalculator.path,
+        forecastFilePath,
         marketPages.selfConsumptionCalculator.path,
         ...pages.map(({ path }) => path),
     ];
@@ -141,7 +143,11 @@ test("every link between public pages has a target", async ({ page }) => {
         links.push(...found.links.map((link) => ({ from: path, ...link })));
     }
     for (const { from, pathname, hash } of links) {
-        if (pathname.startsWith("/app/") || pathname.endsWith("/feed.xml"))
+        if (
+            pathname.startsWith("/app/") ||
+            pathname.endsWith("/feed.xml") ||
+            pathname === "/samples/pyracast-ornek-tahmin.xlsx"
+        )
             continue;
         // Published on the content branch; absent from the minimal main seed bundle.
         if (

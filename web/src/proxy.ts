@@ -14,6 +14,7 @@ import {
 } from "@/i18n/request-language";
 import { tryReadBundle } from "@/lib/content/store";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
+import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
@@ -86,7 +87,7 @@ function resolvePublicPath(
     }
 
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
-    if (withSlash === clippingLabPath) {
+    if (withSlash === clippingLabPath || withSlash === forecastFilePath) {
         return {
             language: "tr",
             canonical: withSlash,
@@ -222,6 +223,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
     matcher: [
-        "/((?!api/|admin(?:/|$)|static/|solar/|guides/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
+        "/((?!api/|admin(?:/|$)|static/|solar/|guides/|samples/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
     ],
 };

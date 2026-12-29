@@ -8,6 +8,10 @@ import {
 } from "@/lib/clipping-lab-metadata";
 import { eu15Path, eu15Updated } from "@/lib/eu15-metadata";
 import {
+    forecastFilePath,
+    forecastFileUpdated,
+} from "@/lib/forecast-file-metadata";
+import {
     methodologyPath,
     methodologyUpdated,
 } from "@/lib/methodology-metadata";
@@ -58,6 +62,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
         {
             url: `${siteOrigin}${clippingLabPath}`,
             lastModified: clippingLabUpdated,
+        },
+        {
+            url: `${siteOrigin}${forecastFilePath}`,
+            lastModified: forecastFileUpdated,
         },
     ];
     const guides = articles.map(({ meta }) => ({

@@ -1,5 +1,7 @@
 import { kupstPath, legacyKupstPath } from "@/lib/content/paths";
+import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
+import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { marketPages } from "@/lib/public-metadata";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,6 +34,8 @@ const staticAppPaths = new Set<string>([
     "/tr/contact/",
     eu15Path,
     methodologyPath,
+    clippingLabPath,
+    forecastFilePath,
     ...Object.values(marketPages).map((page) => page.path),
 ]);
 

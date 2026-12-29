@@ -1,4 +1,8 @@
 import { clippingLabPath, clippingLabTitle } from "@/lib/clipping-lab-metadata";
+import {
+    forecastFilePath,
+    forecastFileTitle,
+} from "@/lib/forecast-file-metadata";
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
 import type { RuleData } from "@/lib/market-rules";
@@ -42,6 +46,12 @@ function GuideIndexData({
                 position: articles.length + 1,
                 name: clippingLabTitle,
                 url: `${siteOrigin}${clippingLabPath}`,
+            },
+            {
+                "@type": "ListItem",
+                position: articles.length + 2,
+                name: forecastFileTitle,
+                url: `${siteOrigin}${forecastFilePath}`,
             },
         ],
     };
@@ -127,6 +137,12 @@ function buildTopics(
             "Köşk veya inverter arızasında hangi saatler açık, DBP süresi ne zaman biter?",
         type: "Arıza simülatörü",
         href: marketPages.outageCalculator.path,
+    });
+    add("kgup", "KGÜP ve piyasa saatleri", {
+        question:
+            "24 saatlik tahmin sütunu ve Excel dosyası kendi şablonuma sorunsuz yapışır mı?",
+        type: "Excel testi",
+        href: forecastFilePath,
     });
     add("lisanssiz", "Lisanssız GES ve öz tüketim", {
         question: "Güneş varken hangi yükü hangi saatte çalıştırmalıyım?",

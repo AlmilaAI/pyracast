@@ -1,0 +1,17 @@
+{
+    "plantName": "Örnek santral",
+    "workspaceName": "Pyracast",
+    "capacityDcMw": 12,
+    "capacityAcMw": 10,
+    "date": "2026-06-15",
+    "dateLabelTr": "15 Haziran 2026",
+    "timezone": "Europe/Istanbul",
+    "preparedAt": "2026-06-14T08:00:00+00:00",
+    "daylightStartHour": 6,
+    "daylightEndHour": 20,
+    "hourlyMwh": [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.384, 1.234, 2.846, 4.512, 5.729, 7.185,
+        8.264, 8.613, 7.438, 6.892, 5.147, 3.265, 1.428, 0.291, 0.0, 0.0, 0.0,
+        0.0
+    ]
+}
