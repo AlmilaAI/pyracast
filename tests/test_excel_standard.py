@@ -20,6 +20,24 @@ from pyracast.error_cost import Direction
 from pyracast.notifications.workbook import build_workbook
 from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.figures import compare
+from pyracast.outreach.pack_types import (
+    AnnualEnergySource,
+    BreakevenSummary,
+    CostScenarioTotals,
+    CostSummary,
+    CoverageSummary,
+    DayRankingRow,
+    EvidencePack,
+    ForecastOrigin,
+    HourRankingRow,
+    MeterStatus,
+    PackHour,
+    ProvenanceSummary,
+    SettlementCalendar,
+    TrialPack,
+    TrialRunSummary,
+)
+from pyracast.outreach.pack_workbook import evidence_pack_workbook, trial_pack_workbook
 from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.plants.display_units import display_units_for
 from pyracast.plants.error_cost_month import (
@@ -335,6 +353,208 @@ def _build_server_plant_export() -> bytes:
         return plant_export_workbook(data)
 
 
+def _build_server_evidence_pack() -> bytes:
+    start = datetime(2026, 11, 1, 7, tzinfo=UTC)
+    hour = PackHour(
+        day=date(2026, 11, 1),
+        start=start,
+        end=start + timedelta(hours=1),
+        actual_mwh=Decimal("10.000"),
+        plan_mwh=Decimal("11.000"),
+        forecast_mwh=Decimal("10.400"),
+        forecast_available_at=datetime(2026, 10, 31, 6, tzinfo=UTC),
+        forecast_origin=ForecastOrigin.LIVE_ON_TIME,
+        meter_status=MeterStatus.SETTLEMENT_RECHECKED,
+        declared_stop=False,
+        power_out_mwp=None,
+        power_out_unknown=False,
+        curtailed=False,
+        dispatch=False,
+        false_zero=False,
+        clock_shifted=False,
+        left_out_reason=None,
+    )
+    row = DayRankingRow(
+        day=date(2026, 11, 1),
+        hours=8,
+        actual_mwh=Decimal("80.000"),
+        plan_total_error_mwh=Decimal("8.000"),
+        forecast_total_error_mwh=Decimal("3.200"),
+        lead_mwh=Decimal("4.800"),
+        plan_mae_mwh=Decimal("1.000"),
+        forecast_mae_mwh=Decimal("0.400"),
+    )
+    pack = EvidencePack(
+        tenant_id=1,
+        workspace_name="Ege Güneş",
+        region_id=2,
+        plant_id=3,
+        plant_name="Doğu GES",
+        is_internal=True,
+        first_day=date(2026, 11, 1),
+        last_day=date(2026, 11, 30),
+        generated_at=NOW,
+        settlement=SettlementCalendar(
+            production_month=date(2026, 11, 1),
+            preliminary_due=date(2026, 12, 11),
+            final_due=date(2026, 12, 15),
+            review_on=date(2026, 12, 16),
+        ),
+        provenance=ProvenanceSummary(
+            meter_status=MeterStatus.SETTLEMENT_RECHECKED,
+            meter_last_read_at=NOW,
+            rechecked_after_review=True,
+            final_confirmation_ref=None,
+            live_on_time_days=30,
+            live_late_days=0,
+            recalculated_days=0,
+            missing_forecast_days=0,
+            cutoff_local="09.00",
+            kgup_deadline_local="15.30",
+        ),
+        coverage=CoverageSummary(
+            period_days=30,
+            expected_hours=240,
+            paired_days=30,
+            paired_hours=240,
+            coverage_percent=Decimal("100.0"),
+            declared_stop_hours=0,
+            declared_stop_percent=Decimal("0.0"),
+            left_out_counts={},
+        ),
+        forecast_mae_mwh=Decimal("0.400"),
+        kgup_mae_mwh=Decimal("1.000"),
+        mae_lead_mwh=Decimal("0.600"),
+        verdict_code="closer",
+        costs=CostSummary(
+            eligible=True,
+            priced_hours=240,
+            total_paired_hours=240,
+            unpriced_by_reason={},
+            forecast=CostScenarioTotals(Decimal("1200.00"), Decimal("100.00")),
+            plan=CostScenarioTotals(Decimal("2500.00"), Decimal("300.00")),
+            delta_tl=Decimal("-1500.00"),
+            any_rate_not_final=False,
+            non_final_year=None,
+            quarter_hour_unsupported=False,
+            has_fixed_support=False,
+        ),
+        strongest_days=(row,),
+        worst_days=(row,),
+        worst_hours=(
+            HourRankingRow(
+                day=date(2026, 11, 1),
+                start=start,
+                actual_mwh=Decimal("10.000"),
+                plan_mwh=Decimal("11.000"),
+                forecast_mwh=Decimal("10.400"),
+                plan_error_mwh=Decimal("1.000"),
+                forecast_error_mwh=Decimal("0.400"),
+            ),
+        ),
+        hours=(hour,),
+    )
+    return evidence_pack_workbook(pack)
+
+
+def _build_server_trial_pack() -> bytes:
+    start = datetime(2026, 11, 1, 7, tzinfo=UTC)
+    hour = PackHour(
+        day=date(2026, 11, 1),
+        start=start,
+        end=start + timedelta(hours=1),
+        actual_mwh=Decimal("10.000"),
+        plan_mwh=Decimal("11.000"),
+        forecast_mwh=Decimal("10.400"),
+        forecast_available_at=datetime(2026, 10, 31, 6, tzinfo=UTC),
+        forecast_origin=ForecastOrigin.LIVE_ON_TIME,
+        meter_status=MeterStatus.SETTLEMENT_PRELIMINARY,
+        declared_stop=False,
+        power_out_mwp=None,
+        power_out_unknown=False,
+        curtailed=False,
+        dispatch=False,
+        false_zero=False,
+        clock_shifted=False,
+        left_out_reason=None,
+    )
+    pack = TrialPack(
+        tenant_id=1,
+        workspace_name="Ege Güneş",
+        region_id=2,
+        plant_id=3,
+        plant_name="Doğu GES",
+        is_internal=False,
+        first_day=date(2026, 11, 1),
+        last_day=date(2026, 11, 30),
+        generated_at=NOW,
+        settlement=SettlementCalendar(
+            production_month=date(2026, 11, 1),
+            preliminary_due=date(2026, 12, 11),
+            final_due=date(2026, 12, 15),
+            review_on=date(2026, 12, 16),
+        ),
+        is_review_day_reached=True,
+        provenance=ProvenanceSummary(
+            meter_status=MeterStatus.SETTLEMENT_PRELIMINARY,
+            meter_last_read_at=NOW,
+            rechecked_after_review=False,
+            final_confirmation_ref=None,
+            live_on_time_days=30,
+            live_late_days=0,
+            recalculated_days=0,
+            missing_forecast_days=0,
+            cutoff_local="09.00",
+            kgup_deadline_local="15.30",
+        ),
+        breakeven=BreakevenSummary(
+            annual_price_tl=Decimal("120000.00"),
+            vat_included=False,
+            capacity_ac_mw=Decimal("10.000"),
+            capacity_dc_mw=Decimal("12.000"),
+            capacity_source="Santral kapasite kaydı",  # noqa: RUF001
+            energy_source=AnnualEnergySource.LAST_12_SETTLED_MONTHS,
+            annual_energy_mwh=Decimal("18000.000"),
+            breakeven_tl_per_mwh=Decimal("6.67"),
+            energy_period_label="1 Aralık 2025 – 30 Kasım 2026",  # noqa: RUF001
+            measured_days=None,
+            yield_mwh_per_mw=None,
+            yield_basis=None,
+            yield_source=None,
+        ),
+        trial_run=TrialRunSummary(
+            expected_days=30,
+            on_time_days=30,
+            late_days=0,
+            missed_days=0,
+            recalculated_days=0,
+            declared_stop_hours=0,
+            paired_days=30,
+            paired_hours=240,
+            expected_hours=240,
+            coverage_percent=Decimal("100.0"),
+            forecast_mae_mwh=Decimal("0.400"),
+            kgup_mae_mwh=Decimal("1.000"),
+            worst_day=None,
+        ),
+        costs=CostSummary(
+            eligible=True,
+            priced_hours=0,
+            total_paired_hours=240,
+            unpriced_by_reason={"missing_price": 240},
+            forecast=None,
+            plan=None,
+            delta_tl=None,
+            any_rate_not_final=False,
+            non_final_year=None,
+            quarter_hour_unsupported=False,
+            has_fixed_support=False,
+        ),
+        hours=(hour,),
+    )
+    return trial_pack_workbook(pack)
+
+
 SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
@@ -368,6 +588,16 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:offer_table": (
         "src/pyracast/outreach/comparison_table.py",
         _build_server_offer_table,
+        Profile(allow_filter=True),
+    ),
+    "server:evidence_pack": (
+        "src/pyracast/outreach/pack_workbook.py",
+        _build_server_evidence_pack,
+        Profile(allow_filter=True),
+    ),
+    "server:trial_pack": (
+        "src/pyracast/outreach/pack_workbook.py",
+        _build_server_trial_pack,
         Profile(allow_filter=True),
     ),
     "server:mail_probe": (
