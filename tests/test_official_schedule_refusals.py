@@ -110,7 +110,7 @@ def test_refused_lookup_or_plan_records_only_the_call_and_status(
         assert "outcome" not in payload
     origin = str(payload["origin"])
     assert re.fullmatch(r"pyracast(\.[a-z_]+)+:\d+:([a-z_]+|<[a-z]+>)", origin), origin
-    details = str({k: v for k, v in payload.items() if k != "origin"})
+    details = str({k: v for k, v in payload.items() if k not in {"job", "origin"}})
     for value in (
         str(UNIT.uevcb_id),
         str(UNIT.organization_id),

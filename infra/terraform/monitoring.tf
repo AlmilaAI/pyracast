@@ -377,7 +377,7 @@ resource "google_monitoring_alert_policy" "unhandled_errors" {
   documentation {
     mime_type = "text/markdown"
     subject   = "Pyracast: Beklenmeyen hata"
-    content   = "Bir sayfa ya da arka plan işi beklenmeyen bir hatayla durdu; aynı hata yeniden çıkabilir. Nedeni, bu saatlerde kapsayıcıların ERROR satırlarında yazar."
+    content   = "Bir sayfa ya da arka plan işi beklenmeyen bir hatayla durdu; aynı hata yeniden çıkabilir. Nedeni, bu saatlerde kapsayıcıların ERROR ya da CRITICAL satırlarında yazar."
   }
 }
 
