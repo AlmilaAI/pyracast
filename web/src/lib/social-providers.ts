@@ -1,6 +1,6 @@
 import { authUrl } from "./auth-api";
 
-type SocialProvider = "google" | "microsoft";
+export type SocialProvider = "google" | "microsoft";
 export type SignInConfig = {
     providers: SocialProvider[];
     passkeyLogin: boolean;

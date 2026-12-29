@@ -1571,3 +1571,83 @@ test("the account page says that the accounts to connect could not be loaded and
     ).toBeVisible();
     await expect(accounts.getByRole("status")).toHaveCount(0);
 });
+
+for (const [label, viewport] of [
+    ["desktop", { width: 1440, height: 900 }],
+    ["mobile", { width: 390, height: 844 }],
+] as const) {
+    test(`sign-in provider icons render as loaded images on ${label}`, async ({
+        page,
+    }) => {
+        await mockApi(page, { anonymous: true });
+        await page.route(configPath, (route) =>
+            route.fulfill({
+                json: {
+                    status: 200,
+                    data: {
+                        socialaccount: {
+                            providers: [{ id: "google" }, { id: "microsoft" }],
+                        },
+                    },
+                },
+            }),
+        );
+        await page.setViewportSize(viewport);
+        await page.goto("/app/");
+        for (const [name, src] of [
+            ["Sign in with Google", "/identity/google.png"],
+            ["Sign in with Microsoft", "/identity/microsoft.svg"],
+        ] as const) {
+            const button = page.getByRole("button", { name, exact: true });
+            await expect(button).toBeVisible();
+            await expect(button).toHaveCSS("border-radius", "4px");
+            const icon = button.locator("img");
+            await expect(icon).toHaveCount(1);
+            await expect(icon).toBeVisible();
+            await expect(icon).toHaveAttribute("src", src);
+            await expect(icon).toHaveAttribute("alt", "");
+            await expect(icon).toHaveAttribute("aria-hidden", "true");
+            await expect
+                .poll(() =>
+                    icon.evaluate(
+                        (el: HTMLImageElement) =>
+                            el.complete && el.naturalWidth > 0,
+                    ),
+                )
+                .toBe(true);
+        }
+    });
+}
+
+for (const [language, homePath, heading] of [
+    ["en", "/", "Welcome back"],
+    ["tr", "/tr/", "Tekrar hoş geldiniz"],
+] as const) {
+    test(`the sign-in brand mark links back to ${homePath} (${language})`, async ({
+        page,
+        context,
+        baseURL,
+    }) => {
+        await context.addCookies([
+            { name: "pyracast_language", value: language, url: baseURL! },
+        ]);
+        const account = await mockApi(page, { anonymous: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.goto("/app/");
+        await expect(
+            page.getByRole("heading", { name: heading, exact: true }),
+        ).toBeVisible();
+        const brandLink = page
+            .locator(".auth-story")
+            .getByRole("link", { name: "Pyracast", exact: true });
+        await expect(brandLink).toBeVisible();
+        await expect(brandLink).toHaveAttribute("href", homePath);
+        await brandLink.click();
+        await expect(page).toHaveURL(new URL(homePath, baseURL).href);
+        await expect(page.getByRole("banner")).toBeVisible();
+    });
+}

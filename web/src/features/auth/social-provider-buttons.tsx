@@ -7,8 +7,18 @@ import { useSessionState } from "@/lib/session-client";
 import {
     answeredSocialProviders,
     readSocialProviders,
+    type SocialProvider,
 } from "@/lib/social-providers";
 import { rememberProviderReturn } from "./provider-return";
+
+const providerIcon: Record<SocialProvider, string> = {
+    google: "/identity/google.png",
+    microsoft: "/identity/microsoft.svg",
+};
+
+function hidden(name: string, value: string) {
+    return <input type="hidden" name={name} value={value} />;
+}
 
 export function useSocialProviders() {
     const { data, failureCount } = useQuery({
@@ -55,6 +65,10 @@ export function SocialProviderButtons({
         flow === "login" && typeof window !== "undefined"
             ? new URLSearchParams(window.location.search).get("next")
             : null;
+    const callbackUrl =
+        typeof window === "undefined"
+            ? ""
+            : `${window.location.origin}${routes.socialCallback()}`;
     if (unread) return <ProvidersUnread />;
     if (!providers.length) return null;
     return (
@@ -68,27 +82,22 @@ export function SocialProviderButtons({
                         process === "login" ? rememberProviderReturn : undefined
                     }
                 >
-                    <input
-                        type="hidden"
-                        name="csrfmiddlewaretoken"
-                        value={csrfToken}
-                    />
-                    <input type="hidden" name="provider" value={provider} />
-                    <input type="hidden" name="process" value={flow} />
-                    {next && <input type="hidden" name="next" value={next} />}
-                    <input
-                        type="hidden"
-                        name="callback_url"
-                        value={
-                            typeof window === "undefined"
-                                ? ""
-                                : `${window.location.origin}${routes.socialCallback()}`
-                        }
-                    />
-                    <button
-                        className={`social-provider ${provider}`}
-                        type="submit"
-                    >
+                    {hidden("csrfmiddlewaretoken", csrfToken)}
+                    {hidden("provider", provider)}
+                    {hidden("process", flow)}
+                    {next && hidden("next", next)}
+                    {hidden("callback_url", callbackUrl)}
+                    <button className="social-provider" type="submit">
+                        <picture>
+                            <img
+                                src={providerIcon[provider]}
+                                alt=""
+                                aria-hidden="true"
+                                width={20}
+                                height={20}
+                                decoding="sync"
+                            />
+                        </picture>
                         <span>{t(`${label}.${provider}`)}</span>
                     </button>
                 </form>

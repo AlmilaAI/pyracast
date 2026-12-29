@@ -2,11 +2,13 @@
 import { useTranslations } from "next-intl";
 import { Brand } from "@/ui/brand";
 
-export function AuthStory() {
+export function AuthStory({ homeHref }: { homeHref: string }) {
     const t = useTranslations("Auth");
     return (
         <section className="auth-story" aria-label="Pyracast">
-            <Brand surface="dark" />
+            <a href={homeHref}>
+                <Brand surface="dark" />
+            </a>
             <div>
                 <p className="auth-story-headline">
                     {t("portfolio")}
