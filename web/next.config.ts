@@ -88,6 +88,31 @@ const config = (phase: string): NextConfig => ({
                 ],
             },
             {
+                source: "/solar/:file([^/]+\\.css)",
+                has: [{ type: "query", key: "v", value: "(?!dev$).+" }],
+                headers: [
+                    {
+                        key: "Cache-Control",
+                        value: "public, max-age=31536000, immutable",
+                    },
+                ],
+            },
+            {
+                source: "/solar/:file([^/]+\\.woff2)",
+                headers: [
+                    {
+                        key: "Cache-Control",
+                        value: "public, max-age=604800, stale-while-revalidate=86400",
+                    },
+                ],
+            },
+            {
+                source: "/solar/:file([^/]+\\.(?:avif|jpg|png|webp))",
+                headers: [
+                    { key: "Cache-Control", value: "public, max-age=3600" },
+                ],
+            },
+            {
                 source: "/app/:file([^/]+\\.webmanifest)",
                 headers: [{ key: "Cache-Control", value: "no-cache" }],
             },
