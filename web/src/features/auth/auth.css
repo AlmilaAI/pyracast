@@ -88,25 +88,27 @@
     font-weight: 600;
 }
 @media (max-width: 600px) {
-    .auth-story {
-        min-height: 60px;
+    .auth-layout .language-control {
+        width: 100%;
+        margin: 0;
     }
-    .auth-form-panel > .language-control {
+    .auth-layout .language-select {
         position: absolute;
         top: var(--space-2);
         right: var(--space-4);
-        margin: 0;
-    }
-    .auth-form-panel > .language-control .language-select {
         color: var(--cream);
     }
-    .auth-form-panel > .language-control select {
+    .auth-layout select {
         color: inherit;
         background: var(--forest);
         border-color: var(--green-322-a22);
     }
-    .auth-form-panel > .language-control option {
+    .auth-layout option {
         color: var(--ink);
         background: var(--white);
+    }
+    .auth-layout .language-control > span {
+        display: block;
+        margin-bottom: var(--space-2);
     }
 }

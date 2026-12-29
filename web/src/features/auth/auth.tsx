@@ -7,7 +7,7 @@ import { authRequest, type AuthData, type AuthResult } from "@/lib/auth-api";
 import { usePasskeySupport } from "@/lib/passkeys";
 import { loadSession, signOut, useSessionState } from "@/lib/session-client";
 import { isLanguage } from "@/i18n/language";
-import { publicPagePath } from "@/lib/public-paths";
+import { publicPagePath, type TranslatedPublicPage } from "@/lib/public-paths";
 import {
     addressWithout,
     appQuery,
@@ -344,10 +344,12 @@ export function Auth({
             />
         </div>
     );
+    const page = (target: TranslatedPublicPage) =>
+        publicPagePath(language, target);
     return (
         <main className="auth-page">
             <div className="auth-layout">
-                <AuthStory />
+                <AuthStory homeHref={page("home")} />
                 <section
                     className="auth-form-panel"
                     aria-labelledby="auth-title"
@@ -579,21 +581,13 @@ export function Auth({
                         aria-label={t("publicLinks")}
                         className="auth-public-links"
                     >
-                        <a href={publicPagePath(language, "home")}>
-                            {t("homepage")}
-                        </a>{" "}
-                        <a href={publicPagePath(language, "terms")}>
-                            {t("terms")}
-                        </a>{" "}
-                        <a href={publicPagePath(language, "privacy")}>
-                            {t("privacy")}
-                        </a>{" "}
-                        <a href={publicPagePath(language, "data-processing")}>
+                        <a href={page("home")}>{t("homepage")}</a>
+                        <a href={page("terms")}>{t("terms")}</a>
+                        <a href={page("privacy")}>{t("privacy")}</a>
+                        <a href={page("data-processing")}>
                             {t("dataProcessing")}
-                        </a>{" "}
-                        <a href={publicPagePath(language, "contact")}>
-                            {t("contact")}
                         </a>
+                        <a href={page("contact")}>{t("contact")}</a>
                     </nav>
                 </section>
             </div>

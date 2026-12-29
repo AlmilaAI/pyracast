@@ -238,7 +238,8 @@ textarea:focus-visible,
     z-index: 20;
     overflow-y: auto;
 }
-.sidebar :focus-visible {
+.sidebar :focus-visible,
+.auth-story :focus-visible {
     outline-color: var(--amber);
 }
 .brand {
@@ -2461,10 +2462,14 @@ details details {
     transform: perspective(500px) rotateX(42deg) rotateZ(-16deg);
     mask-image: linear-gradient(transparent, var(--neutral-1000) 40%);
 }
-.auth-story .brand {
+.auth-story > a {
     position: absolute;
-    top: 48px;
+    top: 41px;
     left: 56px;
+    display: flex;
+    align-items: center;
+    align-self: flex-start;
+    min-height: 44px;
 }
 .auth-story .auth-story-headline {
     max-width: 9.5em;
@@ -2613,7 +2618,7 @@ details details {
     .auth-form-panel {
         padding: var(--space-10);
     }
-    .auth-story .brand {
+    .auth-story > a {
         left: 40px;
     }
     .auth-story-footer {
@@ -2787,7 +2792,7 @@ details details {
     .auth-story {
         padding: var(--space-8);
     }
-    .auth-story .brand {
+    .auth-story > a {
         position: static;
         margin-bottom: var(--space-8);
     }
@@ -2811,12 +2816,12 @@ details details {
 }
 @media (max-width: 600px) {
     .auth-story {
-        padding: var(--space-4) var(--space-5);
+        padding: var(--space-2) var(--space-5);
     }
     .auth-story > div {
         display: none;
     }
-    .auth-story .brand {
+    .auth-story > a {
         margin: 0;
     }
     .sidebar {
@@ -2905,7 +2910,8 @@ details details {
         padding-inline: var(--space-2-5);
         gap: var(--space-1-5);
     }
-    .sidebar .brand {
+    .sidebar .brand,
+    .auth-story .brand {
         width: 123px;
         height: 24px;
     }
@@ -2921,7 +2927,6 @@ details details {
     .auth-page {
         padding: var(--space-3);
     }
-    .auth-story,
     .auth-form-panel {
         padding: var(--space-6) var(--space-5);
     }
@@ -3210,17 +3215,12 @@ details details {
     font-size: 14px;
     font-weight: 500;
 }
-.social-provider::before {
-    content: "";
-    flex: 0 0 20px;
-    height: 20px;
-    background: center / contain no-repeat;
+.social-provider picture {
+    display: contents;
 }
-.social-provider.google::before {
-    background-image: url("/identity/google.png");
-}
-.social-provider.microsoft::before {
-    background-image: url("/identity/microsoft.svg");
+.social-provider img {
+    flex: none;
+    object-fit: contain;
 }
 .social-provider:focus-visible {
     outline: 3px solid var(--teal-708);
