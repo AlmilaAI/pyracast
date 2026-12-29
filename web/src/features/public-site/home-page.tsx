@@ -538,13 +538,13 @@ function decisionTasks(language: PublicLanguage): {
                       href: kupstPath,
                   }
                 : {
-                      title: "İnverter kırpmasını ve KÜPST farkını gör",
-                      detail: "Bulutun kırpma tavanı altındaki etkisini ve sapma farkını inceleyin.",
+                      title: "Bulutun üretime etkisini gör",
+                      detail: "Kırpılan gücün buluttan gelen kaybın ne kadarını karşıladığını görün.",
                       href: clippingLabPath,
                   },
             {
-                title: "Arızanın plana etkisini gör",
-                detail: "Köşk veya inverter arızasında açık GİP, KGÜP ve DBP sürelerini kontrol edin.",
+                title: "Arıza oldu: kime, kaça kadar?",
+                detail: "Haber verilecek yeri, hâlâ düzeltilebilen saatleri ve hazır mesajı alın.",
                 href: marketPages.outageCalculator.path,
             },
         ],

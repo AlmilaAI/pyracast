@@ -48,7 +48,7 @@ export function ForecastFilePage() {
             meta={
                 <>
                     <span>
-                        Güncelleme:{" "}
+                        Güncellendi:{" "}
                         <time dateTime={forecastFileUpdated}>
                             29 Aralık 2026
                         </time>

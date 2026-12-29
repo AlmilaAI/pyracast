@@ -45,10 +45,10 @@ export const marketPages = {
         market: "TR",
         language: "tr",
         path: marketPaths.outageCalculator,
-        updated: "2026-12-29",
-        title: "GES arıza etkisi, piyasa kapıları ve DBP bildirim akışı",
+        updated: "2026-12-30",
+        title: "GES arızası: kime, kaça kadar bildirilir? DBP, GİP ve KGÜP saatleri",
         description:
-            "Güneş santralinde köşk veya inverter devre dışı kalınca kalan kapasiteyi, GİP ve KGÜP saatlerini ve DBP bildirim sınırını görün.",
+            "Kayıp gücü ve saatleri girin; toplayıcı ve DBP bildirimi, satışı ve planı hâlâ düzeltilebilen saatler ve gönderime hazır mesaj.",
     },
     selfConsumptionCalculator: {
         market: "TR",

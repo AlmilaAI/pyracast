@@ -304,6 +304,9 @@ test("hub figures match the default figures shown on each linked calculator page
     const hubImbalance = (
         await page.getByTestId("hub-imbalance-amount").textContent()
     )?.trim();
+    const hubOutage = (
+        await page.getByTestId("hub-outage-answer").textContent()
+    )?.trim();
     const hubSc = (
         await page.getByTestId("hub-self-consumption-answer").textContent()
     )?.trim();
@@ -323,9 +326,21 @@ test("hub figures match the default figures shown on each linked calculator page
     await expect(page.locator("#hesapla")).toContainText("1.884");
     expect(hubImbalance).toBe("1.884 TL");
 
-    // Outage default matches hub (10 MW, 10:05, 12:00-13:00 sale open)
+    // Outage default matches hub (10 MW, 10:05, aggregator -> first open sale hour and deadline)
     await page.goto(outagePath);
-    await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
+    await expect(page.getByLabel("Kayıp")).toHaveValue("10");
+    await expect(page.getByLabel("Başladı")).toHaveValue("10:05");
+    await expect(
+        page.getByRole("status", { name: "Bildirim kararı" }),
+    ).toHaveText("Toplayıcınıza hemen bildirin.");
+    const outageMatch = hubOutage?.match(
+        /(\d{2}:\d{2}–\d{2}:\d{2}) satışı için son (\d{2}:\d{2})\./,
+    );
+    expect(outageMatch).not.toBeNull();
+    expect(hubOutage).toContain("Toplayıcıya hemen.");
+    await expect(page.locator("#yanit")).toContainText(
+        `Satışı düzeltilebilen ilk saat ${outageMatch![1]}, son ${outageMatch![2]}.`,
+    );
 
     // Self-consumption optimal matches hub (12:00–15:00)
     await page.goto(selfConsumptionPath);
