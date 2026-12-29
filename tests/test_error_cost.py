@@ -1013,12 +1013,11 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
 
     import openpyxl
 
+    from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
     from pyracast.method_forecasts.forecast_update_scope import due_call_keys
     from pyracast.plants import error_cost_month, performance
     from pyracast.plants.api import (
         OFFICIAL_PLAN_READ,
-        _read_day_rates,
-        _read_market_prices,
         _read_plan_publication,
     )
     from pyracast.plants.error_cost_month import _eligible_on, plant_month_error_cost
@@ -1205,8 +1204,8 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         month="2027-01",
         official_plan_read=OFFICIAL_PLAN_READ,
         pending_calls=due_call_keys,
-        market_prices_read=_read_market_prices,
-        day_rates_read=_read_day_rates,
+        market_prices_read=read_market_prices,
+        day_rates_read=read_day_rates,
         plan_publication_read=_read_plan_publication,
     )
     after_res = replace(

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }} · {{ plant_name }}</title>
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #172f2a; font-size: 10pt; line-height: 1.35; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid #09383a; padding-bottom: 6px; margin-bottom: 10px; }
+    h1 { margin: 0; font-size: 16pt; color: #09383a; }
+    .sub { margin: 2px 0 0; color: #5c6d65; font-size: 9.5pt; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 3px; background: #f3f7f3; border: 1px solid #a8c4b7; font-size: 8.5pt; font-weight: 600; color: #09383a; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .card { border: 1px solid #dfe6df; border-radius: 4px; padding: 8px 10px; background: #fff; page-break-inside: avoid; }
+    .card h2 { margin: 0 0 6px; font-size: 10.5pt; color: #09383a; }
+    .headline { font-size: 11pt; font-weight: 600; color: #09383a; margin: 0 0 6px; }
+    .muted { color: #5c6d65; font-size: 8.5pt; margin: 3px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 8.8pt; }
+    th, td { border-bottom: 1px solid #dfe6df; padding: 3px 5px; text-align: left; }
+    th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    th { background: #f3f7f3; color: #09383a; font-weight: 600; }
+    .caveat { border-left: 3px solid #ffb545; background: #f9faf8; padding: 6px 9px; font-size: 8.5pt; margin-top: 8px; page-break-inside: avoid; }
+    .caveat p { margin: 2px 0; }
+    footer { border-top: 1px solid #dfe6df; padding-top: 4px; margin-top: 8px; font-size: 8pt; color: #5c6d65; display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>{{ title }}</h1>
+      <p class="sub">{{ plant_name }} · {{ period_label }}</p>
+    </div>
+    <div><span class="badge">{{ meter_badge }}</span></div>
+  </header>
+
+  <div class="card" style="margin-bottom: 10px;">
+    <h2>Yıllık ücreti karşılamak için MWh başına kaç TL gerekir?</h2>
+    <p class="headline">{{ breakeven_summary }}</p>
+    <table>
+      <tbody>
+        <tr><th scope="row">Yıllık ücret</th><td class="num">{{ annual_price }} TL ({{ vat_note }})</td><th scope="row">Yıllık üretimin kaynağı</th><td>{{ energy_source_label }}</td></tr>
+        <tr><th scope="row">Santral gücü (AC / DC)</th><td class="num">{% if capacity_ac %}{{ capacity_ac }} MWe{% else %}—{% endif %} / {% if capacity_dc %}{{ capacity_dc }} MWp{% else %}—{% endif %}</td><th scope="row">Güç bilgisinin kaynağı</th><td>{{ capacity_source }}</td></tr>
+        {% if has_breakeven %}
+        <tr><th scope="row">Yıllık üretim</th><td class="num">{{ annual_mwh }} MWh</td><th scope="row">Başabaş noktası</th><td class="num"><strong>{{ breakeven_tl_mwh }} TL/MWh</strong></td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+    {% if energy_period_label %}<p class="muted">Üretim dönemi: {{ energy_period_label }}.</p>{% endif %}
+    {% if seasonality_warning %}<p class="muted">{{ seasonality_warning }}</p>{% endif %}
+    {% if yield_detail %}<p class="muted">{{ yield_detail }} Verim kaynağı: {{ yield_source }}.</p>{% endif %}
+    <p class="muted">{{ non_binding_note }}</p>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Deneme boyunca tahminler</h2>
+      <p class="muted">{{ delivery_sentence }}</p>
+      <table>
+        <tbody>
+          <tr><th scope="row">Tahmin beklenen gün</th><td class="num">{{ expected_days }}</td></tr>
+          <tr><th scope="row">09.00'a kadar hazır / geç / eksik</th><td class="num">{{ on_time_days }} / {{ late_days }} / {{ missed_days }}</td></tr>
+          <tr><th scope="row">Sonradan hesaplanan tahmin</th><td class="num">{{ recalculated_days }} gün</td></tr>
+          <tr><th scope="row">Bildirilen duruş süresi</th><td class="num">{{ declared_stop_hours }} saat</td></tr>
+          {% if has_paired_hours %}
+          <tr><th scope="row">Karşılaştırılan süre</th><td class="num">{{ paired_days }} gün · {{ paired_hours }} / {{ expected_hours }} saat (%{{ coverage_percent }})</td></tr>
+          <tr><th scope="row">Pyracast saatlik ortalama hata</th><td class="num"><strong>{{ forecast_mae }} MWh</strong></td></tr>
+          {% if kgup_mae %}<tr><th scope="row">Aynı {{ paired_plan_hours }} saatte Pyracast / ilk KGÜP</th><td class="num">{{ paired_forecast_mae }} / {{ kgup_mae }} MWh</td></tr>{% endif %}
+          {% if worst_day_date %}<tr><th scope="row">En çok yanıldığı gün</th><td class="num">{{ worst_day_date }} · {{ worst_day_mae }} MWh</td></tr>{% endif %}
+          {% else %}
+          <tr><td colspan="2">{{ no_paired_hours_note }}</td></tr>
+          {% endif %}
+        </tbody>
+      </table>
+      {% if no_stops_note %}<p class="muted">{{ no_stops_note }}</p>{% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Uzlaştırma ve inceleme takvimi</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">Ön bildirim için son gün</th><td class="num">{{ preliminary_date }}</td></tr>
+          <tr><th scope="row">Nihai bildirim günü</th><td class="num">{{ final_date }}</td></tr>
+          <tr><th scope="row">İnceleme günü</th><td class="num"><strong>{{ review_date }}</strong></td></tr>
+          <tr><th scope="row">Ölçümün durumu</th><td class="num">{{ meter_badge }}</td></tr>
+          {% if meter_last_read %}<tr><th scope="row">Son okuma</th><td class="num">{{ meter_last_read }}</td></tr>{% endif %}
+        </tbody>
+      </table>
+      <p class="muted">{{ meter_description }}</p>
+      {% if review_unconfirmed_note %}<p class="muted"><strong>{{ review_unconfirmed_note }}</strong></p>{% endif %}
+      <p class="muted">{{ settlement_calendar_note }}</p>
+      <p class="muted">{{ settlement_review_sentence }}</p>
+    </div>
+  </div>
+
+  {% if costs.available %}
+  <div class="card" style="margin-bottom: 8px;">
+    <h2>Tahmini hata maliyeti (bağlam)</h2>
+    <p class="muted">{{ costs.basis }} Hesaba giren saatler: {{ costs.priced_ratio }}.</p>
+    <table>
+      <thead><tr><th scope="col">Senaryo</th><th scope="col" class="num">Dengesizlik (TL)</th><th scope="col" class="num">Sapma bedeli (TL)</th><th scope="col" class="num">{{ costs.total_column }}</th></tr></thead>
+      <tbody>
+        <tr><td>Pyracast tahmini</td><td class="num">{{ costs.forecast_imbalance }}</td><td class="num">{{ costs.forecast_kupst }}</td><td class="num"><strong>{{ costs.forecast_total }}</strong></td></tr>
+        <tr><td>İlk KGÜP</td><td class="num">{{ costs.plan_imbalance }}</td><td class="num">{{ costs.plan_kupst }}</td><td class="num">{{ costs.plan_total }}</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Tahmini hata maliyeti farkı (Pyracast − ilk KGÜP): <strong>{{ costs.delta }} TL</strong>. {% if costs.partial_note %}{{ costs.partial_note }}{% endif %} {{ costs.caveat }}</p>
+    {% if costs.non_final_note %}<p class="muted">{{ costs.non_final_note }}</p>{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="caveat">
+    <p>{{ cutoff_caveat }}</p>
+    {% for note in forecast_notes %}<p>{{ note }}</p>{% endfor %}
+    {% for note in meter_notes %}<p>{{ note }}</p>{% endfor %}
+  </div>
+
+  <footer>
+    <span>Pyracast · {{ plant_name }}</span>
+    <span>{{ timezone_label }} · Okuma: {{ generated_at }}</span>
+  </footer>
+</body>
+</html>
