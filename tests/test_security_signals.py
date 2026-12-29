@@ -403,8 +403,12 @@ def test_a_detail_its_event_does_not_declare_is_refused_and_reported(
 
     record_security_event(SecurityEvent.LOGOUT, user_id=USER_ID, tenant_id=7)
 
-    assert [record.getMessage() for record in caplog.records] == [
-        "security_line_failed event=logout error_type=ValueError"
+    assert [record.msg for record in caplog.records] == [
+        {
+            "event": "security_line_failed",
+            "failed_event": "logout",
+            "error_type": "ValueError",
+        }
     ]
 
 
@@ -426,8 +430,12 @@ def test_a_detail_of_another_type_is_refused_and_reported(
 
     record_security_event(SecurityEvent.INVITATION_ACCEPTED, **fields)
 
-    assert [record.getMessage() for record in caplog.records] == [
-        "security_line_failed event=invitation_accepted error_type=ValueError"
+    assert [record.msg for record in caplog.records] == [
+        {
+            "event": "security_line_failed",
+            "failed_event": "invitation_accepted",
+            "error_type": "ValueError",
+        }
     ]
 
 
@@ -439,8 +447,12 @@ def test_a_request_budget_scope_must_be_text(
 
     record_security_event(SecurityEvent("api_throttled"), user_id=USER_ID, **fields)
 
-    assert [record.getMessage() for record in caplog.records] == [
-        "security_line_failed event=api_throttled error_type=ValueError"
+    assert [record.msg for record in caplog.records] == [
+        {
+            "event": "security_line_failed",
+            "failed_event": "api_throttled",
+            "error_type": "ValueError",
+        }
     ]
 
 
@@ -594,8 +606,12 @@ def test_a_change_line_that_cannot_be_written_at_the_commit_is_reported_and_skip
         transaction.on_commit(lambda: later.append("ran"))
 
     assert later == ["ran"]
-    assert [record.getMessage() for record in caplog.records] == [
-        "security_line_failed event=logout error_type=RuntimeError"
+    assert [record.msg for record in caplog.records] == [
+        {
+            "event": "security_line_failed",
+            "failed_event": "logout",
+            "error_type": "RuntimeError",
+        }
     ]
 
 

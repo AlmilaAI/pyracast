@@ -8,11 +8,13 @@ from collections.abc import Callable
 from time import monotonic
 from typing import Any
 
+import structlog
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.signals import connection_created
 from psycopg import sql
 
 logger = logging.getLogger(__name__)
+_events = structlog.stdlib.get_logger(__name__)
 
 SLOW_SECONDS = 1.0
 # The lock limit: a statement this slow also gets the outline of its plan.
@@ -90,16 +92,16 @@ def log_when_slow(
             try:
                 connection = context["connection"]
                 planned = outcome == "ok" and not many and seconds >= PLAN_SECONDS
-                logger.warning(
-                    "slow_statement seconds=%.2f backend=%s outcome=%s statement=%s plan=%s",
-                    seconds,
-                    connection.connection.info.backend_pid,
-                    outcome,
-                    shown_text(connection, statement),
-                    plan_of(connection, statement, params) if planned else "-",
+                _events.warning(
+                    "slow_statement",
+                    seconds=round(seconds, 2),
+                    backend=connection.connection.info.backend_pid,
+                    outcome=outcome,
+                    statement=shown_text(connection, statement),
+                    plan=plan_of(connection, statement, params) if planned else "-",
                 )
             except Exception as error:
-                logger.warning("slow_statement_unreported error_type=%s", type(error).__name__)
+                _events.warning("slow_statement_unreported", error_type=type(error).__name__)
 
 
 def watch_connection(*, connection: BaseDatabaseWrapper, **_: object) -> None:

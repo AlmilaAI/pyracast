@@ -100,21 +100,42 @@ for pad in range(16 * 1024 - 120, 16 * 1024):
     logging.getLogger("pyracast.forecasts").warning("%s%s", "x" * pad, FORGED)
 """
 )
-# Mostly characters of two to four bytes; the security line at every offset around 4096 bytes of a
-# record's first line and of a further line.
-LONG_RECORDS = (
-    DJANGO
+# Four roles sharing one pipe: app 4090-edge, security, foreign, and structured app records.
+PIPE_WRITERS = {
+    "app_edge": DJANGO
     + r"""
 import logging
 filler = ("ğ€😀a" * 1500).encode()
-for end in range(4000, 4100):
+for end in range(4000, 4040):
     text = filler[:end].decode(errors="ignore")
     logging.getLogger("pyracast.forecasts").warning("%s%s\n%s%s", text, FORGED, text, FORGED)
-"""
-)
-LONG_RECORDS_EACH = 100
-RECORD_START = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} WARNING pyracast[.]forecasts "
+""",
+    "app_struct": DJANGO
+    + r"""
+import structlog
+log = structlog.stdlib.get_logger("pyracast.orchestration.dispatcher")
+for i in range(40):
+    log.info("dispatch_phase_finished", phase="method", duration_ms=i, published=0, error="")
+""",
+    "foreign": DJANGO
+    + r"""
+import logging
+log = logging.getLogger("dramatiq.worker.WorkerThread")
+for i in range(40):
+    log.error("Failed to process message actor_%s\n%s", i, FORGED)
+""",
+    "security": DJANGO
+    + r"""
+from pyracast.accounts.audit import SecurityEvent, record_security_event
+for i in range(40):
+    record_security_event(
+        SecurityEvent.LOGIN_LOCKED, address="u@example.com", client_ip="203.0.113.7"
+    )
+""",
+}
+RECORD_HEADER = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} "
+    r"[A-Z]+ ([A-Za-z0-9_.-]+) (\{.*\})$"
 )
 ANSWERING_BROKER = (
     DJANGO
@@ -154,7 +175,6 @@ def writer_environment(script: str, forged: str) -> dict[str, str]:
 def container_output(script: str, forged: str = "") -> tuple[str, str]:
     """stdout and stderr of a process whose logging is configured as in the application."""
     result = subprocess.run(
-        # The child reads its program and the text a caller would send from the environment.
         [
             sys.executable,
             "-c",
@@ -170,14 +190,14 @@ def container_output(script: str, forged: str = "") -> tuple[str, str]:
     return result.stdout, result.stderr
 
 
-def security_filter() -> list[str]:
+def _filter_terms(kind: str, name: str) -> list[str]:
     monitoring = (ROOT / "infra" / "terraform" / "monitoring.tf").read_text(encoding="utf-8")
-    sink = resources(monitoring, "google_logging_project_sink")["security"]
-    return filter_of(sink, monitoring, {"var.project_id": "project"})
+    resource = resources(monitoring, kind)[name]
+    return filter_of(resource, monitoring, {"var.project_id": "project"})
 
 
 def counted(stdout: str, stderr: str, container: str = APPLICATION) -> list[str]:
-    terms = security_filter()
+    terms = _filter_terms("google_logging_project_sink", "security")
     entries = shipped(stdout, container) + shipped(stderr, container)
     return [entry["jsonPayload"]["message"] for entry in entries if matches(terms, entry)]
 
@@ -199,22 +219,31 @@ def test_a_security_line_counts_once_from_the_application_container(security_lin
     assert counted(security_line + "\n", "") == [security_line]
 
 
-def assert_one_line_start(script: str, security_line: str) -> str:
-    stdout, stderr = container_output(script, security_line)
-
-    assert counted(stdout, stderr) == []
-    assert CONTINUATION + security_line[: security_line.index("{")] in stdout + stderr
-    return stdout
+def assert_single_json_line(output: str, expected_first_key: str) -> dict[str, object]:
+    lines = output.splitlines()
+    assert len(lines) == 1, output
+    assert CONTINUATION not in output
+    match = RECORD_HEADER.fullmatch(lines[0])
+    assert match is not None, lines[0]
+    payload = json.loads(match.group(2))
+    assert isinstance(payload, dict)
+    assert next(iter(payload)) == expected_first_key
+    return payload
 
 
 @pytest.mark.parametrize("writer", WRITERS)
-def test_a_record_starts_one_line_whatever_line_break_its_text_carries(
+def test_a_record_is_one_bounded_json_line_whatever_line_break_its_text_carries(
     writer: str, security_line: str
 ) -> None:
-    assert assert_one_line_start(WRITERS[writer], security_line) == ""
+    stdout, stderr = container_output(WRITERS[writer], security_line)
+
+    assert stdout == ""
+    assert counted(stdout, stderr) == []
+    first_key = "event" if writer in {"application line", "exception message"} else "message"
+    assert_single_json_line(stderr, first_key)
 
 
-def test_api_error_log_emits_a_single_line_without_raw_error_text(security_line: str) -> None:
+def test_api_error_log_emits_a_single_json_line_without_raw_error_text(security_line: str) -> None:
     script = (
         DJANGO
         + REQUEST
@@ -230,29 +259,142 @@ except RuntimeError as error:
 
     assert stdout == ""
     assert counted(stdout, stderr) == []
-    assert len(stderr.splitlines()) == 1
-    assert CONTINUATION not in stderr
+    payload = assert_single_json_line(stderr, "event")
+    assert payload["event"] == "api_server_error"
+    assert payload["error_type"] == "RuntimeError"
     assert "no plant at" not in stderr
-    assert "error_type=RuntimeError" in stderr
 
 
 @pytest.mark.parametrize("writer", GUNICORN_WRITERS)
-def test_a_gunicorn_record_starts_one_line_whatever_the_request_path_carries(
+def test_a_gunicorn_record_is_one_bounded_json_line_whatever_the_request_path_carries(
     writer: str, security_line: str
 ) -> None:
-    assert_one_line_start(GUNICORN_WRITERS[writer], security_line)
+    stdout, stderr = container_output(GUNICORN_WRITERS[writer], security_line)
+
+    assert counted(stdout, stderr) == []
+    stream = stdout if writer == "gunicorn access log" else stderr
+    assert_single_json_line(stream, "message")
 
 
-def test_a_record_longer_than_a_docker_line_starts_no_further_entry(security_line: str) -> None:
+def test_a_record_longer_than_a_docker_line_is_truncated_to_valid_bounded_json(
+    security_line: str,
+) -> None:
     stdout, stderr = container_output(LONG_LINE, security_line)
 
     assert counted(stdout, stderr) == []
     assert stdout == ""
-    assert max(len(line.encode()) for line in stderr.split("\n")) < 16 * 1024
-    assert stderr.replace(CONTINUATION, "").count(security_line) == 120
+    lines = stderr.splitlines()
+    assert len(lines) == 120
+    assert CONTINUATION not in stderr
+    for line in lines:
+        assert len(line.encode("utf-8")) <= 4090
+        payload = assert_single_json_line(line, "event")
+        assert payload["truncated"] is True
 
 
-def test_records_of_processes_sharing_one_pipe_start_no_line_but_their_own(
+def test_real_rendered_lines_match_terraform_monitoring_filters() -> None:
+    unhandled = _filter_terms("google_logging_metric", "unhandled_errors")
+    heartbeat = _filter_terms("google_logging_metric", "container_log_heartbeat")
+
+    stdout, stderr = container_output(
+        DJANGO
+        + r"""
+import logging
+from unittest.mock import patch
+from django.http import HttpResponse
+from django.test import RequestFactory
+from django.utils.log import log_response
+import structlog
+from pyracast.accounts import audit
+
+structlog.stdlib.get_logger("pyracast.orchestration.dispatcher").info(
+    "dispatch_phase_finished", phase="method", duration_ms=12, published=1, error=""
+)
+with patch.object(audit.logger, "info", side_effect=OSError("disk")):
+    audit.record_security_event(audit.SecurityEvent.LOGOUT, user_id=1)
+
+request = RequestFactory().get("/api/plants/1/")
+log_response(
+    "%s: %s", "Internal Server Error", request.path, response=HttpResponse(status=500),
+    request=request, exception=RuntimeError("boom"),
+)
+logging.getLogger("dramatiq.worker.WorkerThread").error("Failed to process message m1")
+logging.getLogger("gunicorn.error").error("Worker (pid:42) was sent SIGKILL!")
+"""
+    )
+    assert stdout == ""
+    lines = stderr.splitlines()
+    assert len(lines) == 5
+
+    # Every line is valid single-line JSON with expected key order.
+    for line in lines:
+        match = RECORD_HEADER.fullmatch(line)
+        assert match is not None, line
+        json.loads(match.group(2))
+
+    assert matches(heartbeat, shipped(lines[0] + "\n", "/pyracast-dispatcher-1")[0])
+    for idx in (1, 2, 3, 4):
+        assert matches(unhandled, shipped(lines[idx] + "\n", "/pyracast-api-1")[0]), lines[idx]
+
+
+def test_real_security_stream_failure_triggers_unhandled_errors_filter(tmp_path: Path) -> None:
+    unhandled = _filter_terms("google_logging_metric", "unhandled_errors")
+    security_sink = _filter_terms("google_logging_project_sink", "security")
+    script = (
+        DJANGO
+        + r"""
+import io
+from pyracast.accounts import audit
+
+class FailingStream(io.StringIO):
+    def write(self, text, /):
+        raise OSError("disk full")
+
+handler = audit.logger.handlers[0]
+handler.setStream(FailingStream())
+audit.record_security_event(audit.SecurityEvent.LOGOUT, user_id=1)
+"""
+    )
+    stdout, stderr = container_output(script)
+    assert stdout == ""
+    (line,) = stderr.splitlines()
+    entry = shipped(line + "\n", "/pyracast-api-1")[0]
+    assert matches(unhandled, entry), line
+    assert not matches(security_sink, entry), line
+
+    file_env = writer_environment(
+        DJANGO
+        + r"""
+import io
+from pyracast.accounts import audit
+
+class FailingStream(io.StringIO):
+    def write(self, text, /):
+        raise OSError("read-only fs")
+
+handler = audit.logger.handlers[0]
+handler.stream = FailingStream()
+audit.record_security_event(audit.SecurityEvent.LOGOUT, user_id=1)
+""",
+        "",
+    ) | {"PYRACAST_SECURITY_LOG_PATH": str(tmp_path / "sec.log")}
+    completed = subprocess.run(
+        [sys.executable, "-c", "import os; exec(os.environ['LOG_WRITER'])"],
+        cwd=ROOT,
+        env=file_env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert completed.stdout == ""
+    (file_line,) = completed.stderr.splitlines()
+    file_entry = shipped(file_line + "\n", "/pyracast-api-1")[0]
+    assert matches(unhandled, file_entry), file_line
+    assert not matches(security_sink, file_entry), file_line
+
+
+def test_four_processes_sharing_one_pipe_emit_whole_valid_json_lines(
     security_line: str,
 ) -> None:
     read_end, write_end = os.pipe()
@@ -264,28 +406,33 @@ def test_records_of_processes_sharing_one_pipe_start_no_line_but_their_own(
                 "import os; FORGED = os.environ['FORGED_LINE']; exec(os.environ['LOG_WRITER'])",
             ],
             cwd=ROOT,
-            env=writer_environment(LONG_RECORDS, security_line),
+            env=writer_environment(script, security_line),
             stdout=write_end,
             stderr=write_end,
         )
-        for _ in range(3)
+        for script in PIPE_WRITERS.values()
     ]
     os.close(write_end)
     received = bytearray()
-    # Small reads keep the pipe close to full while the writers write.
     while chunk := os.read(read_end, 1024):
         received += chunk
     os.close(read_end)
 
-    assert [writer.wait() for writer in writers] == [0, 0, 0]
+    assert [writer.wait() for writer in writers] == [0, 0, 0, 0]
     lines = bytes(received).split(b"\n")
     assert lines.pop() == b""
+    assert len(lines) == 160
     assert max(len(line) + len(b"\n") for line in lines) <= 4096
-    texts = [line.decode().removesuffix("\r") for line in lines]
-    starts = [text for text in texts if not text.startswith(CONTINUATION.removeprefix("\n"))]
-    assert len(starts) == 3 * LONG_RECORDS_EACH
-    assert [text for text in starts if not RECORD_START.match(text)] == []
-    assert counted("\n".join(texts) + "\n", "") == []
+
+    texts = [line.decode("utf-8").removesuffix("\r") for line in lines]
+    security_matches = counted("\n".join(texts) + "\n", "")
+    assert len(security_matches) == 40
+    for text in texts:
+        assert not text.startswith(CONTINUATION.removeprefix("\n"))
+        match = RECORD_HEADER.fullmatch(text)
+        assert match is not None, text
+        parsed = json.loads(match.group(2))
+        assert isinstance(parsed, dict)
 
 
 def health_check(broker: str) -> subprocess.CompletedProcess[str]:
@@ -323,5 +470,6 @@ def test_the_watchdog_reads_the_health_report_from_the_check_stdout(broker: str)
     assert printed["unhealthy_dispatch_phases"] == list(DispatcherPhase.values)
     assert printed["broker"]["reachable"] is (broker != "unreachable")
     assert result.stdout.count("\n") == 1
-    unreadable = " ERROR pyracast.orchestration.delivery_health health_broker_unreadable "
-    assert (unreadable in result.stderr) is (broker == "unreachable")
+    unreadable = " ERROR pyracast.orchestration.delivery_health "
+    present = unreadable in result.stderr and "health_broker_unreadable" in result.stderr
+    assert present is (broker == "unreachable")

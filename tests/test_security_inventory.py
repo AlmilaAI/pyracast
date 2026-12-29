@@ -480,9 +480,12 @@ def test_a_security_line_that_cannot_be_written_leaves_its_flow_unchanged(
     OUTCOMES[flow](user)
 
     reports = [
-        record.getMessage()
+        record.msg
         for record in caplog.records
         if record.name == failures.name and record.levelno == logging.ERROR
     ]
     assert reports
-    assert all(report.startswith("security_line_failed event=") for report in reports)
+    assert all(
+        isinstance(report, dict) and report.get("event") == "security_line_failed"
+        for report in reports
+    )

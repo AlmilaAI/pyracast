@@ -1,3 +1,4 @@
+from pyracast.log_context import clear_context
 from pyracast.log_lines import gunicorn_logging
 
 bind = "0.0.0.0:8000"
@@ -13,8 +14,12 @@ worker_tmp_dir = "/tmp"  # noqa: S108 -- Private container tmpfs, no shared host
 accesslog = "-"
 errorlog = "-"
 logconfig_dict = gunicorn_logging()
-# Query strings and referrers can contain authentication tokens.
-access_log_format = "%(m)s %(U)s %(s)s %(L)s"
+# Query strings and referrers can contain authentication tokens; status and duration precede path.
+access_log_format = "%(s)s %(L)s %(m)s %(U)s"
 # Django validates the immediate proxy and overwrites trusted headers itself.
 forwarded_allow_ips = ""
 secure_scheme_headers: dict[str, str] = {}
+
+
+def post_request(worker: object, req: object, environ: object, resp: object) -> None:
+    clear_context()
