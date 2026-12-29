@@ -82,7 +82,7 @@ Dengesizlik satışınıza, KÜPST TEİAŞ'a bildirdiğiniz plana bakar. İkisi 
 
 ## Planı ne zamana kadar düzeltebilirsiniz? {% #hangi-plan %}
 
-Gün içi piyasasında (GİP) satış, teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt yoksa planınızı {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
+Gün içi piyasasında (GİP) satış, teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt yoksa planı bildiren lisans sahibi {rule:plan.updateAfterIntradayGate} daha güncelleyebilir. Sizin planınızı kimin bildirdiğine [KGÜP rehberinden](/tr/rehber/kgup/#kim-bildirir) bakın.
 
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="plan.updateAfterIntradayGate" /%}
