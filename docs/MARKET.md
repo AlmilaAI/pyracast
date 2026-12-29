@@ -18,46 +18,46 @@ Confirm unpublished aggregator deadlines before promising delivery.
 ## Clock
 | Time | Event | Source |
 |---|---|---|
-| Business days, 11:00 / 17:00 | Check collateral for both markets at 11:00 and intraday at 17:00. Before weekends and public holidays, the last business day’s 17:00 check covers both. Letters due 10:30 / 16:30. Trading deadlines apply daily | [EPİAŞ collateral process](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
+| Business days, 11:00 / 17:00 | Collateral check: both markets 11:00, intraday 17:00; before weekends/holidays, the last business day’s 17:00 check covers both. Letters due 10:30 / 16:30. Trading deadlines apply daily | [EPİAŞ collateral process](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
 | 13:30 / 14:00 | Prices: first / final | [EP] |
 | 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
-| **17:00** | Bilateral notices void unless both confirm. Confirm Monday’s on Friday (EPİAŞ also says “last working day”) | [2016] [EP] |
+| **17:00** | Bilateral notices void unless both confirm; confirm Monday’s on Friday (“last working day”) | [2016] [EP] |
 | **18:00** | Intraday market opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
 | **H − 30 min** | Last KGÜP update, trade or not; an instruction or constraint listing freezes it earlier | [DUY] 69(1), 71(3) |
-| Next month, 11th / 15th | Preliminary / final settlement (15th moves to next working day if weekend or holiday) | [DUY] 132/A |
+| Next month, 11th / 15th | Preliminary / final settlement (15th moves if weekend/holiday) | [DUY] 132/A |
 
 Printed 11:30, 16:00 and two-hour deadlines are superseded.
-From 1 January 2027, if TEİAŞ system delays prevent reserve procurement by 10:30, offers may
-close as late as 14:15 and final prices follow by 15:45. The 15:30 deadline stands [DUY] 50(2).
+From 1 January 2027, TEİAŞ reserve delays past 10:30 may push offer close to 14:15 and final
+prices to 15:45; the 15:30 deadline stands [DUY] 50(2).
 
 Trade and money are hourly. Only the balancing market turns to 15 minutes, not before 1 January 2028 [DEC5].
 
 ## A temporary export limit
-A site records the confirmed maximum AC MW allowed at the connection. A YAT instruction can
-describe an output change ([DUY 73](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=74));
+Sites record the confirmed maximum AC MW at the connection. YAT instructions can specify an
+output change ([DUY 73](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=74));
 percentage control can refer to available power ([Grid annex E.18.3](https://www.epias.com.tr/wp-content/uploads/2017/05/TE%C4%B0A%C5%9E_duyuru.pdf#page=10)).
-Reductions, percentages, public notices and meter readings do not establish that maximum, nor does
-the limit establish instructed energy or revised EAK.
+Reductions, percentages, notices and meter readings do not establish that maximum, nor does it
+establish instructed energy or revised EAK.
 
-Fault and maintenance notices count the lower of otherwise available AC and technical ceiling,
-excluding dispatch instructions even during a fault; filers still assess disclosure, changes and
+Fault/maintenance notices count the lower of otherwise available AC and technical ceiling,
+excluding dispatch instructions even during faults; filers still assess disclosure, changes and
 cancellations ([DBP] §§3–4, annex 1; [EPDK guide, example 20](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
 
 ## When capacity is lost
-1. If represented, report every loss immediately to the aggregator for portfolio filing [TR] 7(6).
-   Transmission plants report forced losses to TEİAŞ [GRID] 56. Balancing units (optional for solar)
-   phone the operator then enter the loss on TPYS [DUY] 71/A.
-2. From 1 January 2027 file on EPİAŞ’s inside information platform (DBP web form) **within one hour**, including nights and holidays.
-   Report MW, start, expected end, cause and subsequent changes. Thresholds are 30 MW per plant or
-   50 MW per portfolio. Below them, report inside information. Trading on undisclosed news is prohibited
-   with no stated buyback exemption [DBP] [TR] 7, 8.
-3. Only intraday buybacks before gate closure reduce imbalance on oversold hours.
+1. Report every loss immediately to the aggregator for portfolio filing [TR] 7(6). Transmission plants
+   report forced losses to TEİAŞ [GRID] 56; balancing units (optional for solar) phone the operator
+   and log it on TPYS [DUY] 71/A.
+2. From 1 January 2027 file on DBP (web form) **within one hour**, including nights/holidays: MW,
+   start, expected end, cause and changes. Thresholds: 30 MW per plant or 50 MW per portfolio;
+   below them, still report inside information. Trading on undisclosed news is barred without a
+   buyback exemption [DBP] [TR] 7, 8.
+3. Only intraday buybacks before gate closure reduce oversold imbalance.
 4. Check TPYS before revising KGÜP; instructions or constraint listings can freeze it early
    ([DUY 69, 69/A, 71(3)](https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm)).
-5. Include the loss in tomorrow's offers, EAK and KGÜP.
+5. Reflect the loss in tomorrow's offers, EAK and KGÜP.
 
 ## Other filings
 | What | Who | When | Source |
@@ -76,7 +76,7 @@ No known forecast or weather filing duty. Systematic balance breaches [DUY] 6(4)
 | Data | Route | Delay | Limits |
 |---|---|---|---|
 | First and final KGÜP, EAK, plan after intraday (KUDÜP), per settlement unit | EPİAŞ Transparency REST: `dpp-first-version`, `dpp`, `aic`, `sbfgp` | D-1; KUDÜP D | Own account; ticket lasts 2 h [API] |
-| Output per plant | `realtime-generation` | Latest eligible date is yesterday; today returns HTTP 400 ([single-plant API](https://seffaflik.epias.com.tr/electricity-service/technical/en/index.html) §5.80); no delivery guarantee for yesterday; bulk (§5.81) unspecified | Licensed list only |
+| Output per plant | `realtime-generation` | Latest eligible date: yesterday (today returns HTTP 400, [single-plant API](https://seffaflik.epias.com.tr/electricity-service/technical/en/index.html) §5.80; no yesterday guarantee; bulk §5.81 unspecified) | Licensed list only |
 | Settled injection per plant | `injection-quantity` | Next month | Licensed only |
 | Prices, system direction | `mcp`, `system-marginal-price`, `system-direction` | `mcp` D-1 | Public |
 | Fault and maintenance notices | `market-message-system` | As filed | Not on the 2027 list |
@@ -108,13 +108,13 @@ Distribution pooling and exemptions began 1 November 2026, other rows 1 January.
 
 Keep 2027 steps provisional (“kesinleşmedi”). [DUY] 110(1)–(2), footnote 22 and [IMB27] print the plain formula. [EPİAŞ’s English text](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=102) retains the steps. [DEC5] 5 postpones balancing only. Check January settlements at low or ceiling prices. Stop hourly calculations at quarter-hour settlement. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh since 4 April 2026, 3,400 before [CAP].
 
-Balance groups net opposite hourly errors up to 5% of each member’s volume, 4.9% from 2027 [GRP]. Without purchases or withdrawals, use the larger of output and sales. The responsible party settles remainders individually [DUY] 111(3)-(5). Aggregators cannot join.
+Balance groups net opposite hourly errors up to 5% of each member’s volume (4.9% from 2027 [GRP]; without purchases/withdrawals, max of output and sales). Responsible parties settle remainders individually [DUY] 111(3)-(5). Aggregators cannot join.
 
 **YEKDEM and YEKA** since 19 October 2026 [YEK] 23(6)-(7). Output above the 15:30 plan (zero if missing), adjusted for instructions and reserves, loses support when both conditions hold.
 - PTF is below the YEK price plus any domestic-part price.
 - A reduction instruction applies, or the system is long with PTF or SMF below V.
 
-Updates may not save support. Recheck V under the plain formula.
+Updates may not save support. Recheck V under the plain formula. Verify a price switch on its own contract or issuer record—an [issuer’s explicit start date](https://kap.org.tr/tr/api/file/download/4028328d9e2771a0019e5b04c87023c0#page=107) can differ by a day from a tender-calculated date—and do not copy it across sites.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.

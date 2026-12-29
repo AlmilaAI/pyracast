@@ -40,16 +40,32 @@ Write code, documents and commits in English; explain progress and decisions to 
 
 ## Agent allocation
 
-Size the work by risk, not by the size of the diff. Before the first line: close the gaps in knowledge (primary
-documentation, how the best do it, open source), ask whether a ready tool does it, weigh each point of the order, then
-plan; a better way replaces the order, a bad point is refused with its reason. Every step runs on the simplest model
-and effort that give the same answer: Gemini Helium, GPT Sol, Claude Sonnet or Haiku for simple work with one right
-answer; Gemini Neon at `high` for writing from a short order. Codex Astra reads, with narrow questions, only what
-touches money, email, migrations, tenancy, sign-in, concurrency, the release pipeline, the forecast method or a
-statement of law; a fresh Gemini Neon that did not write the change reads screens, data access and texts; a simple
-change needs no reader. The coordinator reads the diff last and decides. Where a design is open, ask Astra first.
-Claude Opus writes where two rounds have failed or a wrong step cannot be undone. A migration or a mail change is
-rehearsed on a production copy. Nobody reads their own change and none reads a change twice. A finding is a lead: fix
-it, solve it a better way or refuse it with evidence. Start from who at the plant uses the result and which decision
-it serves; judge every roadmap item before building it. Leave what later sessions need as one short current page. A
-spent limit or a missing family never pauses work. Never the `max` effort.
+The orchestrator runs in `agy`, where most work stays; call other model families where their strength changes the
+result. Before the first line: close knowledge gaps (primary sources, current best practice, ready tools and open
+source), start from who at the plant uses the result and which decision it serves, and weigh every point of the
+order—replace it with a clearly better way or refuse what makes no sense with its reason.
+
+Match the process to difficulty and risk, not diff size:
+
+- **Simple** (one right answer): do it, check it, ship it.
+- **Normal**: short plan with edge cases, build, test, one review by `gpt-6.3-astra`.
+- **Hard** (money, forecast method, mail, migrations, tenancy, sign-in, release or a new design): research,
+  independent opinions from Opus and `gpt-6.3-astra`, decision, plan, build, review by `gpt-6.3-astra`,
+  rehearsal, release and proof in production.
+
+Model roles (choose effort from `medium`, `high` or at most `xhigh`; never use `max` effort on any model):
+
+- **Gemini Helium**: simple and mechanical work, look-ups, reading logs.
+- **Gemini Neon**: planning, building, research, browser work.
+- **GPT Astra 6.3** (`gpt-6.3-astra`, generally `high`, up to `xhigh` when critical): always consult for
+  important decisions, architecture and development design; always assign both normal/medium and
+  important/hard reviews, plus algorithms, statistics and concurrency.
+- **GPT Sol 6.2** (`gpt-6.2-sol`): reserve only for very simple tasks.
+- **Claude Opus 5.6**: hardest decisions, product and design ideas, final Turkish texts.
+
+Nobody reads their own change, and none reads a change twice; a finding is a lead to fix, solve better or refuse with
+evidence, and the orchestrator reads the final diff and decides. Rehearse migrations, mail changes and bulk changes of
+production data on a masked production copy with a way back. Never credit any AI in commits, pull requests, code
+comments or product documents, and keep customer names, secrets and open security findings out of the public
+repository. Leave what later sessions need as one short current page. A spent limit or missing model family never
+pauses work: continue with another model.

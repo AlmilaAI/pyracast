@@ -35,15 +35,12 @@ readings. [Forecast issuance](flows/forecast-issuance.md) covers timing and inpu
   censoring and inversion use each day's own cap.
 
 ## Levels and blend
-- Each weather model gets its own level fitted against meter energy; their mean has equal weights. On earlier
-  fleet bases, weights tuned by region, sky or part of day barely moved hourly error even with hindsight
-  (uncertain near zero), and rolling weights gave only a small gain. An hour needs at least
-  `pyracast.forecast_method.blend.MIN_MEMBERS` models.
-- A target day D uses only meter readings up to D minus `pyracast.forecast_method.levels.METER_LAG_DAYS` and
-  the level fitted on them.
+- Each weather model fits its own level against meter energy; their mean uses equal weights. On earlier
+  bases, weights tuned by region, sky or part of day barely moved error (uncertain near zero), and rolling
+  weights gave little gain. Hours need at least `pyracast.forecast_method.blend.MIN_MEMBERS` models.
+- Day D uses only meter readings through D − `pyracast.forecast_method.levels.METER_LAG_DAYS` and their fitted level.
 - Meter readings near the export limit (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped.
-- With too few levels after a weather model is replaced, a day can still use the original models
-  if they meet the level and analog history thresholds.
+- After a weather-model replacement with too few levels, a day may use the original models if they meet history thresholds.
 - An issued day records its hours after each step (`pyracast.forecast_method.contract.DayStages`).
 
 ## A part of the plant out
@@ -54,25 +51,25 @@ the remaining inverter AC or, if unknown, the remaining station share of the cap
 - Equipment leaves `P = min(R, W × mean(min(f × u, R)) / B)`
   (`src/pyracast/shared_correction/part_out.py`). Without clipping or with B below 1% of
   the cap, use `min(R, f × W)`.
-- On net export, allocate the equipment forecast to quarters before applying any grid
-  limits. Keep an hour or quarter exactly when no limit overlaps its daylight. This
-  includes any energy the equipment forecast allocated to a dark quarter.
-- In each affected quarter spread each equipment piece over its lit seconds. Clip the
-  power to the equipment capacity and the lowest grid maximum in force on each span.
-  Take the lesser of the original energy and the sum delivered. Sum the four quarters
-  for the hour. Issue, return trials and stop replay use the same delivered pieces.
+- On net export, allocate the equipment forecast to quarters before applying grid limits.
+  Keep an hour or quarter unchanged when no limit overlaps its daylight, including any
+  equipment energy allocated to a dark quarter.
+- In affected quarters, spread each equipment piece over its lit seconds, clip power to
+  equipment capacity and the lowest active grid maximum per span, and take the lesser of
+  original and delivered energy. Sum four quarters for the hour. Issue, return trials and
+  stop replay share these delivered pieces.
 - The issue keeps the whole plant's day (`stages["whole_plant"]`) for
   [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows).
 
 ## Versions
-From the seventh counted day on `open-blend-v7` (`src/pyracast/shared_correction/`) makes every day. Where it
-fails or withholds a live day the next in `pyracast.method_forecasts.issue.SERVED` answers: `open-blend-v6`,
-then the uncorrected base of the present version. A past day withheld has the base; a fault is tried three times.
-- The day after tomorrow, which no [weather centre's run](flows/weather-centres.md) reaches, is corrected without
-  one. Other days need the ensemble or the Met Office run.
-- An issue records the fits, with K and the share where its readings were old, or the base that made it. Replays
-  keep to them; an update they cannot answer takes the next in `SERVED`. Diagnostics say why a day has
-  the base (`correction_withheld`) and mark a live one that the first version may still answer (`reserve_for`).
+From the seventh counted day, `open-blend-v7` (`src/pyracast/shared_correction/`) issues every day. On failure
+or a withheld live day, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then the
+present uncorrected base. Withheld past days keep the base; faults retry three times.
+- The day after tomorrow, beyond [weather centre runs](flows/weather-centres.md), corrects without one;
+  other days need the ensemble or Met Office run.
+- Issues record their fits (with K and old-reading share) or base. Replays keep them; unanswerable updates
+  take the next in `SERVED`. Diagnostics explain base fallbacks (`correction_withheld`) and mark live days
+  the first version may still answer (`reserve_for`).
 - Turn back by naming the version before in `PRESENT_VERSION` (`src/pyracast/plants/present_version.py`), which
   `SERVED` begins with. A later version or fit is shown and mailed, recomputed when the day's power changes
   or an administrator [renews the past](flows/retrospective-values.md).
@@ -96,9 +93,11 @@ then the uncorrected base of the present version. A past day withheld has the ba
 - `open-blend-v7` adds WeatherNext 3 to that base. Half comes from trees that also read what that base missed
   here by hour over the last 28 days, a quarter each from trees that do not and from the net. Without a
   known miss in the 16 days before, the last two answer alone, half each.
-- Fleet replays motivate keeping distinct fixed and tracking geometry with one shared correction: splitting
-  the tree components by mounting while sharing the net raised hourly error. On earlier bases, adding
-  two-day-old shower and instability fields gave no clear warm-season gain (intervals crossed zero).
+- Tried without gain: splitting trees by mounting while sharing the net raised hourly error (keep distinct
+  fixed and tracking geometry with one shared correction); two-day-old shower and instability fields gave no
+  clear warm-season gain (intervals crossed zero); carrying part of this morning's miss into tomorrow—even
+  with a ten-minute feed—helped the fleet over fifteen months but lost money in the holdout winter through
+  one very large plant (revisit only when a live feed exists).
 - From 180 counted days on it leans by 1 - 2^(-K/30) to its own forecast at the median level of the year before
   the last reading, also one left out for an outage, which is K days older than the newest it could know
   (`src/pyracast/shared_correction/old_readings.py`).
