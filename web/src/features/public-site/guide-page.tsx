@@ -18,7 +18,7 @@ import {
     selectRules,
     type RuleData,
 } from "@/lib/market-rules";
-import { publicPath } from "@/lib/public-metadata";
+import { calculatorHubPath, publicPath } from "@/lib/public-metadata";
 import { GuideDates, QuarantineBanner } from "./checked-on";
 import { GuideBlocks } from "./guide-blocks";
 import { GuideCover, guideCoverStemForUrl } from "./guide-cover";
@@ -151,9 +151,13 @@ export function GuidePage({
                     />
                     <div data-guide-progress="" aria-hidden="true" />
                     <nav className={styles.bar} aria-label="Rehber menüsü">
-                        <a href={publicPath("tr", "guideIndex")}>
-                            ← Tüm rehberler
-                        </a>
+                        {meta.path.startsWith(calculatorHubPath) ? (
+                            <a href={calculatorHubPath}>← Hesaplayıcılar</a>
+                        ) : (
+                            <a href={publicPath("tr", "guideIndex")}>
+                                ← Tüm rehberler
+                            </a>
+                        )}
                         <GuideDropdown label="İçindekiler" items={tocItems} />
                     </nav>
                     <QuarantineBanner reviews={reviews} />

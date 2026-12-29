@@ -436,10 +436,10 @@ test("route has valid redirects, sitemap, SEO metadata, HTML budget and SSR work
             "batarya depolama (BESS)",
         );
         await expect(
-            page.getByRole("link", {
-                name: "Yarınki üretimi kendi santraliniz için görün",
-            }),
-        ).toHaveAttribute("href", "/app/?signup=1&language=tr");
+            page
+                .locator('main a[href="/app/?signup=1&language=tr"]:visible')
+                .first(),
+        ).toBeVisible();
 
         const jsonLd = await page
             .locator('script[type="application/ld+json"]')

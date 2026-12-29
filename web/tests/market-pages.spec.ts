@@ -122,10 +122,7 @@ test("the Turkish front page leads to the market pages, the English one does not
                 strip.locator(`a[href="${path}"]`),
                 `${home} -> ${path}`,
             ).toHaveCount(enCount);
-        for (const href of [
-            guideIndex.path,
-            `${guideIndex.path}#hesaplayicilar`,
-        ])
+        for (const href of [guideIndex.path, marketPages.calculatorHub.path])
             await expect(
                 page.locator(`header a[href="${href}"]:visible`),
             ).toHaveCount(trCount);
@@ -351,7 +348,7 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
     // Whitespace-only and standalone combining-dot queries behave like an empty query.
     for (const blankQuery of ["   ", "\u0307"]) {
         await search.fill(blankQuery);
-        await expect(calcStrip.locator("a"), blankQuery).toHaveCount(6);
+        await expect(calcStrip.locator("a"), blankQuery).toHaveCount(7);
         await expect(
             page.getByTestId("guide-editorial-band"),
             blankQuery,
@@ -438,6 +435,7 @@ test("every link between public pages has a target", async ({ page }) => {
         eu15Path,
         methodologyPath,
         timestampAlignmentPath,
+        marketPages.calculatorHub.path,
         clippingLabPath,
         marketPages.outageCalculator.path,
         forecastFilePath,
@@ -830,7 +828,7 @@ test("guides, index, calculators, sitemap and feed emit complete structured data
         if (tools.includes(calcPath))
             expect.soft(trail.itemListElement, calcPath).toMatchObject([
                 { position: 1, name: "Ana sayfa" },
-                { position: 2, name: "Rehberler" },
+                { position: 2, name: "Hesaplayıcılar" },
                 { position: 3, item: "https://pyracast.app" + calcPath },
             ]);
         expect
@@ -873,7 +871,7 @@ test("SiteShell renders clean flat TR and EN navigation without dropdowns or men
     ).toHaveCount(0);
     for (const [name, href] of [
         ["Nasıl çalışır", "/tr/#how"],
-        ["Hesaplayıcılar", "/tr/rehber/#hesaplayicilar"],
+        ["Hesaplayıcılar", "/tr/hesapla/"],
         ["Rehberler", "/tr/rehber/"],
         ["İletişim", "/tr/contact/"],
     ] as const) {
@@ -908,6 +906,7 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
 
     const cases: { path: string; activeHref: string | null }[] = [
         { path: "/tr/rehber/", activeHref: "/tr/rehber/" },
+        { path: "/tr/hesapla/", activeHref: "/tr/hesapla/" },
         { path: "/tr/hesapla/kupst/", activeHref: null },
         { path: "/tr/rehber/kgup/", activeHref: null },
         { path: "/tr/contact/", activeHref: "/tr/contact/" },
@@ -948,14 +947,18 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
         }
     }
 
-    // TR public pages include a single footer link to /tr/rehber/; EN pages link How we measure, EU 15-min, and Timestamp alignment.
+    // TR public pages include footer links to /tr/hesapla/ and /tr/rehber/; EN pages link How we measure, EU 15-min, and Timestamp alignment.
     await page.goto("/tr/");
-    const trFooterGuide = page.locator("footer").getByRole("link", {
-        name: "Rehberler ve hesaplayıcılar",
-        exact: true,
-    });
-    await expect(trFooterGuide).toHaveCount(1);
-    await expect(trFooterGuide).toHaveAttribute("href", "/tr/rehber/");
+    for (const [name, href] of [
+        ["Hesaplayıcılar", "/tr/hesapla/"],
+        ["Rehberler", "/tr/rehber/"],
+    ] as const) {
+        const trFooterLink = page
+            .locator("footer")
+            .getByRole("link", { name, exact: true });
+        await expect(trFooterLink).toHaveCount(1);
+        await expect(trFooterLink).toHaveAttribute("href", href);
+    }
 
     await page.goto("/");
     await expect(page.locator('footer a[href="/tr/rehber/"]')).toHaveCount(0);
@@ -1006,15 +1009,15 @@ test("SSR marks aria-current without JavaScript and clears guide filter on #hesa
     }
     await noJsContext.close();
 
-    // When /tr/rehber/ search hides #hesaplayicilar, clicking the Hesaplayıcılar nav link clears the filter and reveals it.
+    // When /tr/rehber/ search hides #hesaplayicilar, navigating to #hesaplayicilar clears the filter and reveals it.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/tr/rehber/");
     const search = page.locator("#guide-search");
     await search.fill("zzzz");
     await expect(page.locator("section#hesaplayicilar")).toHaveCount(0);
-    await page
-        .locator('header > div > nav a[href="/tr/rehber/#hesaplayicilar"]')
-        .click();
+    await page.evaluate(() => {
+        window.location.hash = "#hesaplayicilar";
+    });
     await expect(search).toHaveValue("");
     await expect(page.locator("section#hesaplayicilar")).toBeVisible();
 });

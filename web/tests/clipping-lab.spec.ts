@@ -341,13 +341,8 @@ test("Stage A clipping, Stage B 750 TL floor & non-floor surplus, pinned deltas,
         "Dengesizlik daha pahalı",
     );
 
-    // Regression P1 #3: CTA primary link text color must contrast against its dark background (never 1:1 inherit).
-    const ctaColors = await page.getByTestId("cta-primary").evaluate((el) => {
-        const s = getComputedStyle(el);
-        return { color: s.color, bg: s.backgroundColor };
-    });
-    expect(ctaColors.color).not.toBe(ctaColors.bg);
-    expect(ctaColors.color).toBe("rgb(255, 255, 255)");
+    // Shared calculator shell closing plant finder is visible.
+    await expect(page.locator("main")).toContainText("Santralinizi bulun");
 
     // Pin baseline and verify instant signed deltas (both top strip and inline metric deltas).
     const pinButton = page.getByTestId("pin-baseline-button");

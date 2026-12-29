@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import {
-    guideListPath,
+    calculatorHubPath,
     previewImage,
     publicPath,
     siteName,
@@ -133,8 +133,8 @@ export function clippingLabStructuredGraph() {
                     {
                         "@type": "ListItem",
                         position: 2,
-                        name: "Rehberler",
-                        item: `${siteOrigin}${guideListPath}`,
+                        name: "Hesaplayıcılar",
+                        item: `${siteOrigin}${calculatorHubPath}`,
                     },
                     {
                         "@type": "ListItem",

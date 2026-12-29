@@ -129,6 +129,9 @@
     letter-spacing: -0.04em;
     margin-bottom: var(--space-5);
 }
+.reading article h3 {
+    margin-top: var(--space-6);
+}
 .reading article p {
     color: var(--ink);
 }
@@ -166,6 +169,55 @@
 .reading article li + li,
 .lead header li + li {
     margin-top: var(--space-2);
+}
+.reading article sub {
+    font-size: 0.72em;
+    line-height: 0;
+    vertical-align: -0.22em;
+}
+.reading article .related {
+    list-style: none;
+    padding-left: 0;
+    margin-block: var(--space-4) 0;
+}
+.reading article .related li {
+    margin-top: 0;
+    border-top: 1px solid var(--rule);
+}
+.reading article .related li:last-child {
+    border-bottom: 1px solid var(--rule);
+}
+.reading article .related a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-0-5) var(--space-4);
+    min-height: 44px;
+    padding-block: var(--space-3-5);
+    color: var(--ink);
+    text-decoration: none;
+}
+.reading article .related a:hover strong,
+.reading article .related a:focus-visible strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.reading article .related strong {
+    color: var(--article-link);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.reading article .related span {
+    grid-column: 1;
+    font-size: 0.92rem;
+    color: var(--muted);
+}
+.reading article .related b {
+    grid-area: 1 / 2 / 3;
+    font-weight: 400;
+    font-size: 1.25rem;
+    color: var(--article-link);
 }
 .media {
     margin: var(--space-6) 0;

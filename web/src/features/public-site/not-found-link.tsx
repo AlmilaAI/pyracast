@@ -11,16 +11,19 @@ export function NotFoundLink({
 }: {
     home: Target;
     app: Target;
-    secondary?: Target;
+    secondary?: readonly Target[];
 }) {
     const inApp = usePathname().startsWith(app.href);
     const target = inApp ? app : home;
     return (
         <>
             <a href={target.href}>{target.label}</a>
-            {!inApp && secondary && (
-                <a href={secondary.href}>{secondary.label}</a>
-            )}
+            {!inApp &&
+                secondary?.map(({ href, label }) => (
+                    <a key={href} href={href}>
+                        {label}
+                    </a>
+                ))}
         </>
     );
 }

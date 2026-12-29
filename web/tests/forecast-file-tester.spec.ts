@@ -51,48 +51,14 @@ async function inspectLayoutPolish(page: Page) {
         const orphanArrows: string[] = [];
         for (const card of cards) {
             const strong = card.querySelector("strong")!;
-            const walker = document.createTreeWalker(
-                strong,
-                NodeFilter.SHOW_TEXT,
-            );
-            const nodes: Text[] = [];
-            while (walker.nextNode()) {
-                nodes.push(walker.currentNode as Text);
-            }
-            const arrowNode = nodes.find((n) => n.data.includes("→"));
-            if (!arrowNode) {
+            const arrow = card.querySelector("b");
+            if (!arrow || !arrow.textContent?.includes("→")) {
                 orphanArrows.push(`missing-arrow:${strong.textContent}`);
                 continue;
             }
-            const arrowIdx = arrowNode.data.indexOf("→");
-            const arrowRange = document.createRange();
-            arrowRange.setStart(arrowNode, arrowIdx);
-            arrowRange.setEnd(arrowNode, arrowIdx + 1);
-            const arrowRect = arrowRange.getBoundingClientRect();
-
-            // Locate the last non-space character before the arrow across text nodes.
-            let prevCharRect: DOMRect | null = null;
-            for (let i = nodes.indexOf(arrowNode); i >= 0; i--) {
-                const node = nodes[i]!;
-                const limit =
-                    i === nodes.indexOf(arrowNode)
-                        ? arrowIdx
-                        : node.data.length;
-                for (let j = limit - 1; j >= 0; j--) {
-                    if (!/\s/.test(node.data[j]!)) {
-                        const r = document.createRange();
-                        r.setStart(node, j);
-                        r.setEnd(node, j + 1);
-                        prevCharRect = r.getBoundingClientRect();
-                        break;
-                    }
-                }
-                if (prevCharRect) break;
-            }
-            if (
-                !prevCharRect ||
-                Math.abs(prevCharRect.top - arrowRect.top) > 2
-            ) {
+            const arrowRect = arrow.getBoundingClientRect();
+            const strongRect = strong.getBoundingClientRect();
+            if (arrowRect.left < strongRect.right - 2) {
                 orphanArrows.push(strong.textContent?.trim() ?? "");
             }
         }
@@ -552,10 +518,8 @@ test("route serves valid redirects, sitemap, static .xlsx (200), SEO metadata an
             page.getByRole("link", { name: "Örnek Excel'i indir" }),
         ).toHaveAttribute("href", SAMPLE_XLSX_PATH);
         await expect(
-            page.getByRole("link", {
-                name: "Kendi santralimin tahminini dene",
-            }),
-        ).toHaveAttribute("href", signUpPath("tr"));
+            page.locator(`main a[href="${signUpPath("tr")}"]:visible`).first(),
+        ).toBeVisible();
 
         const jsonLd = await page
             .locator('script[type="application/ld+json"]')

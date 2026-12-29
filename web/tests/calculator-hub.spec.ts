@@ -1,0 +1,436 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { expect, test } from "./support/test";
+import { accessibilityViolations } from "./support/accessibility";
+import { readBundle } from "../src/lib/content/store";
+import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
+import { forecastFilePath } from "../src/lib/forecast-file-metadata";
+import {
+    guidePath,
+    instrumentSlugs,
+    kupstPath,
+} from "../src/lib/content/paths";
+import {
+    calculatorHubPath,
+    guideListPath,
+    marketPages,
+} from "../src/lib/public-metadata";
+import { computeKgupHubAnswer } from "../src/features/public-site/calculator-hub-kgup";
+import {
+    hubClippingAnswer,
+    hubCostAnswer,
+    hubForecastFileAnswer,
+    hubKgupGates,
+    hubOutageAnswer,
+    hubSelfConsumptionAnswer,
+} from "../src/features/public-site/calculator-hub-answers";
+
+const budget = JSON.parse(
+    readFileSync(path.resolve("bundle-budget.json"), "utf8"),
+) as { instruments: { htmlGzip: number } };
+
+const bundle = readBundle();
+const rules = bundle.ruleData.rules;
+const imbalancePath = guidePath(instrumentSlugs["imbalance-instrument"]);
+const kgupPath = guidePath(instrumentSlugs["kgup-instrument"]);
+const outagePath = marketPages.outageCalculator.path;
+const selfConsumptionPath = marketPages.selfConsumptionCalculator.path;
+
+const allSevenTools = [
+    { name: "KÜPST", path: kupstPath },
+    { name: "Dengesizlik", path: imbalancePath },
+    { name: "KGÜP saatleri", path: kgupPath },
+    { name: "Arıza", path: outagePath },
+    { name: "Öz tüketim", path: selfConsumptionPath },
+    { name: "Kırpma", path: clippingLabPath },
+    { name: "Tahmin dosyası", path: forecastFilePath },
+] as const;
+
+const hubToolPaths = [
+    kupstPath,
+    outagePath,
+    selfConsumptionPath,
+    clippingLabPath,
+    forecastFilePath,
+] as const;
+
+test("calculator hub answer models compute exact values and handle KGÜP edges (day, night, unknown gates)", () => {
+    const cost = hubCostAnswer(rules);
+    expect(cost.totalAmount).toBe(2076);
+    expect(cost.imbalanceLoss).toBe(1884);
+    expect(cost.kupstAmount).toBe(192);
+    expect(cost.totalText).toBe("2.076 TL");
+    expect(cost.imbalanceText).toBe("1.884 TL");
+    expect(cost.kupstText).toBe("192 TL");
+
+    const outage = hubOutageAnswer(rules, "2026-12-10");
+    expect(outage.available).toBe(true);
+    expect(outage.example).toBe("10:05'te 10 MW kayıp");
+    expect(outage.answer).toBe(
+        "Toplayıcıya hemen. 12:00–13:00 satışı için son 11:00.",
+    );
+
+    const sc = hubSelfConsumptionAnswer();
+    expect(sc.example).toBe("200 kW, 3 saat");
+    expect(sc.answer).toBe("12:00–15:00 arasında");
+
+    const clip = hubClippingAnswer();
+    expect(clip.example).toBe("DC/AC 1,4, %20 bulut");
+    expect(clip.answer).toBe("Sayaçta kayıp 0 MWh");
+
+    const file = hubForecastFileAnswer();
+    expect(file.answer).toBe("24 saat, doğrudan şablonunuza");
+
+    const dated = hubKgupGates(rules, "2026-12-10");
+    // Daytime plan-only hour: 10:20 Istanbul (07:20 UTC) -> 11:00–12:00 sale closed, plan 10 dk left
+    const planOnly = computeKgupHubAnswer(
+        dated,
+        new Date("2026-12-10T07:20:00Z"),
+    );
+    expect(planOnly.available).toBe(true);
+    expect(planOnly.answer).toBe("11:00–12:00: satış kapandı, plan 10 dk açık");
+
+    // Daytime sale+plan open hour: 10:35 Istanbul (07:35 UTC) -> 12:00–13:00 sale 25 dk, plan 55 dk
+    const daytime = computeKgupHubAnswer(
+        dated,
+        new Date("2026-12-10T07:35:00Z"),
+    );
+    expect(daytime.available).toBe(true);
+    expect(daytime.answer).toBe("12:00–13:00: satış 25 dk, plan 55 dk açık");
+
+    // Late evening when no open hour remains today: 19:00 Istanbul (16:00 UTC) -> switches to tomorrow
+    const night = computeKgupHubAnswer(dated, new Date("2026-12-10T16:00:00Z"));
+    expect(night.available).toBe(true);
+    expect(night.answer).toMatch(/^Yarın \d{2}:00–\d{2}:00:/);
+
+    // Unknown gates degrade cleanly without throwing
+    const unknown = computeKgupHubAnswer([], new Date("2026-12-10T07:20:00Z"));
+    expect(unknown.available).toBe(false);
+    expect(unknown.answer).toBe("Bu günün piyasa saatleri bilinmiyor.");
+});
+
+test("hub /tr/hesapla/ serves 200, redirects slash-less preserving query, appears in sitemap, and works without JS", async ({
+    browser,
+    baseURL,
+    request,
+}) => {
+    const noSlash = await request.get("/tr/hesapla", { maxRedirects: 0 });
+    expect(noSlash.status()).toBe(308);
+    expect(new URL(noSlash.headers().location!, "http://x").pathname).toBe(
+        calculatorHubPath,
+    );
+
+    const noSlashQuery = await request.get("/tr/hesapla?ref=mail", {
+        maxRedirects: 0,
+    });
+    expect(noSlashQuery.status()).toBe(308);
+    const redirected = new URL(noSlashQuery.headers().location!, "http://x");
+    expect(`${redirected.pathname}${redirected.search}`).toBe(
+        `${calculatorHubPath}?ref=mail`,
+    );
+
+    const switchEn = await request.get(`${calculatorHubPath}?language=en`, {
+        maxRedirects: 0,
+    });
+    expect(switchEn.status()).toBe(307);
+    expect(new URL(switchEn.headers().location!, "http://x").pathname).toBe(
+        "/",
+    );
+
+    const sitemap = await (await request.get("/sitemap.xml")).text();
+    const entry = sitemap
+        .split("<url>")
+        .find((block) =>
+            block.includes(
+                `<loc>https://pyracast.app${calculatorHubPath}</loc>`,
+            ),
+        );
+    expect(entry).toContain(
+        `<lastmod>${marketPages.calculatorHub.updated}</lastmod>`,
+    );
+
+    const noJsContext = await browser.newContext({
+        baseURL,
+        javaScriptEnabled: false,
+        viewport: { width: 390, height: 844 },
+    });
+    try {
+        const page = await noJsContext.newPage();
+        const response = await page.goto(calculatorHubPath);
+        expect(response?.status()).toBe(200);
+        expect(response?.headers()["x-robots-tag"]).toBeUndefined();
+        expect(response?.headers()["content-security-policy"]).toContain(
+            "style-src-elem 'self'",
+        );
+        const body = await response!.text();
+        expect(gzipSync(body).byteLength).toBeLessThanOrEqual(
+            budget.instruments.htmlGzip,
+        );
+
+        await expect(page).toHaveTitle(
+            `${marketPages.calculatorHub.title} | Pyracast`,
+        );
+        await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+        await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+            "href",
+            `https://pyracast.app${calculatorHubPath}`,
+        );
+        await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+            "content",
+            marketPages.calculatorHub.description,
+        );
+
+        // SSR answers without JavaScript
+        await expect(page.getByTestId("hub-cost-total")).toHaveText("2.076 TL");
+        await expect(page.getByTestId("hub-imbalance-amount")).toHaveText(
+            "1.884 TL",
+        );
+        await expect(page.getByTestId("hub-kupst-amount")).toHaveText("192 TL");
+        await expect(page.getByTestId("hub-kgup-answer")).toContainText(
+            /^\s*(?:Yarın )?\d{2}:00–\d{2}:00:/,
+        );
+        await expect(page.getByTestId("hub-outage-answer")).toHaveText(
+            "Toplayıcıya hemen. 12:00–13:00 satışı için son 11:00.",
+        );
+        await expect(
+            page.getByTestId("hub-self-consumption-answer"),
+        ).toHaveText("12:00–15:00 arasında");
+        await expect(page.getByTestId("hub-clipping-answer")).toHaveText(
+            "Sayaçta kayıp 0 MWh",
+        );
+        await expect(page.getByTestId("hub-forecast-file-answer")).toHaveText(
+            "24 saat, doğrudan şablonunuza",
+        );
+
+        // JSON-LD: CollectionPage with ItemList of 7 tools + BreadcrumbList
+        const jsonLd = await page
+            .locator('script[type="application/ld+json"]')
+            .textContent();
+        const graph = JSON.parse(jsonLd || "{}")["@graph"] as Record<
+            string,
+            unknown
+        >[];
+        const collection = graph.find(
+            (n) => n["@type"] === "CollectionPage",
+        ) as
+            | {
+                  mainEntity?: {
+                      "@type"?: string;
+                      itemListElement?: { name: string; url: string }[];
+                  };
+              }
+            | undefined;
+        expect(collection?.mainEntity?.["@type"]).toBe("ItemList");
+        expect(collection?.mainEntity?.itemListElement).toHaveLength(7);
+        for (const tool of allSevenTools) {
+            expect(collection?.mainEntity?.itemListElement).toContainEqual(
+                expect.objectContaining({
+                    name: tool.name,
+                    url: `https://pyracast.app${tool.path}`,
+                }),
+            );
+        }
+        const trail = graph.find((n) => n["@type"] === "BreadcrumbList") as
+            | { itemListElement?: { position: number; name: string }[] }
+            | undefined;
+        expect(trail?.itemListElement).toMatchObject([
+            { position: 1, name: "Ana sayfa" },
+            { position: 2, name: "Hesaplayıcılar" },
+        ]);
+    } finally {
+        await noJsContext.close();
+    }
+});
+
+test("hub has zero accessibility violations, zero horizontal overflow at 320/390/1440, and 44px touch targets", async ({
+    page,
+}) => {
+    for (const viewport of [
+        { width: 320, height: 844 },
+        { width: 390, height: 844 },
+        { width: 1440, height: 900 },
+    ]) {
+        await page.setViewportSize(viewport);
+        await page.goto(calculatorHubPath);
+        const overflow = await page.evaluate(() => ({
+            scrollWidth: document.documentElement.scrollWidth,
+            clientWidth: document.documentElement.clientWidth,
+        }));
+        expect(
+            overflow.scrollWidth,
+            `horizontal overflow at ${viewport.width}px`,
+        ).toBeLessThanOrEqual(overflow.clientWidth);
+
+        if (viewport.width === 390) {
+            // Answer visible above the fold without scrolling
+            const totalBox = (await page
+                .getByTestId("hub-cost-total")
+                .boundingBox())!;
+            expect(totalBox.y + totalBox.height).toBeLessThanOrEqual(844);
+        }
+
+        for (const testId of [
+            "hub-tool-imbalance",
+            "hub-tool-kupst",
+            "hub-tool-kgup",
+            "hub-tool-outage",
+            "hub-tool-self-consumption",
+            "hub-tool-clipping",
+            "hub-tool-forecast-file",
+        ]) {
+            const box = (await page.getByTestId(testId).boundingBox())!;
+            expect(
+                box.height,
+                `${testId} height at ${viewport.width}px`,
+            ).toBeGreaterThanOrEqual(44);
+        }
+
+        if (viewport.width !== 320) {
+            expect(await accessibilityViolations(page)).toEqual([]);
+        }
+    }
+});
+
+test("hub figures match the default figures shown on each linked calculator page", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(calculatorHubPath);
+
+    const hubKupst = (
+        await page.getByTestId("hub-kupst-amount").textContent()
+    )?.trim();
+    const hubImbalance = (
+        await page.getByTestId("hub-imbalance-amount").textContent()
+    )?.trim();
+    const hubSc = (
+        await page.getByTestId("hub-self-consumption-answer").textContent()
+    )?.trim();
+    const hubClip = (
+        await page.getByTestId("hub-clipping-answer").textContent()
+    )?.trim();
+
+    // KÜPST default matches hub (192 TL vs 192,00 TL)
+    await page.goto(kupstPath);
+    await expect(page.locator("#hesapla output").first()).toContainText(
+        "192,00 TL",
+    );
+    expect(hubKupst).toBe("192 TL");
+
+    // Imbalance default matches hub (1.884 TL vs 1.884,00 TL)
+    await page.goto(imbalancePath);
+    await expect(page.locator("#hesapla")).toContainText("1.884");
+    expect(hubImbalance).toBe("1.884 TL");
+
+    // Outage default matches hub (10 MW, 10:05, 12:00-13:00 sale open)
+    await page.goto(outagePath);
+    await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
+
+    // Self-consumption optimal matches hub (12:00–15:00)
+    await page.goto(selfConsumptionPath);
+    await expect(page.locator("#oz-tuketim-araci")).toContainText(
+        "12:00–15:00",
+    );
+    expect(hubSc).toBe("12:00–15:00 arasında");
+
+    // Clipping default matches hub (0,00 MWh == 0 MWh)
+    await page.goto(clippingLabPath);
+    await expect(page.getByTestId("lost-ac-energy")).toHaveText("0,00 MWh");
+    expect(hubClip).toBe("Sayaçta kayıp 0 MWh");
+
+    // Forecast file default matches hub (24 rows, 63,23 MWh)
+    await page.goto(forecastFilePath);
+    await expect(
+        page.getByTestId("sample-forecast-table").locator("tbody tr"),
+    ).toHaveCount(24);
+    await expect(page.getByTestId("sample-forecast-table")).toContainText(
+        "63,23 MWh",
+    );
+});
+
+test("nav targets, calculator back bars, breadcrumbs, and /tr/rehber/#hesaplayicilar anchor stay consistent", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Hub header and footer links
+    await page.goto(calculatorHubPath);
+    const desktopNav = page.locator("header > div > nav");
+    await expect(
+        desktopNav.getByRole("link", { name: "Hesaplayıcılar", exact: true }),
+    ).toHaveAttribute("href", calculatorHubPath);
+    await expect(
+        desktopNav.getByRole("link", { name: "Hesaplayıcılar", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(
+        page
+            .locator("footer")
+            .getByRole("link", { name: "Hesaplayıcılar", exact: true }),
+    ).toHaveAttribute("href", calculatorHubPath);
+    await expect(
+        page
+            .locator("footer")
+            .getByRole("link", { name: "Rehberler", exact: true }),
+    ).toHaveAttribute("href", guideListPath);
+
+    // Tools under /tr/hesapla/ share back link to hub, section aria-current, and Ana sayfa > Hesaplayıcılar > page breadcrumb
+    for (const toolPath of hubToolPaths) {
+        await page.goto(toolPath);
+        await expect(
+            page.locator(`main nav a[href="${calculatorHubPath}"]`).first(),
+            toolPath,
+        ).toContainText("← Hesaplayıcılar");
+        await expect(
+            desktopNav.getByRole("link", {
+                name: "Hesaplayıcılar",
+                exact: true,
+            }),
+            toolPath,
+        ).toHaveAttribute("aria-current", "true");
+        const jsonLd = await page
+            .locator('script[type="application/ld+json"]')
+            .textContent();
+        const graph = JSON.parse(jsonLd || "{}")["@graph"] as Record<
+            string,
+            unknown
+        >[];
+        const trail = graph.find((n) => n["@type"] === "BreadcrumbList") as
+            | {
+                  itemListElement?: {
+                      position: number;
+                      name: string;
+                      item: string;
+                  }[];
+              }
+            | undefined;
+        expect(trail?.itemListElement, toolPath).toMatchObject([
+            { position: 1, name: "Ana sayfa" },
+            {
+                position: 2,
+                name: "Hesaplayıcılar",
+                item: `https://pyracast.app${calculatorHubPath}`,
+            },
+            { position: 3, item: `https://pyracast.app${toolPath}` },
+        ]);
+        await expect(page.locator("main")).toContainText("Santralinizi bulun");
+    }
+
+    // Guide index is called Rehberler and keeps #hesaplayicilar anchor with first link "Tüm hesaplayıcılar"
+    await page.goto(`${guideListPath}#hesaplayicilar`);
+    await expect(page).toHaveTitle(
+        "GES rehberleri: KGÜP, KÜPST, dengesizlik, toplayıcı | Pyracast",
+    );
+    await expect(page.locator("main h1")).toHaveText("Rehberler");
+    const strip = page.locator("section#hesaplayicilar");
+    await expect(strip).toBeVisible();
+    const firstStripLink = strip.locator("a").first();
+    await expect(firstStripLink).toContainText("Tüm hesaplayıcılar");
+    await expect(firstStripLink).toHaveAttribute("href", calculatorHubPath);
+
+    // Guides under /tr/rehber/ keep their back link to /tr/rehber/
+    await page.goto(kgupPath);
+    await expect(
+        page.locator(`main nav a[href="${guideListPath}"]`).first(),
+    ).toContainText("← Tüm rehberler");
+});
