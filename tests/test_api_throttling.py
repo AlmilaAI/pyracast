@@ -42,6 +42,7 @@ def test_production_rates_cover_every_endpoint_kind() -> None:
     assert set(rates) == {
         "forecast",
         "days",
+        "feed_read",
         "production_import",
         "refused_rows",
         "submission",
