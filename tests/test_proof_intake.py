@@ -12,12 +12,15 @@ from django.utils import timezone
 
 from pyracast.accounts.cache import AuthenticationCache
 from pyracast.epias import EpiasPlant
+from pyracast.metering.directory_models import DirectoryEntry, DirectoryScope
 from pyracast.outreach.models import ProofRequest
 from tests.support.account_sessions import capture_security_events
+from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.market_directory import hold_directory
 from tests.support.metering import FixtureClient, connect
 from tests.support.plant_operations import make_plant
+from tests.support.support_visits import confirm_with_passkey
 
 database = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -209,3 +212,56 @@ def test_cache_errors_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         assert response.status_code == 503
         assert response.json()["code"] == "busy"
+
+
+@database
+def test_one_ipv6_allocation_cannot_spend_the_shared_daily_budget() -> None:
+    for subnet in range(200):
+        assert submit(ip=f"2001:db8:1:{subnet:x}::1", website="spam").status_code == 202
+    caches["default"].set("proof:req:global", 1_999, timeout=86400)
+    throttled(submit(ip="2001:db8:1:ffff::1"), 86400)
+    assert submit(ip="2001:db8:2::1").status_code == 202
+    throttled(submit(ip="192.0.2.1"), 86400)
+
+
+@database
+def test_only_the_shared_submission_limit_alerts_the_operator(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = capture_security_events(caplog, monkeypatch)
+    caches["default"].set("proof:req:ipd:127.0.0.1", 50, timeout=86400)
+    throttled(submit(), 86400)
+    caches["default"].set("proof:req:global", 1_999, timeout=86400)
+    assert submit(ip="192.0.2.1").status_code == 202
+    throttled(submit(ip="192.0.2.2"), 86400)
+    assert [e["event"] for e in events()].count("proof_intake_full") == 1
+
+
+@database
+def test_operator_can_match_codes_to_public_names_in_one_directory_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    meters = Meters()
+    for identity in meters.list_plants():
+        system, plant = make_plant(monkeypatch, label=str(identity.id))
+        system.tenant.is_internal = True
+        system.tenant.save(update_fields=("is_internal",))
+        connect(plant, system.admin, meters, identity=identity)
+    hold_directory([(f"Public {i}", "Short", code) for i, code in enumerate(CODES)])
+    hold_directory(
+        [("Settled name", "Short", CODES[0]), ("A" * 201, "Short name", CODES[1])],
+        DirectoryScope.SETTLEMENT,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    assert submit(plant_eic="", province="Bursa").status_code == 202
+    client, admin = verified_admin()
+    confirm_with_passkey(client, admin)
+    row = ProofRequest.objects.get()
+    with CaptureQueriesContext(connection) as queries:
+        page = client.get(f"/admin/emails/proof-requests/{row.pk}/")
+    options = page.content.decode().split('id="plant">')[1].split("</select>")[0]
+    for code, name in zip(
+        CODES, ("Settled name", "Short name", "Public 2", "Public 3"), strict=True
+    ):
+        assert f"{code} · {name}" in options
+    assert sum(DirectoryEntry._meta.db_table in q["sql"] for q in queries) == 1

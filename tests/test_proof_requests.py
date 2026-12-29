@@ -1,7 +1,7 @@
 import hashlib
 import json
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -18,6 +18,7 @@ from pyracast.erasure import erase_account
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.outreach.models import ProofRequest
 from pyracast.outreach.proof_release import Action
+from pyracast.outreach.waiting import Task, waiting_lines
 from pyracast.retention import RETENTION
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
@@ -44,6 +45,7 @@ QUEUE = "/admin/emails/proof-requests/"
 VIEW = "/api/proofs/view/"
 NOW = datetime(2026, 12, 30, 8, tzinfo=UTC)
 OCT = {"first_day": "2026-10-01", "last_day": "2026-10-31"}
+NOVEMBER = {"plant_id": "", "first_day": "2026-11-01", "last_day": "2026-11-30"}
 CHECK = {
     "verification_method": "phone_callback",
     "verification_note": "Called the registered office.",
@@ -193,11 +195,7 @@ def test_a_refused_period_allows_verification_for_a_reply_only(measured: Compare
     assert initial.context["preview"].payload["status"] == "refused"
     assert b"<iframe" in initial.content
     assert b'id="reply"' not in initial.content
-    november = {
-        "plant_id": str(measured.read.plant.pk),
-        "first_day": "2026-11-01",
-        "last_day": "2026-11-30",
-    }
+    november = NOVEMBER | {"plant_id": str(measured.read.plant.pk)}
     refused = november | CHECK | {"expected_revision": 1, "preview_digest": digest(initial)}
     for action in ("release", "mark_insufficient_history"):
         assert console.post(f"{url}{action}/", refused).status_code == 409
@@ -242,7 +240,9 @@ def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
     ):
         assert console.post(url + "release/", data | invalid).status_code == 400
     assert console.post(url + "release/", data | {"expected_revision": 1}).status_code == 409
-    old = console.get(url).context["preview"].payload
+    old = (
+        console.get(url, OCT | {"plant_id": str(measured.read.plant.pk)}).context["preview"].payload
+    )
     measured.measure(DAYS[1], energies(1), kind="settlement_injection", minute=30)
     stale = console.post(url + "release/", data | {"verification_note": "New check."})
     assert stale.status_code == 409
@@ -271,7 +271,9 @@ def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
     assert row.released_payload is not None
     assert row.released_payload["generated_at"] == row.released_at.isoformat()
     assert token not in str(vars(row))
-    assert token not in console.get(url).content.decode()
+    released = console.get(url)
+    assert released.context["period"].first_day == OCTOBER
+    assert token not in released.content.decode()
     assert [e["event"] for e in events()].count("proof_link_released") == 1
     assert token not in caplog.text
     before = unavailable("broken")
@@ -323,6 +325,7 @@ def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
     assert raced == unavailable(rotated) == before
     row = ProofRequest.objects.get(pk=row.pk)
     assert (row.status, row.token_hash, row.view_count) == ("expired", None, 2)
+    assert console.get(url).context["period"].first_day == OCTOBER
     sweep(timezone.now() + timedelta(days=30))
     row.refresh_from_db()
     assert row.released_payload is None
@@ -358,6 +361,7 @@ def test_only_the_right_code_and_workspace_can_be_proven(
         assert console.post(path(refused) + "release/", forged).status_code == 409
     response = console.post(url + "release/", data)
     assert b"You can view" in response.content
+    assert b"The comparison is in Turkish." in response.content
     token = link(response)
     with pytest.raises(IntegrityError), transaction.atomic():
         ProofRequest.objects.filter(pk=row.pk).update(verification_note=" ")
@@ -471,3 +475,84 @@ def test_every_route_requires_a_passkey_and_no_support_visit(
     assert row.requester_email.encode() in console.get(QUEUE).content
     assert console.post(path(row) + "erase/", {"expected_revision": 1}).status_code == 302
     assert console.get("/admin/emails/").context["proof_count"] == 0
+
+
+def test_waiting_returns_when_settlement_advances(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    row = submit()
+    data = NOVEMBER | CHECK | {"expected_revision": 1}
+    assert operator().post(path(row) + "mark_insufficient_history/", data).status_code == 302
+    for now, expected in (
+        (NOW + timedelta(days=1), 0),
+        (NOW.replace(year=2027, month=2, day=17), 1),
+    ):
+        console = operator()
+        assert sum(line.task == Task.PROOF for line in waiting_lines(now)) == expected
+        assert console.get("/admin/emails/").context["proof_count"] == expected
+        assert console.get(QUEUE).content.count(b"Awaiting reply") == expected
+
+    assert submit().pk == row.pk
+    period = console.get(path(row)).context["period"]
+    assert (period.first_day, period.last_day) == (date(2027, 1, 1), date(2027, 1, 31))
+
+
+@pytest.mark.parametrize(
+    "domain",
+    [
+        "windowslive.com",
+        "mynet.com",
+        "ymail.com",
+        "live.com.tr",
+        "gmx.com",
+        "hotmail.co.uk",
+        "yahoo.co.jp",
+        "yandex.kz",
+        "outlook.fr",
+        "gmail.com",
+        "icloud.com",
+        "proton.me",
+    ],
+)
+def test_public_mailboxes_cannot_prove_company_authority(
+    domain: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    row = submit(email=f"desk@{domain}")
+    data = NOVEMBER | CHECK | {"expected_revision": 1, "verification_method": "domain_match"}
+    response = operator().post(path(row) + "verify/", data)
+    assert response.status_code == 400
+    assert b"Use a different check for a public mailbox." in response.content
+
+
+@pytest.mark.parametrize(
+    ("mapped", "reply"),
+    [
+        (False, "We do not yet have enough data to compare your plant for this period."),
+        (True, "We cannot provide a comparison for this period."),
+    ],
+)
+def test_english_reply_is_ready_to_copy(measured: ComparedPlant, mapped: bool, reply: str) -> None:
+    row = submit(language="en")
+    console = operator()
+    data = (
+        NOVEMBER
+        | CHECK
+        | {"expected_revision": 1, "plant_id": measured.read.plant.pk if mapped else ""}
+    )
+    assert console.post(path(row) + "verify/", data).status_code == 302
+    page = console.post(path(row), data)
+    assert page.content.decode().split('id="reply">')[1].split("</textarea>")[0] == reply
+
+
+def test_verification_keeps_the_request_in_the_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    console = operator()
+    row = submit(email="desk@live-energy.example")
+    data = NOVEMBER | CHECK | {"expected_revision": 1, "verification_method": "domain_match"}
+    assert console.post(path(row) + "verify/", data).status_code == 302
+    row.refresh_from_db()
+    assert row.status == "verified"
+    assert console.get("/admin/emails/").context["proof_count"] == 1
+    assert b"Awaiting reply" in console.get(QUEUE).content

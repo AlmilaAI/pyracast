@@ -824,7 +824,7 @@ def test_the_list_follows_a_day_from_its_warning_to_the_inbox(plant: Morning) ->
     assert [lines(friday + n * DAY) for n in (1, 2, 3, 4)] == [inbox, inbox, inbox, []]
     assert waiting(at("10:00", friday + 10 * DAY)).stopped == [plant.facts.plant]
     stopped = f"stopped:plant-{plant.facts.plant_id}:2026-11-28"
-    assert stopped in {line.key for line in waiting(at("10:00", friday + DAY)).lines}
+    assert (stopped,) in {line.keys for line in waiting(at("10:00", friday + DAY)).lines}
 
 
 def test_the_page_gives_a_trial_tells_the_firm_and_stops(plant: Morning) -> None:

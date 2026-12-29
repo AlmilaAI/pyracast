@@ -21,9 +21,11 @@ from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import invoice_operations, queue, waiting_mail
 from pyracast.outreach.invoice_operations import InvoiceFacts
-from pyracast.outreach.models import Invoice, Offer, OutreachMail, RefusalSource
+from pyracast.outreach.models import Invoice, Offer, OutreachMail, ProofRequest, RefusalSource
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.people import Firm
+from pyracast.outreach.proof_preview import Selection
+from pyracast.outreach.proof_release import Action, Authority, close_request, review_request
 from pyracast.outreach.refusals import record_recipient_refusals
 from pyracast.outreach.waiting import WaitingLine, waiting, waiting_lines
 from pyracast.outreach.waiting_mail import tell_what_waits
@@ -535,14 +537,10 @@ def test_two_open_pages_write_one_invoice(operator: User, firm: Firm) -> None:
     assert Invoice.objects.get().number == "PYR-1"
 
 
-def test_comparison_requests_reach_platform_operators_without_requester_information(
-    operator: User,
-    at: At,
-) -> None:
-    at("2026-12-30 10:00")
+def request_comparison(name: str = "Copper Vale GES") -> ProofRequest:
     request = {
         "email": "planner@fiction.example",
-        "plant_name": "Copper Vale GES",
+        "plant_name": name,
         "province": "Bursa",
         "role": "trading_desk",
         "kvkk_notice_version": "2026-12-30",
@@ -551,18 +549,111 @@ def test_comparison_requests_reach_platform_operators_without_requester_informat
     client = Client()
     response = client.post("/api/proof-requests/", request, content_type="application/json")
     assert response.status_code == 202
+    return ProofRequest.objects.latest("pk")
+
+
+def test_comparison_requests_reach_platform_operators_without_requester_information(
+    operator: User,
+    at: At,
+) -> None:
+    at("2026-12-30 10:00")
+    request_comparison()
     assert tell(at, "2026-12-30 10:01") == 1
     (message,) = mail.outbox
     assert message.to == [operator.email]
     assert isinstance(message, mail.EmailMultiAlternatives)
-    assert "Check authority for 1 plant comparison request" in str(message.body)
+    assert "1 plant comparison request awaits a reply" in str(message.body)
     for value in ("planner@fiction.example", "Copper Vale", "Bursa"):
         assert value not in str(message.body)
         assert value not in str(message.alternatives)
-    client.post(
-        "/api/proof-requests/",
-        request | {"plant_name": "South Vale"},
-        content_type="application/json",
-    )
+    request_comparison("South Vale")
     assert tell(at, "2026-12-31 10:00") == 1
-    assert "2 plant comparison requests" in str(mail.outbox[-1].body)
+    assert "2 plant comparison requests await a reply" in str(mail.outbox[-1].body)
+    with translation.override("tr"):
+        assert texts("2026-12-31") == [
+            "2 santral karşılaştırma talebi yanıt bekliyor"  # noqa: RUF001 -- Turkish copy.
+        ]
+
+
+def test_closing_the_newest_request_does_not_repeat_the_others(operator: User, at: At) -> None:
+    at("2026-12-30 10:00")
+    request_comparison()
+    newest = request_comparison("South Vale")
+    assert tell(at, "2026-12-30 10:01") == 1
+    close_request(
+        Platform(operator), newest.pk, newest.revision, Action.DECLINE, "unsupported_plant"
+    )
+    assert tell(at, "2026-12-31 10:00") == 0
+
+
+def review_comparison(
+    operator: User, row: ProofRequest, action: Action, first: date, last: date
+) -> None:
+    row.refresh_from_db()
+    review_request(
+        Platform(operator),
+        row,
+        row.revision,
+        Selection(None, first, last),
+        action,
+        authority=Authority("phone_callback", "Called the office.", ""),
+        preview_digest="",
+        ttl_days=14,
+    )
+
+
+def test_verification_alone_is_not_new_even_after_an_intervening_mail(
+    operator: User, at: At
+) -> None:
+    at("2026-12-30 10:00")
+    row = request_comparison()
+    assert tell(at, "2026-12-30 10:01") == 1
+    review_comparison(operator, row, Action.WAIT, date(2026, 11, 1), date(2026, 11, 30))
+    request_comparison("South Vale")
+    assert tell(at, "2026-12-31 10:00") == 1
+    review_comparison(operator, row, Action.VERIFY, date(2026, 11, 1), date(2026, 11, 30))
+    assert tell(at, "2027-01-04 10:00") == 0
+
+
+def test_a_new_settled_month_brings_a_waiting_request_back_once(operator: User, at: At) -> None:
+    at("2026-12-30 10:00")
+    row = request_comparison()
+    assert tell(at, "2026-12-30 10:01") == 1
+
+    review_comparison(operator, row, Action.WAIT, date(2026, 11, 1), date(2026, 11, 30))
+    assert tell(at, "2026-12-31 10:00") == 0
+    assert tell(at, "2027-02-17 10:00") == 1
+    assert tell(at, "2027-02-18 10:00") == 0
+    review_comparison(operator, row, Action.VERIFY, date(2027, 1, 1), date(2027, 1, 31))
+    assert tell(at, "2027-02-19 10:00") == 0
+    assert texts("2027-02-19") == ["1 plant comparison request awaits a reply"]
+
+
+def test_unknown_settlement_calendar_never_hides_a_waiting_request(operator: User, at: At) -> None:
+    at("2027-12-30 10:00")
+    row = request_comparison()
+    review_comparison(operator, row, Action.WAIT, date(2027, 11, 1), date(2027, 11, 30))
+    assert not any("comparison request" in line for line in texts("2027-12-31"))
+    assert "1 plant comparison request awaits a reply" in texts("2028-01-01")
+
+
+@pytest.mark.parametrize("close_newest", [True, False])
+def test_morning_mail_remembers_the_list_at_delivery(
+    operator: User, at: At, close_newest: bool
+) -> None:
+    at("2026-12-30 10:00")
+    request_comparison()
+    assert tell(at, "2026-12-30 10:01") == 1
+    newest = request_comparison("South Vale")
+    now = at("2026-12-31 10:00")
+    tell_what_waits(now)
+    if close_newest:
+        close_request(
+            Platform(operator), newest.pk, newest.revision, Action.DECLINE, "unsupported_plant"
+        )
+        assert deliver_mail(now) == 0
+    else:
+        request_comparison("North Vale")
+        assert deliver_mail(now) == 1
+        assert "3 plant comparison requests" in str(mail.outbox[-1].body)
+    assert tell(at, "2027-01-04 10:00") == 0

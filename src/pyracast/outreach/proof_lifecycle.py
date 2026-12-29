@@ -1,15 +1,46 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, TypedDict
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, QuerySet, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.outreach.models import OPEN_PROOF_STATUSES, ProofRequest
 from pyracast.outreach.models import ProofRequestStatus as Status
+from pyracast.outreach.pack_guardrails import default_settled_month
+from pyracast.outreach.pack_types import PackRefusal
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 CLOSED_RETENTION = timedelta(days=90)
 OPEN_RETENTION = timedelta(days=180)
+
+
+class QueueFields(TypedDict):
+    needs_reply: bool
+    settled_month: str
+
+
+type QueuedRequest = WithAnnotations[ProofRequest, QueueFields]
+
+
+def proof_queue(today: date) -> QuerySet[QueuedRequest]:
+    month = default_settled_month(today)
+    waiting = Q(status=Status.INSUFFICIENT_HISTORY)
+    label = "unknown"
+    if not isinstance(month, PackRefusal):
+        label = month[0].strftime("%Y-%m")
+        waiting &= Q(period_last_day__lt=month[1])
+    return ProofRequest.objects.annotate(
+        needs_reply=Q(status__in=(Status.SUBMITTED, Status.VERIFIED)) | waiting,
+        settled_month=Value(label),
+    )
+
+
+def requests_needing_reply(today: date) -> QuerySet[QueuedRequest]:
+    return proof_queue(today).filter(needs_reply=True)
 
 
 def erase_proof(

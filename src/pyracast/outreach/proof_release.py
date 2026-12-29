@@ -27,23 +27,16 @@ from pyracast.outreach.proof_preview import (
 )
 from pyracast.plants.models import Plant
 
+PUBLIC_MAILBOX_FAMILIES = frozenset(
+    {"hotmail", "live", "outlook", "yahoo", "ymail", "yandex", "gmx", "windowslive", "mynet"}
+)
 PUBLIC_MAILBOXES = frozenset(
     {
         "gmail.com",
         "googlemail.com",
-        "hotmail.com",
-        "hotmail.com.tr",
-        "outlook.com",
-        "outlook.com.tr",
-        "live.com",
         "msn.com",
         "icloud.com",
         "me.com",
-        "yahoo.com",
-        "yahoo.com.tr",
-        "yandex.com",
-        "yandex.com.tr",
-        "yandex.ru",
         "protonmail.com",
         "proton.me",
         "mail.com",
@@ -89,9 +82,9 @@ def _verify(row: ProofRequest, preview: Preview, authority: Authority, actor: Us
     method = authority.method
     if method not in Method.values or not authority.note.strip() or len(authority.note) > 300:
         raise DomainError(ErrorCode.INVALID_REQUEST)
-    if (
-        method == Method.DOMAIN_MATCH
-        and row.requester_email.rsplit("@", 1)[-1].rstrip(".").lower() in PUBLIC_MAILBOXES
+    domain = row.requester_email.rsplit("@", 1)[-1].rstrip(".").lower()
+    if method == Method.DOMAIN_MATCH and (
+        domain in PUBLIC_MAILBOXES or domain.partition(".")[0] in PUBLIC_MAILBOX_FAMILIES
     ):
         raise DomainError(
             ErrorCode.INVALID_REQUEST, _("Use a different check for a public mailbox.")

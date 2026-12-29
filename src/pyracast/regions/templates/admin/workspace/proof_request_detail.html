@@ -17,7 +17,7 @@
       <div class="field"><label for="plant">{% translate "Plant code" %}</label>
         <select name="plant_id" id="plant">
           <option value="">—</option>
-          {% for choice in choices %}<option value="{{ choice.scope.plant_id|unlocalize }}"{% if period.plant_id == choice.scope.plant_id %} selected{% endif %}>{{ choice.eic }} · {% if choice.internal %}{% translate "Internal workspace" %}{% else %}{% translate "Requester’s workspace" %}{% endif %}</option>{% endfor %}
+          {% for choice,name in choices %}<option value="{{ choice.scope.plant_id|unlocalize }}"{% if period.plant_id == choice.scope.plant_id %} selected{% endif %}>{{ choice.eic }}{% if name %} · {{ name }}{% endif %} · {% if choice.internal %}{% translate "Internal workspace" %}{% else %}{% translate "Requester’s workspace" %}{% endif %}</option>{% endfor %}
         </select>
       </div>
       <div class="field-grid">
@@ -44,10 +44,9 @@
       </form>{% endif %}
     </section>
     {% if preview %}
-    {% if preview.payload.status != "ready" and row.verified_at and row.plant_id == period.plant_id %}
+    {% if reply and row.verified_at and row.plant_id == period.plant_id %}
       <div class="panel form"><div class="field">
-        <textarea readonly rows="4" aria-label="{% translate 'Reply' %}" id="reply">{{ preview.payload.message }}{% for refusal in preview.payload.refusals %}
-{{ refusal.message }}{% endfor %}</textarea>
+        <textarea readonly rows="4" aria-label="{% translate 'Reply' %}" id="reply">{{ reply }}</textarea>
       </div><button class="btn" data-copy="reply" data-done="{% translate 'Copied' %}">{% translate "Copy reply" %}</button></div>
     {% endif %}
     {% if open or preview.payload.status == "ready" %}

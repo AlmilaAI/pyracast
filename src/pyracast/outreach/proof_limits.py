@@ -11,14 +11,14 @@ _READ_WINDOW = 300
 _FAILURE_LIMIT = 20
 
 
-def _network(client_ip: str | None) -> str:
+def _network(client_ip: str | None) -> str | IPv6Network:
     if not client_ip:
         return "unknown"
     address = ip_address(client_ip)
     if isinstance(address, IPv6Address):
         if address.ipv4_mapped:
             return str(address.ipv4_mapped)
-        return str(IPv6Network((address, 64), strict=False))
+        return IPv6Network((address, 64), strict=False)
     return str(address)
 
 
@@ -30,13 +30,19 @@ def _cache() -> AuthenticationCache:
 
 
 def _charge(
-    scope: str, limit: int, seconds: int, client_ip: str | None, subject: str | int | None = None
+    scope: str,
+    limit: int,
+    seconds: int,
+    client_ip: str | None,
+    subject: str | int | IPv6Network | None = None,
 ) -> None:
     key = f"proof:{scope}" if subject is None else f"proof:{scope}:{subject}"
     try:
         count, wait = _cache().increment_window(key, window_seconds=seconds)
     except DatabaseError as error:
         raise DomainError(ErrorCode.BUSY, status=503) from error
+    if scope == "req:global" and count == limit:
+        record_security_event(SecurityEvent.PROOF_INTAKE_FULL)
     if count > limit:
         record_security_event(
             SecurityEvent.PROOF_REQUEST_LIMITED, client_ip=client_ip, reason=scope
@@ -48,6 +54,8 @@ def charge_submission(client_ip: str | None) -> None:
     network = _network(client_ip)
     _charge("req:ip", 20, 3600, client_ip, network)
     _charge("req:ipd", 50, 86400, client_ip, network)
+    if isinstance(network, IPv6Network):
+        _charge("req:ipv6-48", 200, 86400, client_ip, network.supernet(new_prefix=48))
     _charge("req:global", 2_000, 86400, client_ip)
 
 

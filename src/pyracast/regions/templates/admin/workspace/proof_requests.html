@@ -21,7 +21,8 @@
           {% if row.first_released_at %} · {% translate "First release" %} {{ row.first_released_at|date:"j M H:i" }}{% endif %}
           {% if row.first_viewed_at %} · {% translate "First view" %} {{ row.first_viewed_at|date:"j M H:i" }}{% endif %}</p>
       </div>
-      <span class="badge">{% if row.erased_at %}{% translate "Erased" %}{% else %}{{ row.get_status_display }}{% endif %}</span>
+      {% if row.needs_reply %}<strong class="badge">{% translate "Awaiting reply" %}</strong>
+      {% else %}<span class="badge">{% if row.erased_at %}{% translate "Erased" %}{% else %}{{ row.get_status_display }}{% endif %}</span>{% endif %}
     </li>
     {% empty %}<li class="empty">{% translate "No comparison requests." %}</li>
   {% endfor %}</ul>

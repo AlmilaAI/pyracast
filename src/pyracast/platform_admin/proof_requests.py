@@ -20,11 +20,14 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach.customer_proof_render import render_customer_proof_html
 from pyracast.outreach.models import OPEN_PROOF_STATUSES, ProofDeclineReason, ProofRequest
 from pyracast.outreach.models import ProofRequestStatus as Status
+from pyracast.outreach.offers import istanbul_day
 from pyracast.outreach.pack_copy import format_tr_datetime
+from pyracast.outreach.proof_lifecycle import proof_queue
 from pyracast.outreach.proof_preview import (
     Selection,
     eligible_mappings,
     preview_customer_proof,
+    public_names,
     suggested_selection,
 )
 from pyracast.outreach.proof_release import Action, close_request, review_request
@@ -45,7 +48,11 @@ def _private(response: HttpResponse) -> HttpResponse:
 @require_GET
 def queue(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     selected = request.GET.get("status", "")
-    rows = ProofRequest.objects.defer("released_payload").order_by("-submitted_at", "-pk")
+    rows = (
+        proof_queue(istanbul_day(timezone.now()))
+        .defer("released_payload")
+        .order_by("-needs_reply", "-submitted_at", "-pk")
+    )
     if selected in Status.values:
         rows = rows.filter(status=selected)
     return _private(
@@ -86,8 +93,9 @@ def _detail(
     }
     if not row.erased_at and row.status != Status.DECLINED:
         choices = eligible_mappings(row)
+        names = public_names(choices)
         context.update(
-            choices=choices,
+            choices=[(choice, names.get(choice.eic)) for choice in choices],
             form=form
             or VerificationForm(
                 initial={
@@ -104,12 +112,14 @@ def _detail(
             ):
                 selected = _period(request)
             context["period"] = selected
-            preview = preview_customer_proof(Platform(cast(User, request.user)), row, selected)
+            preview = preview_customer_proof(
+                Platform(cast(User, request.user)), row, selected, names=names
+            )
             nonce = csp(request)["csp_nonce"]
             html = render_customer_proof_html(preview.payload).replace(
                 "<style>", f'<style nonce="{nonce}">', 1
             )
-            context.update(preview=preview, html=html)
+            context.update(preview=preview, html=html, reply=preview.reply(row.language))
         except DomainError as exc:
             error = error or exc
     if error:
@@ -149,6 +159,7 @@ def _delivery(
         subject = "Your plant comparison"
         message = (
             "You can view the comparison for your plant at the link below. "
+            "The comparison is in Turkish. "
             f"The link is valid until {expiry:%Y-%m-%d %H:%M} (Istanbul time)."
         )
     message = f"{message}\n\n{link}"

@@ -37,6 +37,12 @@ msgid "%(amount)s, VAT included"
 msgstr "%(amount)s, KDV dahil"
 
 #, python-format
+msgid "%(count)d plant comparison request awaits a reply"
+msgid_plural "%(count)d plant comparison requests await a reply"
+msgstr[0] "%(count)d santral karşılaştırma talebi yanıt bekliyor"
+msgstr[1] "%(count)d santral karşılaştırma talebi yanıt bekliyor"
+
+#, python-format
 msgid "%(count)d task waits for you"
 msgid_plural "%(count)d tasks wait for you"
 msgstr[0] "%(count)d iş sizi bekliyor"
@@ -966,6 +972,9 @@ msgstr "Onay bekliyor"
 msgid "Awaiting publication"
 msgstr "Yayımlama bekleniyor"
 
+msgid "Awaiting reply"
+msgstr "Yanıt bekliyor"
+
 msgid "Axis direction (° from north)"
 msgstr "Eksen yönü (kuzeyden °)"
 
@@ -1162,12 +1171,6 @@ msgstr "Şebekeden şarj"
 
 msgid "Check again"
 msgstr "Yeniden kontrol et"
-
-#, python-format
-msgid "Check authority for %(count)d plant comparison request"
-msgid_plural "Check authority for %(count)d plant comparison requests"
-msgstr[0] "%(count)d santral karşılaştırma talebi için yetkiyi doğrulayın"
-msgstr[1] "%(count)d santral karşılaştırma talebi için yetkiyi doğrulayın"
 
 msgid "Check decision"
 msgstr "Kontrol et"

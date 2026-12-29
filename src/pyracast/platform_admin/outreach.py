@@ -43,8 +43,6 @@ from pyracast.outreach.models import (
     OutreachOutcome,
     OutreachRecipient,
     OutreachStatus,
-    ProofRequest,
-    ProofRequestStatus,
     RecipientRole,
     SenderDetails,
 )
@@ -69,6 +67,7 @@ from pyracast.outreach.people import (
     without_a_second_mail,
 )
 from pyracast.outreach.plans import reads_plan
+from pyracast.outreach.proof_lifecycle import requests_needing_reply
 from pyracast.outreach.refusals import company_recipients, mail_outcome, refused_among
 from pyracast.outreach.wording import Hints, hints
 from pyracast.plants.models import Plant
@@ -418,7 +417,7 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     leaving = _mails().filter(status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING))
     recent = _mails().filter(status__in=TRANSMITTED, finished_at__gte=now - RECENT)
     context = {
-        "proof_count": ProofRequest.objects.filter(status=ProofRequestStatus.SUBMITTED).count(),
+        "proof_count": requests_needing_reply(offers.istanbul_day(now)).count(),
         "leaving": _rows(leaving.order_by("planned_at", "pk")),
         "waiting": _rows(_mails().filter(status=OutreachStatus.DRAFT).order_by("-pk")),
         "sent": _rows(

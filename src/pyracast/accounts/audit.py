@@ -94,6 +94,7 @@ class SecurityEvent(StrEnum):
     PROOF_LINK_REVOKED = "proof_link_revoked"
     PROOF_REQUEST_ERASED = "proof_request_erased"
     PROOF_REQUEST_SPAM_DROPPED = "proof_request_spam_dropped"
+    PROOF_INTAKE_FULL = "proof_intake_full"
     PROOF_REQUEST_LIMITED = "proof_request_limited"
     PROOF_VIEW_FAILED = "proof_view_failed"
 
@@ -240,6 +241,7 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.PROOF_LINK_REVOKED: frozenset({"target_id", "reason"}),
     SecurityEvent.PROOF_REQUEST_ERASED: frozenset({"target_id", "reason"}),
     SecurityEvent.PROOF_REQUEST_SPAM_DROPPED: frozenset({"reason"}),
+    SecurityEvent.PROOF_INTAKE_FULL: frozenset(),
     SecurityEvent.PROOF_REQUEST_LIMITED: frozenset({"reason"}),
     SecurityEvent.PROOF_VIEW_FAILED: frozenset({"reason"}),
 }

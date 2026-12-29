@@ -4,7 +4,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import date
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Case, Exists, OuterRef, Q, QuerySet, When
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform, platform_actor
@@ -16,7 +16,7 @@ from pyracast.errors import ConflictError, ErrorCode
 from pyracast.metering.directory_models import DirectoryEntry, DirectoryHead, DirectoryScope
 from pyracast.metering.official_schedules import production_plant_code_expression
 from pyracast.outreach.customer_proof_payload import CustomerProofPayload, customer_pack_payload
-from pyracast.outreach.models import ProofRequest
+from pyracast.outreach.models import OPEN_PROOF_STATUSES, ProofRequest
 from pyracast.outreach.pack_guardrails import default_settled_month, validate_period
 from pyracast.outreach.pack_types import EvidenceRequest, PackRefusal, PackScope
 from pyracast.outreach.sales_packs import build_evidence_pack
@@ -43,6 +43,17 @@ class Preview:
     mapping: Mapping | None
     period: Selection
     payload: CustomerProofPayload
+
+    def reply(self, language: str) -> str:
+        if self.payload["status"] == "ready":
+            return ""
+        if language == "en":
+            if self.payload["status"] == "insufficient_history":
+                return "We do not yet have enough data to compare your plant for this period."
+            return "We cannot provide a comparison for this period."
+        return "\n".join(
+            [self.payload["message"], *(item["message"] for item in self.payload["refusals"])]
+        )
 
     @property
     def digest(self) -> str:
@@ -91,33 +102,44 @@ def suggested_selection(row: ProofRequest, choices: list[Mapping]) -> Selection:
     plant_id = next((m.scope.plant_id for m in choices if m.scope.plant_id == row.plant_id), None)
     if plant_id is None and row.requested_eic and choices:
         plant_id = choices[0].scope.plant_id
-    if row.period_first_day and row.period_last_day:
-        return Selection(plant_id, row.period_first_day, row.period_last_day)
     period = default_settled_month(timezone.now().astimezone(TIMEZONE).date())
+    if (
+        row.period_first_day
+        and row.period_last_day
+        and (
+            row.status not in OPEN_PROOF_STATUSES
+            or isinstance(period, PackRefusal)
+            or row.period_last_day >= period[1]
+        )
+    ):
+        return Selection(plant_id, row.period_first_day, row.period_last_day)
     if isinstance(period, PackRefusal):
         raise ConflictError(ErrorCode.PROOF_NOT_READY)
     return Selection(plant_id, *period)
 
 
-def _public_name(row: ProofRequest, mapping: Mapping | None) -> str:
-    if mapping:
-        for scope in (DirectoryScope.SETTLEMENT, DirectoryScope.REALTIME):
-            head = DirectoryHead.objects.filter(scope=scope).values("current_edition__content_id")
-            entry = DirectoryEntry.objects.filter(
-                scope=scope, content_id__in=head, match_eic=mapping.eic
-            ).first()
-            if entry:
-                name = " ".join((entry.name or entry.short_name).split())
-                if (
-                    name
-                    and len(name) <= 200
-                    and not any(unicodedata.category(c) in ("Cc", "Cf") for c in name)
-                ):
-                    return name
-    return row.requested_plant_name
+def public_names(choices: list[Mapping]) -> dict[str, str]:
+    heads = DirectoryHead.objects.values("current_edition__content_id")
+    entries = DirectoryEntry.objects.filter(
+        content_id__in=heads, match_eic__in={choice.eic for choice in choices}
+    ).order_by(Case(When(scope=DirectoryScope.SETTLEMENT, then=0), default=1), "pk")
+    names: dict[str, str] = {}
+    for code, full, short in entries.values_list("match_eic", "name", "short_name"):
+        for candidate in (full, short):
+            name = " ".join(candidate.split())
+            if (
+                name
+                and len(name) <= 200
+                and not any(unicodedata.category(c) in ("Cc", "Cf") for c in name)
+            ):
+                names.setdefault(code, name)
+                break
+    return names
 
 
-def preview_customer_proof(access: Platform, row: ProofRequest, period: Selection) -> Preview:
+def preview_customer_proof(
+    access: Platform, row: ProofRequest, period: Selection, *, names: dict[str, str] | None = None
+) -> Preview:
     platform_actor(access)
     now = timezone.now()
     if row.erased_at or validate_period(
@@ -125,12 +147,16 @@ def preview_customer_proof(access: Platform, row: ProofRequest, period: Selectio
     ):
         raise ConflictError(ErrorCode.PROOF_NOT_READY)
     mapping = None
+    name = row.requested_plant_name
     result = None
     if period.plant_id is not None:
         choices = eligible_mappings(row, period.plant_id)
         if not choices:
             raise ConflictError(ErrorCode.PROOF_NOT_READY)
         mapping = choices[0]
+        if names is None:
+            names = public_names(choices)
+        name = names.get(mapping.eic, name)
         result = build_evidence_pack(
             access,
             mapping.scope,
@@ -142,7 +168,7 @@ def preview_customer_proof(access: Platform, row: ProofRequest, period: Selectio
     payload = customer_pack_payload(
         result,
         generated_at=now,
-        plant_name=_public_name(row, mapping),
+        plant_name=name,
         first_day=period.first_day,
         last_day=period.last_day,
     )
