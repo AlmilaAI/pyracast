@@ -20,6 +20,15 @@ CUTOFF_LOCAL = "09.00"
 KGUP_DEADLINE_LOCAL = "15.30"
 
 EVIDENCE_TITLE = "Santralinizde tahmin hatası"
+CUSTOMER_PROOF_TITLE = "Santraliniz tek başına uzlaşsaydı"
+CUSTOMER_PROOF_SUMMARY = (
+    "Önceki gün saat 09.00'da hazırladığımız tahmini, EPİAŞ'ta yayımlanan "
+    "ilk KGÜP ile aynı üretim saatlerinde karşılaştırdık."
+)
+INSUFFICIENT_HISTORY_MESSAGE = "Karşılaştırma için yeterli doğrulanmış geçmiş henüz oluşmadı."
+PROOF_REFUSED_MESSAGE = "Veri doğrulama kontrolleri geçilemediği için karşılaştırma üretilemedi."
+SETTLEMENT_METER_SOURCE = "EPİAŞ Şeffaflık Platformu, uzlaştırmaya esas veriş miktarı (UEVM)"
+FIRST_KGUP_PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu, ilk KGÜP"
 TRIAL_INTERIM_TITLE = "Deneme ara sonucu"
 TRIAL_REVIEW_TITLE = "Uzlaştırma incelemesi"
 
@@ -258,3 +267,25 @@ def recalculated_note(recalculated_days: int) -> str:
 
 def missed_days_note(missed_days: int) -> str:
     return f"{missed_days} gün için canlı tahmin yok."
+
+
+def forecast_origin_notes(
+    *, live_late_days: int, recalculated_days: int, missing_days: int
+) -> list[str]:
+    notes: list[str] = []
+    if recalculated_days > 0:
+        notes.append(recalculated_note(recalculated_days))
+    if live_late_days > 0:
+        notes.append(LATE_FORECASTS_EXCLUDED_NOTE)
+    if missing_days > 0:
+        notes.append(missed_days_note(missing_days))
+    if not notes:
+        notes.append(ALL_LIVE_FORECASTS_NOTE)
+    return notes
+
+
+def verified_meter_notes(status: MeterStatus) -> list[str]:
+    notes = [PROVISIONAL_VS_SETTLED_NOTE, SETTLEMENT_ONLY_NOTE, NO_FALLBACK_FILL_NOTE]
+    if status == MeterStatus.SETTLEMENT_RECHECKED:
+        notes.append(RECHECKED_NOT_CONFIRMED_NOTE)
+    return notes
