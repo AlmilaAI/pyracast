@@ -125,6 +125,7 @@ class WorkspaceScreens:
             PLANT + "panel-care/": (plant + "panel-care/",),
             PLANT + "days/": (plant + "days/",),
             PLANT + "export/": (plant + "export/",),
+            PLANT + "filed-plan/": (plant + "filed-plan/?date=2026-11-09",),
             PLANT + "forecast/": (paths["forecast"],),
             PLANT + "forecast/export/": (plant + "forecast/export/?date=2026-11-09",),
             PLANT + "forecast/market-clock/": (plant + "forecast/market-clock/?date=2026-11-09",),

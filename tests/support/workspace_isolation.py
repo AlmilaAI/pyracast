@@ -180,6 +180,7 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled, make_system
 from tests.support.epias import TICKET
+from tests.support.filed_plans import declaration, record_for
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.market_prices import direction_rows, marginal_price_rows, price_rows
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
@@ -426,6 +427,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
     )
     series = SeriesReads(system, plant, facts, Client())
     issue = series.issue(1)
+    record_for(plant, system.member, day=local_day(-1))
     # Each workspace meters its own amount, so a report can only show the figures of one.
     hourly_meter_mwh = 3.0 if canary else 2.0
     series.meter(METERED_DAY, hourly_meter_mwh)
@@ -1917,6 +1919,42 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (PLANT + "performance/export/", "GET"): read(
         PLANT_SLOTS, metered(_measured_in_workbook), build=query(lambda _pair, _values: PERIOD)
     ),
+    (PLANT + "filed-plan/", "GET"): read(
+        PLANT_SLOTS,
+        Outcome(
+            200,
+            shows=lambda body: body["recorded_by"],
+            of=lambda objects: objects.screens.admin.get_full_name() or objects.screens.admin.email,
+        ),
+        build=query(lambda _pair, _values: {"date": local_day(-1).isoformat()}),
+    ),
+    (PLANT + "filed-plan/", "POST"): write(
+        {**PLANT_SLOTS, "body:/copied_figure/forecast_id": lambda objects: objects.issue.pk},
+        body(
+            lambda _pair, values: (
+                declaration(day=local_day(1))
+                | {
+                    "action": "copied_forecast",
+                    "copied_figure": {
+                        "forecast_id": values["body:/copied_figure/forecast_id"],
+                        "figure_stamp": "a" * 16,
+                        "copied_at": NOW.isoformat(),
+                        "copied_from_trial": False,
+                    },
+                }
+            )
+        ),
+        unknown=INVALID,
+    ),
+    (PLANT + "filed-plan/retract/", "POST"): write(
+        PLANT_SLOTS,
+        body(
+            lambda _pair, _values: {
+                "target_date": local_day(-1).isoformat(),
+                "expected_revision": 1,
+            }
+        ),
+    ),
     (PLANT + "production-plan/", "POST"): write(
         PLANT_SLOTS,
         body(
@@ -2253,6 +2291,27 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         for route in REPORTS
         for pointer in ("query:start_date", "query:end_date", "query:forecast_time")
     },
+    (PLANT + "filed-plan/", "GET", "query:date"): TIME,
+    **_noted(
+        PLANT + "filed-plan/",
+        "POST",
+        _body(
+            {
+                "/target_date": TIME,
+                "/expected_revision": VERSION,
+                "/declared_filed_at": TIME,
+                "/hours/*/starts_at": TIME,
+                "/hours/*/energy_mwh": AMOUNT,
+                "/copied_figure/copied_at": TIME,
+                "/copied_figure/figure_stamp": "Digest of the selected display.",
+            }
+        ),
+    ),
+    **_noted(
+        PLANT + "filed-plan/retract/",
+        "POST",
+        _body({"/target_date": TIME, "/expected_revision": VERSION}),
+    ),
     **_noted(
         PLANT + "production-plan/",
         "POST",

@@ -9,6 +9,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from pyracast.plants.models import (
+    FiledPlanConfirmation,
     ForecastUpdateState,
     MethodIssue,
     MethodIssueOrigin,
@@ -49,6 +50,9 @@ def discard(plant: Plant, issues: QuerySet[MethodIssue], forget_mails: ForgetMai
     forget_mails(ids)
     _forget_updates(plant, set(ids))
     MethodIssueRefusal.objects.filter(issue__in=ids).delete()
+    FiledPlanConfirmation.objects.filter(plant=plant, method_issue_id__in=ids).update(
+        method_issue=None, method_issue_version=None
+    )
     MethodIssueVersion.objects.filter(issue__in=ids).delete()
     MethodIssue.objects.filter(pk__in=ids).delete()
 

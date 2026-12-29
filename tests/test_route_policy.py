@@ -169,6 +169,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": (MEMBER, None)},
     PLANT + "performance/": {"GET": (MEMBER, FORECAST)},
     PLANT + "performance/export/": {"GET": (MEMBER, FORECAST)},
+    PLANT + "filed-plan/": {"GET": (MEMBER, FORECAST), "POST": (PERSONAL, SUBMISSION)},
+    PLANT + "filed-plan/retract/": {"POST": (PERSONAL, SUBMISSION)},
     PLANT + "production-plan/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production-source/": {"GET": (MEMBER, None)},
     PLANT + "production/": {"GET": (MEMBER, None)},
@@ -279,6 +281,8 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": NOT_FOUND},
     PLANT + "performance/": {"GET": OK},
     PLANT + "performance/export/": {"GET": OK},
+    PLANT + "filed-plan/": {"GET": OK, "POST": INVALID},
+    PLANT + "filed-plan/retract/": {"POST": INVALID},
     PLANT + "production-plan/": {"POST": INVALID},
     PLANT + "production-source/": {"GET": OK},
     PLANT + "production/": {"GET": OK},
@@ -385,7 +389,9 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         999999,
     )
     url = concrete(route, {**present, **absent})
-    if route.endswith(("/forecast/", "/forecast/export/", "/forecast/return-hours/")):
+    if route.endswith(
+        ("/filed-plan/", "/forecast/", "/forecast/export/", "/forecast/return-hours/")
+    ):
         url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"
     outcomes = {}
     for role in ROLES:
@@ -436,6 +442,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
         {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}}
         for name in (
             "IncidentConflict",
+            "FiledPlanConflictOutput",
             "PlantCodeConflict",
             "PlantConflict",
         )
@@ -480,6 +487,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
             "last_date",
         }
     for name in (
+        "FiledPlanConflictOutput",
         "PlantCodeConflict",
         "PlantConflict",
     ):
@@ -561,6 +569,8 @@ PERSONAL_ROUTES = {
     TENANT + "change-requests/<int:request_id>/withdraw/",
     PLANT + "change-requests/incidents/",
     PLANT + "change-requests/production/",
+    PLANT + "filed-plan/",
+    PLANT + "filed-plan/retract/",
     PLANT + "outages/<int:incident_id>/acknowledge/",
 }
 PROBE_MARKER = "Future route marker"
@@ -633,7 +643,9 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
         )
     )
     url = concrete(route, ids)
-    if route.endswith(("/forecast/", "/forecast/export/", "/forecast/return-hours/")):
+    if route.endswith(
+        ("/filed-plan/", "/forecast/", "/forecast/export/", "/forecast/return-hours/")
+    ):
         url += f"?date={timezone.localdate(timezone=ZoneInfo(system.region.timezone))}"
     client, visit = operator_in_visit(system.tenant)
     headers = support_headers(client, visit)
@@ -793,6 +805,8 @@ def test_a_visit_refuses_what_a_person_does_for_themself_also_while_editing(
         screens.base + f"change-requests/{screens.proposal.pk}/withdraw/",
         plant + "change-requests/incidents/",
         plant + "change-requests/production/",
+        plant + "filed-plan/",
+        plant + "filed-plan/retract/",
         plant + f"outages/{screens.outage.pk}/acknowledge/",
     )
     requests = ChangeRequest.objects.order_by("pk").values_list("pk", "status", "outcome_seen_at")

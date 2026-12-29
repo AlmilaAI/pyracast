@@ -465,6 +465,7 @@ VISIT_ACTIVITY = (
     ("GET", "regions/plants/code", "Plant EIC code", "Santral EIC kodu"),
     ("GET", "regions/plants/days", "Available days", "Verisi olan günler"),
     ("GET", "regions/plants/export", "Plant data spreadsheet", "Santral veri tablosu"),
+    ("GET", "regions/plants/filed-plan", "Filed production plan", "Bildirilen üretim plan\u0131"),
     ("GET", "regions/plants/forecast", "Forecast", "Tahmin"),
     ("GET", "regions/plants/forecast/export", "Forecast spreadsheet", "Tahmin tablosu"),
     (

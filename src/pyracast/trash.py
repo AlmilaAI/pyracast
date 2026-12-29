@@ -96,6 +96,8 @@ from pyracast.orchestration.models import HealthFault
 from pyracast.outreach.models import Comparison, LastMailDay, Offer
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
+    FiledPlanConfirmation,
+    FiledPlanConfirmationHour,
     ForecastUpdateState,
     MethodIssue,
     MethodIssueRefusal,
@@ -479,6 +481,8 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(PlantIncident.objects.filter(plant=plant), budget)
     _delete(ForecastUpdateState.objects.filter(plant=plant), budget)
     _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
+    _delete(FiledPlanConfirmationHour.objects.filter(confirmation__plant=plant), budget)
+    _delete_leaves_first(FiledPlanConfirmation.objects.filter(plant=plant), "supersedes", budget)
     _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(KeptPast.objects.filter(plant=plant), budget)

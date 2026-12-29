@@ -27,6 +27,7 @@ from pyracast.accounts.management.commands.migrate import MIGRATION_LOCK, migrat
 from pyracast.accounts.models import Tenant
 from pyracast.db import Precondition
 from pyracast.migration_history import HISTORY
+from pyracast.schema_catalog import read_catalog
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -511,3 +512,19 @@ def test_migrate_formats_database_and_psycopg_errors_without_values(
         assert "SQLSTATE=22P02" in message
     assert session_settings() == before
     assert_migration_lock_released_after_close()
+
+
+@pytest.mark.migration
+def test_filed_plan_migration_round_trip() -> None:
+    before = read_catalog(connection)
+    tables = {"plants_filedplanconfirmation", "plants_filedplanconfirmationhour"}
+    assert tables <= set(connection.introspection.table_names())
+    try:
+        call_command("migrate", "plants", "0004", interactive=False, verbosity=0)
+        remaining = set(connection.introspection.table_names())
+        assert tables.isdisjoint(remaining)
+        assert {"plants_plantproductionplan", "plants_methodissue", "plants_plant"} <= remaining
+    finally:
+        call_command("migrate", "plants", "0005", interactive=False, verbosity=0)
+    assert tables <= set(connection.introspection.table_names())
+    assert read_catalog(connection) == before

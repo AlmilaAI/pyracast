@@ -41,6 +41,7 @@ from pyracast.plants.api import (
 )
 from pyracast.plants.code_api import PlantCodeView
 from pyracast.plants.epias_api import EpiasConnectionView
+from pyracast.plants.filed_plan_api import FiledPlanRetractView, FiledPlanView
 from pyracast.plants.market_clock_api import PlantForecastMarketClockView
 from pyracast.plants.production_import_api import (
     ImportAnswersView,
@@ -99,6 +100,8 @@ urlpatterns = [
     path("<int:plant_id>/production/imports/<int:job_id>/cancel/", ImportCancelView.as_view()),
     path("<int:plant_id>/production/imports/<int:job_id>/refused.xlsx", RefusedRowsView.as_view()),
     path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
+    path("<int:plant_id>/filed-plan/", FiledPlanView.as_view()),
+    path("<int:plant_id>/filed-plan/retract/", FiledPlanRetractView.as_view()),
     path("<int:plant_id>/production-plan/", ProductionPlanImportView.as_view()),
     path("<int:plant_id>/performance/", PerformanceView.as_view()),
     path("<int:plant_id>/performance/export/", PerformanceExportView.as_view()),

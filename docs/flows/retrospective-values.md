@@ -31,8 +31,10 @@ records without calling external providers.
 4. **Atomic swap (`retrospective_swap.py`):** each calculation uses the present meter point,
    records stored by request time, weather published by the original D−1 slot and
    [tomorrow's version](../FORECAST_METHOD.md#versions) — never calling providers. Per day, one
-   transaction clears old email links (keeping sent status, time and recipients), removes older
-   versions and stores the new estimate.
+   transaction clears old email links (keeping sent status, time and recipients), detaches
+   [filed plans](forecast-and-comparison.md) from the outgoing issues and versions, removes
+   older versions and stores the new estimate. Filed hours, figure stamps, incident revision
+   IDs and trial flags survive renewal.
 
 ## Must hold
 

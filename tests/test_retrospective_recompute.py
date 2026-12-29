@@ -1079,3 +1079,66 @@ def test_a_missing_day_is_estimated_at_the_corrected_meter_point(
     unit.refresh_from_db()
     assert (unit.outcome, unit.reason) == ("computed", "")
     assert MethodIssue.objects.filter(issue_at_current_basis(), origin="retrospective").exists()
+
+
+@pytest.mark.parametrize("reserve", [True, False], ids=["morning-reserve", "older-version"])
+def test_renewal_keeps_the_filed_plan_when_its_forecast_is_replaced(
+    site: Morning, reserve: bool
+) -> None:
+    from tests.support.filed_plans import declaration, filed_url, signed_in
+    from tests.support.method_email import issue
+    from tests.support.updated_forecast_mail import lowered_version
+
+    fake_version(site.monkeypatch)
+    weather(DAY - STEP, NOW)
+    site.now = SLOT - HOUR
+    stop = outage(site, DAY, [1], end=DAY + STEP)
+    old = issue(
+        site.facts,
+        DAY,
+        SLOT,
+        12,
+        version=VERSION if reserve else "open-blend-v6",
+        diagnostics={"reserve_for": VERSION, "method": {"record_days": 30}} if reserve else None,
+    )
+    site.now = SLOT + HOUR
+    version = lowered_version(old, site.now, outages=(stop,))
+    site.now += HOUR
+    client, path = signed_in(site.system.member), filed_url(site.plant)
+    forecast = client.get(
+        path.replace("filed-plan/", "forecast/"), {"date": DAY.isoformat()}
+    ).json()
+    body = declaration(day=DAY) | {
+        "action": "copied_forecast",
+        "copied_figure": {
+            "forecast_id": old.pk,
+            "figure_stamp": forecast["figure_stamp"],
+            "copied_at": forecast["as_of"],
+            "copied_from_trial": True,
+        },
+    }
+    response = client.post(path, body, content_type="application/json")
+    assert response.status_code == 200, response.content
+    confirmations = site.plant.filed_plan_confirmations
+    row = confirmations.get()
+    assert (row.method_issue_id, row.method_issue_version_id) == (old.pk, version.pk)
+    assert row.incident_revision_ids == [stop.revisions.get().pk]
+    hours = row.hours.order_by("starts_at")
+    before = list(hours.values())
+    assert len(before) == 24
+    with pytest.raises(IntegrityError, match="immutable"):
+        confirmations.update(method_issue=None, method_issue_version=None, figure_stamp="")
+    with pytest.raises(IntegrityError, match="immutable"):
+        confirmations.update(method_issue_version=None)
+
+    site.now = EDIT
+    replace_all(manual(site))
+    assert not MethodIssue.objects.filter(pk=old.pk).exists()
+    row.refresh_from_db()
+    assert row.method_issue_id is row.method_issue_version_id is None
+    assert row.figure_stamp == forecast["figure_stamp"]
+    assert row.incident_revision_ids == [stop.revisions.get().pk]
+    assert row.copied_from_trial
+    assert list(hours.values()) == before
+    with pytest.raises(IntegrityError, match="immutable"):
+        confirmations.update(incident_revision_ids=[])

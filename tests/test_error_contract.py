@@ -699,6 +699,14 @@ CASES: dict[str, Case] = {
         "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin.",
         domain("DomainError", "import_file_too_large"),
     ),
+    "filed_plan_conflict": Case(
+        409,
+        "A different plan record was saved for this day in the meantime. "
+        "Check the current values and try again.",
+        "Bu günün plan kayd\u0131 bu s\u0131rada değişti. "
+        "Güncel değerleri kontrol edip tekrar kaydedin.",
+        domain("ConflictError", "filed_plan_conflict"),
+    ),
     "production_plan_conflict": Case(
         409,
         "A different plan or cost is already saved for this decision time.",

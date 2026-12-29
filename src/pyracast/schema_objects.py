@@ -1666,4 +1666,83 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         )
         for table in ("marketdecision", "marketrulevalue")
     ),
+    CompositeForeignKey(
+        "filedplanconfirmation_configuration_plant_fk",
+        "plants_filedplanconfirmation",
+        ("configuration_id", "plant_id"),
+        "plants_plantconfiguration",
+        ("id", "plant_id"),
+    ),
+    CompositeForeignKey(
+        "filedplanconfirmation_method_issue_plant_fk",
+        "plants_filedplanconfirmation",
+        ("method_issue_id", "plant_id"),
+        "plants_methodissue",
+        ("id", "plant_id"),
+    ),
+    RowTrigger(
+        "filedplanconfirmation_immutable",
+        "plants_filedplanconfirmation",
+        "BEFORE INSERT OR UPDATE",
+        "guard_filedplanconfirmation_immutable",
+        """
+        BEGIN
+            IF TG_OP = 'UPDATE' THEN
+                IF OLD.available_at IS NULL AND NEW.available_at >= OLD.recorded_at
+                   AND to_jsonb(NEW) - 'available_at' = to_jsonb(OLD) - 'available_at' THEN
+                    RETURN NEW;
+                END IF;
+                IF OLD.method_issue_id IS NOT NULL AND NEW.method_issue_id IS NULL
+                   AND NEW.method_issue_version_id IS NULL
+                   AND to_jsonb(NEW) - ARRAY['method_issue_id', 'method_issue_version_id']
+                     = to_jsonb(OLD) - ARRAY['method_issue_id', 'method_issue_version_id'] THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Filed plan confirmations are immutable' USING ERRCODE = '23514';
+            END IF;
+            IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM plants_filedplanconfirmation p
+                WHERE p.id = NEW.supersedes_id AND p.plant_id = NEW.plant_id
+                  AND p.target_date = NEW.target_date AND p.filing_kind = NEW.filing_kind
+                  AND p.revision = NEW.revision - 1
+            ) THEN
+                RAISE EXCEPTION 'Invalid filed plan predecessor' USING ERRCODE = '23514';
+            END IF;
+            IF NEW.method_issue_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM plants_methodissue i
+                WHERE i.id = NEW.method_issue_id AND i.plant_id = NEW.plant_id
+                  AND i.target_date = NEW.target_date
+                  AND i.status = 'issued' AND i.origin = 'live'
+            ) THEN
+                RAISE EXCEPTION 'Invalid filed plan forecast' USING ERRCODE = '23514';
+            END IF;
+            IF NEW.method_issue_version_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM plants_methodissueversion v
+                WHERE v.id = NEW.method_issue_version_id AND v.issue_id = NEW.method_issue_id
+                  AND v.plant_id = NEW.plant_id
+            ) THEN
+                RAISE EXCEPTION 'Invalid filed plan forecast version' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+    ),
+    _immutable("plants_filedplanconfirmationhour", "Recorded filed plan confirmation hours"),
+    ConstraintTrigger(
+        "filedplanconfirmation_hours_chk",
+        "plants_filedplanconfirmation",
+        "AFTER INSERT",
+        "check_filedplanconfirmation_hours",
+        """
+        BEGIN
+            IF NEW.hour_count <> (
+                SELECT count(*) FROM plants_filedplanconfirmationhour
+                WHERE confirmation_id = NEW.id
+            ) THEN
+                RAISE EXCEPTION 'Incomplete filed plan' USING ERRCODE = '23514';
+            END IF;
+            RETURN NEW;
+        END;
+        """,
+    ),
 )
