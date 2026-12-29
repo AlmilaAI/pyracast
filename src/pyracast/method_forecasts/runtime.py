@@ -4,17 +4,22 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 from uuid import UUID
 
-from django.db import OperationalError, transaction
+from django.db import DatabaseError, OperationalError, transaction
 from django.db.models import Exists, Q, Subquery
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.accounts.models import Tenant
-from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE
+from pyracast.background.claims import claim_unless_contended, is_lock_contention
+from pyracast.background.deadlines import (
+    DATABASE_LOCK_SECONDS,
+    DATABASE_STATEMENT_SECONDS,
+    LEASE,
+    TIME_LIMIT,
+)
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
@@ -109,6 +114,8 @@ from .refresh_reads import (
 from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
+_COMMIT_RETRY_DELAYS = (0.25, 1.0)
+_CONTENTION_RETRY_DELAY = timedelta(seconds=5)
 
 
 def lock_plant_for_forecast(
@@ -161,12 +168,17 @@ class Scope:
     tenant_id: int
 
     def lock(
-        self, verify: tuple[Lease, CheckAttempt | tuple[int, ...]] | None = None
+        self,
+        verify: tuple[Lease, CheckAttempt | tuple[int, ...]] | None = None,
+        *,
+        nowait: bool = False,
     ) -> MethodSlotJob | None:
-        plant = lock_plant_for_forecast(self.tenant_id, self.region_id, self.plant_id)
+        plant = lock_plant_for_forecast(
+            self.tenant_id, self.region_id, self.plant_id, nowait=nowait
+        )
         if plant is None:
             return None
-        jobs = MethodSlotJob.objects.select_for_update().filter(pk=self.job_id)
+        jobs = MethodSlotJob.objects.select_for_update(nowait=nowait).filter(pk=self.job_id)
         if verify:
             lease, target = verify
             weather_ids = target.weather_ids if isinstance(target, CheckAttempt) else target
@@ -203,10 +215,6 @@ class Scope:
             ).first()
             if verified is None:
                 return None
-            if owns(verified, lease.token, SlotStatus.RUNNING, now) and (
-                verified.withdrawn or verified.current_facts_id != lease.facts.pk
-            ):
-                raise WeatherChangedError(current_facts.first())
             verified.plant = plant
             return verified
         latest_inc = IncidentRevision.objects.filter(incident__plant_id=self.plant_id).order_by(
@@ -231,24 +239,39 @@ class Lease:
     region_revision: int
     started_at: datetime
     check_at: datetime
+    expires_at: datetime
     claimed_incident_revision_id: int = 0
     trial: Trial = field(default_factory=Trial, compare=False)
+    monotonic: Callable[[], float] = field(default=time.monotonic, compare=False)
+    wait: Callable[[float], None] = field(default=time.sleep, compare=False)
+    deadline: float = field(default=0.0, compare=False)
 
-    def current(
-        self, attempt: CheckAttempt | tuple[int, ...] | None = None
-    ) -> tuple[MethodSlotJob, datetime] | None:
-        job = self.scope.lock((self, attempt) if attempt is not None else None)
+    def _validate_locked(
+        self, job: MethodSlotJob | None, *, verify: bool
+    ) -> tuple[MethodSlotJob, datetime] | Literal["stale", "ownership_lost"]:
         now = timezone.now()
         if job is None or not owns(job, self.token, SlotStatus.RUNNING, now):
-            return None
+            return "ownership_lost"
+        if verify and (
+            getattr(job, "withdrawn", False)
+            or getattr(job, "current_facts_id", None) != self.facts.pk
+        ):
+            cutoff = self.started_at if is_refresh_slot(self.job.slot_at) else self.job.slot_at
+            facts = (
+                valid_site_facts_queryset(cutoff, withdrawal_as_of=now)
+                .filter(plant=job.plant)
+                .order_by("-revision")
+                .first()
+            )
+            raise WeatherChangedError(facts)
         region = job.plant.region
         start = update_start(region)
         if region.revision != self.region_revision or start is None or start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
-            return None
+            return "stale"
         if morning_day_over(job.slot_at, region.timezone, now):
             _end(job, SlotStatus.STALE, now, "superseded")
-            return None
+            return "stale"
         return job, now
 
 
@@ -500,7 +523,9 @@ def _take_lease(
         region.revision,
         now,
         check_at,
+        cast(datetime, job.lease_expires_at),
         claimed_inc_rev,
+        deadline=time.monotonic() + TIME_LIMIT.total_seconds(),
     )
 
 
@@ -626,6 +651,195 @@ class ComputeBudgetError(Exception):
     pass
 
 
+class _DeliveryStoppedError(Exception):
+    pass
+
+
+class _RefreshReadError(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _Contended:
+    error_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class _DeferPolicy:
+    stage: str
+    refund_attempt: bool = True
+    error: str = "lock_contended"
+    clear_check_retry: bool = False
+    save_attempt: CheckAttempt | None = None
+    overwrite_check_retry: bool = False
+    preserve_final_reason: bool = False
+
+
+def _commit_budget_seconds(lease: Lease) -> float:
+    actor_left = lease.deadline - lease.monotonic()
+    lease_left = (lease.expires_at - timezone.now()).total_seconds()
+    return min(actor_left, lease_left)
+
+
+def _defer_contended(
+    lease: Lease,
+    policy: _DeferPolicy,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    try:
+        with transaction.atomic():
+            job = (
+                MethodSlotJob.objects.select_for_update(skip_locked=True)
+                .filter(pk=lease.scope.job_id)
+                .first()
+            )
+            if job is None:
+                return (
+                    "lease_fallback"
+                    if MethodSlotJob.objects.filter(pk=lease.scope.job_id).exists()
+                    else "ownership_lost"
+                )
+            now = timezone.now()
+            if not owns(job, lease.token, SlotStatus.RUNNING, now):
+                return "ownership_lost"
+            exhausted = METHOD_ISSUE.exhausted(job.attempts)
+            if policy.refund_attempt or (exhausted and policy.preserve_final_reason):
+                job.attempts = max(0, job.attempts - 1)
+                retry_at = now + _CONTENTION_RETRY_DELAY
+            else:
+                retry_at = next_retry_at(now, job.attempts)
+            if policy.clear_check_retry:
+                job.check_retry = None
+            elif policy.save_attempt is not None and (
+                policy.overwrite_check_retry or job.check_retry is None
+            ):
+                job.check_retry = policy.save_attempt.record()
+            _retry_check(job, retry_at, policy.error)
+            return "deferred"
+    except DatabaseError as error:
+        if is_lock_contention(error):
+            return "lease_fallback"
+        raise
+
+
+def _commit_fallback(
+    lease: Lease,
+    policy: _DeferPolicy,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    if lease.expires_at <= timezone.now():
+        return "ownership_lost"
+    if _commit_budget_seconds(lease) <= DATABASE_LOCK_SECONDS:
+        return "lease_fallback"
+    return _defer_contended(lease, policy)
+
+
+def _retry_lock_step[T](
+    lease: Lease,
+    policy: _DeferPolicy,
+    step: Callable[
+        [bool], tuple[Literal["ok"], T] | Literal["stale", "ownership_lost"] | _Contended
+    ],
+) -> tuple[Literal["ok"], T] | Literal["stale", "ownership_lost"]:
+    outcome = step(False)
+    if not isinstance(outcome, _Contended):
+        return outcome
+    last_error = outcome.error_type
+    retries = 0
+    for delay in _COMMIT_RETRY_DELAYS:
+        if _commit_budget_seconds(lease) <= delay + DATABASE_STATEMENT_SECONDS:
+            break
+        lease.wait(delay)
+        if _commit_budget_seconds(lease) <= DATABASE_STATEMENT_SECONDS:
+            break
+        retries += 1
+        outcome = step(True)
+        if outcome == "ownership_lost":
+            logger.warning(
+                "job_finish_contended kind=method job_id=%s error_type=%s "
+                "retries=%s outcome=ownership_lost stage=%s",
+                lease.scope.job_id,
+                last_error,
+                retries,
+                policy.stage,
+            )
+            raise _DeliveryStoppedError
+        if not isinstance(outcome, _Contended):
+            logger.info(
+                "job_finish_recovered kind=method job_id=%s error_type=%s retries=%s stage=%s",
+                lease.scope.job_id,
+                last_error,
+                retries,
+                policy.stage,
+            )
+            return outcome
+        last_error = outcome.error_type
+    deferred = _commit_fallback(lease, policy)
+    logger.warning(
+        "job_finish_contended kind=method job_id=%s error_type=%s retries=%s outcome=%s stage=%s",
+        lease.scope.job_id,
+        last_error,
+        retries,
+        deferred,
+        policy.stage,
+    )
+    raise _DeliveryStoppedError
+
+
+def _run_locked[T](
+    lease: Lease,
+    policy: _DeferPolicy,
+    body: Callable[[MethodSlotJob, datetime], T],
+    *,
+    verify: CheckAttempt | tuple[int, ...] | None = None,
+) -> tuple[Literal["ok"], T] | Literal["stale", "ownership_lost"]:
+    def step(
+        nowait: bool,
+    ) -> tuple[Literal["ok"], T] | Literal["stale", "ownership_lost"] | _Contended:
+        acquired = False
+        try:
+            with transaction.atomic():
+                job = lease.scope.lock(
+                    (lease, verify) if verify is not None else None, nowait=nowait
+                )
+                acquired = True
+                current = lease._validate_locked(job, verify=verify is not None)
+                if not isinstance(current, tuple):
+                    return current
+                return "ok", body(*current)
+        except DatabaseError as error:
+            if acquired or not is_lock_contention(error):
+                raise
+            return _Contended(type(error.__cause__).__name__)
+
+    return _retry_lock_step(lease, policy, step)
+
+
+def _stamp_refresh(lease: Lease, stamp: CheckAttempt) -> bool:
+    def step(
+        nowait: bool,
+    ) -> tuple[Literal["ok"], None] | Literal["ownership_lost"] | _Contended:
+        acquired = False
+        try:
+            with transaction.atomic():
+                job = (
+                    MethodSlotJob.objects.select_for_update(nowait=nowait)
+                    .filter(pk=lease.scope.job_id)
+                    .first()
+                )
+                acquired = True
+                now = timezone.now()
+                if job is None or not owns(job, lease.token, SlotStatus.RUNNING, now):
+                    return "ownership_lost"
+                job.check_retry = stamp.record()
+                job.save(update_fields=("check_retry",))
+                return "ok", None
+        except DatabaseError as error:
+            if acquired or not is_lock_contention(error):
+                raise
+            return _Contended(type(error.__cause__).__name__)
+
+    return _retry_lock_step(lease, _DeferPolicy("refresh_stamp"), step) != "ownership_lost"
+
+
 def _held_issues(job: MethodSlotJob) -> list[MethodIssue]:
     return list(
         MethodIssue.objects.filter(
@@ -744,15 +958,18 @@ def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None
     if not rows:
         lease.trial.candidates.clear()
         return
-    with transaction.atomic():
-        if current := lease.current(attempt):
-            job, now = current
-            lease.trial.verify()
-            _publish(lease, job, rows, now)
-            job.check_retry = attempt.record()
-            job.save(update_fields=("check_retry",))
-            return
-    raise LeaseLostError
+
+    def commit(job: MethodSlotJob, now: datetime) -> None:
+        lease.trial.verify()
+        _publish(lease, job, rows, now)
+        job.check_retry = attempt.record()
+        job.save(update_fields=("check_retry",))
+
+    outcome = _run_locked(
+        lease, _DeferPolicy("store", save_attempt=attempt), commit, verify=attempt
+    )
+    if not isinstance(outcome, tuple):
+        raise LeaseLostError
 
 
 def _compute_start(elapsed: Callable[[], float]) -> float:
@@ -874,11 +1091,7 @@ def _finish(
     meter_complete: bool,
     attempt: CheckAttempt,
 ) -> None:
-    with transaction.atomic():
-        current = lease.current(attempt)
-        if current is None:
-            return
-        job, now = current
+    def commit(job: MethodSlotJob, now: datetime) -> None:
         now = max(now, lease.started_at, attempt.started_at)
         lease.trial.verify()
         computed = rows.copy()
@@ -909,6 +1122,13 @@ def _finish(
             _schedule_check(job, at, phase)
         else:
             _end(job, SlotStatus.SUCCEEDED, now)
+
+    _run_locked(
+        lease,
+        _DeferPolicy("finish", save_attempt=attempt if attempt.runs else None),
+        commit,
+        verify=attempt,
+    )
 
 
 def _record_missing(
@@ -943,11 +1163,7 @@ def _fail(
     retry: bool = False,
     attempt: CheckAttempt | None = None,
 ) -> None:
-    with transaction.atomic():
-        current = lease.current()
-        if current is None:
-            return
-        job, now = current
+    def commit(job: MethodSlotJob, now: datetime) -> None:
         progress = Progress(_held_issues(job))
         if not retry:
             missing = tuple(
@@ -968,6 +1184,20 @@ def _fail(
                 job.check_retry = attempt.record()
             _retry_check(job, next_retry_at(now, job.attempts), error)
 
+    policy = (
+        _DeferPolicy(
+            "fail",
+            refund_attempt=False,
+            error=error,
+            save_attempt=attempt,
+            overwrite_check_retry=True,
+            preserve_final_reason=True,
+        )
+        if retry
+        else _DeferPolicy("fail")
+    )
+    _run_locked(lease, policy, commit)
+
 
 def _refused_days(lease: Lease, days: tuple[date, ...]) -> dict[date, MethodIssueStatus]:
     region = lease.job.plant.region
@@ -986,11 +1216,13 @@ def _record_refused_days(
 ) -> None:
     if not unwritten:
         return
-    with transaction.atomic():
-        if current := lease.current():
-            job, _ = current
-            for day in unwritten:
-                _record_missing(job, site, lease.configuration, refused[day], {}, label, (day,))
+
+    def commit(job: MethodSlotJob, _now: datetime) -> None:
+        for day in unwritten:
+            _record_missing(job, site, lease.configuration, refused[day], {}, label, (day,))
+
+    if not isinstance(_run_locked(lease, _DeferPolicy("refused_days"), commit), tuple):
+        raise _DeliveryStoppedError
 
 
 def _site(
@@ -1033,34 +1265,59 @@ def _without_withdrawn(attempt: CheckAttempt, site: WeatherSite, now: datetime) 
 def _deliver(lease: Lease, prepared: Preparation, elapsed: Callable[[], float]) -> None:
     refreshed = False
     override: CheckAttempt | None = None
-    while True:
-        try:
-            _deliver_check(lease, prepared, elapsed, override=override)
-            return
-        except WeatherChangedError as changed:
-            with transaction.atomic():
-                if not (current := lease.current()):
-                    return
-                job, now = current
-                base = (
-                    CheckAttempt.from_record(job.check_retry)
-                    if job.check_retry is not None
-                    else _attempt(prepared.view)
+    try:
+        while True:
+            try:
+                _deliver_check(lease, prepared, elapsed, override=override)
+                return
+            except WeatherChangedError as changed:
+                changed_facts = changed.facts
+                was_refreshed = refreshed
+
+                def handle_weather(
+                    job: MethodSlotJob,
+                    now: datetime,
+                    *,
+                    facts: PlantMethodFacts | None = changed_facts,
+                    already_refreshed: bool = was_refreshed,
+                ) -> tuple[MethodSlotJob, datetime, CheckAttempt, PlantMethodFacts] | None:
+                    base = (
+                        CheckAttempt.from_record(job.check_retry)
+                        if job.check_retry is not None
+                        else _attempt(prepared.view)
+                    )
+                    job.check_retry = None
+                    if facts is None:
+                        job.attempts -= 1
+                        _await_weather(job, now)
+                        return None
+                    if already_refreshed:
+                        _retry_check(job, next_retry_at(now, job.attempts), "weather_withdrawn")
+                        return None
+                    job.save(update_fields=("check_retry",))
+                    return job, now, base, facts
+
+                policy = (
+                    _DeferPolicy(
+                        "weather",
+                        refund_attempt=False,
+                        error="weather_withdrawn",
+                        clear_check_retry=True,
+                    )
+                    if was_refreshed and changed_facts is not None
+                    else _DeferPolicy("weather", clear_check_retry=True)
                 )
-                job.check_retry = None
-                if changed.facts is None:
-                    job.attempts -= 1
-                    _await_weather(job, now)
+                outcome = _run_locked(lease, policy, handle_weather)
+                if not isinstance(outcome, tuple) or outcome[1] is None:
                     return
-                if refreshed:
-                    _retry_check(job, next_retry_at(now, job.attempts), "weather_withdrawn")
-                    return
-                job.save(update_fields=("check_retry",))
-                changed.facts.plant = job.plant
-                lease = replace(lease, job=job, facts=changed.facts, trial=Trial())
+                job, now, base, next_facts = outcome[1]
+                next_facts.plant = job.plant
+                lease = replace(lease, job=job, facts=next_facts, trial=Trial())
                 refreshed = True
-            site = _site(job, lease.facts, lease.capacity, prepared.mode, lease.configuration)
-            override = _without_withdrawn(base, site, now)
+                site = _site(job, lease.facts, lease.capacity, prepared.mode, lease.configuration)
+                override = _without_withdrawn(base, site, now)
+    except _DeliveryStoppedError:
+        return
 
 
 def _deliver_check(
@@ -1281,22 +1538,38 @@ def _prepare_check(
     return Preparation(access.mode, view) if view else Repeek()
 
 
-@transaction.atomic
 def _yield_busy(job_id: int, retry_at: datetime) -> None:
-    job = MethodSlotJob.objects.select_for_update().filter(pk=job_id, status__in=WAITING).first()
-    if job and job.available_at < retry_at:
-        job.available_at = retry_at
-        job.save(update_fields=("available_at",))
+    def update() -> None:
+        with transaction.atomic():
+            job = (
+                MethodSlotJob.objects.select_for_update(skip_locked=True)
+                .filter(pk=job_id, status__in=WAITING)
+                .first()
+            )
+            if job and job.available_at < retry_at:
+                job.available_at = retry_at
+                job.save(update_fields=("available_at",))
+
+    claim_unless_contended("method", job_id, update)
 
 
 def _retry_refresh(lease: Lease, error: str) -> None:
-    with transaction.atomic():
-        if current := lease.current():
-            job, now = current
-            if METHOD_ISSUE.exhausted(job.attempts):
-                _end(job, SlotStatus.FAILED, now, error)
-            else:
-                _retry_check(job, next_retry_at(now, job.attempts), error)
+    def commit(job: MethodSlotJob, now: datetime) -> None:
+        if METHOD_ISSUE.exhausted(job.attempts):
+            _end(job, SlotStatus.FAILED, now, error)
+        else:
+            _retry_check(job, next_retry_at(now, job.attempts), error)
+
+    _run_locked(
+        lease,
+        _DeferPolicy(
+            "refresh_retry",
+            refund_attempt=False,
+            error=error,
+            preserve_final_reason=True,
+        ),
+        commit,
+    )
 
 
 @dataclass
@@ -1336,21 +1609,39 @@ def _refresh_day(
     elapsed: Callable[[], float],
     day: date,
     shared: SharedWork,
+    *,
+    prior_retry: str = "",
 ) -> tuple[bool, str] | None:
     """Whether a forecast was published, and why not; None once the lease is lost."""
-    result = _compute_refresh(lease, site, plan, elapsed, day, shared)
     try:
-        with transaction.atomic():
-            if not (current := lease.current(result.weather_ids)):
-                return None
-            job, now = current
-            lease.trial.verify()
-            reason = _publish(lease, job, result.rows, now, plan)
-            if result.rows:
-                job.save(update_fields=("check_retry",))
-            return bool(result.rows), reason
+        result = _compute_refresh(lease, site, plan, elapsed, day, shared)
+    except OperationalError as error:
+        if is_lock_contention(error):
+            raise
+        raise _RefreshReadError from error
+
+    def commit(job: MethodSlotJob, now: datetime) -> tuple[bool, str]:
+        lease.trial.verify()
+        reason = _publish(lease, job, result.rows, now, plan)
+        if result.rows:
+            job.save(update_fields=("check_retry",))
+        return bool(result.rows), reason
+
+    policy = (
+        _DeferPolicy(
+            "refresh_day",
+            refund_attempt=False,
+            error=prior_retry,
+            preserve_final_reason=True,
+        )
+        if prior_retry
+        else _DeferPolicy("refresh_day")
+    )
+    try:
+        outcome = _run_locked(lease, policy, commit, verify=result.weather_ids)
     except PastChangedError:
-        return _refresh_day(lease, site, plan, elapsed, day, SharedWork())
+        return _refresh_day(lease, site, plan, elapsed, day, SharedWork(), prior_retry=prior_retry)
+    return outcome[1] if isinstance(outcome, tuple) else None
 
 
 def _refresh_days(
@@ -1369,7 +1660,7 @@ def _refresh_days(
             if refused:
                 reason = refused
                 continue
-            answer = _refresh_day(lease, site, plan, elapsed, day, shared)
+            answer = _refresh_day(lease, site, plan, elapsed, day, shared, prior_retry=retry)
             if answer is None:
                 return
             issued, reason = answer
@@ -1386,38 +1677,47 @@ def _refresh_days(
     if retry:
         _retry_refresh(lease, retry)
         return
-    with transaction.atomic():
-        if current := lease.current():
-            job, now = current
-            job.attempts = max(0, job.attempts - 1)
-            if published:
-                _end(job, SlotStatus.SUCCEEDED, now)
-            else:
-                _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")
+
+    def commit_finish(job: MethodSlotJob, now: datetime) -> None:
+        job.attempts = max(0, job.attempts - 1)
+        if published:
+            _end(job, SlotStatus.SUCCEEDED, now)
+        else:
+            _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")
+
+    _run_locked(lease, _DeferPolicy("refresh_finish"), commit_finish)
 
 
 def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
     morning = morning_reference(lease.job.slot_at)
     site = _site(lease.job, lease.facts, lease.capacity, Mode.PAID, lease.configuration)
     try:
-        pk = lease.job.plant_id
-        plan = refresh_plans(morning, lease.started_at, [pk]).get(pk, RefreshPlan(lease.started_at))
-        stamp = CheckAttempt(
-            lease.job.slot_at, lease.started_at, lease.started_at, (), (), plan.outcomes
-        )
-        if not MethodSlotJob.objects.filter(pk=lease.job.pk, lease_token=lease.token).update(
-            check_retry=stamp.record()
-        ):
-            return
-        _refresh_days(lease, site, plan, elapsed)
-    except (ComputeBudgetError, OperationalError, ValueError) as error:
-        if isinstance(error, ValueError):
-            log_failure(
-                logger, "refresh_method_inputs_failed", error, plant_id=lease.facts.plant_id
+        try:
+            pk = lease.job.plant_id
+            try:
+                plan = refresh_plans(morning, lease.started_at, [pk]).get(
+                    pk, RefreshPlan(lease.started_at)
+                )
+            except OperationalError as error:
+                if is_lock_contention(error):
+                    raise
+                raise _RefreshReadError from error
+            stamp = CheckAttempt(
+                lease.job.slot_at, lease.started_at, lease.started_at, (), (), plan.outcomes
             )
-        _retry_refresh(
-            lease, "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
-        )
+            if not _stamp_refresh(lease, stamp):
+                return
+            _refresh_days(lease, site, plan, elapsed)
+        except (ComputeBudgetError, _RefreshReadError, ValueError) as error:
+            if isinstance(error, ValueError):
+                log_failure(
+                    logger, "refresh_method_inputs_failed", error, plant_id=lease.facts.plant_id
+                )
+            _retry_refresh(
+                lease,
+                "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error",
+            )
+    except _DeliveryStoppedError:
         return
 
 
@@ -1431,6 +1731,7 @@ def deliver_method_issue(
 ) -> bool:
     """Whether this call ran the job."""
     began = monotonic() if started is None else started
+    deadline = began + TIME_LIMIT.total_seconds()
 
     def elapsed() -> float:
         return monotonic() - began
@@ -1456,7 +1757,9 @@ def deliver_method_issue(
         if is_refresh_slot(job.slot_at):
             lease = claim_unless_contended("method", job_id, partial(_claim, scope, None))
             if isinstance(lease, Lease):
-                _deliver_refresh(lease, elapsed)
+                _deliver_refresh(
+                    replace(lease, monotonic=monotonic, wait=wait, deadline=deadline), elapsed
+                )
             return isinstance(lease, Lease)
         prepared = _prepare_check(job, elapsed, wait_budget, wait)
         if isinstance(prepared, OpportunityBusy):
@@ -1468,6 +1771,10 @@ def deliver_method_issue(
         if isinstance(lease, Repeek):
             continue
         if lease:
-            _deliver(lease, prepared, elapsed)
+            _deliver(
+                replace(lease, monotonic=monotonic, wait=wait, deadline=deadline),
+                prepared,
+                elapsed,
+            )
         return lease is not None
     return False
