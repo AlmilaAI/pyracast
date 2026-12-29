@@ -396,7 +396,13 @@
         "stopQuestion": "Stop the upload?",
         "stopEffect": "Days already saved stay.",
         "samples": "Examples: in the file → to be saved",
-        "no_times": "No date and time could be read in this file. Make sure you chose your production file, with date and time as 31.12.2026 13:00."
+        "no_times": "No date and time could be read in this file. Make sure you chose your production file, with date and time as 31.12.2026 13:00.",
+        "sunrise": {
+            "title": "Daylight check",
+            "ok": "Fits daylight ({rise}–{set}).",
+            "flip": "Output outside daylight ({rise}–{set}). Try the other time choice.",
+            "shift": "Output outside daylight ({rise}–{set}). Check the file's clock."
+        }
     },
     "DataSource": {
         "forecast_time": "Forecast time",

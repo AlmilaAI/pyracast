@@ -4559,6 +4559,23 @@ export interface components {
                     /** Format: double */
                     energy_mwh: number;
                 }[];
+                daylight_sample?: {
+                    day: string;
+                    day_start: string;
+                    day_end: string;
+                    sunrise: string;
+                    sunset: string;
+                    interval_minutes: number;
+                    explicit: boolean;
+                    /** @enum {string} */
+                    base_edge: "start" | "end" | "";
+                    points: {
+                        start: string;
+                        end: string;
+                        /** Format: double */
+                        power_mw: number;
+                    }[];
+                };
                 duplicates?: number;
                 gap_intervals?: number;
                 incomplete_hours?: number;

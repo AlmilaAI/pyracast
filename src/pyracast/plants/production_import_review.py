@@ -87,6 +87,24 @@ class Sample(TypedDict):
     energy_mwh: float
 
 
+class DaylightPoint(TypedDict):
+    start: str
+    end: str
+    power_mw: float
+
+
+class DaylightSample(TypedDict):
+    day: str
+    day_start: str
+    day_end: str
+    sunrise: str
+    sunset: str
+    interval_minutes: int
+    explicit: bool
+    base_edge: Literal["start", "end", ""]
+    points: list[DaylightPoint]
+
+
 class _ReviewFacts(TypedDict, total=False):
     refusal_code: RefusalCode
     mixed_days: NamedDays
@@ -108,6 +126,7 @@ class _ReviewFacts(TypedDict, total=False):
     standing_still: int
     sensors: list[SensorSummary]
     samples: list[Sample]
+    daylight_sample: DaylightSample
     duplicates: int
     gap_intervals: int
     incomplete_hours: int

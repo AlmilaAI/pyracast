@@ -20,6 +20,8 @@ import { saveFile } from "@/lib/save-file";
 import { useExportPlant } from "@/ui/export-plant";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { SunriseTest } from "./sunrise-test";
+import type { TimestampEdge } from "./sunrise-test-model";
 
 const importsPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/";
@@ -291,6 +293,26 @@ function ReviewImport({
         value.includes("T") ? format.clock(value, job.timezone) : value;
     const set = (patch: Partial<Answers>) =>
         setAnswers((current) => ({ ...current, ...patch }));
+    const savedEdge =
+        review.timestamp_edge === "start" || review.timestamp_edge === "end"
+            ? review.timestamp_edge
+            : undefined;
+    const selectedEdge = edge ? answers.timestamp_edge : savedEdge;
+    const daylightSample = review.daylight_sample;
+    const onSelectEdge =
+        daylightSample &&
+        !daylightSample.explicit &&
+        write &&
+        (edge || (savedEdge && !questions.length))
+            ? (next: TimestampEdge) =>
+                  edge
+                      ? set({ timestamp_edge: next })
+                      : next !== savedEdge &&
+                        submit({
+                            review_version: job.review_version,
+                            timestamp_edge: next,
+                        })
+            : undefined;
     return (
         <section aria-label={t("heading")} className="import-review">
             <h3 tabIndex={-1}>{t("heading")}</h3>
@@ -342,6 +364,15 @@ function ReviewImport({
                     {t(key, timeShift(review, format))}
                 </p>
             ))}
+            {daylightSample && (
+                <SunriseTest
+                    sample={daylightSample}
+                    job={job}
+                    edge={selectedEdge}
+                    disabled={locked}
+                    onSelect={onSelectEdge}
+                />
+            )}
             <dl className="import-counts">
                 {counts.map((key) => {
                     const value =
