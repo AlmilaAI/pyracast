@@ -608,6 +608,9 @@ export function Outages({
                                           open_loss_confirmed_on: null,
                                           open_loss_stations_back: [],
                                           open_loss_reopened_from: null,
+                                          acknowledgement_status:
+                                              "pending" as const,
+                                          acknowledgement: null,
                                       },
                                   ]
                                 : [];

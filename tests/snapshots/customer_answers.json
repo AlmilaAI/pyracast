@@ -2829,6 +2829,8 @@
           "proposal_unavailable_reason": "admin_edits_directly",
           "results": [
             {
+              "acknowledgement": null,
+              "acknowledgement_status": "pending",
               "available_dc_mw": null,
               "created_at": "2026-11-09T13:00:00Z",
               "declared_configuration_id": 1,
@@ -6960,6 +6962,8 @@
           "proposal_unavailable_reason": null,
           "results": [
             {
+              "acknowledgement": null,
+              "acknowledgement_status": "pending",
               "available_dc_mw": null,
               "created_at": "2026-11-09T13:00:00Z",
               "declared_configuration_id": 1,

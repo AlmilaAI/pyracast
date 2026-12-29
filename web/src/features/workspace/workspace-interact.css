@@ -313,6 +313,17 @@
     background: var(--amber-65);
     color: var(--amber-755);
 }
+.outage-receipt-line {
+    margin: var(--space-1) 0;
+    font-variant-numeric: tabular-nums;
+}
+.outage-receipt-line[data-outage-receipt-status="acknowledged"] {
+    color: var(--teal-824);
+}
+.outage-receipt-line[data-outage-receipt-status="stale"] {
+    color: var(--amber-755);
+    font-weight: 600;
+}
 .pyra-sheet-actions .button {
     min-height: 48px;
 }

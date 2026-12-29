@@ -512,6 +512,8 @@ export function OutageReceiptSheet({
                             revision: expectedRevision,
                             ack: refreshed.results[0],
                         });
+                        queueMicrotask(() => ackBannerRef.current?.focus());
+                        onReload?.();
                     }
                 } catch {
                     // Keep uncertain state so sharing stays blocked until resolved.
@@ -695,6 +697,7 @@ export function OutageReceiptSheet({
                         )}
 
                         <p className="fine">{t("boundaryNote")}</p>
+                        <p className="fine">{t("selfAckNote")}</p>
 
                         <ReceiptHistoryList
                             entries={serverHistory}

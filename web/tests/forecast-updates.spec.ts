@@ -881,6 +881,8 @@ test.describe("Forecast update copy and offline contracts", () => {
             pending_return_request_id: null,
             created_at: "2026-09-16T06:00:00Z",
             updated_at: "2026-09-16T06:00:00Z",
+            acknowledgement_status: "pending",
+            acknowledgement: null,
         };
         const fullOutage: OutageItem = {
             ...existingOutage,

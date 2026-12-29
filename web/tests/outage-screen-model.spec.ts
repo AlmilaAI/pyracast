@@ -53,6 +53,8 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         open_loss_confirmed_on: null,
         open_loss_stations_back: [],
         open_loss_reopened_from: null,
+        acknowledgement_status: "pending",
+        acknowledgement: null,
         ...fields,
     };
 }

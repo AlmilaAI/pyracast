@@ -1,0 +1,88 @@
+.pending-outages {
+    margin-bottom: var(--space-4);
+}
+
+.pending-outages-loading {
+    padding-block: var(--space-3);
+}
+
+.pending-outages-loading p {
+    margin: 0;
+}
+
+.pending-outages-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+}
+
+.pending-outages-title {
+    margin: 0;
+    font-size: 16px;
+}
+
+.pending-outages-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--line);
+}
+
+.pending-outages-list li {
+    border-bottom: 1px solid var(--line);
+}
+
+.pending-outage-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1-5) var(--space-3);
+    min-height: 44px;
+    padding: var(--space-2) var(--space-1);
+    color: inherit;
+    text-decoration: none;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
+.pending-outage-row:hover {
+    background: var(--neutral-53);
+}
+
+.pending-outage-row:focus-visible {
+    outline: 2px solid var(--teal-753);
+    outline-offset: -2px;
+    border-radius: 6px;
+}
+
+.pending-outage-main {
+    min-width: 0;
+}
+
+.pending-outage-day {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.pending-outage-status {
+    flex: 0 0 auto;
+    font-size: 13px;
+}
+
+.pending-outage-stale {
+    color: var(--amber-755);
+}
+
+.pending-outage-pending {
+    color: var(--ink);
+}
+
+.pending-outages-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+}
