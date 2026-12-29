@@ -102,6 +102,30 @@ def pending_invitation(token: str, email: str) -> WorkspaceInvitation:
     return invitation
 
 
+def lock_pending_invitation(
+    invitation_id: int, token_digest: str, email: str
+) -> WorkspaceInvitation:
+    tenant_id = (
+        WorkspaceInvitation.objects.filter(pk=invitation_id)
+        .values_list("tenant_id", flat=True)
+        .first()
+    )
+    if tenant_id is None:
+        raise DomainError(ErrorCode.INVITATION_UNAVAILABLE)
+    Tenant.objects.select_for_update(no_key=True).filter(pk=tenant_id).first()
+    invitation = (
+        WorkspaceInvitation.objects.select_for_update(no_key=True).filter(pk=invitation_id).first()
+    )
+    if (
+        invitation is None
+        or invitation.token_hash != token_digest
+        or invitation.email.strip().lower() != email.strip().lower()
+        or invitation.state_at(timezone.now()) != InvitationState.PENDING
+    ):
+        raise DomainError(ErrorCode.INVITATION_UNAVAILABLE)
+    return invitation
+
+
 def workspace_invitations(tenant_id: int) -> QuerySet[WorkspaceInvitation]:
     return (
         WorkspaceInvitation.objects.filter(tenant_id=tenant_id)

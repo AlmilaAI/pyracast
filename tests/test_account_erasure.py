@@ -85,7 +85,7 @@ from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocationChangeRequest
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
-from tests.support.auth_lifecycle import submit
+from tests.support.auth_lifecycle import mailed_code, submit
 from tests.support.change_request_boundaries import make_request_case, production_request
 from tests.support.company_registration import signup
 from tests.support.concurrency import (
@@ -98,7 +98,13 @@ from tests.support.concurrency import (
 from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.notifications import SLOT, member_set, prepare_without_wait
 from tests.support.plant_operations import make_plant, record_answered_partial_loss
-from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
+from tests.support.social_accounts import (
+    PROVIDERS,
+    begin,
+    complete,
+    registration_id,
+    serve_provider_profile,
+)
 from tests.support.workspaces import administered_workspace, signed_in
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -1842,14 +1848,27 @@ def test_a_later_sign_up_and_provider_sign_in_never_reach_the_erased_account(
         )
         client = Client()
         pending = complete(client, begin(client))
+        reg_id = registration_id(client)
         provider_signup = submit(
-            client, "auth/provider/signup", {"email": SECONDARY, "company_name": "Provider Solar"}
+            client,
+            "auth/provider/signup",
+            {"email": SECONDARY, "company_name": "Provider Solar", "registration_id": reg_id},
+        )
+        assert not SocialAccount.objects.filter(provider="google", uid=PROVIDER_UID).exists()
+        verified = submit(
+            client, "auth/email/verify", {"key": mailed_code(), "registration_id": reg_id}
         )
 
-    assert (signed_up.status_code, pending.status_code, provider_signup.status_code) == (
+    assert (
+        signed_up.status_code,
+        pending.status_code,
+        provider_signup.status_code,
+        verified.status_code,
+    ) == (
         401,
         401,
         401,
+        200,
     )
     later = User.objects.get(email__iexact=PRIMARY)
     provider_user = SocialAccount.objects.get(provider="google", uid=PROVIDER_UID).user

@@ -69,6 +69,7 @@ from tests.support.social_accounts import (
     PROVIDERS,
     begin,
     complete,
+    registration_id,
     serve_provider_profile,
 )
 
@@ -634,10 +635,13 @@ def test_a_pending_provider_signup_dies_when_its_identity_is_connected_elsewhere
     provider: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = pending_provider_signup(monkeypatch, provider)
+    reg_id = registration_id(client)
     connected_elsewhere(provider)
     expected = answer(submit(browser(), "auth/provider/signup", provider_details(provider)))
 
-    response = submit(client, "auth/provider/signup", provider_details(provider))
+    response = submit(
+        client, "auth/provider/signup", provider_details(provider) | {"registration_id": reg_id}
+    )
 
     assert answer(response) == expected
     deliver_mail()
@@ -646,25 +650,61 @@ def test_a_pending_provider_signup_dies_when_its_identity_is_connected_elsewhere
     assert session_user(client) is None
 
 
-@pytest.mark.parametrize("provider", ["google", "microsoft"])
 def test_a_provider_signup_answers_like_nothing_pending_when_its_identity_is_connected_during_it(
-    provider: str, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = pending_provider_signup(monkeypatch, provider)
-    expected = answer(submit(browser(), "auth/provider/signup", provider_details(provider)))
+    client = pending_provider_signup(monkeypatch, "google")
+    reg_id = registration_id(client)
+    expected = answer(submit(browser(), "auth/provider/signup", provider_details("google")))
     save = SignupInput.save
 
     def connected_meanwhile(self: SignupInput, request: Any) -> Any:
-        elsewhere(lambda: connected_elsewhere(provider))
+        elsewhere(lambda: connected_elsewhere("google"))
         return save(self, request)
 
     monkeypatch.setattr(SignupInput, "save", connected_meanwhile)
 
-    response = submit(client, "auth/provider/signup", provider_details(provider))
+    response = submit(
+        client, "auth/provider/signup", provider_details("google") | {"registration_id": reg_id}
+    )
 
     assert answer(response) == expected
     deliver_mail()
     assert mail.outbox == []
+    assert list(User.objects.values_list("username", flat=True)) == ["other"]
+    assert session_user(client) is None
+
+
+def test_a_deferred_provider_signup_answers_like_nothing_pending_when_connected_during_verify(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = pending_provider_signup(monkeypatch, "microsoft")
+    reg_id = registration_id(client)
+    assert (
+        submit(
+            client,
+            "auth/provider/signup",
+            provider_details("microsoft") | {"registration_id": reg_id},
+        ).status_code
+        == 401
+    )
+    code = mailed_code()
+    expected = answer(submit(browser(), "auth/email/verify", {"key": code}))
+    create = SocialAccount.objects.create
+    triggered = False
+
+    def connected_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        nonlocal triggered
+        if not triggered:
+            triggered = True
+            elsewhere(lambda: connected_elsewhere("microsoft"))
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(SocialAccount.objects, "create", connected_meanwhile)
+
+    response = submit(client, "auth/email/verify", {"key": code, "registration_id": reg_id})
+
+    assert answer(response) == expected
     assert list(User.objects.values_list("username", flat=True)) == ["other"]
     assert session_user(client) is None
 
@@ -673,6 +713,7 @@ def test_a_provider_signup_answers_like_nothing_pending_when_its_address_is_veri
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = pending_provider_signup(monkeypatch, "google")
+    reg_id = registration_id(client)
     details = provider_details("google")
     expected = answer(submit(browser(), "auth/provider/signup", details))
 
@@ -683,7 +724,7 @@ def test_a_provider_signup_answers_like_nothing_pending_when_its_address_is_veri
         monkeypatch, account_utils, "cleanup_email_addresses", verify_elsewhere, after=True
     )
 
-    response = submit(client, "auth/provider/signup", details)
+    response = submit(client, "auth/provider/signup", details | {"registration_id": reg_id})
     committed = committed_first(changes)
 
     assert answer(response) == expected

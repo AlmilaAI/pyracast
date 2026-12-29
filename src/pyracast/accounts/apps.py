@@ -13,3 +13,7 @@ class AccountsConfig(AppConfig):
         connect_security_events()
         connect_session_lifecycle()
         connect_identity_recovery()
+
+        from pyracast.accounts.provider_signup import connect_deferred_signup_cleanup
+
+        connect_deferred_signup_cleanup()

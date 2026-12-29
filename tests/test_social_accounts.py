@@ -46,6 +46,7 @@ from tests.support.social_accounts import (
     callback,
     complete,
     provider_destination,
+    registration_id,
     serve_provider_profile,
 )
 from tests.support.workspaces import invitation_token
@@ -172,20 +173,42 @@ def test_provider_signup_creates_workspace_atomically(
         client.post(AUTH + "auth/provider/signup", {}, content_type="application/json").status_code
         == 403
     )
-    prefill = client.get(AUTH + "auth/provider/signup").json()["data"]
+    prefill_response = client.get(AUTH + "auth/provider/signup").json()
+    prefill = prefill_response["data"]
+    reg_id = prefill_response["meta"]["registration_id"]
     assert prefill["email"][0]["email"] == (
         oauth_profile["email"] if provider == "google" else oauth_profile["mail"]
     )
-    invalid = submit(client, "auth/provider/signup", {"email": prefill["email"][0]["email"]})
+    invalid = submit(
+        client,
+        "auth/provider/signup",
+        {"email": prefill["email"][0]["email"], "registration_id": reg_id},
+    )
     assert invalid.status_code == 400
     assert not User.objects.exists()
     client.cookies["pyracast_language"] = "tr"
     result = submit(
         client,
         "auth/provider/signup",
-        {"email": prefill["email"][0]["email"], "company_name": "Social Solar"},
+        {
+            "email": prefill["email"][0]["email"],
+            "company_name": "Social Solar",
+            "registration_id": reg_id,
+        },
     )
     assert result.status_code == (200 if provider == "google" else 401)
+    if provider == "microsoft":
+        assert not User.objects.exists()
+        assert not EmailAddress.objects.exists()
+        assert not SocialAccount.objects.exists()
+        assert not Membership.objects.exists()
+        assert not TermsAcceptance.objects.exists()
+        assert (
+            submit(
+                client, "auth/email/verify", {"key": mailed_code(), "registration_id": reg_id}
+            ).status_code
+            == 200
+        )
     user = User.objects.get()
     acceptance = TermsAcceptance.objects.get(account=user)
     assert (acceptance.version, acceptance.way) == (TERMS_VERSION, "signup")
@@ -196,9 +219,7 @@ def test_provider_signup_creates_workspace_atomically(
     assert Membership.objects.get(user=user).role == WorkspaceRole.ADMIN
     assert not SocialToken.objects.exists()
     assert SocialAccount.objects.get(user=user).provider == provider
-    if provider == "microsoft":
-        assert not EmailAddress.objects.get(user=user).verified
-        assert submit(client, "auth/email/verify", {"key": mailed_code()}).status_code == 200
+    assert EmailAddress.objects.get(user=user).verified
     assert client.get("/api/session/").json()["user"]["id"] == user.pk
     assert client.get(AUTH + "account/providers").json()["data"][0]["display"] == user.email
 
@@ -228,7 +249,13 @@ def test_provider_never_connects_by_matching_email(oauth_profile: dict[str, Any]
     client = Client()
     complete(client, begin(client))
     response = submit(
-        client, "auth/provider/signup", {"email": user.email, "company_name": "Other"}
+        client,
+        "auth/provider/signup",
+        {
+            "email": user.email,
+            "company_name": "Other",
+            "registration_id": registration_id(client),
+        },
     )
     assert response.status_code in {400, 401}
     assert not SocialAccount.objects.exists()
@@ -284,7 +311,11 @@ def test_last_enabled_provider_cannot_be_removed(oauth_profile: dict[str, Any]) 
         submit(
             client,
             "auth/provider/signup",
-            {"email": oauth_profile["email"], "company_name": "Solar"},
+            {
+                "email": oauth_profile["email"],
+                "company_name": "Solar",
+                "registration_id": registration_id(client),
+            },
         ).status_code
         == 200
     )
@@ -526,7 +557,14 @@ def test_social_signup_has_same_rate_limit_as_password_signup(
     complete(client, begin(client))
     with override_settings(ACCOUNT_RATE_LIMITS={"signup": "1/h/ip"}):
         assert submit(client, "auth/signup", {}).status_code == 400
-        assert submit(client, "auth/provider/signup", {}).status_code == 429
+        assert (
+            submit(
+                client,
+                "auth/provider/signup",
+                {"registration_id": registration_id(client)},
+            ).status_code
+            == 429
+        )
         assert not User.objects.exists()
 
 
@@ -540,7 +578,11 @@ def test_a_social_signup_may_reuse_an_existing_workspace_name(
     response = submit(
         client,
         "auth/provider/signup",
-        {"email": oauth_profile["email"], "company_name": "Existing Solar"},
+        {
+            "email": oauth_profile["email"],
+            "company_name": "Existing Solar",
+            "registration_id": registration_id(client),
+        },
     )
 
     assert response.status_code == 200
@@ -554,6 +596,7 @@ def test_a_refused_social_signup_rolls_back_identity_and_preserves_pending_signu
 ) -> None:
     client = Client()
     complete(client, begin(client))
+    reg_id = registration_id(client)
     save = SignupInput.save
 
     def refused(self: SignupInput, request: HttpRequest) -> User:
@@ -564,7 +607,11 @@ def test_a_refused_social_signup_rolls_back_identity_and_preserves_pending_signu
     response = submit(
         client,
         "auth/provider/signup",
-        {"email": oauth_profile["email"], "company_name": "Refused Solar"},
+        {
+            "email": oauth_profile["email"],
+            "company_name": "Refused Solar",
+            "registration_id": reg_id,
+        },
     )
     assert response.status_code == 400
     assert not User.objects.exists()
@@ -576,7 +623,11 @@ def test_a_refused_social_signup_rolls_back_identity_and_preserves_pending_signu
         submit(
             client,
             "auth/provider/signup",
-            {"email": oauth_profile["email"], "company_name": "Fresh Solar"},
+            {
+                "email": oauth_profile["email"],
+                "company_name": "Fresh Solar",
+                "registration_id": reg_id,
+            },
         ).status_code
         == 200
     )
@@ -587,6 +638,7 @@ def test_unrelated_signup_database_failure_is_not_misreported(
 ) -> None:
     client = Client()
     complete(client, begin(client))
+    reg_id = registration_id(client)
 
     def failed_save(self: SignupInput, request: HttpRequest) -> User:
         raise IntegrityError("unrelated database failure")
@@ -596,7 +648,7 @@ def test_unrelated_signup_database_failure_is_not_misreported(
         submit(
             client,
             "auth/provider/signup",
-            {"email": oauth_profile["email"], "company_name": "Solar"},
+            {"email": oauth_profile["email"], "company_name": "Solar", "registration_id": reg_id},
         )
     assert not User.objects.exists()
 
@@ -928,17 +980,26 @@ def test_social_signup_with_invitation_requires_explicit_acceptance(
     invitation = invitation_token()
     client = Client(enforce_csrf_checks=True)
     complete(client, begin(client))
+    reg_id = registration_id(client)
     invalid = submit(
         client,
         "auth/provider/signup",
-        {"email": oauth_profile["email"], "invitation_token": "invalid-token"},
+        {
+            "email": oauth_profile["email"],
+            "invitation_token": "invalid-token",
+            "registration_id": reg_id,
+        },
     )
     assert invalid.status_code == 400
     assert User.objects.count() == 1
     response = submit(
         client,
         "auth/provider/signup",
-        {"email": oauth_profile["email"], "invitation_token": invitation},
+        {
+            "email": oauth_profile["email"],
+            "invitation_token": invitation,
+            "registration_id": reg_id,
+        },
     )
     assert response.status_code == 200
     invited = User.objects.get(email=oauth_profile["email"])

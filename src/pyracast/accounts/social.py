@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any, cast
 
 from allauth.account import signals as account_signals
@@ -28,6 +29,22 @@ from pyracast.db import violated_constraint
 
 # Django's generated name for allauth's unique provider and uid.
 IDENTITY_CONSTRAINT = "socialaccount_socialaccount_provider_uid_fc810c6e_uniq"
+
+
+def authoritative_provider_email(provider: str, email: str, profile: Mapping[str, Any]) -> bool:
+    return provider == "google" and (
+        email.strip().lower().endswith("@gmail.com") or bool(profile.get("hd"))
+    )
+
+
+def is_vouched_provider_email(sociallogin: SocialLogin, typed_email: str) -> bool:
+    if sociallogin.account.provider != "google":
+        return False
+    normalized = typed_email.strip().lower()
+    return any(
+        address.verified and address.email.strip().lower() == normalized
+        for address in sociallogin.email_addresses
+    )
 
 
 def unbind_unproven_identities(*, request: HttpRequest, user: User, **_kwargs: Any) -> None:
@@ -185,10 +202,9 @@ class SocialAccountAdapter(DefaultSocialAccountAdapter):
         provider = sociallogin.account.provider
         profile = sociallogin.account.extra_data
         for address in sociallogin.email_addresses:
-            authoritative_google_email = provider == "google" and (
-                address.email.lower().endswith("@gmail.com") or bool(profile.get("hd"))
+            address.verified = address.verified and authoritative_provider_email(
+                provider, address.email, profile
             )
-            address.verified = address.verified and authoritative_google_email
         sociallogin.account.extra_data = {
             "email": profile.get("email")
             or profile.get("mail")

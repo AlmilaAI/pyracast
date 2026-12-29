@@ -404,6 +404,7 @@ ALLOWED_SECRETS_CALLS: frozenset[tuple[str, str, str]] = frozenset(
         ("accounts/adapters.py", "AccountAdapter.generate_unique_username", "token_hex"),
         ("accounts/feed_tokens.py", "issue_feed_secret", "token_urlsafe"),
         ("accounts/invitations.py", "compose_invitation", "token_urlsafe"),
+        ("accounts/provider_signup.py", "issue_registration_id", "token_urlsafe"),
         ("accounts/session_tag.py", "issue_tag", "token_urlsafe"),
         ("outreach/refusals.py", "issue_token", "token_urlsafe"),
     }

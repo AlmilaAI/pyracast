@@ -31,6 +31,7 @@ from tests.support.social_accounts import (
     begin,
     complete,
     provider_destination,
+    registration_id,
     serve_provider_profile,
 )
 
@@ -68,17 +69,28 @@ def test_a_provider_signup_with_another_address_stores_and_verifies_only_that_ad
     provider: str,
 ) -> None:
     client = pending_signup(provider)
+    reg_id = registration_id(client)
 
     response = submit(
-        client, "auth/provider/signup", {"email": "typed@example.com", "company_name": "Solar"}
+        client,
+        "auth/provider/signup",
+        {"email": "typed@example.com", "company_name": "Solar", "registration_id": reg_id},
     )
 
     assert response.status_code == 401
+    assert not User.objects.exists()
+    assert not EmailAddress.objects.exists()
+    assert not SocialAccount.objects.exists()
+    assert sent() == [("account/email/email_confirmation_signup", ["typed@example.com"])]
+    assert (
+        submit(
+            client, "auth/email/verify", {"key": mailed_code(), "registration_id": reg_id}
+        ).status_code
+        == 200
+    )
     user = User.objects.get()
     rows = EmailAddress.objects.filter(user=user).values_list("email", "primary", "verified")
-    assert list(rows) == [("typed@example.com", True, False)]
-    assert sent() == [("account/email/email_confirmation_signup", ["typed@example.com"])]
-    assert submit(client, "auth/email/verify", {"key": mailed_code()}).status_code == 200
+    assert list(rows) == [("typed@example.com", True, True)]
     assert session_user(client) == user.pk
 
 
@@ -91,7 +103,11 @@ def test_a_provider_signup_answers_alike_whether_or_not_the_typed_address_has_an
         for typed in (f"{provider}-new@example.com", known):
             profile["sub"] = profile["id"] = f"identity-for-{typed}"
             client = pending_signup(provider)
-            details = {"email": typed, "company_name": "Solar"}
+            details = {
+                "email": typed,
+                "company_name": "Solar",
+                "registration_id": registration_id(client),
+            }
             answers.append(answer(submit(client, "auth/provider/signup", details)))
 
     assert answers[0][0] == 401
@@ -103,11 +119,14 @@ def test_a_provider_signup_that_meets_the_address_mail_limit_records_one_throttl
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = pending_signup("microsoft")
+    reg_id = registration_id(client)
     assert consume_email_verification_rate_limit(RequestFactory().post("/"), "typed@example.com")
     events = capture_security_events(caplog, monkeypatch)
 
     response = submit(
-        client, "auth/provider/signup", {"email": "typed@example.com", "company_name": "Solar"}
+        client,
+        "auth/provider/signup",
+        {"email": "typed@example.com", "company_name": "Solar", "registration_id": reg_id},
     )
 
     throttled = [
@@ -135,9 +154,13 @@ def test_a_password_reset_of_a_never_used_account_unbinds_its_provider_identitie
     profile: dict[str, Any],
 ) -> None:
     profile["mail"] = "victim@example.com"
-    claimant = pending_signup("microsoft")
-    details = {"email": "victim@example.com", "company_name": "Solar"}
-    assert submit(claimant, "auth/provider/signup", details).status_code == 401
+    never_used = account("victim", verified=False)
+    SocialAccount.objects.create(
+        user=never_used,
+        provider="microsoft",
+        uid=profile["id"],
+        extra_data={"email": "victim@example.com"},
+    )
     victim = browser()
     request = {"email": "victim@example.com"}
     assert submit(victim, "auth/password/request", request).status_code == 401

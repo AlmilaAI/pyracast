@@ -39,6 +39,7 @@ from tests.support.social_accounts import (
     PROVIDERS,
     begin,
     complete,
+    registration_id,
     serve_provider_profile,
 )
 from tests.support.step_up import forget_authority, holds_current_authority, signed_in, with_proof
@@ -95,8 +96,30 @@ def by_provider_signup(monkeypatch: pytest.MonkeyPatch, _now: float) -> tuple[Cl
     profile = serve_provider_profile(monkeypatch)
     client = browser()
     complete(client, begin(client))
-    details = {"email": profile["email"], "company_name": "Solar"}
+    details = {
+        "email": profile["email"],
+        "company_name": "Solar",
+        "registration_id": registration_id(client),
+    }
     assert submit(client, "auth/provider/signup", details).status_code == 200
+    return client, User.objects.get()
+
+
+def by_deferred_provider_signup(
+    monkeypatch: pytest.MonkeyPatch, _now: float
+) -> tuple[Client, User]:
+    serve_provider_profile(monkeypatch)
+    client = browser()
+    complete(client, begin(client, "microsoft"), "microsoft")
+    reg_id = registration_id(client)
+    details = {"email": "solar@example.com", "company_name": "Solar", "registration_id": reg_id}
+    assert submit(client, "auth/provider/signup", details).status_code == 401
+    assert (
+        submit(
+            client, "auth/email/verify", {"key": mailed_code(), "registration_id": reg_id}
+        ).status_code
+        == 200
+    )
     return client, User.objects.get()
 
 
@@ -112,6 +135,7 @@ SIGN_INS: dict[str, SignIn] = {
     "second-factor": by_second_factor,
     "provider": by_provider,
     "provider-signup": by_provider_signup,
+    "deferred-provider-signup": by_deferred_provider_signup,
     "signup-verification": by_signup_verification,
 }
 

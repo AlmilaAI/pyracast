@@ -1,6 +1,8 @@
 import json
 from typing import Any, cast
 
+from allauth.account import signals as account_signals
+from allauth.account.adapter import get_adapter as get_account_adapter
 from allauth.account.internal.flows.email_verification import login_on_verification
 from allauth.account.internal.flows.email_verification_by_code import (
     EMAIL_VERIFICATION_CODE_SESSION_KEY,
@@ -16,10 +18,12 @@ from allauth.account.internal.flows.reauthenticate_by_code import (
 from allauth.account.internal.stagekit import LOGIN_SESSION_KEY
 from allauth.account.models import EmailAddress
 from allauth.core import ratelimit
+from allauth.core.internal.cryptokit import compare_user_code
 from allauth.headless.account import views
 from allauth.headless.account.inputs import AddEmailInput as AllauthAddEmailInput
 from allauth.headless.base.response import AuthenticationResponse, ConflictResponse
 from allauth.headless.base.views import APIView
+from allauth.headless.internal.restkit import inputs as restkit_inputs
 from allauth.headless.internal.restkit.response import ErrorResponse
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ObjectNotUpdated
@@ -41,11 +45,25 @@ from pyracast.accounts.processes import (
     match_account_reads,
     require_authority,
 )
+from pyracast.accounts.provider_signup import (
+    REGISTRATION_ID_FIELD,
+    DeferredSignupUnavailableError,
+    abort_deferred_provider_signup,
+    active_deferred_provider_signup,
+    active_registration_id,
+    complete_deferred_provider_signup,
+    has_deferred_provider_signup_marker,
+    matches_deferred_provider_signup,
+    resend_deferred_provider_signup,
+    with_registration_id,
+)
 from pyracast.accounts.security import Factor, strongest_factor
 from pyracast.accounts.session_cookie import persist
+from pyracast.accounts.social import IDENTITY_CONSTRAINT
 from pyracast.accounts.step_up import StepUpAnswers, StrongestFactor, require_recent_mfa
 from pyracast.api.email_verification import complete_email_verification
 from pyracast.db import violated_constraint
+from pyracast.errors import DomainError, ErrorCode
 
 COMPLETION_FAILURES = (
     AuthorityChangedError,
@@ -56,15 +74,30 @@ COMPLETION_FAILURES = (
 )
 # The second name is the one Django generated for allauth's unique (user, email).
 STALE_CONSTRAINTS = {"unique_verified_email", "account_emailaddress_user_id_email_987c8728_uniq"}
+DEFERRED_COMPLETION_CONSTRAINTS = STALE_CONSTRAINTS | {IDENTITY_CONSTRAINT}
 
 
-def failed_completion(error: Exception) -> bool:
+def failed_completion(error: Exception, *, constraints: set[str] = STALE_CONSTRAINTS) -> bool:
     if isinstance(error, IntegrityError):
-        return violated_constraint(error) in STALE_CONSTRAINTS
+        return violated_constraint(error) in constraints
     # Only a deadlock answers 409; a lock timeout reaches handler500, which answers 503 busy.
     if isinstance(error, OperationalError):
         return isinstance(error.__cause__, DeadlockDetected)
     return True
+
+
+class DeferredVerifyEmailInput(Input):
+    key = restkit_inputs.CharField()
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.process = kwargs.pop("process", None)
+        super().__init__(*args, **kwargs)
+
+    def clean_key(self) -> str:
+        key = str(self.cleaned_data["key"])
+        if self.process is None or not compare_user_code(actual=key, expected=self.process.code):
+            raise get_account_adapter().validation_error("incorrect_code")
+        return key
 
 
 def claim(address: EmailAddress) -> None:
@@ -137,6 +170,10 @@ class ResumesSteps(APIView):
 class SessionView(ResumesSteps, views.SessionView):
     resumed = (LOGIN_SESSION_KEY, PASSWORD_RESET_VERIFICATION_SESSION_KEY)
 
+    def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        response = super().get(request, *args, **kwargs)
+        return with_registration_id(response, active_registration_id(request))
+
 
 class ResetPasswordView(ResumesSteps, views.ResetPasswordView):
     resumed = (PASSWORD_RESET_VERIFICATION_SESSION_KEY,)
@@ -158,9 +195,72 @@ class ResetPasswordView(ResumesSteps, views.ResetPasswordView):
 
 class VerifyEmailView(ResumesSteps, StepUpAnswers, views.VerifyEmailView):
     resumed = (LOGIN_SESSION_KEY, EMAIL_VERIFICATION_CODE_SESSION_KEY)
+    deferred_signup: bool = False
+
+    def handle(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        self.deferred_signup = False
+        if has_deferred_provider_signup_marker(request):
+            if active_deferred_provider_signup(request) is None:
+                abort_deferred_provider_signup(request)
+                return ConflictResponse(request)
+            self.deferred_signup = True
+        data = self._parse_json(request)
+        if self.deferred_signup:
+            if not isinstance(data, dict) or not matches_deferred_provider_signup(
+                request, data.get(REGISTRATION_ID_FIELD)
+            ):
+                return ConflictResponse(request)
+        elif isinstance(data, dict) and REGISTRATION_ID_FIELD in data:
+            return ConflictResponse(request)
+        return super().handle(request, *args, **kwargs)
+
+    def get_input_class(self) -> type[Input] | None:
+        if self.deferred_signup:
+            return DeferredVerifyEmailInput
+        return super().get_input_class()
+
+    def handle_invalid_input(self, input: Any) -> ErrorResponse:
+        if (
+            self.deferred_signup
+            and self.process is not None
+            and (deferred := active_deferred_provider_signup(self.request)) is not None
+        ):
+            failed = int(self.process.state.get("failed_attempts", 0)) + 1
+            account_signals.email_verification_code_rejected.send(
+                sender=EmailVerificationProcess,
+                request=self.request,
+                user=None,
+                last_attempt=failed >= self.process.max_attempts,
+                provider=deferred.provider,
+            )
+        return super().handle_invalid_input(input)
+
+    def _complete_deferred(
+        self, request: HttpRequest, process: EmailVerificationProcess
+    ) -> HttpResponse:
+        try:
+            with transaction.atomic():
+                response = complete_deferred_provider_signup(request, process)
+                persist(request)
+        except DeferredSignupUnavailableError:
+            abort_deferred_provider_signup(request)
+            return ConflictResponse(request)
+        except DomainError as error:
+            if error.code != ErrorCode.INVITATION_UNAVAILABLE:
+                raise
+            abort_deferred_provider_signup(request)
+            return ConflictResponse(request)
+        except COMPLETION_FAILURES as error:
+            if not failed_completion(error, constraints=DEFERRED_COMPLETION_CONSTRAINTS):
+                raise
+            abort_deferred_provider_signup(request)
+            return ConflictResponse(request)
+        return AuthenticationResponse.from_response(request, response)
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         process = cast(EmailVerificationProcess, self.process)
+        if self.deferred_signup:
+            return self._complete_deferred(request, process)
         try:
             with transaction.atomic():
                 if process.email_address.pk:
@@ -183,6 +283,20 @@ class VerifyEmailView(ResumesSteps, StepUpAnswers, views.VerifyEmailView):
 
 class ResendEmailVerificationCodeView(views.ResendEmailVerificationCodeView):
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        is_deferred = has_deferred_provider_signup_marker(request)
+        data = self._parse_json(request) if request.body else None
+        if is_deferred:
+            if active_deferred_provider_signup(request) is None:
+                abort_deferred_provider_signup(request)
+                return ConflictResponse(request)
+            if not isinstance(data, dict) or not matches_deferred_provider_signup(
+                request, data.get(REGISTRATION_ID_FIELD)
+            ):
+                return ConflictResponse(request)
+            with transaction.atomic():
+                return resend_deferred_provider_signup(request)
+        if isinstance(data, dict) and REGISTRATION_ID_FIELD in data:
+            return ConflictResponse(request)
         try:
             with transaction.atomic():
                 response = super().post(request, *args, **kwargs)

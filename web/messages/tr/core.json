@@ -44,6 +44,7 @@
         "resendIn": "{seconds} sn sonra kodu tekrar gönder",
         "resendWait": "Yeni bir kod istemeden önce bir dakika bekleyin.",
         "resendLimit": "Daha fazla kod gönderilemez. Yeni bir kod almak için şifrenizi sıfırlayın.",
+        "resendLimitRestart": "Daha fazla kod gönderilemez. Giriş ekranından baştan başlayın.",
         "tooManyAttempts": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin veya şifrenizi sıfırlayın.",
         "tooManyRequests": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
         "codeRequested": "Yeni kod için e-postanızı kontrol edin.",
@@ -76,6 +77,7 @@
         "ended": {
             "title": "Bu adım sona erdi",
             "code": "Bu kod artık geçerli değil. Yeni bir kod almak için baştan başlayın, sonra Şifremi unuttum seçeneğini kullanın.",
+            "providerCode": "Bu kod artık geçerli değil. Giriş ekranından baştan başlayın.",
             "step": "Bu adım artık tamamlanamaz. Giriş ekranından baştan başlayın.",
             "action": "Baştan başla"
         },

@@ -7,6 +7,7 @@ from django.http import HttpRequest
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.invitations import pending_invitation
+from pyracast.accounts.models import WorkspaceInvitation
 from pyracast.accounts.operations import register_account
 
 WORKSPACE_NAME_MAX_LENGTH = 200
@@ -33,6 +34,7 @@ def workspace_name(value: str) -> str:
 class AccountSignupForm(forms.Form):
     company_name = forms.CharField(max_length=WORKSPACE_NAME_MAX_LENGTH, required=False)
     invitation_token = forms.CharField(max_length=128, required=False)
+    validated_invitation: WorkspaceInvitation | None = None
 
     def clean_company_name(self) -> str:
         if str(self.data.get("invitation_token") or "").strip():
@@ -41,9 +43,10 @@ class AccountSignupForm(forms.Form):
 
     def clean(self) -> dict[str, object]:
         data = super().clean() or {}
+        self.validated_invitation = None
         token = data.get("invitation_token")
         if token:
-            pending_invitation(str(token), str(data.get("email", "")))
+            self.validated_invitation = pending_invitation(str(token), str(data.get("email", "")))
         elif not data.get("company_name") and "company_name" not in self.errors:
             self.add_error("company_name", WORKSPACE_NAME_REQUIRED)
         return data

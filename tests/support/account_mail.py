@@ -698,27 +698,7 @@ EXPECTED: tuple[Expect, ...] = (
         NoMail(409, "a signed-in session starts no provider sign-up"),
         states=SIGNED,
     ),
-    expect("provider-signup", Mail(SIGNUP_CODE, "target", "request", 401), targets={"unknown"}),
-    expect(
-        "provider-signup",
-        Mail(EXISTS, "target", "request", 401),
-        targets={"own-primary"},
-        shapes=UNVERIFIED_SHAPES,
-    ),
-    expect(
-        "provider-signup",
-        Mail(EXISTS, "target", "request", 401),
-        targets={"own-unverified-secondary", "pending-address"},
-    ),
-    expect(
-        "provider-signup",
-        Mail(EXISTS, "target", "member", 401),
-        targets={"own-primary", "own-verified-secondary"},
-    ),
-    expect("provider-signup", Mail(EXISTS, "target", "other", 401), targets={"other-account"}),
-    expect(
-        "provider-signup", Mail(EXISTS, "target", "inactive", 401), targets={"inactive-account"}
-    ),
+    expect("provider-signup", Mail(SIGNUP_CODE, "target", "request", 401)),
     expect("provider-login", NoMail(403, "a signed-in session is refused"), states=SIGNED),
     expect(
         "provider-login",
@@ -810,6 +790,7 @@ def rotates(case: Case) -> bool:
         and expected.template in CONFIRMATIONS
         and combination.state in REPLACES.get(combination.endpoint, ())
         and not (combination.endpoint == "add-address" and combination.target in TAKEN)
+        and not (combination.endpoint == "provider-signup" and combination.target != "unknown")
     )
 
 
@@ -1108,7 +1089,12 @@ def act_provider_signup(act: Act) -> Any:
         if state is None:
             return response
         complete(act.session.client, state, act.provider)
-    details = {"email": act.target, "company_name": "Provider Signup"}
+    reg_id = (
+        act.session.client.get(AUTH + "auth/session").json().get("meta", {}).get("registration_id")
+    )
+    details: dict[str, Any] = {"email": act.target, "company_name": "Provider Signup"}
+    if isinstance(reg_id, str):
+        details["registration_id"] = reg_id
     return submit(act.session.client, "auth/provider/signup", details)
 
 
@@ -1304,9 +1290,14 @@ def assert_contract(message: EmailMultiAlternatives, case: Case, since: datetime
 
 def assert_rotation(client: Client, expected: Mail, old: str, new: str) -> None:
     path, field, further, accepted = CONFIRMATIONS[expected.template]
+    reg_id = client.get(AUTH + "auth/session").json().get("meta", {}).get("registration_id")
+    extra: dict[str, Any] = {
+        **further,
+        **({"registration_id": reg_id} if isinstance(reg_id, str) else {}),
+    }
     assert new != old
-    assert submit(client, path, {field: old, **further}).status_code == 400
-    assert submit(client, path, {field: new, **further}).status_code == accepted
+    assert submit(client, path, {field: old, **extra}).status_code == 400
+    assert submit(client, path, {field: new, **extra}).status_code == accepted
 
 
 def run_case(

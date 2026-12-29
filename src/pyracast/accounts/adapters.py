@@ -130,7 +130,7 @@ class AccountAdapter(DefaultAccountAdapter):
                 "privacy_url": legal_url("privacy", translation.get_language()),
             }
         if (timeout := CODE_TIMEOUTS.get(template_prefix)) is not None:
-            context = {**context, "code_timeout_minutes": getattr(settings, timeout) // 60}
+            context = {"code_timeout_minutes": getattr(settings, timeout) // 60, **context}
         return cast(
             EmailMultiAlternatives,
             super().render_mail(template_prefix, email, context, headers=headers),

@@ -113,6 +113,13 @@ msgstr ""
 "Pyracast penceresini kapattıysanız yeni kod almak için giriş ekranındaki "
 "Şifremi unuttum seçeneğini kullanın."
 
+msgid ""
+"If you closed the Pyracast window, sign in with your provider again to start"
+" over."
+msgstr ""
+"Pyracast penceresini kapattıysanız baştan başlamak için sağlayıcınızla "
+"tekrar giriş yapın."
+
 msgid "If you did not make this change, secure your account now:"
 msgstr "Bu değişikliği siz yapmadıysanız hesabınızı hemen güvenceye alın:"
 
@@ -227,6 +234,9 @@ msgid "This code expires in %(minutes)s minute. Do not share it."
 msgid_plural "This code expires in %(minutes)s minutes. Do not share it."
 msgstr[0] "Bu kod %(minutes)s dakika içinde sona erer. Kodu paylaşmayın."
 msgstr[1] "Bu kod %(minutes)s dakika içinde sona erer. Kodu paylaşmayın."
+
+msgid "This code expires in less than a minute. Do not share it."
+msgstr "Bu kod bir dakikadan kısa sürede sona erer. Kodu paylaşmayın."
 
 msgid "This feed token has already been revoked."
 msgstr "Bu veri akışı anahtarı zaten iptal edilmiş."

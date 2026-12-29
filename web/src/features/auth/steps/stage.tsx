@@ -42,11 +42,13 @@ function LeaveStage({
 function RefusalStage({
     refusal,
     mode,
+    providerRegistration,
     onRetry,
     onLeave,
 }: {
     refusal: Refusal;
     mode: PendingMode;
+    providerRegistration?: boolean;
     onRetry: () => void;
     onLeave: () => Promise<void>;
 }) {
@@ -55,9 +57,11 @@ function RefusalStage({
         return (
             <>
                 <p>
-                    {mode === "verify" || mode === "reset"
-                        ? t("ended.code")
-                        : t("ended.step")}
+                    {mode === "verify" && providerRegistration
+                        ? t("ended.providerCode")
+                        : mode === "verify" || mode === "reset"
+                          ? t("ended.code")
+                          : t("ended.step")}
                 </p>
                 <AsyncButton
                     permitted
@@ -85,11 +89,17 @@ export default function StagePart(
     props:
         | { kind: "guide"; mode: Mode; address: string }
         | { kind: "leave"; mode: PendingMode; onLeave: () => Promise<void> }
-        | { kind: "resend"; sentAt: number; onSent: () => void }
+        | {
+              kind: "resend";
+              sentAt: number;
+              registrationId?: string | null;
+              onSent: () => void;
+          }
         | {
               kind: "refusal";
               refusal: Refusal;
               mode: PendingMode;
+              providerRegistration?: boolean;
               onRetry: () => void;
               onLeave: () => Promise<void>;
           },
@@ -99,11 +109,18 @@ export default function StagePart(
     if (props.kind === "leave")
         return <LeaveStage mode={props.mode} onLeave={props.onLeave} />;
     if (props.kind === "resend")
-        return <ResendCode sentAt={props.sentAt} onSent={props.onSent} />;
+        return (
+            <ResendCode
+                sentAt={props.sentAt}
+                registrationId={props.registrationId}
+                onSent={props.onSent}
+            />
+        );
     return (
         <RefusalStage
             refusal={props.refusal}
             mode={props.mode}
+            providerRegistration={props.providerRegistration}
             onRetry={props.onRetry}
             onLeave={props.onLeave}
         />

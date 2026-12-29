@@ -364,7 +364,7 @@ def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | Outb
     if mail.kind == OutboundMailKind.WAITING_TASKS:
         return compose_waiting_tasks(mail, now)
     code = unseal_code(mail.sealed_code) if mail.sealed_code else ""
-    return compose_account_mail(mail, code)
+    return compose_account_mail(mail, code, now=now)
 
 
 def _ended(mail: OutboundMail, now: datetime) -> bool:
