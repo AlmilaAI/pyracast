@@ -36,6 +36,19 @@ def share_of_light(hour: datetime) -> float:
     return 0.6 * cloud_of(hour.date())
 
 
+def clouded_environment(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> None:
+    """Install socket guard, mock weather transport, frozen clock and curve for a clouded plant."""
+    solar_transport(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    monkeypatch.setattr(
+        morning_history,
+        "_solar_point",
+        lambda at, model, lat, lon: weather_hour(
+            Site(lat, lon, SITE.altitude_m), at, morning_history.MODEL_FACTORS[model]
+        ),
+    )
+
+
 def clouded_plant(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -44,17 +57,9 @@ def clouded_plant(
     last_read: date = TODAY - DAY,
 ) -> tuple[User, Plant]:
     """With readings from so many days ago and the weather centres' runs until today."""
-    solar_transport(monkeypatch, settings)
-    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    clouded_environment(monkeypatch, settings)
     first = TODAY - record_days * DAY
     member, _, _, _, plant = make_tracker_site(label="tomorrow", first_day=first)
-    monkeypatch.setattr(
-        morning_history,
-        "_solar_point",
-        lambda at, model, lat, lon: weather_hour(
-            Site(lat, lon, SITE.altitude_m), at, morning_history.MODEL_FACTORS[model]
-        ),
-    )
     seed_weather_history(39.0, 35.0, first, TODAY - DAY)
     seed_meter_days(plant, member, first, last_read, share=share_of_light)
     keep_history(SITE, TODAY - min(record_days, CENTRE_DAYS) * DAY, TODAY)

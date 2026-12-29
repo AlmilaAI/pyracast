@@ -312,6 +312,21 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
     const priceSlider = page.getByRole("slider", {
         name: "Intraday buyback price in EUR per MWh",
     });
+    // At positive price (+€40), verify €0/MWh axis label sits cleanly left of bar 0 without overlapping.
+    await page.getByRole("button", { name: "+€40" }).click();
+    await expect(page.getByTestId("active-price")).toHaveText("+€40/MWh");
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        const bar0 = (await page.getByTestId("price-bar-0").boundingBox())!;
+        const axisLabel = (await page
+            .getByTestId("zero-axis-label")
+            .boundingBox())!;
+        expect(
+            axisLabel.x + axisLabel.width,
+            `€0/MWh label overlaps positive bar 0 at ${width}px`,
+        ).toBeLessThanOrEqual(bar0.x);
+    }
+
     await priceSlider.focus();
     await page.keyboard.press("Home");
     await expect(page.getByTestId("active-price")).toHaveText("−€150/MWh");
