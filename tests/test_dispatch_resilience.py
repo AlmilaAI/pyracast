@@ -419,5 +419,9 @@ def test_dispatch_notifications_logs_both_errors_when_both_mail_steps_fail(
     actor.broker = None
     with pytest.raises(RuntimeError, match="first failure"):
         notification_runtime.dispatch_notifications(actor, MagicMock(), NOW)
-    assert "error_type=RuntimeError" in pyracast_logs.text
-    assert "error_type=ValueError" in pyracast_logs.text
+    error_types = {
+        record.msg.get("error_type")
+        for record in pyracast_logs.records
+        if isinstance(record.msg, dict)
+    }
+    assert {"RuntimeError", "ValueError"} <= error_types

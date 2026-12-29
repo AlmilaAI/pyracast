@@ -105,7 +105,10 @@ def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
     assert Region.objects.filter(pk=system.region.pk).exists()
     assert not Region.objects.filter(pk=other.pk).exists()
     assert DispatcherStatus.objects.get(phase="retention").last_error == "items_failed:1"
-    assert f"item=region:{system.region.pk}" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict) and r.msg.get("item") == f"region:{system.region.pk}"
+        for r in pyracast_logs.records
+    )
     assert "private purge detail" not in pyracast_logs.text
 
     dispatch_once(monkeypatch)
@@ -211,7 +214,10 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     phase = DispatcherStatus.objects.get(phase="metering")
     assert phase.last_error == "items_failed:1"
     assert phase.published == 1
-    assert f"item=collection:{failing_feed}" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict) and r.msg.get("item") == f"collection:{failing_feed}"
+        for r in pyracast_logs.records
+    )
     assert "private metering detail" not in pyracast_logs.text
 
 

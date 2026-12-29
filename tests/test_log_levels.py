@@ -82,11 +82,13 @@ def _deterministic_clock(
 
 def _records_for(
     caplog: pytest.LogCaptureFixture, logger_name: str, event: str
-) -> list[logging.LogRecord]:
+) -> list[tuple[int, dict[str, Any]]]:
     return [
-        record
+        (record.levelno, record.msg)
         for record in caplog.records
-        if record.name == logger_name and record.getMessage().startswith(event)
+        if record.name == logger_name
+        and isinstance(record.msg, dict)
+        and record.msg.get("event") == event
     ]
 
 
@@ -115,9 +117,11 @@ def test_official_schedule_runtime_logs_retry_yield_exhausted_and_unexpected_at_
     assert not run_official_schedule_job(job.pk, now=NOW)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
-    assert record.levelno == logging.WARNING
-    assert "outcome=deferred" in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, runtime.__name__, "official_schedule_fetch_failed"
+    )
+    assert level == logging.WARNING
+    assert payload.get("outcome") == "deferred"
 
     # 2. market_account_unavailable yield with persisted retry -> INFO with outcome=yielded.
     pyracast_logs.clear()
@@ -125,9 +129,11 @@ def test_official_schedule_runtime_logs_retry_yield_exhausted_and_unexpected_at_
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
-    assert record.levelno == logging.INFO
-    assert "outcome=yielded" in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, runtime.__name__, "official_schedule_fetch_failed"
+    )
+    assert level == logging.INFO
+    assert payload.get("outcome") == "yielded"
 
     # 3. Credentials error -> ERROR even though retry is backed off.
     pyracast_logs.clear()
@@ -137,23 +143,27 @@ def test_official_schedule_runtime_logs_retry_yield_exhausted_and_unexpected_at_
     assert not run_official_schedule_job(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, runtime.__name__, "official_schedule_fetch_failed"
+    )
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
     # 4. Retryable 503 burns attempts until exhausted: WARNING while deferred, ERROR at end.
     provider.error = refused("plan", 503)
-    levels: list[tuple[int, str]] = []
+    levels: list[tuple[int, dict[str, Any]]] = []
     for _ in range(PROVIDER_JOB.max_attempts):
         pyracast_logs.clear()
         assert not run_official_schedule_job(job.pk, now=job.available_at)
         job.refresh_from_db()
-        [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
-        levels.append((record.levelno, record.getMessage()))
+        [(level, payload)] = _records_for(
+            pyracast_logs, runtime.__name__, "official_schedule_fetch_failed"
+        )
+        levels.append((level, payload))
     assert [lvl for lvl, _ in levels[:-1]] == [logging.WARNING] * (PROVIDER_JOB.max_attempts - 1)
-    assert all("outcome=deferred" in msg for _, msg in levels[:-1])
+    assert all(msg.get("outcome") == "deferred" for _, msg in levels[:-1])
     assert levels[-1][0] == logging.ERROR
-    assert "outcome=" not in levels[-1][1]
+    assert "outcome" not in levels[-1][1]
 
     # 5. Unexpected non-EpiasError -> ERROR even when retry is scheduled.
     later = job.available_at + timedelta(hours=2)
@@ -167,11 +177,13 @@ def test_official_schedule_runtime_logs_retry_yield_exhausted_and_unexpected_at_
 
     provider.before_reply = boom
     assert not run_official_schedule_job(other_job.pk, now=later)
-    [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
-    assert record.levelno == logging.ERROR
-    assert "error_type=UnforeseenReadError" in record.getMessage()
-    assert "outcome=" not in record.getMessage()
-    assert "unexpected collector bug" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, runtime.__name__, "official_schedule_fetch_failed"
+    )
+    assert level == logging.ERROR
+    assert payload.get("error_type") == "UnforeseenReadError"
+    assert "outcome" not in payload
+    assert "unexpected collector bug" not in str(payload)
 
     # 6. Plain EpiasError carrying a stored credentials error code still logs ERROR.
     other_job.refresh_from_db()
@@ -179,9 +191,11 @@ def test_official_schedule_runtime_logs_retry_yield_exhausted_and_unexpected_at_
     provider.error = EpiasError("epias_credentials_rejected", retryable=True)
     pyracast_logs.clear()
     assert not run_official_schedule_job(other_job.pk, now=other_job.available_at)
-    [record] = _records_for(pyracast_logs, runtime.__name__, "official_schedule_fetch_failed")
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, runtime.__name__, "official_schedule_fetch_failed"
+    )
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
 
 def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
@@ -214,9 +228,11 @@ def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
 
     # 1. HTTP 429 with persisted retry -> WARNING with outcome=deferred.
     assert not run_price(now, reply_status(429))
-    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
-    assert record.levelno == logging.WARNING
-    assert "outcome=deferred" in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, market_prices.__name__, "market_price_collection_failed"
+    )
+    assert level == logging.WARNING
+    assert payload.get("outcome") == "deferred"
 
     # 2. market_account_unavailable yield -> INFO with outcome=yielded.
     now = next_ready(now)
@@ -227,17 +243,21 @@ def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
             raise EpiasError("market_account_unavailable")
 
     assert not run_price(now, YieldingClient())
-    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
-    assert record.levelno == logging.INFO
-    assert "outcome=yielded" in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, market_prices.__name__, "market_price_collection_failed"
+    )
+    assert level == logging.INFO
+    assert payload.get("outcome") == "yielded"
 
     # 3. Non-retryable 400 -> ERROR.
     now = next_ready(now)
     pyracast_logs.clear()
     assert not run_price(now, reply_status(400))
-    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, market_prices.__name__, "market_price_collection_failed"
+    )
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
     # 4. Schema/response changed (real parser refusal) -> ERROR.
     now = next_ready(now)
@@ -249,9 +269,11 @@ def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
         return httpx.Response(200, json={"items": [{"date": "not-a-date", "price": "bad"}]})
 
     assert not run_price(now, _price_client(bad_schema_handler))
-    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, market_prices.__name__, "market_price_collection_failed"
+    )
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
     # 5. Unexpected RuntimeError -> ERROR and re-raised.
     now = next_ready(now)
@@ -263,19 +285,23 @@ def test_market_prices_logs_retry_yield_and_terminal_or_unexpected_errors(
 
     with pytest.raises(RuntimeError, match="price parser bug"):
         run_price(now, CrashingClient())
-    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
-    assert record.levelno == logging.ERROR
-    assert "error_type=RuntimeError" in record.getMessage()
-    assert "price parser bug" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, market_prices.__name__, "market_price_collection_failed"
+    )
+    assert level == logging.ERROR
+    assert payload.get("error_type") == "RuntimeError"
+    assert "price parser bug" not in str(payload)
 
     # 6. Lost permit on market_account_unavailable -> ERROR (not INFO yield).
     now = next_ready(now)
     pyracast_logs.clear()
     monkeypatch.setattr(market_admission, "finish_permit", lambda *_args, **_kwargs: False)
     assert not run_price(now, YieldingClient())
-    [record] = _records_for(pyracast_logs, market_prices.__name__, "market_price_collection_failed")
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    [(level, payload)] = _records_for(
+        pyracast_logs, market_prices.__name__, "market_price_collection_failed"
+    )
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
 
 def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
@@ -297,22 +323,22 @@ def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
     #    and logs ERROR when attempt MAX_ATTEMPTS exhausts retries to FAILED.
     request_directory_refresh((DirectoryScope.REALTIME,), clock_now)
     refresh = DirectoryRefresh.objects.get(scope=DirectoryScope.REALTIME)
-    seen: list[tuple[int, str, str]] = []
+    seen: list[tuple[int, dict[str, Any], str]] = []
     for _ in range(DIRECTORY_MAX_ATTEMPTS):
         pyracast_logs.clear()
         assert not run_market_directory_refresh(refresh.pk, now=clock_now, client=make_client(429))
         refresh.refresh_from_db()
-        [record] = _records_for(
+        [(level, payload)] = _records_for(
             pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
         )
-        seen.append((record.levelno, record.getMessage(), refresh.status))
+        seen.append((level, payload, refresh.status))
         clock_now = refresh.available_at + timedelta(seconds=1)
 
     assert [lvl for lvl, _, _ in seen[:-1]] == [logging.WARNING] * (DIRECTORY_MAX_ATTEMPTS - 1)
-    assert all("outcome=deferred" in msg for _, msg, _ in seen[:-1])
+    assert all(msg.get("outcome") == "deferred" for _, msg, _ in seen[:-1])
     assert all(status == DirectoryRefreshStatus.PENDING for _, _, status in seen[:-1])
     assert seen[-1][0] == logging.ERROR
-    assert "outcome=" not in seen[-1][1]
+    assert "outcome" not in seen[-1][1]
     assert seen[-1][2] == DirectoryRefreshStatus.FAILED
 
     # 2. market_account_unavailable yield with persisted retry -> INFO with outcome=yielded.
@@ -330,11 +356,11 @@ def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
     )
     settlement.refresh_from_db()
     assert settlement.status == DirectoryRefreshStatus.PENDING
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
     )
-    assert record.levelno == logging.INFO
-    assert "outcome=yielded" in record.getMessage()
+    assert level == logging.INFO
+    assert payload.get("outcome") == "yielded"
 
     # 3. Credentials failure (401) -> terminal FAILED and ERROR.
     clock_now = settlement.available_at + timedelta(seconds=1)
@@ -344,11 +370,11 @@ def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
     )
     settlement.refresh_from_db()
     assert settlement.status == DirectoryRefreshStatus.FAILED
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
     )
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
     # 4. Unexpected RuntimeError -> terminal FAILED, ERROR, and re-raised.
     clock_now = clock_now + timedelta(hours=2)
@@ -364,11 +390,11 @@ def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
         run_market_directory_refresh(crashed.pk, now=clock_now, client=CrashingDirectoryClient())
     crashed.refresh_from_db()
     assert crashed.status == DirectoryRefreshStatus.FAILED
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
     )
-    assert record.levelno == logging.ERROR
-    assert "directory bug" not in record.getMessage()
+    assert level == logging.ERROR
+    assert "directory bug" not in str(payload)
 
     # 5. Retryable 429 whose permit finish rolls back -> ERROR (retry was NOT persisted).
     clock_now = clock_now + timedelta(hours=2)
@@ -379,22 +405,22 @@ def test_market_directory_logs_retry_yield_exhausted_429_and_terminal_errors(
     pyracast_logs.clear()
     monkeypatch.setattr(market_admission, "finish_permit", lambda *_args, **_kwargs: False)
     assert not run_market_directory_refresh(rolled_back.pk, now=clock_now, client=make_client(429))
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
     )
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
     # 6. Lost permit before _finish update still logs ERROR (never silent).
     clock_now = clock_now + timedelta(hours=2)
     pyracast_logs.clear()
     monkeypatch.setattr(market_admission, "owns_permit", lambda *_args, **_kwargs: False)
     assert not run_market_directory_refresh(rolled_back.pk, now=clock_now, client=make_client(429))
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, market_directory.__name__, "market_directory_refresh_failed"
     )
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
 
 def test_official_schedule_discovery_logs_retry_yield_exhausted_and_terminal_errors(
@@ -412,11 +438,11 @@ def test_official_schedule_discovery_logs_retry_yield_exhausted_and_terminal_err
     assert not run_official_schedule_discovery(job.pk, now=NOW)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, official_schedule_discovery.__name__, "official_schedule_discovery_failed"
     )
-    assert record.levelno == logging.WARNING
-    assert "outcome=deferred" in record.getMessage()
+    assert level == logging.WARNING
+    assert payload.get("outcome") == "deferred"
 
     # 2. market_account_unavailable yield with persisted retry -> INFO with outcome=yielded.
     pyracast_logs.clear()
@@ -424,11 +450,11 @@ def test_official_schedule_discovery_logs_retry_yield_exhausted_and_terminal_err
     assert not run_official_schedule_discovery(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, official_schedule_discovery.__name__, "official_schedule_discovery_failed"
     )
-    assert record.levelno == logging.INFO
-    assert "outcome=yielded" in record.getMessage()
+    assert level == logging.INFO
+    assert payload.get("outcome") == "yielded"
 
     # 3. Credentials error -> ERROR even though backed off to PENDING.
     pyracast_logs.clear()
@@ -438,28 +464,28 @@ def test_official_schedule_discovery_logs_retry_yield_exhausted_and_terminal_err
     assert not run_official_schedule_discovery(job.pk, now=job.available_at)
     job.refresh_from_db()
     assert job.status == EpiasJobStatus.PENDING
-    [record] = _records_for(
+    [(level, payload)] = _records_for(
         pyracast_logs, official_schedule_discovery.__name__, "official_schedule_discovery_failed"
     )
-    assert record.levelno == logging.ERROR
-    assert "outcome=" not in record.getMessage()
+    assert level == logging.ERROR
+    assert "outcome" not in payload
 
     # 4. Retryable 503 until exhausted -> WARNING while deferred, ERROR when terminal FAILED.
     provider.catalog_error = refused("plant_list", 503)
     remaining = PROVIDER_JOB.max_attempts - job.attempts
-    levels: list[tuple[int, str]] = []
+    levels: list[tuple[int, dict[str, Any]]] = []
     for _ in range(remaining):
         pyracast_logs.clear()
         assert not run_official_schedule_discovery(job.pk, now=job.available_at)
         job.refresh_from_db()
-        [record] = _records_for(
+        [(level, payload)] = _records_for(
             pyracast_logs,
             official_schedule_discovery.__name__,
             "official_schedule_discovery_failed",
         )
-        levels.append((record.levelno, record.getMessage()))
+        levels.append((level, payload))
     assert [lvl for lvl, _ in levels[:-1]] == [logging.WARNING] * (remaining - 1)
-    assert all("outcome=deferred" in msg for _, msg in levels[:-1])
+    assert all(msg.get("outcome") == "deferred" for _, msg in levels[:-1])
     assert levels[-1][0] == logging.ERROR
-    assert "outcome=" not in levels[-1][1]
+    assert "outcome" not in levels[-1][1]
     assert job.status == EpiasJobStatus.FAILED

@@ -378,15 +378,17 @@ def test_httpx_error_with_secret_url_never_leaks_canaries(
         )
 
     [record] = [r for r in pyracast_logs.records if r.name == "pyracast.tests.redaction"]
-    message = record.getMessage()
-    _assert_no_canaries(message)
+    payload = record.msg
+    assert isinstance(payload, dict)
+    _assert_no_canaries(str(payload))
     assert record.levelno == logging.ERROR
     assert record.exc_info is None
-    assert "error_type=HTTPStatusError" in message
-    assert "origin=" in message
-    assert "authorization=[redacted]" in message
-    assert "api_key=[redacted]" in message
-    assert "url=https://[redacted]@api.example.invalid/v1/data?[redacted]" in message
+    assert payload["event"] == "provider_request_failed"
+    assert payload["error_type"] == "HTTPStatusError"
+    assert payload["origin"]
+    assert payload["authorization"] == "[redacted]"
+    assert payload["api_key"] == "[redacted]"
+    assert payload["url"] == "https://[redacted]@api.example.invalid/v1/data?[redacted]"
 
 
 def test_log_retry_and_log_yield_emit_safe_warning_and_info(
@@ -402,14 +404,18 @@ def test_log_retry_and_log_yield_emit_safe_warning_and_info(
     retry_record, yield_record = records
     assert retry_record.levelno == logging.WARNING
     assert retry_record.exc_info is None
-    assert "outcome=deferred" in retry_record.getMessage()
-    assert "secret_note=[redacted]" in retry_record.getMessage()
-    _assert_no_canaries(retry_record.getMessage())
+    assert isinstance(retry_record.msg, dict)
+    assert retry_record.msg["event"] == "sample_job_failed"
+    assert retry_record.msg["outcome"] == "deferred"
+    assert retry_record.msg["secret_note"] == "[redacted]"  # noqa: S105
+    _assert_no_canaries(str(retry_record.msg))
 
     assert yield_record.levelno == logging.INFO
     assert yield_record.exc_info is None
-    assert "outcome=yielded" in yield_record.getMessage()
-    _assert_no_canaries(yield_record.getMessage())
+    assert isinstance(yield_record.msg, dict)
+    assert yield_record.msg["event"] == "sample_job_failed"
+    assert yield_record.msg["outcome"] == "yielded"
+    _assert_no_canaries(str(yield_record.msg))
 
 
 @pytest.mark.django_db(transaction=True)
@@ -426,13 +432,15 @@ def test_dbp_notice_failed_uses_log_failure_without_canary_or_traceback(
     assert incidents_api._safe_dbp_notices(plant, [], timezone.now()) == {}
 
     [record] = [r for r in pyracast_logs.records if r.name == incidents_api.__name__]
-    message = record.getMessage()
-    _assert_no_canaries(message)
+    payload = record.msg
+    assert isinstance(payload, dict)
+    _assert_no_canaries(str(payload))
     assert record.levelno == logging.ERROR
     assert record.exc_info is None
-    assert f"dbp_notice_failed plant_id={plant.pk}" in message
-    assert "error_type=RuntimeError" in message
-    assert "origin=pyracast.incidents.api:" in message
+    assert payload["event"] == "dbp_notice_failed"
+    assert payload["plant_id"] == plant.pk
+    assert payload["error_type"] == "RuntimeError"
+    assert str(payload["origin"]).startswith("pyracast.incidents.api:")
 
 
 def test_past_build_unavailable_logs_structured_error_without_canary_or_traceback(

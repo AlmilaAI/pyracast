@@ -304,8 +304,12 @@ def test_an_unreadable_last_day_costs_the_line_not_the_mail(
     ((text, _html),) = bodies()
     assert "100.00 MWh" in text
     assert "last forecast email" not in text
-    failures = [row.getMessage() for row in caplog.records if row.levelname == "ERROR"]
-    assert [failure.partition(" ")[0] for failure in failures] == ["last_mail_day_read_failed"]
+    failures = [
+        row.msg.get("event") if isinstance(row.msg, dict) else row.getMessage().partition(" ")[0]
+        for row in caplog.records
+        if row.levelname == "ERROR"
+    ]
+    assert failures == ["last_mail_day_read_failed"]
     plant.at(at("14:00"))
     with pytest.raises(DomainError, match="has not left with this day in it"):
         stop_as_told(operator(plant), plant.system.region.pk)

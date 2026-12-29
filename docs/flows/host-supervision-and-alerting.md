@@ -26,8 +26,9 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
    a confirmation check). It never heals on a delivery-health result.
 3. Cloud Monitoring alerts on `deploy/operations_events.py` (including
    [fault mails](fault-mails.md) and `delivery_unreadable`), `unhandled_errors`
-   (`ERROR`/`CRITICAL` from `django.request`, `dramatiq.*`, `gunicorn.error Worker`, or
-   `pyracast.accounts.audit` `security_line_failed` in legacy/JSON lines), and
+   (`ERROR`/`CRITICAL` from `django.request`, `dramatiq.*`, `gunicorn.error Worker`,
+   `pyracast.accounts.audit` `security_line_failed` in legacy/JSON lines, or
+   `pyracast.uncaught`), and
    `container_log_heartbeat` (missing `dispatcher` `INFO` `dispatch_phase_finished`).
 4. `/health/live/` skips the database; `/health/ready/` runs one query.
 

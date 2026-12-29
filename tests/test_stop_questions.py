@@ -1090,10 +1090,15 @@ def test_the_log_says_why_the_light_was_refused(
     )
     site.measure(MONDAY, range(10, 13))
     site.judge()
-    assert (
-        f"stop_light_unavailable plant_id={site.plant.pk} code=provider_refused status=400 "
-        "reason=Parameter 'models' is unknown"
-    ) in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "stop_light_unavailable"
+        and r.msg.get("plant_id") == site.plant.pk
+        and r.msg.get("code") == "provider_refused"
+        and r.msg.get("status") == 400
+        and r.msg.get("reason") == "Parameter 'models' is unknown"
+        for r in caplog.records
+    )
 
 
 @pytest.mark.parametrize("contention", ["lock", "queue"])

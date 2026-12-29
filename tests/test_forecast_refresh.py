@@ -2310,7 +2310,13 @@ def test_damaged_refresh_plan_retries_without_exposing_stored_values(
         assert deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert (job.status, job.last_error) == (SlotStatus.RETRY, "method_error")
-    assert f"refresh_method_inputs_failed plant_id={plant.pk} error_type=ValueError" in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "refresh_method_inputs_failed"
+        and r.msg.get("plant_id") == plant.pk
+        and r.msg.get("error_type") == "ValueError"
+        for r in caplog.records
+    )
     assert "private value" not in caplog.text
     assert len(_day_issues(plant, TOMORROW)) == 1
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)

@@ -452,7 +452,15 @@ def test_a_refill_that_fails_rests_until_the_next_cycle(
         refill()
     refill()
 
-    assert pyracast_logs.text.count("background_refill_failed resource=weather") == 1
+    assert (
+        sum(
+            isinstance(r.msg, dict)
+            and r.msg.get("event") == "background_refill_failed"
+            and r.msg.get("resource") == "weather"
+            for r in pyracast_logs.records
+        )
+        == 1
+    )
     assert weather.messages() == []
     assert published(weather) == waiting
 
@@ -501,7 +509,12 @@ def test_a_fault_of_the_database_in_dispatch_stays_an_error(
     monkeypatch.setattr(background, "reserve_background_candidate", broken)
     BackgroundRefill(_background_actors(weather.actors))()
 
-    assert "background_refill_failed resource=weather" in pyracast_logs.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "background_refill_failed"
+        and r.msg.get("resource") == "weather"
+        for r in pyracast_logs.records
+    )
     assert weather.messages() == []
 
 

@@ -3,6 +3,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import structlog
 from django.db import OperationalError, close_old_connections, connection
 from dramatiq import Actor
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
@@ -16,7 +17,6 @@ from pika.exceptions import (  # type: ignore[import-untyped]
 from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
 from pyracast.db import limited_transaction
 from pyracast.log_redact import (
-    format_error_summary,
     sanitize_field,
     summarize_error,
 )
@@ -63,36 +63,46 @@ class PhaseOutcome:
     error: str = ""
 
 
-def _log_structured(
-    log: Callable[..., None],
-    event: str,
+def _failure_payload(
     error: BaseException,
     fields: Mapping[str, object],
     *,
     outcome: str | None = None,
-) -> None:
-    names = "".join(f" {name}=%s" for name in fields)
-    values = [sanitize_field(name, value) for name, value in fields.items()]
-    summary = format_error_summary(summarize_error(error))
-    if outcome is None:
-        log(f"{event}{names} %s", *values, summary)
-    else:
-        log(f"{event}{names} %s outcome=%s", *values, summary, outcome)
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        name: sanitize_field(name, value) for name, value in fields.items()
+    }
+    summary = summarize_error(error)
+    payload["error_type"] = summary.error_type
+    payload["origin"] = summary.origin
+    if summary.cause_types:
+        payload["cause_types"] = list(summary.cause_types)
+    if summary.sqlstate is not None:
+        payload["sqlstate"] = summary.sqlstate
+    if summary.constraint_name is not None:
+        payload["constraint_name"] = summary.constraint_name
+    if outcome is not None:
+        payload["outcome"] = outcome
+    return payload
 
 
 def log_failure(logger: logging.Logger, event: str, error: BaseException, **fields: object) -> None:
     """Never logs str(error) or the traceback: provider errors and URLs can carry secrets."""
-    _log_structured(logger.error, event, error, fields)
+    structlog.stdlib.get_logger(logger.name).error(event, **_failure_payload(error, fields))
 
 
 def log_retry(logger: logging.Logger, event: str, error: BaseException, **fields: object) -> None:
     """Logs a deferred retryable failure at WARNING without str(error) or traceback."""
-    _log_structured(logger.warning, event, error, fields, outcome="deferred")
+    structlog.stdlib.get_logger(logger.name).warning(
+        event, **_failure_payload(error, fields, outcome="deferred")
+    )
 
 
 def log_yield(logger: logging.Logger, event: str, error: BaseException, **fields: object) -> None:
     """Logs a normal account yield at INFO without str(error) or traceback."""
-    _log_structured(logger.info, event, error, fields, outcome="yielded")
+    structlog.stdlib.get_logger(logger.name).info(
+        event, **_failure_payload(error, fields, outcome="yielded")
+    )
 
 
 def limited_read[T](

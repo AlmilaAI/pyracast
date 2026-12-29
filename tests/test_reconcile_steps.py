@@ -58,7 +58,12 @@ def test_a_failing_first_step_leaves_the_later_steps_running_and_the_phase_faile
 
     assert _ran(steps) == list(STEPS)
     assert DispatcherStatus.objects.get(phase="reconcile").last_error == "RuntimeError"
-    assert "reconcile_step_failed step=weather_availability" in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "reconcile_step_failed"
+        and r.msg.get("step") == "weather_availability"
+        for r in caplog.records
+    )
 
 
 def test_the_first_unexpected_error_wins_over_failed_items_and_later_errors(

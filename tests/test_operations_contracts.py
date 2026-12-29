@@ -747,6 +747,16 @@ def test_every_container_log_metric_and_policy_is_covered_by_the_contract_matrix
             '{"event": "security_line_failed", "error_type": "OSError"}',
             True,
         ),
+        (
+            f"{CONTAINER_LOG_STAMP} CRITICAL pyracast.uncaught "
+            '{"event": "uncaught_exception", "error_type": "RuntimeError"}',
+            True,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.uncaught "
+            '{"event": "uncaught_thread_exception thread=worker-1", "error_type": "ValueError"}',
+            True,
+        ),
         # Negative: 503 api_request_timeout, normal app ERROR, non-500 foreign logs, forged text.
         (
             f"{CONTAINER_LOG_STAMP} WARNING pyracast.api.errors api_request_timeout status=503",
@@ -836,9 +846,29 @@ def test_every_container_log_metric_and_policy_is_covered_by_the_contract_matrix
             False,
         ),
         (f"{CONTAINER_LOG_STAMP} ERROR pyracast.accounts.audit security_line_failed", False),
+        (
+            f"{CONTAINER_LOG_STAMP} WARNING pyracast.uncaught "
+            '{"event": "uncaught_exception", "error_type": "RuntimeError"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.uncaught_other "
+            '{"event": "uncaught_exception", "error_type": "RuntimeError"}',
+            False,
+        ),
+        (
+            f"    {CONTAINER_LOG_STAMP} CRITICAL pyracast.uncaught "
+            '{"event": "uncaught_exception", "error_type": "RuntimeError"}',
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.forecasts "
+            '{"event": "provider_error", "message": "pyracast.uncaught uncaught_exception"}',
+            False,
+        ),
     ],
 )
-def test_unhandled_errors_filter_matches_legacy_and_json_across_all_four_families(
+def test_unhandled_errors_filter_matches_legacy_and_json_across_all_families(
     message: str, expected: bool
 ) -> None:
     monitoring = text(TERRAFORM / "monitoring.tf")
@@ -872,6 +902,11 @@ def test_unhandled_errors_filter_matches_legacy_and_json_across_all_four_familie
         (
             f"{CONTAINER_LOG_STAMP} ERROR pyracast.orchestration.dispatcher "
             "dispatch_phase_failed phase=method error_type=RuntimeError",
+            False,
+        ),
+        (
+            f"{CONTAINER_LOG_STAMP} ERROR pyracast.orchestration.dispatcher "
+            '{"event": "dispatch_phase_failed", "phase": "method", "error_type": "RuntimeError"}',
             False,
         ),
         (

@@ -540,7 +540,12 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     assert attachment_name == frozen["attachment_name"]
     assert attachment_bytes == b64decode(frozen["attachment_base64"])
     assert "Tomorrow's forecast is not ready yet." not in str(delivered.body)
-    assert f"notification_open_loss_refresh_failed delivery_id={delivery.pk}" in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "notification_open_loss_refresh_failed"
+        and r.msg.get("delivery_id") == delivery.pk
+        for r in caplog.records
+    )
     assert "notification_preparation_failed" not in caplog.text
 
 
@@ -647,7 +652,15 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     assert "/outages/" not in str(delivered.body)
     assert "/outages/" not in delivered_html
     assert "Tomorrow's forecast is not ready yet." not in str(delivered.body)
-    assert caplog.text.count(f"notification_open_loss_prompt_failed delivery_id={delivery.pk}") == 1
+    assert (
+        sum(
+            isinstance(r.msg, dict)
+            and r.msg.get("event") == "notification_open_loss_prompt_failed"
+            and r.msg.get("delivery_id") == delivery.pk
+            for r in caplog.records
+        )
+        == 1
+    )
     assert "notification_preparation_failed" not in caplog.text
 
 
@@ -750,7 +763,12 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     assert wb_delivery.prepared_message is not None
     assert wb_delivery.prepared_message["format"] == "plain"
     assert "Tomorrow's forecast is not ready yet." in str(wb_sent[0].body)
-    assert f"notification_preparation_failed delivery_id={wb_delivery_id}" in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "notification_preparation_failed"
+        and r.msg.get("delivery_id") == wb_delivery_id
+        for r in caplog.records
+    )
     assert "notification_open_loss_prompt_failed" not in caplog.text
     NotificationDelivery.objects.filter(pk=wb_delivery_id).delete()
 
@@ -788,6 +806,11 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     assert retry_delivery.prepared_message == frozen
     assert len(retry_delivery.prepared_message["report_context"]["open_losses"]) == 2
     assert str(retry_sent[0].body) == frozen["body"]
-    assert f"notification_open_loss_refresh_failed delivery_id={retry_delivery.pk}" in caplog.text
+    assert any(
+        isinstance(r.msg, dict)
+        and r.msg.get("event") == "notification_open_loss_refresh_failed"
+        and r.msg.get("delivery_id") == retry_delivery.pk
+        for r in caplog.records
+    )
     assert "notification_open_loss_prompt_failed" not in caplog.text
     assert "notification_preparation_failed" not in caplog.text
