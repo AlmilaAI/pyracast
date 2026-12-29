@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="584" viewBox="0 0 640 584" role="img" aria-labelledby="svg-title svg-desc">
+  <title id="svg-title">Toplayıcıyla çalışan lisanslı GES sorumluluk ve bildirim akışı</title>
+  <desc id="svg-desc">Toplayıcı portföyündeki lisanslı GES için normal piyasa takvimi ve sorumluluk zinciri. Tesis sahibi piyasa katılımcısıysa dâhilî bilgiyi derhâl toplayıcıya bildirir; tahmin, kısıt ve sayaç verisini sözleşme takvimine göre paylaşır. Toplayıcı, teminat ve dengesizlikten EPİAŞ'a, KGÜP ve EAK bildirimlerinden TEİAŞ'a karşı sorumludur; iletime bağlı lisanssız üretici KGÜP ve EAK bildirimini kendisi yapar. DBP'de 1 Ocak 2027'den itibaren 30 MW ve üzeri tesis veya 50 MW ve üzeri portföy güç değişimleri ile eşik altı dâhilî bilgiler kural olarak en geç 1 saat içinde açıklanır.</desc>
+
+  <defs>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#11696d" />
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#a16100" />
+    </marker>
+  </defs>
+
+  <rect width="640" height="584" rx="16" fill="#f9f7f2" />
+
+  <!-- Header -->
+  <text x="28" y="38" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="19.5" font-weight="700" fill="#172f2a">Lisanslı GES'ten piyasaya sorumluluk ve saat zinciri</text>
+  <text x="28" y="60" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">Normal piyasa takvimi · G = teslim günü · S = teslim saati · DBP 1 Ocak 2027'de başlar</text>
+
+  <!-- Tier 1: Santral -->
+  <rect x="28" y="78" width="584" height="112" rx="12" fill="#ffffff" stroke="#11696d" stroke-width="2" />
+  <rect x="28" y="78" width="8" height="112" rx="4" fill="#11696d" />
+  <text x="50" y="106" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="17.5" font-weight="700" fill="#172f2a">1. Santral sahibi (lisanslı ≤ 100 MW · DUY 32/C şartlarıyla)</text>
+  <text x="50" y="131" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#2d443f">• Piyasa katılımcısı olarak dâhilî bilgiyi derhâl bildirir (Şeffaflık Yön. 7/6)</text>
+  <text x="50" y="153" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#2d443f">• Tahmin, kısıt ve sayaç verisini sözleşme takvimine göre paylaşır</text>
+  <text x="50" y="175" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600" fill="#a16100">• Dâhilî bilgiyi kullanarak işlem yapmaz (md. 8)</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="320" y1="190" x2="320" y2="232" stroke="#11696d" stroke-width="2.5" marker-end="url(#arrow-teal)" />
+  <rect x="138" y="197" width="364" height="26" rx="13" fill="#e6f0ee" stroke="#11696d" stroke-width="1" />
+  <text x="320" y="215" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="600" fill="#11696d">Özel hukuk sözleşmesi + acil dâhilî bilgi bildirimi</text>
+
+  <!-- Tier 2: Toplayici -->
+  <rect x="28" y="238" width="584" height="114" rx="12" fill="#0f3d3e" />
+  <text x="50" y="266" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="17.5" font-weight="700" fill="#f9f7f2">2. Toplayıcı (denge sorumluluğu kapsamı için tek DST)</text>
+  <text x="50" y="291" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#dcebe8">• Teminat ve dengesizlikten EPİAŞ'a, KGÜP/EAK'tan TEİAŞ'a sorumludur*</text>
+  <text x="50" y="313" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" fill="#dcebe8">• DSG'ye giremez (DUY 20/4); ters sapmaları kendi portföyünde kapatır</text>
+  <text x="50" y="335" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600" fill="#ffd27d">• Topluluk kurarsa KÜPST ağırlıklı tolerans ve %5 katsayıyla hesaplanır</text>
+
+  <!-- Branching connectors 2 -> 3 -->
+  <path d="M 118 352 L 118 390" fill="none" stroke="#11696d" stroke-width="2.5" marker-end="url(#arrow-teal)" />
+  <path d="M 320 352 L 320 390" fill="none" stroke="#11696d" stroke-width="2.5" marker-end="url(#arrow-teal)" />
+  <path d="M 522 352 L 522 390" fill="none" stroke="#a16100" stroke-width="2.5" marker-end="url(#arrow-amber)" />
+
+  <!-- Tier 3 Box A: GOP / GIP -->
+  <rect x="28" y="396" width="182" height="156" rx="12" fill="#ffffff" stroke="#11696d" stroke-width="1.8" />
+  <rect x="28" y="396" width="182" height="34" rx="12" fill="#e6f0ee" />
+  <rect x="28" y="418" width="182" height="12" fill="#e6f0ee" />
+  <text x="119" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#11696d">GÖP ve GİP (EPİAŞ)</text>
+  <text x="42" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">G−1 12:30</text>
+  <text x="42" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">GÖP teklif kapanışı</text>
+  <text x="42" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">G−1 17:00</text>
+  <text x="42" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">İkili anlaşma onayı</text>
+  <text x="42" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">S−60 dk · GİP kapanış</text>
+
+  <!-- Tier 3 Box B: TPYS / KGUP -->
+  <rect x="229" y="396" width="182" height="156" rx="12" fill="#ffffff" stroke="#11696d" stroke-width="1.8" />
+  <rect x="229" y="396" width="182" height="34" rx="12" fill="#e6f0ee" />
+  <rect x="229" y="418" width="182" height="12" fill="#e6f0ee" />
+  <text x="320" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#11696d">KGÜP ve EAK (TEİAŞ)</text>
+  <text x="243" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">G−1 15:30</text>
+  <text x="243" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">İlk plan ve kapasite</text>
+  <text x="243" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">S−30 dk</text>
+  <text x="243" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">Son KGÜP düzeltme</text>
+  <text x="243" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#465c57">Talimat/kısıt kilitler</text>
+
+  <!-- Tier 3 Box C: DBP -->
+  <rect x="430" y="396" width="182" height="156" rx="12" fill="#fffaf0" stroke="#a16100" stroke-width="2" />
+  <rect x="430" y="396" width="182" height="34" rx="12" fill="#fae8c8" />
+  <rect x="430" y="418" width="182" height="12" fill="#fae8c8" />
+  <text x="521" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#854f00">DBP (EPİAŞ · 2027)</text>
+  <text x="444" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#854f00">Kural olarak ≤ 1 saat</text>
+  <text x="444" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#5e3a00">Gece/tatil dâhil (md. 7/2 saklı)</text>
+  <text x="444" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#172f2a">≥ 30 MW / ≥ 50 MW</text>
+  <text x="444" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#465c57">Tesis / portföy değişimi</text>
+  <text x="444" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="600" fill="#854f00">Eşik altı dâhilî bilgi + YEK-G</text>
+
+  <!-- Footnote -->
+  <text x="28" y="571" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#465c57">* İletime bağlı lisanssız üretici KGÜP ve EAK bildirimini kendisi yapar (DUY 69/10).</text>
+</svg>
