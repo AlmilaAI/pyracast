@@ -224,3 +224,16 @@ def test_a_damaged_past_does_not_hide_a_whole_one(morning: Morning) -> None:
     morning.monkeypatch.setattr(kept_past.Candidate, "_apply", apply)
     candidate.applied(prepared)
     assert applied == [b"whole"]
+
+
+def test_preparation_read_batches_all_three_days_into_one_fingerprint_query(
+    morning: Morning,
+) -> None:
+    morning.hold_previous()
+    with CaptureQueriesContext(connection) as queries:
+        entries = past_preparation._read(morning.plant.pk, AFTERNOON)
+    assert len(entries) == 3
+    fingerprint_queries = [item["sql"] for item in queries if "sha256(record_send(" in item["sql"]]
+    assert len(fingerprint_queries) == 1
+    for candidate, _, _ in entries:
+        assert candidate.fingerprint == candidate.source.fingerprint()

@@ -2018,3 +2018,135 @@ def test_failed_judgement_write_cannot_publish_suspect_pinned_outage_figures(
     assert {version.diagnostics.get("past") for version in versions} == {
         "kept" if next_day else "past_difference"
     }
+
+
+def test_morning_issue_batches_fingerprint_queries_across_ahead_days(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    _clear_issues()
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    with CaptureQueriesContext(connection) as queries:
+        run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+    # Ahead (2 days): 1 query in begin + 1 in verify; Today (1 day): 1 in begin + 1 in verify.
+    fingerprint_queries = [item["sql"] for item in queries if "sha256(record_send(" in item["sql"]]
+    assert len(fingerprint_queries) == 4
+
+
+def test_batch_verify_fails_on_second_candidate_change_and_handles_empty_or_timeout(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    now = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    entries = past_preparation._read(plant.pk, now)
+    by_day = {
+        candidate.source.day: (candidate, prepared_day) for candidate, prepared_day, _ in entries
+    }
+    tomorrow_cand, tomorrow_prep = by_day[TOMORROW]
+    after_cand, after_prep = by_day[AFTER]
+    site = tomorrow_cand.source.site
+
+    # Empty day group issues zero queries.
+    with CaptureQueriesContext(connection) as empty_queries:
+        assert kept_past.Candidate.of_group(site, (), now, now) == {}
+    assert not empty_queries
+
+    assert tomorrow_cand.applied(tomorrow_prep) is not None
+    assert after_cand.applied(after_prep) is not None
+    assert tomorrow_cand.used is not None
+    assert after_cand.used is not None
+
+    # Second candidate's KeptPast row replaced -> batch verify fails on second candidate in 1 query.
+    original_body = bytes(after_cand.used.body)
+    KeptPast.objects.filter(pk=after_cand.used.pk).update(body=b"tampered")
+    trial = kept_past.Trial({TOMORROW: tomorrow_cand, AFTER: after_cand})
+    with (
+        CaptureQueriesContext(connection) as verify_queries,
+        pytest.raises(kept_past.PastChangedError),
+    ):
+        trial.verify()
+    assert len([q for q in verify_queries if "sha256(record_send(" in q["sql"]]) == 1
+    assert after_cand.reason == "replaced"
+    assert trial.changed
+    assert not trial.candidates
+    KeptPast.objects.filter(pk=after_cand.used.pk).update(body=original_body)
+
+    # Timeout during Trial.begin falls back cleanly with reason "timeout".
+    def raise_timeout(*_: object, **__: object) -> dict[date, object]:
+        raise OperationalError("timeout") from psycopg.errors.QueryCanceled("timeout")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(kept_past, "fingerprints", raise_timeout)
+        fallback = kept_past.Trial().begin(site, tomorrow_prep, now, days=(TOMORROW, AFTER))
+    assert fallback.days is not None
+    assert fallback.days.source == {TOMORROW: "timeout", AFTER: "timeout"}
+    assert not fallback.days.keep
+
+    # Change affecting only AFTER's learnt window (CentreRun on TODAY) leaves TOMORROW matching
+    # and fails batch verify specifically on the second candidate with reason "inputs".
+    updated_count = CentreRun.objects.filter(day=TODAY).update(seconds=99.5)
+    assert updated_count > 0
+    assert tomorrow_cand.fingerprint == tomorrow_cand.source.fingerprint()
+    trial = kept_past.Trial({TOMORROW: tomorrow_cand, AFTER: after_cand})
+    with pytest.raises(kept_past.PastChangedError):
+        trial.verify()
+    assert after_cand.reason == "inputs"
+    assert trial.changed
+
+
+def test_operator_fleet_stop_inserted_during_batch_row_checks_aborts_ahead_publication(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+
+    real_row_current = kept_past.Candidate._row_current
+    stopped = False
+
+    def stop_after_first_row(candidate: kept_past.Candidate, used: KeptPast) -> bool:
+        nonlocal stopped
+        ok = real_row_current(candidate, used)
+        if ok and not stopped:
+            stopped = True
+            committed_elsewhere(
+                lambda: ServiceCursor.objects.create(
+                    scope=kept_past.PAST_DIFFERENCE, updated_at=REFERENCE
+                )
+            )
+        return ok
+
+    monkeypatch.setattr(kept_past.Candidate, "_row_current", stop_after_first_row)
+    run_morning_schedule(plant, monkeypatch)
+    assert stopped
+    assert _past_sources(plant) == {TODAY: "changed", TOMORROW: "changed", AFTER: "changed"}
+    assert _figures(plant) == expected
+
+
+def test_candidate_of_group_reads_unprefetched_region_inside_storage_lock_timeout(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from time import monotonic
+
+    from pyracast.plants.models import PlantMethodFacts
+    from pyracast.regions.models import Region
+
+    run_morning_schedule(plant, monkeypatch)
+    now = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    candidate, prepared_day, _ = past_preparation._read(plant.pk, now)[0]
+    unprefetched_facts = PlantMethodFacts.objects.get(pk=candidate.source.site.facts.pk)
+    unprefetched_site = replace(candidate.source.site, facts=unprefetched_facts)
+
+    started = monotonic()
+    with locked(Region._meta.db_table):
+        fallback = kept_past.Trial().begin(unprefetched_site, prepared_day, now, days=(TOMORROW,))
+    elapsed = monotonic() - started
+    assert elapsed < 1.0
+    assert fallback.days is not None
+    assert fallback.days.source == {TOMORROW: "locked"}
+    assert not fallback.days.keep

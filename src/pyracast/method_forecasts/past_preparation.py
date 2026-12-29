@@ -42,7 +42,6 @@ from .kept_past import ZONE, Candidate, kept_weather_for, members_key, storage
 from .models import KeptPast
 from .past_build import BUILD
 from .past_codec import DamagedPastError, KeptWeather, StoredPast
-from .past_inputs import PastInputs
 from .past_schedule import DAY, ORDINARY, WITH_CENTRES
 
 logger = logging.getLogger(__name__)
@@ -144,21 +143,27 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
         shared = SharedWork()
         # After the morning a renewal reads the records of now, no longer those of the morning.
         renewal = now if now > site.slot else None
-        days = []
+        cutoff = renewal or site.slot
         groups: tuple[dict[date, tuple[DayMembers, ...]], ...] = (
             {tomorrow: _TOMORROW, day_after: _DAY_AFTER},
             {tomorrow - DAY: _TODAY},
         )
+        selected_days: list[tuple[date, Prepared, tuple[DayMembers, ...]]] = []
         for group in groups:
             prepared = prepare(
                 site, now, {}, target_days=tuple(group), meter_known_by=renewal, shared=shared
             )
             for day, members in group.items():
-                source = PastInputs(site, day, now, renewal or site.slot)
                 selected = for_target(prepared, day)
                 selected.centre(day, OPEN_BLEND_V7)
-                days.append((Candidate.of(source, selected), selected, members))
-        return days
+                selected_days.append((day, selected, members))
+        candidates = Candidate.of_group(
+            site,
+            tuple((day, selected) for day, selected, _ in selected_days),
+            now,
+            cutoff,
+        )
+        return [(candidates[day], selected, members) for day, selected, members in selected_days]
 
 
 def _day_maker(
