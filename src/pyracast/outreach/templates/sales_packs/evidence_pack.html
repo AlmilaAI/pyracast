@@ -54,7 +54,7 @@
         <p class="muted">{{ costs.basis }} Hesaba giren saatler: {{ costs.priced_ratio }}.</p>
         <table>
           <thead>
-            <tr><th>Senaryo</th><th class="num">Dengesizlik (TL)</th><th class="num">Sapma bedeli (TL)</th><th class="num">{{ costs.total_column }}</th></tr>
+            <tr><th scope="col">Senaryo</th><th scope="col" class="num">Dengesizlik (TL)</th><th scope="col" class="num">Sapma bedeli (TL)</th><th scope="col" class="num">{{ costs.total_column }}</th></tr>
           </thead>
           <tbody>
             <tr><td>Pyracast tahmini</td><td class="num">{{ costs.forecast_imbalance }}</td><td class="num">{{ costs.forecast_kupst }}</td><td class="num"><strong>{{ costs.forecast_total }}</strong></td></tr>
@@ -76,7 +76,7 @@
       <h2>İlk plana göre en iyi 3 gün</h2>
       <p class="muted">İlk KGÜP'ün günlük toplam mutlak hatasından Pyracast'ınkini çıkardık ve en yüksek üç farkı gösterdik.</p>
       <table>
-        <thead><tr><th>Gün</th><th class="num">Saat</th><th class="num">Üretim</th><th class="num">KGÜP</th><th class="num">Pyracast</th><th class="num">Fark</th></tr></thead>
+        <thead><tr><th scope="col">Gün</th><th scope="col" class="num">Saat</th><th scope="col" class="num">Üretim</th><th scope="col" class="num">KGÜP</th><th scope="col" class="num">Pyracast</th><th scope="col" class="num">Fark</th></tr></thead>
         <tbody>
           {% for row in strongest_days %}
           <tr><td>{{ row.day }}</td><td class="num">{{ row.hours }}</td><td class="num">{{ row.actual }}</td><td class="num">{{ row.plan_error }}</td><td class="num">{{ row.forecast_error }}</td><td class="num">{{ row.lead }}</td></tr>
@@ -89,7 +89,7 @@
       <h2>Pyracast'ın en çok yanıldığı 3 gün</h2>
       <p class="muted">Günleri, karşılaştırdığımız saatlerdeki ortalama tahmin hatasına göre sıraladık.</p>
       <table>
-        <thead><tr><th>Gün</th><th class="num">Saat</th><th class="num">Üretim</th><th class="num">KGÜP ort.</th><th class="num">Pyracast ort.</th></tr></thead>
+        <thead><tr><th scope="col">Gün</th><th scope="col" class="num">Saat</th><th scope="col" class="num">Üretim</th><th scope="col" class="num">KGÜP ort.</th><th scope="col" class="num">Pyracast ort.</th></tr></thead>
         <tbody>
           {% for row in worst_days %}
           <tr><td>{{ row.day }}</td><td class="num">{{ row.hours }}</td><td class="num">{{ row.actual }}</td><td class="num">{{ row.plan_mae }}</td><td class="num">{{ row.forecast_mae }}</td></tr>
@@ -103,7 +103,7 @@
     <h2>Pyracast'ın en çok yanıldığı 3 saat</h2>
     <p class="muted">Tahmin üretimin altında da üstünde de kalsa farkın büyüklüğüne baktık.</p>
     <table>
-      <thead><tr><th>Gün</th><th>Saat başı</th><th class="num">Üretim (MWh)</th><th class="num">İlk KGÜP hatası (MWh)</th><th class="num">Pyracast hatası (MWh)</th></tr></thead>
+      <thead><tr><th scope="col">Gün</th><th scope="col">Saat başı</th><th scope="col" class="num">Üretim (MWh)</th><th scope="col" class="num">İlk KGÜP hatası (MWh)</th><th scope="col" class="num">Pyracast hatası (MWh)</th></tr></thead>
       <tbody>
         {% for row in worst_hours %}
         <tr><td>{{ row.day }}</td><td>{{ row.hour }}</td><td class="num">{{ row.actual }}</td><td class="num">{{ row.plan_error }}</td><td class="num">{{ row.forecast_error }}</td></tr>

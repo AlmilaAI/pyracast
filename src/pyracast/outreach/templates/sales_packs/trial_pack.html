@@ -39,10 +39,10 @@
     <p class="headline">{{ breakeven_summary }}</p>
     <table>
       <tbody>
-        <tr><th>Yıllık ücret</th><td class="num">{{ annual_price }} TL ({{ vat_note }})</td><th>Yıllık üretimin kaynağı</th><td>{{ energy_source_label }}</td></tr>
-        <tr><th>Santral gücü (AC / DC)</th><td class="num">{% if capacity_ac %}{{ capacity_ac }} MWe{% else %}—{% endif %} / {% if capacity_dc %}{{ capacity_dc }} MWp{% else %}—{% endif %}</td><th>Güç bilgisinin kaynağı</th><td>{{ capacity_source }}</td></tr>
+        <tr><th scope="row">Yıllık ücret</th><td class="num">{{ annual_price }} TL ({{ vat_note }})</td><th scope="row">Yıllık üretimin kaynağı</th><td>{{ energy_source_label }}</td></tr>
+        <tr><th scope="row">Santral gücü (AC / DC)</th><td class="num">{% if capacity_ac %}{{ capacity_ac }} MWe{% else %}—{% endif %} / {% if capacity_dc %}{{ capacity_dc }} MWp{% else %}—{% endif %}</td><th scope="row">Güç bilgisinin kaynağı</th><td>{{ capacity_source }}</td></tr>
         {% if has_breakeven %}
-        <tr><th>Yıllık üretim</th><td class="num">{{ annual_mwh }} MWh</td><th>Başabaş noktası</th><td class="num"><strong>{{ breakeven_tl_mwh }} TL/MWh</strong></td></tr>
+        <tr><th scope="row">Yıllık üretim</th><td class="num">{{ annual_mwh }} MWh</td><th scope="row">Başabaş noktası</th><td class="num"><strong>{{ breakeven_tl_mwh }} TL/MWh</strong></td></tr>
         {% endif %}
       </tbody>
     </table>
@@ -58,17 +58,17 @@
       <p class="muted">{{ delivery_sentence }}</p>
       <table>
         <tbody>
-          <tr><th>Tahmin beklenen gün</th><td class="num">{{ expected_days }}</td></tr>
-          <tr><th>09.00'a kadar hazır / geç / eksik</th><td class="num">{{ on_time_days }} / {{ late_days }} / {{ missed_days }}</td></tr>
-          <tr><th>Sonradan hesaplanan tahmin</th><td class="num">{{ recalculated_days }} gün</td></tr>
-          <tr><th>Bildirilen duruş süresi</th><td class="num">{{ declared_stop_hours }} saat</td></tr>
+          <tr><th scope="row">Tahmin beklenen gün</th><td class="num">{{ expected_days }}</td></tr>
+          <tr><th scope="row">09.00'a kadar hazır / geç / eksik</th><td class="num">{{ on_time_days }} / {{ late_days }} / {{ missed_days }}</td></tr>
+          <tr><th scope="row">Sonradan hesaplanan tahmin</th><td class="num">{{ recalculated_days }} gün</td></tr>
+          <tr><th scope="row">Bildirilen duruş süresi</th><td class="num">{{ declared_stop_hours }} saat</td></tr>
           {% if has_paired_hours %}
-          <tr><th>Karşılaştırılan süre</th><td class="num">{{ paired_days }} gün · {{ paired_hours }} / {{ expected_hours }} saat (%{{ coverage_percent }})</td></tr>
-          <tr><th>Pyracast saatlik ortalama hata</th><td class="num"><strong>{{ forecast_mae }} MWh</strong></td></tr>
-          {% if kgup_mae %}<tr><th>Aynı {{ paired_plan_hours }} saatte Pyracast / ilk KGÜP</th><td class="num">{{ paired_forecast_mae }} / {{ kgup_mae }} MWh</td></tr>{% endif %}
-          {% if worst_day_date %}<tr><th>En çok yanıldığı gün</th><td class="num">{{ worst_day_date }} · {{ worst_day_mae }} MWh</td></tr>{% endif %}
+          <tr><th scope="row">Karşılaştırılan süre</th><td class="num">{{ paired_days }} gün · {{ paired_hours }} / {{ expected_hours }} saat (%{{ coverage_percent }})</td></tr>
+          <tr><th scope="row">Pyracast saatlik ortalama hata</th><td class="num"><strong>{{ forecast_mae }} MWh</strong></td></tr>
+          {% if kgup_mae %}<tr><th scope="row">Aynı {{ paired_plan_hours }} saatte Pyracast / ilk KGÜP</th><td class="num">{{ paired_forecast_mae }} / {{ kgup_mae }} MWh</td></tr>{% endif %}
+          {% if worst_day_date %}<tr><th scope="row">En çok yanıldığı gün</th><td class="num">{{ worst_day_date }} · {{ worst_day_mae }} MWh</td></tr>{% endif %}
           {% else %}
-          <tr><th colspan="2">{{ no_paired_hours_note }}</th></tr>
+          <tr><td colspan="2">{{ no_paired_hours_note }}</td></tr>
           {% endif %}
         </tbody>
       </table>
@@ -79,11 +79,11 @@
       <h2>Uzlaştırma ve inceleme takvimi</h2>
       <table>
         <tbody>
-          <tr><th>Ön bildirim için son gün</th><td class="num">{{ preliminary_date }}</td></tr>
-          <tr><th>Nihai bildirim günü</th><td class="num">{{ final_date }}</td></tr>
-          <tr><th>İnceleme günü</th><td class="num"><strong>{{ review_date }}</strong></td></tr>
-          <tr><th>Ölçümün durumu</th><td class="num">{{ meter_badge }}</td></tr>
-          {% if meter_last_read %}<tr><th>Son okuma</th><td class="num">{{ meter_last_read }}</td></tr>{% endif %}
+          <tr><th scope="row">Ön bildirim için son gün</th><td class="num">{{ preliminary_date }}</td></tr>
+          <tr><th scope="row">Nihai bildirim günü</th><td class="num">{{ final_date }}</td></tr>
+          <tr><th scope="row">İnceleme günü</th><td class="num"><strong>{{ review_date }}</strong></td></tr>
+          <tr><th scope="row">Ölçümün durumu</th><td class="num">{{ meter_badge }}</td></tr>
+          {% if meter_last_read %}<tr><th scope="row">Son okuma</th><td class="num">{{ meter_last_read }}</td></tr>{% endif %}
         </tbody>
       </table>
       <p class="muted">{{ meter_description }}</p>
@@ -98,7 +98,7 @@
     <h2>Tahmini hata maliyeti (bağlam)</h2>
     <p class="muted">{{ costs.basis }} Hesaba giren saatler: {{ costs.priced_ratio }}.</p>
     <table>
-      <thead><tr><th>Senaryo</th><th class="num">Dengesizlik (TL)</th><th class="num">Sapma bedeli (TL)</th><th class="num">{{ costs.total_column }}</th></tr></thead>
+      <thead><tr><th scope="col">Senaryo</th><th scope="col" class="num">Dengesizlik (TL)</th><th scope="col" class="num">Sapma bedeli (TL)</th><th scope="col" class="num">{{ costs.total_column }}</th></tr></thead>
       <tbody>
         <tr><td>Pyracast tahmini</td><td class="num">{{ costs.forecast_imbalance }}</td><td class="num">{{ costs.forecast_kupst }}</td><td class="num"><strong>{{ costs.forecast_total }}</strong></td></tr>
         <tr><td>İlk KGÜP</td><td class="num">{{ costs.plan_imbalance }}</td><td class="num">{{ costs.plan_kupst }}</td><td class="num">{{ costs.plan_total }}</td></tr>
