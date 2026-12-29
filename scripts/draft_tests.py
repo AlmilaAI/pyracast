@@ -3,7 +3,7 @@ import os
 import re
 import subprocess
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
@@ -15,6 +15,7 @@ else:
     from ci_summary import append_summary, literal_markdown
 
 DURATIONS = Path("tests/support/test-durations.json")
+DOCUMENTATION_MODULE = "tests/test_documentation.py"
 PYTHON_MODULE = re.compile(r"tests/test_\w+\.py")
 SCENARIO_MODULE = re.compile(r"tests/e2e/test_\w+\.py")
 WEB_SPEC = re.compile(r"web/(tests/[\w.-]+\.spec\.ts)")
@@ -37,11 +38,27 @@ class DraftTests:
     left_to_the_full_run: list[str]
 
 
-def changed_files(root: Path) -> list[str]:
+def _diff_names(root: Path, diff_filter: str) -> list[str]:
     # A pull request run checks out the merge into its base, whose first parent is that base.
-    command = ["git", "diff", "--name-only", "--diff-filter=ACMRT", "-z", "HEAD^1", "HEAD"]
-    listed = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True)  # noqa: S603
-    return [name for name in listed.stdout.split("\0") if name]
+    command = [
+        "git",
+        "diff",
+        "--name-only",
+        f"--diff-filter={diff_filter}",
+        "-z",
+        "HEAD^1",
+        "HEAD",
+    ]
+    listed = subprocess.run(command, cwd=root, check=True, capture_output=True)  # noqa: S603
+    return [os.fsdecode(name) for name in listed.stdout.split(b"\0") if name]
+
+
+def changed_files(root: Path) -> list[str]:
+    return _diff_names(root, "ACMRT")
+
+
+def deleted_files(root: Path) -> list[str]:
+    return _diff_names(root, "D")
 
 
 def module_seconds(table: Path) -> dict[str, float]:
@@ -54,6 +71,8 @@ def module_seconds(table: Path) -> dict[str, float]:
 def python_parts(modules: list[str], measured: dict[str, float]) -> int:
     if not modules:
         return 0
+    if not measured:
+        return 1
     typical = sum(measured.values()) / len(measured)
     seconds = sum(measured.get(module, typical) for module in modules)
     return min(max(1, ceil(seconds / PART_SECONDS)), MOST_PARTS)
@@ -69,8 +88,15 @@ def scenario_modules(root: Path, changed: list[str]) -> list[str]:
     return sorted(running.union(filter(SCENARIO_MODULE.fullmatch, changed)))
 
 
-def draft_tests(root: Path, changed: list[str]) -> DraftTests:
-    python = sorted(filter(PYTHON_MODULE.fullmatch, changed))
+def draft_tests(root: Path, changed: list[str], *, deleted: Sequence[str] = ()) -> DraftTests:
+    python_modules = set(filter(PYTHON_MODULE.fullmatch, changed))
+    if changed or deleted:
+        if not (root / DOCUMENTATION_MODULE).is_file():
+            raise FileNotFoundError(
+                f"Required documentation test module is missing: {DOCUMENTATION_MODULE}"
+            )
+        python_modules.add(DOCUMENTATION_MODULE)
+    python = sorted(python_modules)
     web = sorted(found[1] for name in changed if (found := WEB_SPEC.fullmatch(name)))
     return DraftTests(
         python=python,
@@ -115,7 +141,7 @@ def summary_lines(tests: DraftTests) -> list[str]:
 
 
 def main(root: Path, environment: Mapping[str, str] = os.environ) -> int:
-    tests = draft_tests(root, changed_files(root))
+    tests = draft_tests(root, changed_files(root), deleted=deleted_files(root))
     with Path(environment["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         print(*step_outputs(tests), sep="\n", file=output)
     append_summary(

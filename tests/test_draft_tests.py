@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -8,11 +9,13 @@ import pytest
 
 from scripts import draft_tests
 from scripts.check_stages import run_command
+from scripts.ci_summary import literal_markdown
 from tests.support.isolated_git import git
 from tests.support.workflows import ci_jobs, commands, step, workflow
 
 PROJECT = Path(__file__).resolve().parents[1]
 MEASURED = {
+    "tests/test_documentation.py": 6,
     "tests/test_quick.py": 100,
     "tests/test_slow.py": 800,
     "tests/test_slow.py::test_slowest": 201,
@@ -33,6 +36,7 @@ def checkout(tmp_path: Path) -> Path:
         tmp_path,
         {
             str(draft_tests.DURATIONS): json.dumps(MEASURED),
+            draft_tests.DOCUMENTATION_MODULE: "",
             "tests/e2e/test_signup_spec.py": 'run_spec("signup.spec.ts")',
             "tests/e2e/test_language_spec.py": 'run_spec("language.spec.ts")',
         },
@@ -56,6 +60,7 @@ def test_only_what_the_branch_adds_or_changes_against_its_base_is_listed(tmp_pat
     git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge", "branch")
 
     assert draft_tests.changed_files(tmp_path) == ["added with ş", "changed"]
+    assert draft_tests.deleted_files(tmp_path) == ["deleted"]
 
 
 def test_each_changed_test_goes_to_the_suite_that_runs_it(checkout: Path) -> None:
@@ -74,13 +79,72 @@ def test_each_changed_test_goes_to_the_suite_that_runs_it(checkout: Path) -> Non
     )
 
     assert found == draft_tests.DraftTests(
-        python=["tests/test_quick.py"],
+        python=["tests/test_documentation.py", "tests/test_quick.py"],
         python_parts=1,
         web=["tests/plant-list.spec.ts"],
         web_parts=1,
         scenarios=["tests/e2e/test_signup_spec.py"],
         left_to_the_full_run=["web/production-tests/release.spec.ts"],
     )
+
+
+def test_documentation_tests_run_once_when_changed_and_also_on_deletions(checkout: Path) -> None:
+    changed_doc_test = draft_tests.draft_tests(checkout, ["tests/test_documentation.py"])
+    assert changed_doc_test.python == ["tests/test_documentation.py"]
+    assert changed_doc_test.python_parts == 1
+
+    deleted_only = draft_tests.draft_tests(checkout, [], deleted=["tests/test_removed.py"])
+    assert deleted_only.python == ["tests/test_documentation.py"]
+    assert deleted_only.python_parts == 1
+
+
+def test_a_missing_documentation_module_fails_selection_explicitly(checkout: Path) -> None:
+    (checkout / draft_tests.DOCUMENTATION_MODULE).unlink()
+
+    with pytest.raises(FileNotFoundError, match=r"tests/test_documentation\.py"):
+        draft_tests.draft_tests(checkout, ["docs/README.md"])
+
+    assert draft_tests.draft_tests(checkout, []).python == []
+
+
+def test_delete_only_and_rename_branches_select_only_existing_tests(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    written(
+        tmp_path,
+        {
+            str(draft_tests.DURATIONS): json.dumps(MEASURED),
+            draft_tests.DOCUMENTATION_MODULE: "",
+            "tests/test_removed.py": "def test_old(): pass\n",
+            "src/old.py": "x = 1\n",
+        },
+    )
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    git(tmp_path, "checkout", "-q", "-b", "delete-only")
+    (tmp_path / "tests/test_removed.py").unlink()
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "delete test")
+    git(tmp_path, "checkout", "-q", "main")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge delete-only", "delete-only")
+
+    found = draft_tests.draft_tests(
+        tmp_path, draft_tests.changed_files(tmp_path), deleted=draft_tests.deleted_files(tmp_path)
+    )
+    assert found.python == [draft_tests.DOCUMENTATION_MODULE]
+    assert found.python_parts == 1
+
+    git(tmp_path, "checkout", "-q", "-b", "rename-only")
+    (tmp_path / "src/old.py").rename(tmp_path / "src/new.py")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "rename source")
+    git(tmp_path, "checkout", "-q", "main")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge rename-only", "rename-only")
+
+    renamed = draft_tests.draft_tests(
+        tmp_path, draft_tests.changed_files(tmp_path), deleted=draft_tests.deleted_files(tmp_path)
+    )
+    assert renamed.python == [draft_tests.DOCUMENTATION_MODULE]
+    assert renamed.python_parts == 1
 
 
 def test_a_scenario_changed_on_both_sides_runs_once(checkout: Path) -> None:
@@ -96,7 +160,7 @@ def test_a_scenario_changed_on_both_sides_runs_once(checkout: Path) -> None:
         (["tests/test_quick.py"], 1),
         (["tests/test_other.py", "tests/test_quick.py"], 1),
         (["tests/test_slow.py"], 3),
-        # A new module counts as an average one: 1200 s in three modules.
+        # A new module counts as an average one: 1206 s in four modules (301.5 s each).
         (["tests/test_new.py"], 1),
         (["tests/test_new.py", "tests/test_quick.py", "tests/test_other.py"], 2),
         ([f"tests/test_new_{number}.py" for number in range(100)], draft_tests.MOST_PARTS),
@@ -112,6 +176,7 @@ def test_a_module_measured_at_no_time_still_gets_a_part() -> None:
     measured = {"tests/test_skipped.py": 0.0, "tests/test_quick.py": 100.0}
 
     assert draft_tests.python_parts(["tests/test_skipped.py"], measured) == 1
+    assert draft_tests.python_parts(["tests/test_documentation.py"], {}) == 1
 
 
 @pytest.mark.parametrize(("specs", "parts"), [(1, 1), (20, 1), (21, 2)])
@@ -124,9 +189,13 @@ def test_a_long_list_of_specs_is_split_by_its_length(
 
 
 def listed(
-    checkout: Path, monkeypatch: pytest.MonkeyPatch, changed: list[str]
+    checkout: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: list[str],
+    deleted: Sequence[str] = (),
 ) -> tuple[dict[str, str], str]:
     monkeypatch.setattr(draft_tests, "changed_files", lambda _root: changed)
+    monkeypatch.setattr(draft_tests, "deleted_files", lambda _root: list(deleted))
     output, summary = checkout / "output", checkout / "summary"
 
     assert (
@@ -156,7 +225,7 @@ def test_the_jobs_and_the_summary_get_the_same_list(
     )
 
     assert outputs == {
-        "python": "tests/test_quick.py tests/test_slow.py",
+        "python": "tests/test_documentation.py tests/test_quick.py tests/test_slow.py",
         "python-parts": "[1, 2, 3]",
         "web": "tests/format.spec.ts",
         "web-parts": "[1]",
@@ -164,17 +233,49 @@ def test_the_jobs_and_the_summary_get_the_same_list(
     }
     assert [line.split(":")[0] for line in summary.splitlines() if line.startswith("- ")] == [
         "- Static checks",
-        "- Python test modules (2 in 3 parts)",
+        "- Python test modules (3 in 3 parts)",
         "- Web specs (1)",
         "- Browser scenarios (1)",
         "- Only the full run tests",
     ]
 
 
-def test_a_change_without_a_test_starts_no_test_job(
+def test_a_doc_only_change_still_runs_the_documentation_tests(
     checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     outputs, summary = listed(checkout, monkeypatch, ["docs/README.md"])
+
+    assert outputs == {
+        "python": "tests/test_documentation.py",
+        "python-parts": "[1]",
+        "web": "",
+        "web-parts": "[]",
+        "scenarios": "",
+    }
+    docs_test = literal_markdown("tests/test_documentation.py")
+    assert f"- Static checks\n- Python test modules (1): {docs_test}\n" in summary
+
+
+def test_a_delete_only_change_runs_the_documentation_tests(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs, summary = listed(checkout, monkeypatch, [], deleted=["src/pyracast/old.py"])
+
+    assert outputs == {
+        "python": "tests/test_documentation.py",
+        "python-parts": "[1]",
+        "web": "",
+        "web-parts": "[]",
+        "scenarios": "",
+    }
+    docs_test = literal_markdown("tests/test_documentation.py")
+    assert f"- Static checks\n- Python test modules (1): {docs_test}\n" in summary
+
+
+def test_an_empty_change_starts_no_test_job(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs, summary = listed(checkout, monkeypatch, [])
 
     assert outputs == {
         "python": "",
