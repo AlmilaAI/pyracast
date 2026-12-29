@@ -49,6 +49,7 @@ from pyracast.notifications.models import (
 from pyracast.orchestration.models import DispatcherStatus
 from pyracast.outreach.models import (
     Comparison,
+    LastMailDay,
     Offer,
     OutreachFile,
     OutreachKind,
@@ -156,6 +157,9 @@ PAGES = (
     ("workspace_tenant_new", (), 200),
     ("workspace_tenant", ("tenant_id",), 200),
     ("workspace_tenant_name", ("tenant_id",), 200),
+    ("workspace_tenant_trial_roles", ("tenant_id",), 200),
+    ("workspace_tenant_call_record", ("tenant_id",), 200),
+    ("workspace_plant_trial_adoption", ("tenant_id", "plant_id"), 200),
     ("workspace_tenant_designation", ("tenant_id",), 200),
     ("workspace_tenant_administrator", ("tenant_id",), 200),
     ("workspace_tenant_mail", ("tenant_id",), 200),
@@ -321,6 +325,13 @@ def console_pages(
     written, sent = company_mails(system)
     offered = company_offer(system)
     differing = mails_that_differ(system)
+    LastMailDay.objects.create(
+        plant=records.plant,
+        day=NOW.date() + timedelta(days=20),
+        trial=True,
+        set_by=system.admin,
+        set_at=NOW - timedelta(days=5),
+    )
     arguments = {
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "change_id": records.change_id,

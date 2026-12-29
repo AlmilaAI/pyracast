@@ -226,6 +226,7 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/new/",
         "admin/workspaces/<int:tenant_id>/",
         "admin/workspaces/<int:tenant_id>/administrator/",
+        "admin/workspaces/<int:tenant_id>/call-record/",
         "admin/workspaces/<int:tenant_id>/designation/",
         "admin/workspaces/<int:tenant_id>/forecast-emails/",
         "admin/workspaces/<int:tenant_id>/forecast-emails/trial/",
@@ -235,9 +236,11 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/members/<int:user_id>/removal/",
         "admin/workspaces/<int:tenant_id>/name/",
         "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/evidence-pack/",
+        "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/trial-adoption/",
         "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/trial-pack/",
         "admin/workspaces/<int:tenant_id>/plants/new/",
         "admin/workspaces/<int:tenant_id>/open/",
+        "admin/workspaces/<int:tenant_id>/trial-roles/",
     ]
 )
 RECORD_BROWSER_MODELS = {
