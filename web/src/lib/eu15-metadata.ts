@@ -34,6 +34,14 @@ export const eu15Sources = [
         url: "https://www.gesetze-im-internet.de/eeg_2014/anlage_1.html",
     },
     {
+        title: "Federal Law Gazette (BGBl. 2026 I Nr. 426, promulgated 23 December 2026) — EEG 2027 reform act",
+        url: "https://www.recht.bund.de/bgbl/1/2026/426/VO.html",
+    },
+    {
+        title: "Deutscher Bundestag (BT-Drs. 21/9691, 9 December 2026) — Committee recommendation and report on EEG 2027",
+        url: "https://dserver.bundestag.de/btd/21/096/2109691.pdf",
+    },
+    {
         title: "All NEMO Committee — Single Day-Ahead Coupling (SDAC) harmonised price limits and 15-minute MTU",
         url: "https://www.nemo-committee.eu/sdac",
     },

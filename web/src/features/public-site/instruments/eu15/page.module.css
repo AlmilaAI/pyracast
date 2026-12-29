@@ -580,6 +580,10 @@
     margin-bottom: var(--space-1);
 }
 
+.transitionNote {
+    margin-block: var(--space-5);
+}
+
 /* Stage 6B: Contract-aware negative-price breakeven */
 .regimeGrid {
     display: grid;

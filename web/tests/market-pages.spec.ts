@@ -94,20 +94,265 @@ test("the language link of a market page opens the English front page", async ({
 test("the Turkish front page leads to the market pages, the English one does not", async ({
     page,
 }) => {
-    for (const [home, count] of [
-        ["/tr/", 1],
-        ["/", 0],
+    const trTaskPaths = [
+        forecastFilePath,
+        calculator.path,
+        marketPages.outageCalculator.path,
+    ];
+    const enTaskPaths = [methodologyPath, eu15Path, "#comparison"];
+
+    for (const [home, trCount, enCount] of [
+        ["/tr/", 1, 0],
+        ["/", 0, 1],
     ] as const) {
         await page.goto(home);
-        for (const { path, title } of allGuides.slice(0, 3))
+        const strip = page.getByTestId("home-decision-strip");
+        await expect(strip).toBeVisible();
+        await expect(strip.locator("a")).toHaveCount(3);
+        for (const path of trTaskPaths)
             await expect(
-                page.locator(`main a[href="${path}"]`, { hasText: title }),
-            ).toHaveCount(count);
+                strip.locator(`a[href="${path}"]`),
+                `${home} -> ${path}`,
+            ).toHaveCount(trCount);
+        for (const path of enTaskPaths)
+            await expect(
+                strip.locator(`a[href="${path}"]`),
+                `${home} -> ${path}`,
+            ).toHaveCount(enCount);
         for (const { path } of [guideIndex, calculator])
             await expect(
                 page.locator(`header a[href="${path}"]:visible`),
-            ).toHaveCount(count);
+            ).toHaveCount(trCount);
     }
+
+    // English #comparison anchor targets the live comparison proof section without errors.
+    await page.goto("/");
+    const comparisonSection = page.locator("section#comparison");
+    await expect(comparisonSection).toBeVisible();
+    await page
+        .getByTestId("home-decision-strip")
+        .locator('a[href="#comparison"]')
+        .click();
+    await expect(page).toHaveURL(/#comparison$/);
+
+    // 3-task decision strip holds layout, accessibility, and zero CSP errors at 1440x900 & 390x844 (light/dark).
+    const cspViolations: string[] = [];
+    await page.exposeFunction("__reportHomeCsp", (entry: string) => {
+        cspViolations.push(entry);
+    });
+    await page.addInitScript(() => {
+        document.addEventListener("securitypolicyviolation", (event) => {
+            const report = (
+                window as unknown as {
+                    __reportHomeCsp?: (entry: string) => void;
+                }
+            ).__reportHomeCsp;
+            report?.(
+                `${location.pathname}:${event.violatedDirective}:${event.blockedURI}`,
+            );
+        });
+    });
+    for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        for (const viewport of [
+            { width: 1440, height: 900 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(viewport);
+            for (const home of ["/", "/tr/"] as const) {
+                await page.goto(home);
+                const strip = page.getByTestId("home-decision-strip");
+                await expect(strip).toBeVisible();
+                const cards = strip.locator("a");
+                await expect(cards).toHaveCount(3);
+                const firstBox = (await cards.nth(0).boundingBox())!;
+                const secondBox = (await cards.nth(1).boundingBox())!;
+                if (viewport.width === 1440) {
+                    expect(Math.abs(firstBox.y - secondBox.y)).toBeLessThan(8);
+                    expect(secondBox.x).toBeGreaterThan(
+                        firstBox.x + firstBox.width - 1,
+                    );
+                } else {
+                    expect(secondBox.y).toBeGreaterThan(
+                        firstBox.y + firstBox.height - 1,
+                    );
+                }
+                expect(
+                    await page.evaluate(
+                        () =>
+                            document.documentElement.scrollWidth <=
+                            window.innerWidth,
+                    ),
+                    `${home} ${colorScheme} ${viewport.width}`,
+                ).toBe(true);
+                expect(
+                    await accessibilityViolations(page),
+                    `${home} ${colorScheme} ${viewport.width}`,
+                ).toEqual([]);
+            }
+        }
+    }
+    expect(cspViolations).toEqual([]);
+});
+
+test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all interactive tools, and clean light/dark viewports", async ({
+    page,
+}) => {
+    const consoleErrors: string[] = [];
+    const cspViolations: string[] = [];
+    page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await page.exposeFunction("__reportGuideCsp", (entry: string) => {
+        cspViolations.push(entry);
+    });
+    await page.addInitScript(() => {
+        document.addEventListener("securitypolicyviolation", (event) => {
+            const report = (
+                window as unknown as {
+                    __reportGuideCsp?: (entry: string) => void;
+                }
+            ).__reportGuideCsp;
+            report?.(
+                `${location.pathname}:${event.violatedDirective}:${event.blockedURI}`,
+            );
+        });
+    });
+
+    const stems = [
+        "kgup-kapak",
+        "tahmin-dogruluk-kapak",
+        "toplayici-ges-kapak",
+        "lisanssiz-10-yil-kapak",
+    ] as const;
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(guideIndex.path);
+
+    const band = page.getByTestId("guide-editorial-band");
+    await expect(band).toBeVisible();
+    for (const [index, stem] of stems.entries()) {
+        const card = page.getByTestId(`editorial-card-${stem}`);
+        await expect(card).toBeVisible();
+        await expect(card.locator('source[type="image/avif"]')).toHaveAttribute(
+            "srcset",
+            new RegExp(`${stem}-480\\.avif`),
+        );
+        await expect(card.locator('source[type="image/webp"]')).toHaveAttribute(
+            "srcset",
+            new RegExp(`${stem}-480\\.webp`),
+        );
+        const img = card.locator("img");
+        await expect(img).toHaveAttribute("alt", "");
+        if (index === 0) {
+            await expect(img).toHaveAttribute("loading", "eager");
+            await expect(img).toHaveAttribute("fetchpriority", "high");
+        } else {
+            await expect(img).toHaveAttribute("loading", "lazy");
+            await expect(img).not.toHaveAttribute("fetchpriority");
+        }
+    }
+
+    // Desktop 1440px renders 2-column grid with compact editorial card heading scale.
+    const c0Desktop = (await page
+        .getByTestId(`editorial-card-${stems[0]}`)
+        .boundingBox())!;
+    const c1Desktop = (await page
+        .getByTestId(`editorial-card-${stems[1]}`)
+        .boundingBox())!;
+    expect(Math.abs(c0Desktop.y - c1Desktop.y)).toBeLessThan(8);
+    expect(c1Desktop.x).toBeGreaterThan(c0Desktop.x + c0Desktop.width - 1);
+    const cardTitleSize = await page
+        .getByTestId(`editorial-card-${stems[0]}`)
+        .locator("h2")
+        .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(cardTitleSize).toBeLessThanOrEqual(22);
+
+    // All 5 interactive calculators remain linked inside the topic question rows.
+    for (const toolPath of [
+        calculator.path,
+        clippingLabPath,
+        marketPages.outageCalculator.path,
+        forecastFilePath,
+        marketPages.selfConsumptionCalculator.path,
+    ]) {
+        expect(
+            await page
+                .locator(`main section[id] a[href="${toolPath}"]`)
+                .count(),
+            toolPath,
+        ).toBeGreaterThanOrEqual(1);
+    }
+
+    // Unified Turkish search filters both cover cards and question rows simultaneously.
+    const search = page.getByRole("searchbox", { name: "Rehberlerde ara" });
+    await search.fill("KGÜP");
+    await expect(page.getByTestId("editorial-card-kgup-kapak")).toBeVisible();
+    await expect(
+        page.getByTestId("editorial-card-lisanssiz-10-yil-kapak"),
+    ).toHaveCount(0);
+    await expect(
+        page.locator('main section#kgup a[href="/tr/rehber/kgup/"]'),
+    ).toBeVisible();
+    await expect(page.getByTestId("guide-search-empty")).toHaveCount(0);
+
+    // Search matching a later card promotes the first visible cover to eager/high priority.
+    await search.fill("toplayıcı");
+    await expect(
+        page.getByTestId("editorial-card-toplayici-ges-kapak"),
+    ).toBeVisible();
+    const promotedImg = page
+        .getByTestId("editorial-card-toplayici-ges-kapak")
+        .locator("img");
+    await expect(promotedImg).toHaveAttribute("loading", "eager");
+    await expect(promotedImg).toHaveAttribute("fetchpriority", "high");
+
+    // Unmatched search shows accessible empty state and hides cover band & topics.
+    await search.fill("eslesmeyen-terim-xyz");
+    await expect(page.getByTestId("guide-search-empty")).toHaveText(
+        "Bu aramayla eşleşen bir rehber veya soru yok.",
+    );
+    await expect(page.getByTestId("guide-editorial-band")).toHaveCount(0);
+
+    await search.fill("");
+    await expect(page.getByTestId("guide-editorial-band")).toBeVisible();
+
+    // Mobile 320px and 390px render horizontal-thumbnail cards (cover sits left of body text).
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const firstCard = page.getByTestId(`editorial-card-${stems[0]}`);
+        const thumbBox = (await firstCard.locator("picture").boundingBox())!;
+        const headingBox = (await firstCard.locator("h2").boundingBox())!;
+        expect(headingBox.x, `horizontal thumb at ${width}px`).toBeGreaterThan(
+            thumbBox.x + thumbBox.width - 1,
+        );
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+            `overflow at ${width}px`,
+        ).toBe(true);
+    }
+    expect(await accessibilityViolations(page)).toEqual([]);
+
+    // Dark mode check at 1440px and 390px.
+    await page.emulateMedia({ colorScheme: "dark" });
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+            `dark ${width}`,
+        ).toBe(true);
+        expect(await accessibilityViolations(page), `dark ${width}`).toEqual(
+            [],
+        );
+    }
+
+    expect(consoleErrors).toEqual([]);
+    expect(cspViolations).toEqual([]);
 });
 
 test("every link between public pages has a target", async ({ page }) => {

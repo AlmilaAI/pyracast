@@ -13,7 +13,7 @@ import {
     siteOrigin,
 } from "@/lib/public-metadata";
 import styles from "./guide-index.module.css";
-import { GuideTopics, type Topic } from "./guide-topics";
+import { GuideTopics, type EditorialCard, type Topic } from "./guide-topics";
 import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
 
@@ -152,6 +152,115 @@ function buildTopics(
     return [...grouped.values()];
 }
 
+function hasSection(article: GuideArticle, id: string): boolean {
+    return article.sections.some((section) => section.id === id);
+}
+
+function buildFeaturedCards(
+    articles: readonly GuideArticle[],
+    ruleData: RuleData,
+    day: string,
+): EditorialCard[] {
+    const bySlug = new Map(
+        articles.map((article) => [article.meta.slug, article]),
+    );
+    const kgup = bySlug.get("kgup");
+    const accuracy = bySlug.get("gecmis-gunleri-nasil-hesapliyoruz");
+    const aggregator = bySlug.get("toplayiciyla-calisan-ges");
+    const imbalance = bySlug.get("enerji-dengesizligi");
+    const unlicensedTenYear = bySlug.get("lisanssiz-ges-10-yil-sonrasi");
+    const ges2027 = bySlug.get("ges-2027-degisiklikleri");
+    const resolve = (text: string) => withFigures(text, ruleData, day);
+    const cards: EditorialCard[] = [];
+
+    if (kgup) {
+        cards.push({
+            stem: "kgup-kapak",
+            eyebrow: "KGÜP ve piyasa saatleri",
+            title: "KGÜP saat kaça kadar verilir ve düzeltilir?",
+            summary: resolve(
+                "{rule:plan.firstNotice} ilk bildirim, GİP kapısı ve teslimattan {rule:plan.frozenBeforeDelivery} önce kilitlenen saatler.",
+            ),
+            href: kgup.meta.path,
+            keywords:
+                "kgüp eak göp gip tpys üretim planı bildirim saati düzeltme",
+        });
+    }
+
+    if (accuracy) {
+        cards.push({
+            stem: "tahmin-dogruluk-kapak",
+            eyebrow: "Tahmin doğruluğu",
+            title: "Tahmin doğruluğu dürüstçe nasıl ölçülür?",
+            summary:
+                "Gün ışığı hatası, kesim saati ve duruşları ayırarak tahmin sağlayıcılarını kıyaslayın.",
+            href: accuracy.meta.path,
+            keywords:
+                "tahmin doğruluğu ölçüm kör deneme kesim saati geçmiş günler yöntem",
+        });
+    } else {
+        cards.push({
+            stem: "tahmin-dogruluk-kapak",
+            eyebrow: "Tahmin ve dosya testi",
+            title: "24 saatlik tahmini Excel şablonunuzda deneyin",
+            summary:
+                "Saatlik MWh sütununu ve örnek Excel dosyasını yapıştırıp biçim hatalarını yakalayın.",
+            href: forecastFilePath,
+            keywords: "excel şablon mwh ondalık dosya testi sütun tahmin",
+        });
+    }
+
+    if (aggregator) {
+        cards.push({
+            stem: "toplayici-ges-kapak",
+            eyebrow: "Toplayıcı ve sorumluluk",
+            title: "Toplayıcıyla çalışan GES’te sorumluluk kimde?",
+            summary:
+                "Sözleşme, toplu KÜPST, dengesizlik paylaşımı ve DBP arıza bildirimi sınırları.",
+            href: aggregator.meta.path,
+            keywords:
+                "toplayıcı dsg sözleşme toplu küpst dengesizlik dbp arıza",
+        });
+    } else if (imbalance && hasSection(imbalance, "dsg-kim-tasir")) {
+        cards.push({
+            stem: "toplayici-ges-kapak",
+            eyebrow: "Toplayıcı ve DSG",
+            title: "Dengesizliği ve KÜPST’yi grupta kim taşır?",
+            summary:
+                "Toplayıcı ve denge grubunda sapma paylaşımı, sözleşme ve sorumluluk sınırı.",
+            href: `${imbalance.meta.path}#dsg-kim-tasir`,
+            keywords:
+                "toplayıcı dsg dengeden sorumlu grup küpst dengesizlik sözleşme",
+        });
+    }
+
+    if (unlicensedTenYear) {
+        cards.push({
+            stem: "lisanssiz-10-yil-kapak",
+            eyebrow: "Lisanssız 10 yıl sonrası",
+            title: "Lisanssız GES’te 10 yıl bitince ne olur?",
+            summary:
+                "YEKDEM sonrası gelir hesabı, lisanslıya geçiş eşiği ve toplayıcılık şartları.",
+            href: unlicensedTenYear.meta.path,
+            keywords:
+                "lisanssız 10 yıl yekdem sonrası mahsuplaşma lisans geçişi",
+        });
+    } else if (ges2027 && hasSection(ges2027, "lisanssiz-santraller")) {
+        cards.push({
+            stem: "lisanssiz-10-yil-kapak",
+            eyebrow: "Lisanssız 10 yıl sonrası",
+            title: "Lisanssız GES’te 10 yıl sonrası ve 2027 takvimi",
+            summary:
+                "10 yıl dolunca satış sınırı, mahsuplaşma ve lisanssız santral geçiş kuralları.",
+            href: `${ges2027.meta.path}#lisanssiz-santraller`,
+            keywords:
+                "lisanssız 10 yıl yekdem sonrası 2027 mahsuplaşma satış sınırı",
+        });
+    }
+
+    return cards;
+}
+
 export function GuideIndex({
     articles,
     ruleData,
@@ -161,6 +270,8 @@ export function GuideIndex({
     ruleData: RuleData;
     day: string;
 }) {
+    const featured = buildFeaturedCards(articles, ruleData, day);
+    const topics = buildTopics(articles, ruleData, day);
     return (
         <>
             <GuideIndexData articles={articles} ruleData={ruleData} day={day} />
@@ -205,9 +316,7 @@ export function GuideIndex({
                             />
                         </svg>
                     </header>
-                    <GuideTopics
-                        topics={buildTopics(articles, ruleData, day)}
-                    />
+                    <GuideTopics featured={featured} topics={topics} />
                 </main>
             </SiteShell>
         </>

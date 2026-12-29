@@ -230,6 +230,48 @@ export function Eu15Page() {
                                     </li>
                                 </ul>
 
+                                <aside
+                                    className={`${styles.methodBox} ${styles.transitionNote}`}
+                                    aria-labelledby="eeg-2027-note"
+                                    data-testid="eeg-2027-note"
+                                >
+                                    <strong id="eeg-2027-note">
+                                        2027 German EEG transition note (as of
+                                        29 December 2026)
+                                    </strong>
+                                    <p>
+                                        Germany promulgated the EEG 2027 reform
+                                        on <strong>23 December 2026</strong> (
+                                        <a
+                                            href="https://www.recht.bund.de/bgbl/1/2026/426/VO.html"
+                                            rel="noopener noreferrer"
+                                        >
+                                            BGBl. 2026 I Nr. 426
+                                        </a>
+                                        ; committee report{" "}
+                                        <a
+                                            href="https://dserver.bundestag.de/btd/21/096/2109691.pdf"
+                                            rel="noopener noreferrer"
+                                        >
+                                            BT-Drs. 21/9691
+                                        </a>
+                                        ), scheduled to take effect on 1 January
+                                        2027. Under <strong>§ 104</strong>,
+                                        newly created or amended EEG 2027
+                                        support entitlements remain subject to
+                                        European Commission state-aid approval
+                                        before payout; existing installations
+                                        and eligible transitional cohorts (which
+                                        can depend on tender as well as
+                                        commissioning dates) remain governed by
+                                        § 100. The interactive calculator above
+                                        models the active EEG 2023 § 51
+                                        zero-floor cutoff and Anlage 1 market
+                                        premium (not post-year-20 § 51a support
+                                        extensions).
+                                    </p>
+                                </aside>
+
                                 <h3>Worked comparison for a 6.0 MWh hour</h3>
                                 <table
                                     className={styles.workedTable}

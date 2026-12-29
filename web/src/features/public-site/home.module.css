@@ -478,11 +478,6 @@
 .resources {
     border-top: 1px solid var(--rule);
 }
-.resources section + section {
-    display: grid;
-    grid-template-columns: 1fr 2fr;
-    margin-top: var(--space-10);
-}
 .resources h2 {
     font-size: clamp(2rem, 2.6vw, 3.25rem);
     margin-bottom: var(--space-7);
@@ -508,21 +503,8 @@
     font-weight: 550;
     color: var(--ink);
 }
-.needs p,
-.questions {
+.needs p {
     font-size: 1.03rem;
-}
-.questions a {
-    display: block;
-    padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--rule);
-    font-weight: 550;
-}
-.questions a:first-child {
-    padding-top: 0;
-}
-.questions a:hover {
-    text-decoration: underline;
 }
 .vision {
     --ink: var(--cream);
@@ -802,8 +784,7 @@
 @media (max-width: 900px) {
     .proofHeading,
     .analysis,
-    .needs,
-    .resources section + section {
+    .needs {
         grid-template-columns: 100%;
         gap: var(--space-6);
     }

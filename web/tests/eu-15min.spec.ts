@@ -191,6 +191,29 @@ test("eu-15min is SSR-readable without JavaScript, indexable, and has valid SEO 
             "+€240.00",
         );
 
+        const transitionNote = page.getByTestId("eeg-2027-note");
+        await expect(transitionNote).toBeVisible();
+        await expect(transitionNote).toContainText("29 December 2026");
+        await expect(transitionNote).toContainText("BGBl. 2026 I Nr. 426");
+        await expect(transitionNote).toContainText("BT-Drs. 21/9691");
+        await expect(transitionNote).toContainText("§ 104");
+        await expect(transitionNote).toContainText(
+            "European Commission state-aid approval",
+        );
+        await expect(transitionNote).toContainText(
+            "not post-year-20 § 51a support extensions",
+        );
+        await expect(
+            transitionNote.locator(
+                'a[href="https://www.recht.bund.de/bgbl/1/2026/426/VO.html"]',
+            ),
+        ).toHaveCount(1);
+        await expect(
+            transitionNote.locator(
+                'a[href="https://dserver.bundestag.de/btd/21/096/2109691.pdf"]',
+            ),
+        ).toHaveCount(1);
+
         // Interactive controls stay hidden/disabled without JavaScript
         await expect(
             page.getByRole("group", { name: "Contract regime" }),
@@ -231,8 +254,16 @@ test("eu-15min is SSR-readable without JavaScript, indexable, and has valid SEO 
                         : [parsed];
                 }),
             );
-        expect(graph.some((node) => node["@type"] === "TechArticle")).toBe(
-            true,
+        const techArticle = graph.find(
+            (node) => node["@type"] === "TechArticle",
+        ) as { citation?: { url?: string }[] } | undefined;
+        expect(techArticle).toBeDefined();
+        const citationUrls = (techArticle?.citation ?? []).map((c) => c.url);
+        expect(citationUrls).toContain(
+            "https://www.recht.bund.de/bgbl/1/2026/426/VO.html",
+        );
+        expect(citationUrls).toContain(
+            "https://dserver.bundestag.de/btd/21/096/2109691.pdf",
         );
         expect(graph.some((node) => node["@type"] === "WebApplication")).toBe(
             true,
@@ -461,7 +492,19 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
             await accessibilityViolations(page),
             `a11y violations at ${width}px`,
         ).toEqual([]);
+        await expect(page.getByTestId("eeg-2027-note")).toBeVisible();
     }
+
+    await page.emulateMedia({ colorScheme: "dark" });
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(page.getByTestId("eeg-2027-note")).toBeVisible();
+        expect(
+            await accessibilityViolations(page),
+            `dark a11y violations at ${width}px`,
+        ).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: "light" });
 
     // Verify €0 / +€60 legend separation across the 32rem (512px) responsive threshold.
     for (const width of [360, 512, 513]) {

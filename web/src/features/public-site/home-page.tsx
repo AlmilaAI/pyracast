@@ -1,8 +1,11 @@
 import { headers } from "next/headers";
-import { articleLocalData, withFigures } from "@/lib/content/figures";
+import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
-import { plantDay } from "@/lib/format/time";
 import { kupstPath } from "@/lib/content/paths";
+import { eu15Path } from "@/lib/eu15-metadata";
+import { forecastFilePath } from "@/lib/forecast-file-metadata";
+import { methodologyPath } from "@/lib/methodology-metadata";
+import { marketPages } from "@/lib/public-metadata";
 import { ContactEmail } from "@/ui/contact-email";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { plantFinderCopy } from "./plant-finder-copy";
@@ -16,6 +19,7 @@ import { Panorama } from "./panorama";
 import { Opening } from "./opening";
 import countries from "./countries.json";
 import { konya } from "./places";
+import stripStyles from "./home-decision-strip.module.css";
 import styles from "./home.module.css";
 
 function countryPlace(country: string) {
@@ -26,23 +30,89 @@ function countryPlace(country: string) {
     return { name, latitude, longitude, zone };
 }
 
-function Guides() {
-    const bundle = tryRequestBundle();
-    if (!bundle?.articles.length) return null;
-    const today = plantDay("Europe/Istanbul");
+type DecisionTask = Readonly<{
+    title: string;
+    detail: string;
+    href: string;
+}>;
+
+const enDecisionStrip: { heading: string; tasks: readonly DecisionTask[] } = {
+    heading: "Explore before you sign up",
+    tasks: [
+        {
+            title: "How we measure forecasts",
+            detail: "See how day-ahead cutoffs freeze forecasts and keep outages separate.",
+            href: methodologyPath,
+        },
+        {
+            title: "Explore 15-minute solar ramps",
+            detail: "Inspect quarter-hour SDAC imbalance and negative-price curtailment breakeven.",
+            href: eu15Path,
+        },
+        {
+            title: "Compare forecasts with actual generation",
+            detail: "Scrub hour by hour through clear, cloudy, and outage examples above.",
+            href: "#comparison",
+        },
+    ],
+};
+
+function decisionTasks(language: PublicLanguage): {
+    heading: string;
+    tasks: readonly DecisionTask[];
+} {
+    if (language === "en") return enDecisionStrip;
+    const hasKupstGuide = Boolean(
+        tryRequestBundle()?.articles.some(
+            ({ meta }) => meta.path === kupstPath,
+        ),
+    );
+    return {
+        heading: "Hemen deneyin",
+        tasks: [
+            {
+                title: "24 saatlik tahmini Excel'de dene",
+                detail: "Örnek MWh sütununu ve Excel dosyasını kendi şablonunuzda test edin.",
+                href: forecastFilePath,
+            },
+            hasKupstGuide
+                ? {
+                      title: "KÜPST ve dengesizliği hesapla",
+                      detail: "Plandan sapmanın ve dengesizliğin bir saatlik bedelini TL olarak görün.",
+                      href: kupstPath,
+                  }
+                : {
+                      title: "İnverter kırpmasını ve KÜPST farkını gör",
+                      detail: "Bulutun kırpma tavanı altındaki etkisini ve sapma farkını inceleyin.",
+                      href: clippingLabPath,
+                  },
+            {
+                title: "Arızanın plana etkisini gör",
+                detail: "Köşk veya inverter arızasında açık GİP, KGÜP ve DBP sürelerini kontrol edin.",
+                href: marketPages.outageCalculator.path,
+            },
+        ],
+    };
+}
+
+function DecisionStrip({ language }: { language: PublicLanguage }) {
+    const { heading, tasks } = decisionTasks(language);
     return (
-        <section>
-            <h2>Rehberler</h2>
-            <div className={styles.questions}>
-                {bundle.articles.slice(0, 3).map(({ meta }) => (
-                    <a key={meta.path} href={meta.path}>
-                        {withFigures(
-                            meta.title,
-                            bundle.ruleData,
-                            today,
-                            articleLocalData(meta),
-                        )}{" "}
-                        ↗
+        <section
+            className={stripStyles.taskStrip}
+            aria-labelledby="home-decision-strip"
+            data-testid="home-decision-strip"
+        >
+            <h2 id="home-decision-strip">{heading}</h2>
+            <div className={stripStyles.tasks}>
+                {tasks.map(({ title, detail, href }) => (
+                    <a key={href} href={href} className={stripStyles.taskLink}>
+                        <article className={stripStyles.taskCard}>
+                            <h3>
+                                {title} <span aria-hidden="true">→</span>
+                            </h3>
+                            <p>{detail}</p>
+                        </article>
                     </a>
                 ))}
             </div>
@@ -118,7 +188,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         steps={copy.steps}
                         title={copy.process}
                     />
-                    <section className={styles.proof}>
+                    <section id="comparison" className={styles.proof}>
                         <div className={styles.proofHeading}>
                             <h2>{copy.comparison}</h2>
                             <p>{copy.basis}</p>
@@ -139,7 +209,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                             </div>
                             <p className={styles.offer}>{copy.offer}</p>
                         </section>
-                        {tr && <Guides />}
+                        <DecisionStrip language={language} />
                     </div>
                     <section className={styles.vision}>
                         <div className={styles.wrap}>
