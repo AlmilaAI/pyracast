@@ -340,14 +340,67 @@ def direct_server_address(
         reach_server_directly()
 
 
+_template_leases: list[object] = []
+
+
+def _release_template_leases() -> None:
+    while _template_leases:
+        lease = _template_leases.pop()
+        release = getattr(lease, "release", None)
+        if callable(release):
+            release()
+
+
+def prepare_migrated_template(run_directory: Path, *, createdb: bool) -> tuple[str, object | None]:
+    from tests.support.shared_databases import (
+        TemplateLease,
+        acquire_cached_migrated_database,
+        migrated_database,
+        pin_cached_migrated_database,
+        reuse_migrated_template,
+        shared_database,
+    )
+
+    if not reuse_migrated_template():
+        return shared_database(run_directory, "migrated", migrated_database), None
+
+    acquired: list[TemplateLease] = []
+
+    def build_and_lease() -> str:
+        lease = acquire_cached_migrated_database(rebuild=createdb)
+        acquired.append(lease)
+        return lease.name
+
+    try:
+        name = shared_database(run_directory, "migrated", build_and_lease, keep=True)
+    except BaseException:
+        if acquired:
+            acquired[0].release()
+        raise
+    if acquired:
+        return name, acquired[0]
+    lease = pin_cached_migrated_database(name)
+    return lease.name, lease
+
+
+def use_migrated_template(config: pytest.Config, *, keepdb: bool, use_migrations: bool) -> bool:
+    from tests.support.shared_databases import reuse_migrated_template
+
+    return use_migrations and not keepdb and (is_xdist_worker(config) or reuse_migrated_template())
+
+
 @pytest.fixture(scope="session")
 def migrated_template_database(
-    run_directory: Path, django_db_blocker: DjangoDbBlocker, direct_server_address: None
+    run_directory: Path,
+    django_db_blocker: DjangoDbBlocker,
+    django_db_createdb: bool,
+    direct_server_address: None,
 ) -> str:
-    from tests.support.shared_databases import migrated_database, shared_database
-
     with django_db_blocker.unblock():
-        return shared_database(run_directory, "migrated", migrated_database)
+        template, lease = prepare_migrated_template(run_directory, createdb=django_db_createdb)
+    if lease is not None:
+        _template_leases.append(lease)
+    return template
 
 
 @pytest.fixture(scope="session")
@@ -357,10 +410,22 @@ def django_db_modify_db_settings(
     django_db_keepdb: bool,
     django_db_use_migrations: bool,
     direct_server_address: None,
-) -> None:
-    if is_xdist_worker(request.config) and django_db_use_migrations and not django_db_keepdb:
-        template = request.getfixturevalue("migrated_template_database")
-        connections["default"].settings_dict["TEST"]["TEMPLATE"] = template
+) -> Iterator[None]:
+    try:
+        if use_migrated_template(
+            request.config, keepdb=django_db_keepdb, use_migrations=django_db_use_migrations
+        ):
+            template = request.getfixturevalue("migrated_template_database")
+            connections["default"].settings_dict["TEST"]["TEMPLATE"] = template
+        yield
+    finally:
+        _release_template_leases()
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup: None) -> None:
+    # Worker DB is now copied from the template; drop the shared template lock immediately.
+    _release_template_leases()
 
 
 @pytest.hookimpl(trylast=True)

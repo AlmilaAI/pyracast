@@ -19,7 +19,8 @@ Local and hosted verification gates and the merge-queue rules for landing pull r
 1. `scripts/check.py` runs Python, OpenAPI schema and web static checks before pytest (local
    runs skip web when `web/node_modules` is absent; web static checks include Node coverage
    for `web/content-tools/`). Hosted Python shards import only their assigned modules.
-2. Test workers copy one migrated database (`tests/database_teardown` empties tables while
+2. Test workers copy one migrated database (locally reused across runs when all schema inputs
+   match; CI builds a fresh one per run; `tests/database_teardown` empties tables while
    keeping Django's original content types and permissions). `tests/settings.py` disables hash
    and merge joins and fixes join order for small test tables, so tests never prove query plans.
 3. Both `.github/workflows/ci.yml` and `draft.yml` wrap the main checkout's `git fetch` in a
