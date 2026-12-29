@@ -417,10 +417,13 @@ def test_the_runtime_secret_carries_only_settings_the_application_reads() -> Non
     environment = yaml.safe_load((ROOT / "deploy" / "compose.yaml").read_text(encoding="utf-8"))
     compose_set = set(environment["services"]["api"]["environment"])
     rendered = {"PYRACAST_RABBITMQ_URL"}
+    development_only = {"PYRACAST_LOG_FORMAT"}
+    assert 'DEBUG and os.environ.get("PYRACAST_LOG_FORMAT")' in settings
 
-    assert ((read | providers) - compose_set - rendered) | {
+    assert ((read | providers) - compose_set - rendered - development_only) | {
         "RABBITMQ_DEFAULT_PASS"
     } == host_contract.RUNTIME_SETTINGS
+    assert not (development_only & host_contract.RUNTIME_SETTINGS)
     assert "PYRACAST_OPENMETEO_API_KEY" in host_contract.RUNTIME_SETTINGS
     assert "PYRACAST_OPENMETEO_API_KEY" not in host_contract.RUNTIME_REQUIRED
     assert host_contract.RUNTIME_REQUIRED <= host_contract.RUNTIME_SETTINGS
