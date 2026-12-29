@@ -706,12 +706,12 @@ class _PointIndex:
         return len(self.latitudes)
 
     def find(self, point: Point) -> int:
-        lat = 0.0 if point.latitude == 0.0 else float(point.latitude)
-        lon = 0.0 if point.longitude == 0.0 else float(point.longitude)
+        lat = float(point.latitude) + 0.0
+        lon = float(point.longitude) + 0.0
         lo = bisect_left(self.latitudes, lat)
         hi = bisect_right(self.latitudes, lat, lo)
         idx = bisect_left(self.longitudes, lon, lo, hi)
-        if idx < hi and self.longitudes[idx] == lon:
+        if idx < hi and math.isclose(self.longitudes[idx], lon, rel_tol=0.0, abs_tol=0.0):
             return idx
         return -1
 
@@ -719,9 +719,14 @@ class _PointIndex:
         return self.find(point) >= 0
 
 
+@dataclass(slots=True)
+class _PointCacheTotals:
+    byte_size: int = 0
+    point_count: int = 0
+
+
 _point_cache: OrderedDict[RunCacheKey, _PointIndex] = OrderedDict()
-_point_cache_bytes = 0
-_point_cache_points = 0
+_point_cache_totals = _PointCacheTotals()
 _point_cache_lock = Lock()
 
 
@@ -801,11 +806,10 @@ def _point_cache_key(run: CentreRun) -> tuple[str, RunCacheKey] | None:
 
 
 def _clear_point_cache() -> None:
-    global _point_cache_bytes, _point_cache_points
     with _point_cache_lock:
         _point_cache.clear()
-        _point_cache_bytes = 0
-        _point_cache_points = 0
+        _point_cache_totals.byte_size = 0
+        _point_cache_totals.point_count = 0
 
 
 def _get_cached_point_index(key: RunCacheKey) -> _PointIndex | None:
@@ -817,7 +821,6 @@ def _get_cached_point_index(key: RunCacheKey) -> _PointIndex | None:
 
 
 def _store_cached_point_index(key: RunCacheKey, index: _PointIndex) -> None:
-    global _point_cache_bytes, _point_cache_points
     with _point_cache_lock:
         max_runs = _POINT_CACHE_MAX_RUNS
         max_bytes = _POINT_CACHE_MAX_BYTES
@@ -826,19 +829,19 @@ def _store_cached_point_index(key: RunCacheKey, index: _PointIndex) -> None:
             return
         previous = _point_cache.pop(key, None)
         if previous is not None:
-            _point_cache_bytes -= previous.byte_size
-            _point_cache_points -= previous.point_count
+            _point_cache_totals.byte_size -= previous.byte_size
+            _point_cache_totals.point_count -= previous.point_count
         while _point_cache and (
             len(_point_cache) >= max_runs
-            or _point_cache_bytes + index.byte_size > max_bytes
-            or _point_cache_points + index.point_count > max_points
+            or _point_cache_totals.byte_size + index.byte_size > max_bytes
+            or _point_cache_totals.point_count + index.point_count > max_points
         ):
             _, evicted = _point_cache.popitem(last=False)
-            _point_cache_bytes -= evicted.byte_size
-            _point_cache_points -= evicted.point_count
+            _point_cache_totals.byte_size -= evicted.byte_size
+            _point_cache_totals.point_count -= evicted.point_count
         _point_cache[key] = index
-        _point_cache_bytes += index.byte_size
-        _point_cache_points += index.point_count
+        _point_cache_totals.byte_size += index.byte_size
+        _point_cache_totals.point_count += index.point_count
 
 
 def _valid_coord(value: object) -> float | None:
@@ -847,7 +850,7 @@ def _valid_coord(value: object) -> float | None:
     if isinstance(value, int):
         return float(value) if abs(value) <= _MAX_EXACT_INT else None
     if isinstance(value, float) and math.isfinite(value) and abs(value) <= _MAX_EXACT_COORD:
-        return 0.0 if value == 0.0 else value
+        return value + 0.0
     return None
 
 

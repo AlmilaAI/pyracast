@@ -1,4 +1,5 @@
 import gc
+import operator
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
@@ -148,8 +149,8 @@ def _assert_cache_accounting() -> None:
     with reads._point_cache_lock:
         expected_bytes = sum(entry.byte_size for entry in reads._point_cache.values())
         expected_points = sum(entry.point_count for entry in reads._point_cache.values())
-        assert reads._point_cache_bytes == expected_bytes
-        assert reads._point_cache_points == expected_points
+        assert reads._point_cache_totals.byte_size == expected_bytes
+        assert reads._point_cache_totals.point_count == expected_points
 
 
 def test_duplicate_coordinates_preserve_first_matching_point_index() -> None:
@@ -442,7 +443,7 @@ def test_zero_budget_and_lru_eviction_across_runs_bytes_and_points(
     reads._clear_point_cache()
     with patch.object(reads, "_fetch_versioned_point_row", side_effect=fetch_by_pk):
         assert reads._readable(fresh_run(0), POINT_WEST) is True
-        single_bytes = reads._point_cache_bytes
+        single_bytes = reads._point_cache_totals.byte_size
     medium_pts = [[37.0 + i * 0.01, 32.0] for i in range(25)]
     medium = _versioned_point_run(pk=70, points=medium_pts, values=np.full((25, 24), 9.0))
     reads._clear_point_cache()
@@ -476,7 +477,7 @@ def test_zero_budget_and_lru_eviction_across_runs_bytes_and_points(
             assert reads._readable(two_a, POINT_WEST) is True
             assert reads._readable(two_b, POINT_NORTH) is True
             assert [key[1] for key in reads._point_cache] == [82]
-            assert reads._point_cache_points == 2
+            assert reads._point_cache_totals.point_count == 2
         _assert_cache_accounting()
 
 
@@ -1009,17 +1010,21 @@ def test_resolved_run_and_warm_target_refresh_branches() -> None:
 
     # `_ReadingRuns` prevents cross-day sharing when either side carries a pending refresh hook,
     # while remaining equal to plain lists and to unguarded `_ReadingRuns` with identical elements.
+    same_runs = chosen_reading.runs
     other_unguarded = centre_weather._ReadingRuns([warm_recover])
     plain_same = [warm_recover]
-    assert chosen_reading.runs == chosen_reading.runs
-    assert (chosen_reading.runs != chosen_reading.runs) is False
+    unguarded_left = centre_weather._ReadingRuns([fallback_v1])
+    unguarded_right = centre_weather._ReadingRuns([fallback_v1])
+    unguarded_empty = centre_weather._ReadingRuns([])
+    assert chosen_reading.runs == same_runs
+    assert not operator.ne(chosen_reading.runs, same_runs)
     assert chosen_reading.runs != other_unguarded
     assert other_unguarded != chosen_reading.runs
     assert chosen_reading.runs == plain_same
     assert plain_same == chosen_reading.runs
-    assert (chosen_reading.runs != plain_same) is False
-    assert centre_weather._ReadingRuns([fallback_v1]) == centre_weather._ReadingRuns([fallback_v1])
-    assert centre_weather._ReadingRuns([fallback_v1]) != centre_weather._ReadingRuns([])
+    assert not operator.ne(chosen_reading.runs, plain_same)
+    assert unguarded_left == unguarded_right
+    assert unguarded_left != unguarded_empty
 
     qs_recover: MagicMock = MagicMock(spec=QuerySet)
     db_recover_v2 = _versioned_point_run(pk=183, map_version='(91,"(0,2)")', deferred=False)
@@ -1102,7 +1107,7 @@ def test_same_at_every_shared_point_covers_errors_and_module_branches(
     )
     reads._store_cached_point_index(dup_key, idx_one)
     reads._store_cached_point_index(dup_key, idx_two)
-    assert reads._point_cache_points == 2
+    assert reads._point_cache_totals.point_count == 2
     _assert_cache_accounting()
 
     grid_hist = stored_run(WEST, ensemble_run(YESTERDAY), 0.5)
