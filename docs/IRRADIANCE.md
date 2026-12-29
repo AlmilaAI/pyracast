@@ -1,37 +1,33 @@
 # Irradiance and power conventions
 
-Customers see only the forecast of [FORECAST_METHOD.md](FORECAST_METHOD.md), built on Open-Meteo weather. This
-page holds the provider data conventions; the code is in `src/pyracast/solar.py`
-and `src/pyracast/plants/`.
+Customers see only [FORECAST_METHOD.md](FORECAST_METHOD.md), built on Open-Meteo models and weather-centre runs. This page records provider and meter data conventions.
+
+## Where
+
+- `src/pyracast/solar.py` — solar geometry and irradiance helpers.
+- `src/pyracast/openmeteo/series.py`, `src/pyracast/openmeteo/light.py` — Open-Meteo series parsing and light refusal checks.
+- `src/pyracast/weather_centres/` — free weather-centre run readers.
+- `src/pyracast/plants/layout.py`, `src/pyracast/plants/forecasting.py` — `method_cap_mw` and `power_limit`.
+- `src/pyracast/epias.py`, `src/pyracast/metering/` — EPİAŞ meter conventions and ingestion.
 
 ## Conventions
-- A missing value stays missing and zero is a value. A day or daylight total exists only when valid values
-  cover it whole; otherwise only partial energy and coverage are reported.
-- Weather intake treats exact zero under a bright sun and an implausibly dark covered local day as
-  signs of missing or mis-scaled light. The interval beam ceiling allows for sloped ground.
-- A day runs between local midnights in the plant's time zone, so daylight-saving days last 23 or 25 hours.
-- An Open-Meteo stamp T is the row [T − 1 h, T): radiation is the mean over that hour, while temperature, wind
-  and cloud are instants at T.
-- An EPİAŞ label `10:00+03:00` is the hour [10:00, 11:00) Istanbul time, established from data: the published
-  schema says only "hour". Real-time generation is provisional; settlement injection (UEVM) is the benchmark.
-  A whole run of provisional zeros can turn positive in later revisions while staying distinct from missing
-  gaps; replays must use the readings available at the decision rather than later revisions.
-- On solar-only meters, compare both provisional generation and settlement injection with local daylight:
-  daily MWh can agree despite an hourly shift, and settlement itself can carry misaligned dark-hour energy.
-  Hold the scoring series fixed when testing training changes.
+
+- Missing stays missing; zero is a real value. Day or daylight totals exist only with full coverage; otherwise report partial energy and coverage.
+- Weather intake treats exact zero under bright sun and implausibly dark covered local days as missing or mis-scaled light; interval beam ceilings allow for sloped ground.
+- Days run between plant-local midnights (23- and 25-hour DST days).
+- Open-Meteo timestamp `T` denotes `[T − 1 h, T)`: radiation is the hourly mean; temperature, wind and cloud are instants at `T`.
+- EPİAŞ label `10:00+03:00` denotes `[10:00, 11:00)` Istanbul time (established empirically; schema says only "hour"). Real-time generation is provisional; settlement injection (UEVM) is the benchmark. Runs of provisional zeros can revise positive while remaining distinct from missing gaps; replays must use readings known at the decision cutoff.
+- On solar-only meters, compare both provisional and settlement series against local daylight: daily MWh can match despite an hourly shift, and settlement can carry misaligned dark-hour energy. Hold the scoring series fixed when testing training changes.
 - Incoming solar energy (kWh/m²) is never electrical generation (MWh).
 
 ## Plant power limit
-- A temporary [grid maximum](FORECAST_METHOD.md#a-part-of-the-plant-out) in AC MW can be zero.
-  It clips net export after equipment losses and leaves provider data, panel DC, inverter AC and
-  the permanent method cap intact.
-- Forecasts and their outage scenarios clip at `pyracast.plants.layout.method_cap_mw`
-  ([FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None`, and
-  on `ac_generation` an unknown inverter capacity or an export limit below it.
-- The checks of meter readings use `pyracast.plants.forecasting.power_limit`, which takes an export limit of
-  `0` as zero and leaves an unknown one out.
-- Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
+
+- A temporary [grid maximum](FORECAST_METHOD.md#a-part-of-the-plant-out) in AC MW may be zero; it clips net export after equipment losses without altering provider data, panel DC, inverter AC or permanent method cap.
+- Forecasts and outage scenarios clip at `pyracast.plants.layout.method_cap_mw` ([FORECAST_METHOD.md](FORECAST_METHOD.md)): `net_export` refuses an export limit of `0` or `None`; `ac_generation` refuses unknown inverter capacity or an export limit below it.
+- Meter checks use `pyracast.plants.forecasting.power_limit` (applies `export_limit_mw`, including `0`, only on `net_export`; `ac_generation` ignores the export limit and uses known inverter capacity).
+- Clipping applies at each native interval before hourly aggregation.
 
 ## Sources
-- [EPİAŞ electricity API](https://seffaflik.epias.com.tr/electricity-service/technical/tr/index.html).
-- [DUY articles 81–85, official English translation](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf).
+
+- [EPİAŞ electricity API](https://seffaflik.epias.com.tr/electricity-service/technical/tr/index.html)
+- [DUY articles 81–85, official English translation](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf)

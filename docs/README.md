@@ -1,30 +1,33 @@
 # Documentation
 
-Read the page your change touches; each answers one kind of question.
+Read the guide your change touches; each answers one question.
 
 | Need | Page |
 | --- | --- |
-| Which system-wide rule my change touches: tenancy, sessions, jobs, providers, database, API | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| The rules of one product or operations area | [flows/README.md](flows/README.md) |
-| What the customer forecast method keeps, from weather to power | [FORECAST_METHOD.md](FORECAST_METHOD.md) |
-| What a provider's number means | [IRRADIANCE.md](IRRADIANCE.md) |
-| How Excel exports are built, formatted and checked | [EXCEL.md](EXCEL.md) |
-| Which tables, columns and constraints exist | the models under `src/pyracast/`; as PostgreSQL holds them, `src/pyracast/schema_catalog.json` |
-| How each kind of plant sells and files, by which hour, what follows a fault, and what a forecast error costs | [MARKET.md](MARKET.md) |
-| What a plant earns from, who there uses a forecast, which facts to ask and how, and the trade's words | [PLANTS.md](PLANTS.md) |
-| What binds a library or service, and where its version is pinned | [STACK.md](STACK.md) |
-| What exactly to run on the production host, and what never | [DEPLOYMENT.md](DEPLOYMENT.md) |
-| How to work, check and land a change | [AGENTS.md](../AGENTS.md) |
-| A forecast for one day looks wrong | [forecast-and-comparison.md](flows/forecast-and-comparison.md) (which issue the day shows), then [forecast-issuance.md](flows/forecast-issuance.md) (which weather it used) |
+| System-wide rules: tenancy, sessions, jobs, providers, database, API | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Rules of one product or operations area | [flows/README.md](flows/README.md) |
+| Customer forecast method, weather to power | [FORECAST_METHOD.md](FORECAST_METHOD.md) |
+| Provider irradiance, meter units and limits | [IRRADIANCE.md](IRRADIANCE.md) |
+| Excel export writers, invariants and checks | [EXCEL.md](EXCEL.md) |
+| Tables, columns and constraints | Models under `src/pyracast/`; live snapshot in `src/pyracast/schema_catalog.json` |
+| Market hours, filing, faults and imbalance cost | [MARKET.md](MARKET.md) |
+| Plant revenue, roles, onboarding facts and trade words | [PLANTS.md](PLANTS.md) |
+| Stack pins and compatibility constraints | [STACK.md](STACK.md) |
+| Production setup, operations, alerts and recovery | [DEPLOYMENT.md](DEPLOYMENT.md) |
+| Writing and validating Markdoc guides | [content/README.md](../content/README.md) |
+| Working agreement, checks and landing | [AGENTS.md](../AGENTS.md) |
+| A forecast for one day looks wrong | [forecast-and-comparison.md](flows/forecast-and-comparison.md), then [forecast-issuance.md](flows/forecast-issuance.md) |
 | An operator alert arrived | [DEPLOYMENT.md](DEPLOYMENT.md#alert-events) |
 
 ## Keeping it current
-- The code is the source of truth. A page holds only what the code cannot show at a glance: rules with
-  their reason, limits set outside the code, hazards and exact operator steps.
-- A change that makes a statement here false fixes or deletes it in the same pull request. A new rule goes
-  to the page of its area; a new area gets a page and a row in flows/README.md only when no page fits.
-- Never add lists of files, symbols, routes, tables or tests, call walks, copied constants, counts, dates,
-  versions or history. Name the code location as a path instead. MARKET.md and PLANTS.md alone
-  carry dates and figures, each with its source.
-- `tests/test_documentation.py` and `tests/test_version_pins.py` check links, cited paths and names, index
-  rows, cited headings, versions and page size.
+
+Each guide answers one question and stays short enough to read before opening the implementation.
+
+- Name the few entry points a change starts from and their responsibilities.
+- Explain decisions, observable behavior, external limits and non-obvious invariants.
+- Keep exact operator commands, safety conditions and recovery steps.
+- Link to the single authority for shared rules and changing values.
+- Remove history, file/symbol inventories, call walks, copied constants and duplicate explanations. `MARKET.md` and `PLANTS.md` alone carry sourced dates and figures.
+- Update or remove invalidated statements in the same pull request; add a new area page and row in [flows/README.md](flows/README.md) only when no page fits.
+
+Area guides use `Where`, `How it works`, `Must hold` and, when useful, `Check`. `tests/test_documentation.py` and `tests/test_version_pins.py` enforce links, cited paths and symbols, index rows, headings, versions and word ceilings.

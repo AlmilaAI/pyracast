@@ -1,19 +1,10 @@
-# Shared correction fixture
+# Shared correction fixtures
 
-`laboratory.npz` contains synthetic rows. No number comes from a real plant.
+All arrays hold synthetic data; no number comes from a real plant.
 
-| Array | Contents |
-| --- | --- |
-| `starts`, `ghi`, `temperature_c`, `wind_ms` | 48 UTC hours (seconds) at 39.0° N, 35.0° E, 1000 m; one row a weather model in the order ICON, GFS, IFS, AIFS, with gaps. |
-| `input_<name>` | The weather inputs computed from them. |
-| `<case>_mw` | The base in MW, hour by hour, for each case of `tests.support.shared_correction.BASE_CASES`. |
-
-`day_net.npz` holds two invented days in the order of inputs of `open_blend_v6_net.npz`: `<day>_rows`,
-`<day>_hours` (UTC), `<day>_asked`, and `<day>_share`, the mean of the ten nets by the code that fitted them.
-
-`last_days.npz` holds, for each case of `tests.support.last_days.CENTRE_CASES`, what the code that fitted
-`open-blend-v7` gives for tomorrow: `<case>_mw`, its power hour by hour, and `<case>_last_days`, the inputs named in
-`last_days_names` at the daylight hours.
-
-`december_fit.npz` holds the same for `DECEMBER_CASES`, invented days of March by the fit of `open-blend-v7` that
-ends in December 2025.
+| File | Contents | Consumer |
+| --- | --- | --- |
+| `laboratory.npz` | 48 UTC hours at 39.0° N, 35.0° E, 1000 m (`starts`, `ghi`, `temperature_c`, `wind_ms` in order ICON, GFS, IFS, AIFS with gaps), `input_<name>` and `<case>_mw` for `tests.support.shared_correction.BASE_CASES`. | `tests/test_shared_correction_version.py` |
+| `day_net.npz` | Two synthetic days ordered like `open_blend_v6_net.npz`: `<day>_rows`, `<day>_hours` (UTC), `<day>_asked` and `<day>_share` (mean of ten fitted nets). | `tests/test_centre_version.py` |
+| `last_days.npz` | Tomorrow outputs for `tests.support.last_days.CENTRE_CASES`: `<case>_mw` and daylight `<case>_last_days` (`last_days_names`). | `tests/test_last_days_version.py` |
+| `december_fit.npz` | Same schema for `DECEMBER_CASES` (synthetic March days under the `open-blend-v7` fit ending December 2025). | `tests/test_last_days_version.py` |
