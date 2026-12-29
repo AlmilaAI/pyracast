@@ -8,7 +8,7 @@ from types import FrameType, SimpleNamespace
 
 import numpy as np
 import pytest
-from django.db import connection
+from django.db import DatabaseError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -21,7 +21,13 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import inputs, issue, kept_past, past_build
 from pyracast.method_forecasts.gate import gate_run, history_candidates, horizons
 from pyracast.method_forecasts.past_build import BUILD, calculation_build, calculation_files
-from pyracast.method_forecasts.past_inputs import Fingerprint, PastInputs, fingerprints
+from pyracast.method_forecasts.past_inputs import (
+    QUESTION,
+    Fingerprint,
+    PastInputs,
+    _parameters,
+    fingerprints,
+)
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import PlantEvent, PlantEventAction, ProductionObservation
@@ -216,10 +222,14 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
         PastInputs(site, TOMORROW, REFERENCE, REFERENCE).fingerprint()
     assert len(question) == 1
     needed = _columns(full)
+    covered = _columns(question)
     assert ("plants_productionobservation", "energy_mwh") in needed
     assert ("metering_epiassnapshot", "readings") in needed
     assert ("weather_centres_centrerun", "content") in needed
-    assert not needed - _columns(question)
+    assert ("weather_centres_centrerun", "layout") in needed
+    assert ("weather_centres_centrerun", "layout") in covered
+    assert ("weather_centres_centrerun", "layout_sha256") in covered
+    assert not needed - covered
     assert any(path.name == "repaired_base.py" for path in run)
     only_measures = Path(slow_statements.__file__)
     assert run - calculation_files() == {only_measures}
@@ -572,8 +582,9 @@ def _legacy_hex_fingerprint(
              OR (r.kind='single_run' AND r.first_hour<=%(latest)s))
            AND r.first_hour>=%(oldest)s""",
         """c.id, c.xmin, c.ctid, c.sha256, pg_column_size(c.content), c.source, c.starts_at, c.day,
-           c.road, c.layout, c.first_seen_at, c.downloaded_bytes, c.seconds, c.part, c.gap,
-           c.published_at, c.read_at FROM weather_centres_centrerun c
+           c.road, sha256(jsonb_send(c.layout)), pg_column_size(c.layout), c.first_seen_at,
+           c.downloaded_bytes, c.seconds, c.part, c.gap, c.published_at, c.read_at
+           FROM weather_centres_centrerun c
            WHERE c.day BETWEEN %(first)s AND %(last)s
            AND c.gap='' AND c.published_at<=%(known)s AND (c.read_at<=%(known)s OR c.part=0)""",
     )
@@ -811,3 +822,161 @@ def test_fingerprint_on_empty_tables_matches_single_day(morning: Morning) -> Non
     for day in days:
         assert batched[day] == _legacy_hex_fingerprint(site, day, REFERENCE, REFERENCE)
         assert batched[day] == PastInputs(site, day, REFERENCE, REFERENCE).fingerprint()
+
+
+def _centrerun_digest_and_size(run_id: int) -> tuple[bytes, bytes, int]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT layout_sha256, sha256(jsonb_send(layout)), pg_column_size(layout)
+            FROM weather_centres_centrerun
+            WHERE id = %s
+            """,
+            [run_id],
+        )
+        row = cursor.fetchone()
+    assert row is not None
+    return bytes(row[0]), bytes(row[1]), int(row[2])
+
+
+def _centrerun_scan_buffers(plan: dict[str, object]) -> int:
+    total = 0
+    stack: list[dict[str, object]] = [plan]
+    while stack:
+        node = stack.pop()
+        if node.get("Relation Name") == "weather_centres_centrerun":
+            hit = node.get("Shared Hit Blocks", 0)
+            read = node.get("Shared Read Blocks", 0)
+            assert isinstance(hit, int)
+            assert isinstance(read, int)
+            total += hit + read
+        children = node.get("Plans")
+        if isinstance(children, list):
+            stack.extend(child for child in children if isinstance(child, dict))
+    return total
+
+
+def test_centrerun_layout_sha256_tracks_edits_and_eliminates_toast_hits(morning: Morning) -> None:
+    from pyracast.weather_centres.models import CentreRun
+
+    site = _site(morning)
+    target = TODAY - timedelta(days=METER_LAG_DAYS)
+    keep_history(site.plant.site, target, target)
+    run = CentreRun.objects.filter(day=target, gap="").order_by("id").first()
+    assert run is not None
+
+    original_layout = {
+        "shape": [1, 24],
+        "per_unit": 100,
+        "points": [[39.1234, 32.5678]],
+        "tag": "alpha1",
+    }
+    CentreRun.objects.filter(pk=run.pk).update(layout=original_layout)
+    original_digest, computed_digest, original_size = _centrerun_digest_and_size(run.pk)
+    assert len(original_digest) == 32
+    assert original_digest == computed_digest
+    before = PastInputs(site, TODAY, REFERENCE, REFERENCE).fingerprint()
+
+    # PostgreSQL refuses direct writes to the GENERATED ALWAYS column.
+    with pytest.raises(DatabaseError), connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE weather_centres_centrerun SET layout_sha256 = %s WHERE id = %s",
+            [b"\x00" * 32, run.pk],
+        )
+
+    # Same-size value edit keeps pg_column_size(layout) identical while changing layout_sha256.
+    same_size_value = {**original_layout, "tag": "alpha2"}
+    CentreRun.objects.filter(pk=run.pk).update(layout=same_size_value)
+    val_digest, val_computed, val_size = _centrerun_digest_and_size(run.pk)
+    assert val_size == original_size
+    assert val_digest == val_computed
+    assert val_digest != original_digest
+    after_value = PastInputs(site, TODAY, REFERENCE, REFERENCE).fingerprint()
+    assert after_value.past != before.past
+
+    # Same-size key rename updates layout_sha256 and invalidates the fingerprint.
+    same_size_key = {k if k != "tag" else "kag": v for k, v in original_layout.items()}
+    CentreRun.objects.filter(pk=run.pk).update(layout=same_size_key)
+    key_digest, key_computed, key_size = _centrerun_digest_and_size(run.pk)
+    assert key_size == original_size
+    assert key_digest == key_computed
+    assert key_digest not in {original_digest, val_digest}
+    after_key = PastInputs(site, TODAY, REFERENCE, REFERENCE).fingerprint()
+    assert after_key.past not in {before.past, after_value.past}
+
+    # Raw SQL nested edit (bypassing Django ORM) still updates layout_sha256 and invalidates.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE weather_centres_centrerun
+            SET layout = jsonb_set(layout, '{points,0,0}', '39.9999'::jsonb)
+            WHERE id = %s
+            """,
+            [run.pk],
+        )
+    nested_digest, nested_computed, _ = _centrerun_digest_and_size(run.pk)
+    assert nested_digest == nested_computed
+    assert nested_digest not in {original_digest, val_digest, key_digest}
+    after_nested = PastInputs(site, TODAY, REFERENCE, REFERENCE).fingerprint()
+    assert after_nested.past not in {before.past, after_value.past, after_key.past}
+
+    # Restoring the original JSONB restores the exact original 32-byte layout_sha256.
+    CentreRun.objects.filter(pk=run.pk).update(layout=original_layout)
+    restored_digest, _, _ = _centrerun_digest_and_size(run.pk)
+    assert restored_digest == original_digest
+
+    # Store an incompressible TOASTed layout (> 30 KB) and prove QUESTION avoids TOAST reads.
+    toasted_layout = {
+        "shape": [1, 24],
+        "per_unit": 100,
+        "points": [[round(36.0 + i * 0.0017, 6), round(27.0 + i * 0.0023, 6)] for i in range(1500)],
+    }
+    CentreRun.objects.filter(pk=run.pk).update(layout=toasted_layout)
+    toasted_digest, toasted_computed, toasted_size = _centrerun_digest_and_size(run.pk)
+    assert toasted_digest == toasted_computed
+    assert toasted_size > 8192
+
+    params = _parameters(site, (TODAY,), REFERENCE, REFERENCE)
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT pg_relation_size(c.reltoastrelid), i.indexrelid
+            FROM pg_class c
+            JOIN pg_index i ON i.indrelid = c.reltoastrelid
+            WHERE c.relname = 'weather_centres_centrerun'
+            """
+        )
+        toast_bytes, toast_index_oid = cursor.fetchone()
+        assert toast_bytes > 0
+
+        # Warm the cache once so both EXPLAIN plans reflect steady-state buffer touches.
+        cursor.execute(QUESTION, params)
+        cursor.fetchall()
+
+        cursor.execute("SELECT pg_stat_get_xact_numscans(%s)", [toast_index_oid])
+        scans_before_question = int(cursor.fetchone()[0])
+        cursor.execute(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {QUESTION}", params)
+        question_plan = cursor.fetchone()[0][0]["Plan"]
+        cursor.execute("SELECT pg_stat_get_xact_numscans(%s)", [toast_index_oid])
+        scans_after_question = int(cursor.fetchone()[0])
+        question_buffers = _centrerun_scan_buffers(question_plan)
+
+        cursor.execute("SELECT pg_stat_get_xact_numscans(%s)", [toast_index_oid])
+        scans_before_toasted = int(cursor.fetchone()[0])
+        cursor.execute(
+            """
+            EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+            SELECT sha256(record_send(ROW(c.id, c.layout)))
+            FROM weather_centres_centrerun c
+            WHERE c.day BETWEEN %(first)s AND %(max_last)s
+              AND c.gap='' AND c.published_at<=%(known)s AND (c.read_at<=%(known)s OR c.part=0)
+            """,
+            params,
+        )
+        toasted_buffers = _centrerun_scan_buffers(cursor.fetchone()[0][0]["Plan"])
+        cursor.execute("SELECT pg_stat_get_xact_numscans(%s)", [toast_index_oid])
+        scans_after_toasted = int(cursor.fetchone()[0])
+
+    assert scans_after_question - scans_before_question == 0
+    assert scans_after_toasted - scans_before_toasted >= 1
+    assert toasted_buffers - question_buffers >= 4
