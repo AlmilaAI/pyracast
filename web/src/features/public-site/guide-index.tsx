@@ -114,6 +114,12 @@ function buildTopics(
         type: "Arıza simülatörü",
         href: marketPages.outageCalculator.path,
     });
+    add("kgup", "KGÜP ve piyasa saatleri", {
+        question:
+            "24 saatlik tahmin sütunu ve Excel dosyası kendi şablonuma sorunsuz yapışır mı?",
+        type: "Excel testi",
+        href: marketPages.forecastFileTester.path,
+    });
     return [...grouped.values()];
 }
 

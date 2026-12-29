@@ -212,6 +212,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
     matcher: [
-        "/((?!api/|admin(?:/|$)|static/|solar/|guides/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
+        "/((?!api/|admin(?:/|$)|static/|solar/|guides/|samples/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
     ],
 };

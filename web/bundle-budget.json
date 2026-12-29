@@ -46,6 +46,7 @@
         "routes": [
             "/tr/hesapla/ariza",
             "/tr/hesapla/kupst",
+            "/tr/hesapla/tahmin-dosyasi",
             "/tr/rehber/enerji-dengesizligi",
             "/tr/rehber/kgup",
             "/eu-15min",

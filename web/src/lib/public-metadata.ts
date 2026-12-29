@@ -33,6 +33,15 @@ export const marketPages = {
         description:
             "Güneş santralinde köşk veya inverter devre dışı kalınca kalan kapasiteyi, GİP ve KGÜP saatlerini ve DBP bildirim sınırını görün.",
     },
+    forecastFileTester: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/hesapla/tahmin-dosyasi/",
+        updated: "2026-12-29",
+        title: "Tahmini Excel'de dene: saatlik tahmin sütunu ve dosya testi",
+        description:
+            "Pyracast'in saatlik MWh tahmin sütununu ve örnek Excel dosyasını kendi GÖP/KGÜP şablonunuzda deneyin; ondalık, kayma ve birim hatalarını anında yakalayın.",
+    },
 } as const satisfies Record<
     string,
     {
