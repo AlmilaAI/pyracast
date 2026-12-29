@@ -269,9 +269,10 @@ for (const entry of pages) {
                 ),
             ).toBe(true);
             expect(apiRequests).toEqual([]);
+            await page.locator("header details summary").click();
             await page
                 .locator(
-                    `header a[hreflang="${entry.language === "en" ? "tr" : "en"}"]`,
+                    `header details a[hreflang="${entry.language === "en" ? "tr" : "en"}"]`,
                 )
                 .click();
             const chosen = entry.language === "en" ? "tr" : "en";
@@ -554,6 +555,32 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
         /noindex/,
     );
 
+    // Without motion.css on 404, phone mobile sheet and footer still align cleanly.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const notFoundDetails = page.locator("header details[data-mobile-menu]");
+    await notFoundDetails.locator("summary").click();
+    await expect(notFoundDetails.locator("[data-mobile-top]")).toHaveCSS(
+        "display",
+        "flex",
+    );
+    await expect(notFoundDetails.locator("[data-mobile-top]")).toHaveCSS(
+        "justify-content",
+        "space-between",
+    );
+    const termsLink = page
+        .locator("footer nav")
+        .getByRole("link", { name: "Terms" });
+    await expect(termsLink).toHaveCSS("justify-content", /^(flex|flow)-start$/);
+    const termsTextOffset = await termsLink.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return (
+            range.getBoundingClientRect().left - el.getBoundingClientRect().left
+        );
+    });
+    expect(termsTextOffset).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     // Under /app/, 404 keeps app-return links and omits public guide link.
     const appResponse = await page.goto("/app/no-such-page/");
     expect(appResponse?.status()).toBe(404);
@@ -685,13 +712,16 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
     );
 });
 
-test("public footers link all four legal pages in both languages", async ({
+test("public footers link legal and EN discovery pages in both languages", async ({
     page,
 }) => {
     for (const [home, expected] of [
         [
             "/",
             [
+                ["How we measure", methodologyPath],
+                ["EU 15-min", eu15Path],
+                ["Timestamp alignment", timestampAlignmentPath],
                 ["Terms", "/terms/"],
                 ["Privacy", "/privacy/"],
                 ["Data processing", "/data-processing/"],
@@ -701,6 +731,7 @@ test("public footers link all four legal pages in both languages", async ({
         [
             "/tr/",
             [
+                ["Rehberler ve hesaplayıcılar", "/tr/rehber/"],
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
@@ -714,6 +745,283 @@ test("public footers link all four legal pages in both languages", async ({
             await expect(
                 footer.getByRole("link", { name, exact: true }),
             ).toHaveAttribute("href", href);
+        }
+    }
+});
+
+test("EU 15-min and methodology CTAs maintain >= 4.5:1 WCAG contrast and >= 44px height at 390px and 1440px", async ({
+    page,
+}) => {
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const [route, secondaryName] of [
+            [eu15Path, "See how Pyracast works"],
+            [methodologyPath, "Explore EU 15-min imbalance"],
+        ] as const) {
+            await page.goto(route);
+            for (const name of ["Start free trial", secondaryName]) {
+                const cta = page
+                    .locator("main")
+                    .getByRole("link", { name, exact: true });
+                await cta.scrollIntoViewIfNeeded();
+                await expect(cta, `${route} ${name} @${width}`).toBeVisible();
+                const metrics = await cta.evaluate((el) => {
+                    const parseRgb = (raw: string) => {
+                        const match =
+                            /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?/.exec(
+                                raw,
+                            );
+                        if (!match) return [0, 0, 0, 1] as const;
+                        return [
+                            Number(match[1]),
+                            Number(match[2]),
+                            Number(match[3]),
+                            match[4] === undefined ? 1 : Number(match[4]),
+                        ] as const;
+                    };
+                    const effectiveBg = (
+                        node: Element | null,
+                    ): readonly [number, number, number] => {
+                        let cur: Element | null = node;
+                        while (cur) {
+                            const [r, g, b, a] = parseRgb(
+                                getComputedStyle(cur).backgroundColor,
+                            );
+                            if (a >= 0.99) return [r, g, b];
+                            cur = cur.parentElement;
+                        }
+                        return [255, 255, 255];
+                    };
+                    const luminance = ([r, g, b]: readonly [
+                        number,
+                        number,
+                        number,
+                    ]) => {
+                        const chan = (v: number) => {
+                            const s = v / 255;
+                            return s <= 0.03928
+                                ? s / 12.92
+                                : ((s + 0.055) / 1.055) ** 2.4;
+                        };
+                        return (
+                            0.2126 * chan(r) +
+                            0.7152 * chan(g) +
+                            0.0722 * chan(b)
+                        );
+                    };
+                    const [fr, fg, fb] = parseRgb(getComputedStyle(el).color);
+                    const bg = effectiveBg(el);
+                    const l1 = luminance([fr, fg, fb]);
+                    const l2 = luminance(bg);
+                    const contrast =
+                        (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                    return {
+                        contrast,
+                        height: el.getBoundingClientRect().height,
+                    };
+                });
+                expect(
+                    metrics.contrast,
+                    `${route} "${name}" contrast at ${width}px`,
+                ).toBeGreaterThanOrEqual(4.5);
+                expect(
+                    metrics.height,
+                    `${route} "${name}" height at ${width}px`,
+                ).toBeGreaterThanOrEqual(44);
+            }
+        }
+    }
+});
+
+test("responsive header switches cleanly at 1120px, polishes full-width mobile disclosure UX, and enforces >= 44px contact tap targets", async ({
+    page,
+}) => {
+    test.slow();
+    await page.setViewportSize({ width: 1120, height: 800 });
+    for (const [home, menuLabel, trialLabel] of [
+        ["/", "Menu", "Start free trial"],
+        ["/tr/", "Menü", "Ücretsiz deneyin"],
+    ] as const) {
+        await page.goto(home);
+        await expect(page.locator("header details")).toBeVisible();
+        await expect(
+            page
+                .locator("header")
+                .getByRole("link", { name: trialLabel, exact: true }),
+        ).toBeVisible();
+        await expect(
+            page.locator("header summary", { hasText: "" }),
+        ).toHaveAttribute("aria-label", menuLabel);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+    }
+
+    for (const width of [390, 360, 320] as const) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("/tr/");
+        const details = page.locator("header details[data-mobile-menu]");
+        const summary = details.locator("summary");
+
+        // Collapsed mobile bar shows logo + trial CTA + menu directly without language or sign-in clutter.
+        const barTrial = page
+            .locator("header > div > div > a")
+            .filter({ hasText: "Ücretsiz deneyin" });
+        await expect(barTrial).toBeVisible();
+        expect(
+            (await barTrial.boundingBox())!.height,
+            `bar trial height at ${width}px`,
+        ).toBeGreaterThanOrEqual(44);
+        await expect(
+            page
+                .locator("header")
+                .getByRole("link", { name: "Giriş yap", exact: true }),
+        ).toBeHidden();
+
+        await summary.focus();
+        const outlineWidth = await summary.evaluate((el) =>
+            Number.parseFloat(getComputedStyle(el).outlineWidth),
+        );
+        expect(outlineWidth, `focus ring at ${width}px`).toBeGreaterThanOrEqual(
+            2,
+        );
+
+        await summary.click();
+        await expect(details).toHaveAttribute("open", "");
+        await expect(details).toHaveCSS("border-top-width", "0px");
+        await expect(summary).toHaveCSS("margin-bottom", "0px");
+        const panel = details.locator("nav");
+        const panelBox = (await panel.boundingBox())!;
+        expect(
+            panelBox.x,
+            `full-width panel x at ${width}px`,
+        ).toBeLessThanOrEqual(1);
+        expect(
+            Math.abs(panelBox.width - width),
+            `full-width panel width at ${width}px`,
+        ).toBeLessThanOrEqual(2);
+
+        // Language switch and sign-in sit at the top of the full-width sheet, above primary links.
+        const sheetLang = panel.getByRole("link", {
+            name: "English",
+            exact: true,
+        });
+        const sheetLogin = panel.getByRole("link", {
+            name: "Giriş yap",
+            exact: true,
+        });
+        const firstNavLink = panel.getByRole("link", {
+            name: "Nasıl çalışır",
+            exact: true,
+        });
+        await expect(firstNavLink).toHaveCSS("font-size", "16px");
+        const langBox = (await sheetLang.boundingBox())!;
+        const loginBox = (await sheetLogin.boundingBox())!;
+        const firstNavBox = (await firstNavLink.boundingBox())!;
+        if (width === 390) {
+            const brandBox = (await page
+                .locator("header > div > a")
+                .first()
+                .boundingBox())!;
+            expect(Math.abs(firstNavBox.x - brandBox.x)).toBeLessThanOrEqual(2);
+        }
+        expect(langBox.width).toBeGreaterThanOrEqual(44);
+        expect(langBox.height).toBeGreaterThanOrEqual(44);
+        expect(loginBox.width).toBeGreaterThanOrEqual(44);
+        expect(loginBox.height).toBeGreaterThanOrEqual(44);
+        expect(langBox.y + langBox.height).toBeLessThanOrEqual(
+            firstNavBox.y + 2,
+        );
+        expect(loginBox.y + loginBox.height).toBeLessThanOrEqual(
+            firstNavBox.y + 2,
+        );
+
+        const scrim = details.locator("[data-scrim]");
+        await expect(scrim).toBeVisible();
+        const scrimBox = (await scrim.boundingBox())!;
+        expect(scrimBox.width).toBeGreaterThanOrEqual(width - 2);
+        expect(scrimBox.height).toBeGreaterThan(200);
+
+        await expect(
+            panel.getByRole("link", {
+                name: "Ücretsiz deneyin",
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await expect(barTrial).toBeVisible();
+
+        // Escape closes disclosure immediately, returns focus to summary, and Tab never enters closed sheet.
+        await sheetLogin.focus();
+        await page.keyboard.press("Escape");
+        await expect(details).not.toHaveAttribute("open", "");
+        await expect(summary).toBeFocused();
+        await page.keyboard.press("Tab");
+        await expect(page.locator("header details :focus")).toHaveCount(0);
+
+        // Outside tap on backdrop scrim dismisses disclosure.
+        await summary.click();
+        await expect(details).toHaveAttribute("open", "");
+        await page.mouse.click(
+            Math.round(width / 2),
+            Math.min(820, Math.round(panelBox.y + panelBox.height + 24)),
+        );
+        await expect(details).not.toHaveAttribute("open", "");
+
+        // Same-page anchor link closes disclosure and navigates to hash.
+        await summary.click();
+        await expect(details).toHaveAttribute("open", "");
+        await panel
+            .getByRole("link", { name: "Nasıl çalışır", exact: true })
+            .click();
+        await expect(details).not.toHaveAttribute("open", "");
+        await expect(page).toHaveURL(/\/tr\/#how$/);
+    }
+
+    // Scrollable on zoomed/short mobile screens.
+    await page.setViewportSize({ width: 390, height: 320 });
+    await page.goto("/tr/");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
+    await page.evaluate(() => {
+        document.documentElement.style.fontSize = "180%";
+    });
+    const zoomedDetails = page.locator("header details[data-mobile-menu]");
+    await zoomedDetails.locator("summary").click();
+    const zoomedNav = await zoomedDetails.locator("nav").evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        return {
+            overflowY: getComputedStyle(el).overflowY,
+            bottom: rect.bottom,
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight,
+        };
+    });
+    expect(zoomedNav.overflowY).toBe("auto");
+    expect(zoomedNav.bottom).toBeLessThanOrEqual(321);
+    expect(zoomedNav.scrollHeight).toBeGreaterThan(zoomedNav.clientHeight);
+    await page.evaluate(() => {
+        document.documentElement.style.fontSize = "";
+    });
+
+    // Mobile contact links (tel: & mailto:) meet >= 44px height across home and contact pages.
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const route of ["/", "/tr/", "/contact/", "/tr/contact/"]) {
+        await page.goto(route);
+        const contactLinks = page.locator(
+            'address a[href^="tel:"], address a[href^="mailto:"], footer a[href^="mailto:"], dl a[href^="tel:"], dl a[href^="mailto:"]',
+        );
+        const count = await contactLinks.count();
+        expect(count, route).toBeGreaterThanOrEqual(1);
+        for (let i = 0; i < count; i++) {
+            const box = (await contactLinks.nth(i).boundingBox())!;
+            expect(
+                box.height,
+                `${route} contact link ${i} height`,
+            ).toBeGreaterThanOrEqual(44);
         }
     }
 });
@@ -763,28 +1071,53 @@ test("privacy tables turn rows into stacked blocks at 390 px without horizontal 
     await expect(page.locator("main nav")).toHaveCount(0);
 });
 
-test("mobile header sign-in link keeps at least a 44x44 touch target without overflow", async ({
+test("mobile header shows logo, trial CTA and menu directly while keeping >= 44x44 sheet utility targets without overflow", async ({
     page,
 }) => {
     for (const viewport of [
         { width: 390, height: 844 },
+        { width: 360, height: 844 },
         { width: 320, height: 800 },
     ]) {
         await page.setViewportSize(viewport);
         await page.goto("/");
-        const signIn = page
-            .locator("header")
-            .getByRole("link", { name: "Sign in", exact: true });
-        await expect(signIn).toBeVisible();
-        const box = (await signIn.boundingBox())!;
+        const header = page.locator("header");
+        const barTrial = header
+            .locator(":scope > div > div > a")
+            .filter({ hasText: "Start free trial" });
+        const summary = header.locator("details summary");
+        await expect(barTrial).toBeVisible();
+        await expect(summary).toBeVisible();
         expect(
-            box.width,
-            `Sign in width at ${viewport.width}px`,
+            (await barTrial.boundingBox())!.height,
+            `Trial height at ${viewport.width}px`,
+        ).toBeGreaterThanOrEqual(44);
+        const menuBox = (await summary.boundingBox())!;
+        expect(
+            menuBox.width,
+            `Menu width at ${viewport.width}px`,
         ).toBeGreaterThanOrEqual(44);
         expect(
-            box.height,
-            `Sign in height at ${viewport.width}px`,
+            menuBox.height,
+            `Menu height at ${viewport.width}px`,
         ).toBeGreaterThanOrEqual(44);
+
+        await summary.click();
+        for (const name of ["Türkçe", "Sign in"] as const) {
+            const link = header
+                .locator("details nav")
+                .getByRole("link", { name, exact: true });
+            await expect(link).toBeVisible();
+            const box = (await link.boundingBox())!;
+            expect(
+                box.width,
+                `${name} width at ${viewport.width}px`,
+            ).toBeGreaterThanOrEqual(44);
+            expect(
+                box.height,
+                `${name} height at ${viewport.width}px`,
+            ).toBeGreaterThanOrEqual(44);
+        }
         expect(
             await page.evaluate(
                 () => document.documentElement.scrollWidth <= window.innerWidth,

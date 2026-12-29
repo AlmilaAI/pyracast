@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GuideCover, type GuideCoverStem } from "./guide-cover";
 import styles from "./guide-index.module.css";
 import { normalizeTurkishSearch } from "./turkish-search";
@@ -71,6 +71,36 @@ export function GuideTopics({
 
     const topicAnchorId = (id: string) =>
         id === "hesaplayicilar" ? "konu-hesaplayicilar" : id;
+    const calculatorsHiddenByFilter =
+        Boolean(query) &&
+        calculators.length > 0 &&
+        visibleCalculators.length === 0;
+
+    useEffect(() => {
+        if (!calculatorsHiddenByFilter) return;
+        const revealCalculators = () => {
+            setTyped("");
+            requestAnimationFrame(() => {
+                document.getElementById("hesaplayicilar")?.scrollIntoView();
+            });
+        };
+        const onHashChange = () => {
+            if (window.location.hash === "#hesaplayicilar") revealCalculators();
+        };
+        const onClick = (event: MouseEvent) => {
+            if (
+                event.target instanceof Element &&
+                event.target.closest('a[href$="#hesaplayicilar"]')
+            )
+                revealCalculators();
+        };
+        window.addEventListener("hashchange", onHashChange);
+        document.addEventListener("click", onClick);
+        return () => {
+            window.removeEventListener("hashchange", onHashChange);
+            document.removeEventListener("click", onClick);
+        };
+    }, [calculatorsHiddenByFilter]);
 
     return (
         <>

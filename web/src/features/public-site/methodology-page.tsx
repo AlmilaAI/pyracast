@@ -1,5 +1,6 @@
 import { eu15Path } from "@/lib/eu15-metadata";
 import {
+    methodologyPath,
     methodologySources,
     methodologyStructuredGraph,
     methodologyUpdated,
@@ -45,6 +46,7 @@ export function MethodologyPage() {
             <SiteShell
                 language="en"
                 page="guide"
+                currentPath={methodologyPath}
                 languageHref={`${publicPath("tr", "home")}?language=tr`}
                 adaptiveSurface={false}
             >

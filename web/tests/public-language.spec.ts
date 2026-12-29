@@ -174,7 +174,7 @@ test.describe("in a Turkish browser", () => {
         await page.goto("/");
         await expect(page).toHaveURL("/tr/");
         await expect(page.locator("html")).toHaveAttribute("lang", "tr");
-        await page.locator('header a[hreflang="en"]').click();
+        await page.locator('header a[hreflang="en"]:visible').click();
         await expect(page).toHaveURL("/");
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
         const { name, path, httpOnly, sameSite } = negotiation.cookie;
@@ -222,7 +222,11 @@ async function signedInOnTurkishPrivacy(
     });
     await page.goto("/tr/privacy/");
     await expect(page).toHaveURL("/tr/privacy/");
-    return { reads, saves, link: page.locator('header a[hreflang="en"]') };
+    return {
+        reads,
+        saves,
+        link: page.locator('header a[hreflang="en"]:visible'),
+    };
 }
 
 test("a signed-in person's choice on the public site is saved as their preference", async ({
@@ -349,4 +353,33 @@ test("a save still pending when the person follows another link does not bring t
     termsAnswered.resolve();
     await expect(page).toHaveURL("/tr/terms/");
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+});
+
+test("clicking mobile then desktop language links while session loads sends one save", async ({
+    page,
+    context,
+    baseURL,
+}) => {
+    const sessionAnswered = Promise.withResolvers<void>();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { reads, saves } = await signedInOnTurkishPrivacy(
+        page,
+        context,
+        baseURL!,
+        sessionAnswered.promise,
+    );
+    await page.route(
+        (url) => url.pathname === "/privacy/",
+        (route) => route.fulfill({ status: 204 }),
+    );
+    const followed = page.waitForRequest(navigationTo("/privacy/"));
+    await page.locator("header details summary").click();
+    await page.locator('header details a[hreflang="en"]').click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('header a[hreflang="en"]:visible').click();
+    sessionAnswered.resolve();
+    await followed;
+    expect(reads).toHaveLength(1);
+    expect(saves).toHaveLength(1);
+    await expect(page).toHaveURL("/tr/privacy/");
 });
