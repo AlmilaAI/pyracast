@@ -56,7 +56,7 @@ from .inputs import (
 from .models import KeptPast
 from .past_build import BUILD
 from .past_codec import KeptWeather, StoredPast
-from .past_inputs import Fingerprint, PastInputs
+from .past_inputs import Fingerprint, PastInputs, fingerprints
 
 logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
@@ -399,12 +399,23 @@ class Candidate:
     history_sha256: str | None = None
 
     @classmethod
-    def of(cls, source: PastInputs, prepared: PreparedCall) -> Candidate:
+    def of_group(
+        cls,
+        site: WeatherSite,
+        days: Sequence[tuple[date, PreparedCall]],
+        known: datetime,
+        cutoff: datetime,
+    ) -> dict[date, Candidate]:
+        if not days:
+            return {}
         with storage():
-            selection = _selection(prepared, source.day)
-            tenant = source.site.facts.plant.region.tenant_id
-            fingerprint = source.fingerprint()
-        return cls(source, fingerprint, selection, tenant)
+            tenant = site.facts.plant.region.tenant_id
+            selections = {day: _selection(prepared, day) for day, prepared in days}
+            by_day = fingerprints(site, tuple(selections), known, cutoff)
+        return {
+            day: cls(PastInputs(site, day, known, cutoff), by_day[day], selection, tenant)
+            for day, selection in selections.items()
+        }
 
     @property
     def plant(self) -> int:
@@ -519,24 +530,56 @@ class Candidate:
         self.history_sha256 = history_sha
         return calculation, result
 
+    def _row_current(self, used: KeptPast) -> bool:
+        current = self.rows().filter(pk=used.pk, prepared_at=self.ready).first()
+        if current is None:
+            self.reason = "missing"
+            return False
+        if current.body != used.body or _key(current, self.tenant) != _key(used, self.tenant):
+            self.reason = "replaced"
+            return False
+        return True
+
     def current(self) -> bool:
-        with storage():
-            if self.fingerprint != self.source.fingerprint():
-                self.reason = "inputs"
+        return _verify_candidates((self,))
+
+
+def _verify_candidates(candidates: Sequence[Candidate]) -> bool:
+    used: list[tuple[Candidate, KeptPast]] = []
+    groups: dict[tuple[int, datetime, datetime], list[Candidate]] = {}
+    for candidate in candidates:
+        if candidate.used is None:
+            candidate.reason = "not_approved"
+            return False
+        used.append((candidate, candidate.used))
+        key = (id(candidate.source.site), candidate.source.known, candidate.source.cutoff)
+        groups.setdefault(key, []).append(candidate)
+    with storage():
+        for group in groups.values():
+            first = group[0].source
+            fresh = fingerprints(
+                first.site,
+                tuple(candidate.source.day for candidate in group),
+                first.known,
+                first.cutoff,
+            )
+            for candidate in group:
+                if candidate.fingerprint != fresh[candidate.source.day]:
+                    candidate.reason = "inputs"
+                    return False
+        for candidate, row in used:
+            if not candidate._row_current(row):
                 return False
-            if self.used is None or _approval_state(self.plant, lock=True) != "ready":
-                self.reason = "not_approved"
-                return False
-            current = self.rows().filter(pk=self.used.pk, prepared_at=self.ready).first()
-            if current is None:
-                self.reason = "missing"
-                return False
-            if current.body != self.used.body or _key(current, self.tenant) != _key(
-                self.used, self.tenant
-            ):
-                self.reason = "replaced"
-                return False
-            return True
+        # Check approval with FOR SHARE last so a fleet stop inserted during row checks
+        # is never missed and no judgement difference can commit before publication.
+        checked_plants: set[int] = set()
+        for candidate, _ in used:
+            if candidate.plant not in checked_plants:
+                if _approval_state(candidate.plant, lock=True) != "ready":
+                    candidate.reason = "not_approved"
+                    return False
+                checked_plants.add(candidate.plant)
+    return True
 
 
 class PastChangedError(Exception):
@@ -582,13 +625,12 @@ class Trial:
         cutoff: datetime,
     ) -> tuple[DayCalculations, dict[date, Candidate]]:
         work = DayCalculations()
-        group: dict[date, Candidate] = {}
         known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
         state = self._resolve_state(site.facts.plant_id)
-        for day in asked:
-            selected = for_target(prepared, day)
-            candidate = Candidate.of(PastInputs(site, day, known, cutoff), selected)
-            group[day] = candidate
+        selected_by_day = {day: for_target(prepared, day) for day in asked}
+        group = Candidate.of_group(site, tuple(selected_by_day.items()), known, cutoff)
+        for day, selected in selected_by_day.items():
+            candidate = group[day]
             if state != "ready":
                 work.source[day] = state
             elif answer := candidate.applied(selected):
@@ -676,17 +718,14 @@ class Trial:
                 candidate.keep(past, last, kept_weather_for(selected, day))
 
     def verify(self) -> None:
-        valid = True
-        for candidate in self.candidates.values():
-            if candidate.used is None:
-                continue
-            ok = False
-            with suppress(Exception):
-                ok = candidate.current()
-            if not ok:
-                valid = False
-                break
+        used = [candidate for candidate in self.candidates.values() if candidate.used is not None]
+        if not used:
+            self.candidates.clear()
+            return
+        ok = False
+        with suppress(Exception):
+            ok = _verify_candidates(used)
         self.candidates.clear()
-        if not valid:
+        if not ok:
             self.changed = True
             raise PastChangedError

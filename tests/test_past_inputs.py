@@ -1,7 +1,8 @@
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from types import FrameType, SimpleNamespace
 
@@ -13,20 +14,22 @@ from django.utils import timezone
 
 from pyracast import slow_statements
 from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.models import StopDecision, StopVerdict
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import inputs, issue, kept_past, past_build
-from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.gate import gate_run, history_candidates, horizons
 from pyracast.method_forecasts.past_build import BUILD, calculation_build, calculation_files
-from pyracast.method_forecasts.past_inputs import PastInputs
+from pyracast.method_forecasts.past_inputs import Fingerprint, PastInputs, fingerprints
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import PlantEvent, PlantEventAction
+from pyracast.plants.models import PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.shared_correction.version import BasedDay
 from tests.support.centre_weather import keep_history
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
 from tests.support.method_issues import capacity_of
-from tests.support.morning import REFERENCE, TODAY, TOMORROW, Morning, hold_run
+from tests.support.morning import AFTER, REFERENCE, TODAY, TOMORROW, Morning, hold_run
 from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -392,9 +395,16 @@ def test_a_replacement_under_the_same_identity_is_refused_before_publication(
         build=BUILD,
         body=b"original",
     )
+    unused = kept_past.Candidate(
+        source, fingerprint, bytes(row.selection), plant.region.tenant_id, ready=REFERENCE
+    )
+    assert not unused.current()
+    assert unused.reason == "not_approved"
     candidate = kept_past.Candidate(
         source, fingerprint, bytes(row.selection), plant.region.tenant_id, ready=REFERENCE, used=row
     )
+    assert not candidate.current()
+    assert candidate.reason == "not_approved"
     kept_past.approve(kept_past.begin_judge(plant.pk))
     assert candidate.current()
     KeptPast.objects.filter(pk=row.pk).update(body=b"changed")
@@ -490,3 +500,314 @@ def test_build_scope_preserves_approval_across_unrelated_change_and_invalidates_
         assert not kept_past.approved(plant.pk)
         assert not kept_past.Trial().may_serve(plant.pk)
         assert KeptPast.objects.filter(plant=plant, build=math_build).count() == 0
+
+
+def _legacy_hex_fingerprint(
+    site: inputs.WeatherSite, day: date, known: datetime, cutoff: datetime
+) -> Fingerprint:
+    """Independent reference matching the pre-optimization single-day hex bit(64) query."""
+
+    def readings(first: str, last: str, start: str, end: str) -> tuple[str, str]:
+        return (
+            f"""s.id, s.attempt, s.target_date, s.source_kind, s.provider_plant, s.endpoint,
+               s.normalization_policy, s.collected_at, s.available_at, s.content_sha256,
+               s.complete, s.configuration_id, s.connection_id, s.job_id, s.meter_publication_id,
+               s.xmin, pg_column_size(s.readings), j.*, p.*, e.id, e.provider, e.product,
+               e.market_zone, e.provider_identifier, e.energy_unit, e.edition_key,
+               e.supplied_revision, e.content_sha256, e.normalization_contract, e.wire_start_day,
+               e.wire_end_day, e.period_start, e.period_end, e.period_complete, e.day_completeness,
+               e.expected_hours, e.reported_hours, e.first_acquired_at, w.*
+               FROM metering_epiassnapshot s JOIN metering_epiascollectionjob j ON j.id=s.job_id
+               LEFT JOIN metering_meterpublication p ON p.id=s.meter_publication_id
+               LEFT JOIN metering_meteredition e ON e.id=p.edition_id
+               LEFT JOIN metering_meterwithdrawal w ON w.edition_id=e.id
+                 AND w.effective_at<=%(cutoff)s
+               WHERE j.plant_id=%(plant)s AND s.target_date BETWEEN %({first})s AND %({last})s
+               AND s.available_at<=%(cutoff)s AND s.collected_at<=%(cutoff)s""",
+            f"""o.* FROM plants_productionobservation o WHERE o.plant_id=%(plant)s
+               AND o.created_at<=%(cutoff)s AND o.ends_at>%({start})s AND o.starts_at<%({end})s""",
+        )
+
+    past_sources = (
+        """p.id, p.region_id, p.current_configuration_id, p.parameters_revision,
+           p.forecast_interval_minutes, r.*, t.*
+           FROM plants_plant p JOIN regions_region r ON r.id=p.region_id
+           JOIN accounts_tenant t ON t.id=r.tenant_id WHERE p.id=%(plant)s""",
+        """l.* FROM regions_regionlocationchangerequest l
+           JOIN plants_plant p ON l.region_id=p.region_id WHERE p.id=%(plant)s""",
+        """c.* FROM plants_plantconfiguration c
+           WHERE c.plant_id=%(plant)s AND c.created_at<=%(cutoff)s""",
+        """f.*, w.* FROM plants_plantmethodfacts f
+           LEFT JOIN hosted_weather_hostedrunwithdrawal w ON w.run_id=f.source_run_id
+           AND w.withdrawn_at<=%(known)s WHERE f.plant_id=%(plant)s""",
+        """v.*, w.* FROM plants_plantfactsvalidity v
+           LEFT JOIN hosted_weather_hostedrunwithdrawal w ON w.run_id=v.source_run_id
+           AND w.withdrawn_at<=%(known)s
+           WHERE v.plant_id=%(plant)s AND v.confirmed_at<=%(known)s""",
+        """e.*, e.created_at<=%(cutoff)s FROM plants_plantevent e WHERE e.plant_id=%(plant)s
+           AND e.action IN ('epias_connected','epias_disconnected')""",
+        """c.* FROM metering_epiasconnection c WHERE c.plant_id=%(plant)s""",
+        """r.* FROM metering_epiasconnectionrevision r
+           JOIN metering_epiasconnection c ON c.id=r.connection_id
+           WHERE c.plant_id=%(plant)s AND r.connected_at<=%(cutoff)s""",
+        """e.* FROM metering_epiasmeterevidence e
+           JOIN metering_epiasconnection c ON c.id=e.connection_id
+           WHERE c.plant_id=%(plant)s AND e.effective_at<=%(cutoff)s AND e.known_at<=%(cutoff)s""",
+        *readings("first", "last", "start", "end"),
+        """s.*, s.withdrawn_at<=%(cutoff)s, s.decided_at<=%(cutoff)s FROM incidents_stopdecision s
+           WHERE s.plant_id=%(plant)s""",
+        """c.*, c.reviewed_at<=%(cutoff)s FROM incidents_outagecandidate c
+           WHERE c.plant_id=%(plant)s""",
+        """r.id, r.xmin, r.sha256, r.model, r.mode, r.kind, r.first_hour, r.hour_count, r.run_time,
+           r.fetched_at, r.version, r.elevation_m, r.cell_latitude, r.cell_longitude,
+           pg_column_size(r.ghi), pg_column_size(r.dhi), pg_column_size(r.dni),
+           pg_column_size(r.temperature_2m), pg_column_size(r.wind_speed_10m),
+           e.*, a.*, w.* FROM hosted_weather_hostedrun r
+           JOIN hosted_weather_hostedrunevidence e ON e.run_id=r.id
+           JOIN hosted_weather_hostedrunavailability a ON a.run_id=r.id
+           LEFT JOIN hosted_weather_hostedrunwithdrawal w ON w.run_id=r.id
+           WHERE r.latitude=%(lat)s AND r.longitude=%(lon)s AND r.mode=%(mode)s
+           AND a.available_at<=%(known)s AND (w.run_id IS NULL OR w.withdrawn_at>%(known)s)
+           AND ((r.kind='fixed_24h' AND r.first_hour<%(end)s)
+             OR (r.kind='single_run' AND r.first_hour<=%(latest)s))
+           AND r.first_hour>=%(oldest)s""",
+        """c.id, c.xmin, c.ctid, c.sha256, pg_column_size(c.content), c.source, c.starts_at, c.day,
+           c.road, c.layout, c.first_seen_at, c.downloaded_bytes, c.seconds, c.part, c.gap,
+           c.published_at, c.read_at FROM weather_centres_centrerun c
+           WHERE c.day BETWEEN %(first)s AND %(last)s
+           AND c.gap='' AND c.published_at<=%(known)s AND (c.read_at<=%(known)s OR c.part=0)""",
+    )
+    effect_sources = (
+        """c.*, r.* FROM plants_plantcapacity c
+           LEFT JOIN plants_plantcapacityrow r ON r.capacity_id=c.id WHERE c.plant_id=%(plant)s""",
+        """a.* FROM plants_plantcapacityarray a
+           JOIN plants_plantcapacityrow r ON r.id=a.row_id
+           JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s""",
+        """a.* FROM plants_plantcapacitystation a
+           JOIN plants_plantcapacityrow r ON r.id=a.row_id
+           JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s""",
+        """i.*, r.*, r.created_at<=%(cutoff)s FROM incidents_plantincident i
+           LEFT JOIN incidents_incidentrevision r ON r.incident_id=i.id
+           WHERE i.plant_id=%(plant)s""",
+    )
+    selects = []
+    for index, source in enumerate(
+        (*past_sources, *effect_sources, *readings("next", "newest", "end", "newest_end"))
+    ):
+        columns, tables = " ".join(source.split()).split(" FROM ", 1)
+        selects.append(
+            f"SELECT {index} AS source, encode(sha256(record_send(ROW({columns}))), 'hex') AS h "  # noqa: S608
+            f"FROM {tables}"
+        )
+    sql = (
+        "WITH hashes AS MATERIALIZED ("  # noqa: S608
+        + " UNION ALL ".join(selects)
+        + """)
+        SELECT source, count(*), sum(('x'||left(h,16))::bit(64)::bigint),
+               sum(('x'||substr(h,17,16))::bit(64)::bigint)
+        FROM hashes GROUP BY source ORDER BY source"""
+    )
+    tomorrow = horizons(site.slot, site.plant.timezone)[0]
+    first = site.facts.history_from
+    last = day - timedelta(days=METER_LAG_DAYS)
+    start, _ = local_day_bounds(first, site.plant.timezone)
+    _, end = local_day_bounds(last, site.plant.timezone)
+    newest = tomorrow - timedelta(days=1)
+    _, newest_end = local_day_bounds(newest, site.plant.timezone)
+    params = {
+        "plant": site.facts.plant_id,
+        "mode": site.mode.value,
+        "lat": coordinate_decimal(site.point.latitude),
+        "lon": coordinate_decimal(site.point.longitude),
+        "first": first,
+        "last": last,
+        "start": start,
+        "end": end,
+        "next": last + timedelta(days=1),
+        "newest": newest,
+        "newest_end": newest_end,
+        "oldest": min(t for m in Member for t in history_candidates(m, site.slot, first, tomorrow)),
+        "latest": max(t for m in Member for t in history_candidates(m, site.slot, last, tomorrow)),
+        "known": known,
+        "cutoff": cutoff,
+    }
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+    past = [row for row in rows if row[0] < len(past_sources)]
+    publication = [row for row in rows if row[0] >= len(past_sources)]
+    return Fingerprint(
+        sha256(repr(past).encode()).digest(),
+        sha256(repr(publication).encode()).digest(),
+    )
+
+
+def test_batched_fingerprints_match_hex_reference_and_single_day(morning: Morning) -> None:
+    morning.hold_previous()
+    for member in Member:
+        hold_run(member, gate_run(member, REFERENCE), REFERENCE)
+    morning.monkeypatch.setattr(timezone, "now", lambda: REFERENCE - timedelta(minutes=2))
+    plant = morning.plant
+    configuration = plant.current_configuration
+    assert configuration is not None
+    site = _site(morning)
+
+    # Seed snapshots across both learnt-past and newer-reading windows.
+    source = meter_source(plant, morning.system.member)
+    for target in (TODAY - timedelta(days=3), TODAY - timedelta(days=1), TODAY):
+        job = job_for(source, configuration, "realtime_generation", target, REFERENCE)
+        snapshot_of(job, target, REFERENCE - timedelta(minutes=1))
+
+    # Seed an observation spanning the midnight cutoff between TODAY's past and newer windows
+    # so the same physical row belongs to both source 10 and source 20 for TODAY.
+    today_last = TODAY - timedelta(days=METER_LAG_DAYS)
+    _, boundary = local_day_bounds(today_last, plant.region.timezone)
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
+        starts_at=boundary - timedelta(minutes=30),
+        ends_at=boundary + timedelta(minutes=30),
+        energy_mwh=5.5,
+        source="Plant meter",
+        recorded_by=morning.system.member,
+    )
+    morning.meter_day(TODAY)
+    keep_history(site.plant.site, TODAY - timedelta(days=3), AFTER)
+    _stop_judged_later(morning)
+    _market_connection_ended_later(morning)
+    _tomorrow_outage(morning)
+    _tomorrow_capacity(morning)
+
+    cutoff = REFERENCE
+    known = REFERENCE
+
+    # Empty day list runs zero queries.
+    with CaptureQueriesContext(connection) as empty_reads:
+        assert fingerprints(site, (), known, cutoff) == {}
+    assert not empty_reads
+
+    # Multi-day contiguous batch runs one query and matches both legacy hex and single-day.
+    contiguous = (TODAY, TOMORROW, AFTER)
+    with CaptureQueriesContext(connection) as batch_reads:
+        batched = fingerprints(site, contiguous, known, cutoff)
+    assert len(batch_reads) == 1
+    assert set(batched) == set(contiguous)
+    for day in contiguous:
+        legacy = _legacy_hex_fingerprint(site, day, known, cutoff)
+        single = PastInputs(site, day, known, cutoff).fingerprint()
+        assert batched[day] == legacy
+        assert single == legacy
+    # Distinct days have distinct windows (boundary-spanning row + newer readings differ).
+    assert batched[TODAY] != batched[TOMORROW]
+    assert batched[TOMORROW] != batched[AFTER]
+
+    # Reversed order and duplicates produce identical digests.
+    assert fingerprints(site, (AFTER, TODAY, TOMORROW, TODAY), known, cutoff) == batched
+
+    # Non-contiguous days and empty history (last < first) match legacy hex bit-for-bit.
+    empty_history_day = site.facts.history_from
+    assert empty_history_day - timedelta(days=METER_LAG_DAYS) < site.facts.history_from
+    spread = (empty_history_day, TODAY - timedelta(days=4), AFTER + timedelta(days=3))
+    spread_batched = fingerprints(site, spread, known, cutoff)
+    for day in spread:
+        assert spread_batched[day] == _legacy_hex_fingerprint(site, day, known, cutoff)
+        assert spread_batched[day] == PastInputs(site, day, known, cutoff).fingerprint()
+
+    # Column coverage on the multi-day statement covers every column single-day covers.
+    with CaptureQueriesContext(connection) as single_reads:
+        PastInputs(site, TOMORROW, known, cutoff).fingerprint()
+    assert _columns(batch_reads) == _columns(single_reads)
+
+
+def test_binary_fingerprint_distinguishes_signed_zero_and_handles_dst_boundaries(
+    morning: Morning,
+) -> None:
+    plant = morning.plant
+    configuration = plant.current_configuration
+    assert configuration is not None
+    site = _site(morning)
+
+    # Region.latitude is float8 (hashed in source 0 without xmin/ctid):
+    # writing +0.0 twice keeps the digest equal, while IEEE-754 -0.0 changes it.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE regions_region SET latitude = '0.0'::float8 WHERE id = %s",
+            [plant.region_id],
+        )
+    positive = fingerprints(site, (TODAY, TOMORROW), REFERENCE, REFERENCE)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE regions_region SET latitude = '0.0'::float8 WHERE id = %s",
+            [plant.region_id],
+        )
+    assert fingerprints(site, (TODAY, TOMORROW), REFERENCE, REFERENCE) == positive
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE regions_region SET latitude = '-0.0'::float8 WHERE id = %s",
+            [plant.region_id],
+        )
+    negative = fingerprints(site, (TODAY, TOMORROW), REFERENCE, REFERENCE)
+    assert negative[TODAY].past != positive[TODAY].past
+    assert negative[TOMORROW].past != positive[TOMORROW].past
+    assert negative[TODAY] == _legacy_hex_fingerprint(site, TODAY, REFERENCE, REFERENCE)
+
+    # Verify DST spring-forward (23h) and fall-back (25h) boundaries in Europe/Berlin.
+    plant.region.timezone = "Europe/Berlin"
+    plant.region.save(update_fields=["timezone"])
+    for slot_day_date in (date(2026, 3, 30), date(2026, 10, 26)):
+        slot = datetime(
+            slot_day_date.year, slot_day_date.month, slot_day_date.day, 5, 40, tzinfo=UTC
+        )
+        dst_site = inputs.WeatherSite(
+            plant_facts(plant.region, morning.facts),
+            morning.facts,
+            capacity_of(plant),
+            slot,
+            Mode.PAID,
+            "net_export",
+        )
+        dst_days = (
+            slot_day_date,
+            slot_day_date + timedelta(days=1),
+            slot_day_date + timedelta(days=2),
+        )
+        dst_boundary_start, dst_boundary_end = local_day_bounds(
+            slot_day_date - timedelta(days=1), "Europe/Berlin"
+        )
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
+            starts_at=dst_boundary_start,
+            ends_at=dst_boundary_start + timedelta(hours=1),
+            energy_mwh=3.25,
+            source="Plant meter",
+            recorded_by=morning.system.member,
+            is_current=False,
+        )
+        ProductionObservation.objects.create(
+            plant=plant,
+            configuration=configuration,
+            measurement_basis=configuration.measurement_basis,
+            starts_at=dst_boundary_end - timedelta(minutes=30),
+            ends_at=dst_boundary_end + timedelta(minutes=30),
+            energy_mwh=4.5,
+            source="Plant meter",
+            recorded_by=morning.system.member,
+            is_current=False,
+        )
+        now_dst = timezone.now() + timedelta(minutes=1)
+        dst_batch = fingerprints(dst_site, dst_days, now_dst, now_dst)
+        for day in dst_days:
+            assert dst_batch[day] == _legacy_hex_fingerprint(dst_site, day, now_dst, now_dst)
+            assert dst_batch[day] == PastInputs(dst_site, day, now_dst, now_dst).fingerprint()
+
+
+def test_fingerprint_on_empty_tables_matches_single_day(morning: Morning) -> None:
+    site = _site(morning)
+    days = (TODAY, TOMORROW, AFTER)
+    batched = fingerprints(site, days, REFERENCE, REFERENCE)
+    for day in days:
+        assert batched[day] == _legacy_hex_fingerprint(site, day, REFERENCE, REFERENCE)
+        assert batched[day] == PastInputs(site, day, REFERENCE, REFERENCE).fingerprint()
