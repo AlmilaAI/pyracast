@@ -33,8 +33,6 @@ _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_.<>-]+$")
 _CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
 
 _URL_USERINFO = re.compile(r"(://)([^\s/?#]+)@")
-_URL_QUERY = re.compile(r"((?:://|/)[^\s?#]*)\?[^\s#\"'<>]+")
-_PARAM_QUERY = re.compile(r"\?[^\s#\"'<>]*=[^\s#\"'<>]*")
 _ONE_CLICK_TOKEN = re.compile(r"(/forecast-email/one-click/)[^/?#\s\"'<>]+", re.IGNORECASE)
 _CREDENTIAL_ASSIGN = re.compile(
     r"(?i)\b(password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)"
@@ -42,6 +40,7 @@ _CREDENTIAL_ASSIGN = re.compile(
 )
 _AUTH_SCHEME = re.compile(r"\b(Bearer|Basic)\s+[^\s,;\"'<>]+", re.IGNORECASE)
 _EMAIL_STOP = frozenset(" \t\r\n\v\f@\"'<>()[],;:=")
+_QUERY_STOP = frozenset("#\"'<>")
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,12 +100,74 @@ def _redact_emails(text: str) -> str:
     return "".join(parts)
 
 
+def _query_end(text: str, start: int) -> int:
+    index = start
+    length = len(text)
+    while index < length and not text[index].isspace() and text[index] not in _QUERY_STOP:
+        index += 1
+    return index
+
+
+def _redact_url_queries(text: str) -> str:
+    if "?" not in text or "/" not in text:
+        return text
+    parts: list[str] = []
+    emitted = 0
+    has_path = False
+    index = 0
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if ch == "/":
+            has_path = True
+            index += 1
+        elif ch == "?":
+            if has_path:
+                end = _query_end(text, index + 1)
+                if end > index + 1:
+                    parts.append(text[emitted:index])
+                    parts.append("?[redacted]")
+                    emitted = end
+                index = end
+                has_path = False
+            else:
+                index += 1
+        elif ch == "#" or ch.isspace():
+            has_path = False
+            index += 1
+        else:
+            index += 1
+    if emitted == 0:
+        return text
+    parts.append(text[emitted:])
+    return "".join(parts)
+
+
+def _redact_param_queries(text: str) -> str:
+    if "?" not in text or "=" not in text:
+        return text
+    parts: list[str] = []
+    emitted = 0
+    cursor = 0
+    while (start := text.find("?", cursor)) != -1:
+        end = _query_end(text, start + 1)
+        if text.find("=", start + 1, end) != -1:
+            parts.append(text[emitted:start])
+            parts.append("?[redacted]")
+            emitted = end
+        cursor = end
+    if emitted == 0:
+        return text
+    parts.append(text[emitted:])
+    return "".join(parts)
+
+
 def sanitize_text(text: str) -> str:
     """Scrub URL credentials, signed stop tokens, queries, auth tokens, assignments and emails."""
     redacted = _URL_USERINFO.sub(r"\1[redacted]@", text)
     redacted = _ONE_CLICK_TOKEN.sub(r"\1[redacted]", redacted)
-    redacted = _URL_QUERY.sub(r"\1?[redacted]", redacted)
-    redacted = _PARAM_QUERY.sub("?[redacted]", redacted)
+    redacted = _redact_url_queries(redacted)
+    redacted = _redact_param_queries(redacted)
     redacted = _CREDENTIAL_ASSIGN.sub(r"\1=[redacted]", redacted)
     redacted = _AUTH_SCHEME.sub(r"\1 [redacted]", redacted)
     return _redact_emails(redacted)

@@ -7,7 +7,7 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
-import { marketPages } from "@/lib/public-metadata";
+import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import {
     QUICK_TEST_CASES,
     SAMPLE_CAVEAT,
@@ -93,7 +93,7 @@ export function ForecastFileStage() {
 
     const handleShareCleanUrl = useCallback(async () => {
         const seq = ++shareSeqRef.current;
-        const cleanUrl = `${window.location.origin}${marketPages.forecastFileTester.path}`;
+        const cleanUrl = `${window.location.origin}${forecastFilePath}`;
         try {
             if (!navigator.clipboard?.writeText) {
                 throw new Error("clipboard unavailable");

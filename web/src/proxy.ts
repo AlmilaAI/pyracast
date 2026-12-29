@@ -13,6 +13,7 @@ import {
     negotiatedLanguage,
 } from "@/i18n/request-language";
 import { tryReadBundle } from "@/lib/content/store";
+import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
@@ -85,6 +86,15 @@ function resolvePublicPath(
     }
 
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
+    if (withSlash === clippingLabPath) {
+        return {
+            language: "tr",
+            canonical: withSlash,
+            isHome: false,
+            targetFor: (choice) =>
+                choice === "tr" ? withSlash : publicPath(choice, "home"),
+        };
+    }
     if (withSlash === eu15Path || withSlash === methodologyPath) {
         return {
             language: "en",

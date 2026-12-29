@@ -29,15 +29,13 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import has_live_support_visit
+from pyracast.contact_details import contains_contact_details
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 
 logger = logging.getLogger("pyracast.accounts.trial_roles")
 
 ROLE_LABEL_MAX_LENGTH: Final[int] = 100
-_EMAIL_PATTERN = re.compile(r"\S+@\S+\.\S+")
 _URL_PATTERN = re.compile(r"(?:https?://|www\.)", re.IGNORECASE)
-_DATE_PATTERN = re.compile(r"\b(?:\d{4}[.-]\d{2}[.-]\d{2}|\d{2}[.-]\d{2}[.-]\d{4})\b")
-_PHONE_SPAN = re.compile(r"(?<!\d)\+?\d[\d\s().-]{6,}\d(?!\d)")
 
 
 class _Unset:
@@ -62,14 +60,6 @@ class TrialRolesChange:
     error_cost_bearer: Maybe[str] = UNSET
     kgup_filer_label: Maybe[str] = UNSET
     outage_reporter_label: Maybe[str] = UNSET
-
-
-def _contains_phone(text: str) -> bool:
-    without_dates = _DATE_PATTERN.sub(" ", text)
-    return any(
-        sum(ch.isdigit() for ch in match.group(0)) >= 7
-        for match in _PHONE_SPAN.finditer(without_dates)
-    )
 
 
 def _has_disallowed_control(text: str) -> bool:
@@ -110,9 +100,8 @@ def _clean_role_label(value: object, *, field: str) -> str:
         return ""
     if (
         len(cleaned) > ROLE_LABEL_MAX_LENGTH
-        or _EMAIL_PATTERN.search(cleaned)
+        or contains_contact_details(cleaned)
         or _URL_PATTERN.search(cleaned)
-        or _contains_phone(cleaned)
     ):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,

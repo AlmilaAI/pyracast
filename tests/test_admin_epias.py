@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from html import unescape
-from re import findall
+from re import DOTALL, findall, search
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -491,6 +491,16 @@ def _production_controls(html: str) -> list[str]:
     ]
 
 
+def _approval_summary_text(html: str) -> str | None:
+    match = search(
+        r'<p class="production-state production-state--approval">\s*'
+        r'<a href="#production-data-title">(.*?)</a>',
+        html,
+        DOTALL,
+    )
+    return " ".join(match.group(1).split()) if match else None
+
+
 def _lookup_for(plant: Plant) -> PlantCodeProposal:
     return PlantCodeProposal.objects.open().get(plant=plant)
 
@@ -546,16 +556,28 @@ def test_both_approval_forms_show_current_eic_without_controlling_approval(
     if outcome == "matched":
         assert html.count(message) == 1
         assert html.count(LONG_DIRECTORY_NAME.strip()) == 2
-        summary = html.split('<a href="#production-data-title">', 1)[1].split("</a>", 1)[0]
-        assert " ".join(summary.split()) == (f"Production data: Not connected · EIC {CONSOLE_EIC}")
+        assert _approval_summary_text(html) == (
+            f"Production data: Matched in EPİAŞ (awaiting customer) · EIC {CONSOLE_EIC}"
+        )
+        page_tr = unescape(client.get(url, headers={"Accept-Language": "tr"}).content.decode())
+        assert _approval_summary_text(page_tr) == (
+            f"Üretim verisi: EPİAŞ'ta eşleşti (müşteri onay\u0131 bekleniyor) · EIC {CONSOLE_EIC}"
+        )
     else:
         assert html.count(message) == 1
-        summary = f"Production data: Not connected · EIC {CONSOLE_EIC}"
-        approval_link = f'<a href="#production-data-title">{summary}</a>'
         if outcome == "blank":
-            assert 'href="#production-data-title"' not in html
+            assert _approval_summary_text(html) is None
         else:
-            assert approval_link in " ".join(html.split())
+            assert _approval_summary_text(html) == (
+                f"Production data: Not connected · EIC {CONSOLE_EIC}"
+            )
+            if outcome == "not_found":
+                page_tr = unescape(
+                    client.get(url, headers={"Accept-Language": "tr"}).content.decode()
+                )
+                assert _approval_summary_text(page_tr) == (
+                    f"Üretim verisi: Bağl\u0131 değil · EIC {CONSOLE_EIC}"
+                )
     assert _production_controls(html) == (["epias_retry"] if outcome == "unnamed" else [])
     assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
     fields = form_fields(page.content, "approve")

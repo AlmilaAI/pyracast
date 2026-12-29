@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
 import {
     guideListPath,
-    marketPages,
     previewImage,
     siteName,
     siteOrigin,
 } from "./public-metadata";
 
-export const forecastFilePath = marketPages.forecastFileTester.path;
-export const forecastFileUpdated = marketPages.forecastFileTester.updated;
+export const forecastFilePath = "/tr/hesapla/tahmin-dosyasi/";
+export const forecastFileUpdated = "2026-12-29";
 const forecastFilePublished = "2026-12-29";
-export const forecastFileTitle = marketPages.forecastFileTester.title;
+export const forecastFileTitle =
+    "Tahmini Excel'de dene: saatlik tahmin sütunu ve dosya testi";
 export const forecastFileDescription =
-    marketPages.forecastFileTester.description;
+    "Pyracast'in saatlik MWh tahmin sütununu ve örnek Excel dosyasını kendi GÖP/KGÜP şablonunuzda deneyin; ondalık, kayma ve birim hatalarını anında yakalayın.";
 
 export function forecastFileMetadata(): Metadata {
     const image = previewImage("tr");

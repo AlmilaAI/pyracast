@@ -268,11 +268,16 @@ export function formatMw(tenthsMw: number): string {
     return formatTenths(tenthsMw, "MW", false);
 }
 
+const wholeEurFormat = new Intl.NumberFormat("en-US", {
+    useGrouping: true,
+    maximumFractionDigits: 0,
+});
+
 export function formatEurCents(cents: number, signed = false): string {
     const abs = Math.abs(Math.trunc(cents));
     const whole = Math.floor(abs / 100);
     const frac = String(abs % 100).padStart(2, "0");
-    const grouped = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    const grouped = wholeEurFormat.format(whole);
     if (cents < 0) return `−€${grouped}.${frac}`;
     if (signed && cents > 0) return `+€${grouped}.${frac}`;
     return `€${grouped}.${frac}`;

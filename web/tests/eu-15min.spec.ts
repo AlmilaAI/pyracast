@@ -96,6 +96,25 @@ test("Stage 6B model computes exact signed revenue, EEG Anlage 1 premium, and un
     expect(formatEurCents(ppaPos.curtailAdvantageCents, true)).toBe("−€240.00");
 });
 
+test("formatEurCents formats zero, grouping boundaries, signs, and cents padding", () => {
+    expect(formatEurCents(0)).toBe("€0.00");
+    expect(formatEurCents(0, true)).toBe("€0.00");
+    expect(formatEurCents(-0)).toBe("€0.00");
+    expect(formatEurCents(5)).toBe("€0.05");
+    expect(formatEurCents(5, true)).toBe("+€0.05");
+    expect(formatEurCents(-5)).toBe("−€0.05");
+    expect(formatEurCents(999)).toBe("€9.99");
+    expect(formatEurCents(1000)).toBe("€10.00");
+    expect(formatEurCents(99999)).toBe("€999.99");
+    expect(formatEurCents(100000)).toBe("€1,000.00");
+    expect(formatEurCents(1234567)).toBe("€12,345.67");
+    expect(formatEurCents(1234567, true)).toBe("+€12,345.67");
+    expect(formatEurCents(-1234567)).toBe("−€12,345.67");
+    expect(formatEurCents(-1234567, true)).toBe("−€12,345.67");
+    expect(formatEurCents(123456789)).toBe("€1,234,567.89");
+    expect(formatEurCents(-123456789, true)).toBe("−€1,234,567.89");
+});
+
 test("eu-15min is SSR-readable without JavaScript, indexable, and has valid SEO metadata and OG image", async ({
     browser,
     baseURL,
@@ -349,12 +368,22 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
         const labelBox = (await page
             .getByTestId("price-zero-label")
             .boundingBox())!;
+        const maxLabelBox = (await page
+            .getByTestId("price-max-label")
+            .boundingBox())!;
         const markCenter = markBox.x + markBox.width / 2;
         const labelCenter = labelBox.x + labelBox.width / 2;
         expect(
             Math.abs(markCenter - labelCenter),
             `€0 axis label misaligned at ${width}px`,
         ).toBeLessThanOrEqual(3);
+        expect(
+            maxLabelBox.x - (labelBox.x + labelBox.width),
+            `€0 and +€60 legend labels too close at ${width}px`,
+        ).toBeGreaterThanOrEqual(8);
+        const unitSpan = page.getByTestId("price-max-label").locator("span");
+        if (width <= 512) await expect(unitSpan).toBeHidden();
+        else await expect(unitSpan).toBeVisible();
 
         const layout = await page
             .getByTestId("worked-table")
@@ -381,6 +410,35 @@ test("Stage 6A and 6B interactive controls update accurately with keyboard, zero
             await accessibilityViolations(page),
             `a11y violations at ${width}px`,
         ).toEqual([]);
+    }
+
+    // Verify €0 / +€60 legend separation across the 32rem (512px) responsive threshold.
+    for (const width of [360, 512, 513]) {
+        await page.setViewportSize({ width, height: 844 });
+        const markBox = (await page
+            .getByTestId("price-zero-mark")
+            .boundingBox())!;
+        const labelBox = (await page
+            .getByTestId("price-zero-label")
+            .boundingBox())!;
+        const maxLabelBox = (await page
+            .getByTestId("price-max-label")
+            .boundingBox())!;
+        expect(
+            Math.abs(
+                markBox.x +
+                    markBox.width / 2 -
+                    (labelBox.x + labelBox.width / 2),
+            ),
+            `€0 axis label misaligned at ${width}px`,
+        ).toBeLessThanOrEqual(3);
+        expect(
+            maxLabelBox.x - (labelBox.x + labelBox.width),
+            `€0 and +€60 legend labels too close at ${width}px`,
+        ).toBeGreaterThanOrEqual(8);
+        const unitSpan = page.getByTestId("price-max-label").locator("span");
+        if (width <= 512) await expect(unitSpan).toBeHidden();
+        else await expect(unitSpan).toBeVisible();
     }
 
     const reportedCsp = await page.evaluate(

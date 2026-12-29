@@ -2,6 +2,10 @@ import type { MetadataRoute } from "next";
 import { languages } from "@/i18n/language";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
+import {
+    clippingLabPath,
+    clippingLabUpdated,
+} from "@/lib/clipping-lab-metadata";
 import { eu15Path, eu15Updated } from "@/lib/eu15-metadata";
 import {
     methodologyPath,
@@ -46,10 +50,16 @@ export default function sitemap(): MetadataRoute.Sitemap {
             },
         })),
     );
-    const market = Object.values(marketPages).map(({ path, updated }) => ({
-        url: `${siteOrigin}${path}`,
-        lastModified: path === guideListPath ? indexUpdated : updated,
-    }));
+    const market = [
+        ...Object.values(marketPages).map(({ path, updated }) => ({
+            url: `${siteOrigin}${path}`,
+            lastModified: path === guideListPath ? indexUpdated : updated,
+        })),
+        {
+            url: `${siteOrigin}${clippingLabPath}`,
+            lastModified: clippingLabUpdated,
+        },
+    ];
     const guides = articles.map(({ meta }) => ({
         url: `${siteOrigin}${meta.path}`,
         lastModified: meta.updated,

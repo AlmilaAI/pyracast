@@ -38,7 +38,7 @@ export function ForecastFilePage() {
             <StructuredData data={forecastFileStructuredGraph()} />
             <SiteShell
                 language="tr"
-                page="forecastFileTester"
+                page="guide"
                 languageHref={`${publicPath("en", "home")}?language=en`}
                 adaptiveSurface={false}
             >

@@ -5,6 +5,10 @@ import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { signUpPath } from "../src/lib/chosen-plant";
+import {
+    clippingLabPath,
+    clippingLabUpdated,
+} from "../src/lib/clipping-lab-metadata";
 import { eu15Path, eu15Updated } from "../src/lib/eu15-metadata";
 import {
     methodologyPath,
@@ -371,6 +375,10 @@ test("search discovery contains only public canonical pages", async ({
                     ? latestGuideUpdate(readBundle().articles, updated)
                     : updated,
         })),
+        {
+            loc: `https://pyracast.app${clippingLabPath}`,
+            lastmod: clippingLabUpdated,
+        },
         {
             loc: `https://pyracast.app${eu15Path}`,
             lastmod: eu15Updated,

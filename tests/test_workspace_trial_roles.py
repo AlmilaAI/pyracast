@@ -246,6 +246,11 @@ def test_validation_rejects_pii_links_newlines_and_bad_revisions_without_echoing
         (TrialRolesChange(kgup_filer_label="desk@secret-firm.tr"), 0, "kgup_filer_label"),
         (TrialRolesChange(kgup_filer_label="https://portal.example.tr"), 0, "kgup_filer_label"),
         (TrialRolesChange(kgup_filer_label="Ara +90 532 123 45 67"), 0, "kgup_filer_label"),
+        (
+            TrialRolesChange(kgup_filer_label="Ara +90\u00a0532\u00a0123\u00a045\u00a067"),
+            0,
+            "kgup_filer_label",
+        ),
         (TrialRolesChange(outage_reporter_label="x" * 101), 0, "outage_reporter_label"),
         (TrialRolesChange(error_cost_bearer=ErrorCostBearer.PLANT), True, "expected_revision"),
         (TrialRolesChange(error_cost_bearer=ErrorCostBearer.PLANT), -1, "expected_revision"),
