@@ -509,5 +509,54 @@
         "past_outages": "Past forecasts include recorded outages.",
         "plan_only": "Plan only ({count} h)",
         "outage_count": "{count} hours with outages."
+    },
+    "MarketClock": {
+        "title": "Market-clock delta",
+        "loading": "Loading market-clock comparison…",
+        "loadFailed": "Could not load the market-clock comparison.",
+        "empty": "No daylight hours to compare for this day.",
+        "gatesLabel": "Market gates",
+        "gateOpen": "open",
+        "gateClosed": "closed",
+        "gates": {
+            "gop": "DAM",
+            "kgup": "KGÜP",
+            "lastPlan": "Last plan"
+        },
+        "nonStandardSchedule": "Non-standard market schedule applies on this date.",
+        "morningStamp": "09:00 baseline ({time})",
+        "noMorningStamp": "No 09:00 baseline",
+        "latestStamp": "Latest {time}",
+        "verifiedAt": "Checked {time}",
+        "movedSummary": "{count, plural, one {# hour changed} other {# hours changed}} · total {delta}",
+        "partialMovedSummary": "{count, plural, one {# hour changed} other {# hours changed}} · partial delta {delta} ({missing, plural, one {# hour missing baseline} other {# hours missing baseline}})",
+        "unchangedSummary": "No change since the 09:00 forecast.",
+        "missingMorningSummary": "No 09:00 baseline on record; showing latest forecast hours.",
+        "showUnchanged": "Show {count, plural, one {# unchanged hour} other {# unchanged hours}}",
+        "showRemaining": "Show {count, plural, one {# other hour} other {# other hours}}",
+        "hideUnchanged": "Hide other hours",
+        "h30Badge": "H-30 {time} · {state}",
+        "columns": {
+            "hour": "Hour",
+            "morning": "09:00 ({unit})",
+            "latest": "Latest ({unit})",
+            "delta": "Delta",
+            "cause": "Cause",
+            "h30": "Plan gate"
+        },
+        "causes": {
+            "weather_update": "Weather update",
+            "outage_edit": "Outage record",
+            "export_limit": "Export limit",
+            "both": "Multiple causes",
+            "unchanged": "Unchanged",
+            "missing_morning": "No 09:00 baseline"
+        },
+        "unavailable": {
+            "configuration_unavailable": "Plant configuration is not ready yet.",
+            "forecast_unavailable": "No issued forecast to compare for this day.",
+            "forecasts_off": "Forecasts are turned off for this plant.",
+            "forecasts_off_since": "Forecasts have been turned off since {day}."
+        }
     }
 }

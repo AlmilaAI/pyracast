@@ -1,0 +1,134 @@
+.container {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.row {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--white);
+    box-sizing: border-box;
+}
+
+.forecastRow {
+    min-height: 56px;
+}
+
+.quarterRow {
+    min-height: 44px;
+}
+
+.plantRow {
+    min-height: 72px;
+}
+
+.outageRow {
+    min-height: 72px;
+}
+
+.clockCard {
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-height: 168px;
+    padding: var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--white);
+    box-sizing: border-box;
+}
+
+.pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.bar {
+    position: relative;
+    overflow: hidden;
+    display: block;
+    height: 14px;
+    border-radius: 6px;
+    background: var(--cream-45);
+}
+
+.barTitle {
+    width: 42%;
+    height: 18px;
+}
+
+.barPill {
+    width: 112px;
+    height: 26px;
+    border-radius: 999px;
+}
+
+.barWide {
+    width: 72%;
+}
+
+.barShort {
+    width: 28%;
+}
+
+.barFull {
+    width: 100%;
+    height: 36px;
+}
+
+@keyframes shimmer {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(100%);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .bar::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            var(--white) 50%,
+            transparent 100%
+        );
+        opacity: 0.65;
+        transform: translateX(-100%);
+        animation: shimmer 1400ms linear 3;
+    }
+}
+
+@media (max-width: 639px) {
+    .plantRow {
+        min-height: 88px;
+    }
+
+    .outageRow {
+        min-height: 96px;
+    }
+}
+
+@media (forced-colors: active) {
+    .bar {
+        forced-color-adjust: none;
+        background: GrayText;
+    }
+
+    .bar::after {
+        display: none;
+    }
+}

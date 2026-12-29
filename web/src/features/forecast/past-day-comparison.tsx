@@ -1,18 +1,28 @@
 "use client";
 import { useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, type Loaded } from "@/lib/api/query";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { PlantUnits } from "@/ui/plant-units";
 import { resourceState } from "@/ui/resource-state";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
-import { useComparisonReason } from "./comparison-day";
+import { useComparisonReason } from "./comparison-reason";
 import {
     comparisonForecastTotal,
     type ComparisonDayData,
     type Performance,
 } from "./comparison-figures";
-import { HourlyComparison } from "./hourly-comparison";
+
+const HourlyComparison = dynamic(
+    () =>
+        import("./hourly-comparison").then(
+            (module) => module.HourlyComparison,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 export type PastDayComparison =
     | { kind: "inactive" }

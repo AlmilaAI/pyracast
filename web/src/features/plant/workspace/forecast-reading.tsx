@@ -1,12 +1,22 @@
 "use client";
+import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
+import { sectionUnavailable } from "@/lib/on-demand";
 import type { Performance } from "@/features/forecast/comparison-figures";
 import { ForecastPanel } from "@/features/forecast/forecast-panel";
-import { LastMailNotice } from "@/features/forecast/last-mail-notice";
 import { Resource } from "@/ui/resource";
+
+const LastMailNotice = dynamic(
+    () =>
+        import("@/features/forecast/last-mail-notice").then(
+            (module) => module.LastMailNotice,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 export function PlantForecast({
     resource,
@@ -27,7 +37,9 @@ export function PlantForecast({
                 <Resource resource={resource} loading={loading}>
                     {(forecast) => (
                         <>
-                            <LastMailNotice lastMail={forecast.last_mail} />
+                            {forecast.last_mail && (
+                                <LastMailNotice lastMail={forecast.last_mail} />
+                            )}
                             <ForecastPanel
                                 forecast={forecast}
                                 retrying={Boolean(resource.retryAfter)}

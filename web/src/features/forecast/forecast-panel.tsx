@@ -1,12 +1,15 @@
 "use client";
 import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
-import type { ReactNode } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
+import { sectionUnavailable } from "@/lib/on-demand";
 import { contactEmail } from "@/lib/public-metadata";
 import { ContactText } from "@/ui/contact-email";
+import { useExportPlant } from "@/ui/export-plant";
 import type { Performance } from "./comparison-figures";
 import {
     ForecastIntervals,
@@ -16,11 +19,20 @@ import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
-import {
-    ReturnHourTrial,
-    useReturnHourTrial,
-    type ReturnHourTrialData,
+import "./panel/return-hour-trial.module.css";
+import type {
+    ReturnHourTrialData,
+    ReturnHourTrialSnapshot,
 } from "./panel/return-hour-trial";
+
+const ReturnHourTrialSection = dynamic(
+    () =>
+        import("./panel/return-hour-trial").then(
+            (module) => module.ReturnHourTrialSection,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 import {
     chartIntervals,
     daylightIntervals,
@@ -101,70 +113,58 @@ function intervalTimeBounds(
     ];
 }
 
-export function ForecastPanel({
+function trialScopeFor(
+    day: ReturnType<typeof shownDay>,
+    forecast: Forecast,
+    fallbackPlantId: number,
+) {
+    const allowed = Boolean(
+        day.kind === "issued" &&
+        forecast.return_hours_available &&
+        forecast.other_figure?.assumption === "outage_over" &&
+        forecast.forecast_update?.state !== "updating",
+    );
+    const scopeKey = `${forecast.plant_id ?? fallbackPlantId}|${forecast.date}|${forecast.figure_stamp ?? ""}|${forecast.forecast_update?.state ?? ""}|${forecast.other_figure?.assumption ?? ""}|${allowed ? "1" : "0"}`;
+    return { allowed, scopeKey };
+}
+
+function applyTrialForecast(
+    forecast: Forecast,
+    trialData: ReturnHourTrialData | null,
+): Forecast {
+    if (!trialData) return forecast;
+    return {
+        ...forecast,
+        other_figure: {
+            assumption: "outage_over",
+            result: trialData.result,
+        },
+    };
+}
+
+function activeTrialSummary(trialData: ReturnHourTrialData | null) {
+    if (!trialData) return null;
+    return {
+        planText: trialData.plan_column,
+        choiceSummary: trialChoiceSummary(trialData),
+    };
+}
+
+function resolvePanelRows({
+    issued,
+    figure,
     forecast,
-    retrying = false,
-    refreshing = false,
-    readFailed = false,
-    productionFromFiles = false,
-    afterTotal,
-    comparison,
-    onRefresh,
+    displayForecast,
+    isQuarter,
 }: {
+    issued: boolean;
+    figure: NonNullable<ReturnType<typeof forecastResult>>;
     forecast: Forecast;
-    retrying?: boolean;
-    refreshing?: boolean;
-    readFailed?: boolean;
-    productionFromFiles?: boolean;
-    afterTotal?: ReactNode;
-    comparison?: Loaded<Performance>;
-    onRefresh?: () => void;
+    displayForecast: Forecast;
+    isQuarter: boolean;
 }) {
-    const t = useTranslations("Forecast");
-    const format = useFormat();
-    const day = shownDay(forecast);
-    const pastDay = resolvePastDayComparison(comparison, forecast.date);
-    const figure =
-        day.kind === "none"
-            ? null
-            : day.kind === "issued"
-              ? day.result
-              : day.value;
-    const isQuarter = figure?.resolution_minutes === 15;
-    const trial = useReturnHourTrial({
-        forecast,
-        issued: day.kind === "issued",
-        resolutionMinutes: isQuarter ? 15 : 60,
-        onRefresh,
-    });
-
-    if (day.kind === "none" || !figure) {
-        return (
-            <ForecastMissing
-                forecast={forecast}
-                afterTotal={afterTotal}
-                pastDay={pastDay}
-            />
-        );
-    }
-
-    const displayForecast: Forecast = trial.data
-        ? {
-              ...forecast,
-              other_figure: {
-                  assumption: "outage_over",
-                  result: trial.data.result,
-              },
-          }
-        : forecast;
     const intervals: Interval[] = figure.intervals ?? [];
-    const allRows =
-        day.kind === "issued" ? forecastIntervals(displayForecast) : intervals;
-    const other =
-        day.kind === "issued" ? (displayForecast.other_figure ?? null) : null;
-    const otherName = trial.data
-        ? t("trial")
-        : other && t(OTHER_FIGURE[other.assumption]);
+    const allRows = issued ? forecastIntervals(displayForecast) : intervals;
     const hourGroups = isQuarter
         ? quarterHourGroups(
               allRows,
@@ -180,6 +180,59 @@ export function ForecastPanel({
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
         : chartIntervals(allRows, intervals);
+    return { allRows, hourGroups, rows };
+}
+
+function ForecastPanelContent({
+    day,
+    figure,
+    forecast,
+    retrying,
+    refreshing,
+    readFailed,
+    productionFromFiles,
+    afterTotal,
+    pastDay,
+    onRefresh,
+    trialAllowed,
+    trialRetired,
+    activeTrial,
+    onRetireTrial,
+    onTrialSnapshot,
+}: {
+    day: Exclude<ReturnType<typeof shownDay>, { kind: "none" }>;
+    figure: NonNullable<ReturnType<typeof forecastResult>>;
+    forecast: Forecast;
+    retrying: boolean;
+    refreshing: boolean;
+    readFailed: boolean;
+    productionFromFiles: boolean;
+    afterTotal?: ReactNode;
+    pastDay: ReturnType<typeof resolvePastDayComparison>;
+    onRefresh?: () => void;
+    trialAllowed: boolean;
+    trialRetired: boolean;
+    activeTrial: ReturnHourTrialSnapshot | null;
+    onRetireTrial: () => void;
+    onTrialSnapshot: (snapshot: ReturnHourTrialSnapshot) => void;
+}) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    const isQuarter = figure.resolution_minutes === 15;
+    const trialData = trialRetired ? null : (activeTrial?.data ?? null);
+    const displayForecast = applyTrialForecast(forecast, trialData);
+    const issued = day.kind === "issued";
+    const { allRows, hourGroups, rows } = resolvePanelRows({
+        issued,
+        figure,
+        forecast,
+        displayForecast,
+        isQuarter,
+    });
+    const other = issued ? (displayForecast.other_figure ?? null) : null;
+    const otherName = trialData
+        ? t("trial")
+        : other && t(OTHER_FIGURE[other.assumption]);
     const time = format.intervals(
         forecast.timezone,
         intervalTimeBounds(isQuarter, figure, allRows, rows, hourGroups),
@@ -197,18 +250,13 @@ export function ForecastPanel({
                     productionFromFiles={productionFromFiles}
                     result={forecastResult(displayForecast) ?? day.result}
                     otherName={otherName}
-                    trial={
-                        trial.data
-                            ? {
-                                  planText: trial.data.plan_column,
-                                  choiceSummary: trialChoiceSummary(trial.data),
-                              }
-                            : null
+                    trial={activeTrialSummary(trialData)}
+                    trialPending={
+                        trialRetired ? false : (activeTrial?.pending ?? false)
                     }
-                    trialPending={trial.pending}
                     pastDay={pastDay}
                     onRefresh={onRefresh}
-                    onTrialConflict={trial.retire}
+                    onTrialConflict={trialAllowed ? onRetireTrial : undefined}
                 />
             ) : (
                 <RetrospectiveSummary
@@ -222,11 +270,15 @@ export function ForecastPanel({
                     pastDay={pastDay}
                 />
             )}
-            {trial.allowed && (
-                <ReturnHourTrial
-                    {...trial}
+            {trialAllowed && (
+                <ReturnHourTrialSection
+                    forecast={forecast}
+                    resolutionMinutes={isQuarter ? 15 : 60}
                     refreshing={refreshing}
+                    retired={trialRetired}
+                    onRetire={onRetireTrial}
                     onRefresh={onRefresh}
+                    onSnapshot={onTrialSnapshot}
                 />
             )}
             {afterTotal}
@@ -253,5 +305,87 @@ export function ForecastPanel({
                 )}
             </PastDayHours>
         </>
+    );
+}
+
+export function ForecastPanel({
+    forecast,
+    retrying = false,
+    refreshing = false,
+    readFailed = false,
+    productionFromFiles = false,
+    afterTotal,
+    comparison,
+    onRefresh,
+}: {
+    forecast: Forecast;
+    retrying?: boolean;
+    refreshing?: boolean;
+    readFailed?: boolean;
+    productionFromFiles?: boolean;
+    afterTotal?: ReactNode;
+    comparison?: Loaded<Performance>;
+    onRefresh?: () => void;
+}) {
+    const plant = useExportPlant();
+    const day = shownDay(forecast);
+    const pastDay = resolvePastDayComparison(comparison, forecast.date);
+    const figure =
+        day.kind === "none"
+            ? null
+            : day.kind === "issued"
+              ? day.result
+              : day.value;
+    const { allowed: trialAllowed, scopeKey: trialScopeKey } = trialScopeFor(
+        day,
+        forecast,
+        plant.id,
+    );
+    const [trialSnapshot, setTrialSnapshot] =
+        useState<ReturnHourTrialSnapshot | null>(null);
+    const [retiredScope, setRetiredScope] = useState<string | null>(null);
+    const handleTrialSnapshot = useCallback(
+        (next: ReturnHourTrialSnapshot) => setTrialSnapshot(next),
+        [],
+    );
+    const handleRetireTrial = useCallback(() => {
+        setRetiredScope(trialScopeKey);
+    }, [trialScopeKey]);
+    const trialRetired = retiredScope === trialScopeKey;
+    const activeTrial =
+        trialAllowed &&
+        !trialRetired &&
+        trialSnapshot?.scopeKey === trialScopeKey
+            ? trialSnapshot
+            : null;
+
+    if (day.kind === "none" || !figure) {
+        return (
+            <ForecastMissing
+                forecast={forecast}
+                afterTotal={afterTotal}
+                pastDay={pastDay}
+            />
+        );
+    }
+
+    return (
+        <ForecastPanelContent
+            day={day}
+            figure={figure}
+            forecast={forecast}
+            retrying={retrying}
+            refreshing={refreshing}
+            readFailed={readFailed}
+            productionFromFiles={productionFromFiles}
+            afterTotal={afterTotal}
+            pastDay={pastDay}
+            onRefresh={onRefresh}
+            trialAllowed={trialAllowed}
+            trialRetired={trialRetired}
+            activeTrial={activeTrial}
+            onRetireTrial={handleRetireTrial}
+            onTrialSnapshot={handleTrialSnapshot}
+        />
     );
 }

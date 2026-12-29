@@ -1,11 +1,12 @@
 import { useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import { retrospectiveExport } from "@/lib/exports";
+import { sectionUnavailable } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice, Tag } from "@/ui/ui";
 import type { PastDayComparison } from "../past-day-comparison";
-import { DayOutages } from "./day-outages";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { ForecastHeading } from "./forecast-summary";
@@ -17,6 +18,15 @@ import {
     summaryTotals,
     type RetrospectiveValue,
 } from "./model";
+
+const DayOutages = dynamic(
+    () =>
+        import("./day-outages").then(
+            (module) => module.DayOutages,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 export function RetrospectiveSummary({
     forecast,

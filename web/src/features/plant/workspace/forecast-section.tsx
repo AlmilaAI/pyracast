@@ -1,9 +1,11 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useState } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import type { Forecast, PlantScope } from "@/lib/api";
+import { sectionUnavailable } from "@/lib/on-demand";
+import { SkeletonRows } from "@/ui/skeleton";
 import { LossQuestions } from "../loss-questions";
-import { ZeroPriceLine } from "../zero-price-line";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
 import type { PlantAddress } from "@/lib/routes";
@@ -25,6 +27,24 @@ import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
 import styles from "./forecast-section.module.css";
+
+const MarketClockDelta = dynamic(
+    () =>
+        import("@/features/forecast/market-clock-delta").then(
+            (module) => module.MarketClockDelta,
+            sectionUnavailable,
+        ),
+    { loading: () => <SkeletonRows variant="clock-delta" /> },
+);
+
+const ZeroPriceLine = dynamic(
+    () =>
+        import("../zero-price-line").then(
+            (module) => module.ZeroPriceLine,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
@@ -62,6 +82,8 @@ export function ForecastSection({
     const t = useTranslations("PlantWorkspace");
     const choice = useTranslations("DataSource");
     const format = useFormat();
+    const clockPanelId = useId();
+    const [clockOpen, setClockOpen] = useState(false);
     const today = plantDay(timezone);
     const bounds = dateBounds(today);
     const inRange = clampDate(date, bounds) === date;
@@ -215,22 +237,45 @@ export function ForecastSection({
                     })}
                 </Notice>
             ) : (
-                <ForecastWithLosses
-                    ask={date >= today}
-                    scope={scope}
-                    timezone={timezone}
-                    productionFromFiles={productionFromFiles}
-                    onChanged={handleChanged}
-                    comparison={comparison}
-                    key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
-                    resource={
-                        refused && navigationPending
-                            ? { ...shown, data: undefined }
-                            : forgetChoice
-                              ? undefined
-                              : shown
-                    }
-                />
+                <>
+                    <ForecastWithLosses
+                        ask={date >= today}
+                        scope={scope}
+                        timezone={timezone}
+                        productionFromFiles={productionFromFiles}
+                        onChanged={handleChanged}
+                        comparison={comparison}
+                        key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
+                        resource={
+                            refused && navigationPending
+                                ? { ...shown, data: undefined }
+                                : forgetChoice
+                                  ? undefined
+                                  : shown
+                        }
+                    />
+                    <div className="mc-toggle">
+                        <button
+                            type="button"
+                            className="button secondary"
+                            data-market-clock-toggle=""
+                            aria-expanded={clockOpen}
+                            aria-controls={clockPanelId}
+                            onClick={() => setClockOpen((open) => !open)}
+                        >
+                            {t("marketClockDelta")}
+                        </button>
+                    </div>
+                    {clockOpen && (
+                        <div id={clockPanelId}>
+                            <MarketClockDelta
+                                scope={scope}
+                                date={date}
+                                timezone={timezone}
+                            />
+                        </div>
+                    )}
+                </>
             )}
         </>
     );
