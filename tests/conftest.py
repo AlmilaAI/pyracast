@@ -190,6 +190,16 @@ def pytest_runtest_teardown() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def close_mirrored_database_connections() -> Iterator[None]:
+    # Mirrored aliases like auth_cache inherit CONN_MAX_AGE and are skipped by
+    # teardown_databases(); close them before session-scoped django_db_setup drops the DB.
+    yield
+    for alias, config in connections.databases.items():
+        if config.get("TEST", {}).get("MIRROR"):
+            connections[alias].close()
+
+
+@pytest.fixture(autouse=True)
 def fresh_throttle_counters() -> None:
     caches["throttle"].clear()
 

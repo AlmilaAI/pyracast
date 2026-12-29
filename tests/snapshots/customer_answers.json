@@ -355,6 +355,24 @@
           "plants_at_recipient_limit": 0
         }
       ],
+      "/api/tenants/1/outage-acknowledgements/?scope=all": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
+        }
+      ],
+      "/api/tenants/1/outage-acknowledgements/?scope=pending": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
+        }
+      ],
       "/api/tenants/1/regions/1/location-change-requests/": [
         200,
         {
@@ -2365,6 +2383,19 @@
           ]
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/outages/1/acknowledgements/": [
+        200,
+        {
+          "acknowledgement_status": "pending",
+          "acknowledgement_status_label": "Not seen yet",
+          "count": 0,
+          "incident_id": 1,
+          "next": null,
+          "previous": null,
+          "results": [],
+          "revision": 1
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/performance/": [
         200,
         {
@@ -3985,6 +4016,24 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "/api/tenants/1/outage-acknowledgements/?scope=all": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
+        }
+      ],
+      "/api/tenants/1/outage-acknowledgements/?scope=pending": [
+        200,
+        {
+          "count": 0,
+          "next": null,
+          "previous": null,
+          "results": []
         }
       ],
       "/api/tenants/1/regions/1/location-change-requests/": [
@@ -5989,6 +6038,19 @@
           ]
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/outages/1/acknowledgements/": [
+        200,
+        {
+          "acknowledgement_status": "pending",
+          "acknowledgement_status_label": "Not seen yet",
+          "count": 0,
+          "incident_id": 1,
+          "next": null,
+          "previous": null,
+          "results": [],
+          "revision": 1
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/performance/": [
         200,
         {
@@ -7222,6 +7284,16 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/acknowledge/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/cancel/": [
         400,
         {
@@ -7708,6 +7780,16 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/acknowledge/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/cancel/": [

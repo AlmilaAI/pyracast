@@ -28,6 +28,7 @@ from pyracast.api.workspaces import (
     WorkspaceMemberView,
     WorkspaceTermsView,
 )
+from pyracast.incidents.acknowledgements_api import WorkspaceOutageAcknowledgementsView
 from pyracast.outreach.api import MailRefusalPreviewView, MailRefusalView
 from pyracast.plants.code_api import RegisteredPlantsView
 from pyracast.plants.site_api import SiteLocationCheckView, SitePreviewView, SitesView
@@ -63,6 +64,10 @@ urlpatterns = [
     path("api/", include("pyracast.notifications.urls")),
     path("api/tenants/", TenantsView.as_view()),
     path("api/tenants/<int:tenant_id>/change-requests/", include("pyracast.change_requests.urls")),
+    path(
+        "api/tenants/<int:tenant_id>/outage-acknowledgements/",
+        WorkspaceOutageAcknowledgementsView.as_view(),
+    ),
     path("api/tenants/<int:tenant_id>/terms/", WorkspaceTermsView.as_view()),
     path("api/tenants/<int:tenant_id>/members/", WorkspaceMembersView.as_view()),
     path("api/tenants/<int:tenant_id>/members/<int:user_id>/", WorkspaceMemberView.as_view()),
