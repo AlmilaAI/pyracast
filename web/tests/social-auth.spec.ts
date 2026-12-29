@@ -1651,3 +1651,140 @@ for (const [language, homePath, heading] of [
         await expect(page.getByRole("banner")).toBeVisible();
     });
 }
+
+function expectBoxesDisjoint(
+    first: { x: number; y: number; width: number; height: number },
+    second: { x: number; y: number; width: number; height: number },
+    label: string,
+) {
+    const disjoint =
+        first.x + first.width <= second.x + 0.5 ||
+        second.x + second.width <= first.x + 0.5 ||
+        first.y + first.height <= second.y + 0.5 ||
+        second.y + second.height <= first.y + 0.5;
+    expect(disjoint, `${label}: ${JSON.stringify({ first, second })}`).toBe(
+        true,
+    );
+}
+
+test("320px sign-in header stays unobstructed while switching language", async ({
+    page,
+    context,
+    baseURL,
+}) => {
+    await page.setViewportSize({ width: 320, height: 812 });
+    await context.addCookies([
+        { name: "pyracast_language", value: "tr", url: baseURL! },
+    ]);
+    const account = await mockApi(page, { anonymous: true });
+    let language: "en" | "tr" = "tr";
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language },
+        }),
+    );
+
+    let mode: "hold" | "error" | "abort" = "hold";
+    const held = Promise.withResolvers<void>();
+    await page.route("**/api/session/language/", async (route) => {
+        if (mode === "hold") {
+            await held.promise;
+            await route.fulfill({
+                status: 400,
+                json: errorBody("invalid_request", "Language save failed."),
+            });
+            return;
+        }
+        if (mode === "error") {
+            await route.fulfill({
+                status: 400,
+                json: errorBody("invalid_request", "Language save failed."),
+            });
+            return;
+        }
+        await route.abort("failed");
+    });
+
+    const assertNoOverlap = async (
+        message: ReturnType<Page["getByText"]>,
+        stateName: string,
+    ) => {
+        const brandLink = page
+            .locator(".auth-story")
+            .getByRole("link", { name: "Pyracast", exact: true });
+        const selector = page.locator(".language-select");
+        const tabs = page.locator(".auth-mode-nav");
+        await expect(message).toBeVisible();
+        const brandBox = (await brandLink.boundingBox())!;
+        const selectBox = (await selector.boundingBox())!;
+        const msgBox = (await message.boundingBox())!;
+        const tabsBox = (await tabs.boundingBox())!;
+        expectBoxesDisjoint(
+            brandBox,
+            selectBox,
+            `${stateName}: brand vs selector`,
+        );
+        expectBoxesDisjoint(brandBox, msgBox, `${stateName}: brand vs message`);
+        expectBoxesDisjoint(
+            selectBox,
+            tabsBox,
+            `${stateName}: selector vs tabs`,
+        );
+        expectBoxesDisjoint(msgBox, tabsBox, `${stateName}: message vs tabs`);
+        const brandCenterHit = await brandLink.evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+                rect.left + rect.width / 2,
+                rect.top + rect.height / 2,
+            );
+            return hit !== null && el.contains(hit);
+        });
+        expect(brandCenterHit, `${stateName}: brand link center hit`).toBe(
+            true,
+        );
+    };
+
+    // 1. Turkish saving state
+    await page.goto("/app/");
+    await expect(
+        page.getByRole("heading", { name: "Tekrar hoş geldiniz", exact: true }),
+    ).toBeVisible();
+    await page.getByLabel("Dil", { exact: true }).selectOption("en");
+    await assertNoOverlap(
+        page.getByText("Kaydediliyor…", { exact: true }),
+        "tr-saving",
+    );
+    held.resolve();
+    await assertNoOverlap(
+        page.getByText("Dil kaydedilemedi. Tekrar deneyin.", { exact: true }),
+        "tr-error",
+    );
+
+    // 2. English save error & uncertain (aborted) states
+    language = "en";
+    await context.addCookies([
+        { name: "pyracast_language", value: "en", url: baseURL! },
+    ]);
+    mode = "error";
+    await page.goto("/app/");
+    await expect(
+        page.getByRole("heading", { name: "Welcome back", exact: true }),
+    ).toBeVisible();
+    await page.getByLabel("Language", { exact: true }).selectOption("tr");
+    await assertNoOverlap(
+        page.getByText("The language could not be saved. Try again.", {
+            exact: true,
+        }),
+        "en-error",
+    );
+
+    mode = "abort";
+    await page.getByLabel("Language", { exact: true }).selectOption("tr");
+    await assertNoOverlap(
+        page.getByText(
+            "It is not known whether it was saved. Check before you send it again.",
+            { exact: true },
+        ),
+        "en-uncertain",
+    );
+});
