@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,14 @@ from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
 from tests.database_teardown.management.commands.flush import emptied_tables, tables_with_storage
 from tests.support.prepared_rows import prepared, stored_rows
-from tests.support.shared_databases import drop_shared_databases, shared_database
+from tests.support.shared_databases import (
+    cached_migrated_database,
+    drop_database,
+    drop_shared_databases,
+    server_session,
+    shared_database,
+    template_database_prefix,
+)
 from tests.support.workspaces import administered_workspace
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -315,3 +323,67 @@ def test_a_shared_database_is_built_once_and_dropped_with_the_run(tmp_path: Path
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", [name])
         assert cursor.fetchone() is None
+
+
+def test_a_cached_migrated_template_is_published_atomically_reused_and_pruned() -> None:
+    owner = f"tpl_{os.getpid()}"
+    prefix = template_database_prefix(owner)
+    stale_idle = f"{prefix}0000000000000001"
+    stale_busy = f"{prefix}0000000000000002"
+    orphan_staging = f"{prefix}0000000000000003_tmp_99999"
+    built: list[str] = []
+
+    def create_empty(staging: str) -> str:
+        with server_session() as session:
+            session.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(staging)))
+        built.append(staging)
+        return staging
+
+    def existing_prefixed() -> set[str]:
+        with server_session() as session:
+            rows = session.execute(
+                "SELECT datname FROM pg_database WHERE starts_with(datname, %s)", [prefix]
+            ).fetchall()
+        return {str(name) for (name,) in rows}
+
+    busy_connection: psycopg.Connection | None = None
+    try:
+        for stale in (stale_idle, stale_busy, orphan_staging):
+            with server_session() as session:
+                session.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(stale)))
+        busy_connection = psycopg.connect(
+            **connection.get_connection_params() | {"dbname": stale_busy}
+        )
+
+        # 1. Cache miss builds staging, renames atomically, prunes idle/orphan stale DBs,
+        #    and skips an in-use stale DB without failing.
+        first = cached_migrated_database(own_name=owner, max_cached=1, build=create_empty)
+        assert len(built) == 1
+        assert existing_prefixed() == {first, stale_busy}
+
+        # 2. Second call reuses the published template without rebuilding.
+        assert cached_migrated_database(own_name=owner, max_cached=1, build=create_empty) == first
+        assert len(built) == 1
+
+        # 3. rebuild=True replaces the existing template.
+        assert (
+            cached_migrated_database(own_name=owner, rebuild=True, max_cached=1, build=create_empty)
+            == first
+        )
+        assert len(built) == 2
+
+        # 4. A failed build drops its staging database and never publishes the final name.
+        drop_database(first)
+
+        def fail_mid_build(staging: str) -> str:
+            create_empty(staging)
+            raise RuntimeError("broken migration")
+
+        with pytest.raises(RuntimeError, match="broken migration"):
+            cached_migrated_database(own_name=owner, max_cached=1, build=fail_mid_build)
+        assert existing_prefixed() == {stale_busy}
+    finally:
+        if busy_connection is not None:
+            busy_connection.close()
+        for leftover in existing_prefixed():
+            drop_database(leftover)
