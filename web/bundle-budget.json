@@ -47,7 +47,8 @@
             "/tr/hesapla/kupst",
             "/tr/rehber/enerji-dengesizligi",
             "/tr/rehber/kgup",
-            "/eu-15min"
+            "/eu-15min",
+            "/how-we-measure-forecasts"
         ],
         "scriptGzip": 20000,
         "cssGzip": 8000,
