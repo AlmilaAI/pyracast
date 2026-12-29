@@ -41,6 +41,41 @@ class Commitments:
         return self.entry + self.forward + self.repairs
 
 
+def _feed_blocked(row: WeatherFeed, now: datetime) -> bool:
+    return max(row.next_attempt_at or now, row.next_trial_at or now) > now
+
+
+def _feed_ready_before_repairs(row: WeatherFeed, now: datetime, boundary: datetime) -> bool:
+    return not _feed_blocked(row, now) and (
+        bool(row.next_work_at and row.next_work_at <= now) or row.forward_cursor < boundary
+    )
+
+
+def ordinary_work_ready(now: datetime, settings: WeatherHistorySettings) -> bool:
+    feeds = list(active_feeds().exclude(status=WeatherFeedStatus.STOPPED))
+    boundary = forward_boundary(now)[0]
+    if any(_feed_ready_before_repairs(row, now, boundary) for row in feeds):
+        return True
+    month = month_start(now)
+    candidates = [
+        row for row in feeds if not _feed_blocked(row, now) and row.repair_limit_month != month
+    ]
+    if not candidates:
+        return False
+    repairs = {
+        (s.latitude, s.longitude): s.calls
+        for s in WeatherPointRepairAllowance.objects.filter(mode="paid", month=month)
+    }
+    for row in candidates:
+        if repairs.get(
+            (row.latitude, row.longitude), 0
+        ) < settings.calls_per_point_repair_month and any(
+            work.due is not None and work.due <= now for work in ordinary_repairs(row, now)
+        ):
+            return True
+    return False
+
+
 def ordinary_commitments(
     feed: WeatherFeed | None, now: datetime, settings: WeatherHistorySettings
 ) -> Commitments:
@@ -69,10 +104,8 @@ def ordinary_commitments(
                 remaining = local_entry = count_remaining_entry(row, now)
             entry += min(remaining if remaining is not None else room, room)
         forward += publications + len(forward_published_items(row.forward_cursor, now))
-        blocked = max(row.next_attempt_at or now, row.next_trial_at or now) > now
-        if not blocked and (
-            (row.next_work_at and row.next_work_at <= now) or row.forward_cursor < boundary
-        ):
+        blocked = _feed_blocked(row, now)
+        if _feed_ready_before_repairs(row, now, boundary):
             ready = True
         room = max(0, settings.calls_per_point_repair_month - repairs.get(key, 0))
         due = [work.due for work in ordinary_repairs(row, now) if work.due and work.due < until]

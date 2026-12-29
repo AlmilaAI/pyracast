@@ -2145,3 +2145,66 @@ def test_earlier_history_starts_again_after_hours(
         weather.deliver(message.args[0])
     spend = WeatherPointSpend.objects.get()
     assert (spend.extension_status, spend.extension_failures) == expected
+
+
+def test_ordinary_work_ready_matches_ordinary_commitments_and_short_circuits(
+    weather: WeatherScenario,
+) -> None:
+    from pyracast.hosted_weather.models import WeatherFeedStatus, WeatherHistorySettings
+    from pyracast.method_forecasts.weather_extension_budget import (
+        ordinary_commitments,
+        ordinary_work_ready,
+    )
+    from pyracast.method_forecasts.weather_history_spending import month_start
+
+    settings = WeatherHistorySettings.objects.get(pk=1)
+    first = _ready(weather.plant("Ready A", latitude=37))
+    second = _ready(weather.plant("Ready B", latitude=38))
+    stopped = _ready(weather.plant("Stopped C", latitude=39))
+
+    # Stopped feed with stale forward_cursor must not count as ready.
+    WeatherFeed.objects.filter(pk=stopped.pk).update(
+        status=WeatherFeedStatus.STOPPED,
+        stop_reason="provider_unavailable",
+        stopped_at=AS_OF,
+        stop_generation=1,
+        next_work_at=None,
+        next_work_tier=None,
+        forward_cursor=AS_OF - 2 * DAY,
+    )
+    assert ordinary_work_ready(AS_OF, settings) is False
+    assert ordinary_commitments(None, AS_OF, settings).ready is False
+
+    # Stage 1 short-circuit: unblocked feed with next_work_at <= now answers in 1 query.
+    WeatherFeed.objects.filter(pk=first.pk).update(next_work_at=AS_OF)
+    with CaptureQueriesContext(connection) as stage1_queries:
+        assert ordinary_work_ready(AS_OF, settings) is True
+    assert len(stage1_queries) == 1
+    assert ordinary_commitments(None, AS_OF, settings).ready is True
+
+    # Blocked feeds or repair_limit_month == current month skip Stage 2 in 1 query.
+    WeatherFeed.objects.filter(pk=first.pk).update(next_work_at=AS_OF, next_attempt_at=AS_OF + HOUR)
+    WeatherFeed.objects.filter(pk=second.pk).update(repair_limit_month=month_start(AS_OF))
+    with CaptureQueriesContext(connection) as skipped_stage2:
+        assert ordinary_work_ready(AS_OF, settings) is False
+    assert len(skipped_stage2) == 1
+    assert ordinary_commitments(None, AS_OF, settings).ready is False
+
+    # Stage 2: unblocked candidate with due repair vs future repair vs exhausted monthly allowance.
+    WeatherFeed.objects.filter(pk=second.pk).update(repair_limit_month=None)
+    _repair(second, WeatherKey(EARLY.model, midnight(TODAY - 10 * DAY)))
+    assert ordinary_work_ready(AS_OF, settings) is True
+    assert ordinary_commitments(None, AS_OF, settings).ready is True
+
+    HostedRunRecheck.objects.update(due_at=AS_OF + HOUR)
+    assert ordinary_work_ready(AS_OF, settings) is False
+    assert ordinary_commitments(None, AS_OF, settings).ready is False
+
+    HostedRunRecheck.objects.update(due_at=AS_OF)
+    WeatherPointRepairAllowance.objects.update_or_create(
+        **point_fields(second),
+        month=month_start(AS_OF),
+        defaults={"calls": settings.calls_per_point_repair_month},
+    )
+    assert ordinary_work_ready(AS_OF, settings) is False
+    assert ordinary_commitments(None, AS_OF, settings).ready is False

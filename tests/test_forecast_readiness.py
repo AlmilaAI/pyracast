@@ -941,3 +941,220 @@ def test_a_plant_back_below_the_minimum_record_says_so(
                 {"basis": "measured", "meter_days": 5, "required_meter_days": 7},
             )
         ]
+
+
+def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
+    monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    from pyracast.method_forecasts.readiness import _latest_checks
+    from pyracast.plants.models import (
+        IssueVersionReason,
+        MethodIssueOrigin,
+        MethodIssueVersion,
+        PlantConfiguration,
+    )
+
+    now = NOW + timedelta(days=20)
+    today = now.date()
+
+    sys_a, plant_a = neutral_plant(monkeypatch, label="alpha")
+    facts_a = enroll(sys_a, plant_a, monkeypatch, at=NOW)
+    cap_a = capacity_of(plant_a)
+    assert plant_a.current_configuration is not None
+    # Create an old configuration at a moved location whose issue must be excluded.
+    moved_cfg = PlantConfiguration.objects.create(
+        plant=plant_a,
+        region=plant_a.region,
+        revision=plant_a.current_configuration.revision + 10,
+        region_revision=plant_a.region.revision,
+        latitude=plant_a.region.latitude + 1.0,
+        longitude=plant_a.region.longitude,
+        timezone=plant_a.region.timezone,
+        measurement_basis=plant_a.current_configuration.measurement_basis,
+        production_start=plant_a.current_configuration.production_start,
+        created_by=sys_a.admin,
+    )
+
+    sys_b, plant_b = neutral_plant(monkeypatch, label="beta")
+    facts_b = enroll(sys_b, plant_b, monkeypatch, at=NOW)
+    cap_b = capacity_of(plant_b)
+    assert plant_b.current_configuration is not None
+    monkeypatch.setattr(timezone, "now", lambda: now)
+
+    def add_issue(
+        plant: Plant,
+        facts: Any,
+        cap: Any,
+        cfg: PlantConfiguration,
+        *,
+        target_date: date,
+        reference_at: datetime,
+        slot_at: datetime,
+        diagnostics: dict[str, Any],
+    ) -> MethodIssue:
+        return MethodIssue.objects.create(
+            plant=plant,
+            capacity=cap,
+            facts=facts,
+            configuration=cfg,
+            version="open-blend-v7",
+            origin=MethodIssueOrigin.LIVE,
+            slot_at=slot_at,
+            issued_at=slot_at,
+            reference_at=reference_at,
+            target_date=target_date,
+            cutoff_at=slot_at + timedelta(hours=1),
+            mode="paid",
+            status="issued",
+            payloads={},
+            outage_scenarios={},
+            steps={},
+            diagnostics=diagnostics,
+        )
+
+    # Plant A: last day is today + 2; window covers [today, today + 2] (with a gap at today + 1).
+    add_issue(
+        plant_a,
+        facts_a,
+        cap_a,
+        plant_a.current_configuration,
+        target_date=today - timedelta(days=1),
+        reference_at=now - timedelta(days=2),
+        slot_at=now - timedelta(days=2),
+        diagnostics={"tag": "too-old-a"},
+    )
+    add_issue(
+        plant_a,
+        facts_a,
+        cap_a,
+        moved_cfg,
+        target_date=today + timedelta(days=5),
+        reference_at=now - timedelta(hours=1),
+        slot_at=now - timedelta(hours=1),
+        diagnostics={"tag": "moved-location"},
+    )
+    add_issue(
+        plant_a,
+        facts_a,
+        cap_a,
+        plant_a.current_configuration,
+        target_date=today,
+        reference_at=now - timedelta(hours=3),
+        slot_at=now - timedelta(hours=1),
+        diagnostics={"tag": "a-today-older-ref"},
+    )
+    a_today_win = add_issue(
+        plant_a,
+        facts_a,
+        cap_a,
+        plant_a.current_configuration,
+        target_date=today,
+        reference_at=now - timedelta(hours=2),
+        slot_at=now - timedelta(hours=2),
+        diagnostics={"method": {"levels": {"icon_global": 1.35}}},
+    )
+    a_last_win = add_issue(
+        plant_a,
+        facts_a,
+        cap_a,
+        plant_a.current_configuration,
+        target_date=today + timedelta(days=2),
+        reference_at=now - timedelta(hours=2),
+        slot_at=now - timedelta(hours=1),
+        diagnostics={"tag": "a-last"},
+    )
+    # Committed version with empty diagnostics overrides the issue's warning;
+    # future version is ignored.
+    MethodIssueVersion.objects.create(
+        issue=a_today_win,
+        plant=plant_a,
+        capacity=cap_a,
+        version_number=1,
+        call_fingerprint="1" * 64,
+        day_fingerprint="2" * 64,
+        reason=IssueVersionReason.CAPACITY_RECORD,
+        calculated_at=now - timedelta(minutes=20),
+        committed_at=now - timedelta(minutes=10),
+        diagnostics={},
+        payloads={},
+        steps=[],
+    )
+    MethodIssueVersion.objects.create(
+        issue=a_today_win,
+        plant=plant_a,
+        capacity=cap_a,
+        version_number=2,
+        call_fingerprint="3" * 64,
+        day_fingerprint="4" * 64,
+        reason=IssueVersionReason.CAPACITY_RECORD,
+        calculated_at=now + timedelta(minutes=5),
+        committed_at=now + timedelta(minutes=10),
+        diagnostics={"method": {"levels": {"icon_global": 1.9}}},
+        payloads={},
+        steps=[],
+    )
+
+    # Plant B: last day is today - 8; window covers [today - 10, today - 8].
+    add_issue(
+        plant_b,
+        facts_b,
+        cap_b,
+        plant_b.current_configuration,
+        target_date=today - timedelta(days=11),
+        reference_at=now - timedelta(days=12),
+        slot_at=now - timedelta(days=12),
+        diagnostics={"tag": "too-old-b"},
+    )
+    b_first = add_issue(
+        plant_b,
+        facts_b,
+        cap_b,
+        plant_b.current_configuration,
+        target_date=today - timedelta(days=10),
+        reference_at=now - timedelta(days=10),
+        slot_at=now - timedelta(days=10),
+        diagnostics={"tag": "b-first"},
+    )
+    add_issue(
+        plant_b,
+        facts_b,
+        cap_b,
+        plant_b.current_configuration,
+        target_date=today - timedelta(days=8),
+        reference_at=now - timedelta(days=9),
+        slot_at=now - timedelta(days=9),
+        diagnostics={"tag": "b-last-earlier-slot"},
+    )
+    b_last_win = add_issue(
+        plant_b,
+        facts_b,
+        cap_b,
+        plant_b.current_configuration,
+        target_date=today - timedelta(days=8),
+        reference_at=now - timedelta(days=9),
+        slot_at=now - timedelta(days=8, hours=23),
+        diagnostics={"tag": "b-last-win"},
+    )
+
+    with django_assert_num_queries(1):
+        grouped = _latest_checks(now, [plant_a.pk, plant_b.pk])
+
+    assert [row.pk for row in grouped[plant_a.pk]] == [a_today_win.pk, a_last_win.pk]
+    assert [row.pk for row in grouped[plant_b.pk]] == [b_first.pk, b_last_win.pk]
+    assert grouped[plant_a.pk][0].shown_capacity == cap_a.pk
+    assert grouped[plant_a.pk][0].shown_diagnostics == {}
+    assert grouped[plant_b.pk][1].shown_diagnostics == {"tag": "b-last-win"}
+
+    # Tenant isolation on SitesView: each tenant sees only its own plant and cleared warning.
+    client_a = Client()
+    client_a.force_login(sys_a.member)
+    resp_a = client_a.get(_sites(plant_a))
+    assert resp_a.status_code == 200
+    assert [row["plant"]["id"] for row in resp_a.json()["results"]] == [plant_a.pk]
+    assert resp_a.json()["results"][0]["plant"]["parameters"]["forecast_reasons"] == []
+
+    client_b = Client()
+    client_b.force_login(sys_b.member)
+    resp_b = client_b.get(_sites(plant_b))
+    assert resp_b.status_code == 200
+    assert [row["plant"]["id"] for row in resp_b.json()["results"]] == [plant_b.pk]

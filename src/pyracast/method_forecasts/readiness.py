@@ -12,12 +12,14 @@ from django.db.models import (
     BigIntegerField,
     Exists,
     F,
+    Max,
     OuterRef,
     Q,
     QuerySet,
     Subquery,
     TextChoices,
     Value,
+    Window,
 )
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -571,21 +573,18 @@ def _last_versions(now: datetime) -> QuerySet[MethodIssueVersion]:
 
 def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[_Check]]:
     """By plant, the newest check of each of its last days."""
-    last_day = (
+    winners = (
         _live_paid(now)
-        .filter(issue_at_current_location(), plant_id=OuterRef("plant_id"))
-        .order_by("-target_date")
-        .values("target_date")[:1]
-    )
-    checks = (
-        _live_paid(now)
-        .filter(
-            issue_at_current_location(),
-            plant_id__in=ids,
-            target_date__gte=Subquery(last_day) - _CHECKED_AHEAD,
-        )
+        .filter(issue_at_current_location(), plant_id__in=ids)
+        .alias(last_day=Window(Max("target_date"), partition_by="plant_id"))
+        .filter(target_date__gte=F("last_day") - _CHECKED_AHEAD)
         .order_by("plant_id", "target_date", "-reference_at", "-slot_at")
         .distinct("plant_id", "target_date")
+        .values("pk")
+    )
+    checks = (
+        MethodIssue.objects.filter(pk__in=winners)
+        .order_by("plant_id", "target_date")
         .only(
             "plant_id",
             "target_date",
