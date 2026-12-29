@@ -82,6 +82,8 @@ function Board({
                 </p>
                 <div className={`${styles.controls} ${kit.controls}`}>
                     <select
+                        id="kgup-plant"
+                        name="plant"
                         aria-label="Santralim"
                         className={kit.inlineSelect}
                         value={view.plant}

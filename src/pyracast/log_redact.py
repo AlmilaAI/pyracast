@@ -19,7 +19,9 @@ SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
     "cookie",
     "authorization",
     "api_key",
+    "apikey",
     "private_key",
+    "privatekey",
     "credential",
     "email",
 )
@@ -28,12 +30,18 @@ _SAFE_SCALARS = (bool, int, float, date, datetime, UUID)
 _SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_.$]{0,127}$")
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_.<>-]+$")
+_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])")
 
 _URL_USERINFO = re.compile(r"(://)([^\s/?#]+)@")
 _URL_QUERY = re.compile(r"((?:://|/)[^\s?#]*)\?[^\s#\"'<>]+")
 _PARAM_QUERY = re.compile(r"\?[^\s#\"'<>]*=[^\s#\"'<>]*")
+_ONE_CLICK_TOKEN = re.compile(r"(/forecast-email/one-click/)[^/?#\s\"'<>]+", re.IGNORECASE)
+_CREDENTIAL_ASSIGN = re.compile(
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)"
+    r"\s*=\s*[^\s,;\"'<>#]+"
+)
 _AUTH_SCHEME = re.compile(r"\b(Bearer|Basic)\s+[^\s,;\"'<>]+", re.IGNORECASE)
-_EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:=]+@[^\s@\"'<>()\[\],;:=.]+(?:\.[^\s@\"'<>()\[\],;:=.]+)+")
+_EMAIL_STOP = frozenset(" \t\r\n\v\f@\"'<>()[],;:=")
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +54,7 @@ class ErrorSummary:
     constraint_name: str | None = None
 
 
-def _safe_token(value: str, fallback: str) -> str:
+def safe_token(value: str, fallback: str) -> str:
     return value if _SAFE_TOKEN.fullmatch(value) else fallback
 
 
@@ -58,17 +66,50 @@ def _safe_attr(obj: object, name: str) -> object:
 
 
 def is_sensitive_key(key: str) -> bool:
-    normalized = key.lower().replace("-", "_")
+    normalized = _CAMEL_BOUNDARY.sub(r"\1_\2", key).lower().replace("-", "_")
     return any(token in normalized for token in SENSITIVE_KEY_TOKENS)
 
 
+def _redact_emails(text: str) -> str:
+    if "@" not in text:
+        return text
+    parts: list[str] = []
+    emitted = 0
+    cursor = 0
+    length = len(text)
+    while (at := text.find("@", cursor)) != -1:
+        left = at
+        while left > emitted and text[left - 1] not in _EMAIL_STOP:
+            left -= 1
+        right = at + 1
+        while right < length and text[right] not in _EMAIL_STOP:
+            right += 1
+        while right > at + 1 and text[right - 1] == ".":
+            right -= 1
+        local = text[left:at]
+        domain = text[at + 1 : right]
+        if local and "." in domain and not domain.startswith(".") and ".." not in domain:
+            parts.append(text[emitted:left])
+            parts.append("[redacted-email]")
+            emitted = right
+            cursor = right
+            continue
+        cursor = right if right > at + 1 else at + 1
+    if emitted == 0:
+        return text
+    parts.append(text[emitted:])
+    return "".join(parts)
+
+
 def sanitize_text(text: str) -> str:
-    """Scrub URL credentials, query strings, auth tokens and email addresses from free text."""
+    """Scrub URL credentials, signed stop tokens, queries, auth tokens, assignments and emails."""
     redacted = _URL_USERINFO.sub(r"\1[redacted]@", text)
+    redacted = _ONE_CLICK_TOKEN.sub(r"\1[redacted]", redacted)
     redacted = _URL_QUERY.sub(r"\1?[redacted]", redacted)
     redacted = _PARAM_QUERY.sub("?[redacted]", redacted)
+    redacted = _CREDENTIAL_ASSIGN.sub(r"\1=[redacted]", redacted)
     redacted = _AUTH_SCHEME.sub(r"\1 [redacted]", redacted)
-    return _EMAIL.sub("[redacted-email]", redacted)
+    return _redact_emails(redacted)
 
 
 def sanitize_field(key: str, value: object) -> object:
@@ -78,7 +119,7 @@ def sanitize_field(key: str, value: object) -> object:
         return value
     if isinstance(value, str):
         return sanitize_text(value)
-    return f"<{_safe_token(type(value).__name__, 'object')}>"
+    return f"<{safe_token(type(value).__name__, 'object')}>"
 
 
 def _chain(error: BaseException) -> list[BaseException]:
@@ -93,15 +134,15 @@ def _chain(error: BaseException) -> list[BaseException]:
 
 
 def _frame_location(filename: str, module_name: object, lineno: int, func: str) -> tuple[str, bool]:
-    safe_func = _safe_token(func, "unknown")
+    safe_func = safe_token(func, "unknown")
     path = Path(filename).resolve()
     if path.is_relative_to(_PACKAGE):
         module = ".".join(path.relative_to(_PACKAGE.parent).with_suffix("").parts)
-        return f"{_safe_token(module, 'unknown')}:{lineno}:{safe_func}", True
+        return f"{safe_token(module, 'unknown')}:{lineno}:{safe_func}", True
     raw_module = (
         module_name if isinstance(module_name, str) and module_name else Path(filename).stem
     )
-    return f"{_safe_token(raw_module, 'unknown')}:{lineno}:{safe_func}", False
+    return f"{safe_token(raw_module, 'unknown')}:{lineno}:{safe_func}", False
 
 
 def _origin(chain: Sequence[BaseException]) -> str:
@@ -176,10 +217,10 @@ def summarize_error(error: BaseException, *, include_frames: bool = False) -> Er
     chain = _chain(error)
     sqlstate, constraint_name = _pg_diagnostics(chain)
     return ErrorSummary(
-        error_type=_safe_token(type(error).__name__, "Exception"),
+        error_type=safe_token(type(error).__name__, "Exception"),
         origin=_origin(chain),
         cause_types=tuple(
-            _safe_token(type(cause).__name__, "Exception")
+            safe_token(type(cause).__name__, "Exception")
             for cause in chain[1 : MAX_CAUSE_DEPTH + 1]
         ),
         frames=_frames(chain) if include_frames else (),

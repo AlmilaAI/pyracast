@@ -285,7 +285,7 @@ button.column {
     position: absolute;
     left: 50%;
     top: 2px;
-    font-size: min(0.75rem, 3.75vw);
+    font-size: 0.75rem;
     font-weight: 700;
     line-height: 18px;
     font-variant-numeric: tabular-nums;
@@ -315,7 +315,7 @@ button.column {
 }
 .scale span {
     border-top: 1px dotted var(--forest);
-    font-size: min(0.72rem, 3.6vw);
+    font-size: 0.75rem;
     line-height: 1.4;
     text-align: right;
 }
@@ -440,6 +440,19 @@ button.column {
 .until {
     display: grid;
     gap: var(--space-3);
+}
+.heroImbalance {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--article-link);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.priceSourceNote {
+    padding-left: var(--space-3);
+    border-left: 3px solid var(--accent);
 }
 @media (min-width: 64rem) {
     .scene {

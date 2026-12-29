@@ -485,6 +485,12 @@ msgstr ""
 msgid "AC"
 msgstr "AC"
 
+msgid "AC capacity (MWe)"
+msgstr "Santral gücü (MWe)"
+
+msgid "AC capacity override (MWe)"
+msgstr "Santral gücü geçersiz kılma (MWe)"
+
 msgid "AC power (MW, optional)"
 msgstr "AC güç (MW, isteğe bağlı)"
 
@@ -688,6 +694,9 @@ msgstr "Tüm işler."
 msgid "All workspaces"
 msgstr "Tüm çalışma alanları"
 
+msgid "Allow provisional meter readings"
+msgstr "Geçici sayaç okumalarına izin ver"
+
 #, python-format
 msgid "Already on its list: %(kept)s"
 msgstr "Zaten listede: %(kept)s"
@@ -758,6 +767,15 @@ msgstr ""
 
 msgid "Analysing"
 msgstr "İnceleniyor"
+
+msgid "Annual subscription price (TL)"
+msgstr "Yıllık abonelik ücreti (TL)"
+
+msgid "Annual yield assumption (MWh/MW)"
+msgstr "Yıllık verim varsayımı (MWh/MW)"
+
+msgid "Annualize measured period if 12 settled months are unavailable"
+msgstr "12 uzlaştırılmış ay yoksa ölçülen dönemi yıllığa çevir"
 
 #, python-format
 msgid ""
@@ -1012,6 +1030,9 @@ msgstr ""
 "Her iki çalışma alanının kendi santrali olur ve birbirini görmez. Bu "
 "firmanın adını başvuran firmaya söylemeyin."
 
+msgid "CFO trial approval pack"
+msgstr "Deneme onay paketi"
+
 msgid "Calculate missing days"
 msgstr "Eksik günleri hesapla"
 
@@ -1072,6 +1093,9 @@ msgstr "Kapasite bilgileri kaydedildi"
 msgid "Capacity row"
 msgstr "Kurulu güç satırı"
 
+msgid "Capacity source note"
+msgstr "Güç bilgisinin kaynağı"
+
 msgid "Catalog date"
 msgstr "Katalog tarihi"
 
@@ -1117,6 +1141,9 @@ msgstr "Çalışma alanı türünü değiştir"
 
 msgid "Changed %(resource)s"
 msgstr "%(resource)s değiştirildi"
+
+msgid "Changed since seen"
+msgstr "Görüldükten sonra değişti"
 
 msgid "Changes"
 msgstr "Değişiklikler"
@@ -1320,6 +1347,9 @@ msgstr "Devre dışı olan istasyonları seçin."
 
 msgid "Choose the verified basis"
 msgstr "Doğrulanmış esası seçin"
+
+msgid "Choose true or false for do_not_call."
+msgstr "Aramama tercihi için doğru veya yanlış seçin."
 
 msgid "Choose up to %(days)s day."
 msgid_plural "Choose up to %(days)s days."
@@ -1593,6 +1623,12 @@ msgstr ""
 msgid "DC"
 msgstr "DC"
 
+msgid "DC capacity (MWp)"
+msgstr "Panel gücü (MWp)"
+
+msgid "DC capacity override (MWp)"
+msgstr "Panel gücü geçersiz kılma (MWp)"
+
 msgid "DC share"
 msgstr "DC payı"
 
@@ -1803,6 +1839,9 @@ msgstr "Bekleyen"
 
 msgid "Due day"
 msgstr "Vade günü"
+
+msgid "Duplicate keys are not allowed."
+msgstr "Yinelenen anahtarlara izin verilmez."
 
 msgid "Duration"
 msgstr "Süre"
@@ -2049,6 +2088,9 @@ msgstr ""
 msgid "End the active support visit before writing emails."
 msgstr "E-posta yazmadan önce açık destek ziyaretini bitirin."
 
+msgid "End the support visit before editing the call record."
+msgstr "Görüşme kaydını düzenlemek için önce destek ziyaretini sonlandırın."
+
 msgid "End this rate"
 msgstr "Oranı sonlandır"
 
@@ -2084,6 +2126,9 @@ msgstr "Gir"
 
 msgid "Enter 16 characters."
 msgstr "16 karakter girin."
+
+msgid "Enter a JSON object."
+msgstr "Bir JSON nesnesi gönderin."
 
 msgid "Enter a direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir yön girin."
@@ -2221,6 +2266,9 @@ msgstr ""
 "Tüm inverterlerin toplamını girin. Şebekeye veriş sınırından az, panel "
 "gücünden çok olamaz. Bilmiyorsanız boş bırakın."
 
+msgid "Enter valid JSON."
+msgstr "Geçerli JSON gönderin."
+
 msgid "Enter when the outage ended."
 msgstr "Kesintinin bittiği zamanı girin."
 
@@ -2255,6 +2303,9 @@ msgstr "Lisanslı bir GES için örnek"
 
 msgid "Exceeds plant capacity"
 msgstr "Santral kapasitesini aşıyor"
+
+msgid "Excel workbook (XLSX)"
+msgstr "Excel çalışma kitabı (XLSX)"
 
 msgid ""
 "Existing live forecasts and frozen emails stay unchanged. Future checks will"
@@ -2340,6 +2391,9 @@ msgstr "Filtrele"
 
 msgid "Filter plants"
 msgstr "Santralleri filtrele"
+
+msgid "Final settlement confirmation reference"
+msgstr "Nihai uzlaştırma doğrulama referansı"
 
 msgid "Finalize"
 msgstr "Kesinleştir"
@@ -2582,6 +2636,9 @@ msgstr ""
 "Tahminler önce ücretli servisi kullanır, gerekirse ücretsiz kaynaklara "
 "geçer."
 
+msgid "Format"
+msgstr "Biçim"
+
 msgid "Formula cell"
 msgstr "Formül hücresi"
 
@@ -2603,6 +2660,9 @@ msgstr "%(date)s tarihinden itibaren: %(reason)s"
 
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"
+
+msgid "From date (YYYY-MM-DD)"
+msgstr "Başlangıç tarihi (YYYY-AA-GG)"
 
 msgid "From us"
 msgstr "Bizden"
@@ -2649,6 +2709,9 @@ msgid "Gathering history: %(days)s of %(required_days)s days, as of %(date)s."
 msgstr ""
 "Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
 "%(required_days)s gün."
+
+msgid "Generate pack"
+msgstr "Paketi oluştur"
 
 msgid "Generation estimates for past days"
 msgstr "Geçmiş günler için üretim tahmini"
@@ -3138,6 +3201,12 @@ msgstr "Düzen"
 msgid "Layout saved."
 msgstr "Düzen kaydedildi."
 
+msgid "Leave blank for the latest settled month, or enter explicit dates."
+msgstr "Son uzlaştırılmış ay için boş bırakın veya tarih aralığı girin."
+
+msgid "Leave blank for the latest settled month."
+msgstr "Son uzlaştırılmış ay için boş bırakın."
+
 msgid ""
 "Leave blank to pause history and diagnostics while usage is unverified."
 msgstr ""
@@ -3462,6 +3531,9 @@ msgstr "Model alanları"
 
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
+
+msgid "Month (YYYY-MM)"
+msgstr "Ay (YYYY-AA)"
 
 msgid "Monthly allowance"
 msgstr "Aylık kota"
@@ -4026,6 +4098,9 @@ msgstr "Henüz okunmadı"
 msgid "Not scheduled"
 msgstr "Planlanmadı"
 
+msgid "Not seen yet"
+msgstr "Henüz görülmedi"
+
 msgid "Not sent"
 msgstr "Gönderilmedi"
 
@@ -4452,6 +4527,12 @@ msgstr "Gündüz saatlerindeki ortalama saatlik hatamız, ilk KGÜP’ün yanın
 msgid "Our own addresses can only be in Cc or Bcc."
 msgstr "Kendi adreslerimiz yalnızca Bilgi veya Gizli olabilir."
 
+msgid "Outage acknowledgement history"
+msgstr "Kesinti görüldü geçmişi"
+
+msgid "Outage acknowledgements"
+msgstr "Kesinti görüldü onayları"
+
 msgid "Outage added"
 msgstr "Kesinti eklendi"
 
@@ -4874,6 +4955,9 @@ msgstr "Güç (MW AC)"
 msgid "Power (MW)"
 msgstr "Güç (MW)"
 
+msgid "Pre-call evidence pack"
+msgstr "Görüşme öncesi kanıt paketi"
+
 msgid "Preparation"
 msgstr "Hazırlık"
 
@@ -4895,11 +4979,17 @@ msgstr "Önceki gün, santral saatiyle %(time)s"
 msgid "Price"
 msgstr "Bedel"
 
+msgid "Price includes VAT"
+msgstr "Ücrete KDV dahil"
+
 msgid "Price of the period without VAT (TL)"
 msgstr "Dönemin bedeli, KDV hariç (TL)"
 
 msgid "Price, period and terms, with a PDF"
 msgstr "Bedel, dönem ve koşullar; PDF ekli"
+
+msgid "Printable A4 (HTML)"
+msgstr "Yazdırılabilir A4 (HTML)"
 
 msgid "Problems"
 msgstr "Sorunlar"
@@ -5674,6 +5764,13 @@ msgstr "Değişiklikleri kaydet"
 msgid "Save corrected location"
 msgstr "Düzeltilmiş konumu kaydet"
 
+msgid ""
+"Save email addresses and phone numbers in Contacts. Remove them from the "
+"call note."
+msgstr ""
+"E-posta adreslerini ve telefon numaralarını Kişiler bölümüne kaydedin. "
+"Görüşme notundan kaldırın."
+
 msgid "Save limit"
 msgstr "Sınırı kaydet"
 
@@ -5777,6 +5874,9 @@ msgstr "Çalışma alanı ara"
 
 msgid "See on the satellite map"
 msgstr "Uydu haritasında gör"
+
+msgid "Seen"
+msgstr "Görüldü"
 
 msgid ""
 "Select a basis only when you have verified how the market plan measures "
@@ -6196,6 +6296,9 @@ msgstr "Depolamalı GES · tolerans"
 msgid "Stored outage records invalid"
 msgstr "Kayıtlı kesinti verisi geçersiz"
 
+msgid "Structured data (JSON)"
+msgstr "Yapılandırılmış veri (JSON)"
+
 msgid "Subject"
 msgstr "Konu"
 
@@ -6337,6 +6440,9 @@ msgstr "Yanıtın tarihi teklif günü ile bugün arasında olmalı."
 
 msgid "The answer changed after you opened this page. Open it again."
 msgstr "Bu sayfayı açtıktan sonra yanıt değişti. Sayfayı yeniden açın."
+
+msgid "The call record has changed. Refresh the page and try again."
+msgstr "Görüşme kaydı değişti. Sayfayı yenileyip tekrar deneyin."
 
 msgid "The ceiling must exceed the minimum price."
 msgstr "Tavan fiyat asgari fiyatı aşmalı."
@@ -7587,6 +7693,9 @@ msgstr "Kime"
 msgid "To calculate: %(count)s"
 msgstr "Hesaplanacak: %(count)s"
 
+msgid "To date (YYYY-MM-DD)"
+msgstr "Bitiş tarihi (YYYY-AA-GG)"
+
 #, python-format
 msgid ""
 "To go on, it is enough to accept offer %(number)s by the end of %(day)s. If "
@@ -7708,6 +7817,9 @@ msgstr ""
 
 msgid "Undo"
 msgstr "Geri al"
+
+msgid "Unexpected fields in request."
+msgstr "İstekte beklenmeyen alanlar var."
 
 msgid "Unit absent from catalogue"
 msgstr "Ünite katalogda yok"
@@ -8288,6 +8400,12 @@ msgstr "YEKDEM · güneş (j)"
 
 msgid "Yes"
 msgstr "Evet"
+
+msgid "Yield basis"
+msgstr "Verim temeli"
+
+msgid "Yield source"
+msgstr "Verim bilgisinin kaynağı"
 
 msgid "You are not a member of this workspace."
 msgstr "Bu çalışma alanının üyesi değilsiniz."

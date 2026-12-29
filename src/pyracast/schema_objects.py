@@ -731,6 +731,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "incidents_plantincident",
         ("id", "plant_id"),
     ),
+    _immutable("incidents_incidentacknowledgement", "Recorded incident acknowledgements"),
     CompositeForeignKey(
         "epiascollectionjob_connection_plant_fk",
         "metering_epiascollectionjob",

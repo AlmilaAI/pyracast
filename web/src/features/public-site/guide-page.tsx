@@ -122,7 +122,6 @@ export function GuidePage({
                 article={article}
                 ruleData={ruleData}
                 day={day}
-                breadcrumbs={hasInstrument}
             />
             <SiteShell
                 language="tr"
@@ -220,7 +219,7 @@ export function GuidePage({
                             )}
                         </article>
                     </div>
-                    {hasInstrument && <SiteClose tr />}
+                    <SiteClose tr />
                 </main>
             </SiteShell>
         </>

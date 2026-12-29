@@ -29,7 +29,11 @@ export function KupstFrame({
 }: InstrumentProps & { children: ReactNode }) {
     return (
         <CaseProvider
-            book={selectRules(rules, kupstCalculatorRuleIds)}
+            book={selectRules(rules, [
+                ...kupstCalculatorRuleIds,
+                "market.priceFloor",
+                "market.priceCeiling",
+            ])}
             prices={marketHours(sampleDay)}
         >
             {children}

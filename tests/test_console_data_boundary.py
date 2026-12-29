@@ -49,6 +49,7 @@ from pyracast.notifications.models import (
 from pyracast.orchestration.models import DispatcherStatus
 from pyracast.outreach.models import (
     Comparison,
+    LastMailDay,
     Offer,
     OutreachFile,
     OutreachKind,
@@ -156,12 +157,17 @@ PAGES = (
     ("workspace_tenant_new", (), 200),
     ("workspace_tenant", ("tenant_id",), 200),
     ("workspace_tenant_name", ("tenant_id",), 200),
+    ("workspace_tenant_trial_roles", ("tenant_id",), 200),
+    ("workspace_tenant_call_record", ("tenant_id",), 200),
+    ("workspace_plant_trial_adoption", ("tenant_id", "plant_id"), 200),
     ("workspace_tenant_designation", ("tenant_id",), 200),
     ("workspace_tenant_administrator", ("tenant_id",), 200),
     ("workspace_tenant_mail", ("tenant_id",), 200),
     ("workspace_invitation_new", ("tenant_id",), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
     ("workspace_plant_new", ("tenant_id",), 200),
+    ("workspace_plant_evidence_pack", ("tenant_id", "plant_id"), 200),
+    ("workspace_plant_trial_pack", ("tenant_id", "plant_id"), 200),
     ("workspace_emails", (), 200),
     ("workspace_emails_sent", (), 200),
     ("workspace_email", ("mail_id",), 200),
@@ -319,6 +325,13 @@ def console_pages(
     written, sent = company_mails(system)
     offered = company_offer(system)
     differing = mails_that_differ(system)
+    LastMailDay.objects.create(
+        plant=records.plant,
+        day=NOW.date() + timedelta(days=20),
+        trial=True,
+        set_by=system.admin,
+        set_at=NOW - timedelta(days=5),
+    )
     arguments = {
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "change_id": records.change_id,
@@ -470,9 +483,19 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
     pages = dict(console_pages(console_records, pending.pk, passkey.pk))
     if not uses_passkey:
         pages[removal_url] = 404
-        # Emails open only with a passkey.
+        # Emails and sales packs open only with a passkey.
         emails = reverse("admin:workspace_emails")
-        pages |= {url: 403 for url in pages if url.startswith(emails)}
+        passkey_only = {
+            reverse(
+                "admin:workspace_plant_evidence_pack",
+                args=(system.tenant.pk, console_records.plant.pk),
+            ),
+            reverse(
+                "admin:workspace_plant_trial_pack",
+                args=(system.tenant.pk, console_records.plant.pk),
+            ),
+        }
+        pages |= {url: 403 for url in pages if url.startswith(emails) or url in passkey_only}
     leaks = []
     if markers := leaked_markers(workspace_html):
         leaks.append(f"{workspace_url} {markers}")

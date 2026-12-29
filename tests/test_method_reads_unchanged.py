@@ -134,6 +134,15 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issued_forecasts",
         },
         "notifications/report_data.py": {"issue_choice", "issued_forecasts"},
+        "orchestration/portfolio.py": {
+            "MethodIssue",
+            "MethodIssue.objects",
+            "MethodIssueOrigin",
+            "chosen_days",
+            "issue_choice",
+            "issue_is_stale",
+            "issued_forecasts",
+        },
         "outreach/evidence.py": {"MethodIssue", "MethodIssueOrigin", "issued_forecasts"},
         "platform_admin/plant_list.py": {
             "issued_forecasts",
@@ -141,6 +150,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "current_clock_pin",
         },
         "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
+        "platform_admin/trial_adoption.py": {"issued_forecasts"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
     reads = set()
@@ -286,7 +296,12 @@ def test_the_day_forecast_read_uses_the_shared_estimate_selector() -> None:
         for source in PACKAGE.rglob("*.py")
         if selector.search(source.read_text(encoding="utf-8"))
     }
-    assert readers == {"plants/issue_choice.py", "plants/history.py", "plants/plant_days.py"}
+    assert readers == {
+        "orchestration/portfolio.py",
+        "plants/issue_choice.py",
+        "plants/history.py",
+        "plants/plant_days.py",
+    }
 
 
 FORECAST_EMAIL_COMPOSITION = {

@@ -82,12 +82,15 @@
     color: var(--forest);
     border-radius: 7px;
 }
+.fieldWrap {
+    position: relative;
+    margin-top: var(--space-2);
+}
 .field {
     display: flex;
     align-items: center;
     padding: 0 var(--space-4);
     gap: var(--space-3);
-    margin-top: var(--space-2);
 }
 .field:focus-within {
     outline: 3px solid var(--amber);
@@ -132,7 +135,7 @@
 }
 .results {
     position: absolute;
-    top: 100%;
+    top: calc(100% + 4px);
     left: 0;
     right: 0;
     overflow: hidden;
@@ -704,7 +707,7 @@
 }
 .close .results {
     top: auto;
-    bottom: 100%;
+    bottom: calc(100% + 4px);
 }
 @media (max-width: 1160px) {
     .console {
@@ -803,11 +806,11 @@
         margin-top: var(--space-1);
     }
     .opening {
-        --strip: 164px;
+        --strip: 186px;
     }
     .console {
         grid-template-columns: 1fr auto;
-        grid-template-rows: 44px 78px 42px;
+        grid-template-rows: 44px 96px 42px;
         font-size: 0.86rem;
     }
     .reading {
@@ -820,7 +823,7 @@
     }
     .reading button,
     .mount button {
-        min-height: 36px;
+        min-height: 44px;
         padding: 0 var(--space-2);
     }
     .finder {
@@ -833,7 +836,21 @@
         font-size: 1.25rem;
     }
     .axis {
-        height: 78px;
+        height: 96px;
+    }
+    .plot {
+        height: 44px;
+        bottom: 26px;
+    }
+    .axis input {
+        bottom: 17px;
+        height: calc(100% - 17px);
+    }
+    .sunTime {
+        top: -25px;
+    }
+    .mark {
+        top: -11px;
     }
     .axis .hours {
         font-size: 0.75rem;

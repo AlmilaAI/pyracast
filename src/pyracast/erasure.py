@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ from pyracast.accounts.models import (
     UserLanguagePreference,
     WorkspaceInvitation,
     WorkspaceRole,
+    WorkspaceTrialRoles,
 )
 from pyracast.accounts.processes import PROCESSES, PROVIDER_SIGNUP_SESSION_KEY, lock_account
 from pyracast.json_transforms import KT
@@ -45,7 +47,13 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
-from pyracast.outreach.models import TRANSMITTED, Contact, OutreachMail, OutreachRecipient
+from pyracast.outreach.models import (
+    TRANSMITTED,
+    Contact,
+    OutreachMail,
+    OutreachRecipient,
+    WorkspaceCallRecord,
+)
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -263,6 +271,66 @@ def _forget_outreach(account_id: int, addresses: Collection[str], changes: Count
     locked_unsent = _locked(unsent)
     _count(changes, unsent.filter(pk__in=locked_unsent).delete())
     _count(changes, contacts.filter(pk__in=locked_contacts).delete())
+    _scrub_workspace_notes(account_id, addresses, changes)
+
+
+_ADDRESS_TOKEN = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _extract_addresses(text: str) -> set[str]:
+    return {match.group(0).casefold() for match in _ADDRESS_TOKEN.finditer(text)}
+
+
+def _scrub_workspace_notes(
+    account_id: int, addresses: Collection[str], changes: Counter[str]
+) -> None:
+    if not addresses:
+        return
+    # Lock WorkspaceTrialRoles before WorkspaceCallRecord to match Tenant CASCADE delete order.
+    role_match = reduce(
+        or_,
+        (
+            Q(kgup_filer_label__icontains=address) | Q(outage_reporter_label__icontains=address)
+            for address in addresses
+        ),
+    )
+    locked_roles = list(
+        WorkspaceTrialRoles.objects.select_for_update().filter(role_match).order_by("pk")
+    )
+    note_match = reduce(or_, (Q(call_note__icontains=address) for address in addresses))
+    locked_records = list(
+        WorkspaceCallRecord.objects.select_for_update().filter(note_match).order_by("pk")
+    )
+    if not locked_roles and not locked_records:
+        return
+    # Re-evaluate held addresses AFTER acquiring row locks to prevent concurrent verification races.
+    unheld = set(addresses) - _held_elsewhere(account_id, addresses)
+    if not unheld:
+        return
+    now = timezone.now()
+    for roles in locked_roles:
+        filer_hit = not unheld.isdisjoint(_extract_addresses(roles.kgup_filer_label))
+        reporter_hit = not unheld.isdisjoint(_extract_addresses(roles.outage_reporter_label))
+        if not filer_hit and not reporter_hit:
+            continue
+        if filer_hit:
+            roles.kgup_filer_label = ""
+        if reporter_hit:
+            roles.outage_reporter_label = ""
+        roles.revision += 1
+        roles.updated_at = now
+        roles.save(
+            update_fields=("kgup_filer_label", "outage_reporter_label", "revision", "updated_at")
+        )
+        changes["accounts.WorkspaceTrialRoles"] += 1
+    for record in locked_records:
+        if unheld.isdisjoint(_extract_addresses(record.call_note)):
+            continue
+        record.call_note = ""
+        record.revision += 1
+        record.updated_at = now
+        record.save(update_fields=("call_note", "revision", "updated_at"))
+        changes["outreach.WorkspaceCallRecord"] += 1
 
 
 def _strings(value: object) -> Iterator[str]:

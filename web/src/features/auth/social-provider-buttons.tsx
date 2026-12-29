@@ -18,7 +18,11 @@ export function useSocialProviders() {
         retry: true,
         staleTime: Infinity,
     });
-    return { providers: data ?? [], unread: !data && failureCount > 0 };
+    return {
+        providers: data?.providers ?? [],
+        passkeyLogin: data?.passkeyLogin ?? false,
+        unread: !data && failureCount > 0,
+    };
 }
 
 export function ProvidersUnread() {
@@ -32,8 +36,10 @@ export function ProvidersUnread() {
 
 export function SocialProviderButtons({
     process = "login",
+    showDivider = true,
 }: {
     process?: "login" | "signup" | "connect";
+    showDivider?: boolean;
 }) {
     const t = useTranslations("SocialAuth");
     const csrfToken = useSessionState().session?.csrf_token ?? "";
@@ -91,7 +97,7 @@ export function SocialProviderButtons({
                     {t("microsoftHint")}
                 </p>
             )}
-            {flow === "login" && (
+            {flow === "login" && showDivider && (
                 <div className="auth-divider">
                     <span>{t("emailDivider")}</span>
                 </div>

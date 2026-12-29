@@ -137,13 +137,17 @@ def test_unknown_error_answers_json_with_reference_and_logs_traceback(
     assert len(records) == 1
     assert records[0].levelno == logging.ERROR
     assert records[0].exc_info is None
-    message = records[0].getMessage()
-    assert message.startswith(
-        f"api_server_error request_id={body['request_id']} method=GET path=/api/tenants/ "
-        "view=TenantsView error_type=RuntimeError origin="
-    )
-    assert "frames=" in message
-    assert "private failure detail" not in message
+    payload = records[0].msg
+    assert isinstance(payload, dict)
+    assert payload["event"] == "api_server_error"
+    assert payload["request_id"] == body["request_id"]
+    assert payload["method"] == "GET"
+    assert payload["path"] == "/api/tenants/"
+    assert payload["view"] == "TenantsView"
+    assert payload["error_type"] == "RuntimeError"
+    assert payload["origin"]
+    assert payload["frames"]
+    assert "private failure detail" not in str(payload)
 
 
 def test_missing_object_logs_its_model_and_answers_404(
@@ -155,7 +159,7 @@ def test_missing_object_logs_its_model_and_answers_404(
     assert response.data == {"code": "not_found", "message": "The requested item was not found."}
     [record] = [record for record in pyracast_logs.records if record.name == "pyracast.api"]
     assert record.levelno == logging.WARNING
-    assert record.getMessage() == "api_object_not_found model=Region"
+    assert record.msg == {"event": "api_object_not_found", "model": "Region"}
 
 
 def test_entrypoints(monkeypatch: pytest.MonkeyPatch) -> None:

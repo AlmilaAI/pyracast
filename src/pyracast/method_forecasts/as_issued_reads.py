@@ -172,7 +172,7 @@ class SpanCandidates:
     recalculated: frozenset[date]
 
 
-def _span_candidates(plant_id: int, first: date, last: date, now: datetime) -> SpanCandidates:
+def span_candidates(plant_id: int, first: date, last: date, now: datetime) -> SpanCandidates:
     last_limit = datetime.combine(last - timedelta(days=1), DECISIONS[-1], MARKET_ZONE)
     issues = live_issues_with_versions(
         plant_id, first, last, known_by=min(now, last_limit - datetime.resolution)
@@ -226,7 +226,7 @@ def _forecast_at_decision(
 
 
 def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
-    candidates = _span_candidates(plant.pk, first, last, now)
+    candidates = span_candidates(plant.pk, first, last, now)
     truth = span_truth(plant, first, last, now)
     rules = market_rule_timeline(market_rule_history())
     evidence = [
@@ -268,7 +268,7 @@ def day_evidence(
     issue: CountedIssue | None,
     forecast: Mapping[datetime, float],
 ) -> DayEvidence:
-    hours = _scored_hours(day, truth.location)
+    hours = daylight_hours(day, truth.location)
     return DayEvidence(
         day=day,
         issue=issue,
@@ -283,7 +283,7 @@ def day_evidence(
     )
 
 
-def _scored_hours(day: date, location: PlantConfiguration | Region) -> tuple[datetime, ...]:
+def daylight_hours(day: date, location: PlantConfiguration | Region) -> tuple[datetime, ...]:
     start, end = local_day_bounds(day, MARKET_ZONE.key)
     windows = daylight_window(
         day, MARKET_ZONE.key, float(location.latitude), float(location.longitude)

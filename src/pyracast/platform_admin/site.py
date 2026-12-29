@@ -43,7 +43,9 @@ from pyracast.platform_admin import (
     pages,
     passkeys,
     plant_review,
+    sales_packs,
     tenant_views,
+    trial_setup_views,
     weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
@@ -293,6 +295,21 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_tenant_name",
             ),
             (
+                f"{WORKSPACE}trial-roles/",
+                trial_setup_views.workspace_trial_roles_view,
+                "workspace_tenant_trial_roles",
+            ),
+            (
+                f"{WORKSPACE}call-record/",
+                trial_setup_views.workspace_call_record_view,
+                "workspace_tenant_call_record",
+            ),
+            (
+                f"{WORKSPACE}plants/<int:plant_id>/trial-adoption/",
+                trial_setup_views.plant_trial_adoption_view,
+                "workspace_plant_trial_adoption",
+            ),
+            (
                 f"{WORKSPACE}administrator/",
                 partial(tenant_views.workspace_administrator, site=self),
                 "workspace_tenant_administrator",
@@ -334,6 +351,7 @@ class PlatformAdminSite(admin.AdminSite):
                 outreach_offers.pages(self),
                 outreach_invoices.pages(self),
                 outreach_several.pages(self),
+                sales_packs.pages(self),
             ),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
             ("password_change/", RedirectView.as_view(url=ACCOUNT), "password_change"),

@@ -25,6 +25,7 @@ from pyracast.accounts.authorization import (
 from pyracast.accounts.feed_tokens import FeedAuthError, FeedGrant
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.log_context import bind_context
 
 if TYPE_CHECKING:
     from rest_framework.views import APIView
@@ -117,6 +118,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "terms/": {"POST": ADMIN},
     TENANT + "members/": {"GET": ADMIN},
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
+    TENANT + "outage-acknowledgements/": {"GET": MEMBER},
     TENANT + "portfolio.csv": {"GET": Policy(Access.MEMBER, Throttle.PLANT_EXPORT)},
     TENANT + "portfolio.xlsx": {"GET": Policy(Access.MEMBER, Throttle.PLANT_EXPORT)},
     TENANT + "registered-plants/": {"GET": Policy(Access.ADMIN, Throttle.PLANT_SEARCH)},
@@ -174,6 +176,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": ADMIN},
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": ADMIN},
     PLANT + "outages/<int:incident_id>/still-open/": {"POST": ADMIN},
+    PLANT + "outages/<int:incident_id>/acknowledge/": {"POST": PERSONAL},
+    PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": MEMBER},
     PLANT + "performance/": {
         "GET": Policy(Access.MEMBER, Throttle.FORECAST),
     },
@@ -283,4 +287,5 @@ class RoutePolicy(BasePermission):
         workspace_request = cast(WorkspaceRequest, request._request)
         workspace_request.workspace_access = access
         workspace_request.workspace_administrator = administrator
+        bind_context(tenant_id=view.kwargs["tenant_id"])
         return True

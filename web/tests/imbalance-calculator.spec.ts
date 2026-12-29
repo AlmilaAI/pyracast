@@ -662,3 +662,81 @@ test.describe("a phone", () => {
         await expect(pole(page, "sale")).toHaveCSS("transition-duration", "0s");
     });
 });
+
+test("2026 | 2027 toggle compares rules in place, shows live TL delta and keeps uncertainty caveat", async ({
+    page,
+    context,
+}) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto(guide.path);
+    const toggle = page.getByRole("group", { name: "Mevzuat yılı" });
+    const btn2026 = toggle.getByRole("button", { name: "2026" });
+    const btn2027 = toggle.getByRole("button", { name: "2027" });
+    await expect(btn2026).toHaveAttribute("aria-pressed", "true");
+    await expect(btn2027).toHaveAttribute("aria-pressed", "false");
+
+    // Enable DSG so 2026 vs 2027 imbalance produces a real non-zero TL delta.
+    await settings(page);
+    await page.getByLabel("Dengeden sorumlu grupta (DSG)").check();
+
+    await btn2027.click();
+    await expect(btn2027).toHaveAttribute("aria-pressed", "true");
+    await expect(btn2026).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle.locator("..")).toContainText(/2026'ya göre [+\u2212]/);
+    await expect(
+        page.getByText("Dengesizlik hesabı kesinleşmedi.", { exact: true }),
+    ).toBeVisible();
+
+    await btn2026.click();
+    await expect(btn2026).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle.locator("..")).toContainText(
+        /2027'de fark: [+\u2212].*\(kesinleşmedi\)/,
+    );
+
+    // Switching 2026 -> 2027 -> 2026 preserves recorded hourly prices when changing hour to 13.
+    await page.getByLabel("Dengeden sorumlu grupta (DSG)").uncheck();
+    await page.locator('select[name="hour"]').selectOption("13");
+    await expect(loss(page)).toHaveText(lira("850"));
+
+    // Shared 2027 link preserves compareDay (31 Oct 2026, PTF/SMF 120 -> -61,80 TL delta).
+    await form(page).getByLabel("Tarih").fill("2026-10-31");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
+    await field(page, "PTF (TL/MWh)").fill("120");
+    await field(page, "SMF (TL/MWh)").fill("120");
+    await btn2027.click();
+    await expect(toggle.locator("..")).toContainText("2026'ya göre −61,80");
+    await form(page).locator("summary", { hasText: "Paylaş" }).click();
+    const readClip = () => page.evaluate(() => navigator.clipboard.readText());
+    await button(page, "Bağlantıyı kopyala").click();
+    await expect.poll(readClip).toContain("compareDay=2026-10-31");
+    const sharedUrl = await readClip();
+    await page.goto(sharedUrl);
+    await page.reload();
+    await expect(
+        page.getByRole("group", { name: "Mevzuat yılı" }).locator(".."),
+    ).toContainText("2026'ya göre −61,80");
+
+    // 2025 dates hide the 2026 | 2027 toggle; prices above 2026 ceiling hide invalid delta.
+    await settings(page);
+    await form(page).getByLabel("Tarih").fill("2025-12-01");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
+    await field(page, "PTF (TL/MWh)").fill("2000");
+    await field(page, "SMF (TL/MWh)").fill("2500");
+    await expect(page.getByRole("group", { name: "Mevzuat yılı" })).toHaveCount(
+        0,
+    );
+
+    await form(page).getByLabel("Tarih").fill("2026-01-01");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
+    await field(page, "PTF (TL/MWh)").fill("2000");
+    await field(page, "SMF (TL/MWh)").fill("2500");
+    await page
+        .getByRole("group", { name: "Mevzuat yılı" })
+        .getByRole("button", { name: "2027" })
+        .click();
+    await field(page, "PTF (TL/MWh)").fill("4000");
+    await field(page, "SMF (TL/MWh)").fill("3100");
+    await expect(page.getByRole("group", { name: "Mevzuat yılı" })).toHaveCount(
+        0,
+    );
+});

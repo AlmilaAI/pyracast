@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { decimal, money } from "@/lib/content/figures";
+import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatDay } from "@/lib/format/time";
 import {
     canPriceKupst,
@@ -18,10 +19,10 @@ import {
 import copy from "@/features/public-site/kupst-calculator.tr.json";
 import {
     countsConsumption,
-    readDay,
     type HourField,
 } from "@/features/public-site/kupst-input";
 import { CaseChips } from "../case-chips";
+import { caseFragment } from "../case-fragment";
 import { dayProblem, type DayRange } from "../day-range";
 import { hourSpan } from "../gates";
 import { InlineNumber } from "../inline-number";
@@ -30,11 +31,20 @@ import { pricesOf } from "../load-prices";
 import { ResultStrip } from "../result-strip";
 import { Share } from "../share";
 import { useCase } from "./case";
-import { csv, linkFields, scenarios, type View } from "./model";
+import {
+    csv,
+    imbalanceFields,
+    linkFields,
+    scenarios,
+    type View,
+} from "./model";
+import { pasteProblems, readPasteDay, samplePaste } from "./paste";
 import { Scene } from "./scene";
 import { lineOf, priceNote, summaryOf } from "./texts";
 import shared from "../stage.module.css";
 import styles from "./page.module.css";
+
+const imbalancePath = guidePath(instrumentSlugs["imbalance-instrument"]);
 
 export type StageProps = {
     days: DayRange;
@@ -134,6 +144,8 @@ function Ask() {
         <div className={shared.ask}>
             <p className={shared.sentence}>
                 <select
+                    id="kupst-hour"
+                    name="hour"
                     aria-label={whole ? "Saat" : "Satır"}
                     className={kit.inlineSelect}
                     value={picked}
@@ -149,12 +161,14 @@ function Ask() {
                 </select>{" "}
                 arasında{" "}
                 <InlineNumber
+                    name="planMwh"
                     label="Plan (MWh)"
                     onSettle={settle}
                     {...useField("planMwh")}
                 />{" "}
                 MWh planladınız,{" "}
                 <InlineNumber
+                    name="producedMwh"
                     label={
                         countsConsumption(view.plant.kind)
                             ? "Net üretim (MWh)"
@@ -190,6 +204,14 @@ function Ask() {
                     )}
                 </p>
             </div>
+            {view.canOpenImbalance && (
+                <a
+                    className={styles.heroImbalance}
+                    href={imbalancePath + caseFragment(imbalanceFields(view))}
+                >
+                    Bu saatin dengesizliğini hesapla →
+                </a>
+            )}
         </div>
     );
 }
@@ -227,6 +249,7 @@ function Settings({ days, source, period }: StageProps) {
                     {(control) => (
                         <input
                             {...control}
+                            name="day"
                             type="date"
                             value={day}
                             min={days.start}
@@ -242,10 +265,12 @@ function Settings({ days, source, period }: StageProps) {
                     onBlur={() => act({ type: "settle" })}
                 >
                     <NumberField
+                        name="dayAheadPrice"
                         label={copy.fields.dayAheadPrice}
                         {...useField("dayAheadPrice")}
                     />
                     <NumberField
+                        name="systemMarginalPrice"
                         label={copy.fields.systemMarginalPrice}
                         {...useField("systemMarginalPrice")}
                     />
@@ -265,6 +290,7 @@ function Settings({ days, source, period }: StageProps) {
                     {(control) => (
                         <select
                             {...control}
+                            name="plantKind"
                             value={kind}
                             onChange={(event) =>
                                 act({
@@ -287,6 +313,8 @@ function Settings({ days, source, period }: StageProps) {
                 {kind === "licensed" && threshold && (
                     <label className={shared.check}>
                         <input
+                            id="kupst-faults"
+                            name="faults"
                             type="checkbox"
                             checked={faults}
                             onChange={(event) =>
@@ -313,12 +341,7 @@ function OwnDay() {
     const { view, act } = useCase();
     const { kind } = view.plant;
     const [text, setText] = useState("");
-    const read = text ? readDay(text, kind) : null;
-    const problem =
-        read && "problem" in read
-            ? (read.row ? `${read.row}. satır: ` : "") +
-              copy.problems[read.problem]
-            : undefined;
+    const [problem, setProblem] = useState<string>();
     const charges =
         view.show === "sheet"
             ? view.charges.flatMap((charge, id) =>
@@ -327,15 +350,56 @@ function OwnDay() {
             : [];
     function paste(value: string) {
         setText(value);
-        const day = readDay(value, kind);
-        if ("problem" in day) return;
+        if (!value) {
+            setProblem(undefined);
+            return;
+        }
+        const day = readPasteDay(value, kind, {
+            day: view.dayPrices,
+            hour: view.priced
+                ? {
+                      dayAheadPrice: view.charge.dayAheadPrice,
+                      systemMarginalPrice: view.charge.systemMarginalPrice,
+                  }
+                : null,
+        });
+        if ("problem" in day) {
+            const msg =
+                day.problem in pasteProblems
+                    ? pasteProblems[day.problem as keyof typeof pasteProblems]
+                    : copy.problems[day.problem as keyof typeof copy.problems];
+            setProblem((day.row ? `${day.row}. satır: ` : "") + msg);
+            return;
+        }
+        setProblem(undefined);
         const costs = day.hours.map(
             (hour) => kupstOfHour(hour, view.rules).amount,
+        );
+        const max = Math.max(...costs);
+        const firstActive = day.hours.findIndex(
+            (h) => h.planMwh !== 0 || h.producedMwh !== 0,
         );
         act({
             type: "paste",
             hours: day.hours,
-            index: costs.indexOf(Math.max(...costs)),
+            index:
+                max > 0
+                    ? costs.indexOf(max)
+                    : firstActive >= 0
+                      ? firstActive
+                      : 0,
+            priceSource: day.priceSource,
+            sourceHour:
+                day.priceSource === "hour"
+                    ? {
+                          hour: view.picked,
+                          label:
+                              view.show === "sheet"
+                                  ? hourSpan(view.picked)
+                                  : view.label,
+                          direction: view.direction,
+                      }
+                    : undefined,
         });
     }
     return (
@@ -345,20 +409,46 @@ function OwnDay() {
                 className={shared.settings}
                 disabled={!useClientEnabled()}
             >
+                <div className={kit.actions}>
+                    <button
+                        type="button"
+                        onClick={() => paste(samplePaste(view.dayPrices))}
+                    >
+                        Örnek 24 saat doldur
+                    </button>
+                </div>
                 <Labelled
-                    label="Plan, üretim, PTF ve SMF sütunları"
+                    label="Plan ve üretim (isteğe bağlı: PTF, SMF)"
                     problem={problem}
-                    hint="Excel'den kopyalayın. İlk satır 00:00, örnek: 10 · 8 · 610,11 · 1,28"
+                    hint="Excel'den 2 sütun (Plan, Üretim) veya 4 sütun (Plan, Üretim, PTF, SMF) yapıştırın. 24 satır yapıştırırsanız ilk satır 00:00 saatidir."
                 >
                     {(control) => (
                         <textarea
                             {...control}
+                            name="dayRows"
                             rows={4}
                             value={text}
                             onChange={(event) => paste(event.target.value)}
                         />
                     )}
                 </Labelled>
+                {view.sheetPriceSource === "day" && view.priced && (
+                    <p className={styles.priceSourceNote} role="status">
+                        PTF ve SMF, {formatDay("tr", view.day)} gününün
+                        08:00–17:00 kayıtlarından alındı. Kendi fiyatlarınızı
+                        kullanmak için 3. ve 4. sütuna PTF ve SMF ekleyin.
+                    </p>
+                )}
+                {view.sheetPriceSource === "hour" &&
+                    view.priced &&
+                    view.sheetSourceLabel && (
+                        <p className={styles.priceSourceNote} role="status">
+                            Tüm satırlarda {formatDay("tr", view.day)},{" "}
+                            {view.sheetSourceLabel} saatinin PTF ve SMF
+                            değerleri kullanıldı. Her saate kendi fiyatını
+                            vermek için 3. ve 4. sütuna PTF ve SMF ekleyin.
+                        </p>
+                    )}
                 {view.show === "sheet" && (
                     <>
                         <ul className={styles.charges}>

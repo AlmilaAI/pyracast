@@ -97,6 +97,52 @@ class Tenant(models.Model):
         return self.name
 
 
+class ErrorCostBearer(models.TextChoices):
+    PLANT = "plant", gettext_lazy("Plant")
+    AGGREGATOR = "aggregator", gettext_lazy("Aggregator")
+    SUPPLIER = "supplier", gettext_lazy("Supplier")
+    UNKNOWN = "unknown", gettext_lazy("Unknown")
+
+
+SINGLE_LINE_ROLE_LABEL_REGEX = r"^\S([^\r\n\u2028\u2029]*\S)?$"
+
+
+class WorkspaceTrialRoles(models.Model):
+    """Optional workspace-level defaults for the three trial role-split questions."""
+
+    tenant = models.OneToOneField(
+        Tenant, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
+    error_cost_bearer = models.CharField(
+        max_length=10, choices=ErrorCostBearer, blank=True, default=""
+    )
+    kgup_filer_label = models.CharField(max_length=100, blank=True, default="")
+    outage_reporter_label = models.CharField(max_length=100, blank=True, default="")
+    revision = models.PositiveIntegerField(default=1)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            choices_check("error_cost_bearer", ErrorCostBearer, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(revision__gte=1), name="%(class)s_revision_chk"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kgup_filer_label="")
+                | models.Q(kgup_filer_label__regex=SINGLE_LINE_ROLE_LABEL_REGEX),
+                name="%(class)s_kgup_filer_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(outage_reporter_label="")
+                | models.Q(outage_reporter_label__regex=SINGLE_LINE_ROLE_LABEL_REGEX),
+                name="%(class)s_outage_reporter_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Trial roles {self.tenant_id}"
+
+
 class ServiceCursor(models.Model):
     scope = models.CharField(max_length=64)
     # Zero identifies the lane. A workspace row remembers its own last plant.

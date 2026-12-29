@@ -28,9 +28,11 @@ def thresholds(monkeypatch: pytest.MonkeyPatch, slow: float, plan: float) -> Non
     monkeypatch.setattr(slow_statements, "PLAN_SECONDS", plan)
 
 
-def logged(lines: pytest.LogCaptureFixture) -> list[str]:
+def logged(lines: pytest.LogCaptureFixture) -> list[dict[str, object]]:
     return [
-        record.getMessage() for record in lines.records if record.name == slow_statements.__name__
+        record.msg
+        for record in lines.records
+        if record.name == slow_statements.__name__ and isinstance(record.msg, dict)
     ]
 
 
@@ -44,10 +46,13 @@ def test_a_slow_statement_is_logged_with_its_backend_and_without_values(
         assert cursor.fetchone()[1] == PERSONAL
         backend = connection.connection.info.backend_pid
 
-    (line,) = logged(lines)
-    assert f"backend={backend} outcome=ok" in line
-    assert "statement=SELECT pg_sleep(%s), %s::text plan=-" in line
-    assert PERSONAL not in line
+    (entry,) = logged(lines)
+    assert entry["event"] == "slow_statement"
+    assert entry["backend"] == backend
+    assert entry["outcome"] == "ok"
+    assert entry["statement"] == "SELECT pg_sleep(%s), %s::text"
+    assert entry["plan"] == "-"
+    assert PERSONAL not in str(entry)
 
 
 def test_a_very_slow_statement_gets_a_plan_without_its_conditions(
@@ -61,11 +66,11 @@ def test_a_very_slow_statement_gets_a_plan_without_its_conditions(
         # The plan's savepoint leaves the caller's transaction usable.
         assert Tenant.objects.count() == 1
 
-    counted = next(line for line in logged(lines) if "WHERE" in line)
-    assert "plan=cost=" in counted
-    assert "on accounts_tenant" in counted
-    assert not any(PERSONAL in line for line in logged(lines))
-    assert not any("slow_statement_unreported" in line for line in logged(lines))
+    counted = next(entry for entry in logged(lines) if "WHERE" in str(entry["statement"]))
+    assert str(counted["plan"]).startswith("cost=")
+    assert "on accounts_tenant" in str(counted["plan"])
+    assert not any(PERSONAL in str(entry) for entry in logged(lines))
+    assert not any(entry["event"] == "slow_statement_unreported" for entry in logged(lines))
 
 
 def test_a_statement_that_fails_is_logged_with_its_sqlstate(
@@ -81,9 +86,9 @@ def test_a_statement_that_fails_is_logged_with_its_sqlstate(
     with pytest.raises(OperationalError):
         sleep_past_the_limit()
 
-    (line,) = logged(lines)
-    assert "outcome=57014" in line
-    assert line.endswith("plan=-")
+    (entry,) = logged(lines)
+    assert entry["outcome"] == "57014"
+    assert entry["plan"] == "-"
 
 
 def test_a_composed_statement_is_logged_without_its_literals(
@@ -96,9 +101,10 @@ def test_a_composed_statement_is_logged_without_its_literals(
         )
         assert cursor.fetchone() == (PERSONAL,)
 
-    (line,) = logged(lines)
-    assert 'statement=SELECT ? AS "address" plan=cost=' in line
-    assert PERSONAL not in line
+    (entry,) = logged(lines)
+    assert entry["statement"] == 'SELECT ? AS "address"'
+    assert str(entry["plan"]).startswith("cost=")
+    assert PERSONAL not in str(entry)
 
 
 def test_a_second_statement_in_one_text_is_never_run_again(
@@ -112,7 +118,10 @@ def test_a_second_statement_in_one_text_is_never_run_again(
         cursor.execute("SELECT currval('slow_probe')")
         assert cursor.fetchone() == (1,)
 
-    assert next(line for line in logged(lines) if "; SELECT" in line).endswith("plan=-")
+    assert (
+        next(entry for entry in logged(lines) if "; SELECT" in str(entry["statement"]))["plan"]
+        == "-"
+    )
 
 
 def test_a_long_statement_keeps_its_start_and_its_end(
@@ -123,11 +132,13 @@ def test_a_long_statement_keeps_its_start_and_its_end(
     with connection.cursor() as cursor:
         cursor.execute(f"SELECT {columns} WHERE true")
 
-    (line,) = logged(lines)
-    assert "statement=SELECT 1 AS c0," in line
-    assert " ... " in line
-    assert "1 AS c599 WHERE true plan=-" in line
-    assert len(line) < 2200
+    (entry,) = logged(lines)
+    statement = str(entry["statement"])
+    assert statement.startswith("SELECT 1 AS c0,")
+    assert " ... " in statement
+    assert statement.endswith("1 AS c599 WHERE true")
+    assert entry["plan"] == "-"
+    assert len(statement) < 2200
 
 
 def test_a_plan_that_fails_keeps_the_line_and_the_callers_transaction(
@@ -141,8 +152,8 @@ def test_a_plan_that_fails_keeps_the_line_and_the_callers_transaction(
         cursor.execute("LOCK TABLE slow_probe")
         assert Tenant.objects.count() == 0
 
-    locked = next(line for line in logged(lines) if "statement=LOCK" in line)
-    assert locked.endswith("plan=unavailable:SyntaxError")
+    locked = next(entry for entry in logged(lines) if str(entry["statement"]).startswith("LOCK"))
+    assert locked["plan"] == "unavailable:SyntaxError"
 
 
 def test_a_report_that_fails_leaves_the_statement_alone(
@@ -157,7 +168,7 @@ def test_a_report_that_fails_leaves_the_statement_alone(
         cursor.execute("SELECT 1")
         assert cursor.fetchone() == (1,)
 
-    assert logged(lines) == ["slow_statement_unreported error_type=ValueError"]
+    assert logged(lines) == [{"event": "slow_statement_unreported", "error_type": "ValueError"}]
 
 
 def test_a_connection_opened_inside_a_wrapper_block_keeps_the_blocks_wrapper_last() -> None:

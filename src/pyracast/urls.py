@@ -39,6 +39,7 @@ from pyracast.api.workspaces import (
     WorkspaceMemberView,
     WorkspaceTermsView,
 )
+from pyracast.incidents.acknowledgements_api import WorkspaceOutageAcknowledgementsView
 from pyracast.outreach.api import MailRefusalPreviewView, MailRefusalView
 from pyracast.plants.code_api import RegisteredPlantsView
 from pyracast.plants.site_api import SiteLocationCheckView, SitePreviewView, SitesView
@@ -84,6 +85,10 @@ urlpatterns = [
     path(
         "api/tenants/<int:tenant_id>/feed-tokens/<int:token_id>/rotate/",
         WorkspaceFeedTokenRotateView.as_view(),
+    ),
+    path(
+        "api/tenants/<int:tenant_id>/outage-acknowledgements/",
+        WorkspaceOutageAcknowledgementsView.as_view(),
     ),
     path("api/tenants/<int:tenant_id>/portfolio.csv", WorkspacePortfolioCsvView.as_view()),
     path("api/tenants/<int:tenant_id>/portfolio.xlsx", WorkspacePortfolioWorkbookView.as_view()),

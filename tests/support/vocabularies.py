@@ -24,6 +24,7 @@ from pyracast.accounts.models import (
     TermsAcceptance,
     UserLanguagePreference,
     WorkspaceInvitation,
+    WorkspaceTrialRoles,
 )
 from pyracast.accounts.terms import record_signup_acceptance
 from pyracast.api.session import LanguageInput
@@ -300,6 +301,11 @@ def _terms_acceptance(_monkeypatch: pytest.MonkeyPatch) -> models.Model:
     user = make_system().member
     record_signup_acceptance(user)
     return TermsAcceptance.objects.get(account=user)
+
+
+def _workspace_trial_roles(_monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    tenant = make_system().tenant
+    return WorkspaceTrialRoles.objects.create(tenant=tenant, updated_at=NOW)
 
 
 def _language(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -1076,6 +1082,12 @@ STORED_VOCABULARIES = (
     StoredVocabulary(WorkspaceInvitation, "revoked_reason", _invitation, published=False),
     StoredVocabulary(UserLanguagePreference, "language", _language),
     StoredVocabulary(TermsAcceptance, "way", _terms_acceptance, published=False),
+    StoredVocabulary(
+        WorkspaceTrialRoles,
+        "error_cost_bearer",
+        _workspace_trial_roles,
+        published=False,
+    ),
     StoredVocabulary(Region, "status", _region),
     StoredVocabulary(RegionLocationChangeRequest, "status", _location_change),
     StoredVocabulary(
@@ -1611,6 +1623,8 @@ FREE_TEXT = frozenset(
         ("accounts.SupportChange", "method"),
         ("accounts.SupportChange", "resource"),
         ("accounts.AuthenticationCacheEntry", "cache_key"),
+        ("accounts.WorkspaceTrialRoles", "kgup_filer_label"),
+        ("accounts.WorkspaceTrialRoles", "outage_reporter_label"),
         ("regions.Region", "name"),
         ("regions.Region", "timezone"),
         ("regions.RegionLocationChangeRequest", "timezone"),

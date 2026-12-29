@@ -74,6 +74,7 @@ INSTALLED_APPS = [
     "pyracast.platform_admin",
 ]
 MIDDLEWARE = [
+    "pyracast.api.request_context.RequestContextMiddleware",
     "pyracast.proxy.TrustedProxyHeaders",
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.csp.ContentSecurityPolicyMiddleware",
@@ -337,6 +338,7 @@ SPECTACULAR_SETTINGS = {
         "OpenLossQuestionKindEnum": "pyracast.incidents.open_losses.OpenLossQuestionKind",
         "OutagePriorityEnum": "pyracast.incidents.models.OutagePriority",
         "OutageReviewStatusEnum": "pyracast.incidents.models.OutageReviewStatus",
+        "AcknowledgementStatusEnum": "pyracast.incidents.acknowledgements.AcknowledgementStatus",
         "IncidentStatusEnum": "pyracast.incidents.models.IncidentStatus",
         "NotificationDeliveryStatusEnum": (
             "pyracast.notifications.models.NotificationDeliveryStatus"
@@ -478,18 +480,23 @@ if PYRACAST_OUTREACH_FROM_EMAIL and all(_outreach_credential.values()):
 # A command run through `docker compose exec` writes to its own stream, which the log driver
 # never sees; deployments point this at PID 1's stdout so every security line is shipped.
 _security_log_path = os.environ.get("PYRACAST_SECURITY_LOG_PATH")
+_log_console = DEBUG and os.environ.get("PYRACAST_LOG_FORMAT") == "console"
 LOGGING_CONFIG = "pyracast.log_lines.configure"
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "standard": {"class": "pyracast.log_lines.LineFormatter", "format": LINE_FORMAT}
+        "standard": {"class": "pyracast.log_lines.LineFormatter", "format": LINE_FORMAT},
+        "structured": {
+            "class": "pyracast.log_lines.StructuredLineFormatter",
+            "console": _log_console,
+        },
     },
     "handlers": {
         # stdout belongs to what a command prints, such as the health check's JSON document.
         "console": {
             "class": "pyracast.log_lines.LineHandler",
-            "formatter": "standard",
+            "formatter": "structured",
             "stream": "ext://sys.stderr",
         },
         "discard": {"class": "logging.NullHandler"},
@@ -499,12 +506,14 @@ LOGGING = {
                 "formatter": "standard",
                 "filename": _security_log_path,
                 "delay": True,
+                "raise_errors": True,
             }
             if _security_log_path
             else {
                 "class": "pyracast.log_lines.LineHandler",
                 "formatter": "standard",
                 "stream": "ext://sys.stdout",
+                "raise_errors": True,
             }
         ),
     },

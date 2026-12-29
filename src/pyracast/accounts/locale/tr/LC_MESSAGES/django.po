@@ -58,6 +58,9 @@ msgstr "Çalışma alanı yöneticisi olarak bu değişikliği doğrudan yapın.
 msgid "Choose an active member of this workspace."
 msgstr "Bu çalışma alanının etkin bir üyesini seçin."
 
+msgid "Choose who bears error cost."
+msgstr "Hata maliyetini kimin taşıdığını seçin."
+
 msgid "Confirm with an email code to continue."
 msgstr "Devam etmek için e-posta koduyla onaylayın."
 
@@ -75,6 +78,15 @@ msgstr "Cihaz"
 
 msgid "Enter a reason of at most 500 characters."
 msgstr "En fazla 500 karakterlik bir gerekçe girin."
+
+msgid ""
+"Enter a role or team name on one line without contact details or links."
+msgstr ""
+"Rol veya ekip adını tek satırda, iletişim bilgisi ve bağlantı eklemeden "
+"yazın."
+
+msgid "Enter a valid revision."
+msgstr "Geçerli bir revizyon numarası girin."
 
 msgid "Enter the name without a web or email address."
 msgstr "Adı web veya e-posta adresi olmadan girin."
@@ -160,6 +172,9 @@ msgid ""
 msgstr ""
 "Birisi %(email)s adresini Pyracast'te kullanmayı denedi, ancak bu adresi "
 "kullanan bir hesap yok."
+
+msgid "Supplier"
+msgstr "Tedarikçi"
 
 msgid "Terms of use"
 msgstr "Kullanım koşulları"
@@ -249,6 +264,9 @@ msgstr ""
 
 msgid "Too many sign-in attempts. Try again in a few minutes."
 msgstr "Çok fazla giriş denemesi yapıldı. Birkaç dakika sonra tekrar deneyin."
+
+msgid "Trial roles have changed. Refresh the page and try again."
+msgstr "Deneme rolleri değişti. Sayfayı yenileyip tekrar deneyin."
 
 msgid "Valid until"
 msgstr "Son geçerlilik"

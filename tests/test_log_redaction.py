@@ -343,17 +343,19 @@ def test_real_postgres_integrity_error_redacts_canary_detail_and_keeps_constrain
         raise AssertionError("Expected duplicate username IntegrityError.")
 
     [record] = [r for r in pyracast_logs.records if r.name == "pyracast.api"]
-    message = record.getMessage()
-    _assert_no_canaries(message)
+    payload = record.msg
+    assert isinstance(payload, dict)
+    _assert_no_canaries(str(payload))
     assert record.levelno == logging.ERROR
     assert record.exc_info is None
-    assert f"request_id={request_id}" in message
-    assert "error_type=IntegrityError" in message
-    assert "cause_types=UniqueViolation" in message
-    assert "sqlstate=23505" in message
-    assert "constraint_name=" in message
-    assert "origin=" in message
-    assert "frames=" in message
+    assert payload["event"] == "api_server_error"
+    assert payload["request_id"] == request_id
+    assert payload["error_type"] == "IntegrityError"
+    assert payload["cause_types"] == ["UniqueViolation"]
+    assert payload["sqlstate"] == "23505"
+    assert payload["constraint_name"]
+    assert payload["origin"]
+    assert payload["frames"]
 
 
 def test_httpx_error_with_secret_url_never_leaks_canaries(
@@ -471,14 +473,15 @@ def test_api_503_request_timeout_logs_warning_without_frames_or_canaries(
     assert response.status_code == 503
     assert response.data["code"] == ErrorCode.REQUEST_TIMEOUT.value
     [record] = [r for r in pyracast_logs.records if r.name == "pyracast.api"]
-    message = record.getMessage()
-    _assert_no_canaries(message)
+    payload = record.msg
+    assert isinstance(payload, dict)
+    _assert_no_canaries(str(payload))
     assert record.levelno == logging.WARNING
     assert record.exc_info is None
-    assert "api_request_timeout" in message
-    assert "sqlstate=57014" in message
-    assert "frames=" not in message
-    assert f"request_id={response.data['request_id']}" in message
+    assert payload["event"] == "api_request_timeout"
+    assert payload["sqlstate"] == "57014"
+    assert "frames" not in payload
+    assert payload["request_id"] == response.data["request_id"]
 
 
 def test_log_server_error_handles_none_error_and_unexpected_500(
@@ -492,18 +495,22 @@ def test_log_server_error_handles_none_error_and_unexpected_500(
         exc_id = log_server_error(request, "ItemsView", error)
 
     bare_record, exc_record = [r for r in pyracast_logs.records if r.name == "pyracast.api"]
+    bare_payload = bare_record.msg
+    exc_payload = exc_record.msg
+    assert isinstance(bare_payload, dict)
+    assert isinstance(exc_payload, dict)
     assert bare_record.levelno == logging.ERROR
     assert bare_record.exc_info is None
-    assert f"request_id={bare_id}" in bare_record.getMessage()
-    assert "error_type=" not in bare_record.getMessage()
-    _assert_no_canaries(bare_record.getMessage())
+    assert bare_payload["request_id"] == bare_id
+    assert "error_type" not in bare_payload
+    _assert_no_canaries(str(bare_payload))
 
     assert exc_record.levelno == logging.ERROR
     assert exc_record.exc_info is None
-    assert f"request_id={exc_id}" in exc_record.getMessage()
-    assert "error_type=RuntimeError" in exc_record.getMessage()
-    assert "frames=" in exc_record.getMessage()
-    _assert_no_canaries(exc_record.getMessage())
+    assert exc_payload["request_id"] == exc_id
+    assert exc_payload["error_type"] == "RuntimeError"
+    assert exc_payload["frames"]
+    _assert_no_canaries(str(exc_payload))
 
 
 def test_format_error_summary_includes_all_optional_fields() -> None:
@@ -520,3 +527,99 @@ def test_format_error_summary_includes_all_optional_fields() -> None:
         "cause_types=UniqueViolation sqlstate=23505 constraint_name=unique_slug "
         "frames=pyracast.api.errors:100:log_server_error"
     )
+
+
+def test_structured_formatter_scrubs_canaries_across_foreign_and_app_loggers() -> None:
+    import json
+    import logging as std_logging
+
+    from pyracast.log_lines import StructuredLineFormatter
+
+    class CanaryRepr:
+        def __repr__(self) -> str:
+            return CANARY_BLOB
+
+    formatter = StructuredLineFormatter(console=False)
+
+    foreign_samples = [
+        ("gunicorn.error", f"Error handling request /api/x{CANARY_QUERY}"),
+        ("django.request", f"Internal Server Error: /api/{CANARY_EMAIL}{CANARY_QUERY}"),
+        ("dramatiq.worker.WorkerThread", f"Failed to process {CANARY_BEARER} {CANARY_EMAIL}"),
+        ("py.warnings", f"UserWarning: https://user:{CANARY_SECRET}@host/path{CANARY_QUERY}"),
+    ]
+    for logger_name, message in foreign_samples:
+        try:
+            raise RuntimeError(CANARY_BLOB)
+        except RuntimeError:
+            record = std_logging.makeLogRecord(
+                {
+                    "name": logger_name,
+                    "levelno": std_logging.ERROR,
+                    "levelname": "ERROR",
+                    "msg": message,
+                    "exc_info": True,
+                }
+            )
+            line = formatter.format(record)
+        _assert_no_canaries(line)
+        body = json.loads(line.split(" ", 4)[4])
+        assert next(iter(body)) == "message"
+        assert body["error_type"] == "RuntimeError"
+
+    app_payload: dict[str, Any] = {
+        "event": "canary_check",
+        "obj": CanaryRepr(),
+        "nested": {
+            "authorization": CANARY_BEARER,
+            "email": CANARY_EMAIL,
+            "apiKey": CANARY_SECRET,
+        },
+        "password": CANARY_SECRET,
+    }
+    app_record = std_logging.makeLogRecord(
+        {
+            "name": "pyracast.test",
+            "levelno": std_logging.INFO,
+            "levelname": "INFO",
+            "msg": app_payload,
+            "_logger": object(),
+            "_name": "info",
+        }
+    )
+    app_line = formatter.format(app_record)
+    _assert_no_canaries(app_line)
+    parsed = json.loads(app_line.split(" ", 4)[4])
+    assert parsed["obj"] == "<CanaryRepr>"
+    assert parsed["password"] == "[redacted]"  # noqa: S105 -- expected redaction marker.
+    assert parsed["nested"] == {
+        "authorization": "[redacted]",
+        "email": "[redacted]",
+        "apiKey": "[redacted]",
+    }
+
+
+def test_signed_one_click_url_token_and_assignments_are_redacted_linearly() -> None:
+    import time
+
+    signed = "12345678-1234-5678-1234-567812345678:CANARY_SIG_99"
+    for sample in (
+        f"GET /api/forecast-email/one-click/{signed}/ 404 0.002",
+        f"Internal Server Error: /api/forecast-email/one-click/{signed}/",
+        f"https://app.example/app/stop-forecast-emails/#token={signed}",
+        f"password={CANARY_SECRET} api_key={CANARY_SECRET}",
+    ):
+        cleaned = sanitize_text(sample)
+        assert signed not in cleaned
+        assert CANARY_SECRET not in cleaned
+        assert "[redacted]" in cleaned
+
+    # Linear-time email scrubbing on 16,000-character unbroken input (no ReDoS backtracking).
+    started = time.monotonic()
+    unbroken = "a.b.c" * 3200 + "@x"
+    assert sanitize_text(unbroken) == unbroken
+    assert time.monotonic() - started < 0.05
+
+    assert is_sensitive_key("apiKey") is True
+    assert is_sensitive_key("privateKey") is True
+    assert is_sensitive_key("apikey") is True
+    assert sanitize_text("user@example.com") == "[redacted-email]"

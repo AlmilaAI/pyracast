@@ -34,6 +34,7 @@ from pyracast.change_requests.operations import (
     withdraw_request,
 )
 from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.incidents.acknowledgements import acknowledge_incident
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -119,6 +120,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "terms/": {"POST": (ADMIN, None)},
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
+    TENANT + "outage-acknowledgements/": {"GET": (MEMBER, None)},
     TENANT + "portfolio.csv": {"GET": (MEMBER, PLANT_EXPORT)},
     TENANT + "portfolio.xlsx": {"GET": (MEMBER, PLANT_EXPORT)},
     TENANT + "registered-plants/": {"GET": (ADMIN, PLANT_SEARCH)},
@@ -163,6 +165,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": (ADMIN, None)},
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": (ADMIN, None)},
     PLANT + "outages/<int:incident_id>/still-open/": {"POST": (ADMIN, None)},
+    PLANT + "outages/<int:incident_id>/acknowledge/": {"POST": (PERSONAL, None)},
+    PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": (MEMBER, None)},
     PLANT + "performance/": {"GET": (MEMBER, FORECAST)},
     PLANT + "performance/export/": {"GET": (MEMBER, FORECAST)},
     PLANT + "production-plan/": {"POST": (ADMIN, IMPORT)},
@@ -229,6 +233,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "terms/": {"POST": INVALID},
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
+    TENANT + "outage-acknowledgements/": {"GET": OK},
     TENANT + "portfolio.csv": {"GET": OK},
     TENANT + "portfolio.xlsx": {"GET": OK},
     TENANT + "registered-plants/": {"GET": INVALID},
@@ -270,6 +275,8 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": INVALID},
     PLANT + "outages/<int:incident_id>/resolve/": {"POST": INVALID},
     PLANT + "outages/<int:incident_id>/still-open/": {"POST": INVALID},
+    PLANT + "outages/<int:incident_id>/acknowledge/": {"POST": INVALID},
+    PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": NOT_FOUND},
     PLANT + "performance/": {"GET": OK},
     PLANT + "performance/export/": {"GET": OK},
     PLANT + "production-plan/": {"POST": INVALID},
@@ -554,6 +561,7 @@ PERSONAL_ROUTES = {
     TENANT + "change-requests/<int:request_id>/withdraw/",
     PLANT + "change-requests/incidents/",
     PLANT + "change-requests/production/",
+    PLANT + "outages/<int:incident_id>/acknowledge/",
 }
 PROBE_MARKER = "Future route marker"
 
@@ -785,6 +793,7 @@ def test_a_visit_refuses_what_a_person_does_for_themself_also_while_editing(
         screens.base + f"change-requests/{screens.proposal.pk}/withdraw/",
         plant + "change-requests/incidents/",
         plant + "change-requests/production/",
+        plant + f"outages/{screens.outage.pk}/acknowledge/",
     )
     requests = ChangeRequest.objects.order_by("pk").values_list("pk", "status", "outcome_seen_at")
     before = list(requests)
@@ -842,7 +851,15 @@ def test_member_of_gives_the_member_and_refuses_a_visit() -> None:
 
 
 @pytest.mark.parametrize(
-    "operation", [submit_production, submit_incident, withdraw_request, mark_all_seen, mark_seen]
+    "operation",
+    [
+        submit_production,
+        submit_incident,
+        withdraw_request,
+        mark_all_seen,
+        mark_seen,
+        acknowledge_incident,
+    ],
 )
 def test_what_a_person_does_for_themself_takes_a_member(operation: Callable[..., Any]) -> None:
     first, *_ = inspect.signature(operation, eval_str=True).parameters.values()

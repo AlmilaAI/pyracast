@@ -1,5 +1,4 @@
 import logging
-import re
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -220,18 +219,19 @@ def test_phase_records_duration_and_published_count(
     }
     assert all(values[2] >= 0 for values in phases.values())
     finished = [
-        record.getMessage()
+        record.msg
         for record in pyracast_logs.records
-        if record.getMessage().startswith("dispatch_phase_finished")
+        if isinstance(record.msg, dict) and record.msg.get("event") == "dispatch_phase_finished"
     ]
     assert len(finished) == 7
-    assert re.fullmatch(
-        r"dispatch_phase_finished phase=method duration_ms=\d+ published=4 error=", finished[0]
-    )
-    assert re.fullmatch(
-        r"dispatch_phase_finished phase=background duration_ms=\d+ published=1 error=",
-        finished[-2],
-    )
+    assert finished[0]["phase"] == "method"
+    assert finished[0]["duration_ms"] >= 0
+    assert finished[0]["published"] == 4
+    assert finished[0]["error"] == ""
+    assert finished[-2]["phase"] == "background"
+    assert finished[-2]["duration_ms"] >= 0
+    assert finished[-2]["published"] == 1
+    assert finished[-2]["error"] == ""
 
 
 def test_a_retention_sweep_runs_beside_retention_steps_whose_items_failed(

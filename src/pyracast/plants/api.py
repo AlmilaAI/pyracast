@@ -1,6 +1,5 @@
 import logging
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
 from io import BytesIO
 from math import ceil
 from threading import Lock
@@ -11,7 +10,6 @@ from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.http import content_disposition_header
-from django.utils.translation import gettext
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import Throttled
@@ -33,15 +31,10 @@ from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.epias import TIMEZONE
-from pyracast.error_cost import Direction
 from pyracast.incidents.models import IncidentStatus, PlantIncident
-from pyracast.market_rules.catalog import RULES
-from pyracast.market_rules.rates import day_rates as resolve_day_rates
-from pyracast.market_rules.register import history as market_rule_history
-from pyracast.market_rules.register import timeline as market_rule_timeline
+from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
-from pyracast.metering.market_price_models import MarketPrice, PriceSeries, SystemDirection
 from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
@@ -82,11 +75,7 @@ from pyracast.plants.comparison_workbook import (
     comparison_workbook,
 )
 from pyracast.plants.error_cost_month import (
-    DayRatesLookup,
-    ErrorCostDayRates,
-    MarketHourPrice,
     PlanPublicationEvidence,
-    UsedRule,
     error_cost_payload,
     plant_month_error_cost,
 )
@@ -145,77 +134,6 @@ from pyracast.xlsx import XLSX_MIME
 OFFICIAL_PLAN_READ = OfficialPlanRead(
     official_schedule_configured, official_schedule_hours, official_schedule_spans
 )
-
-
-def _read_market_prices(start: datetime, end: datetime) -> dict[datetime, MarketHourPrice]:
-    ptf_by_hour: dict[datetime, Decimal] = {}
-    smf_by_hour: dict[datetime, Decimal] = {}
-    for row in (
-        MarketPrice.objects.filter(
-            series__in=(PriceSeries.DAY_AHEAD, PriceSeries.SYSTEM_MARGINAL),
-            starts_at__gte=start,
-            starts_at__lt=end,
-        )
-        .order_by("series", "starts_at", "-publication")
-        .distinct("series", "starts_at")
-    ):
-        hour = row.starts_at.astimezone(UTC)
-        if row.series == PriceSeries.DAY_AHEAD:
-            ptf_by_hour[hour] = row.price
-        else:
-            smf_by_hour[hour] = row.price
-    directions = {
-        row.starts_at.astimezone(UTC): Direction(row.direction)
-        for row in SystemDirection.objects.filter(starts_at__gte=start, starts_at__lt=end)
-        .order_by("starts_at", "-publication")
-        .distinct("starts_at")
-    }
-    hours = set(ptf_by_hour) | set(smf_by_hour) | set(directions)
-    return {
-        hour: MarketHourPrice(
-            day_ahead=ptf_by_hour.get(hour),
-            balancing=smf_by_hour.get(hour),
-            direction=directions.get(hour),
-        )
-        for hour in hours
-    }
-
-
-def _read_day_rates() -> DayRatesLookup:
-    lines = market_rule_timeline(market_rule_history())
-    cache: dict[date, ErrorCostDayRates] = {}
-
-    def lookup(day: date) -> ErrorCostDayRates:
-        if day not in cache:
-            resolved = resolve_day_rates(lines, day)
-            used_rules = tuple(
-                UsedRule(
-                    code=code,
-                    title=gettext(RULES[code].title),
-                    unit=RULES[code].unit,
-                    value=value,
-                    first_day=entry.decision.first_day,
-                    decision_id=entry.decision.pk,
-                    decision_title=entry.decision.title,
-                    article=entry.decision.article,
-                    gazette_url=entry.decision.gazette_url,
-                    is_final=entry.decision.is_final,
-                )
-                for code, entry in resolved.used_entries.items()
-                if code in RULES and (value := entry.values.get(code)) is not None
-            )
-            cache[day] = ErrorCostDayRates(
-                quarter_hour=resolved.quarter_hour,
-                formula=resolved.formula,
-                imbalance_terms=resolved.imbalance_terms,
-                deviation_terms=resolved.deviation_terms,
-                many_faults_threshold=resolved.many_faults_threshold,
-                many_faults_coefficient=resolved.many_faults_coefficient,
-                used_rules=used_rules,
-            )
-        return cache[day]
-
-    return lookup
 
 
 def _read_plan_publication(
@@ -507,8 +425,8 @@ class ErrorCostView(ScopedView[Plant]):
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            market_prices_read=_read_market_prices,
-            day_rates_read=_read_day_rates,
+            market_prices_read=read_market_prices,
+            day_rates_read=read_day_rates,
             plan_publication_read=_read_plan_publication,
         )
         payload = error_cost_payload(result, whole_tl=query.validated_data["whole_tl"])
@@ -529,8 +447,8 @@ class ErrorCostExportView(ScopedView[Plant]):
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            market_prices_read=_read_market_prices,
-            day_rates_read=_read_day_rates,
+            market_prices_read=read_market_prices,
+            day_rates_read=read_day_rates,
             plan_publication_read=_read_plan_publication,
         )
         return HttpResponse(

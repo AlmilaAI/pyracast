@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from uuid import uuid4
 
+import structlog
 from django.contrib.sessions.exceptions import SessionInterrupted
 from django.core.exceptions import (
     BadRequest,
@@ -35,9 +36,10 @@ from pyracast.errors import (
     ForbiddenError,
     retryable_database_code,
 )
-from pyracast.log_redact import format_error_summary, sanitize_text, summarize_error
+from pyracast.log_context import get_request_id
+from pyracast.log_redact import sanitize_text, summarize_error
 
-logger = logging.getLogger("pyracast.api")
+logger = structlog.stdlib.get_logger("pyracast.api")
 
 
 @dataclass(frozen=True)
@@ -98,36 +100,33 @@ def log_server_error(
     level: int = logging.ERROR,
     include_frames: bool = True,
 ) -> str:
-    request_id = uuid4().hex
+    existing = getattr(request, "request_id", None)
+    request_id = (
+        existing if isinstance(existing, str) and existing else (get_request_id() or uuid4().hex)
+    )
     # The path is client controlled: redact and escape it so it cannot leak secrets or forge lines.
     raw_path = getattr(request, "path", "-")
     path = sanitize_text(raw_path).encode("unicode_escape").decode("ascii")
     method = getattr(request, "method", "-")
-    if error is None:
-        logger.log(
-            level,
-            "api_%s request_id=%s method=%s path=%s view=%s",
-            code,
-            request_id,
-            method,
-            path,
-            view,
-        )
-    else:
-        summary = format_error_summary(
-            summarize_error(error, include_frames=include_frames),
-            include_frames=include_frames,
-        )
-        logger.log(
-            level,
-            "api_%s request_id=%s method=%s path=%s view=%s %s",
-            code,
-            request_id,
-            method,
-            path,
-            view,
-            summary,
-        )
+    fields: dict[str, object] = {
+        "request_id": request_id,
+        "method": method,
+        "path": path,
+        "view": view,
+    }
+    if error is not None:
+        summary = summarize_error(error, include_frames=include_frames)
+        fields["error_type"] = summary.error_type
+        fields["origin"] = summary.origin
+        if summary.cause_types:
+            fields["cause_types"] = list(summary.cause_types)
+        if summary.sqlstate is not None:
+            fields["sqlstate"] = summary.sqlstate
+        if summary.constraint_name is not None:
+            fields["constraint_name"] = summary.constraint_name
+        if include_frames and summary.frames:
+            fields["frames"] = list(summary.frames)
+    logger.log(level, f"api_{code}", **fields)
     return request_id
 
 
@@ -257,7 +256,8 @@ def _known(error: BaseException | None, request: HttpRequest | None, view: str) 
         return coded(ErrorCode.PERMISSION_DENIED, 403)
     if isinstance(error, ObjectDoesNotExist):
         logger.warning(
-            "api_object_not_found model=%s", type(error).__qualname__.removesuffix(".DoesNotExist")
+            "api_object_not_found",
+            model=type(error).__qualname__.removesuffix(".DoesNotExist"),
         )
         return coded(ErrorCode.NOT_FOUND, 404)
     if isinstance(error, Http404):

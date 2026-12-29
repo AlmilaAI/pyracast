@@ -53,6 +53,7 @@ API_ROUTES = sorted(
         (TENANT + "invitations/<int:invitation_id>/resend/", ("POST",)),
         (TENANT + "members/", ("GET",)),
         (TENANT + "members/<int:user_id>/", ("DELETE",)),
+        (TENANT + "outage-acknowledgements/", ("GET",)),
         (TENANT + "portfolio.csv", ("GET",)),
         (TENANT + "portfolio.xlsx", ("GET",)),
         (TENANT + "registered-plants/", ("GET",)),
@@ -95,6 +96,8 @@ API_ROUTES = sorted(
         (PLANT + "outages/<int:incident_id>/cancel/", ("POST",)),
         (PLANT + "outages/<int:incident_id>/resolve/", ("POST",)),
         (PLANT + "outages/<int:incident_id>/still-open/", ("POST",)),
+        (PLANT + "outages/<int:incident_id>/acknowledge/", ("POST",)),
+        (PLANT + "outages/<int:incident_id>/acknowledgements/", ("GET",)),
         (PLANT + "performance/", ("GET",)),
         (PLANT + "performance/export/", ("GET",)),
         (PLANT + "production-plan/", ("POST",)),
@@ -230,6 +233,7 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/new/",
         "admin/workspaces/<int:tenant_id>/",
         "admin/workspaces/<int:tenant_id>/administrator/",
+        "admin/workspaces/<int:tenant_id>/call-record/",
         "admin/workspaces/<int:tenant_id>/designation/",
         "admin/workspaces/<int:tenant_id>/forecast-emails/",
         "admin/workspaces/<int:tenant_id>/forecast-emails/trial/",
@@ -238,8 +242,12 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/revocation/",
         "admin/workspaces/<int:tenant_id>/members/<int:user_id>/removal/",
         "admin/workspaces/<int:tenant_id>/name/",
+        "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/evidence-pack/",
+        "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/trial-adoption/",
+        "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/trial-pack/",
         "admin/workspaces/<int:tenant_id>/plants/new/",
         "admin/workspaces/<int:tenant_id>/open/",
+        "admin/workspaces/<int:tenant_id>/trial-roles/",
     ]
 )
 RECORD_BROWSER_MODELS = {

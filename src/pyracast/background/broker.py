@@ -16,6 +16,7 @@ from pyracast.background.deadlines import (
     BROKER_SOCKET_SECONDS,
 )
 from pyracast.background.failures import BROKER_ERRORS, broker_read, missing_queue
+from pyracast.background.log_middleware import LogContextMiddleware
 
 LOCAL_BROKER_URL = "amqp://guest:guest@127.0.0.1:5672/%2F"
 MISSING_URL = "Set PYRACAST_RABBITMQ_URL; only development falls back to a local broker."
@@ -70,7 +71,9 @@ def make_broker(
         _bounded(url, socket_timeout=socket_timeout, call_timeout=call_timeout)
         for url in configured.split(";")
     )
-    return DeclareClosingBroker(url=urls, confirm_delivery=True)
+    broker = DeclareClosingBroker(url=urls, confirm_delivery=True)
+    broker.add_middleware(LogContextMiddleware(), before=type(broker.middleware[0]))
+    return broker
 
 
 @dataclass(frozen=True)

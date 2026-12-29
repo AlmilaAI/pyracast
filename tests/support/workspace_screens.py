@@ -85,6 +85,7 @@ class WorkspaceScreens:
             "decided": self.base + f"change-requests/{self.decided.pk}/",
             "invitations": self.base + "invitations/",
             "members": self.base + "members/",
+            "outage_acknowledgements": self.base + "outage-acknowledgements/",
             "terms": self.base + "terms/",
             "sites": self.base + "sites/",
             "trash": self.base + "trash/regions/",
@@ -108,6 +109,10 @@ class WorkspaceScreens:
             TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
             TENANT + "invitations/": (paths["invitations"],),
             TENANT + "members/": (paths["members"],),
+            TENANT + "outage-acknowledgements/": (
+                paths["outage_acknowledgements"] + "?scope=pending",
+                paths["outage_acknowledgements"] + "?scope=all",
+            ),
             TENANT + "portfolio.csv": (self.base + "portfolio.csv?date=2026-11-09",),
             TENANT + "portfolio.xlsx": (self.base + "portfolio.xlsx?date=2026-11-09",),
             TENANT + "registered-plants/": (self.base + "registered-plants/?name=solar",),
@@ -126,6 +131,9 @@ class WorkspaceScreens:
             PLANT + "forecast/return-hours/": (plant + "forecast/return-hours/?date=2026-11-09",),
             PLANT + "outage-candidates/": (paths["candidates"],),
             PLANT + "outages/": (paths["outages"],),
+            PLANT + "outages/<int:incident_id>/acknowledgements/": (
+                self.plant_path + f"outages/{self.outage.pk}/acknowledgements/",
+            ),
             PLANT + "performance/": (paths["comparison"],),
             PLANT + "performance/export/": (plant + "performance/export/",),
             PLANT + "error-cost/": (plant + "error-cost/",),

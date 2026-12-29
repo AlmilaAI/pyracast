@@ -128,13 +128,17 @@ def test_unhandled_error_in_allauth_view_answers_json_500(
     assert "private failure detail" not in response.content.decode()
     [record] = api_errors(pyracast_logs)
     assert record.exc_info is None
-    message = record.getMessage()
-    assert message.startswith(
-        f"api_server_error request_id={body['request_id']} method=POST "
-        "path=/api/auth/browser/v1/auth/login view=- error_type=RuntimeError origin="
-    )
-    assert "frames=" in message
-    assert "private failure detail" not in message
+    payload = record.msg
+    assert isinstance(payload, dict)
+    assert payload["event"] == "api_server_error"
+    assert payload["request_id"] == body["request_id"]
+    assert payload["method"] == "POST"
+    assert payload["path"] == "/api/auth/browser/v1/auth/login"
+    assert payload["view"] == "-"
+    assert payload["error_type"] == "RuntimeError"
+    assert payload["origin"]
+    assert payload["frames"]
+    assert "private failure detail" not in str(payload)
 
 
 def test_server_error_logs_the_handled_exception_with_an_escaped_path(
@@ -148,13 +152,17 @@ def test_server_error_logs_the_handled_exception_with_an_escaped_path(
     assert re.fullmatch(r"[0-9a-f]{32}", body["request_id"])
     [record] = api_errors(pyracast_logs)
     assert record.exc_info is None
-    message = record.getMessage()
-    assert message.startswith(
-        f"api_server_error request_id={body['request_id']} method=GET path=/api/x\\nforged "
-        "view=- error_type=RuntimeError origin="
-    )
-    assert "frames=" in message
-    assert "private failure detail" not in message
+    payload = record.msg
+    assert isinstance(payload, dict)
+    assert payload["event"] == "api_server_error"
+    assert payload["request_id"] == body["request_id"]
+    assert payload["method"] == "GET"
+    assert payload["path"] == "/api/x\\nforged"
+    assert payload["view"] == "-"
+    assert payload["error_type"] == "RuntimeError"
+    assert payload["origin"]
+    assert payload["frames"]
+    assert "private failure detail" not in str(payload)
 
 
 def configured_handlers(name: str) -> list[logging.Handler]:

@@ -455,7 +455,9 @@ export function inlineToPlain(
             if ("strong" in run) return sub(run.strong);
             if ("em" in run) return sub(run.em);
             const label = sub(run.link.children);
-            return includeHref ? `${label} (${run.link.href})` : label;
+            return includeHref && !run.link.href.startsWith("#")
+                ? `${label} (${run.link.href})`
+                : label;
         })
         .join("");
 }

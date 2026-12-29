@@ -6,6 +6,7 @@ from functools import partial
 from itertools import takewhile
 from typing import Any, cast
 
+import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
@@ -27,6 +28,7 @@ from pyracast.accounts.models import OutboundMail, OutboundMailKind, WorkspaceRo
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import (
+    IncidentAcknowledgement,
     IncidentRevision,
     OpenLossAnswer,
     OutageCandidate,
@@ -147,6 +149,7 @@ PURGE_CHUNK_SIZE = 500
 PURGE_STATEMENT_BUDGET = 200
 
 logger = logging.getLogger(__name__)
+structured_logger = structlog.stdlib.get_logger(__name__)
 _deferrals = Deferrals(BACK_OFF)
 
 
@@ -470,6 +473,7 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(OutageCandidateEvidence.objects.filter(candidate__plant=plant), budget)
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
     _delete(PartialLossContradiction.objects.filter(plant=plant), budget)
+    _delete(IncidentAcknowledgement.objects.filter(revision__incident__plant=plant), budget)
     _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
@@ -668,14 +672,15 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
             _purge_region(region, plants, budget)
         except _BudgetSpentError, _DeliveryBusyError:
             return None
-        transaction.on_commit(lambda: logger.info(record))
+        transaction.on_commit(lambda: structured_logger.info("trash_purged", **record))
         return len(cast(list[int], region.purge_plant_ids))
 
 
-def _purge_record(region: Region) -> str:
-    deleted_at = cast(datetime, region.deleted_at).isoformat()
-    plant_ids = ",".join(str(plant_id) for plant_id in cast(list[int], region.purge_plant_ids))
-    return (
-        f"trash_purged kind=region region_id={region.pk} tenant_id={region.tenant_id} "
-        f"deleted_at={deleted_at} plant_ids=[{plant_ids}]"
-    )
+def _purge_record(region: Region) -> dict[str, object]:
+    return {
+        "kind": "region",
+        "region_id": region.pk,
+        "tenant_id": region.tenant_id,
+        "deleted_at": cast(datetime, region.deleted_at).isoformat(),
+        "plant_ids": list(cast(list[int], region.purge_plant_ids)),
+    }

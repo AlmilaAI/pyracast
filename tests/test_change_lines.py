@@ -413,15 +413,17 @@ def test_change_lines_that_cannot_be_written_at_the_commit_change_nothing_else(
 
     assert response.status_code == 401
     assert response.json()["meta"]["password_changed"] is True
+    errors = [record.msg for record in caplog.records[reported:] if record.levelno >= logging.ERROR]
     assert [
-        record.getMessage()
-        for record in caplog.records[reported:]
-        if record.levelno >= logging.ERROR
+        (entry["event"], entry["failed_event"], entry["error_type"])
+        for entry in errors
+        if isinstance(entry, dict)
     ] == [
-        "security_line_failed event=logout error_type=RuntimeError",
-        "security_line_failed event=password_changed error_type=RuntimeError",
-        "security_line_failed event=sessions_revoked error_type=RuntimeError",
+        ("security_line_failed", "logout", "RuntimeError"),
+        ("security_line_failed", "password_changed", "RuntimeError"),
+        ("security_line_failed", "sessions_revoked", "RuntimeError"),
     ]
+    assert all(isinstance(entry, dict) and entry.get("request_id") for entry in errors)
     assert User.objects.get(pk=user.pk).check_password(NEW_PASSWORD)
     assert session_user(other) is None
 

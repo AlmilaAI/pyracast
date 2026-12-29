@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = (("accounts", "0002_terms_acceptance"),)
+    dependencies = (("accounts", "0003_workspace_trial_roles"),)
 
     operations = (
         migrations.CreateModel(
