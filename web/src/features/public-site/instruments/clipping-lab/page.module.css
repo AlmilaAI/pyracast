@@ -749,10 +749,9 @@
     margin-bottom: var(--space-3-5);
 }
 
-.proseBody h3 {
-    margin-top: var(--space-5);
+.labShell .proseBody h3 {
+    margin-top: var(--space-6);
     margin-bottom: var(--space-2-5);
-    font-size: 1.1rem;
 }
 
 .proseBody p,

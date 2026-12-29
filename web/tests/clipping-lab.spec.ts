@@ -439,6 +439,43 @@ test("Stage A clipping, Stage B 750 TL floor & non-floor surplus, pinned deltas,
     expect(tolChipBox.height).toBeGreaterThanOrEqual(48);
     await tolChip.click();
     await expect(page.getByTestId("kupst-amount")).toHaveText("0,00 TL");
+    await expect(page.getByTestId("market-verdict")).toHaveText(
+        "Dengesizlik daha pahalı — yalnızca dengesizlik (KÜPST tolerans içinde)",
+    );
+    await expect(page.getByTestId("market-verdict")).not.toContainText("))");
+
+    // Cloud callout carries a visible theme-token halo behind digits and comparison table h3 has vertical breathing room
+    const cloudHalo = await page
+        .locator('[data-testid="cloud-indicator"] text')
+        .evaluate((el) => {
+            const style = getComputedStyle(el);
+            const chartBox = el.closest("svg")?.parentElement;
+            return {
+                strokeAttr: el.getAttribute("stroke"),
+                strokeColor: style.stroke,
+                strokeWidth: Number.parseFloat(style.strokeWidth),
+                paintOrder: style.paintOrder,
+                surfaceBg: chartBox
+                    ? getComputedStyle(chartBox).backgroundColor
+                    : "",
+            };
+        });
+    expect(cloudHalo.strokeAttr).toBe("var(--paper)");
+    expect(cloudHalo.strokeColor).toBe(cloudHalo.surfaceBg);
+    expect(cloudHalo.strokeWidth).toBeGreaterThanOrEqual(4);
+    expect(cloudHalo.paintOrder).toContain("stroke");
+
+    const tableHeading = await page
+        .locator("#taban-ne-zaman-cevirir h3")
+        .evaluate((el) => {
+            const style = getComputedStyle(el);
+            return {
+                marginTop: Number.parseFloat(style.marginTop),
+                fontSize: Number.parseFloat(style.fontSize),
+            };
+        });
+    expect(tableHeading.marginTop).toBeGreaterThanOrEqual(20);
+    expect(tableHeading.fontSize).toBeGreaterThanOrEqual(20);
 
     // Unpin removes delta grid cleanly.
     await pinButton.click();

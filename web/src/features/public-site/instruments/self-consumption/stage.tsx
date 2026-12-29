@@ -6,6 +6,7 @@ import {
     useState,
     useSyncExternalStore,
     type CSSProperties,
+    type ReactNode,
 } from "react";
 import { DragRange } from "../drag-range";
 import { linearScale } from "../drawing";
@@ -43,10 +44,10 @@ function useClientEnabled(): boolean {
 }
 
 const SVG_W = 440;
-const SVG_H = 210;
+const SVG_H = 220;
 const PAD_L = 48;
 const PAD_R = 16;
-const PAD_T = 24;
+const PAD_T = 34;
 const PAD_B = 30;
 const PLOT_H = SVG_H - PAD_T - PAD_B;
 const HOUR_TICKS = [0, 6, 12, 18, 24] as const;
@@ -132,6 +133,7 @@ function yAxisTicksFor(yMax: number): readonly number[] {
 function ControlSlider({
     id,
     label,
+    labelContent,
     displayValue,
     hint,
     min,
@@ -145,6 +147,7 @@ function ControlSlider({
 }: {
     id: string;
     label: string;
+    labelContent?: ReactNode;
     displayValue: string;
     hint?: string;
     min: number;
@@ -160,7 +163,7 @@ function ControlSlider({
     return (
         <div className={styles.fieldGroup}>
             <div className={styles.fieldHeader}>
-                <label htmlFor={id}>{label}</label>
+                <label htmlFor={id}>{labelContent ?? label}</label>
                 <span className={styles.fieldValue}>{displayValue}</span>
             </div>
             <div className={styles.sliderRow}>
@@ -357,7 +360,7 @@ function SolarCurveChart({
                         })}
                         <text
                             x={PAD_L - 6}
-                            y={PAD_T - 9}
+                            y={PAD_T - 18}
                             textAnchor="end"
                             className={styles.axisUnit}
                         >
@@ -551,7 +554,7 @@ function ScheduleSummaryCard({
 
     const tieNote =
         optimal && !allStartsEqual && optimal.tiedStartHours.length > 1
-            ? `Eşit minimum: ${formatTiedStartsTr(optimal.tiedStartHours)} başlangıçları aynı en düşük şebeke çekişini (${formatKwhTr(optimal.incrementalGridKwh)}) verir; yük karşılandıktan sonra kalan güneş üretimi en yüksek pencere ${optimalWindow} aralığındadır.`
+            ? `Eşit minimum: ${formatTiedStartsTr(optimal.tiedStartHours)} aynı en düşük şebeke çekişini (${formatKwhTr(optimal.incrementalGridKwh)}) verir; yük karşılandıktan sonra kalan güneş üretimi en yüksek pencere ${optimalWindow} aralığındadır.`
             : null;
 
     return (
@@ -748,7 +751,12 @@ export function SelfConsumptionStage() {
 
                     <ControlSlider
                         id="baseload-kw"
-                        label="Sabit taban yükü (B_t)"
+                        label="Sabit taban yükü (Bt)"
+                        labelContent={
+                            <>
+                                Sabit taban yükü (B<sub>t</sub>)
+                            </>
+                        }
                         displayValue={formatKwTr(input.baseloadKw)}
                         hint="Kaydırılabilir yükü taban yüke ayrıca eklemeyin."
                         min={BASELOAD_MIN}
@@ -864,7 +872,8 @@ export function SelfConsumptionStage() {
                                 {formatKwhTr(current.totalGridKwh)}
                             </dd>
                             <dd className={styles.kpiSub}>
-                                E_şebeke = Σ max(0, B_t + L_t − G_t) · Δt
+                                E<sub>şebeke</sub> = Σ max(0, B<sub>t</sub> + L
+                                <sub>t</sub> − G<sub>t</sub>) · Δt
                             </dd>
                         </div>
 
@@ -879,7 +888,8 @@ export function SelfConsumptionStage() {
                                 {formatKwhTr(current.totalSelfKwh)}
                             </dd>
                             <dd className={styles.kpiSub}>
-                                E_öz = Σ min(G_t, B_t + L_t) · Δt
+                                E<sub>öz</sub> = Σ min(G<sub>t</sub>, B
+                                <sub>t</sub> + L<sub>t</sub>) · Δt
                             </dd>
                         </div>
                     </dl>

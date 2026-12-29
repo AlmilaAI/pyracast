@@ -21,41 +21,77 @@ import {
     selfConsumptionUpdated,
 } from "../src/lib/self-consumption-metadata";
 
-async function assertSvgLabelsContained(page: Page, minRenderedFontPx = 0) {
-    const issues = await page.evaluate((minFont) => {
-        const svg = document.querySelector<SVGSVGElement>(
-            '[data-testid="self-consumption-svg"]',
-        );
-        if (!svg) return ["missing-svg"];
-        const box = svg.getBoundingClientRect();
-        const viewBoxWidth = svg.viewBox.baseVal.width || 1;
-        const scale = box.width / viewBoxWidth;
-        const problems: string[] = [];
-        for (const text of svg.querySelectorAll("text")) {
-            const rect = text.getBoundingClientRect();
-            if (rect.width === 0 && rect.height === 0) continue;
-            if (
-                rect.left < box.left - 1 ||
-                rect.right > box.right + 1 ||
-                rect.top < box.top - 1 ||
-                rect.bottom > box.bottom + 1
-            ) {
+async function assertSvgLabelsContained(
+    page: Page,
+    expectedTopTick: "600" | "800" | "1000",
+    minRenderedFontPx = 0,
+) {
+    const issues = await page.evaluate(
+        ({ topTickText, minFont }) => {
+            const svg = document.querySelector<SVGSVGElement>(
+                '[data-testid="self-consumption-svg"]',
+            );
+            if (!svg) return ["missing-svg"];
+            const box = svg.getBoundingClientRect();
+            const viewBoxWidth = svg.viewBox.baseVal.width || 1;
+            const scale = box.width / viewBoxWidth;
+            const problems: string[] = [];
+            for (const text of svg.querySelectorAll("text")) {
+                const rect = text.getBoundingClientRect();
+                if (rect.width === 0 && rect.height === 0) continue;
+                if (
+                    rect.left < box.left - 1 ||
+                    rect.right > box.right + 1 ||
+                    rect.top < box.top - 1 ||
+                    rect.bottom > box.bottom + 1
+                ) {
+                    problems.push(
+                        `${text.textContent ?? ""}: [${rect.left.toFixed(1)},${rect.right.toFixed(1)}] vs [${box.left.toFixed(1)},${box.right.toFixed(1)}]`,
+                    );
+                }
+                if (minFont > 0) {
+                    const cssFont =
+                        Number.parseFloat(getComputedStyle(text).fontSize) *
+                        scale;
+                    if (cssFont < minFont) {
+                        problems.push(
+                            `small-font ${text.textContent ?? ""}: ${cssFont.toFixed(2)}px < ${minFont}px`,
+                        );
+                    }
+                }
+            }
+            const texts = [...svg.querySelectorAll("text")];
+            const unit = texts.find((el) => el.textContent?.trim() === "kW");
+            const numericTicks = texts
+                .map((el) => el.textContent?.trim() ?? "")
+                .filter((text) => /^\d+$/.test(text))
+                .map(Number);
+            const actualMaxTick =
+                numericTicks.length > 0 ? Math.max(...numericTicks) : null;
+            if (String(actualMaxTick) !== topTickText) {
                 problems.push(
-                    `${text.textContent ?? ""}: [${rect.left.toFixed(1)},${rect.right.toFixed(1)}] vs [${box.left.toFixed(1)},${box.right.toFixed(1)}]`,
+                    `unexpected-max-tick: got ${actualMaxTick}, expected ${topTickText}`,
                 );
             }
-            if (minFont > 0) {
-                const cssFont =
-                    Number.parseFloat(getComputedStyle(text).fontSize) * scale;
-                if (cssFont < minFont) {
+            const topTick = texts.find(
+                (el) => el.textContent?.trim() === topTickText,
+            );
+            if (!unit || !topTick) {
+                problems.push(`missing-kw-or-top-tick-${topTickText}`);
+            } else {
+                const gap =
+                    topTick.getBoundingClientRect().top -
+                    unit.getBoundingClientRect().bottom;
+                if (gap < 1) {
                     problems.push(
-                        `small-font ${text.textContent ?? ""}: ${cssFont.toFixed(2)}px < ${minFont}px`,
+                        `cramped-kw-header(${topTickText}): gap=${gap.toFixed(2)}px`,
                     );
                 }
             }
-        }
-        return problems;
-    }, minRenderedFontPx);
+            return problems;
+        },
+        { topTickText: expectedTopTick, minFont: minRenderedFontPx },
+    );
     expect(issues).toEqual([]);
 }
 
@@ -102,7 +138,10 @@ test("self-consumption model matches worked example, conservation invariants, ho
     // 11:00, 12:00, 13:00 all achieve 0 kWh extra grid draw; 12:00 has highest remaining solar
     expect(middayPump.optimal?.tiedStartHours).toEqual([11, 12, 13]);
     expect(middayPump.optimal?.bestStartHour).toBe(12);
-    expect(formatTiedStartsTr([11, 12, 13])).toContain("3 farklı başlangıç");
+    expect(formatTiedStartsTr([11, 12])).toBe("11:00 ve 12:00 başlangıçları");
+    expect(formatTiedStartsTr([11, 12, 13])).toBe(
+        "3 farklı başlangıç (11:00–13:00)",
+    );
 
     // Identical total work kWh between 08:00 and 12:00; exact conservation laws
     expect(morningPump.current.totalDemandKwh).toBe(
@@ -394,13 +433,28 @@ test("desktop 1440x900 handles worked example, optimal start + ties, cloud stres
         "480 kWh",
     );
     await expect(page.getByTestId("load-solar-kwh")).toHaveText("120 kWh");
-    await assertSvgLabelsContained(page);
+    await assertSvgLabelsContained(page, "600");
 
     const status = page.getByRole("status", { name: "Yük zamanlama özeti" });
     await expect(status).toContainText("480 kWh daha az şebeke çekişi");
-    await expect(page.getByTestId("tie-note")).toContainText("11:00 ve 12:00");
+    await expect(page.getByTestId("tie-note")).toContainText(
+        "11:00 ve 12:00 başlangıçları",
+    );
     await expect(page.getByTestId("tie-note")).toContainText(
         "kalan güneş üretimi en yüksek",
+    );
+    // Proper <sub> subscripts render in both interactive stage and prose with no raw underscore variables
+    await expect(page.locator('label[for="baseload-kw"] sub')).toHaveText("t");
+    await expect(
+        page.locator('[aria-label="Enerji dengesi (kWh)"] sub'),
+    ).toHaveText(["şebeke", "t", "t", "t", "öz", "t", "t", "t"]);
+    await expect(page.locator("#ornek-hesap sub").first()).toBeVisible();
+    await expect(page.locator("#sinirlar-ve-varsayimlar sub")).toHaveText([
+        "t",
+        "t",
+    ]);
+    await expect(page.locator("main")).not.toContainText(
+        /\b(B_t|L_t|G_t|E_şebeke|E_öz)\b/,
     );
 
     // Apply worked example preset: 300 kW baseload + 200 kW x 2 h at 08:00-10:00 -> 400 kWh
@@ -422,7 +476,10 @@ test("desktop 1440x900 handles worked example, optimal start + ties, cloud stres
         "08:00–10:00",
     );
     await expect(page.getByTestId("tie-note")).toContainText(
-        "3 farklı başlangıç",
+        "3 farklı başlangıç (11:00–13:00) aynı en düşük",
+    );
+    await expect(page.getByTestId("tie-note")).not.toContainText(
+        "başlangıçları",
     );
 
     // Revert returns cleanly to 08:00-10:00
@@ -465,20 +522,23 @@ test("desktop 1440x900 handles worked example, optimal start + ties, cloud stres
     await expect(startSlider).toHaveValue("18");
     await expect(status).toContainText("18:00–24:00");
 
-    // Max baseload (600 kW) + max load (400 kW) -> 1000 kW Y-axis + all-starts-equal state
+    // 800 kW intermediate scale (400 kW baseload + 400 kW load) and 1000 kW max scale (600 + 400)
     const baseloadSlider = page.getByRole("slider", {
-        name: "Sabit taban yükü (B_t)",
+        name: "Sabit taban yükü (Bt)",
     });
     const loadSlider = page.getByRole("slider", {
         name: "Kaydırılabilir yük gücü",
     });
-    await baseloadSlider.fill("600");
+    await baseloadSlider.fill("400");
     await loadSlider.fill("400");
+    await assertSvgLabelsContained(page, "800");
+
+    await baseloadSlider.fill("600");
     await expect(status).toContainText(
         "saati değiştirmek ek şebeke çekişini değiştirmiyor",
     );
     await expect(optimalButton).toBeDisabled();
-    await assertSvgLabelsContained(page);
+    await assertSvgLabelsContained(page, "1000");
 
     // Zero baseload edge case removes baseload SVG layer cleanly
     await baseloadSlider.fill("0");
@@ -571,18 +631,22 @@ test.describe("mobile 390x844 ergonomics, SVG legibility and real CDP touch arbi
         });
         expect(hasOverlap).toBe(false);
 
-        // SVG labels strictly contained and legible (>= 9.5 CSS px) at 390px, including 1000 kW scale
-        await assertSvgLabelsContained(page, 9.5);
+        // SVG labels strictly contained and legible (>= 9.5 CSS px) at 390px across 600, 800 and 1000 kW scales
+        await assertSvgLabelsContained(page, "600", 9.5);
         await page
-            .getByRole("slider", { name: "Sabit taban yükü (B_t)" })
-            .fill("600");
+            .getByRole("slider", { name: "Sabit taban yükü (Bt)" })
+            .fill("400");
         await page
             .getByRole("slider", { name: "Kaydırılabilir yük gücü" })
             .fill("400");
-        await assertSvgLabelsContained(page, 9.5);
+        await assertSvgLabelsContained(page, "800", 9.5);
+        await page
+            .getByRole("slider", { name: "Sabit taban yükü (Bt)" })
+            .fill("600");
+        await assertSvgLabelsContained(page, "1000", 9.5);
         // Restore defaults before touch drag assertions
         await page
-            .getByRole("slider", { name: "Sabit taban yükü (B_t)" })
+            .getByRole("slider", { name: "Sabit taban yükü (Bt)" })
             .fill("300");
         await page
             .getByRole("slider", { name: "Kaydırılabilir yük gücü" })

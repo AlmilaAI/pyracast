@@ -518,7 +518,9 @@ function StageBSection({
                 ? `KÜPST daha pahalı (${evalState.ratioLabel}) — 750 TL/MWh taban fiyatı devrede`
                 : `KÜPST daha pahalı (${evalState.ratioLabel}) — piyasa fiyatıyla hesaplandı (taban devre dışı)`
             : evalState.largerBill === "imbalance"
-              ? `Dengesizlik daha pahalı (${evalState.ratioLabel})`
+              ? evalState.kupstAmount === 0
+                  ? "Dengesizlik daha pahalı — yalnızca dengesizlik (KÜPST tolerans içinde)"
+                  : `Dengesizlik daha pahalı (${evalState.ratioLabel})`
               : evalState.largerBill === "equal"
                 ? "KÜPST ve dengesizlik net kaybı bu saatte eşit"
                 : "10,0 MWh hedefi tuttu — KÜPST ve dengesizlik sıfır";

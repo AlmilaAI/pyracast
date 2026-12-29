@@ -236,7 +236,7 @@ def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
     realtime = [row for row in proposal.candidates if row["directory"] == "realtime"]
     settlement = [row for row in proposal.candidates if row["directory"] == "settlement"]
     if len(realtime) > 1:
-        return tuple(
+        choices = [
             Recovery(
                 "epias_connect",
                 proposal_id=proposal.id,
@@ -246,9 +246,9 @@ def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
                 code=proposal.code,
             )
             for row in realtime
-        )
-    if len(realtime) == 1 and len(settlement) > 1:
-        return tuple(
+        ]
+    elif len(realtime) == 1 and len(settlement) > 1:
+        choices = [
             Recovery(
                 "epias_connect",
                 proposal_id=proposal.id,
@@ -259,9 +259,9 @@ def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
                 code=proposal.code,
             )
             for row in settlement
-        )
-    if len(realtime) == 1:
-        return (
+        ]
+    elif len(realtime) == 1:
+        choices = [
             Recovery(
                 "epias_connect",
                 proposal_id=proposal.id,
@@ -270,10 +270,10 @@ def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
                 candidate_name=realtime[0]["name"],
                 directory="realtime",
                 code=proposal.code,
-            ),
-        )
-    if settlement and proposal.realtime_id is not None:
-        return tuple(
+            )
+        ]
+    elif settlement and proposal.realtime_id is not None:
+        choices = [
             Recovery(
                 "epias_connect",
                 proposal_id=proposal.id,
@@ -284,8 +284,10 @@ def _candidate_choices(proposal: NeedsReviewProposal) -> tuple[Recovery, ...]:
                 code=proposal.code,
             )
             for row in settlement
-        )
-    return ()
+        ]
+    else:
+        choices = []
+    return tuple(choices)
 
 
 def _connect_proposal_option(

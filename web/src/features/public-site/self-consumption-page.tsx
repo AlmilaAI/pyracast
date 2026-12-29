@@ -142,23 +142,35 @@ export function SelfConsumptionPage() {
                                     tüketimini yapan 200 kW&apos;lık bir sulama
                                     veya proses pompasının sabah ile öğle
                                     saatleri arasındaki farkı saatlik brüt AC
-                                    üretim (<code>G_t</code>), sabit taban yükü
-                                    (<code>B_t</code>) ve kaydırılabilir yük (
-                                    <code>L_t</code>) dengesinden doğrudan
-                                    hesaplanır:
+                                    üretim (
+                                    <code>
+                                        G<sub>t</sub>
+                                    </code>
+                                    ), sabit taban yükü (
+                                    <code>
+                                        B<sub>t</sub>
+                                    </code>
+                                    ) ve kaydırılabilir yük (
+                                    <code>
+                                        L<sub>t</sub>
+                                    </code>
+                                    ) dengesinden doğrudan hesaplanır:
                                 </p>
                                 <div className={styles.formulaBox}>
                                     <span>
                                         Şebeke çekişi:{" "}
                                         <strong>
-                                            E_şebeke = Σ max(0, B_t + L_t − G_t)
-                                            · Δt
+                                            E<sub>şebeke</sub> = Σ max(0, B
+                                            <sub>t</sub> + L<sub>t</sub> − G
+                                            <sub>t</sub>) · Δt
                                         </strong>
                                     </span>
                                     <span>
                                         Güneş öz tüketimi:{" "}
                                         <strong>
-                                            E_öz = Σ min(G_t, B_t + L_t) · Δt
+                                            E<sub>öz</sub> = Σ min(G<sub>t</sub>
+                                            , B<sub>t</sub> + L<sub>t</sub>) ·
+                                            Δt
                                         </strong>
                                     </span>
                                 </div>
@@ -173,7 +185,9 @@ export function SelfConsumptionPage() {
                                     <thead>
                                         <tr>
                                             <th scope="col">Pencere</th>
-                                            <th scope="col">Güneş (G_t)</th>
+                                            <th scope="col">
+                                                Güneş (G<sub>t</sub>)
+                                            </th>
                                             <th scope="col">Toplam yük</th>
                                             <th scope="col">
                                                 Ek şebeke çekişi
@@ -245,19 +259,25 @@ export function SelfConsumptionPage() {
                                         <strong>
                                             Brüt AC üretim ile net ihraç farkı:
                                         </strong>{" "}
-                                        Eğrideki <code>G_t</code> değeri
-                                        santralin brüt AC üretimidir; şebekeye
-                                        verilen net satış (ihraç) miktarı
-                                        değildir.
+                                        Eğrideki{" "}
+                                        <code>
+                                            G<sub>t</sub>
+                                        </code>{" "}
+                                        değeri santralin brüt AC üretimidir;
+                                        şebekeye verilen net satış (ihraç)
+                                        miktarı değildir.
                                     </li>
                                     <li>
                                         <strong>
                                             Taban yükünde çift sayım uyarısı:
                                         </strong>{" "}
                                         Kaydırılabilir pompa veya makine gücünü{" "}
-                                        <code>B_t</code> taban yükünün içine
-                                        ayrıca dâhil etmeyin; aksi hâlde aynı
-                                        yük iki kez sayılır.
+                                        <code>
+                                            B<sub>t</sub>
+                                        </code>{" "}
+                                        taban yükünün içine ayrıca dâhil
+                                        etmeyin; aksi hâlde aynı yük iki kez
+                                        sayılır.
                                     </li>
                                     <li>
                                         <strong>

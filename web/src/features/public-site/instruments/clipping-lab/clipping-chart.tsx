@@ -224,6 +224,10 @@ export function ClippingChart({
                             x={CLIP_LEFT}
                             y={CLIP_TOP + 12}
                             textAnchor="middle"
+                            stroke="var(--paper)"
+                            strokeWidth="5"
+                            strokeLinejoin="round"
+                            paintOrder="stroke"
                             className={styles.cloudTag}
                         >
                             {`%${evalState.cloudDepthPct} · ${formatHalfHour(evalState.cloudHour)}`}
