@@ -87,6 +87,8 @@ Kesin tutarları EPİAŞ'ın aylık uzlaştırma bildiriminde ayrı ayrı görü
 
 Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} öncesine kadar, planı ondan sonra {rule:plan.updateAfterIntradayGate} daha düzeltebilirsiniz. TEİAŞ'ın talimatı veya kısıt listesi planı o anda kilitleyebilir.
 
+Kırpmanın bulutu nasıl emdiğini, düşük PTF saatinde {rule:kupst.priceFloor} KÜPST tabanının dengesizliği nasıl geçtiğini [kırpma deneyinde](/tr/hesapla/kirpma/) görebilirsiniz.
+
 {% source doc="amendmentOctober2026" article="Yönetmelik 69/1 ve 71/3" /%}
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="kupst.tolerance.licensed" /%}

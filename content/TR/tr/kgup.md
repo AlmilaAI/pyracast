@@ -53,6 +53,8 @@ GÖP (Gün Öncesi Piyasası), yarının elektriğini bugünden alıp sattığı
 
 TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinde başlar. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
 
+24 saatlik tahmin sütununu ve örnek Excel dosyasını kendi şablonunuzda test etmek için [tahmin dosyası aracını](/tr/hesapla/tahmin-dosyasi/) açabilirsiniz.
+
 ## KGÜP'ü kim bildirir? {% #kim-bildirir %}
 
 - **Lisanslı:** Kendiniz bildirirsiniz.
