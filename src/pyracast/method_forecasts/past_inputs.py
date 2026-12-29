@@ -152,8 +152,9 @@ _HOSTED_SOURCE = """r.id, r.xmin, r.sha256, r.model, r.mode, r.kind, r.first_hou
     AND r.first_hour>=%(oldest)s"""
 
 _CENTRE_SOURCE = """c.id, c.xmin, c.ctid, c.sha256, pg_column_size(c.content), c.source,
-    c.starts_at, c.day, c.road, c.layout, c.first_seen_at, c.downloaded_bytes, c.seconds,
-    c.part, c.gap, c.published_at, c.read_at FROM weather_centres_centrerun c
+    c.starts_at, c.day, c.road, c.layout_sha256, pg_column_size(c.layout), c.first_seen_at,
+    c.downloaded_bytes, c.seconds, c.part, c.gap, c.published_at, c.read_at
+    FROM weather_centres_centrerun c
     WHERE c.day BETWEEN %(first)s AND %(max_last)s
     AND c.gap='' AND c.published_at<=%(known)s AND (c.read_at<=%(known)s OR c.part=0)"""
 

@@ -34,6 +34,8 @@ class CentreRun(models.Model):
     seconds = models.FloatField(default=0)
     downloaded_bytes = models.PositiveBigIntegerField(default=0)
     # The meaning of each axis of the values and their unit; see `values.py` for the packing.
+    # Migration 0007 maintains a STORED NOT NULL `layout_sha256` column from `layout` for
+    # `past_inputs.py` so fingerprint queries avoid detoasting `layout`.
     layout = models.JSONField(default=dict)
     sha256 = models.CharField(max_length=64, blank=True, default="")
     content = models.BinaryField(null=True)
