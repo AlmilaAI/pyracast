@@ -33,6 +33,15 @@ export const marketPages = {
         description:
             "Güneş santralinde köşk veya inverter devre dışı kalınca kalan kapasiteyi, GİP ve KGÜP saatlerini ve DBP bildirim sınırını görün.",
     },
+    selfConsumptionCalculator: {
+        market: "TR",
+        language: "tr",
+        path: "/tr/hesapla/oz-tuketim/",
+        updated: "2026-12-29",
+        title: "Öz tüketim ve yük kaydırma simülatörü",
+        description:
+            "Güneş santraliniz üretirken hangi yükü hangi saatte çalıştırmanın şebeke çekişini (kWh) azalttığını örnek eğri üzerinde görün.",
+    },
 } as const satisfies Record<
     string,
     {

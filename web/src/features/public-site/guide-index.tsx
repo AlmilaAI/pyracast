@@ -128,6 +128,11 @@ function buildTopics(
         type: "Arıza simülatörü",
         href: marketPages.outageCalculator.path,
     });
+    add("lisanssiz", "Lisanssız GES ve öz tüketim", {
+        question: "Güneş varken hangi yükü hangi saatte çalıştırmalıyım?",
+        type: "Öz tüketim simülatörü",
+        href: marketPages.selfConsumptionCalculator.path,
+    });
     return [...grouped.values()];
 }
 
