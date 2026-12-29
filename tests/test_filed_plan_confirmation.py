@@ -223,12 +223,15 @@ def test_input_validation(desk: tuple[System, Plant]) -> None:
 
 
 def test_only_eligible_configurations(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.support.method_issues import HISTORY_FROM
     from tests.support.updated_forecast_mail import mail_plant
 
     site = mail_plant(monkeypatch, small=True)
     plant = site.facts.plant
     path, client = filed_url(plant), signed_in(site.system.member)
     assert submit(client, path, declaration(), 400)["code"] == "invalid_request"
+    before = declaration(day=HISTORY_FROM - timedelta(days=1))
+    assert "target_date" in submit(client, path, before, 400)["fields"]
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
     assert submit(client, path, declaration(), 400)["code"] == "configuration_unavailable"
 
@@ -396,3 +399,185 @@ def test_database_checks_the_predecessor_and_counts_hours_at_commit(
     assert plant.filed_plan_confirmations.count() == 1
     with pytest.raises(IntegrityError, match="immutable"):
         plant.filed_plan_confirmations.update(available_at=NOW + HOUR)
+
+
+def test_only_an_explicit_current_revision_can_correct_the_filing_time(
+    desk: tuple[System, Plant],
+) -> None:
+    system, plant = desk
+    client, path = signed_in(system.member), filed_url(plant)
+    submit(client, path, declaration())
+    first = "2026-11-07T19:00:00Z"
+    correction = "2026-11-07T20:00:00Z"
+    for revision, stamp in enumerate((first, correction), start=1):
+        saved = submit(client, path, declaration(revision=revision) | {"declared_filed_at": stamp})
+        assert (saved["revision"], saved["outcome"], saved["declared_filed_at"]) == (
+            revision + 1,
+            "revised",
+            stamp,
+        )
+    for expected, value in ((None, first), (2, first), (3, None), (3, correction)):
+        retry = declaration(revision=expected) | {"declared_filed_at": value}
+        assert submit(client, path, retry) == saved | {"outcome": "unchanged"}
+
+
+@pytest.mark.parametrize("change", ["delivery", "regime"])
+def test_members_can_still_read_and_withdraw_after_eligibility_changes(
+    desk: tuple[System, Plant], change: str
+) -> None:
+    from django.test.utils import CaptureQueriesContext
+
+    from pyracast.plants.models import LicenceKind, RegimeOrigin, SellerKind
+    from pyracast.plants.regime import InitialRegime, declare_initial_regime
+    from pyracast.regions.models import Region
+
+    system, plant = desk
+    client, path = signed_in(system.member), filed_url(plant)
+    day = NOW.date() + timedelta(days=1)
+    saved = submit(client, path, declaration(day=day))
+    if change == "delivery":
+        Region.objects.filter(pk=plant.region_id).update(delivery_ends_at=NOW - timedelta(days=30))
+    else:
+        declare_initial_regime(
+            system.member,
+            plant,
+            plant.region,
+            InitialRegime(
+                licence_kind=LicenceKind.UNLICENSED,
+                seller=SellerKind.INCUMBENT_SUPPLIER,
+                feeds_consumer_at_connection_point=False,
+            ),
+            DAY,
+            origin=RegimeOrigin.WORKSPACE,
+        )
+    submit(client, path, declaration("2", 1, day=day), 400)
+    assert client.get(path, {"date": day.isoformat()}).json() == saved | {"outcome": None}
+    removed = submit(client, path + "retract/", withdrawal(1) | {"target_date": day.isoformat()})
+    assert removed["outcome"] == "retracted"
+    with CaptureQueriesContext(connection) as queries:
+        assert client.get(path, {"date": day.isoformat()}).json() == removed | {"outcome": None}
+    assert not any("plants_filedplanconfirmationhour" in q["sql"] for q in queries)
+
+
+def test_hours_never_show_negative_zero(
+    desk: tuple[System, Plant],
+) -> None:
+    system, plant = desk
+    client, path = signed_in(system.member), filed_url(plant)
+    body = declaration("-0")
+    body["hours"][1]["energy_mwh"] = "-0.000000"
+    for answer in (submit(client, path, body), client.get(path, {"date": DAY.isoformat()}).json()):
+        assert {str(h["energy_mwh"]) for h in answer["hours"]} == {"0.0"}
+
+
+def test_repeated_or_invalid_dates_name_the_query_field(desk: tuple[System, Plant]) -> None:
+    system, plant = desk
+    client, path = signed_in(system.member), filed_url(plant)
+    for value in (["2026-11-07", "2026-11-08"], "2026-02-30"):
+        response = client.get(path, {"date": value})
+        assert response.status_code == 400
+        assert set(response.json()["fields"]) == {"date"}
+
+
+def test_reconcile_publishes_a_confirmation_after_a_missed_callback(
+    desk: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.orchestration.reconcile import reconcile
+
+    system, plant = desk
+    client, path = signed_in(system.member), filed_url(plant)
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
+        submit(client, path, declaration())
+    row = plant.filed_plan_confirmations.get()
+    assert row.available_at is None
+    reconcile(NOW)
+    row.refresh_from_db()
+    assert row.available_at == NOW
+
+
+def test_copied_forecast_must_belong_to_the_plant_even_on_a_retry(
+    desk: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.method_email import TOMORROW
+    from tests.support.notifications import SLOT
+    from tests.support.updated_forecast_mail import mail_plant
+
+    system, plant = desk
+    other = mail_plant(monkeypatch, label="other")
+    foreign = other.publish(SLOT - HOUR)
+    other.at(SLOT)
+    client, path = signed_in(system.member), filed_url(plant)
+    body = declaration(day=TOMORROW)
+    submit(client, path, body)
+    for forecast_id in (foreign.pk, foreign.pk + 1):
+        copied = {
+            "forecast_id": forecast_id,
+            "figure_stamp": "a" * 16,
+            "copied_at": SLOT.isoformat(),
+            "copied_from_trial": False,
+        }
+        body.update(action="copied_forecast", expected_revision=1, copied_figure=copied)
+        error = submit(client, path, body, 400)
+        assert error["code"] == "invalid_request"
+        assert "copied_figure.forecast_id" in error["fields"]
+    assert plant.filed_plan_confirmations.count() == 1
+
+
+def test_damaged_forecast_refuses_a_copy_without_saving(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from tests.support.invariants import stored_again
+    from tests.support.method_email import TOMORROW
+    from tests.support.notifications import SLOT
+    from tests.support.updated_forecast_mail import mail_plant
+
+    site = mail_plant(monkeypatch)
+    issue = site.publish(SLOT - HOUR)
+    assert issue.payloads
+    issue.payloads["60"]["intervals"] = "damaged"
+    stored_again(issue)
+    site.at(SLOT)
+    plant = site.facts.plant
+    client, path = signed_in(site.system.member), filed_url(plant)
+    body = declaration(day=TOMORROW)
+    copied = {
+        "forecast_id": issue.pk,
+        "figure_stamp": "a" * 16,
+        "copied_at": SLOT.isoformat(),
+        "copied_from_trial": False,
+    }
+    body.update(action="copied_forecast", copied_figure=copied)
+    assert submit(client, path, body, 400)["code"] == "calculation_out_of_range"
+    assert "step=filed_plan" in caplog.text
+    assert not plant.filed_plan_confirmations.exists()
+
+
+def test_forecast_from_another_plant_is_rejected_at_insert(
+    desk: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.plants.models import FiledPlanAction
+    from tests.support.method_email import TOMORROW
+    from tests.support.notifications import SLOT
+    from tests.support.updated_forecast_mail import mail_plant
+
+    system, plant = desk
+    foreign = mail_plant(monkeypatch, label="other").publish(SLOT - HOUR)
+    assert plant.current_configuration
+    with (
+        transaction.atomic(),
+        pytest.raises(IntegrityError, match="Invalid filed plan forecast") as error,
+    ):
+        plant.filed_plan_confirmations.create(
+            configuration=plant.current_configuration,
+            target_date=TOMORROW,
+            revision=1,
+            action=FiledPlanAction.COPIED_FORECAST,
+            measurement_basis=plant.current_configuration.measurement_basis,
+            recorded_at=SLOT,
+            recorded_by=system.member,
+            hour_count=24,
+            content_sha256="a" * 64,
+            method_issue=foreign,
+        )
+    assert getattr(error.value.__cause__, "sqlstate", None) == "23514"

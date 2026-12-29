@@ -18,6 +18,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 QUIET_NOW = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
 STEPS = (
     "reconcile_weather_availability",
+    "reconcile_filed_plan_availability",
     "sweep_expired_weather_claims",
     "reconcile_pending_meter_publications",
     "reconcile_completed_meter_jobs",

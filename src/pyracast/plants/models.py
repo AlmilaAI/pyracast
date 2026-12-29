@@ -1869,10 +1869,6 @@ class FiledPlanConfirmation(models.Model):
         )
         indexes = (
             models.Index(
-                fields=("plant", "filing_kind", "target_date", "-revision"),
-                name="filedplanconfirmation_day_idx",
-            ),
-            models.Index(
                 fields=("plant", "id"),
                 condition=Q(available_at__isnull=True),
                 name="filedplanconfirmation_wait_idx",

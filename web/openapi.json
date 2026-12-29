@@ -13039,8 +13039,7 @@
                         "readOnly": true
                     },
                     "copied_from_trial": {
-                        "type": "boolean",
-                        "default": false
+                        "type": "boolean"
                     },
                     "hours": {
                         "type": "array",
@@ -13051,6 +13050,7 @@
                 },
                 "required": [
                     "action",
+                    "copied_from_trial",
                     "declared_filed_at",
                     "hours",
                     "measurement_basis",

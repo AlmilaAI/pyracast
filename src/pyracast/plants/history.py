@@ -354,41 +354,47 @@ def resolve_copied_figure_provenance(
     official_plan_read: OfficialPlanRead | None,
     replay: OutageReplay | None,
 ) -> CopiedProvenance:
-    try:
-        chosen = chosen_days(
+    with stored_data("plant", plant.pk, target_date, "filed_plan"):
+        try:
+            chosen = chosen_days(
+                plant,
+                target_date,
+                target_date,
+                now=copied_at,
+                forecast_id=forecast_id,
+                official_plan_read=official_plan_read,
+                replay=replay,
+            )[target_date]
+        except ValidationError:
+            chosen = Chosen(None, None)
+        issue = chosen.issue
+        if issue is None or (
+            issue.pk,
+            issue.plant_id,
+            issue.target_date,
+            issue.origin,
+            issue.status,
+        ) != (forecast_id, plant.pk, target_date, MethodIssueOrigin.LIVE, MethodIssueStatus.ISSUED):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, UNKNOWN_FORECAST, field="copied_figure.forecast_id"
+            )
+        requested = plant_forecast_interval(plant)
+        outlook = day_outlook(
             plant,
             target_date,
-            target_date,
-            now=copied_at,
-            forecast_id=forecast_id,
-            official_plan_read=official_plan_read,
+            copied_at,
+            resolution_minutes=requested,
+            chosen=chosen,
             replay=replay,
-        )[target_date]
-    except ValidationError:
-        chosen = Chosen(None, None)
-    issue = chosen.issue
-    if issue is None or (
-        issue.pk,
-        issue.plant_id,
-        issue.target_date,
-        issue.origin,
-        issue.status,
-    ) != (forecast_id, plant.pk, target_date, MethodIssueOrigin.LIVE, MethodIssueStatus.ISSUED):
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST, UNKNOWN_FORECAST, field="copied_figure.forecast_id"
         )
-    requested = plant_forecast_interval(plant)
-    outlook = day_outlook(
-        plant, target_date, copied_at, resolution_minutes=requested, chosen=chosen, replay=replay
-    )
-    _, stamp = _display_figure(chosen, outlook, requested, None)
-    if stamp != figure_stamp:
-        return CopiedProvenance(issue.pk)
-    known = chosen.known
-    revisions = {r.revision_id for r in (*known.stops, *(known.losses or ()), *known.orders)}
-    return CopiedProvenance(
-        issue.pk, chosen.version.pk if chosen.version else None, tuple(sorted(revisions))
-    )
+        _, stamp = _display_figure(chosen, outlook, requested, None)
+        if stamp != figure_stamp:
+            return CopiedProvenance(issue.pk)
+        known = chosen.known
+        revisions = {r.revision_id for r in (*known.stops, *(known.losses or ()), *known.orders)}
+        return CopiedProvenance(
+            issue.pk, chosen.version.pk if chosen.version else None, tuple(sorted(revisions))
+        )
 
 
 def _display_figure(

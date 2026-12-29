@@ -2460,8 +2460,7 @@ export interface components {
             /** Format: date-time */
             declared_filed_at: string | null;
             readonly recorded_by: string | null;
-            /** @default false */
-            copied_from_trial?: boolean;
+            copied_from_trial: boolean;
             hours: components["schemas"]["FiledHourOutput"][];
         };
         /**

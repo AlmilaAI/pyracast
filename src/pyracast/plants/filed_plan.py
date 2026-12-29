@@ -27,7 +27,6 @@ from pyracast.plants.models import (
     FiledPlanKind,
     Plant,
     PlantConfiguration,
-    PlantRegimeRow,
 )
 from pyracast.plants.plan_source import OfficialPlanRead, files_plan
 from pyracast.plants.plant_export import MAX_AHEAD_DAYS
@@ -81,6 +80,10 @@ class FiledPlanStatus:
     @property
     def revision(self) -> int:
         return self.latest.revision if self.latest else 0
+
+    @property
+    def copied_from_trial(self) -> bool:
+        return self.latest is not None and self.latest.copied_from_trial
 
     @property
     def total_mwh(self) -> Decimal | None:
@@ -144,33 +147,24 @@ def active_filed_plan_confirmations(
     )
 
 
-def _eligible(plant: Plant, day: date, now: datetime) -> PlantConfiguration:
-    configuration = plant.current_configuration
-    if configuration is None:
-        raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+def _check_eligibility(
+    plant: Plant, configuration: PlantConfiguration, day: date, now: datetime
+) -> None:
     last = plant_today(plant, now) + timedelta(days=MAX_AHEAD_DAYS)
     shown = last_shown_day(plant.region, now)
     if not EARLIEST_PRODUCTION_START <= day <= min(last, shown or last):
         raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
-    regime = (
-        PlantRegimeRow.objects.filter(
-            plant=plant,
-            regime=plant.regime_revisions.order_by("-revision").values("pk")[:1],
-            first_day__lte=day,
-        )
-        .order_by("-first_day")
-        .first()
-    )
-    if not files_plan(configuration.timezone, regime):
+    latest = plant.regime_revisions.order_by("-revision").first()
+    regime = latest.rows.filter(first_day__lte=day).last() if latest else None
+    if (latest and regime is None) or not files_plan(configuration.timezone, regime):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             gettext("This plant does not file a production plan for this day."),
             field="target_date",
         )
-    return configuration
 
 
-def _current(plant: Plant, day: date) -> FiledPlanStatus:
+def filed_plan_status(plant: Plant, day: date) -> FiledPlanStatus:
     latest = (
         FiledPlanConfirmation.objects.filter(
             plant=plant, target_date=day, filing_kind=FiledPlanKind.FIRST_KGUP
@@ -183,15 +177,10 @@ def _current(plant: Plant, day: date) -> FiledPlanStatus:
         tuple(
             FiledHour(row.starts_at, row.energy_mwh) for row in latest.hours.order_by("starts_at")
         )
-        if latest
+        if latest and latest.hour_count
         else ()
     )
     return FiledPlanStatus(day, latest, hours)
-
-
-def filed_plan_status(plant: Plant, day: date) -> FiledPlanStatus:
-    _eligible(plant, day, timezone.now())
-    return _current(plant, day)
 
 
 def _validated_hours(
@@ -223,7 +212,7 @@ def _validated_hours(
             ),
             field="hours",
         )
-    return hours
+    return tuple(FiledHour(h.starts_at, h.energy_mwh + Decimal(0)) for h in hours)
 
 
 def _digest(configuration: PlantConfiguration, hours: tuple[FiledHour, ...]) -> str:
@@ -236,12 +225,20 @@ def _digest(configuration: PlantConfiguration, hours: tuple[FiledHour, ...]) -> 
     return hashlib.sha256(content.encode()).hexdigest()
 
 
-def _outcome(current: FiledPlanStatus, expected: int | None, digest: str) -> Outcome:
+def _outcome(
+    current: FiledPlanStatus, expected: int | None, digest: str, declared_filed_at: datetime | None
+) -> Outcome:
     revision = current.revision
     if current.latest is None:
         if digest and expected in (None, 0):
             return "recorded"
     elif current.latest.content_sha256 == digest:
+        if (
+            expected == revision
+            and declared_filed_at is not None
+            and declared_filed_at != current.latest.declared_filed_at
+        ):
+            return "revised"
         if expected in (revision - 1, revision) or (digest and expected is None):
             return "unchanged"
     elif current.status == "retracted" and expected in (None, revision):
@@ -271,15 +268,18 @@ def record_filed_plan(
     plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
     plant.region = region
     now = timezone.now()
-    configuration = _eligible(plant, target_date, now)
+    configuration = plant.current_configuration
+    if configuration is None:
+        raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+    if declaration:
+        _check_eligibility(plant, configuration, target_date, now)
     hours = (
         _validated_hours(plant, configuration, target_date, declaration, now) if declaration else ()
     )
     digest = _digest(configuration, hours) if hours else ""
-    current = _current(plant, target_date)
-    outcome = _outcome(current, expected_revision, digest)
-    if outcome == "unchanged":
-        return FiledPlanStatus(target_date, current.latest, current.hours, outcome)
+    current = filed_plan_status(plant, target_date)
+    declared_filed_at = declaration.declared_filed_at if declaration else None
+    outcome = _outcome(current, expected_revision, digest, declared_filed_at)
     copied = declaration.copied if declaration else None
     provenance = CopiedProvenance()
     action = FiledPlanAction.ENTERED_VALUES if declaration else FiledPlanAction.RETRACTED
@@ -294,6 +294,8 @@ def record_filed_plan(
             official_plan_read=official_plan_read,
             replay=replay,
         )
+    if outcome == "unchanged":
+        return FiledPlanStatus(target_date, current.latest, current.hours, outcome)
     row = FiledPlanConfirmation.objects.create(
         plant=plant,
         configuration=configuration,
@@ -303,7 +305,7 @@ def record_filed_plan(
         action=action,
         measurement_basis=configuration.measurement_basis,
         plant_eic=configuration.eic,
-        declared_filed_at=declaration.declared_filed_at if declaration else None,
+        declared_filed_at=declared_filed_at,
         recorded_at=now,
         recorded_by=actor,
         hour_count=len(hours),

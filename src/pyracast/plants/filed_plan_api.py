@@ -12,7 +12,7 @@ from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import member_of
 from pyracast.api.errors import current_on_conflict
 from pyracast.api.parsers import DecimalJSONParser
-from pyracast.api.serializers import InputSerializer
+from pyracast.api.serializers import InputSerializer, SingleQueryValue
 from pyracast.errors import ErrorCode
 from pyracast.method_forecasts.other_figure import current_outage_figure
 from pyracast.plants.api import OFFICIAL_PLAN_READ, ScopedView
@@ -29,8 +29,12 @@ from pyracast.plants.models import FiledPlanAction, MeasurementBasis, Plant
 from pyracast.plants.serializers import AwareDateTime
 
 
+class SingleDate(SingleQueryValue, serializers.DateField):
+    pass
+
+
 class FiledPlanQuery(InputSerializer):
-    date = serializers.DateField()
+    date = SingleDate()
 
 
 class FiledHourInput(InputSerializer):
@@ -104,7 +108,7 @@ class FiledPlanStatusOutput(serializers.Serializer[FiledPlanStatus]):
         source="latest.declared_filed_at", allow_null=True
     )
     recorded_by = serializers.SerializerMethodField()
-    copied_from_trial = serializers.BooleanField(source="latest.copied_from_trial", default=False)
+    copied_from_trial = serializers.BooleanField()
     hours = FiledHourOutput(many=True)
 
     @staticmethod

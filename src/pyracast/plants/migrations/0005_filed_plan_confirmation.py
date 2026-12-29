@@ -140,13 +140,6 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="filedplanconfirmation",
             index=models.Index(
-                fields=["plant", "filing_kind", "target_date", "-revision"],
-                name="filedplanconfirmation_day_idx",
-            ),
-        ),
-        migrations.AddIndex(
-            model_name="filedplanconfirmation",
-            index=models.Index(
                 condition=models.Q(("available_at__isnull", True)),
                 fields=["plant", "id"],
                 name="filedplanconfirmation_wait_idx",
@@ -349,6 +342,12 @@ CREATE FUNCTION guard_filedplanconfirmation_immutable() RETURNS trigger LANGUAGE
                    AND to_jsonb(NEW) - 'available_at' = to_jsonb(OLD) - 'available_at' THEN
                     RETURN NEW;
                 END IF;
+                IF OLD.method_issue_id IS NOT NULL AND NEW.method_issue_id IS NULL
+                   AND NEW.method_issue_version_id IS NULL
+                   AND to_jsonb(NEW) - ARRAY['method_issue_id', 'method_issue_version_id']
+                     = to_jsonb(OLD) - ARRAY['method_issue_id', 'method_issue_version_id'] THEN
+                    RETURN NEW;
+                END IF;
                 RAISE EXCEPTION 'Filed plan confirmations are immutable' USING ERRCODE = '23514';
             END IF;
             IF NEW.supersedes_id IS NOT NULL AND NOT EXISTS (
@@ -361,7 +360,8 @@ CREATE FUNCTION guard_filedplanconfirmation_immutable() RETURNS trigger LANGUAGE
             END IF;
             IF NEW.method_issue_id IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM plants_methodissue i
-                WHERE i.id = NEW.method_issue_id AND i.target_date = NEW.target_date
+                WHERE i.id = NEW.method_issue_id AND i.plant_id = NEW.plant_id
+                  AND i.target_date = NEW.target_date
                   AND i.status = 'issued' AND i.origin = 'live'
             ) THEN
                 RAISE EXCEPTION 'Invalid filed plan forecast' USING ERRCODE = '23514';

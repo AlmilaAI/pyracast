@@ -281,7 +281,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "outages/<int:incident_id>/acknowledgements/": {"GET": NOT_FOUND},
     PLANT + "performance/": {"GET": OK},
     PLANT + "performance/export/": {"GET": OK},
-    PLANT + "filed-plan/": {"GET": (400, "configuration_unavailable"), "POST": INVALID},
+    PLANT + "filed-plan/": {"GET": OK, "POST": INVALID},
     PLANT + "filed-plan/retract/": {"POST": INVALID},
     PLANT + "production-plan/": {"POST": INVALID},
     PLANT + "production-source/": {"GET": OK},

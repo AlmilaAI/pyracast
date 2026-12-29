@@ -17,6 +17,7 @@ from pyracast.method_forecasts.weather_history_reconcile import (
     reconcile_weather_feeds,
     sweep_expired_weather_claims,
 )
+from pyracast.plants.filed_plan import reconcile_filed_plan_availability
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,7 @@ def _prune_when_quiet(now: datetime, admission: CycleAdmission | None) -> None:
 def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> PhaseOutcome:
     steps: tuple[tuple[str, Callable[[], object], bool], ...] = (
         ("weather_availability", reconcile_weather_availability, False),
+        ("filed_plan_availability", reconcile_filed_plan_availability, False),
         ("expired_weather_claims", sweep_expired_weather_claims, False),
         ("meter_publications", partial(reconcile_pending_meter_publications, now), True),
         ("completed_meter_jobs", partial(reconcile_completed_meter_jobs, now), True),
