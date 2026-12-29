@@ -24,7 +24,7 @@ import { workspaceStem } from "./identity";
 export type PlantHours = {
     name: string;
     displayUnits: DisplayUnits;
-    measurementBasis?: ExportBasis | null;
+    measurementBasis: ExportBasis | null;
     hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
     dayTotalMwh?: number | null;
     provisional?: boolean;
@@ -171,11 +171,14 @@ export function plantsForecastExport(
         plants.some((item) => item.measurementBasis === basis),
     );
     const hasUnknownBasis = plants.some(
-        (item) => item.measurementBasis == null,
+        (item) =>
+            item.measurementBasis !== "net_export" &&
+            item.measurementBasis !== "ac_generation",
     );
     const mixedBasis = knownBases.length > 1;
-    const uncertainBasis = knownBases.length > 0 && hasUnknownBasis;
-    const showPlantBasis = mixedBasis || uncertainBasis;
+    const uncertainBasis = hasUnknownBasis;
+    const showPlantBasis =
+        mixedBasis || (knownBases.length > 0 && hasUnknownBasis);
     const plantLabel = (item: PlantHours) =>
         showPlantBasis && item.measurementBasis
             ? { plant: item.name, basis: item.measurementBasis }

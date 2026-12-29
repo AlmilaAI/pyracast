@@ -138,7 +138,7 @@ export type SheetCell =
 
 export type ExportCell = SheetCell | ExportText;
 
-export type ExportBasis = "net_export" | "ac_generation";
+export type ExportBasis = components["schemas"]["MeasurementBasisEnum"];
 
 // A plant's name heads its column of energy; a mixed-basis file also names its meter point.
 export type ExportHeader =

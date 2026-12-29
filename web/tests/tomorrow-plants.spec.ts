@@ -860,3 +860,105 @@ test("mixed measurement bases stay separate in the all-plants download while kee
         "Inverter output · Total (MWh)": 4,
     });
 });
+
+test("a stale forecast whose basis changed does not adopt the plant's newer net_export basis", async ({
+    page,
+}) => {
+    const netSite = (id: number, name: string, configId: number): Site =>
+        site(id, name, {
+            plant: {
+                ...plant,
+                id: id + 10,
+                name,
+                current_configuration: {
+                    ...plant.current_configuration,
+                    id: configId,
+                    measurement_basis: "net_export",
+                },
+                parameters: {
+                    ...plant.parameters,
+                    measurement_basis: "net_export",
+                },
+            },
+        });
+    const sites = [netSite(11, "East", 31), netSite(12, "Roof", 42)];
+    const staleAcForecast = forecast([4], {
+        forecast_basis: null,
+        configuration_id: 41,
+        result: {
+            ...result([4]),
+            configuration: {
+                id: 41,
+                revision: 1,
+                dc_capacity_mw: 5,
+                export_limit_mw: null,
+                inverter_capacity_mw: 4,
+                measurement_basis: "ac_generation",
+            },
+        },
+    });
+    const replies = new Map<number, Reply>([
+        [11, forecast([6], { configuration_id: 31 })],
+        [12, staleAcForecast],
+    ]);
+    await serve(page, sites, replies);
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toHaveText("Tomorrow 6.00 MWh · 09:15");
+    await expect(line(page, "Roof")).toHaveText("Tomorrow 4.00 MWh · 09:15");
+    const saved = async () => {
+        const download = page.waitForEvent("download");
+        await page.getByRole("button", { name: FILE }).click();
+        return download;
+    };
+
+    // Case 1: forecast_basis is null, but result.configuration still records ac_generation.
+    const withResultConfig = await saved();
+    expect(await downloadedRows(withResultConfig)).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof · Inverter output (MWh)",
+            "Energy delivered to the grid · Total (MWh)",
+            "Inverter output · Total (MWh)",
+        ],
+        ["2026-11-11", "09:00", "10:00", 6, 4, 6, 4],
+    ]);
+    expect(await downloadedPairs(withResultConfig, "About")).toMatchObject({
+        "East · Energy delivered to the grid (MWh)": 6,
+        "Roof · Inverter output (MWh)": 4,
+        "Energy delivered to the grid · Total (MWh)": 6,
+        "Inverter output · Total (MWh)": 4,
+    });
+
+    // Case 2: forecast_basis and result.configuration are absent, and configuration_id differs from current_configuration.
+    replies.set(
+        12,
+        forecast([4], {
+            forecast_basis: null,
+            configuration_id: 41,
+            ...update("updated", "2026-11-10T12:00:00Z"),
+        }),
+    );
+    await page.clock.fastForward(3 * SETTLED_BEAT_MS);
+    await expect(line(page, "Roof")).toHaveText("Tomorrow 4.00 MWh · 15:00");
+    const withMismatchedId = await saved();
+    expect(await downloadedRows(withMismatchedId)).toEqual([
+        [
+            "Date",
+            "Start",
+            "End",
+            "East · Energy delivered to the grid (MWh)",
+            "Roof (MWh)",
+            "Total (MWh)",
+        ],
+        ["2026-11-11", "09:00", "10:00", 6, 4, null],
+    ]);
+    const mismatchedAbout = await downloadedPairs(withMismatchedId, "About");
+    expect(mismatchedAbout).not.toHaveProperty("All plants total (MWh)");
+    expect(mismatchedAbout).toMatchObject({
+        "East · Energy delivered to the grid (MWh)": 6,
+        "Roof (MWh)": 4,
+    });
+});

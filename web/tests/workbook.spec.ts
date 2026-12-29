@@ -193,16 +193,19 @@ for (const language of ["tr", "en"] as const) {
                 {
                     name: "Doğu",
                     displayUnits: defaultDisplayUnits,
+                    measurementBasis: "net_export",
                     hours: makeHours(1),
                 },
                 {
                     name: "Kuzey",
                     displayUnits: defaultDisplayUnits,
+                    measurementBasis: "net_export",
                     hours: makeHours(0.6),
                 },
                 {
                     name: "Çatı",
                     displayUnits: unlicensed800KwUnits,
+                    measurementBasis: "net_export",
                     hours: makeHours(0.05),
                 },
             ],
@@ -497,6 +500,7 @@ test("the writer handles an empty day, a 200-char plant name and 300 outages", a
                     {
                         name: longName,
                         displayUnits: defaultDisplayUnits,
+                        measurementBasis: "net_export",
                         hours: [
                             {
                                 start: "2026-08-06T05:00:00Z",

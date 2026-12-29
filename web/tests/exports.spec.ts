@@ -875,6 +875,7 @@ test("the file of all plants holds the hours in which one of them has sun, by th
             {
                 name: "Quarter",
                 displayUnits: roof.displayUnits,
+                measurementBasis: "net_export",
                 hours: forecastHours(
                     dayOf("2026-11-12", day, plant.timezone, {
                         minutes: 15,
@@ -885,6 +886,7 @@ test("the file of all plants holds the hours in which one of them has sun, by th
             {
                 name: "Hourly",
                 displayUnits: roof.displayUnits,
+                measurementBasis: "net_export",
                 hours: forecastHours(
                     dayOf("2026-11-12", day, plant.timezone, {
                         sun: ["2026-11-12T06:30:00Z", "2026-11-12T07:30:00Z"],
@@ -926,6 +928,7 @@ test("the file of all plants has no first or last hour that is 0 at every plant,
                 plants.map((hours, index) => ({
                     name: `Plant ${index}`,
                     displayUnits: plant.displayUnits,
+                    measurementBasis: "net_export" as const,
                     hours,
                 })),
                 "all-plants",
@@ -990,6 +993,7 @@ for (const [date, day, hours] of [
             [0, 1].map((index) => ({
                 name: `Plant ${index}`,
                 displayUnits: plant.displayUnits,
+                measurementBasis: "net_export" as const,
                 hours: forecast,
             })),
             "all-plants",
@@ -1167,12 +1171,14 @@ test("About keeps polar-night zero, customer time zones and exact all-plants tot
             {
                 name: "Doğu",
                 displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
                 hours: hour(10),
                 dayTotalMwh: 10.005,
             },
             {
                 name: "Çatı",
                 displayUnits: unlicensed800KwUnits,
+                measurementBasis: "net_export",
                 hours: hour(0.123),
                 dayTotalMwh: 0.123,
             },
@@ -1195,12 +1201,14 @@ test("About keeps polar-night zero, customer time zones and exact all-plants tot
             {
                 name: "Doğu",
                 displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
                 hours: hour(null, 0),
                 dayTotalMwh: null,
             },
             {
                 name: "Kuzey",
                 displayUnits: defaultDisplayUnits,
+                measurementBasis: "net_export",
                 hours: hour(2, 2),
                 dayTotalMwh: 2,
             },
@@ -1213,17 +1221,17 @@ test("About keeps polar-night zero, customer time zones and exact all-plants tot
     ]);
 });
 
-test("mixed measurement bases keep separate totals and never sum net_export with ac_generation", () => {
-    const hour = (energy: number | null, without = energy) => [
-        {
-            start: "2026-08-06T05:00:00Z",
-            end: "2026-08-06T06:00:00Z",
-            energy_mwh: energy,
-            without_outage_mwh: without,
-            sunlit: true,
-        },
-    ];
+const singleHour = (energy: number | null, without = energy) => [
+    {
+        start: "2026-08-06T05:00:00Z",
+        end: "2026-08-06T06:00:00Z",
+        energy_mwh: energy,
+        without_outage_mwh: without,
+        sunlit: true,
+    },
+];
 
+test("mixed measurement bases keep separate totals in EN and TR and never sum net_export with ac_generation", () => {
     const mixed = plantsForecastExport(
         plant,
         "2026-08-06",
@@ -1232,14 +1240,14 @@ test("mixed measurement bases keep separate totals and never sum net_export with
                 name: "East",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "net_export",
-                hours: hour(6),
+                hours: singleHour(6),
                 dayTotalMwh: 6,
             },
             {
                 name: "Roof",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "ac_generation",
-                hours: hour(4),
+                hours: singleHour(4),
                 dayTotalMwh: 4,
             },
         ],
@@ -1305,8 +1313,9 @@ test("mixed measurement bases keep separate totals and never sum net_export with
             { kind: "number", value: 4, decimals: 2 },
         ],
     ]);
+});
 
-    // Zero output in the second basis still keeps both bases separate.
+test("mixed measurement bases stay separate when one basis is zero", () => {
     const withZero = plantsForecastExport(
         plant,
         "2026-08-06",
@@ -1315,14 +1324,14 @@ test("mixed measurement bases keep separate totals and never sum net_export with
                 name: "East",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "net_export",
-                hours: hour(6),
+                hours: singleHour(6),
                 dayTotalMwh: 6,
             },
             {
                 name: "Roof",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "ac_generation",
-                hours: hour(0),
+                hours: singleHour(0),
                 dayTotalMwh: 0,
             },
         ],
@@ -1358,8 +1367,9 @@ test("mixed measurement bases keep separate totals and never sum net_export with
             { kind: "number", value: 0, decimals: 2 },
         ],
     ]);
+});
 
-    // Single-basis portfolios keep the single combined total column and About fact.
+test("single-basis portfolios keep the single combined total column and About fact", () => {
     for (const basis of ["net_export", "ac_generation"] as const) {
         const single = plantsForecastExport(
             plant,
@@ -1369,14 +1379,14 @@ test("mixed measurement bases keep separate totals and never sum net_export with
                     name: "East",
                     displayUnits: defaultDisplayUnits,
                     measurementBasis: basis,
-                    hours: hour(6),
+                    hours: singleHour(6),
                     dayTotalMwh: 6,
                 },
                 {
                     name: "West",
                     displayUnits: defaultDisplayUnits,
                     measurementBasis: basis,
-                    hours: hour(4),
+                    hours: singleHour(4),
                     dayTotalMwh: 4,
                 },
             ],
@@ -1395,9 +1405,9 @@ test("mixed measurement bases keep separate totals and never sum net_export with
             ],
         ]);
     }
+});
 
-    // A missing/suspended plant blanks only its own basis total while keeping its column;
-    // provisional and previous marks apply per basis total.
+test("in mixed-basis exports a suspended plant blanks only its own basis total and markers apply per basis", () => {
     const partialMixed = plantsForecastExport(
         plant,
         "2026-08-06",
@@ -1406,7 +1416,7 @@ test("mixed measurement bases keep separate totals and never sum net_export with
                 name: "Depot · provisional forecast",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "ac_generation",
-                hours: hour(3),
+                hours: singleHour(3),
                 dayTotalMwh: 3,
                 provisional: true,
             },
@@ -1414,14 +1424,14 @@ test("mixed measurement bases keep separate totals and never sum net_export with
                 name: "East",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "net_export",
-                hours: hour(6),
+                hours: singleHour(6),
                 dayTotalMwh: 6,
             },
             {
                 name: "Roof · previous forecast",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "ac_generation",
-                hours: hour(4),
+                hours: singleHour(4),
                 dayTotalMwh: 4,
                 previous: true,
             },
@@ -1469,9 +1479,10 @@ test("mixed measurement bases keep separate totals and never sum net_export with
             { kind: "number", value: 7, decimals: 2 },
         ],
     ]);
+});
 
-    // A plant with an unknown basis is never summed with a known-basis plant.
-    const unknownBasis = plantsForecastExport(
+test("unknown measurement bases are never summed with known bases or with each other", () => {
+    const knownAndUnknown = plantsForecastExport(
         plant,
         "2026-08-06",
         [
@@ -1479,20 +1490,20 @@ test("mixed measurement bases keep separate totals and never sum net_export with
                 name: "East",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "net_export",
-                hours: hour(6),
+                hours: singleHour(6),
                 dayTotalMwh: 6,
             },
             {
                 name: "Unconfigured",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: null,
-                hours: hour(4),
+                hours: singleHour(4),
                 dayTotalMwh: 4,
             },
         ],
         "all-plants",
     );
-    expect(lines(unknownBasis, "en")).toEqual([
+    expect(lines(knownAndUnknown, "en")).toEqual([
         [
             "Date",
             "Start",
@@ -1504,7 +1515,7 @@ test("mixed measurement bases keep separate totals and never sum net_export with
         ["2026-08-06", "08:00", "09:00", 6, 4, null],
     ]);
     expect(
-        readable(unknownBasis, fileTexts("en")).facts?.rows.slice(3),
+        readable(knownAndUnknown, fileTexts("en")).facts?.rows.slice(3),
     ).toEqual([
         [
             "East · Energy delivered to the grid (MWh)",
@@ -1512,6 +1523,44 @@ test("mixed measurement bases keep separate totals and never sum net_export with
         ],
         ["Unconfigured (MWh)", { kind: "number", value: 4, decimals: 2 }],
     ]);
+
+    for (const [firstBasis, secondBasis] of [
+        [null, null],
+        [null, undefined as unknown as null],
+        [undefined as unknown as null, undefined as unknown as null],
+    ] as const) {
+        const allUnknown = plantsForecastExport(
+            plant,
+            "2026-08-06",
+            [
+                {
+                    name: "East",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: firstBasis,
+                    hours: singleHour(6),
+                    dayTotalMwh: 6,
+                },
+                {
+                    name: "Roof",
+                    displayUnits: defaultDisplayUnits,
+                    measurementBasis: secondBasis,
+                    hours: singleHour(4),
+                    dayTotalMwh: 4,
+                },
+            ],
+            "all-plants",
+        );
+        expect(lines(allUnknown, "en")).toEqual([
+            ["Date", "Start", "End", "East (MWh)", "Roof (MWh)", "Total (MWh)"],
+            ["2026-08-06", "08:00", "09:00", 6, 4, null],
+        ]);
+        expect(
+            readable(allUnknown, fileTexts("en")).facts?.rows.slice(3),
+        ).toEqual([
+            ["East (MWh)", { kind: "number", value: 6, decimals: 2 }],
+            ["Roof (MWh)", { kind: "number", value: 4, decimals: 2 }],
+        ]);
+    }
 });
 
 test("both forecast downloads name unsafe and equal names apart in the file name", async () => {
