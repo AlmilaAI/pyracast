@@ -40,6 +40,7 @@ def test_price_rereads_and_packs_wait_until_the_day_after_final_notification(
     calendar = settlement_calendar(production_end)
     assert calendar == SettlementCalendar(first, final_due.replace(day=11), final_due, review_on)
     assert pack_guardrails.settlement_calendar(production_end) == calendar
+    assert pack_guardrails.is_settlement_workday(final_due) is True
 
 
 @pytest.mark.parametrize(
@@ -71,6 +72,7 @@ def test_official_holidays_distinguish_half_days_from_full_days(
 def test_extended_market_years_preserve_pack_refusals(year: int, review_day: int) -> None:
     assert newest_settled_month(date(year, 2, review_day - 1)) == date(year - 1, 12, 1)
     assert newest_settled_month(date(year, 2, review_day)) == date(year, 1, 1)
+    assert pack_guardrails.is_settlement_workday(date(year, 2, 15)) is None
     refusal = pack_guardrails.settlement_calendar(date(year, 1, 31))
     assert isinstance(refusal, PackRefusal)
     assert refusal.code == PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN

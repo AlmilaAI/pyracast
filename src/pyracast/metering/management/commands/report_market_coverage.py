@@ -12,12 +12,9 @@ from pyracast.metering.market_coverage import FIRST_MONTH, market_coverage
 
 def _month(value: str) -> date:
     try:
-        month = date.fromisoformat(f"{value}-01")
-        if month.strftime("%Y-%m") == value:
-            return month
+        return date.fromisoformat(f"{value}-01")
     except ValueError:
-        pass
-    raise CommandError("Specify each month as YYYY-MM.")
+        raise CommandError("Specify each month as YYYY-MM.") from None
 
 
 class Command(BaseCommand):
