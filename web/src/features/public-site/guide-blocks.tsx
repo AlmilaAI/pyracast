@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { Fragment, type ReactNode } from "react";
 import type { Block, Inline, SourceRef } from "@/lib/content/blocks";
 import {
@@ -275,18 +274,21 @@ export function GuideBlocks({
             case "image":
                 return (
                     <figure key={index} className={layout.media}>
-                        <Image
-                            src={`/content-media/${block.src}`}
-                            alt={withFigures(
-                                block.alt,
-                                ruleData,
-                                day,
-                                localData,
-                            )}
-                            width={block.width}
-                            height={block.height}
-                            unoptimized
-                        />
+                        <picture>
+                            <img
+                                src={`/content-media/${block.src}`}
+                                alt={withFigures(
+                                    block.alt,
+                                    ruleData,
+                                    day,
+                                    localData,
+                                )}
+                                width={block.width}
+                                height={block.height}
+                                loading="lazy"
+                                decoding="async"
+                            />
+                        </picture>
                         {block.caption && (
                             <figcaption>
                                 <FigureText text={block.caption} ctx={ctx} />

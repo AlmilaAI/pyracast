@@ -57,9 +57,10 @@ type Entries = {
     moment: Moment;
     plant: Plant;
 };
+type SavedHour = Pick<State, "moment" | "day2026" | "known2026">;
 export type State = Entries & {
     ready: ReadyPrices;
-    own: Moment | null;
+    own: SavedHour | null;
     day2026: string;
     known2026: MarketHour[] | null;
     read: Reading;
@@ -284,12 +285,15 @@ function withField(state: State, field: Field, value: string): State {
 }
 
 // Leaves the reader's own hour within reach when another one is shown.
-const show = (state: State, moment: Moment): State => ({
-    ...state,
-    moment,
-    own: state.moment.mine ? state.moment : state.own,
-    corrected: {},
-});
+function show(state: State, next: Moment | SavedHour): State {
+    const { moment, day2026, known2026 } = state;
+    return {
+        ...state,
+        ...("moment" in next ? next : { moment: next }),
+        own: moment.mine ? { moment, day2026, known2026 } : state.own,
+        corrected: {},
+    };
+}
 
 function moved(state: State, action: Action): State {
     const { moment } = state;
@@ -347,6 +351,7 @@ function moved(state: State, action: Action): State {
         case "direction":
             return {
                 ...state,
+                known2026: null,
                 moment: { ...moment, direction: action.direction, mine: true },
             };
         case "correct": {

@@ -247,6 +247,7 @@ test("a balancing group pays outside its limit and shows no total", async ({
         /20251018-19\.pdf$/,
     );
     await form(page).getByLabel("Tarih").fill("2027-01-01");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
     await field(page, "PTF (TL/MWh)").fill("2700");
     await field(page, "SMF (TL/MWh)").fill("3800");
     await expect(loss(page)).toHaveText(lira("2.058,40"));
@@ -741,6 +742,49 @@ test("2026 | 2027 toggle compares rules in place, shows live TL delta and keeps 
     await expect(page.getByRole("group", { name: "Mevzuat yılı" })).toHaveCount(
         0,
     );
+});
+
+test("changing direction in 2027 keeps the zero-price hour manual back in 2026", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await day(page, "20 Aralık fiyat 0 TL").click();
+    await settings(page);
+    const years = form(page).getByRole("group", { name: "Mevzuat yılı" });
+    const direction = form(page).getByLabel("Sistem yönü");
+    await expect(loss(page)).toHaveText(lira("206"));
+    await years.getByRole("button", { name: "2027" }).click();
+    await expect(direction).toHaveValue("surplus");
+    await direction.selectOption("deficit");
+    await years.getByRole("button", { name: "2026" }).click();
+    await expect(loss(page)).toHaveText(lira("212"));
+    await expect(direction).toHaveValue("deficit");
+    await expect(form(page)).toContainText("20 Aralık 2026 kuralları");
+
+    await years.getByRole("button", { name: "2027" }).click();
+    await day(page, "10 Aralık").click();
+    await expect(loss(page)).toHaveText(lira("1.884"));
+    await button(page, "Sizin saatiniz").click();
+    await years.getByRole("button", { name: "2026" }).click();
+    await expect(form(page)).toContainText("20 Aralık 2026 kuralları");
+    await expect(direction).toHaveValue("deficit");
+});
+
+test("equal prices give an unlicensed plant its KÜPST without a direction prompt", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    await field(page, "SMF (TL/MWh)").fill("2450");
+    const prompt = form(page).getByText(/sistem yönünü seçin/);
+    await expect(prompt).toBeVisible();
+    await form(page)
+        .getByLabel("Santral türü")
+        .selectOption("unlicensedTransmission");
+    await field(page, "Üretim (MWh)").fill("7");
+    await expect(cost(page)).toHaveText(lira("49"));
+    await expect(prompt).toHaveCount(0);
+    await expect(form(page)).toContainText(/PTF\s2\.450, SMF\s2\.450/);
 });
 
 test("dragging SMF below PTF changes the direction with settings closed", async ({
