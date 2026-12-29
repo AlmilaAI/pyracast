@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="644" viewBox="0 0 640 644" role="img" aria-labelledby="svg-title svg-desc">
+  <title id="svg-title">GES'te kar sonrası düşük üretimde sabah kontrol ve karar akışı</title>
+  <desc id="svg-desc">Kış sabahı düşük güneş üretimi görüldüğünde yarınki GÖP ve KGÜP kararını değiştirmeden önce izlenecek üç aşamalı akış. Birinci aşamada saha verisiyle inverter akımı, kamera görüntüsü ve şebeke kısıtı doğrulanır. İkinci aşamada sayaç sessizliği, arıza ya da şebeke kısıtı ve doğrulanmış kar veya sis nedenleri ayrılır. Üçüncü aşamada normal piyasa kapı saatlerine göre hareket edilir: G-1 12:30 GÖP kapanışı, G-1 15:30 KGÜP ve EAK bildirimi, teslimden 60 dakika önce GİP kapanışı ve talimat yoksa teslimden 30 dakika önce son KGÜP güncellemesi.</desc>
+
+  <defs>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#11696d" />
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#a16100" />
+    </marker>
+    <marker id="arrow-brick" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#a14032" />
+    </marker>
+    <style>
+      text { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }
+      .h-title { font-size: 19px; font-weight: 700; fill: #172f2a; }
+      .h-sub { font-size: 12.2px; fill: #465c57; }
+      .step-h { font-size: 15px; font-weight: 700; fill: #172f2a; }
+      .step-kicker { font-size: 13px; font-weight: 700; fill: #465c57; }
+      .step-light { font-size: 15px; font-weight: 700; fill: #f9f7f2; }
+      .pill-h { font-size: 12.8px; font-weight: 700; fill: #172f2a; }
+      .pill-b { font-size: 11.5px; fill: #465c57; }
+      .card-h { font-size: 13.5px; font-weight: 700; }
+      .card-b { font-size: 12px; fill: #2d443f; }
+      .card-em { font-size: 11.8px; font-weight: 700; }
+      .gate-t { font-size: 14px; font-weight: 700; fill: #ffd27d; }
+      .gate-h { font-size: 12.2px; font-weight: 700; fill: #f9f7f2; }
+      .gate-b { font-size: 11px; fill: #d7e7e4; }
+      .foot { font-size: 11.5px; fill: #465c57; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="638" height="642" rx="14" fill="#fafbf8" stroke="#d8dccf" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="24" y="34" class="h-title">Kar sonrası düşük üretimde sabah karar akışı</text>
+  <text x="24" y="54" class="h-sub">Normal piyasa takvimi · G = teslim günü · S = teslim saati · Önce nedeni ayır, sonra kapıya git</text>
+
+  <!-- Step 1: Site Verification -->
+  <rect x="24" y="72" width="592" height="122" rx="12" fill="#ffffff" stroke="#11696d" stroke-width="1.8" />
+  <rect x="24" y="72" width="8" height="122" rx="4" fill="#11696d" />
+  <text x="44" y="98" class="step-h">1. Önce saha verisini doğrula (dış portal sıfırına tek başına güvenme)</text>
+
+  <rect x="44" y="112" width="176" height="68" rx="8" fill="#f1f6f5" stroke="#c8dcda" stroke-width="1" />
+  <text x="56" y="133" class="pill-h">İnverter ve köşk akımı</text>
+  <text x="56" y="151" class="pill-b">Santral gerçekten duruk mu,</text>
+  <text x="56" y="167" class="pill-b">yoksa sayaç mı sessiz?</text>
+
+  <rect x="232" y="112" width="176" height="68" rx="8" fill="#f1f6f5" stroke="#c8dcda" stroke-width="1" />
+  <text x="244" y="133" class="pill-h">Kamera ve saha gözü</text>
+  <text x="244" y="151" class="pill-b">Panelde kar/don mu var,</text>
+  <text x="244" y="167" class="pill-b">yoksa yoğun sis mi çöktü?</text>
+
+  <rect x="420" y="112" width="182" height="68" rx="8" fill="#f1f6f5" stroke="#c8dcda" stroke-width="1" />
+  <text x="432" y="133" class="pill-h">YAT veya dağıtım kısıtı</text>
+  <text x="432" y="151" class="pill-b">Bağlantıda geçici MW sınırı</text>
+  <text x="432" y="167" class="pill-b">veya kesici açması var mı?</text>
+
+  <!-- Step 2 kicker + Branch arrows 1 -> 2 -->
+  <text x="24" y="217" class="step-kicker">2. Doğrulanan nedene göre yolu ayır</text>
+  <line x1="118" y1="224" x2="118" y2="254" stroke="#a16100" stroke-width="2.2" marker-end="url(#arrow-amber)" />
+  <line x1="320" y1="224" x2="320" y2="254" stroke="#a14032" stroke-width="2.2" marker-end="url(#arrow-brick)" />
+  <line x1="522" y1="224" x2="522" y2="254" stroke="#11696d" stroke-width="2.2" marker-end="url(#arrow-teal)" />
+
+  <!-- Step 2: Three cause cards -->
+  <!-- Card A: Meter silence -->
+  <rect x="24" y="260" width="188" height="176" rx="12" fill="#fffaf0" stroke="#a16100" stroke-width="1.6" />
+  <rect x="24" y="260" width="188" height="34" rx="12" fill="#fae8c8" />
+  <rect x="24" y="282" width="188" height="12" fill="#fae8c8" />
+  <text x="118" y="282" text-anchor="middle" class="card-h" fill="#854f00">Sayaç / geçici sıfır</text>
+  <text x="36" y="316" class="card-b">• İnverter üretiyor ama</text>
+  <text x="44" y="333" class="card-b">portal sıfır gösteriyor.</text>
+  <text x="36" y="355" class="card-b">• Yarınki teklifi ve planı</text>
+  <text x="44" y="372" class="card-b">buna bakıp kesme.</text>
+  <text x="36" y="398" class="card-em" fill="#854f00">→ Yanlış sıfırı kaydet,</text>
+  <text x="44" y="415" class="card-em" fill="#854f00">eğitimden ayır.</text>
+
+  <!-- Card B: Fault or Grid Limit -->
+  <rect x="226" y="260" width="188" height="176" rx="12" fill="#fff6f4" stroke="#a14032" stroke-width="1.6" />
+  <rect x="226" y="260" width="188" height="34" rx="12" fill="#f7ddd8" />
+  <rect x="226" y="282" width="188" height="12" fill="#f7ddd8" />
+  <text x="320" y="282" text-anchor="middle" class="card-h" fill="#8c392c">Arıza veya şebeke kısıtı</text>
+  <text x="238" y="316" class="card-b">• İnverter/dizi kapalı ya da</text>
+  <text x="246" y="333" class="card-b">bağlantı sınırı aktif.</text>
+  <text x="238" y="355" class="card-b">• Kalan MW ve tahmini</text>
+  <text x="246" y="372" class="card-b">dönüş saatini netleştir.</text>
+  <text x="238" y="398" class="card-em" fill="#8c392c">→ Toplayıcıya derhâl,</text>
+  <text x="246" y="415" class="card-em" fill="#8c392c">DBP'ye 1 saat (2027).</text>
+
+  <!-- Card C: Verified Snow or Fog -->
+  <rect x="428" y="260" width="188" height="176" rx="12" fill="#ffffff" stroke="#11696d" stroke-width="1.6" />
+  <rect x="428" y="260" width="188" height="34" rx="12" fill="#e6f0ee" />
+  <rect x="428" y="282" width="188" height="12" fill="#e6f0ee" />
+  <text x="522" y="282" text-anchor="middle" class="card-h" fill="#11696d">Doğrulanmış kar / sis</text>
+  <text x="440" y="316" class="card-b">• Örtü oranını, eğimi ve</text>
+  <text x="448" y="333" class="card-b">temizlik planını gör.</text>
+  <text x="440" y="355" class="card-b">• Yarın 0 °C üstü, güneş</text>
+  <text x="448" y="372" class="card-b">veya rüzgâr var mı bak.</text>
+  <text x="440" y="398" class="card-em" fill="#11696d">→ Kör kesinti yapma,</text>
+  <text x="448" y="415" class="card-em" fill="#11696d">kapı saatinde güncelle.</text>
+
+  <!-- Converging arrows 2 -> 3 -->
+  <line x1="118" y1="436" x2="118" y2="468" stroke="#11696d" stroke-width="2" marker-end="url(#arrow-teal)" />
+  <line x1="320" y1="436" x2="320" y2="468" stroke="#11696d" stroke-width="2" marker-end="url(#arrow-teal)" />
+  <line x1="522" y1="436" x2="522" y2="468" stroke="#11696d" stroke-width="2" marker-end="url(#arrow-teal)" />
+
+  <!-- Step 3: Market Gates -->
+  <rect x="24" y="474" width="592" height="130" rx="12" fill="#0f3d3e" />
+  <text x="42" y="500" class="step-light">3. Satış ve plan kararını kendi kapısında ayrı ver</text>
+
+  <!-- 4 gate boxes inside dark teal container -->
+  <rect x="42" y="514" width="132" height="76" rx="8" fill="#185152" stroke="#2f7072" stroke-width="1" />
+  <text x="53" y="536" class="gate-t">G−1 12:30</text>
+  <text x="53" y="555" class="gate-h">GÖP kapanışı</text>
+  <text x="53" y="572" class="gate-b">Satış teklifi</text>
+
+  <rect x="184" y="514" width="132" height="76" rx="8" fill="#185152" stroke="#2f7072" stroke-width="1" />
+  <text x="195" y="536" class="gate-t">G−1 15:30</text>
+  <text x="195" y="555" class="gate-h">KGÜP ve EAK</text>
+  <text x="195" y="572" class="gate-b">İlk plan (BYTM: 14:30)</text>
+
+  <rect x="326" y="514" width="132" height="76" rx="8" fill="#185152" stroke="#2f7072" stroke-width="1" />
+  <text x="337" y="536" class="gate-t">S−60 dk</text>
+  <text x="337" y="555" class="gate-h">GİP kapanışı</text>
+  <text x="337" y="572" class="gate-b">Son satış düzeltmesi</text>
+
+  <rect x="468" y="514" width="132" height="76" rx="8" fill="#185152" stroke="#2f7072" stroke-width="1" />
+  <text x="479" y="536" class="gate-t">S−30 dk</text>
+  <text x="479" y="555" class="gate-h">Son KGÜP</text>
+  <text x="479" y="572" class="gate-b">Talimat/kısıt yoksa</text>
+
+  <!-- Footnote -->
+  <text x="24" y="626" class="foot">Satış ve planın hesabı ayrıdır: KGÜP'ü düşürmek satış açığını kapatmaz, yalnız KÜPST hesabını etkiler.</text>
+</svg>
