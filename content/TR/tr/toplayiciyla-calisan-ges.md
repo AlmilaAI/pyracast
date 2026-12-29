@@ -233,7 +233,7 @@ Arıza bilgisi dâhilî bilgiyse açıklanmadan önce kullanılamaz. Bu bilgiyle
 
 2027'de açıklama ihlalinin üst sınırı **{rule:dbp.fine.disclosure@2027-01-01}** olur. Suistimale katılan gerçek kişiler için de sınır aynıdır. Tüzel kişi suistimalinde üst sınır **{rule:dbp.fine.abuseCompany@2027-01-01}**'dir. İhlalden kazanç veya zarar doğmuşsa ceza bunun iki katından az olamaz.
 
-EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, yani cezayı geri isteme hakkı bulunabilir. Bu maddenin sınırlarını imzadan önce okuyun. Bildirim akışını [KGÜP rehberindeki](/tr/rehber/kgup/#dbp) takvimle kurun.
+EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, yani cezayı geri isteme hakkı bulunabilir. Bu maddenin sınırlarını imzadan önce okuyun. Bildirim akışını [KGÜP rehberindeki](/tr/rehber/kgup/#dbp) takvimle kurun. Arıza anında hangi saatlerin açık kaldığını ve DBP bildirim sınırını [arıza etkisi simülatöründe](/tr/hesapla/ariza/) görebilirsiniz.
 
 {% source doc="transparencyRegulation" article="madde 4/1 (c), 7/1–6, 8 ve 13/1–3" /%}
 {% source doc="dbpMinimumDataDecision" article="bent 3–4, 6 ve ek liste, sıra 1–3, 8 ve 17" /%}
