@@ -331,6 +331,12 @@ def test_every_share_gives_the_hourly_chain_with_one_clear_sky_per_array() -> No
     assert planes.call_count == 4
     assert effective.call_count == 4 * (28 + 1)
 
+    with patch.object(irradiance, "mount_plane", wraps=irradiance.mount_plane) as reused_planes:
+        table_again, clear_again = _Recent(record, 0).power_by_share(days, sky, direct)
+    assert reused_planes.call_count == 0
+    np.testing.assert_array_equal(table_again, table)
+    np.testing.assert_array_equal(clear_again, clear)
+
 
 def test_one_forecast_computes_no_position_of_the_sun_twice(
     inputs: MethodInput, centre: CentreWeather, monkeypatch: pytest.MonkeyPatch
@@ -390,18 +396,30 @@ def test_days_that_only_one_source_holds_keep_their_own_sky(
     record: BaseRecord, centre: CentreWeather
 ) -> None:
     gap = TOMORROW - 9 * DAY
-    uneven = replace(centre, ensemble={d: run for d, run in centre.ensemble.items() if d != gap})
-    days = np.array(sorted(uneven.ensemble), "datetime64[s]")
+    other_gap = TOMORROW - 4 * DAY
+    uneven = replace(
+        centre,
+        ensemble={d: run for d, run in centre.ensemble.items() if d != gap},
+        met_office={d: run for d, run in centre.met_office.items() if d != other_gap},
+        weathernext={TOMORROW: invented.weathernext_light(SITE, TOMORROW, 0.5)},
+    )
+    index = record.world.days.index(TOMORROW)
+    direct_share = centre_net(V6_FIT).direct_share
 
-    shared = CentreBase(
-        record,
-        uneven,
-        centre_net(V6_FIT).direct_share,
-        record.world.days.index(TOMORROW),
-    )._sky_on(days)
+    with patch.object(HourSky, "over", wraps=HourSky.over) as skies:
+        first_base = CentreBase(record, uneven, direct_share, index)
+        for held in (uneven.ensemble, uneven.met_office, uneven.weathernext):
+            days = np.array(sorted(held), "datetime64[s]")
+            shared = first_base._sky_on(days)
+            for name, values in vars(HourSky.over(SITE, days)).items():
+                np.testing.assert_array_equal(getattr(shared, name), values, err_msg=name)
+        before_reuse = skies.call_count
+        second_base = CentreBase(record, uneven, direct_share, index)
+        repeat = second_base._sky_on(np.array([TOMORROW], "datetime64[s]"))
+        assert skies.call_count == before_reuse
 
-    for name, values in vars(HourSky.over(SITE, days)).items():
-        np.testing.assert_array_equal(getattr(shared, name), values, err_msg=name)
+    for name, values in vars(HourSky.over(SITE, np.array([TOMORROW], "datetime64[s]"))).items():
+        np.testing.assert_array_equal(getattr(repeat, name), values, err_msg=name)
 
 
 # --- light ----------------------------------------------------------------------------------------

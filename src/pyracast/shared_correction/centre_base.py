@@ -1,13 +1,16 @@
 """The base of a plant with the weather centres' runs beside the weather models."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 from functools import cached_property
-from typing import cast
+from threading import Lock
+from typing import Any, cast
+from weakref import WeakKeyDictionary
 
 import numpy as np
+import numpy.typing as npt
 
 from pyracast.forecast_method import chain
 from pyracast.forecast_method.contract import (
@@ -16,6 +19,7 @@ from pyracast.forecast_method.contract import (
     FloatArray,
     HourlyWeather,
     Member,
+    Site,
     TimeArray,
 )
 from pyracast.forecast_method.open_blend import World, layouts_in_service
@@ -27,6 +31,7 @@ from .centre_light import (
     CentreWeather,
     HourLight,
     HourSky,
+    MetOfficeLight,
     ensemble_shares,
     hours_of,
     light_of_share,
@@ -46,8 +51,235 @@ class CentreModel(StrEnum):
 
 # The version learnt from members read off these steps.
 _SHARES = np.linspace(0, MOST_CLEAR_SHARE, 28)
+_SHARES.flags.writeable = False
 # The method's functions only use a model as a key.
 ENSEMBLE, MET_OFFICE, WEATHERNEXT = (cast(Member, model) for model in CentreModel)
+
+type _Air = tuple[FloatArray, FloatArray]
+type _RecentSlot = tuple[int, World, slice, _Air, chain.ArrayPower]
+type _ArrayKey = tuple[str, tuple[int, ...], bytes]
+type _ShareKey = tuple[int, bytes, str, tuple[int, ...], bytes]
+type _MetOfficeDayKey = tuple[_ArrayKey, _ArrayKey, bool]
+type _MetOfficeKey = tuple[int, bytes, Site, tuple[_MetOfficeDayKey, ...]]
+
+
+def _freeze(*arrays: npt.NDArray[Any]) -> None:
+    for array in arrays:
+        array.flags.writeable = False
+
+
+def _snapshot[T: np.generic](values: npt.NDArray[T]) -> npt.NDArray[T]:
+    """An independent C-contiguous read-only array when `values` or its base can still change."""
+    root: npt.NDArray[Any] = values
+    while isinstance(root.base, np.ndarray):
+        root = root.base
+    if not root.flags.writeable and values.flags.c_contiguous:
+        return values
+    copied: npt.NDArray[T] = np.array(values, order="C", copy=True)
+    copied.flags.writeable = False
+    return copied
+
+
+def _array_key(values: npt.NDArray[Any]) -> _ArrayKey:
+    return values.dtype.str, values.shape, values.tobytes()
+
+
+def _freeze_recent(world: World, air: _Air, arrays: chain.ArrayPower) -> None:
+    pos = arrays.sky.position
+    _freeze(
+        world.starts,
+        world.day_index,
+        world.daylight,
+        world.mid_elevation,
+        world.dc_mw,
+        world.cap_mw,
+        world.meter_mwh,
+        *air,
+        pos.zenith,
+        pos.azimuth,
+        pos.apparent_zenith,
+        pos.apparent_elevation,
+        pos.shape_zenith,
+        arrays.sky.extra,
+        arrays.sky.clear.ghi,
+        arrays.sky.clear.dni,
+        arrays.sky.clear.dhi,
+        arrays.sky.shaped.ghi,
+        arrays.sky.shaped.dni,
+        arrays.sky.shaped.dhi,
+    )
+    for span in arrays.spans:
+        weather = span.weather
+        _freeze(
+            weather.starts,
+            weather.ghi,
+            weather.dni,
+            weather.dhi,
+            weather.temperature_c,
+            weather.wind_ms,
+            span.extra,
+        )
+        for active, plane in span.arrays:
+            _freeze(
+                active.dc_mw,
+                plane.tilt,
+                plane.azimuth,
+                plane.aoi,
+                plane.projection,
+                plane.zenith,
+                plane.airmass,
+                plane.zenith_rad,
+                plane.zenith_term,
+                plane.horizontal,
+                plane.cos_tilt,
+                plane.sin_tilt,
+                plane.beam_iam,
+            )
+
+
+def _filled_air(
+    weather: Mapping[Member, HourlyWeather],
+    field: Callable[[HourlyWeather], FloatArray],
+    hours: slice,
+) -> FloatArray:
+    """ECMWF's single run where finite, else the mean of the available weather models."""
+    values = {member: field(run) for member, run in weather.items()}
+    every = np.stack(list(values.values()))
+    known = np.isfinite(every).sum(axis=0)
+    mean = np.divide(
+        np.nansum(every, axis=0), known, out=np.full(len(known), np.nan), where=known > 0
+    )
+    own = values.get(Member.IFS025, mean)
+    whole: FloatArray = np.where(np.isfinite(own), own, mean)
+    return whole[hours].copy()
+
+
+def _build_recent(record: BaseRecord, first: int) -> _RecentSlot:
+    whole = record.world
+    spanned = _span(whole, {}, first, len(whole.days) - 1)[0]
+    world = replace(
+        spanned,
+        starts=spanned.starts.copy(),
+        daylight=spanned.daylight.copy(),
+        mid_elevation=spanned.mid_elevation.copy(),
+        dc_mw=spanned.dc_mw.copy(),
+        cap_mw=spanned.cap_mw.copy(),
+        meter_mwh=spanned.meter_mwh.copy(),
+    )
+    hours = slice(len(whole.starts) - len(world.starts), len(whole.starts))
+    air = (
+        _filled_air(record.weather, lambda run: run.temperature_c, hours),
+        _filled_air(record.weather, lambda run: run.wind_ms, hours),
+    )
+    dark = np.zeros(len(air[0]))
+    _freeze(dark)
+    weather = HourlyWeather(world.starts, dark, dark, dark, *air)
+    sky = chain.hour_sky(record.site, weather, record.sun_path.over(hours))
+    arrays = chain.ArrayPower.under(layouts_in_service(world, record.layouts), sky, weather)
+    _freeze_recent(world, air, arrays)
+    return first, world, hours, air, arrays
+
+
+@dataclass(slots=True, weakref_slot=True)
+class _RecordPhysics:
+    # Scoped to one immutable `BaseRecord` instance; holds no reference to `BaseRecord` or
+    # `_Recent` so `WeakKeyDictionary` never forms a cycle.
+    recent: _RecentSlot | None = None
+    sky: tuple[bytes, HourSky] | None = None
+    power_by_share: tuple[_ShareKey, tuple[FloatArray, FloatArray]] | None = None
+    met_office: tuple[_MetOfficeKey, ChainMatrices] | None = None
+
+    def recent_at(self, record: BaseRecord, first: int) -> _RecentSlot:
+        with _PHYSICS_LOCK:
+            cached = self.recent
+        if cached is not None and cached[0] == first:
+            return cached
+        built = _build_recent(record, first)
+        with _PHYSICS_LOCK:
+            self.recent = built
+        return built
+
+    def sky_at(self, record: BaseRecord, days: TimeArray) -> HourSky:
+        key = days.tobytes()
+        with _PHYSICS_LOCK:
+            cached = self.sky
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        sky = HourSky.over(record.site, days, record.sun_path_at(hours_of(days)))
+        _freeze(sky.clear, sky.above_air, sky.sine)
+        with _PHYSICS_LOCK:
+            self.sky = (key, sky)
+        return sky
+
+    def power_by_share_at(
+        self,
+        first: int,
+        days: TimeArray,
+        direct_share: FloatArray,
+        compute: Callable[[FloatArray], tuple[FloatArray, FloatArray]],
+    ) -> tuple[FloatArray, FloatArray]:
+        frozen_share = _snapshot(direct_share)
+        key: _ShareKey = (
+            first,
+            days.tobytes(),
+            frozen_share.dtype.str,
+            frozen_share.shape,
+            frozen_share.tobytes(),
+        )
+        with _PHYSICS_LOCK:
+            cached = self.power_by_share
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        table, clear = compute(frozen_share)
+        _freeze(table, clear)
+        result = (table, clear)
+        with _PHYSICS_LOCK:
+            self.power_by_share = (key, result)
+        return result
+
+    def met_office_at(
+        self,
+        first: int,
+        site: Site,
+        days: TimeArray,
+        held: Sequence[MetOfficeLight],
+        compute: Callable[[list[MetOfficeLight]], ChainMatrices],
+    ) -> ChainMatrices:
+        frozen_held = [
+            MetOfficeLight(_snapshot(item.total), _snapshot(item.direct), bool(item.at_the_stamp))
+            for item in held
+        ]
+        key: _MetOfficeKey = (
+            first,
+            days.tobytes(),
+            site,
+            tuple(
+                (_array_key(item.total), _array_key(item.direct), item.at_the_stamp)
+                for item in frozen_held
+            ),
+        )
+        with _PHYSICS_LOCK:
+            cached = self.met_office
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        matrices = compute(frozen_held)
+        _freeze(matrices.power_mw, matrices.clear_mw)
+        with _PHYSICS_LOCK:
+            self.met_office = (key, matrices)
+        return matrices
+
+
+_PHYSICS_LOCK = Lock()
+_RECORD_PHYSICS: WeakKeyDictionary[BaseRecord, _RecordPhysics] = WeakKeyDictionary()
+
+
+def _physics_of(record: BaseRecord) -> _RecordPhysics:
+    with _PHYSICS_LOCK:
+        physics = _RECORD_PHYSICS.get(record)
+        if physics is None:
+            physics = _RecordPhysics()
+            _RECORD_PHYSICS[record] = physics
+        return physics
 
 
 @dataclass(frozen=True)
@@ -58,44 +290,24 @@ class _Recent:
     first: int
 
     @cached_property
+    def _state(self) -> _RecentSlot:
+        return _physics_of(self.record).recent_at(self.record, self.first)
+
+    @property
     def world(self) -> World:
-        whole = self.record.world
-        return _span(whole, {}, self.first, len(whole.days) - 1)[0]
+        return self._state[1]
 
-    @cached_property
+    @property
     def _hours(self) -> slice:
-        whole = self.record.world.starts
-        return slice(len(whole) - len(self.world.starts), len(whole))
+        return self._state[2]
 
-    @cached_property
-    def _air(self) -> tuple[FloatArray, FloatArray]:
-        """Temperature and wind of ECMWF's single run, of the other models where it has none."""
-        weather = self.record.weather
+    @property
+    def _air(self) -> _Air:
+        return self._state[3]
 
-        def filled(values: Mapping[Member, FloatArray]) -> FloatArray:
-            every = np.stack(list(values.values()))
-            known = np.isfinite(every).sum(axis=0)
-            mean = np.divide(
-                np.nansum(every, axis=0), known, out=np.full(len(known), np.nan), where=known > 0
-            )
-            own = values.get(Member.IFS025, mean)
-            whole: FloatArray = np.where(np.isfinite(own), own, mean)
-            return whole[self._hours]
-
-        return (
-            filled({member: run.temperature_c for member, run in weather.items()}),
-            filled({member: run.wind_ms for member, run in weather.items()}),
-        )
-
-    @cached_property
+    @property
     def _arrays(self) -> chain.ArrayPower:
-        temperature, wind = self._air
-        dark = np.zeros(len(temperature))
-        weather = HourlyWeather(self.world.starts, dark, dark, dark, temperature, wind)
-        sky = chain.hour_sky(self.record.site, weather, self.record.sun_path.over(self._hours))
-        return chain.ArrayPower.under(
-            layouts_in_service(self.world, self.record.layouts), sky, weather
-        )
+        return self._state[4]
 
     def placed(self, days: TimeArray, values: FloatArray) -> FloatArray:
         """Values of whole UTC days at the hours of `world`, NaN on the other days."""
@@ -191,27 +403,39 @@ class CentreBase:
         centre = self._centre
         return {**centre.ensemble, **centre.met_office, **centre.weathernext}
 
-    @cached_property
-    def _recent(self) -> _Recent:
+    @property
+    def _first_day(self) -> int:
         world = self._record.world
         first = min(self._held_days, default=world.days[-1])
-        return _Recent(self._record, max((first - world.days[0]).days, 0))
+        return max((first - world.days[0]).days, 0)
+
+    @cached_property
+    def _recent(self) -> _Recent:
+        return _Recent(self._record, self._first_day)
 
     @cached_property
     def _sky(self) -> tuple[TimeArray, HourSky]:
         days = _utc_days(self._held_days)
-        return days, HourSky.over(self._record.site, days, self._record.sun_path_at(hours_of(days)))
+        _freeze(days)
+        return days, _physics_of(self._record).sky_at(self._record, days)
 
     def _sky_on(self, days: TimeArray) -> HourSky:
         every_day, sky = self._sky
         hours = np.isin(every_day, days).repeat(DAY_HOURS)
-        return HourSky(sky.clear[hours], sky.above_air[hours], sky.sine[hours])
+        sliced = HourSky(sky.clear[hours], sky.above_air[hours], sky.sine[hours])
+        _freeze(sliced.clear, sliced.above_air, sliced.sine)
+        return sliced
 
     @cached_property
     def _power_by_share(self) -> tuple[FloatArray, FloatArray]:
         """On the days of the sources whose light is read off as a share of the clear sky."""
         days = _utc_days({**self._centre.ensemble, **self._centre.weathernext})
-        return self._recent.power_by_share(days, self._sky_on(days), self._direct_share)
+        return _physics_of(self._record).power_by_share_at(
+            self._first_day,
+            days,
+            self._direct_share,
+            lambda share: self._recent.power_by_share(days, self._sky_on(days), share),
+        )
 
     def _mean_power(self, days: TimeArray, shares: FloatArray) -> ChainMatrices | None:
         """The mean power of the runs in `shares`, each at the level of ECMWF's single run and cut
@@ -268,9 +492,19 @@ class CentreBase:
         held = self._centre.met_office
         if not held:
             return None
-        recent, days = self._recent, _utc_days(held)
-        sky = self._sky_on(days)
-        light = met_office_light(self._record.site, days, [held[day] for day in sorted(held)], sky)
+        days = _utc_days(held)
+        ordered = [held[day] for day in sorted(held)]
+        return _physics_of(self._record).met_office_at(
+            self._first_day,
+            self._record.site,
+            days,
+            ordered,
+            lambda snapshot: self._compute_met_office(days, snapshot),
+        )
+
+    def _compute_met_office(self, days: TimeArray, ordered: list[MetOfficeLight]) -> ChainMatrices:
+        recent, sky = self._recent, self._sky_on(days)
+        light = met_office_light(self._record.site, days, ordered, sky)
         power = recent.power(days, light, sky)
         return ChainMatrices(recent.on_record(power.power_mw), recent.on_record(power.clear_mw))
 
