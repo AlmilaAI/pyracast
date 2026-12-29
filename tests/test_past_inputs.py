@@ -299,18 +299,14 @@ def test_only_effective_timezone_settings_change_the_build(
 def test_build_fails_closed_when_entry_or_settings_are_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from django.conf import settings
-    from django.core.exceptions import ImproperlyConfigured
+    from django.conf import LazySettings, settings
 
     monkeypatch.setattr(past_build, "_ENTRIES", (*past_build._ENTRIES, "method_forecasts/nope.py"))
     assert past_build.known_build() == b""
     monkeypatch.undo()
 
-    class Unconfigured:
-        def __getattr__(self, name: str) -> object:
-            raise ImproperlyConfigured(name)
-
-    monkeypatch.setattr(past_build, "settings", Unconfigured())
+    monkeypatch.delenv("DJANGO_SETTINGS_MODULE", raising=False)
+    monkeypatch.setattr(past_build, "settings", LazySettings())
     assert past_build.known_build() == b""
     monkeypatch.undo()
 
