@@ -43,12 +43,6 @@ export function emptyDraft(existing?: Site): RegistrationDraft {
     };
 }
 
-export function mapLinkUrl(latitude: number, longitude: number): string {
-    const lat = canonicalCoordinate(latitude);
-    const lon = canonicalCoordinate(longitude);
-    return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=16/${lat}/${lon}`;
-}
-
 export function draftFromRegisteredPlant(
     plant: RegisteredPlantHit,
     locale: string,

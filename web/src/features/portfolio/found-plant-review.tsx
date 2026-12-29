@@ -5,9 +5,9 @@ import { useFormat } from "@/lib/format/use-format";
 import { useLabel } from "@/ui/vocabulary";
 import { decimalValue } from "./decimal";
 import { normalizeEic } from "@/lib/eic";
+import { MapLink } from "./coordinate-field";
 import { FoundPlantAssumptions } from "./found-plant-assumptions";
 import { ExchangeConsentNotice } from "./found-plant-consent";
-import { mapLinkUrl } from "./found-plant-draft";
 import {
     FoundInlineEditor,
     type FoundEditorHandlers,
@@ -27,7 +27,7 @@ import type {
     ReviewCorrections,
 } from "./registration-draft";
 import type { PreviewState } from "./registration-state";
-import { coordinateValue } from "./site-location";
+import { coordinateMapUrl } from "./site-location";
 import styles from "./found-plant-review.module.css";
 
 type FoundPlantReviewProps = {
@@ -134,12 +134,7 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
             : base;
     };
 
-    const latNum = coordinateValue("latitude", answers.latitude);
-    const lonNum = coordinateValue("longitude", answers.longitude);
-    const mapHref =
-        !Number.isNaN(latNum) && !Number.isNaN(lonNum)
-            ? mapLinkUrl(latNum, lonNum)
-            : null;
+    const mapHref = coordinateMapUrl(answers.latitude, answers.longitude);
     const showProvince =
         Boolean(foundPlant.province) && publicFields.has("location");
     const coordsText = t("coordinatePair", locationDisplay);
@@ -169,14 +164,7 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
                 {mapHref && (
                     <>
                         {" · "}
-                        <a
-                            href={mapHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={styles.mapLink}
-                        >
-                            {t("seeOnMap")}
-                        </a>
+                        <MapLink href={mapHref} />
                     </>
                 )}
             </span>

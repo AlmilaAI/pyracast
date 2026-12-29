@@ -1692,6 +1692,14 @@ for (const [edit, verify] of [
         await mockApi(page, { empty: true });
         await openWizard(page);
         await verify(page.getByLabel("Latitude (°)"));
+        if (edit === "composition") {
+            await expect(
+                page.getByRole("link", { name: "See on the map", exact: true }),
+            ).toHaveAttribute(
+                "href",
+                "https://www.openstreetmap.org/?mlat=41.0082&mlon=31#map=16/41.0082/31",
+            );
+        }
     });
 }
 
@@ -2036,4 +2044,285 @@ test("registration offers no new plant at an occupied location after a restore r
     await expect(offer.getByRole("alert")).toContainText(/another plant/i);
     await expect(offer.getByRole("button")).toHaveCount(0);
     await expect(offer).not.toContainText("Restoring a plant");
+});
+
+for (const language of ["en", "tr"] as const) {
+    test(`map URL paste and map verification link work in manual onboarding in ${language}`, async ({
+        page,
+        baseURL,
+    }) => {
+        const text = labels[language];
+        const decimal = language === "en" ? "." : ",";
+        const mapLinkName =
+            language === "tr" ? "Haritada gör" : "See on the map";
+        await mockApi(page, { empty: true });
+        await page
+            .context()
+            .addCookies([
+                { name: "pyracast_language", value: language, url: baseURL! },
+            ]);
+        await page.goto("/app/");
+        await page
+            .getByRole("button", { name: text.addPlant, exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: text.manual, exact: true })
+            .click();
+
+        const latitude = page.getByLabel(text.latitude);
+        const longitude = page.getByLabel(text.longitude);
+        const mapLink = page.getByRole("link", {
+            name: mapLinkName,
+            exact: true,
+        });
+        await expect(latitude).toBeVisible();
+        await expect(mapLink).toBeHidden();
+
+        await latitude.fill(`39${decimal}0938`);
+        await expect(mapLink).toBeHidden();
+
+        expect(
+            await paste(
+                latitude,
+                "https://www.google.com/maps/place/Karap%C4%B1nar+GES/@37.7851,33.5891,14z/data=!3m1!4b1!4m6!3m5!1s0x1!8m2!3d37.7912345!4d33.5912345!16s%2Fg%2F11c",
+            ),
+        ).toBe(true);
+        await expect(latitude).toHaveValue(`37${decimal}791235`);
+        await expect(longitude).toHaveValue(`33${decimal}591235`);
+        await expect(mapLink).toBeVisible();
+        await expect(mapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=37.791235&mlon=33.591235#map=16/37.791235/33.591235",
+        );
+        await expect(mapLink).toHaveAttribute("target", "_blank");
+        await expect(mapLink).toHaveAttribute("rel", "noopener noreferrer");
+
+        await latitude.fill("91");
+        await expect(mapLink).toBeHidden();
+
+        expect(
+            await paste(
+                longitude,
+                "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=14/39.1200/37.4000",
+            ),
+        ).toBe(true);
+        await expect(latitude).toHaveValue(`39${decimal}0938`);
+        await expect(longitude).toHaveValue(`37${decimal}3327`);
+        await expect(mapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=39.0938&mlon=37.3327#map=16/39.0938/37.3327",
+        );
+
+        expect(
+            await paste(latitude, "https://example.com/@41.0082,28.9784,15z"),
+        ).toBe(true);
+        await expect(latitude).toHaveValue(`39${decimal}0938`);
+        await expect(longitude).toHaveValue(`37${decimal}3327`);
+    });
+
+    test(`map URL paste and map verification link work in location settings in ${language}`, async ({
+        page,
+        baseURL,
+    }) => {
+        const text = labels[language];
+        const decimal = language === "en" ? "." : ",";
+        const mapLinkName =
+            language === "tr" ? "Haritada gör" : "See on the map";
+        await mockApi(page, { empty: false });
+        await page
+            .context()
+            .addCookies([
+                { name: "pyracast_language", value: language, url: baseURL! },
+            ]);
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+        await page
+            .getByRole("button", { name: text.requestChange, exact: true })
+            .click();
+
+        const settingsLat = page.getByLabel(text.latitude);
+        const settingsLon = page.getByLabel(text.longitude);
+        const settingsMapLink = page.getByRole("link", {
+            name: mapLinkName,
+            exact: true,
+        });
+        await expect(settingsMapLink).toBeVisible();
+        await expect(settingsMapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=36.9&mlon=30.7#map=16/36.9/30.7",
+        );
+        await expect(settingsMapLink).toHaveAttribute("target", "_blank");
+        await expect(settingsMapLink).toHaveAttribute(
+            "rel",
+            "noopener noreferrer",
+        );
+
+        expect(
+            await paste(
+                settingsLat,
+                "https://maps.google.com/?q=38.4237,27.1428",
+            ),
+        ).toBe(true);
+        await expect(settingsLat).toHaveValue(`38${decimal}4237`);
+        await expect(settingsLon).toHaveValue(`27${decimal}1428`);
+        await expect(settingsMapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=38.4237&mlon=27.1428#map=16/38.4237/27.1428",
+        );
+
+        await settingsLon.fill("");
+        await expect(settingsMapLink).toBeHidden();
+        await settingsLon.fill(`27${decimal}5`);
+        await expect(settingsMapLink).toHaveAttribute(
+            "href",
+            "https://www.openstreetmap.org/?mlat=38.4237&mlon=27.5#map=16/38.4237/27.5",
+        );
+    });
+}
+
+test("pasting Google Maps and OpenStreetMap URL variants validates every format in the browser", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await openWizard(page);
+    const latitude = page.getByLabel("Latitude (°)");
+    const longitude = page.getByLabel("Longitude (°)");
+    const mapLink = page.getByRole("link", {
+        name: "See on the map",
+        exact: true,
+    });
+
+    const validCases: readonly [string, string, string][] = [
+        ["https://google.com/maps/@39.0938,37.3327,15z", "39.0938", "37.3327"],
+        [
+            "https://www.google.com/maps/@-33.8688,151.2093",
+            "-33.8688",
+            "151.2093",
+        ],
+        [
+            "https://www.google.com/maps/@39.0938,37.3327,3a,75y,90h/data=!3m1",
+            "39.0938",
+            "37.3327",
+        ],
+        [
+            "https://www.google.com/maps/place/@cafe/@38.1,34.2,1200m/data=!1d500!3d!3d38.1!2m1",
+            "38.1",
+            "34.2",
+        ],
+        ["https://www.google.com/maps/@38.2,34.3,14z/data=!3d", "38.2", "34.3"],
+        [
+            "https://www.google.com/maps/place/Test/data=!3m1/data=!8m2!3d37.79!4d33.59",
+            "37.79",
+            "33.59",
+        ],
+        [
+            "https://www.google.com/maps/place/Test/data=%E0%A4%A!3d37.8!4d33.6",
+            "37.8",
+            "33.6",
+        ],
+        [
+            "https://www.google.com/maps/@37.7851,33.5891,14z?data=%213d39.1%214d37.2",
+            "39.1",
+            "37.2",
+        ],
+        [
+            "https://www.google.com/maps/@37.7851,33.5891,14z?data=!3m1",
+            "37.7851",
+            "33.5891",
+        ],
+        ["https://www.google.com/maps?q=39.2,37.3", "39.2", "37.3"],
+        ["https://maps.google.de/maps?q=loc:52.52,13.405", "52.52", "13.405"],
+        [
+            "https://www.google.com/maps/search/?api=1&query=38.4237%2C27.1428",
+            "38.4237",
+            "27.1428",
+        ],
+        [
+            "https://www.google.com/maps?q=Karapinar+GES&ll=37.78,33.58",
+            "37.78",
+            "33.58",
+        ],
+        [
+            "https://www.google.com/maps/@37.7,33.5,14z?q=Konya,+Turkey",
+            "37.7",
+            "33.5",
+        ],
+        ["https://www.google.com/maps/@37.6,33.4,14z?q=a,b,c", "37.6", "33.4"],
+        ["https://maps.google.com/@39.3,37.4,15z", "39.3", "37.4"],
+        [
+            "https://www.openstreetmap.org/#map=16/39.4/37.5&layers=N",
+            "39.4",
+            "37.5",
+        ],
+        [
+            "https://www.openstreetmap.org/search#map=16/39.5/37.6",
+            "39.5",
+            "37.6",
+        ],
+        [
+            "https://www.openstreetmap.org/directions#map=16/39.6/37.7",
+            "39.6",
+            "37.7",
+        ],
+        [
+            "https://www.openstreetmap.org/query#map=16/39.7/37.8",
+            "39.7",
+            "37.8",
+        ],
+        [
+            "https://www.openstreetmap.org/node/12345#map=19/39.8/37.9",
+            "39.8",
+            "37.9",
+        ],
+    ];
+
+    for (const [url, expectedLat, expectedLon] of validCases) {
+        expect(await paste(latitude, url), url).toBe(true);
+        await expect(latitude, url).toHaveValue(expectedLat);
+        await expect(longitude, url).toHaveValue(expectedLon);
+        await expect(mapLink, url).toHaveAttribute(
+            "href",
+            `https://www.openstreetmap.org/?mlat=${expectedLat}&mlon=${expectedLon}#map=16/${expectedLat}/${expectedLon}`,
+        );
+    }
+
+    const invalidCases: readonly string[] = [
+        "https://maps.google.com/?q=3\t9,37",
+        "https://maps.google.com/?q=3\u007f9,37",
+        "https://[::1",
+        "https://user@maps.google.com/?q=39,37",
+        "https://maps.google.com:8443/?q=39,37",
+        "https://evil.google.com/maps/@39,37,15z",
+        "https://maps.app.goo.gl/abc",
+        "https://maps.google.zz/?q=39,37",
+        "https://maps.google.com/search?q=39,37",
+        "https://www.google.com/search?q=39,37",
+        "https://www.google.com/maps/@39,37,notzoom",
+        "https://www.google.com/maps/@37.78,33.58,14z?q=95,33.59",
+        "https://www.google.com/maps/@37.78,33.58,14z?q=loc:bad",
+        "https://www.google.com/maps/@37.78,33.58,14z?q=loc:1,2,3",
+        "https://www.google.com/maps/@37.78,33.58,14z?q=loc:95,33",
+        "https://maps.google.com/?q=39,181",
+        "https://maps.google.com/?ll=invalid",
+        "https://www.openstreetmap.org/login?mlat=39&mlon=37",
+        "https://www.openstreetmap.org/?mlat=39,1&mlon=37",
+        "https://www.openstreetmap.org/?mlat=39%201&mlon=37",
+        "https://www.openstreetmap.org/?mlat=39",
+        "https://www.openstreetmap.org/?mlon=37",
+        "https://www.openstreetmap.org/",
+        "https://www.openstreetmap.org/#layers=N",
+        "https://www.openstreetmap.org/#map=16",
+        "https://www.openstreetmap.org/#map=16/39",
+        "https://www.openstreetmap.org/#map=16/39/37/extra",
+        "https://www.openstreetmap.org/#map=abc/39/37",
+        "https://example.com/@39,37,15z",
+    ];
+
+    for (const url of invalidCases) {
+        expect(await paste(latitude, url), url).toBe(true);
+        await expect(latitude, url).toHaveValue("39.8");
+        await expect(longitude, url).toHaveValue("37.9");
+    }
+
+    await longitude.fill("181");
+    await expect(mapLink).toBeHidden();
 });
