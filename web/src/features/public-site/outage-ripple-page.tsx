@@ -175,7 +175,7 @@ export function OutageRipplePage() {
                                     {gates && (
                                         <li>
                                             <strong>
-                                                {`Satış (GİP) H−${gates.intradayGate}, Plan (KGÜP) H−${gates.planGate}`}
+                                                {`Satış (GİP) H−${gates.intradayGate}, Plan (KGÜP) H−${gates.planGate}:`}
                                             </strong>{" "}
                                             Teslim saatine {gates.intradayGate}{" "}
                                             dakika kala gün içi piyasası

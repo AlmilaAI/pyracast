@@ -1,5 +1,23 @@
 import type { MarketHour } from "./market-days";
 
+export type PriceRow = [
+    hour: number,
+    ptf: number,
+    smf: number,
+    direction: MarketHour["direction"],
+];
+
+export function expandPrices(rows: PriceRow[]): MarketHour[] {
+    return rows.map(
+        ([hour, dayAheadPrice, systemMarginalPrice, direction]) => ({
+            hour,
+            dayAheadPrice,
+            systemMarginalPrice,
+            direction,
+        }),
+    );
+}
+
 // The 510 hours download with the first change of date or hour, not with the page.
 const sample = () => import("./market-days").catch(() => null);
 

@@ -862,6 +862,10 @@ test("23 hours require a deliberate single-price choice for each paste", async (
     const sheet = instrument(page).getByLabel(/Plan ve üretim/);
     await sheet.fill(["PLAN;ÜRETİM", ...Array(23).fill("10;8")].join("\n"));
     await expect(sheet).toHaveAccessibleDescription(/23\/24 saat/);
+    await expect.soft(cloud(page)).not.toHaveAttribute("aria-valuetext", /TL/);
+    await expect(
+        sum(page).getByRole("slider", { name: /Net üretim/ }),
+    ).not.toHaveAttribute("aria-valuetext", /TL/);
     await expect(result(page)).toHaveText("—");
     await instrument(page)
         .getByRole("button", { name: /Tek fiyat/ })
@@ -894,4 +898,183 @@ test("equal manual prices require a direction before an imbalance handoff", asyn
     await expect(
         page.getByRole("status", { name: "Dengesizlik", exact: true }),
     ).toHaveText(/^207,32\sTL$/);
+});
+
+test("a licensed plant reopens the refused date immediately", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const plant = instrument(page).getByLabel("Santral türü");
+    await plant.selectOption("unlicensedDistribution");
+    const date = instrument(page).getByLabel("Tarih");
+    await date.fill("2026-06-15");
+    await expect(caption(page)).toContainText("oran yok");
+    await plant.selectOption("licensed");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
+    await expect(date).toHaveValue("2026-06-15");
+    await field(page, "PTF (TL/MWh)").fill("2000");
+    await field(page, "SMF (TL/MWh)").fill("2500");
+    await expect(result(page)).toHaveText(/^150,00\sTL$/);
+    await expect(caption(page)).toContainText("15 Haziran 2026");
+});
+
+test("a uniform paste price needs fresh consent on another day", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, paste);
+    const form = instrument(page);
+    const uniform = form.getByRole("button", { name: /Tek fiyat/ });
+    await form
+        .getByLabel(/Plan ve üretim/)
+        .fill(Array(23).fill("10;8").join("\n"));
+    await uniform.click();
+    await expect(result(page)).toHaveText(/^4\.416,00\sTL$/);
+    await fold(page, settings);
+    await form.getByLabel("Tarih").fill("2026-11-15");
+    await expect(result(page)).toHaveText("—");
+    await expect(form.getByRole("link", { name: "CSV indir" })).toHaveCount(0);
+    await expect(uniform).toContainText("PTF 299,99");
+    await uniform.click();
+    await expect(result(page)).toHaveText(/^1\.035,00\sTL$/);
+    await form.getByLabel("Tarih").fill("2025-03-01");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
+    await expect(uniform).toHaveCount(0);
+    await expect(caption(page)).not.toContainText("tek fiyat");
+});
+
+for (const replacement of ["invalid", "empty"]) {
+    test(`an ${replacement} replacement discards the last pasted total`, async ({
+        page,
+    }) => {
+        await page.goto(guide.path);
+        await fold(page, paste);
+        const sheet = instrument(page).getByLabel(/Plan ve üretim/);
+        const rows = Array(24).fill("10;8;2000;1000").join("\n");
+        await sheet.fill(rows);
+        await expect(result(page)).toHaveText(/^2\.880,00\sTL$/);
+        await sheet.fill(
+            replacement === "invalid" ? rows + "\n10;8;2000;1000" : "",
+        );
+        await expect(result(page)).not.toHaveText(/^2\.880,00\sTL$/);
+        await expect(
+            instrument(page).getByRole("link", { name: "CSV indir" }),
+        ).toHaveCount(0);
+        await expect(
+            instrument(page).getByRole("button", {
+                name: "Yapıştırdığınız gün",
+            }),
+        ).toHaveCount(0);
+    });
+}
+
+test("an unfinished paste yields to examples, fields, rulers and saved hours", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await field(page, "Plan (MWh)").fill("12");
+    await fold(page, paste);
+    const sheet = instrument(page).getByLabel(/Plan ve üretim/);
+    const pending = async (rows: number) => {
+        await sheet.fill(Array(rows).fill("10;8").join("\n"));
+        await expect(result(page)).toHaveText("—");
+    };
+    await pending(23);
+    await press(page, "Gelmedi");
+    await expect(result(page)).not.toHaveText("—");
+    await pending(22);
+    await press(page, "Sizin saatiniz");
+    await expect(result(page)).toHaveText(/^486,40\sTL$/);
+    await pending(21);
+    await field(page, "Plan (MWh)").fill("10");
+    await expect(result(page)).toHaveText(/^192,00\sTL$/);
+    await pending(20);
+    await sum(page)
+        .getByRole("slider", { name: /Net üretim/ })
+        .press("ArrowLeft");
+    await expect(result(page)).toHaveText(/^208,00\sTL$/);
+});
+
+test("a cloud example and the linked 10/8 example keep their example labels", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await field(page, "Plan (MWh)").fill("12");
+    await press(page, "Gelmedi");
+    await expect(
+        instrument(page).getByText("Örnek", { exact: true }),
+    ).toBeVisible();
+    await page
+        .locator("#iki-kalem")
+        .getByRole("link", { name: /Bu saatin/ })
+        .click();
+    const next = page.getByRole("form", {
+        name: "Bir saatin dengesizlik hesabı",
+    });
+    await expect(next).toContainText("satış = plan");
+    await expect(next.getByText("Örnek", { exact: true })).toBeVisible();
+});
+
+test("the default shared example and the sample day are labelled as examples", async ({
+    page,
+}) => {
+    await page.goto(
+        guide.path +
+            "#case=day=2026-12-10&hour=12&plan=10&actual=8&ptf=2450&smf=3200&kind=licensed&faults=0&direction=deficit",
+    );
+    const form = instrument(page);
+    await fold(page, settings);
+    await expect(form.getByText("Örnek", { exact: true })).toBeVisible();
+    await field(page, "Plan (MWh)").fill("11");
+    await expect(
+        form.getByText("Sizin hesabınız", { exact: true }),
+    ).toBeVisible();
+    await fold(page, paste);
+    await press(page, "Örnek 24 saat doldur");
+    await expect(form.getByText("Örnek", { exact: true })).toBeVisible();
+    await form.getByLabel(/Plan ve üretim/).fill("10;7;2000;2400");
+    await expect(
+        form.getByText("Sizin hesabınız", { exact: true }),
+    ).toBeVisible();
+});
+
+test("clearing a one-row paste restores the reader's own hour", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await field(page, "Plan (MWh)").fill("12");
+    await fold(page, paste);
+    const sheet = instrument(page).getByLabel(/Plan ve üretim/);
+    await sheet.fill("10;8;2000;1000");
+    await expect(result(page)).toHaveText(/^120,00\sTL$/);
+    await sheet.clear();
+    await expect(result(page)).toHaveText(/^486,40\sTL$/);
+    await expect(hours(page)).toHaveValue("12");
+});
+
+test("a pasted direction stays with the sheet when restoring a shared hour", async ({
+    page,
+}) => {
+    await page.goto(
+        guide.path +
+            "#case=day=2026-11-01&hour=14&plan=10&actual=9&ptf=3455,26&smf=3455,26&kind=licensed&faults=0&direction=deficit",
+    );
+    const form = instrument(page);
+    const link = form.getByRole("link", { name: /Bu saatin dengesizliğini/ });
+    await expect(hours(page)).toHaveValue("14");
+    await expect(link).toHaveAttribute("href", /direction=deficit/);
+    await fold(page, settings);
+    await fold(page, paste);
+    const sheet = form.getByLabel(/Plan ve üretim/);
+    await sheet.fill(Array(24).fill("10;8;2000;2000").join("\n"));
+    await form.getByLabel("Sistem yönü").selectOption("balanced");
+    await expect(link).toHaveAttribute("href", /direction=balanced/);
+    await sheet.clear();
+    await expect(link).toHaveAttribute("href", /direction=deficit/);
+    await field(page, "PTF (TL/MWh)").fill("3000");
+    await expect(link).toHaveCount(0);
+    await expect(form).toContainText(
+        "“Fiyatı, santrali ve tarihi değiştir” bölümünde sistem yönünü seçin.",
+    );
 });

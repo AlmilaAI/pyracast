@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { decimal, money } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatDay } from "@/lib/format/time";
@@ -134,7 +134,7 @@ function Ask() {
     const amount = view.priced ? money(view.charge.amount) : "—";
     return (
         <div className={shared.ask}>
-            <strong>{view.edited ? "Sizin hesabınız" : "Örnek"}</strong>
+            <strong>{view.isExample ? "Örnek" : "Sizin hesabınız"}</strong>
             <p className={shared.sentence}>
                 <select
                     id="kupst-hour"
@@ -190,10 +190,18 @@ function Ask() {
                     {show === "example" && view.priced && (
                         <>Günün toplamı {day} · </>
                     )}
-                    {view.invalidDay !== undefined ? (
-                        "Bu tarihte bu santral için oran yok."
+                    {view.requestedDay !== undefined ? (
+                        view.loading ? (
+                            "Fiyatlar yükleniyor…"
+                        ) : (
+                            "Bu tarihte bu santral için oran yok."
+                        )
                     ) : view.pending ? (
-                        "Eksik saatleri tamamlayın veya tek fiyatı seçin."
+                        view.canUsePrice ? (
+                            "Eksik saatleri tamamlayın veya tek fiyatı seçin."
+                        ) : (
+                            "Her satıra PTF ve SMF ekleyin."
+                        )
                     ) : show === "sheet" && !view.netDraw ? (
                         <>
                             {label}: {amount}
@@ -218,7 +226,10 @@ function Ask() {
                         </a>
                     </div>
                 ) : (
-                    <p>Dengesizlik hesabı için sistem yönünü seçin.</p>
+                    <p>
+                        Dengesizlik hesabı için “Fiyatı, santrali ve tarihi
+                        değiştir” bölümünde sistem yönünü seçin.
+                    </p>
                 ))}
         </div>
     );
@@ -229,26 +240,21 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
     const { kind, faults } = view.plant;
     const days = ranges[kind]!;
     const threshold = ruleOn(book, "kupst.manyFaults", view.day);
-    const [typed, setTyped] = useState<string>();
-    const wanted = useRef("");
-    const problemOf = (day: string) =>
-        dayProblem(day, days, (priced) =>
-            canPriceKupst(book, priced, kind, faults),
-        );
-    async function choose(day: string) {
-        wanted.current = day;
-        if (problemOf(day)) {
-            setTyped(undefined);
-            act({ type: "invalidDay", day });
-            return;
-        }
-        setTyped(day);
-        const prices = await pricesOf(day);
-        if (wanted.current !== day) return;
-        act({ type: "day", day, prices });
-        setTyped(undefined);
-    }
-    const day = typed ?? view.invalidDay ?? view.day;
+    const day = view.requestedDay ?? view.day;
+    const problem = dayProblem(day, days, (priced) =>
+        canPriceKupst(book, priced, kind, faults),
+    );
+    const loading = view.loading;
+    useEffect(() => {
+        if (!loading) return;
+        let cancelled = false;
+        void pricesOf(day).then((prices) => {
+            if (!cancelled) act({ type: "day", day, prices });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [act, day, loading]);
     return (
         <details className={`${kit.fold} ${kit.controls}`}>
             <summary>Fiyatı, santrali ve tarihi değiştir</summary>
@@ -259,7 +265,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                 <Labelled
                     label="Tarih"
                     hint={formatDay("tr", view.day)}
-                    problem={problemOf(day)}
+                    problem={problem}
                 >
                     {(control) => (
                         <input
@@ -270,7 +276,10 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                             min={days.start}
                             max={days.end}
                             onChange={(event) =>
-                                void choose(event.target.value)
+                                act({
+                                    type: "requestedDay",
+                                    day: event.target.value,
+                                })
                             }
                         />
                     )}
@@ -320,8 +329,8 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                     </Labelled>
                 )}
                 <p>
-                    {view.invalidDay !== undefined ? null : view.canUsePrice ||
-                      view.netDraw ? (
+                    {view.requestedDay !==
+                    undefined ? null : view.canUsePrice || view.netDraw ? (
                         <>{period} fiyatları tarihle gelir. </>
                     ) : (
                         <strong>
@@ -425,7 +434,7 @@ function DayFields({
                   charge.amount ? [{ id, charge }] : [],
               )
             : [];
-    function paste(value: string, uniform = false) {
+    function paste(value: string, mode?: "uniform" | "sample") {
         setText(value);
         if (!value) {
             act({ type: "pending", pending: false });
@@ -434,9 +443,10 @@ function DayFields({
         }
         const day = readPasteDay(value, kind, {
             day: view.dayPrices,
-            uniform: uniform
-                ? { dayAheadPrice, systemMarginalPrice }
-                : undefined,
+            uniform:
+                mode === "uniform"
+                    ? { dayAheadPrice, systemMarginalPrice }
+                    : undefined,
         });
         if ("partial" in day) {
             act({ type: "pending", pending: true });
@@ -457,6 +467,7 @@ function DayFields({
         setProblem(undefined);
         act({
             type: "paste",
+            sample: mode === "sample",
             hours: day.hours,
             index: selectedRow(day.hours, view.rules),
             priceSource: day.priceSource,
@@ -467,7 +478,7 @@ function DayFields({
             <div className={kit.actions}>
                 <button
                     type="button"
-                    onClick={() => paste(samplePaste(view.dayPrices))}
+                    onClick={() => paste(samplePaste(view.dayPrices), "sample")}
                 >
                     Örnek 24 saat doldur
                 </button>
@@ -488,7 +499,7 @@ function DayFields({
                 )}
             </Labelled>
             {view.pending && view.canUsePrice && (
-                <button type="button" onClick={() => paste(text, true)}>
+                <button type="button" onClick={() => paste(text, "uniform")}>
                     Tek fiyat uygula (PTF {decimal(dayAheadPrice)}, SMF{" "}
                     {decimal(systemMarginalPrice)} TL/MWh)
                 </button>

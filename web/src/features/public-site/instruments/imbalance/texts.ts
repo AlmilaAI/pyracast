@@ -18,7 +18,9 @@ export const amountOf = (value: number | null) =>
 
 const plantName = ({ plant }: View) => plants.kinds[plant.kind].name;
 
-export function priceNote({ day, known, priced, read }: View) {
+export function priceNote({ day, known, priced, read, needsDirection }: View) {
+    if (needsDirection)
+        return "PTF ve SMF eşit. “Fiyatı, tarihi ve santrali değiştir” bölümünde sistem yönünü seçin.";
     if (!priced) return "PTF ve SMF'yi girin.";
     const prices = `PTF\u00a0${decimal(read.dayAheadPrice)}, SMF\u00a0${energyPrice(read.systemMarginalPrice)}`;
     return known
@@ -43,9 +45,10 @@ export function noticesOf(view: View) {
     ].filter((notice) => notice !== false);
 }
 
-export function lineOf({ seller, priced, unit }: View) {
+export function lineOf({ seller, priced, unit, needsDirection }: View) {
     if (!seller)
         return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır. Çekişi üretimden düşmeyin.";
+    if (needsDirection) return null;
     if (!priced) return "Fiyatlar girilince iki yönün bedeli burada görünür.";
     return `${energy(1)} eksik ${lira(unit.short)}, ${energy(1)} fazla ${lira(unit.long)}`;
 }

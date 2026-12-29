@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { requestBundle } from "@/lib/content/request";
 import { canPriceImbalance } from "@/lib/imbalance";
-import { formatDay, formatShortDay } from "@/lib/format/time";
+import { formatDay, formatShortDay, shiftDay } from "@/lib/format/time";
 import {
     gateRuleIds,
     imbalanceCalculatorRuleIds,
@@ -11,7 +11,9 @@ import {
 } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
 import { hourlyDays, noon, sampleDay as preferredDay } from "../day-range";
-import { marketHours, marketSample } from "../market-days";
+import { deliveryGates } from "../gates";
+import type { PriceRow } from "../load-prices";
+import { marketHours, marketSample, type MarketHour } from "../market-days";
 import { CaseProvider, type Decision } from "./case";
 import { Days } from "./days";
 import { Price } from "./price";
@@ -27,30 +29,73 @@ const readyDays = [
 const { period, source, dates } = marketSample;
 const kgupPath = guidePath(instrumentSlugs["kgup-instrument"]);
 
+const priceRow = ({
+    hour,
+    dayAheadPrice,
+    systemMarginalPrice,
+    direction,
+}: MarketHour): PriceRow => [
+    hour,
+    dayAheadPrice,
+    systemMarginalPrice,
+    direction,
+];
+
 // Rates from one decision share dates, units and citations in the page payload.
 function decisionsOf(rules: MarketRuleBook): Decision[] {
     const decisions = new Map<string, Decision>();
     const ids = new Set([
         ...imbalanceCalculatorRuleIds,
         ...kupstCalculatorRuleIds,
-        gateRuleIds.intradayGate,
-        gateRuleIds.updateAfter,
     ]);
     for (const id of ids) {
-        for (const { value, appliesTo, ...terms } of rules[id] ?? []) {
-            const common = appliesTo === id ? terms : { ...terms, appliesTo };
-            const key = JSON.stringify(common);
-            const decision: Decision = decisions.get(key) ?? {
-                common,
-                values: {},
-            };
-            decision.values[id] = value;
-            decisions.set(key, decision);
+        for (const {
+            value,
+            appliesTo,
+            validFrom,
+            validUntil,
+            unit,
+            sourceId,
+            source,
+            article,
+            ...terms
+        } of rules[id] ?? []) {
+            const decision: Decision = [
+                validFrom,
+                {},
+                validUntil ?? null,
+                unit,
+                sourceId,
+                source,
+                article,
+                appliesTo === id ? terms : { ...terms, appliesTo },
+            ];
+            const key = JSON.stringify(decision);
+            const entry = decisions.get(key) ?? decision;
+            const [, values] = entry;
+            values[id] = value;
+            decisions.set(key, entry);
         }
     }
-    return [...decisions.values()].sort((a, b) =>
-        a.common.validFrom.localeCompare(b.common.validFrom),
+    return [...decisions.values()].sort(([a], [b]) => b.localeCompare(a));
+}
+
+// Only the two deadlines are shown here. Re-evaluate at every start and expiry.
+function gateChanges(rules: MarketRuleBook) {
+    const dates = new Set(
+        [gateRuleIds.intradayGate, gateRuleIds.updateAfter].flatMap(
+            (id) =>
+                rules[id]?.flatMap(({ validFrom, validUntil }) =>
+                    validUntil
+                        ? [validFrom, shiftDay(validUntil, 1)]
+                        : [validFrom],
+                ) ?? [],
+        ),
     );
+    return [...dates]
+        .sort()
+        .reverse()
+        .map((from) => ({ from, gates: deliveryGates(rules, from) }));
 }
 
 export function ImbalanceFrame({
@@ -63,10 +108,9 @@ export function ImbalanceFrame({
             decisions={decisionsOf(rules)}
             day={sampleDay}
             ready={Object.fromEntries(
-                [sampleDay, ...readyDays.map(({ id }) => id)].map((day) => [
-                    day,
-                    marketHours(day),
-                ]),
+                [...new Set([sampleDay, ...readyDays.map(({ id }) => id)])].map(
+                    (day) => [day, marketHours(day).map(priceRow)],
+                ),
             )}
         >
             {children}
@@ -81,6 +125,7 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
     );
     return (
         <Stage
+            gateChanges={gateChanges(rules)}
             examples={readyDays.filter(({ id }) =>
                 canPriceImbalance(rules, id),
             )}
@@ -95,12 +140,12 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
 // Server parts, so that the whole rule book is not sent to the browser.
 export const imbalanceParts = {
     "nasil-hesaplanir": () => <Price />,
-    "eksik-fazla": ({ ruleData: { rules }, sampleDay }: InstrumentProps) => (
+    "eksik-fazla": ({ sampleDay }: InstrumentProps) => (
         <Days
             initialDay={sampleDay}
-            prices={dates.flatMap((day) => marketHours(day, noon, noon))}
-            dates={dates.map((day) =>
-                canPriceImbalance(rules, day) ? day : null,
+            start={period.from}
+            prices={dates.map((day) =>
+                priceRow(marketHours(day, noon, noon)[0]!),
             )}
             period={`${formatShortDay("tr", period.from, period.through, "long")} – ${formatDay("tr", period.through)}`}
             hours={marketHours(period.from).map(({ hour }) => hour)}

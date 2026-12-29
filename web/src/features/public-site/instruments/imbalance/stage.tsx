@@ -19,7 +19,7 @@ import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
 import { CaseChips } from "../case-chips";
 import { dayProblem, type DayRange } from "../day-range";
-import { clock, deliveryGates, hourSpan } from "../gates";
+import { clock, type DeliveryGates, hourSpan } from "../gates";
 import { InlineNumber } from "../inline-number";
 import kit from "../instrument.module.css";
 import { pricesOf } from "../load-prices";
@@ -46,6 +46,7 @@ import {
 import styles from "./page.module.css";
 
 export type StageProps = {
+    gateChanges: { from: string; gates: DeliveryGates | null }[];
     days: DayRange;
     examples: { id: string; label: string }[];
     source: Pick<Citation["source"], "title" | "url">;
@@ -114,15 +115,17 @@ export function Stage(props: StageProps) {
                     />
                 )}
                 <p className={styles.line}>{lineOf(view)}</p>
-                <Corrections kgupPath={props.kgupPath} />
+                <Corrections {...props} />
             </div>
             <div>
                 <Settings {...props} />
-                <Share
-                    title="Enerji dengesizliği ve KÜPST"
-                    fields={linkFields(view)}
-                    summary={summaryOf(view)}
-                />
+                {view.priced && !view.stale && (
+                    <Share
+                        title="Enerji dengesizliği ve KÜPST"
+                        fields={linkFields(view)}
+                        summary={summaryOf(view)}
+                    />
+                )}
             </div>
             <ResultStrip result="tutar" until="nasil-hesaplanir">
                 <span>{view.label}</span>
@@ -164,7 +167,7 @@ function Ask() {
     const made = useField("producedMwh");
     return (
         <div className={shared.ask}>
-            <strong>{view.edited ? "Sizin hesabınız" : "Örnek"}</strong>
+            <strong>{view.example ? "Örnek" : "Sizin hesabınız"}</strong>
             {seller && view.texts.planMwh === view.texts.soldMwh && (
                 <small> · satış = plan</small>
             )}
@@ -248,10 +251,10 @@ function Ask() {
     );
 }
 
-function Corrections({ kgupPath }: Pick<StageProps, "kgupPath">) {
-    const { book, view, act } = useCase();
+function Corrections({ kgupPath, gateChanges }: StageProps) {
+    const { view, act } = useCase();
     const { seller, corrected, read, day, hour, stale } = view;
-    const gates = deliveryGates(book, day);
+    const gates = gateChanges.find(({ from }) => from <= day)?.gates;
     if (!gates || !seller) return null;
     const enabled = !stale && read.producedMwh >= 0;
     const button = (
@@ -300,7 +303,8 @@ function Corrections({ kgupPath }: Pick<StageProps, "kgupPath">) {
 
 function Settings({ days, source, period }: StageProps) {
     const { book, view, act } = useCase();
-    const { plant, seller, day, priced, known, read, stale } = view;
+    const { plant, seller, day, priced, equal, needsDirection, read, stale } =
+        view;
     const { kind, faults, inGroup } = plant;
     const threshold = ruleOn(book, "kupst.manyFaults", day);
     const [typed, setTyped] = useState<string>();
@@ -363,13 +367,13 @@ function Settings({ days, source, period }: StageProps) {
                         {...smf}
                     />
                 </div>
-                {priced && !known && !stale && (
+                {equal && !stale && (
                     <Labelled label={tr.fields.direction}>
                         {(control) => (
                             <select
                                 {...control}
                                 name="direction"
-                                value={read.direction}
+                                value={needsDirection ? "" : read.direction}
                                 onChange={(event) =>
                                     act({
                                         type: "direction",
@@ -378,6 +382,9 @@ function Settings({ days, source, period }: StageProps) {
                                     })
                                 }
                             >
+                                <option value="" disabled>
+                                    Seçin
+                                </option>
                                 {systemDirections.map((direction) => (
                                     <option key={direction} value={direction}>
                                         {tr.directions[direction]}
@@ -388,7 +395,7 @@ function Settings({ days, source, period }: StageProps) {
                     </Labelled>
                 )}
                 <p>
-                    {priced ? (
+                    {priced || equal ? (
                         <>{period} fiyatları tarihle gelir. </>
                     ) : (
                         <strong>

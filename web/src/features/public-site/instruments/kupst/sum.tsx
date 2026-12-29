@@ -114,7 +114,9 @@ export function Sum() {
                             lane: "below",
                             strong: true,
                         },
-                        valueText: `${energy(producedMwh)}, KÜPST ${money(amount)}`,
+                        valueText: priced
+                            ? `${energy(producedMwh)}, KÜPST ${money(amount)}`
+                            : energy(producedMwh),
                         onChange: (value) =>
                             act({ type: "pull", field: "producedMwh", value }),
                     }}

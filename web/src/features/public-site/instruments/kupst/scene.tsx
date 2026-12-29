@@ -48,7 +48,11 @@ function Sky({ view, move }: { view: View; move: (centre: number) => void }) {
                     max={lastHour}
                     step={0.1}
                     value={centre}
-                    valueText={`Saat ${hour}, ${money(view.charge.amount)}`}
+                    valueText={
+                        view.priced
+                            ? `Saat ${hour}, ${money(view.charge.amount)}`
+                            : `Saat ${hour}`
+                    }
                     onChange={move}
                     className={styles.cloudRange}
                 />
