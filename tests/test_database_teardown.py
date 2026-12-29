@@ -451,7 +451,7 @@ def test_cached_migrated_template_serializes_concurrent_builders_and_waits_for_r
         return _create_empty_database(staging)
 
     results: list[str] = []
-    errors: list[BaseException] = []
+    errors: list[Exception] = []
 
     def worker() -> None:
         try:
@@ -460,7 +460,7 @@ def test_cached_migrated_template_serializes_concurrent_builders_and_waits_for_r
                 own_name=owner, max_cached=2, build=counted_build
             ) as lease:
                 results.append(lease.name)
-        except BaseException as exc:
+        except Exception as exc:
             errors.append(exc)
 
     try:
@@ -486,7 +486,7 @@ def test_cached_migrated_template_serializes_concurrent_builders_and_waits_for_r
                     own_name=owner, rebuild=True, max_cached=2, build=counted_build
                 ):
                     rebuild_finished.set()
-            except BaseException as exc:
+            except Exception as exc:
                 errors.append(exc)
 
         with pin_cached_migrated_database(
