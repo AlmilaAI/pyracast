@@ -434,6 +434,13 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
             "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
         );
         expect(guideHtml).toContain(gazette);
+        const imbalance = await fetch(
+            origin + "/tr/rehber/enerji-dengesizligi/",
+        );
+        expect(imbalance.ok).toBe(true);
+        expect(await imbalance.text()).toContain(
+            'aria-label="Bir saatin dengesizlik hesabı"',
+        );
 
         const calcHtml = await (
             await fetch(`${origin}/tr/hesapla/kupst/`)

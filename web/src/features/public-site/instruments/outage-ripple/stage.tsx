@@ -1,5 +1,6 @@
 "use client";
 
+import type { DeliveryGates } from "../gates";
 import {
     memo,
     useCallback,
@@ -154,27 +155,6 @@ const StaticCurveGrid = memo(function StaticCurveGrid() {
         </g>
     );
 });
-
-const GATE_META: Record<
-    GateKind,
-    { symbol: string; shortLabel: string; ariaLabel: string }
-> = {
-    sale_and_plan: {
-        symbol: "●",
-        shortLabel: "H−60",
-        ariaLabel: "Satış ve plan açık (H−60)",
-    },
-    plan_only: {
-        symbol: "◐",
-        shortLabel: "H−30",
-        ariaLabel: "Yalnız plan açık (H−30)",
-    },
-    locked: {
-        symbol: "×",
-        shortLabel: "Kilit",
-        ariaLabel: "Kilitli",
-    },
-};
 
 type CopyState =
     { kind: "idle" } | { kind: "copied" } | { kind: "failed"; text: string };
@@ -424,7 +404,18 @@ function CapacityCurve({
     );
 }
 
-export function OutageRippleStage() {
+export function OutageRippleStage({ gates }: { gates: DeliveryGates }) {
+    const gateMeta: Record<GateKind, { symbol: string; ariaLabel: string }> = {
+        sale_and_plan: {
+            symbol: "●",
+            ariaLabel: `Satış ve plan açık (H−${gates.intradayGate})`,
+        },
+        plan_only: {
+            symbol: "◐",
+            ariaLabel: `Yalnız plan açık (H−${gates.planGate})`,
+        },
+        locked: { symbol: "×", ariaLabel: "Kilitli" },
+    };
     const enabled = useClientEnabled();
     const [state, setState] = useState<OutageInput>(DEFAULT_STATE);
     const [copyState, setCopyState] = useState<CopyState>({ kind: "idle" });
@@ -432,7 +423,10 @@ export function OutageRippleStage() {
     const controlPanelRef = useRef<HTMLDivElement>(null);
     const liveStripRef = useRef<HTMLDivElement>(null);
 
-    const evaluation = useMemo(() => evaluateOutage(state), [state]);
+    const evaluation = useMemo(
+        () => evaluateOutage(state, gates),
+        [state, gates],
+    );
 
     useLayoutEffect(() => {
         syncLiveStripHeight(controlPanelRef.current, liveStripRef.current);
@@ -846,7 +840,7 @@ export function OutageRippleStage() {
                     </div>
                     <ol className={styles.gateStrip} data-testid="gate-strip">
                         {evaluation.daylightHours.map((slot) => {
-                            const meta = GATE_META[slot.gate];
+                            const meta = gateMeta[slot.gate];
                             return (
                                 <li
                                     key={slot.hour}
@@ -880,13 +874,14 @@ export function OutageRippleStage() {
                             data-gate="sale_and_plan"
                         >
                             <span aria-hidden="true">●</span> Satış ve plan
-                            (H−60)
+                            {`(H−${gates.intradayGate})`}
                         </span>
                         <span
                             className={styles.legendChip}
                             data-gate="plan_only"
                         >
-                            <span aria-hidden="true">◐</span> Yalnız plan (H−30)
+                            <span aria-hidden="true">◐</span> Yalnız plan{" "}
+                            {`(H−${gates.planGate})`}
                         </span>
                         <span className={styles.legendChip} data-gate="locked">
                             <span aria-hidden="true">×</span> Kilitli

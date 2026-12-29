@@ -2,7 +2,7 @@ import { canPriceImbalance } from "@/lib/imbalance";
 import { canPriceKupst } from "@/lib/kupst";
 import { kupstPath } from "@/lib/content/paths";
 import { marketSample } from "./instruments/market-days";
-import { sampleDay } from "./instruments/kupst/model";
+import { sampleDay as preferredDay } from "./instruments/day-range";
 import type { Metadata } from "next";
 import type { ComponentType, ReactNode } from "react";
 import { notFound } from "next/navigation";
@@ -77,7 +77,11 @@ export function guideMetadata(path: string): Metadata {
     return article ? articleMetadata(article, ruleData, day) : {};
 }
 
-export type InstrumentProps = { day: string; ruleData: RuleData };
+export type InstrumentProps = {
+    day: string;
+    sampleDay: string;
+    ruleData: RuleData;
+};
 
 export function GuideRoute({
     path,
@@ -94,15 +98,16 @@ export function GuideRoute({
 }) {
     const { article, ruleData, day } = guideAt(path);
     if (!article) notFound();
-    const props = { day, ruleData };
     const { rules } = ruleData;
-    const available =
-        !Frame ||
-        (path === kupstPath
-            ? canPriceKupst(rules, sampleDay)
-            : marketSample.dates.every((date) =>
-                  canPriceImbalance(rules, date),
-              ));
+    const sampleDay = Frame
+        ? [preferredDay, ...marketSample.dates].find((date) =>
+              path === kupstPath
+                  ? canPriceKupst(rules, date, "licensed")
+                  : canPriceImbalance(rules, date),
+          )
+        : day;
+    const available = !!sampleDay;
+    const props = { day, ruleData, sampleDay: sampleDay ?? "" };
     const page = (
         <GuidePage
             article={article}

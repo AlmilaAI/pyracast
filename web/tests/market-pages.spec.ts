@@ -666,7 +666,7 @@ test("without scripts the figures and calculators show fixed examples without ed
         const example = page.locator("#hesapla");
         await expect(example).toContainText("örnek santral");
         await expect(example.locator("output:visible")).toHaveText(
-            /^45,00\sTL$/,
+            /^192,00\sTL$/,
         );
         await expect(
             page.locator('main input[type="range"]:visible'),
@@ -676,10 +676,10 @@ test("without scripts the figures and calculators show fixed examples without ed
             .all())
             await expect(control).toHaveCSS("pointer-events", "none");
         const calculation = page.locator("#nasil-hesaplanir");
-        await expect(calculation).toContainText(/1,2\sMWh × 750 TL × %5/);
-        await expect(calculation).toContainText("PTF 610,11");
-        await expect(calculation).toContainText("SMF 1,28");
-        await expect(calculation).toContainText(/36,61\sTL/);
+        await expect(calculation).toContainText(/1,2\sMWh × 3\.200 TL × %5/);
+        await expect(calculation).toContainText("PTF 2.450");
+        await expect(calculation).toContainText("SMF 3.200");
+        await expect(calculation).toContainText(/192,00\sTL/);
         await expect(page.locator("#hangi-plan")).toContainText(/30\sdakika/);
     } finally {
         await context.close();
@@ -803,17 +803,42 @@ test("guides, index, calculators, sitemap and feed emit complete structured data
     expect(collection?.mainEntity?.["@type"]).toBe("ItemList");
     expect(indexGraph.some((n) => n["@type"] === "BreadcrumbList")).toBe(true);
 
+    const tools = [
+        "/tr/hesapla/ariza/",
+        "/tr/hesapla/oz-tuketim/",
+        "/tr/hesapla/tahmin-dosyasi/",
+        "/tr/hesapla/kirpma/",
+    ];
+    for (const path of tools) {
+        expect
+            .soft(collection.mainEntity.itemListElement)
+            .toContainEqual(
+                expect.objectContaining({ url: "https://pyracast.app" + path }),
+            );
+    }
+
     // Calculator guides emit WebApplication + BreadcrumbList.
     for (const calcPath of [
         "/tr/hesapla/kupst/",
         "/tr/rehber/enerji-dengesizligi/",
+        "/tr/rehber/kgup/",
+        ...tools,
     ]) {
         await page.goto(calcPath);
         const calcGraph = await readGraph();
-        expect(
-            calcGraph.some((n) => n["@type"] === "WebApplication"),
-            calcPath,
-        ).toBe(true);
+        const trail = calcGraph.find((n) => n["@type"] === "BreadcrumbList");
+        if (tools.includes(calcPath))
+            expect.soft(trail.itemListElement, calcPath).toMatchObject([
+                { position: 1, name: "Ana sayfa" },
+                { position: 2, name: "Rehberler" },
+                { position: 3, item: "https://pyracast.app" + calcPath },
+            ]);
+        expect
+            .soft(
+                calcGraph.some((n) => n["@type"] === "WebApplication"),
+                calcPath,
+            )
+            .toBe(true);
         expect(
             calcGraph.some((n) => n["@type"] === "BreadcrumbList"),
             calcPath,

@@ -339,7 +339,7 @@ test("a pasted day is read row by row and a faulty row is named", () => {
 test("pasted days ignore trailing blank lines, keep trailing tab empty cells, and handle long newline runs", () => {
     const row = "10\t8\t600\t400";
     const fallback = {
-        hour: { dayAheadPrice: 600, systemMarginalPrice: 400 },
+        uniform: { dayAheadPrice: 600, systemMarginalPrice: 400 },
     };
 
     expect(readDay(`${row}\r\n\r\n`, "licensed")).toEqual({
@@ -356,7 +356,7 @@ test("pasted days ignore trailing blank lines, keep trailing tab empty cells, an
     });
     expect(readPasteDay("10\t8\r\n   \r\n", "licensed", fallback)).toEqual({
         hours: [exampleHour],
-        priceSource: "hour",
+        priceSource: "uniform",
     });
 
     // Trailing tabs and semicolons mark empty cells and must not be stripped away.
@@ -401,7 +401,7 @@ test("pasted days ignore trailing blank lines, keep trailing tab empty cells, an
         readPasteDay(`${manyNewlines}10\t8\r\n\r\n`, "licensed", fallback),
     ).toEqual({
         hours: [exampleHour],
-        priceSource: "hour",
+        priceSource: "uniform",
     });
     expect(readDay(`${row}${manyNewlines}\r`, "licensed")).toEqual({
         hours: [exampleHour],
@@ -410,7 +410,7 @@ test("pasted days ignore trailing blank lines, keep trailing tab empty cells, an
         readPasteDay(`10\t8${manyNewlines}\r`, "licensed", fallback),
     ).toEqual({
         hours: [exampleHour],
-        priceSource: "hour",
+        priceSource: "uniform",
     });
     expect(readDay(manyNewlines, "licensed")).toEqual({ problem: "missing" });
     expect(readPasteDay(manyNewlines, "licensed", fallback)).toEqual({

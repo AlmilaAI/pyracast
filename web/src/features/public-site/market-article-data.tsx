@@ -12,6 +12,7 @@ import { StructuredData } from "./structured-data";
 
 const calculatorPaths = new Set([
     kupstPath,
+    guidePath(instrumentSlugs["kgup-instrument"]),
     guidePath(instrumentSlugs["imbalance-instrument"]),
 ]);
 

@@ -180,6 +180,7 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await made(page).fill("11");
     await ptf.fill("2750");
     await smf.fill("900");
+    await direction.selectOption("surplus");
     await expect(loss(page)).toHaveText(lira("1.904"));
     await expect(price(page)).toContainText("Düşük fiyat: SMF");
     await expect(price(page)).toContainText(
@@ -249,6 +250,7 @@ test("a balancing group pays outside its limit and shows no total", async ({
     await form(page).getByLabel("Tarih").fill("2027-01-01");
     await field(page, "PTF (TL/MWh)").fill("2700");
     await field(page, "SMF (TL/MWh)").fill("3800");
+    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
     await expect(loss(page)).toHaveText(lira("2.058,40"));
     await expect(limit.getByRole("link")).toHaveAttribute(
         "href",
@@ -276,10 +278,10 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(stale(page)).toBeVisible();
     await plan.fill("x");
     await expect(plan).toHaveAccessibleDescription("Sayı girin.");
-    // The plan follows the sale again once they are equal.
+    // Matching values do not re-link an edited plan.
     await plan.fill("10");
     await sale(page).fill("9");
-    await expect(plan).toHaveValue("9");
+    await expect(plan).toHaveValue("10");
     await sale(page).fill("10");
     await form(page)
         .getByLabel(/Bu ay birimde en az/)
@@ -413,7 +415,7 @@ test("the SMF on the price ruler and the sun move the same hour by keyboard", as
     await expect(loss(page)).toHaveText(lira("1.937"));
     await smf.press("Home");
     await expect(smf).toHaveAttribute("aria-valuetext", /^0\sTL\/MWh/);
-    await expect(loss(page)).toHaveText(lira("147"));
+    await expect(loss(page)).toHaveText(lira("294"));
 
     await day(page, "10 Aralık").click();
     await sun(page).press("ArrowRight");
@@ -510,10 +512,10 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await button(page, "Özeti kopyala").click();
     await expect.poll(read).not.toContain("Dengesizlik");
 
-    // The prices tell the direction, also against the link.
+    // The shared direction remains independent of the price spread.
     await page.goto(example.replace("direction=surplus", "direction=balanced"));
     await page.reload();
-    await expect(loss(page)).toHaveText(lira("2.856"));
+    await expect(loss(page)).toHaveText(lira("2.815,50"));
 
     for (const broken of [
         example.replace("hour=12", "hour=25"),

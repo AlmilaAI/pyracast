@@ -52,18 +52,17 @@ function GuideIndexData({
                 ),
                 url: `${siteOrigin}${meta.path}`,
             })),
-            {
+            ...[
+                { title: clippingLabTitle, path: clippingLabPath },
+                { title: forecastFileTitle, path: forecastFilePath },
+                marketPages.outageCalculator,
+                marketPages.selfConsumptionCalculator,
+            ].map(({ title, path }, index) => ({
                 "@type": "ListItem",
-                position: articles.length + 1,
-                name: clippingLabTitle,
-                url: `${siteOrigin}${clippingLabPath}`,
-            },
-            {
-                "@type": "ListItem",
-                position: articles.length + 2,
-                name: forecastFileTitle,
-                url: `${siteOrigin}${forecastFilePath}`,
-            },
+                position: articles.length + index + 1,
+                name: title,
+                url: siteOrigin + path,
+            })),
         ],
     };
     const collectionPage = {

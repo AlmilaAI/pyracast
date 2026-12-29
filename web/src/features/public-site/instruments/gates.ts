@@ -15,27 +15,31 @@ export function deliveryMinute(at: Date, deliveryDay: string): number {
     return days * dayMinutes + hour! * 60 + minute!;
 }
 
+export function deliveryGates(rules: MarketRuleBook, day: string) {
+    const gate = ruleOn(rules, gateRuleIds.intradayGate, day);
+    const update = ruleOn(rules, gateRuleIds.updateAfter, day);
+    if (gate?.unit !== "minutes" || update?.unit !== "minutes") return null;
+    return { intradayGate: gate.value, planGate: gate.value - update.value };
+}
+
+export type DeliveryGates = NonNullable<ReturnType<typeof deliveryGates>>;
+
 export function gatesOf(rules: MarketRuleBook, day: string) {
-    const value = (
-        id: keyof typeof gateRuleIds,
-        unit: "clockMinutes" | "minutes" = "clockMinutes",
-    ) => {
+    const value = (id: keyof typeof gateRuleIds) => {
         const rule = ruleOn(rules, gateRuleIds[id], day);
-        return rule?.unit === unit ? rule.value : undefined;
+        return rule?.unit === "clockMinutes" ? rule.value : undefined;
     };
     const offers = value("offers");
     const results = value("results");
     const plan = value("plan");
     const intradayOpen = value("intradayOpen");
-    const intradayGate = value("intradayGate", "minutes");
-    const updateAfter = value("updateAfter", "minutes");
+    const delivery = deliveryGates(rules, day);
     if (
         offers === undefined ||
         results === undefined ||
         plan === undefined ||
         intradayOpen === undefined ||
-        intradayGate === undefined ||
-        updateAfter === undefined
+        !delivery
     )
         return null;
     return {
@@ -43,8 +47,7 @@ export function gatesOf(rules: MarketRuleBook, day: string) {
         results: results - dayMinutes,
         plan: plan - dayMinutes,
         intradayOpen: intradayOpen - dayMinutes,
-        intradayGate,
-        planGate: intradayGate - updateAfter,
+        ...delivery,
     };
 }
 

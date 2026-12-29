@@ -1,10 +1,18 @@
-import type { Hour, PlantKind } from "@/lib/kupst";
+import {
+    kupstOfHour,
+    type Charge,
+    type Hour,
+    type PlantKind,
+    type KupstRules,
+} from "@/lib/kupst";
 import {
     readDay,
     readHour,
     type InputProblem,
 } from "@/features/public-site/kupst-input";
 import { formatInputNumber } from "@/features/public-site/number-input";
+import { noon } from "../day-range";
+import { clearSky } from "./model";
 import type { MarketHour } from "../market-days";
 
 export type PasteProblem =
@@ -24,7 +32,7 @@ export type PasteFallback = {
               "hour" | "dayAheadPrice" | "systemMarginalPrice"
           >[]
         | null;
-    hour?: { dayAheadPrice: number; systemMarginalPrice: number } | null;
+    uniform?: { dayAheadPrice: number; systemMarginalPrice: number } | null;
 };
 
 const cellsOf = (line: string) =>
@@ -57,14 +65,14 @@ function readTwoColumnDay(
     kind: PlantKind,
     fallback: PasteFallback,
 ):
-    | { hours: Hour[]; priceSource: "day" | "hour" }
+    | { hours: Hour[]; priceSource: "day" | "uniform" }
+    | { partial: number }
     | { problem: PasteProblem; row?: number } {
     if (!rows.length) return { problem: "missing" };
     if (rows.length > 24) return { problem: "tooManyRows" };
     const full = rows.length === 24;
     const byHour = new Map(fallback.day?.map((e) => [e.hour, e]));
-    if ((full && !byHour.size) || (!full && !fallback.hour))
-        return { problem: "noDayPrices" };
+    if (full && !byHour.size) return { problem: "noDayPrices" };
     const hours: Hour[] = [];
     for (const [i, row] of rows.entries()) {
         const c = cellsOf(row);
@@ -81,7 +89,7 @@ function readTwoColumnDay(
         if ("problems" in r)
             return { problem: Object.values(r.problems)[0]!, row: i + 1 };
         const { planMwh, producedMwh } = r.hour;
-        const m = full ? byHour.get(i) : fallback.hour!;
+        const m = full ? byHour.get(i) : fallback.uniform;
         if (full && !m && (planMwh !== 0 || producedMwh !== 0))
             return { problem: "nightPriceMissing", row: i + 1 };
         hours.push({
@@ -91,7 +99,8 @@ function readTwoColumnDay(
             systemMarginalPrice: m?.systemMarginalPrice ?? 0,
         });
     }
-    return { hours, priceSource: full ? "day" : "hour" };
+    if (!full && !fallback.uniform) return { partial: rows.length };
+    return { hours, priceSource: full ? "day" : "uniform" };
 }
 
 export function readPasteDay(
@@ -99,7 +108,8 @@ export function readPasteDay(
     kind: PlantKind,
     fallback: PasteFallback,
 ):
-    | { hours: Hour[]; priceSource?: "day" | "hour" }
+    | { hours: Hour[]; priceSource?: "day" | "uniform" }
+    | { partial: number }
     | { problem: PasteProblem; row?: number } {
     const lines = text
         .split(/\r?\n/)
@@ -118,19 +128,52 @@ export function readPasteDay(
         : four;
 }
 
-const sky = [0.9, 3.4, 6.1, 8.3, 9.6, 10, 9.3, 7.4, 4.6, 1.5];
-
 export function samplePaste(prices: readonly MarketHour[] | null): string {
     const twoCol = Boolean(prices?.length);
     return Array.from({ length: 24 }, (_, h) => {
-        const p = sky[h - 8] ?? 0;
+        const p = clearSky[h - 8] ?? 0;
         const prod = p
             ? Number(
-                  (p * (1 - 0.2 * Math.exp(-0.7 * (h - 13) ** 2))).toFixed(1),
+                  (p * (1 - 0.2 * Math.exp(-0.7 * (h - noon) ** 2))).toFixed(1),
               )
             : 0;
         return (twoCol ? [p, prod] : [p, prod, 0, 0])
             .map(formatInputNumber)
             .join("\t");
     }).join("\n");
+}
+
+export function selectedRow(hours: Hour[], rules: KupstRules) {
+    const costs = hours.map((hour) => kupstOfHour(hour, rules).amount);
+    const max = Math.max(...costs);
+    if (max > 0) return costs.indexOf(max);
+    return Math.max(
+        0,
+        hours.findIndex((hour) => hour.planMwh !== 0 || hour.producedMwh !== 0),
+    );
+}
+
+export function csv(charges: Charge[]) {
+    const lines = charges.map((c, index) =>
+        [
+            charges.length === 24 ? index : index + 1,
+            c.planMwh,
+            c.producedMwh,
+            c.dayAheadPrice,
+            c.systemMarginalPrice,
+            c.beyondToleranceMwh,
+            c.price,
+            c.amount,
+        ]
+            .map(formatInputNumber)
+            .join(";"),
+    );
+    return (
+        "\uFEFF" +
+        [
+            (charges.length === 24 ? "Saat" : "Satır") +
+                ";Plan (MWh);Üretim (MWh);PTF (TL/MWh);SMF (TL/MWh);Aşım (MWh);Fiyat (TL/MWh);KÜPST (TL)",
+            ...lines,
+        ].join("\r\n")
+    );
 }

@@ -4,7 +4,8 @@ import budget from "../bundle-budget.json";
 import { gzipBytes } from "../testing/bundle-budget";
 import {
     DEFAULT_STATE,
-    evaluateOutage,
+    evaluateOutage as evaluate,
+    type OutageInput,
     formatDecimalTr,
     formatLossMwhTr,
     normalizeWindow,
@@ -15,6 +16,49 @@ import {
     outageRippleTitle,
     outageRippleUpdated,
 } from "../src/lib/outage-ripple-metadata";
+
+import { readBundle } from "../src/lib/content/store";
+import { deliveryGates } from "../src/features/public-site/instruments/gates";
+
+const rules = readBundle().ruleData.rules;
+const gates = deliveryGates(rules, "2026-12-31")!;
+const evaluateOutage = (input: OutageInput) => evaluate(input, gates);
+
+test("outage gates use delivery-day rules across the year boundary", () => {
+    const key = "plan.intradayGateBeforeDelivery";
+    const changed = {
+        ...rules,
+        [key]: [
+            { ...rules[key]![0], validFrom: "2027-01-01", value: 90 },
+            ...rules[key]!,
+        ] as const,
+    };
+    const before = deliveryGates(changed, "2026-12-31")!;
+    const after = deliveryGates(changed, "2027-01-01")!;
+    const fault = {
+        ...DEFAULT_STATE,
+        faultStartMin: 10 * 60 + 30,
+        reportDelayMin: 0,
+    };
+    expect(evaluate(fault, before).hours[12]!.gate).toBe("sale_and_plan");
+    const latest = evaluate(fault, after);
+    expect(latest.hours[12]!.gate).toBe("plan_only");
+    expect(latest.handoffText).toContain("H−90");
+    expect(
+        evaluate({ ...fault, reportDelayMin: 30 }, after).hours[12]!.gate,
+    ).toBe("locked");
+    expect(
+        evaluate(
+            {
+                ...fault,
+                faultStartMin: 1435,
+                expectedReturnMin: 1440,
+                reportDelayMin: 10,
+            },
+            before,
+        ).hours[0]!.gate,
+    ).toBe("locked");
+});
 
 test("outage model evaluates 0-to-4 stations, exact rational rounding, daylight edge, and clamping", () => {
     const base = evaluateOutage(DEFAULT_STATE);

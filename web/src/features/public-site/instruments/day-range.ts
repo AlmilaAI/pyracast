@@ -1,6 +1,9 @@
 import { formatDay, shiftDay } from "@/lib/format/time";
 import type { MarketRuleBook } from "@/lib/market-rules";
 
+export const sampleDay = "2026-12-10";
+export const noon = 12;
+
 export type DayRange = { start: string; end: string | undefined };
 
 /** Both charges are settled by the hour until quarter-hour balancing starts, if a day is set for it. */

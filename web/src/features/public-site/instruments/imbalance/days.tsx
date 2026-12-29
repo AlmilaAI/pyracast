@@ -2,7 +2,7 @@
 
 import { useRef, useState, type CSSProperties } from "react";
 import { decimal, energyPrice } from "@/lib/content/figures";
-import { formatDay, formatShortDay, shiftDay } from "@/lib/format/time";
+import { formatDay } from "@/lib/format/time";
 import { imbalanceRules } from "@/lib/imbalance";
 import type { MarketRuleBook } from "@/lib/market-rules";
 import { useClientEnabled } from "@/features/public-site/calculator-parts";
@@ -14,15 +14,21 @@ import type { MarketHour } from "../market-days";
 import { scaleTop, share } from "../money-scale";
 import shared from "../stage.module.css";
 import { useCase } from "./case";
-import { noon, perUnit } from "./model";
+import { noon } from "../day-range";
+import { perUnit } from "./model";
 import { lira } from "./texts";
 import styles from "./page.module.css";
 
 const readyMoney = 3000;
 
-function compare(prices: MarketHour[], from: string, book: MarketRuleBook) {
-    const days = prices.map((price, index) => {
-        const date = shiftDay(from, index);
+function compare(
+    prices: MarketHour[],
+    dates: (string | null)[],
+    book: MarketRuleBook,
+) {
+    const days = prices.flatMap((price, index) => {
+        const date = dates[index];
+        if (!date) return [];
         const cost = perUnit(
             { ...price, soldMwh: 1, producedMwh: 0, inGroup: false },
             imbalanceRules(book, price.direction, date)!,
@@ -53,22 +59,24 @@ function compare(prices: MarketHour[], from: string, book: MarketRuleBook) {
 
 export function Days({
     prices,
-    from,
-    through,
+    dates,
+    initialDay,
+    period,
     hours,
 }: {
     prices: MarketHour[];
-    from: string;
-    through: string;
+    dates: (string | null)[];
+    initialDay: string;
+    period: string;
     hours: number[];
 }) {
     const { book, act } = useCase();
     const enabled = useClientEnabled();
     const [shown, show] = useState({ hour: noon, prices });
-    const [date, pick] = useState("2026-12-10");
+    const [date, pick] = useState(initialDay);
     const [listed, list] = useState(false);
     const wanted = useRef(noon);
-    const { days, short, even, long } = compare(shown.prices, from, book);
+    const { days, short, even, long } = compare(shown.prices, dates, book);
     const index = days.findIndex((day) => day.date === date);
     const day = days[index]!;
     const top = scaleTop(Math.max(...days.map(({ most }) => most)), readyMoney);
@@ -88,8 +96,7 @@ export function Days({
     return (
         <div className={styles.archive}>
             <p>
-                {formatShortDay("tr", from, through, "long")} –{" "}
-                {formatDay("tr", through)}{" "}
+                {period}{" "}
                 <select
                     id="imbalance-compare-hour"
                     name="compareHour"

@@ -19,7 +19,7 @@ import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
 import { CaseChips } from "../case-chips";
 import { dayProblem, type DayRange } from "../day-range";
-import { clock, gatesOf, hourSpan } from "../gates";
+import { clock, deliveryGates, hourSpan } from "../gates";
 import { InlineNumber } from "../inline-number";
 import kit from "../instrument.module.css";
 import { pricesOf } from "../load-prices";
@@ -29,7 +29,6 @@ import shared from "../stage.module.css";
 import { useCase } from "./case";
 import {
     linkFields,
-    readyDays,
     toward,
     type Correction,
     type Plant,
@@ -48,6 +47,7 @@ import styles from "./page.module.css";
 
 export type StageProps = {
     days: DayRange;
+    examples: { id: string; label: string }[];
     source: Pick<Citation["source"], "title" | "url">;
     period: string;
     kgupPath?: string;
@@ -73,8 +73,8 @@ export function Stage(props: StageProps) {
                 <CaseChips
                     label="Örnek gün, 12:00–13:00"
                     className={styles.days}
-                    cases={readyDays}
-                    selected={view.shown === "own" ? null : view.shown}
+                    cases={props.examples}
+                    selected={view.shown}
                     onSelect={(day) => act({ type: "ready", day })}
                 />
                 {view.yearDelta !== null && (
@@ -164,6 +164,10 @@ function Ask() {
     const made = useField("producedMwh");
     return (
         <div className={shared.ask}>
+            <strong>{view.edited ? "Sizin hesabınız" : "Örnek"}</strong>
+            {seller && view.texts.planMwh === view.texts.soldMwh && (
+                <small> · satış = plan</small>
+            )}
             <p className={shared.sentence}>
                 <select
                     id="imbalance-hour"
@@ -247,7 +251,7 @@ function Ask() {
 function Corrections({ kgupPath }: Pick<StageProps, "kgupPath">) {
     const { book, view, act } = useCase();
     const { seller, corrected, read, day, hour, stale } = view;
-    const gates = gatesOf(book, day);
+    const gates = deliveryGates(book, day);
     if (!gates || !seller) return null;
     const enabled = !stale && read.producedMwh >= 0;
     const button = (
@@ -359,36 +363,30 @@ function Settings({ days, source, period }: StageProps) {
                         {...smf}
                     />
                 </div>
-                {priced &&
-                    !known &&
-                    !stale &&
-                    read.dayAheadPrice === read.systemMarginalPrice && (
-                        <Labelled label={tr.fields.direction}>
-                            {(control) => (
-                                <select
-                                    {...control}
-                                    name="direction"
-                                    value={read.direction}
-                                    onChange={(event) =>
-                                        act({
-                                            type: "direction",
-                                            direction: event.target
-                                                .value as SystemDirection,
-                                        })
-                                    }
-                                >
-                                    {systemDirections.map((direction) => (
-                                        <option
-                                            key={direction}
-                                            value={direction}
-                                        >
-                                            {tr.directions[direction]}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                        </Labelled>
-                    )}
+                {priced && !known && !stale && (
+                    <Labelled label={tr.fields.direction}>
+                        {(control) => (
+                            <select
+                                {...control}
+                                name="direction"
+                                value={read.direction}
+                                onChange={(event) =>
+                                    act({
+                                        type: "direction",
+                                        direction: event.target
+                                            .value as SystemDirection,
+                                    })
+                                }
+                            >
+                                {systemDirections.map((direction) => (
+                                    <option key={direction} value={direction}>
+                                        {tr.directions[direction]}
+                                    </option>
+                                ))}
+                            </select>
+                        )}
+                    </Labelled>
+                )}
                 <p>
                     {priced ? (
                         <>{period} fiyatları tarihle gelir. </>

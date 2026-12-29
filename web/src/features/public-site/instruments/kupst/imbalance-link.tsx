@@ -6,16 +6,11 @@ import { imbalanceFields } from "./model";
 
 export function OwnImbalance({ path }: { path: string }) {
     const { view } = useCase();
-    if (
-        view.show === "example" ||
-        !view.whole ||
-        !view.priced ||
-        view.plant.kind.startsWith("unlicensed")
-    )
+    if (view.show === "example" || !view.canOpenImbalance || !view.direction)
         return null;
     return (
         <a href={path + caseFragment(imbalanceFields(view))}>
-            Sizin saatinizin dengesizliğini hesaplayın →
+            Sizin saatinizin dengesizliğini hesaplayın (satış = plan) →
         </a>
     );
 }
