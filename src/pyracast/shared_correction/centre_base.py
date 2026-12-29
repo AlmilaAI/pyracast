@@ -68,6 +68,18 @@ def _freeze(*arrays: npt.NDArray[Any]) -> None:
         array.flags.writeable = False
 
 
+def _snapshot[T: np.generic](values: npt.NDArray[T]) -> npt.NDArray[T]:
+    """An independent C-contiguous read-only array when `values` or its base can still change."""
+    root: npt.NDArray[Any] = values
+    while isinstance(root.base, np.ndarray):
+        root = root.base
+    if not root.flags.writeable and values.flags.c_contiguous:
+        return values
+    copied: npt.NDArray[T] = np.array(values, order="C", copy=True)
+    copied.flags.writeable = False
+    return copied
+
+
 def _array_key(values: npt.NDArray[Any]) -> _ArrayKey:
     return values.dtype.str, values.shape, values.tobytes()
 
@@ -144,13 +156,23 @@ def _filled_air(
 
 def _build_recent(record: BaseRecord, first: int) -> _RecentSlot:
     whole = record.world
-    world = _span(whole, {}, first, len(whole.days) - 1)[0]
+    spanned = _span(whole, {}, first, len(whole.days) - 1)[0]
+    world = replace(
+        spanned,
+        starts=spanned.starts.copy(),
+        daylight=spanned.daylight.copy(),
+        mid_elevation=spanned.mid_elevation.copy(),
+        dc_mw=spanned.dc_mw.copy(),
+        cap_mw=spanned.cap_mw.copy(),
+        meter_mwh=spanned.meter_mwh.copy(),
+    )
     hours = slice(len(whole.starts) - len(world.starts), len(whole.starts))
     air = (
         _filled_air(record.weather, lambda run: run.temperature_c, hours),
         _filled_air(record.weather, lambda run: run.wind_ms, hours),
     )
     dark = np.zeros(len(air[0]))
+    _freeze(dark)
     weather = HourlyWeather(world.starts, dark, dark, dark, *air)
     sky = chain.hour_sky(record.site, weather, record.sun_path.over(hours))
     arrays = chain.ArrayPower.under(layouts_in_service(world, record.layouts), sky, weather)
@@ -160,7 +182,8 @@ def _build_recent(record: BaseRecord, first: int) -> _RecentSlot:
 
 @dataclass(slots=True, weakref_slot=True)
 class _RecordPhysics:
-    # Holds no reference to `BaseRecord` or `_Recent` so `WeakKeyDictionary` never forms a cycle.
+    # Scoped to one immutable `BaseRecord` instance; holds no reference to `BaseRecord` or
+    # `_Recent` so `WeakKeyDictionary` never forms a cycle.
     recent: _RecentSlot | None = None
     sky: tuple[bytes, HourSky] | None = None
     power_by_share: tuple[_ShareKey, tuple[FloatArray, FloatArray]] | None = None
@@ -193,20 +216,21 @@ class _RecordPhysics:
         first: int,
         days: TimeArray,
         direct_share: FloatArray,
-        compute: Callable[[], tuple[FloatArray, FloatArray]],
+        compute: Callable[[FloatArray], tuple[FloatArray, FloatArray]],
     ) -> tuple[FloatArray, FloatArray]:
+        frozen_share = _snapshot(direct_share)
         key: _ShareKey = (
             first,
             days.tobytes(),
-            direct_share.dtype.str,
-            direct_share.shape,
-            direct_share.tobytes(),
+            frozen_share.dtype.str,
+            frozen_share.shape,
+            frozen_share.tobytes(),
         )
         with _PHYSICS_LOCK:
             cached = self.power_by_share
         if cached is not None and cached[0] == key:
             return cached[1]
-        table, clear = compute()
+        table, clear = compute(frozen_share)
         _freeze(table, clear)
         result = (table, clear)
         with _PHYSICS_LOCK:
@@ -219,22 +243,26 @@ class _RecordPhysics:
         site: Site,
         days: TimeArray,
         held: Sequence[MetOfficeLight],
-        compute: Callable[[], ChainMatrices],
+        compute: Callable[[list[MetOfficeLight]], ChainMatrices],
     ) -> ChainMatrices:
+        frozen_held = [
+            MetOfficeLight(_snapshot(item.total), _snapshot(item.direct), bool(item.at_the_stamp))
+            for item in held
+        ]
         key: _MetOfficeKey = (
             first,
             days.tobytes(),
             site,
             tuple(
-                (_array_key(item.total), _array_key(item.direct), bool(item.at_the_stamp))
-                for item in held
+                (_array_key(item.total), _array_key(item.direct), item.at_the_stamp)
+                for item in frozen_held
             ),
         )
         with _PHYSICS_LOCK:
             cached = self.met_office
         if cached is not None and cached[0] == key:
             return cached[1]
-        matrices = compute()
+        matrices = compute(frozen_held)
         _freeze(matrices.power_mw, matrices.clear_mw)
         with _PHYSICS_LOCK:
             self.met_office = (key, matrices)
@@ -406,7 +434,7 @@ class CentreBase:
             self._first_day,
             days,
             self._direct_share,
-            lambda: self._recent.power_by_share(days, self._sky_on(days), self._direct_share),
+            lambda share: self._recent.power_by_share(days, self._sky_on(days), share),
         )
 
     def _mean_power(self, days: TimeArray, shares: FloatArray) -> ChainMatrices | None:
@@ -471,7 +499,7 @@ class CentreBase:
             self._record.site,
             days,
             ordered,
-            lambda: self._compute_met_office(days, ordered),
+            lambda snapshot: self._compute_met_office(days, snapshot),
         )
 
     def _compute_met_office(self, days: TimeArray, ordered: list[MetOfficeLight]) -> ChainMatrices:

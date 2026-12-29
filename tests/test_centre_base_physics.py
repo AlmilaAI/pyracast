@@ -57,6 +57,7 @@ from pyracast.shared_correction.centre_version import (
     centre_net,
     prepare_day_past,
 )
+from pyracast.shared_correction.version import BasedDay
 from tests.support import centre_weather as invented
 from tests.support.shared_correction import (
     AC_MW,
@@ -68,6 +69,7 @@ from tests.support.shared_correction import (
     invented_plant,
     local_day,
     midnight,
+    with_facts,
     without_runs,
 )
 
@@ -83,6 +85,13 @@ def _assert_array_bits(
     assert actual.dtype == expected.dtype, label
     assert actual.shape == expected.shape, label
     assert actual.tobytes() == expected.tobytes(), label
+
+
+def _root_array(values: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    root = values
+    while isinstance(root.base, np.ndarray):
+        root = root.base
+    return root
 
 
 def _assert_centre_base_bits(shared: CentreBase, fresh: CentreBase, day: int) -> None:
@@ -124,6 +133,11 @@ def _forecast_hours_mw(forecast: DayForecast) -> FloatArray:
 
 
 def _assert_forecast_bits(shared: DayForecast, fresh: DayForecast) -> None:
+    assert isinstance(shared, BasedDay)
+    assert isinstance(fresh, BasedDay)
+    assert (shared.uncapped_mw is None) == (fresh.uncapped_mw is None)
+    if shared.uncapped_mw is not None and fresh.uncapped_mw is not None:
+        _assert_array_bits(shared.uncapped_mw, fresh.uncapped_mw, "forecast.uncapped_mw")
     assert shared.day == fresh.day
     assert shared.status == fresh.status
     assert shared.members_used == fresh.members_used
@@ -245,6 +259,7 @@ def test_same_record_reuses_physics_across_days_and_fits_with_readonly_arrays(
     met = cb_served._met_office
     assert met is not None
     recent = cb_served._recent
+    span_weather = recent._arrays.spans[0].weather
     for cached_array in (
         table,
         clear,
@@ -255,17 +270,40 @@ def test_same_record_reuses_physics_across_days_and_fits_with_readonly_arrays(
         met.power_mw,
         met.clear_mw,
         recent.world.starts,
+        recent.world.day_index,
+        recent.world.daylight,
+        recent.world.mid_elevation,
         recent.world.cap_mw,
         recent.world.dc_mw,
+        recent.world.meter_mwh,
         recent._air[0],
         recent._air[1],
+        recent._arrays.sky.position.azimuth,
         recent._arrays.sky.clear.ghi,
+        span_weather.starts,
+        span_weather.ghi,
+        span_weather.dni,
+        span_weather.dhi,
+        span_weather.temperature_c,
+        span_weather.wind_ms,
         recent._arrays.spans[0].arrays[0][0].dc_mw,
         recent._arrays.spans[0].arrays[0][1].aoi,
     ):
+        assert cached_array.flags.c_contiguous
         assert not cached_array.flags.writeable
+        assert not _root_array(cached_array).flags.writeable
         with pytest.raises(ValueError, match="read-only"):
             cached_array.flat[0] = cached_array.flat[0]
+
+    # Updated plant inputs construct a new `BaseRecord`, which gets isolated `_RecordPhysics`.
+    first_fact = horizon_inputs.plant.facts_by_date[0]
+    replaced_inputs = with_facts(horizon_inputs, replace(first_fact, dc_mw=first_fact.dc_mw * 1.08))
+    replaced_record = BaseRecord(replaced_inputs)
+    replaced_forecast = centre_forecast(OPEN_BLEND_V7, replaced_record, full_centre, TOMORROW)
+    assert _RECORD_PHYSICS[replaced_record] is not _RECORD_PHYSICS[shared_record]
+    assert not np.array_equal(
+        _forecast_hours_mw(replaced_forecast), _forecast_hours_mw(v7_tomorrow)
+    )
 
 
 def test_direct_share_reuses_identical_bytes_and_replaces_slot_on_any_bit_dtype_or_shape_change(
@@ -275,7 +313,36 @@ def test_direct_share_reuses_identical_bytes_and_replaces_slot_on_any_bit_dtype_
     _ = shared_record.chains
     day_idx = shared_record.world.days.index(TOMORROW)
     original = centre_net(SERVED_FIT).direct_share
-    equal_copy = np.array(original, copy=True)
+    equal_copy = np.array(original, order="C", copy=True)
+    readonly_c = np.array(original, order="C", copy=True)
+    readonly_c.flags.writeable = False
+    fortran_copy = np.asfortranarray(original)
+    readonly_fortran = np.asfortranarray(original)
+    readonly_fortran.flags.writeable = False
+    negative_stride = np.ascontiguousarray(original[::-1, ::-1])[::-1, ::-1]
+    writeable_backing = np.array(original, order="C", copy=True)
+    readonly_view_of_writeable = writeable_backing[:]
+    readonly_view_of_writeable.flags.writeable = False
+
+    assert equal_copy.flags.c_contiguous
+    assert not fortran_copy.flags.c_contiguous
+    assert fortran_copy.flags.f_contiguous
+    assert not negative_stride.flags.c_contiguous
+    assert all(step < 0 for step in negative_stride.strides)
+
+    for candidate_view in (
+        readonly_c,
+        fortran_copy,
+        readonly_fortran,
+        negative_stride,
+        readonly_view_of_writeable,
+    ):
+        snap = centre_base._snapshot(candidate_view)
+        assert snap.flags.c_contiguous
+        assert not snap.flags.writeable
+        assert not _root_array(snap).flags.writeable
+        _assert_array_bits(snap, original)
+    assert centre_base._snapshot(readonly_c) is readonly_c
 
     bit_flipped = np.array(original, copy=True)
     bit_flipped.view(np.uint64)[18, 9] ^= np.uint64(1)
@@ -295,9 +362,20 @@ def test_direct_share_reuses_identical_bytes_and_replaces_slot_on_any_bit_dtype_
         _ = first.base
         assert share_calls.call_count == 1
 
-        second_equal = CentreBase(shared_record, full_centre, equal_copy, day_idx)
-        _ = second_equal.base
-        assert share_calls.call_count == 1
+        equal_layouts = (
+            equal_copy,
+            readonly_c,
+            fortran_copy,
+            readonly_fortran,
+            negative_stride,
+            readonly_view_of_writeable,
+        )
+        equal_bases: list[CentreBase] = []
+        for same_share in equal_layouts:
+            same_cb = CentreBase(shared_record, full_centre, same_share, day_idx)
+            _ = same_cb.base
+            assert share_calls.call_count == 1
+            equal_bases.append(same_cb)
 
         variants: list[FloatArray] = [
             bit_flipped,
@@ -316,13 +394,98 @@ def test_direct_share_reuses_identical_bytes_and_replaces_slot_on_any_bit_dtype_
         assert arrays_calls.call_count == 1
         assert sky_calls.call_count == 1
 
-    _assert_centre_base_bits(first, second_equal, day_idx)
+    for same_cb in equal_bases:
+        _assert_centre_base_bits(first, same_cb, day_idx)
     assert not np.array_equal(
         first._chains[ENSEMBLE].power_mw, built[1]._chains[ENSEMBLE].power_mw, equal_nan=True
     )
     for share_table, candidate in zip(variants, built, strict=True):
         fresh = CentreBase(BaseRecord(horizon_inputs), full_centre, share_table, day_idx)
         _assert_centre_base_bits(candidate, fresh, day_idx)
+
+
+def test_mutable_direct_share_and_met_office_arrays_are_snapshotted_against_toctou_mutation(
+    horizon_inputs: MethodInput, full_centre: CentreWeather
+) -> None:
+    record = BaseRecord(horizon_inputs)
+    day_idx = record.world.days.index(TOMORROW)
+    original_share = np.array(centre_net(SERVED_FIT).direct_share, order="C", copy=True)
+    caller_share = np.array(original_share, order="C", copy=True)
+
+    original_power_by_share = _Recent.power_by_share
+
+    def mutating_power_by_share(
+        recent: _Recent, days: Any, sky: HourSky, share: FloatArray
+    ) -> tuple[FloatArray, FloatArray]:
+        assert share.flags.c_contiguous
+        assert not share.flags.writeable
+        caller_share[:] = 0.0
+        return original_power_by_share(recent, days, sky, share)
+
+    caller_total = np.array(full_centre.met_office[TOMORROW].total, order="C", copy=True)
+    caller_direct = np.array(full_centre.met_office[TOMORROW].direct, order="C", copy=True)
+    mutable_centre = replace(
+        full_centre,
+        met_office={
+            **full_centre.met_office,
+            TOMORROW: MetOfficeLight(
+                caller_total,
+                caller_direct,
+                at_the_stamp=full_centre.met_office[TOMORROW].at_the_stamp,
+            ),
+        },
+    )
+    original_met_light = centre_light.met_office_light
+
+    def mutating_met_light(site: Any, days: Any, held: list[MetOfficeLight], sky: HourSky) -> Any:
+        for item in held:
+            assert item.total.flags.c_contiguous
+            assert item.direct.flags.c_contiguous
+            assert not item.total.flags.writeable
+            assert not item.direct.flags.writeable
+        caller_total[:] = 0.0
+        caller_direct[:] = 0.0
+        return original_met_light(site, days, held, sky)
+
+    with (
+        patch.object(_Recent, "power_by_share", autospec=True, side_effect=mutating_power_by_share),
+        patch.object(centre_base, "met_office_light", side_effect=mutating_met_light),
+    ):
+        snapshotted = CentreBase(record, mutable_centre, caller_share, day_idx)
+        _ = snapshotted.base
+
+    assert np.all(caller_share == 0.0)
+    assert np.all(caller_total == 0.0)
+    assert np.all(caller_direct == 0.0)
+
+    clean_baseline = CentreBase(BaseRecord(horizon_inputs), full_centre, original_share, day_idx)
+    _assert_centre_base_bits(snapshotted, clean_baseline, day_idx)
+
+    # Subsequent lookup with clean original inputs hits the uncorrupted cached snapshot,
+    # whereas lookup with the now-zeroed caller arrays misses and computes the zeroed values.
+    with (
+        patch.object(
+            _Recent, "power_by_share", autospec=True, side_effect=_Recent.power_by_share
+        ) as share_calls,
+        patch.object(
+            centre_base, "met_office_light", wraps=centre_light.met_office_light
+        ) as met_calls,
+    ):
+        clean_hit = CentreBase(record, full_centre, original_share, day_idx)
+        _ = clean_hit.base
+        assert share_calls.call_count == 0
+        assert met_calls.call_count == 0
+
+        zeroed_miss = CentreBase(record, mutable_centre, caller_share, day_idx)
+        _ = zeroed_miss.base
+        assert share_calls.call_count == 1
+        assert met_calls.call_count == 1
+
+    _assert_centre_base_bits(
+        zeroed_miss,
+        CentreBase(BaseRecord(horizon_inputs), mutable_centre, caller_share, day_idx),
+        day_idx,
+    )
 
 
 def test_changing_met_office_irradiance_or_stamp_flag_on_identical_dates_never_collides(
@@ -346,22 +509,53 @@ def test_changing_met_office_irradiance_or_stamp_flag_on_identical_dates_never_c
         )
         return replace(full_centre, met_office={**full_centre.met_office, TOMORROW: light})
 
-    met_700 = with_tomorrow_met(700.0, 420.0, at_the_stamp=False)
-    met_200 = with_tomorrow_met(200.0, 120.0, at_the_stamp=False)
-    met_low_direct = with_tomorrow_met(700.0, 40.0, at_the_stamp=False)
-    met_at_stamp = with_tomorrow_met(700.0, 420.0, at_the_stamp=True)
+    # Reference entry has `direct <= total` under every single-field mutation below, and we
+    # re-prime `met_ref` immediately before each single-field change so omitting any one of
+    # `total`, `direct` or `at_the_stamp` from the cache key fails independently.
+    met_ref = with_tomorrow_met(700.0, 150.0, at_the_stamp=False)
+    met_total_200 = with_tomorrow_met(200.0, 150.0, at_the_stamp=False)
+    met_direct_420 = with_tomorrow_met(700.0, 420.0, at_the_stamp=False)
+    met_at_stamp = with_tomorrow_met(700.0, 150.0, at_the_stamp=True)
 
-    flipped_total = np.array(met_700.met_office[TOMORROW].total, copy=True)
+    flipped_total = np.array(met_ref.met_office[TOMORROW].total, copy=True)
     flipped_total.view(np.uint64)[6] ^= np.uint64(1)
-    met_one_ulp = replace(
-        met_700,
+    met_total_ulp = replace(
+        met_ref,
         met_office={
-            **met_700.met_office,
-            TOMORROW: replace(met_700.met_office[TOMORROW], total=flipped_total),
+            **met_ref.met_office,
+            TOMORROW: replace(met_ref.met_office[TOMORROW], total=flipped_total),
         },
     )
 
-    cases = (met_700, met_200, met_low_direct, met_at_stamp, met_one_ulp)
+    flipped_direct = np.array(met_ref.met_office[TOMORROW].direct, copy=True)
+    flipped_direct.view(np.uint64)[6] ^= np.uint64(1)
+    met_direct_ulp = replace(
+        met_ref,
+        met_office={
+            **met_ref.met_office,
+            TOMORROW: replace(met_ref.met_office[TOMORROW], direct=flipped_direct),
+        },
+    )
+
+    neg_stride_total = np.ascontiguousarray(met_ref.met_office[TOMORROW].total[::-1])[::-1]
+    neg_stride_direct = np.ascontiguousarray(met_ref.met_office[TOMORROW].direct[::-1])[::-1]
+    assert neg_stride_total.strides[0] < 0
+    assert neg_stride_direct.strides[0] < 0
+    met_ref_neg_stride = replace(
+        met_ref,
+        met_office={
+            **met_ref.met_office,
+            TOMORROW: MetOfficeLight(neg_stride_total, neg_stride_direct, at_the_stamp=False),
+        },
+    )
+
+    single_field_variants = (
+        met_total_200,
+        met_total_ulp,
+        met_direct_420,
+        met_direct_ulp,
+        met_at_stamp,
+    )
     with (
         patch.object(chain.ArrayPower, "under", wraps=chain.ArrayPower.under) as arrays_calls,
         patch.object(HourSky, "over", wraps=HourSky.over) as sky_calls,
@@ -372,22 +566,48 @@ def test_changing_met_office_irradiance_or_stamp_flag_on_identical_dates_never_c
             centre_base, "met_office_light", wraps=centre_light.met_office_light
         ) as met_calls,
     ):
-        forecasts = [
-            centre_forecast(OPEN_BLEND_V7, shared_record, variant, TOMORROW) for variant in cases
-        ]
-        assert met_calls.call_count == len(cases)
-        repeat = centre_forecast(OPEN_BLEND_V7, shared_record, met_one_ulp, TOMORROW)
-        assert met_calls.call_count == len(cases)
+        ref_forecast = centre_forecast(OPEN_BLEND_V7, shared_record, met_ref, TOMORROW)
+        assert met_calls.call_count == 1
+        neg_stride_hit = centre_forecast(OPEN_BLEND_V7, shared_record, met_ref_neg_stride, TOMORROW)
+        assert met_calls.call_count == 1
+
+        variant_forecasts: list[DayForecast] = []
+        expected_met_calls = 1
+        for variant in single_field_variants:
+            changed = centre_forecast(OPEN_BLEND_V7, shared_record, variant, TOMORROW)
+            expected_met_calls += 1
+            assert met_calls.call_count == expected_met_calls
+            variant_forecasts.append(changed)
+
+            # Re-prime `met_ref` before the next single-field variant.
+            reprimed = centre_forecast(OPEN_BLEND_V7, shared_record, met_ref, TOMORROW)
+            expected_met_calls += 1
+            assert met_calls.call_count == expected_met_calls
+            _assert_forecast_bits(reprimed, ref_forecast)
+
+        repeat_ref = centre_forecast(OPEN_BLEND_V7, shared_record, met_ref, TOMORROW)
+        assert met_calls.call_count == expected_met_calls
         assert arrays_calls.call_count == 1
         assert sky_calls.call_count == 1
         assert share_calls.call_count == 1
 
-    _assert_forecast_bits(forecasts[-1], repeat)
-    assert _forecast_hours_mw(forecasts[0]).sum() > _forecast_hours_mw(forecasts[1]).sum() + 5.0
-    assert not np.array_equal(_forecast_hours_mw(forecasts[0]), _forecast_hours_mw(forecasts[2]))
-    assert not np.array_equal(_forecast_hours_mw(forecasts[0]), _forecast_hours_mw(forecasts[3]))
+    _assert_forecast_bits(ref_forecast, neg_stride_hit)
+    _assert_forecast_bits(ref_forecast, repeat_ref)
+    assert (
+        _forecast_hours_mw(ref_forecast).sum()
+        > _forecast_hours_mw(variant_forecasts[0]).sum() + 5.0
+    )
+    assert not np.array_equal(
+        _forecast_hours_mw(ref_forecast), _forecast_hours_mw(variant_forecasts[2])
+    )
+    assert not np.array_equal(
+        _forecast_hours_mw(ref_forecast), _forecast_hours_mw(variant_forecasts[4])
+    )
 
-    for variant, forecast in zip(cases, forecasts, strict=True):
+    for variant, forecast in (
+        (met_ref, ref_forecast),
+        *zip(single_field_variants, variant_forecasts, strict=True),
+    ):
         fresh_record = BaseRecord(horizon_inputs)
         _assert_forecast_bits(
             forecast, centre_forecast(OPEN_BLEND_V7, fresh_record, variant, TOMORROW)
@@ -548,6 +768,8 @@ def test_missing_ifs_level_day_levels_override_and_apply_day_preserve_exact_outp
         single_inputs.plant,
     )
     expected = centre_forecast(OPEN_BLEND_V7, BaseRecord(single_inputs), single_centre, TOMORROW)
+    assert isinstance(issued, BasedDay)
+    assert issued.uncapped_mw is not None
     _assert_forecast_bits(issued, expected)
 
 
@@ -928,4 +1150,6 @@ def test_concurrent_threads_sharing_and_replacing_slots_match_fresh_records_bit_
 
     for slot, slot_results in enumerate(results):
         for step, actual in enumerate(slot_results):
+            assert isinstance(actual, BasedDay)
+            assert actual.uncapped_mw is not None
             _assert_forecast_bits(actual, expected[(slot + step) % workers])
