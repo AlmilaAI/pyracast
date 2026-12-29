@@ -619,6 +619,26 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
         );
         assert.deepEqual(buildContentBundle(root, checkDay).issues, []);
 
+        writeFileSync(
+            guidePath,
+            kupstRaw +
+                "\n[Arıza](/tr/hesapla/ariza/)\n[EU 15m](/eu-15min/)\n[Method](/how-we-measure-forecasts/)\n",
+        );
+        assert.deepEqual(buildContentBundle(root, checkDay).issues, []);
+
+        writeFileSync(
+            guidePath,
+            kupstRaw + "\n[Yok](/tr/hesapla/olmayan-hesap/)\n",
+        );
+        assert.equal(
+            buildContentBundle(root, checkDay).issues.some(
+                (i) =>
+                    i.code === "broken-link" &&
+                    i.message.includes("/tr/hesapla/olmayan-hesap/"),
+            ),
+            true,
+        );
+
         const rules = JSON.parse(readFileSync(rulesPath, "utf8"));
         rules.rules["imbalance.ceilingStep"] = rules.rules["plan.firstNotice"];
         writeFileSync(rulesPath, JSON.stringify(rules));
