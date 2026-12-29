@@ -1,4 +1,5 @@
 import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,13 +21,16 @@ from pyracast.accounts.models import Tenant
 from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
 from tests.database_teardown.management.commands.flush import emptied_tables, tables_with_storage
+from tests.support import shared_databases
 from tests.support.prepared_rows import prepared, stored_rows
 from tests.support.shared_databases import (
-    cached_migrated_database,
+    acquire_cached_migrated_database,
     drop_database,
     drop_shared_databases,
+    pin_cached_migrated_database,
     server_session,
     shared_database,
+    staging_lock_key,
     template_database_prefix,
 )
 from tests.support.workspaces import administered_workspace
@@ -325,65 +329,212 @@ def test_a_shared_database_is_built_once_and_dropped_with_the_run(tmp_path: Path
         assert cursor.fetchone() is None
 
 
-def test_a_cached_migrated_template_is_published_atomically_reused_and_pruned() -> None:
-    owner = f"tpl_{os.getpid()}"
+def _create_empty_database(name: str) -> str:
+    with server_session() as session:
+        session.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    return name
+
+
+def _prefixed_databases(prefix: str) -> set[str]:
+    with server_session() as session:
+        rows = session.execute(
+            "SELECT datname FROM pg_database WHERE starts_with(datname, %s)", [prefix]
+        ).fetchall()
+    return {str(name) for (name,) in rows}
+
+
+def test_a_cached_migrated_template_is_published_atomically_leased_and_pruned_safely() -> None:
+    owner = f"tpl_{os.getpid()}_prune"
     prefix = template_database_prefix(owner)
     stale_idle = f"{prefix}0000000000000001"
     stale_busy = f"{prefix}0000000000000002"
-    orphan_staging = f"{prefix}0000000000000003_tmp_99999"
+    orphan_staging = f"{prefix}0000000000000003_s_99999_abcdef"
+    active_staging = f"{prefix}0000000000000004_s_99998_123456"
+    foreign_backup = f"{prefix}manual_backup"
+    copy_name = f"{prefix}copy_{os.getpid()}"
     built: list[str] = []
 
-    def create_empty(staging: str) -> str:
-        with server_session() as session:
-            session.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(staging)))
+    def record_build(staging: str) -> str:
         built.append(staging)
-        return staging
-
-    def existing_prefixed() -> set[str]:
-        with server_session() as session:
-            rows = session.execute(
-                "SELECT datname FROM pg_database WHERE starts_with(datname, %s)", [prefix]
-            ).fetchall()
-        return {str(name) for (name,) in rows}
+        return _create_empty_database(staging)
 
     busy_connection: psycopg.Connection | None = None
     try:
-        for stale in (stale_idle, stale_busy, orphan_staging):
-            with server_session() as session:
-                session.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(stale)))
+        for db_name in (stale_idle, stale_busy, orphan_staging, active_staging, foreign_backup):
+            _create_empty_database(db_name)
         busy_connection = psycopg.connect(
             **connection.get_connection_params() | {"dbname": stale_busy}
         )
+        with server_session() as active_builder_session:
+            active_builder_session.execute(
+                "SELECT pg_advisory_lock(%s, %s)", staging_lock_key(active_staging)
+            )
+            try:
+                # 1. Cache miss publishes atomically, prunes idle managed & unlocked staging DBs,
+                #    and preserves busy DBs, active locked staging DBs, and non-matching backups.
+                with acquire_cached_migrated_database(
+                    own_name=owner, max_cached=1, build=record_build
+                ) as lease:
+                    first = lease.name
+                    assert len(built) == 1
+                    assert _prefixed_databases(prefix) == {
+                        first,
+                        stale_busy,
+                        active_staging,
+                        foreign_backup,
+                    }
+                    # A concurrent pruner for another key must skip our leased template.
+                    with server_session() as pruner:
+                        shared_databases._prune_old_templates(
+                            pruner, prefix, f"{prefix}{'f' * 16}", max_cached=0
+                        )
+                    assert first in _prefixed_databases(prefix)
+                    # Copying from the template succeeds while the shared lease is held.
+                    with server_session() as copier:
+                        copier.execute(
+                            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                                sql.Identifier(copy_name), sql.Identifier(first)
+                            )
+                        )
+                    drop_database(copy_name)
+            finally:
+                active_builder_session.execute(
+                    "SELECT pg_advisory_unlock(%s, %s)", staging_lock_key(active_staging)
+                )
 
-        # 1. Cache miss builds staging, renames atomically, prunes idle/orphan stale DBs,
-        #    and skips an in-use stale DB without failing.
-        first = cached_migrated_database(own_name=owner, max_cached=1, build=create_empty)
-        assert len(built) == 1
-        assert existing_prefixed() == {first, stale_busy}
+        # 2. Cache hit reuses the template and cleans up newly unlocked orphan staging DBs.
+        with acquire_cached_migrated_database(
+            own_name=owner, max_cached=1, build=record_build
+        ) as hit_lease:
+            assert hit_lease.name == first
+            assert len(built) == 1
+            assert active_staging not in _prefixed_databases(prefix)
 
-        # 2. Second call reuses the published template without rebuilding.
-        assert cached_migrated_database(own_name=owner, max_cached=1, build=create_empty) == first
-        assert len(built) == 1
-
-        # 3. rebuild=True replaces the existing template.
-        assert (
-            cached_migrated_database(own_name=owner, rebuild=True, max_cached=1, build=create_empty)
-            == first
-        )
-        assert len(built) == 2
+        # 3. Delayed worker pinning reuses the valid template and rebuilds if it was pruned.
+        with pin_cached_migrated_database(first, own_name=owner, max_cached=1, build=record_build):
+            assert len(built) == 1
+        drop_database(first)
+        with pin_cached_migrated_database(
+            first, own_name=owner, max_cached=1, build=record_build
+        ) as recovered:
+            assert recovered.name == first
+            assert len(built) == 2
 
         # 4. A failed build drops its staging database and never publishes the final name.
         drop_database(first)
 
         def fail_mid_build(staging: str) -> str:
-            create_empty(staging)
+            _create_empty_database(staging)
             raise RuntimeError("broken migration")
 
         with pytest.raises(RuntimeError, match="broken migration"):
-            cached_migrated_database(own_name=owner, max_cached=1, build=fail_mid_build)
-        assert existing_prefixed() == {stale_busy}
+            acquire_cached_migrated_database(own_name=owner, max_cached=1, build=fail_mid_build)
+        assert _prefixed_databases(prefix) == {stale_busy, foreign_backup}
     finally:
         if busy_connection is not None:
             busy_connection.close()
-        for leftover in existing_prefixed():
+        drop_database(copy_name)
+        for leftover in _prefixed_databases(prefix):
+            drop_database(leftover)
+
+
+def test_cached_migrated_template_serializes_concurrent_builders_and_waits_for_readers() -> None:
+    owner = f"tpl_{os.getpid()}_conc"
+    prefix = template_database_prefix(owner)
+    built: list[str] = []
+    build_lock = threading.Lock()
+    start_barrier = threading.Barrier(2)
+
+    def counted_build(staging: str) -> str:
+        with build_lock:
+            built.append(staging)
+        return _create_empty_database(staging)
+
+    results: list[str] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            start_barrier.wait(timeout=10)
+            with acquire_cached_migrated_database(
+                own_name=owner, max_cached=2, build=counted_build
+            ) as lease:
+                results.append(lease.name)
+        except BaseException as exc:
+            errors.append(exc)
+
+    try:
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+            assert not thread.is_alive()
+        assert errors == []
+        assert len(results) == 2
+        assert results[0] == results[1]
+        assert len(built) == 1
+
+        # rebuild=True must wait until an active reader releases its shared lease.
+        rebuild_started = threading.Event()
+        rebuild_finished = threading.Event()
+
+        def rebuilder() -> None:
+            try:
+                rebuild_started.set()
+                with acquire_cached_migrated_database(
+                    own_name=owner, rebuild=True, max_cached=2, build=counted_build
+                ):
+                    rebuild_finished.set()
+            except BaseException as exc:
+                errors.append(exc)
+
+        with pin_cached_migrated_database(
+            results[0], own_name=owner, max_cached=2, build=counted_build
+        ):
+            thread = threading.Thread(target=rebuilder)
+            thread.start()
+            assert rebuild_started.wait(timeout=5)
+            assert not rebuild_finished.wait(timeout=0.3)
+        assert rebuild_finished.wait(timeout=15)
+        thread.join(timeout=15)
+        assert not thread.is_alive()
+        assert errors == []
+        assert len(built) == 2
+    finally:
+        for leftover in _prefixed_databases(prefix):
+            drop_database(leftover)
+
+
+def test_cached_migrated_template_retries_once_on_schema_drift_and_fails_if_still_changing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = f"tpl_{os.getpid()}_drift"
+    prefix = template_database_prefix(owner)
+    keys = iter(["1" * 64, "1" * 64, "2" * 64, "2" * 64, "2" * 64])
+    monkeypatch.setattr(shared_databases, "_current_key", lambda *_args: next(keys))
+    built: list[str] = []
+
+    def record_build(staging: str) -> str:
+        built.append(staging)
+        return _create_empty_database(staging)
+
+    try:
+        # First build sees drift from key 1 -> key 2 before publish; drops staging and retries once.
+        with acquire_cached_migrated_database(
+            own_name=owner, max_cached=2, build=record_build
+        ) as lease:
+            assert lease.name == f"{prefix}{'2' * 16}"
+            assert len(built) == 2
+            assert _prefixed_databases(prefix) == {lease.name}
+
+        # Repeated drift on both attempts fails loudly without publishing or leaving staging behind.
+        drop_database(f"{prefix}{'2' * 16}")
+        drifting = iter(["3" * 64, "3" * 64, "4" * 64, "4" * 64, "5" * 64])
+        monkeypatch.setattr(shared_databases, "_current_key", lambda *_args: next(drifting))
+        with pytest.raises(RuntimeError, match="Schema inputs changed repeatedly"):
+            acquire_cached_migrated_database(own_name=owner, max_cached=2, build=record_build)
+        assert _prefixed_databases(prefix) == set()
+    finally:
+        for leftover in _prefixed_databases(prefix):
             drop_database(leftover)
