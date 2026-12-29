@@ -4,13 +4,14 @@ description: "1 Ocak 2027'de güneş santralleri için değişen kurallar: DBP a
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-28"
+updated: "2026-12-29"
 checked: "2026-12-28"
 sources:
   - fines2027Notice
   - transparencyRegulation
   - transparencyEffectiveDate
   - dbpMinimumDataDecision
+  - amendmentOctober2026
   - amendmentDecember2026
   - groupLimit2027Decision
   - amendment2024
@@ -35,6 +36,7 @@ sources:
   - boardDecember2026
   - finalYek2027
   - unlicensedRegulation
+  - distributionSystemRegulation
   - yekdemRegulation
   - consumerRegulation
   - licenceRegulation
@@ -133,17 +135,35 @@ Konutlarda Son Kaynak Tedarik Tarifesi yıllık sınırı {rule:sktt.residential
 
 On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyor. 28 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
 
-Dağıtıma bağlı, işletmedeki elektriksel kurulu gücü {rule:unlicensed.scadaThreshold} ve üzeri GES'lerde SCADA cezası {from:unlicensed.scadaPenaltyStart} günü başlıyor. Bağlantı kurulmayan her ay için bir aylık sistem kullanım bedeli ödenir. Yalnızca bağlantı kurmak yetmez. Acil durumda uzaktan açılamayan tesis için üç aylık bedele kadar ayrı ceza uygulanabilir. Anlaşmayı yenileme başvurusunun süresi 18 Aralık'ta doldu. Başvurmadıysanız da onaylı güncel anlaşma hükümleri uygulanır.
-
 {% source rule="kupst.tolerance.unlicensedTransmission" /%}
 {% source rule="consumer.eligibleLimit" /%}
 {% source rule="sktt.residentialLimit" /%}
-{% source rule="unlicensed.scadaThreshold" /%}
-{% source rule="unlicensed.scadaPenaltyStart" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1 (b)" /%}
 {% source doc="unlicensed2026SaleDecision" article="karar metni" /%}
 {% source doc="nettingDecision" article="madde 5, 6/3 (a) ve 7" /%}
 {% source doc="nettingAmendmentDecember2026" article="madde 2–3" /%}
+
+## Lisanssız GES'te SCADA kuralları ve cezaları {% #scada %}
+
+Kurulu gücü {rule:unlicensed.scadaBaseline} ve üzeri lisanssız tesislerin SCADA bağlantı yükümlülüğü 2021'den beri var. Dağıtıma bağlı tesislerde acil durum talimatı eşiği, kabul edilmiş elektriksel (AC) kurulu güçte **{rule:unlicensed.scadaThreshold} ve üzeridir**. Tam 900 kWe bu eşiğe dâhildir. Ölçü panel DC gücü değil, işletmedeki AC güçtür. Fabrika çatı veya arazi santrallerinde sistem, tüketimi kesmeden yalnız üretimi kontrol edebilmelidir. 900 kWe altı tesislerde mevcut SCADA ve arıza hükümleri sürebilir. Kapsamınızı şebeke işletmecinizden yazılı doğrulayın.
+
+İki cezai şart **{before:unlicensed.scadaPenaltyStart}** gününe kadar ertelendi, **{from:unlicensed.scadaPenaltyStart}** itibarıyla uygulanır:
+
+- **16/1-(f) (entegrasyon):** Uzaktan izleme, açma ve kapama yoksa her ay 1 aylık sistem kullanım bedeli uygulanır.
+- **16/1-(g) (acil açma):** Acil talimatta SCADA veya haberleşme arızasıyla uzaktan açma yapılamazsa ihlal başına 1 aylık bedel uygulanır. Aynı ayda tavan {rule:unlicensed.scadaOpenFaultCap@2027-05-01} aylık bedeldir. Bu tavan yalnız (g) bendine aittir.
+
+Diğer iki yaptırım **{from:unlicensed.scadaFaultDailyPenalty}** gününden beri yürürlükte ve erteleme dışındadır. Yazılı ve kalıcı veri saklayıcısıyla uyarıya rağmen ekipman bir ayda onarılmazsa günlük ceza başlar. İzleme veya kontrolün aksadığı her gün aylık bedelin **{rule:unlicensed.scadaFaultDailyPenalty}**'i uygulanır (16/1-(ç)). Onarımın yapılmadığı tespit edildiğinde de aynı kural geçerlidir. Aynı gün (g) cezası kesildiyse günlük ceza uygulanmaz. Acil yük atma talimatına uyulmayan üretim kısmına ödeme yapılmaz. Bu kısma karşılık gelen tutar üreticiden tahsil edilir.
+
+Bağlantı anlaşmasını yenileme için verilen 60 günlük başvuru süresi 18 Aralık 2026'da doldu. Başvurmadıysanız da Kurul onaylı güncel anlaşma hükümleri uygulanır. Acil durum bitince şebeke işletmecisi {rule:unlicensed.scadaReenergizeNotice} içinde telefon ve kalıcı veri saklayıcısıyla size bildirir. Bildirimden sonra santrali yeniden enerjilendirmek tesis sahibinin sorumluluğudur.
+
+{% source rule="unlicensed.scadaBaseline" /%}
+{% source rule="unlicensed.scadaThreshold" /%}
+{% source rule="unlicensed.scadaPenaltyStart" /%}
+{% source rule="unlicensed.scadaOpenFaultCap" /%}
+{% source rule="unlicensed.scadaFaultDailyPenalty" /%}
+{% source rule="unlicensed.scadaReenergizeNotice" /%}
+{% source doc="unlicensedAmendmentOctober2026" article="madde 5 ve 6 (Ek madde 4 ve geçici madde 14)" /%}
+{% source doc="scadaPenaltyDecision" article="madde 1–3 (Bağlantı Anlaşması 16/1 (ç), (f) ve (g))" /%}
 
 ## Diğer tarihler {% #diger-tarihler %}
 
@@ -174,7 +194,7 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 - Piyasa katılımcısı olan lisanslı santral: EKYS'de DBP kullanıcınızı tanımlayın. Girişi [deneme ortamında](https://dahilibilgi-prp.epias.com.tr/homepage) sınayın.
 - Toplayıcıdaki santral: arızayı kimin, kime, kaç dakikada haber vereceğini yazılı belirleyin.
 - DSG üyesi: aşan kısmın size nasıl yansıtıldığını sözleşmenizden kontrol edin.
-- {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.
+- Dağıtıma bağlı, {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.
 - Herkes: formül düzeltmesini, 2027 tarifelerini ve lisanssız satış limitini Resmî Gazete'den izleyin.
 
 ---

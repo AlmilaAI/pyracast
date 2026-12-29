@@ -255,6 +255,11 @@
             "title": "13134 sayılı Kurul Kararı, kaynak bazında toplam birim yatırım tutarları (Resmî Gazete 29.12.2024, 32767)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241229-3.pdf",
             "readOn": "2026-12-29"
+        },
+        "distributionSystemRegulation": {
+            "title": "Elektrik Dağıtım Sistemi Yönetmeliği (Resmî Gazete 15.04.2022, 31810)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2022/04/20220415-5.htm",
+            "readOn": "2026-12-29"
         }
     },
     "rules": {
@@ -573,18 +578,34 @@
                 "article": "madde 1"
             }
         ],
+        "unlicensed.scadaBaseline": [
+            {
+                "value": 50,
+                "unit": "kW",
+                "appliesTo": "Lisanssız tesislerde şebeke işletmecisinin SCADA merkezine bağlantı yükümlülüğü eşiği",
+                "validFrom": "2021-05-09",
+                "source": "unlicensedRegulation",
+                "article": "madde 21/7",
+                "also": [
+                    {
+                        "source": "distributionSystemRegulation",
+                        "article": "madde 6/3 ve 6/5"
+                    }
+                ]
+            }
+        ],
         "unlicensed.scadaThreshold": [
             {
                 "value": 900,
                 "unit": "kW",
-                "appliesTo": "Dağıtıma bağlı, işletmedeki elektriksel kurulu gücü 900 kW ve üzeri lisanssız GES SCADA eşiği",
+                "appliesTo": "Dağıtıma bağlı lisanssız tesislerde acil durum talimatlarının uygulanacağı işletmedeki elektriksel kurulu güç alt sınırı",
                 "validFrom": "2026-10-19",
                 "source": "amendmentOctober2026",
                 "article": "madde 16 (Yönetmelik 75/4 (ç))",
                 "also": [
                     {
                         "source": "unlicensedAmendmentOctober2026",
-                        "article": "geçici madde 14"
+                        "article": "madde 1 ve 6 (Yönetmelik 21/8 ve geçici madde 14)"
                     },
                     {
                         "source": "scadaPenaltyDecision",
@@ -597,14 +618,56 @@
             {
                 "value": 1,
                 "unit": "count",
-                "appliesTo": "SCADA entegrasyonu olmayan her ay için aylık sistem kullanım bedeli katı",
+                "appliesTo": "Uzaktan izleme, açma ve kapama entegrasyonu sağlanmayan her ay için aylık sistem kullanım bedeli katı (madde 16/1 (f); erteleme bitişi (f) ve (g) bentleri için)",
                 "validFrom": "2027-05-01",
                 "source": "unlicensedAmendmentOctober2026",
-                "article": "geçici madde 14/2",
+                "article": "madde 6 (geçici madde 14/2)",
                 "also": [
                     {
                         "source": "scadaPenaltyDecision",
                         "article": "madde 3 (f)–(g)"
+                    }
+                ]
+            }
+        ],
+        "unlicensed.scadaOpenFaultCap": [
+            {
+                "value": 3,
+                "unit": "count",
+                "appliesTo": "Acil durum talimatında SCADA veya haberleşme arızası nedeniyle uzaktan açma yapılamazsa aynı ay içinde uygulanabilecek en fazla aylık sistem kullanım bedeli katı (madde 16/1 (g))",
+                "validFrom": "2027-05-01",
+                "source": "scadaPenaltyDecision",
+                "article": "madde 3 (g)",
+                "also": [
+                    {
+                        "source": "unlicensedAmendmentOctober2026",
+                        "article": "madde 6 (geçici madde 14/2)"
+                    }
+                ]
+            }
+        ],
+        "unlicensed.scadaFaultDailyPenalty": [
+            {
+                "value": 0.01,
+                "unit": "ratio",
+                "appliesTo": "Uyarıya rağmen bir ayda onarılmayan SCADA veya haberleşme arızasında izleme veya kontrol aksadığı her gün için aylık sistem kullanım bedeli oranı (madde 16/1 (ç))",
+                "validFrom": "2026-10-19",
+                "source": "scadaPenaltyDecision",
+                "article": "madde 2 (ç)"
+            }
+        ],
+        "unlicensed.scadaReenergizeNotice": [
+            {
+                "value": 15,
+                "unit": "minutes",
+                "appliesTo": "Acil durum sona erdikten sonra şebeke işletmecisinin üreticiye telefon ve kalıcı veri saklayıcısıyla bildirim süresi",
+                "validFrom": "2026-10-19",
+                "source": "unlicensedAmendmentOctober2026",
+                "article": "madde 1 (Yönetmelik 21/8)",
+                "also": [
+                    {
+                        "source": "unlicensedRegulation",
+                        "article": "madde 21/8"
                     }
                 ]
             }
