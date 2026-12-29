@@ -94,7 +94,10 @@ def _resolve_period(
             )
         start, end = first_day, last_day
     else:
-        start, end = default_settled_month(today)
+        resolved = default_settled_month(today)
+        if isinstance(resolved, PackRefusal):
+            return resolved
+        start, end = resolved
 
     invalid = validate_period(start, end, today)
     return invalid if invalid is not None else (start, end)
@@ -387,6 +390,7 @@ def build_trial_pack(
                 allow_provisional=True,
                 require_plan=False,
                 final_confirmation_ref=request.final_confirmation_ref,
+                include_annual_energy=True,
             )
             ac_mw, dc_mw, cap_source = _resolve_trial_capacities(
                 request,
@@ -406,6 +410,7 @@ def build_trial_pack(
                 measured_days=len(days),
                 measured_period_label=format_tr_period(first_day, last_day),
                 allow_annualized_period=request.allow_annualized_period,
+                annualization_eligible=snapshot.annualization_eligible,
                 capacity_changed_in_period=snapshot.capacity_changed_in_period,
                 annual_yield_mwh_per_mw=request.annual_yield_mwh_per_mw,
                 annual_yield_basis=request.annual_yield_basis,
@@ -421,7 +426,9 @@ def build_trial_pack(
                 if expected_hours > 0
                 else Decimal(0)
             )
-            forecast_mae, kgup_mae = compute_trial_mae(snapshot.hours)
+            forecast_mae, paired_plan_hours, paired_fc_mae, kgup_mae = compute_trial_mae(
+                snapshot.hours
+            )
             trial_run = TrialRunSummary(
                 expected_days=len(days),
                 on_time_days=snapshot.provenance.live_on_time_days,
@@ -434,6 +441,8 @@ def build_trial_pack(
                 expected_hours=expected_hours,
                 coverage_percent=coverage_pct.quantize(Decimal("0.1")),
                 forecast_mae_mwh=forecast_mae,
+                paired_plan_hours=paired_plan_hours,
+                paired_forecast_mae_mwh=paired_fc_mae,
                 kgup_mae_mwh=kgup_mae,
                 worst_day=worst_trial_day(snapshot.hours),
             )

@@ -65,7 +65,7 @@
           {% if has_paired_hours %}
           <tr><th>Karşılaştırılan süre</th><td class="num">{{ paired_days }} gün · {{ paired_hours }} / {{ expected_hours }} saat (%{{ coverage_percent }})</td></tr>
           <tr><th>Pyracast saatlik ortalama hata</th><td class="num"><strong>{{ forecast_mae }} MWh</strong></td></tr>
-          {% if kgup_mae %}<tr><th>İlk KGÜP saatlik ortalama hata</th><td class="num">{{ kgup_mae }} MWh</td></tr>{% endif %}
+          {% if kgup_mae %}<tr><th>Aynı {{ paired_plan_hours }} saatte Pyracast / ilk KGÜP</th><td class="num">{{ paired_forecast_mae }} / {{ kgup_mae }} MWh</td></tr>{% endif %}
           {% if worst_day_date %}<tr><th>En çok yanıldığı gün</th><td class="num">{{ worst_day_date }} · {{ worst_day_mae }} MWh</td></tr>{% endif %}
           {% else %}
           <tr><th colspan="2">{{ no_paired_hours_note }}</th></tr>
@@ -111,6 +111,7 @@
 
   <div class="caveat">
     <p>{{ cutoff_caveat }}</p>
+    {% for note in forecast_notes %}<p>{{ note }}</p>{% endfor %}
     {% for note in meter_notes %}<p>{{ note }}</p>{% endfor %}
   </div>
 

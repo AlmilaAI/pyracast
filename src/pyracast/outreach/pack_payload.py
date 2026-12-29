@@ -239,6 +239,8 @@ def trial_pack_payload(pack: TrialPack) -> dict[str, Any]:
         },
         "metrics": {
             "forecast_mae_mwh": _dec(tr.forecast_mae_mwh),
+            "paired_plan_hours": tr.paired_plan_hours,
+            "paired_forecast_mae_mwh": _dec(tr.paired_forecast_mae_mwh),
             "kgup_mae_mwh": _dec(tr.kgup_mae_mwh),
             "worst_day": _day_row_dict(tr.worst_day) if tr.worst_day is not None else None,
             "breakeven": {

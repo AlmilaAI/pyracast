@@ -93,16 +93,8 @@ def evaluate_paired_costs(
     rates_by_day = {day: rate_lookup(day) for day in span_days}
     quarter_hour_all = all(rates_by_day[day].quarter_hour for day in span_days)
 
-    any_rate_not_final = False
-    non_final_year: int | None = None
-    for day in span_days:
-        for rule in rates_by_day[day].used_rules:
-            if not rule.is_final:
-                any_rate_not_final = True
-                if rule.code == "imbalance.formula" and non_final_year is None:
-                    non_final_year = day.year
-
     priced_hours = 0
+    priced_days: set[date] = set()
     unpriced: Counter[str] = Counter()
     fc_imb = fc_kupst = plan_imb = plan_kupst = ZERO
 
@@ -140,10 +132,20 @@ def evaluate_paired_costs(
             continue  # pragma: no cover -- guaranteed by paired_with_plan.
 
         priced_hours += 1
+        priced_days.add(hour.day)
         fc_imb += imbalance_cost(actual, forecast, hour_price, imb_terms)
         fc_kupst += deviation_cost(actual, forecast, hour_price, day_rate.deviation_terms)
         plan_imb += imbalance_cost(actual, plan, hour_price, imb_terms)
         plan_kupst += deviation_cost(actual, plan, hour_price, day_rate.deviation_terms)
+
+    any_rate_not_final = False
+    non_final_year: int | None = None
+    for day in sorted(priced_days):
+        for rule in rates_by_day[day].used_rules:
+            if not rule.is_final:
+                any_rate_not_final = True
+                if rule.code == "imbalance.formula" and non_final_year is None:
+                    non_final_year = day.year
 
     if priced_hours == 0:
         return CostSummary(
@@ -154,8 +156,8 @@ def evaluate_paired_costs(
             forecast=None,
             plan=None,
             delta_tl=None,
-            any_rate_not_final=any_rate_not_final,
-            non_final_year=non_final_year,
+            any_rate_not_final=False,
+            non_final_year=None,
             quarter_hour_unsupported=quarter_hour_all,
             has_fixed_support=has_fixed_support,
         )
@@ -163,10 +165,12 @@ def evaluate_paired_costs(
     forecast_totals = CostScenarioTotals(
         imbalance_tl=round_decimal(fc_imb, TWO_DECIMALS),
         kupst_tl=round_decimal(fc_kupst, TWO_DECIMALS),
+        total_tl=round_decimal(fc_imb + fc_kupst, TWO_DECIMALS),
     )
     plan_totals = CostScenarioTotals(
         imbalance_tl=round_decimal(plan_imb, TWO_DECIMALS),
         kupst_tl=round_decimal(plan_kupst, TWO_DECIMALS),
+        total_tl=round_decimal(plan_imb + plan_kupst, TWO_DECIMALS),
     )
     delta_tl = round_decimal(
         (fc_imb + fc_kupst) - (plan_imb + plan_kupst),

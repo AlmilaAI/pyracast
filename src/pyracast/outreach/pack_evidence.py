@@ -1,5 +1,7 @@
 """Single-snapshot evidence reader assembling verified hourly data for sales packs."""
 
+from calendar import monthrange
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -10,7 +12,7 @@ from django.db.models import Max
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import CapacityInService
-from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import IncidentKind
 from pyracast.incidents.stop_decisions import proven_stops
 from pyracast.local_time import local_day_bounds
@@ -21,7 +23,6 @@ from pyracast.metering.models import (
     MeterReceiptOutcome,
 )
 from pyracast.method_forecasts.as_issued_reads import (
-    SpanTruth,
     day_evidence,
     span_truth,
 )
@@ -32,11 +33,18 @@ from pyracast.outreach.figures import Hour as OutreachHour
 from pyracast.outreach.figures import PowerOut
 from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.outreach.pack_copy import CUTOFF_LOCAL, KGUP_DEADLINE_LOCAL, format_tr_period
-from pyracast.outreach.pack_guardrails import detect_unverified_zero_runs
+from pyracast.outreach.pack_guardrails import (
+    MIN_DAY_COVERAGE_SHARE,
+    MIN_PAIRED_HOURS_SHARE,
+    detect_unverified_zero_runs,
+    required_paired_days,
+    settlement_calendar,
+)
 from pyracast.outreach.pack_types import (
     ForecastOrigin,
     MeterStatus,
     PackHour,
+    PackRefusal,
     ProvenanceSummary,
     SettlementCalendar,
 )
@@ -46,6 +54,7 @@ from pyracast.plants.compared_hours import as_decimal
 from pyracast.plants.measurements import meter_hours_by_source
 from pyracast.plants.models import (
     LicenceKind,
+    MeasurementBasis,
     ObservationQuality,
     Plant,
     PlantConfiguration,
@@ -54,6 +63,7 @@ from pyracast.plants.production_import_clock import WARNED_MINUTES, time_shift
 from pyracast.plants.reading_checks import day_conditions
 from pyracast.plants.regime import RegimeRow, plant_regime
 from pyracast.plants.sensor_readings import Site
+from pyracast.solar import daylight_window
 
 _HOUR = timedelta(hours=1)
 _ORIGIN_MAP: dict[str, ForecastOrigin] = {
@@ -93,6 +103,7 @@ class PeriodSnapshot:
     undeclared_proven_stops: int
     unverified_zero_runs: tuple[tuple[datetime, ...], ...]
     capacity_changed_in_period: bool
+    annualization_eligible: bool
     measured_period_mwh: Decimal | None
     last_12_settled_mwh: Decimal | None
     last_12_period_label: str | None
@@ -127,12 +138,22 @@ def plant_supported_for_packs(
 
 
 def _effective_ac_mw(row: CapacityRow) -> Decimal:
-    candidates = [
-        value for value in (row.inverter_capacity_mw, row.export_limit_mw) if value is not None
-    ]
-    if not candidates:
-        return Decimal(0)
-    return as_decimal(min(candidates))
+    """Inverter AC capacity (MWe), falling back to export limit only if inverter MW is absent."""
+    if row.inverter_capacity_mw is not None:
+        return as_decimal(row.inverter_capacity_mw)
+    if row.export_limit_mw is not None:
+        return as_decimal(row.export_limit_mw)
+    return Decimal(0)
+
+
+def _months_in_span(first_day: date, last_day: date) -> tuple[date, ...]:
+    months: list[date] = []
+    cursor = first_day.replace(day=1)
+    end_month = last_day.replace(day=1)
+    while cursor <= end_month:
+        months.append(cursor)
+        cursor = (cursor + timedelta(days=31)).replace(day=1)
+    return tuple(months)
 
 
 def _settlement_receipt_read(
@@ -140,22 +161,39 @@ def _settlement_receipt_read(
     first_day: date,
     last_day: date,
     now: datetime,
-) -> datetime | None:
+) -> tuple[datetime | None, bool]:
+    """Return (latest_receipt_at, all_months_rechecked_after_their_own_review_on)."""
     connection = EpiasConnection.objects.filter(plant_id=plant.pk, enabled=True).first()
     if connection is None or connection.settlement_plant_id is None:
-        return None
-    window_start, _ = local_day_bounds(first_day, MARKET_ZONE.key)
-    _, window_end = local_day_bounds(last_day, MARKET_ZONE.key)
-    latest: datetime | None = MeterReceipt.objects.filter(
-        outcome=MeterReceiptOutcome.ADMITTED,
-        edition__isnull=False,
-        request__product=EpiasSourceKind.SETTLEMENT_INJECTION,
-        request__provider_identifier=connection.settlement_plant_id,
-        request__period_start__lt=window_end,
-        request__period_end__gt=window_start,
-        acquired_at__lte=now,
-    ).aggregate(latest=Max("acquired_at"))["latest"]
-    return latest
+        return None, False
+    today = now.astimezone(MARKET_ZONE).date()
+    latest_overall: datetime | None = None
+    all_rechecked = True
+    for month_first in _months_in_span(first_day, last_day):
+        month_last = date(
+            month_first.year, month_first.month, monthrange(month_first.year, month_first.month)[1]
+        )
+        cal = settlement_calendar(month_last)
+        if isinstance(cal, PackRefusal):
+            all_rechecked = False
+            continue
+        start, _ = local_day_bounds(month_first, MARKET_ZONE.key)
+        _, end = local_day_bounds(month_last, MARKET_ZONE.key)
+        latest: datetime | None = MeterReceipt.objects.filter(
+            outcome=MeterReceiptOutcome.ADMITTED,
+            edition__isnull=False,
+            request__product=EpiasSourceKind.SETTLEMENT_INJECTION,
+            request__provider_identifier=connection.settlement_plant_id,
+            request__period_start__lt=end,
+            request__period_end__gt=start,
+            acquired_at__lte=now,
+        ).aggregate(latest=Max("acquired_at"))["latest"]
+        if latest is not None and (latest_overall is None or latest > latest_overall):
+            latest_overall = latest
+        review_cutoff = datetime.combine(cal.review_on, time(), MARKET_ZONE).astimezone(UTC)
+        if today < cal.review_on or latest is None or latest < review_cutoff:
+            all_rechecked = False
+    return latest_overall, all_rechecked
 
 
 def _resolve_meter_status(
@@ -167,11 +205,20 @@ def _resolve_meter_status(
 ) -> MeterStatus:
     if not has_settlement:
         return MeterStatus.REALTIME_PROVISIONAL
-    if review_reached and final_confirmation_ref and final_confirmation_ref.strip():
+    if (
+        rechecked_after_review
+        and review_reached
+        and final_confirmation_ref
+        and final_confirmation_ref.strip()
+    ):
         return MeterStatus.FINAL_CONFIRMED
     if rechecked_after_review:
         return MeterStatus.SETTLEMENT_RECHECKED
     return MeterStatus.SETTLEMENT_PRELIMINARY
+
+
+def _is_zero_export_stop(row: IncidentEvidence, measurement_basis: str) -> bool:
+    return row.grid_limit_mw == 0 and measurement_basis == MeasurementBasis.NET_EXPORT
 
 
 def _power_out(
@@ -180,12 +227,15 @@ def _power_out(
     capacity_rows: Sequence[CapacityRow],
     *,
     limited: bool,
+    measurement_basis: str = MeasurementBasis.NET_EXPORT,
 ) -> PowerOut | None:
     if not outages and not limited:
         return None
     installed = in_force(capacity_rows, day)
     partial = partial_outages(outages)
-    stopped = any(row.stops_plant for row in outages)
+    stopped = any(
+        row.stops_plant or _is_zero_export_stop(row, measurement_basis) for row in outages
+    )
     if installed is None or (not stopped and (limited or len(partial) < len(outages))):
         return PowerOut()
     share = 1 if stopped else CapacityInService(day, installed, partial).share_out
@@ -254,53 +304,118 @@ def _undeclared_stops_count(
     first_day: date,
     last_day: date,
     now: datetime,
-    truth: SpanTruth,
-    meter: Meter,
-    production: Mapping[datetime, float],
+    measurement_basis: str,
 ) -> int:
+    """Count proven full stops not explained by a whole-plant stop or net-export zero limit."""
     start, _ = local_day_bounds(first_day, MARKET_ZONE.key)
     _, end = local_day_bounds(last_day, MARKET_ZONE.key)
     stops = proven_stops(plant_id, start, end, now)
+    if not stops:
+        return 0
+    incidents = [
+        row
+        for row in select_incidents(plant_id, start, end, now)
+        if row.stops_plant or row.effect_unknown or _is_zero_export_stop(row, measurement_basis)
+    ]
     count = 0
     for stop in stops:
-        proven_in_span = [
-            moment for moment in stop.proven if start <= moment < end and moment in production
-        ]
+        proven_in_span = [moment for moment in stop.proven if start <= moment < end]
         if not proven_in_span:
             continue
-        explained = all(bool(truth.outages_in(meter, moment)) for moment in proven_in_span)
+        explained = all(
+            any(row.overlaps(moment, moment + _HOUR) for row in incidents)
+            for moment in proven_in_span
+        )
         if not explained:
             count += 1
     return count
 
 
+def _daylight_hours_for_span(
+    first_day: date, last_day: date, latitude: float, longitude: float
+) -> dict[date, tuple[datetime, ...]]:
+    by_day: dict[date, tuple[datetime, ...]] = {}
+    for offset in range((last_day - first_day).days + 1):
+        day = first_day + timedelta(days=offset)
+        start, end = local_day_bounds(day, MARKET_ZONE.key)
+        windows = daylight_window(day, MARKET_ZONE.key, latitude, longitude).windows
+        by_day[day] = tuple(
+            moment
+            for index in range((end - start) // _HOUR)
+            if any(
+                begin < (moment := start + index * _HOUR) + _HOUR and finish > moment
+                for begin, finish in windows
+            )
+        )
+    return by_day
+
+
 def _last_12_settled_energy(
     plant: Plant,
+    configuration: PlantConfiguration,
     last_production_day: date,
     now: datetime,
 ) -> tuple[Decimal | None, str | None]:
-    """Sum settled daylight injection over the 12 full months ending on `last_production_day`."""
+    """Sum settled daylight energy over 12 complete, post-review rechecked calendar months."""
+    today = now.astimezone(MARKET_ZONE).date()
     end_month = last_production_day.replace(day=1)
+    end_month_last = date(
+        end_month.year, end_month.month, monthrange(end_month.year, end_month.month)[1]
+    )
+    if last_production_day < end_month_last:
+        end_month = (end_month - timedelta(days=1)).replace(day=1)
+    # Step back at most one month if end_month's settlement review day is not reached yet.
+    for _ in range(2):
+        candidate_last = date(
+            end_month.year, end_month.month, monthrange(end_month.year, end_month.month)[1]
+        )
+        cal = settlement_calendar(candidate_last)
+        if isinstance(cal, PackRefusal):
+            return None, None
+        if cal.review_on <= today:
+            break
+        end_month = (end_month - timedelta(days=1)).replace(day=1)
+    else:
+        return None, None
+
     months: list[date] = []
     cursor = end_month
     for _ in range(12):
         months.insert(0, cursor)
         cursor = (cursor - timedelta(days=1)).replace(day=1)
     first_day = months[0]
-    next_month = (end_month + timedelta(days=31)).replace(day=1)
-    last_day = next_month - timedelta(days=1)
+    last_day = date(end_month.year, end_month.month, monthrange(end_month.year, end_month.month)[1])
+    _, all_rechecked = _settlement_receipt_read(plant, first_day, last_day, now)
+    if not all_rechecked:
+        return None, None
+
     start, _ = local_day_bounds(first_day, MARKET_ZONE.key)
     _, end = local_day_bounds(last_day, MARKET_ZONE.key)
     meters = meter_hours_by_source(plant, start, end, now)
     if not meters.settlement:
         return None, None
-    days_by_month: dict[date, set[date]] = {month: set() for month in months}
-    for moment in meters.settlement:
-        local_day = moment.astimezone(MARKET_ZONE).date()
-        days_by_month[local_day.replace(day=1)].add(local_day)
-    if any(len(days) < 25 for days in days_by_month.values()):
+
+    expected_by_day = _daylight_hours_for_span(
+        first_day, last_day, float(configuration.latitude), float(configuration.longitude)
+    )
+    expected_by_month: dict[date, int] = defaultdict(int)
+    measured_by_month: dict[date, int] = defaultdict(int)
+    total = Decimal(0)
+    for day, daylight_hours in expected_by_day.items():
+        bucket = day.replace(day=1)
+        expected_by_month[bucket] += len(daylight_hours)
+        for moment in daylight_hours:
+            if (value := meters.settlement.get(moment)) is not None:
+                measured_by_month[bucket] += 1
+                total += as_decimal(value)
+
+    if any(
+        expected_by_month[month] == 0
+        or Decimal(measured_by_month[month])
+        < MIN_PAIRED_HOURS_SHARE * Decimal(expected_by_month[month])
+        for month in months
+    ):
         return None, None
-    total = sum((as_decimal(value) for value in meters.settlement.values()), Decimal(0))
     if total <= 0:
         return None, None
     return total, format_tr_period(first_day, last_day)
@@ -342,6 +457,7 @@ def read_period_snapshot(
     allow_provisional: bool,
     require_plan: bool,
     final_confirmation_ref: str | None,
+    include_annual_energy: bool = False,
 ) -> PeriodSnapshot:
     days = [first_day + timedelta(days=offset) for offset in range((last_day - first_day).days + 1)]
     loaded_regime = plant_regime(plant)
@@ -350,7 +466,8 @@ def read_period_snapshot(
 
     ac_mw_by_day: dict[date, Decimal] = {}
     dc_mw_by_day: dict[date, Decimal] = {}
-    cap_signatures: set[tuple[Decimal, Decimal]] = set()
+    cap_signatures: set[tuple[float | None, float | None, float]] = set()
+    all_days_have_capacity = True
     for day in days:
         cap = in_force(capacity_rows, day)
         if cap is not None:
@@ -358,7 +475,9 @@ def read_period_snapshot(
             dc = as_decimal(cap.dc_capacity_mw)
             ac_mw_by_day[day] = ac
             dc_mw_by_day[day] = dc
-            cap_signatures.add((ac, dc))
+            cap_signatures.add((cap.inverter_capacity_mw, cap.export_limit_mw, cap.dc_capacity_mw))
+        else:
+            all_days_have_capacity = False
 
     truth = span_truth(plant, first_day, last_day, now)
     forecasts: Mapping[date, MorningForecastDay] = morning_forecast_days(
@@ -372,11 +491,11 @@ def read_period_snapshot(
         truth.meters.settlement if active_meter == "settlement" else truth.meters.provisional
     )
 
-    latest_receipt = _settlement_receipt_read(plant, first_day, last_day, now)
-    review_cutoff = datetime.combine(settlement.review_on, time(), MARKET_ZONE).astimezone(UTC)
+    latest_receipt, rechecked_after_review = _settlement_receipt_read(
+        plant, first_day, last_day, now
+    )
     today = now.astimezone(MARKET_ZONE).date()
     review_reached = today >= settlement.review_on
-    rechecked_after_review = latest_receipt is not None and latest_receipt >= review_cutoff
     meter_status = _resolve_meter_status(
         has_settlement=has_settlement,
         rechecked_after_review=rechecked_after_review,
@@ -413,7 +532,13 @@ def read_period_snapshot(
 
             outages = truth.outages_in(active_meter, start)
             limited = start in ev.curtailed_hours
-            power_out = _power_out(day, outages, capacity_rows, limited=limited)
+            power_out = _power_out(
+                day,
+                outages,
+                capacity_rows,
+                limited=limited,
+                measurement_basis=configuration.measurement_basis,
+            )
             dispatch = any(row.kind == IncidentKind.GRID for row in outages)
             is_false_zero = start in wrong_hours
 
@@ -479,7 +604,7 @@ def read_period_snapshot(
         ]
 
     undeclared_stops = _undeclared_stops_count(
-        plant.pk, first_day, last_day, now, truth, active_meter, production
+        plant.pk, first_day, last_day, now, configuration.measurement_basis
     )
 
     first_utc = local_day_bounds(first_day, MARKET_ZONE.key)[0].date()
@@ -499,11 +624,33 @@ def read_period_snapshot(
         satellite_light=sat_light,
     )
 
-    measured_values = [
-        hour.actual_mwh for hour in hours if hour.actual_mwh is not None and not hour.false_zero
-    ]
+    measured_by_day: dict[date, int] = defaultdict(int)
+    expected_by_day: dict[date, int] = defaultdict(int)
+    measured_values: list[Decimal] = []
+    for hour in hours:
+        expected_by_day[hour.day] += 1
+        if hour.actual_mwh is not None and not hour.false_zero and not hour.clock_shifted:
+            measured_by_day[hour.day] += 1
+            measured_values.append(hour.actual_mwh)
+    qualified_measured_days = sum(
+        1
+        for day, expected in expected_by_day.items()
+        if Decimal(measured_by_day[day]) >= MIN_DAY_COVERAGE_SHARE * Decimal(expected)
+    )
+    annualization_eligible = (
+        all_days_have_capacity
+        and not clock_shifted
+        and clock_verified
+        and len(hours) > 0
+        and Decimal(len(measured_values)) >= MIN_PAIRED_HOURS_SHARE * Decimal(len(hours))
+        and qualified_measured_days >= required_paired_days(len(days))
+    )
     measured_period_mwh = sum(measured_values, Decimal(0)) if measured_values else None
-    last_12_mwh, last_12_label = _last_12_settled_energy(plant, last_day, now)
+    last_12_mwh, last_12_label = (
+        _last_12_settled_energy(plant, configuration, last_day, now)
+        if include_annual_energy
+        else (None, None)
+    )
 
     provenance = ProvenanceSummary(
         meter_status=meter_status,
@@ -511,7 +658,9 @@ def read_period_snapshot(
         rechecked_after_review=rechecked_after_review,
         final_confirmation_ref=(
             final_confirmation_ref.strip()
-            if final_confirmation_ref and final_confirmation_ref.strip()
+            if meter_status == MeterStatus.FINAL_CONFIRMED
+            and final_confirmation_ref
+            and final_confirmation_ref.strip()
             else None
         ),
         live_on_time_days=live_on_time_days,
@@ -536,7 +685,8 @@ def read_period_snapshot(
         clock_verified=clock_verified,
         undeclared_proven_stops=undeclared_stops,
         unverified_zero_runs=zero_runs,
-        capacity_changed_in_period=len(cap_signatures) > 1,
+        capacity_changed_in_period=len(cap_signatures) > 1 or not all_days_have_capacity,
+        annualization_eligible=annualization_eligible,
         measured_period_mwh=measured_period_mwh,
         last_12_settled_mwh=last_12_mwh,
         last_12_period_label=last_12_label,

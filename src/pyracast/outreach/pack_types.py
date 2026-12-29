@@ -171,10 +171,10 @@ class DayRankingRow:
     day: date
     hours: int
     actual_mwh: Decimal
-    plan_total_error_mwh: Decimal
+    plan_total_error_mwh: Decimal | None
     forecast_total_error_mwh: Decimal
-    lead_mwh: Decimal
-    plan_mae_mwh: Decimal
+    lead_mwh: Decimal | None
+    plan_mae_mwh: Decimal | None
     forecast_mae_mwh: Decimal
 
 
@@ -193,10 +193,7 @@ class HourRankingRow:
 class CostScenarioTotals:
     imbalance_tl: Decimal
     kupst_tl: Decimal
-
-    @property
-    def total_tl(self) -> Decimal:
-        return self.imbalance_tl + self.kupst_tl
+    total_tl: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +241,8 @@ class TrialRunSummary:
     expected_hours: int
     coverage_percent: Decimal
     forecast_mae_mwh: Decimal | None
+    paired_plan_hours: int
+    paired_forecast_mae_mwh: Decimal | None
     kgup_mae_mwh: Decimal | None
     worst_day: DayRankingRow | None
 

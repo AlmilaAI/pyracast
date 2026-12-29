@@ -110,11 +110,13 @@ def compute_paired_mae(hours: Sequence[PackHour]) -> tuple[Decimal, Decimal, Dec
     )
 
 
-def compute_trial_mae(hours: Sequence[PackHour]) -> tuple[Decimal | None, Decimal | None]:
-    """Return (forecast_mae_mwh, kgup_mae_mwh) for trial pack; kgup is optional context."""
+def compute_trial_mae(
+    hours: Sequence[PackHour],
+) -> tuple[Decimal | None, int, Decimal | None, Decimal | None]:
+    """Return (all_forecast_mae, paired_plan_hours, paired_forecast_mae, kgup_mae)."""
     forecast_paired = [hour for hour in hours if hour.paired_forecast_only]
     if not forecast_paired:
-        return None, None
+        return None, 0, None, None
     forecast_abs = sum(
         (
             abs(hour.forecast_mwh - hour.actual_mwh)
@@ -127,7 +129,15 @@ def compute_trial_mae(hours: Sequence[PackHour]) -> tuple[Decimal | None, Decima
 
     plan_paired = [hour for hour in forecast_paired if hour.plan_mwh is not None]
     if not plan_paired:
-        return forecast_mae, None
+        return forecast_mae, 0, None, None
+    paired_fc_abs = sum(
+        (
+            abs(hour.forecast_mwh - hour.actual_mwh)
+            for hour in plan_paired
+            if hour.forecast_mwh is not None and hour.actual_mwh is not None
+        ),
+        ZERO,
+    )
     plan_abs = sum(
         (
             abs(hour.plan_mwh - hour.actual_mwh)
@@ -136,7 +146,13 @@ def compute_trial_mae(hours: Sequence[PackHour]) -> tuple[Decimal | None, Decima
         ),
         ZERO,
     )
-    return forecast_mae, round_decimal(plan_abs / Decimal(len(plan_paired)), THREE_DECIMALS)
+    count = Decimal(len(plan_paired))
+    return (
+        forecast_mae,
+        len(plan_paired),
+        round_decimal(paired_fc_abs / count, THREE_DECIMALS),
+        round_decimal(plan_abs / count, THREE_DECIMALS),
+    )
 
 
 def _daily_rows(hours: Sequence[PackHour], *, require_plan: bool) -> list[DayRankingRow]:
@@ -169,15 +185,24 @@ def _daily_rows(hours: Sequence[PackHour], *, require_plan: bool) -> list[DayRan
             ZERO,
         )
         plan_hours = [hour for hour in day_hours if hour.plan_mwh is not None]
-        plan_err_sum = sum(
-            (
-                abs(hour.plan_mwh - hour.actual_mwh)
-                for hour in plan_hours
-                if hour.plan_mwh is not None and hour.actual_mwh is not None
-            ),
-            ZERO,
-        )
-        plan_mae = plan_err_sum / Decimal(len(plan_hours)) if plan_hours else ZERO
+        if plan_hours:
+            plan_sum = sum(
+                (
+                    abs(hour.plan_mwh - hour.actual_mwh)
+                    for hour in plan_hours
+                    if hour.plan_mwh is not None and hour.actual_mwh is not None
+                ),
+                ZERO,
+            )
+            plan_err_sum: Decimal | None = plan_sum
+            plan_mae: Decimal | None = plan_sum / Decimal(len(plan_hours))
+            lead_mwh: Decimal | None = (
+                plan_sum - fc_err_sum if len(plan_hours) == len(day_hours) else None
+            )
+        else:
+            plan_err_sum = None
+            plan_mae = None
+            lead_mwh = None
         fc_mae = fc_err_sum / count
         rows.append(
             DayRankingRow(
@@ -186,7 +211,7 @@ def _daily_rows(hours: Sequence[PackHour], *, require_plan: bool) -> list[DayRan
                 actual_mwh=actual_sum,
                 plan_total_error_mwh=plan_err_sum,
                 forecast_total_error_mwh=fc_err_sum,
-                lead_mwh=plan_err_sum - fc_err_sum,
+                lead_mwh=lead_mwh,
                 plan_mae_mwh=plan_mae,
                 forecast_mae_mwh=fc_mae,
             )
@@ -199,7 +224,12 @@ def rank_days_and_hours(
 ) -> tuple[tuple[DayRankingRow, ...], tuple[DayRankingRow, ...], tuple[HourRankingRow, ...]]:
     """Return (strongest_3_days, worst_3_days, worst_3_hours) using unrounded Decimal values."""
     daily = _daily_rows(hours, require_plan=True)
-    strongest = tuple(sorted(daily, key=lambda row: (-row.lead_mwh, row.day))[:RANK_LIMIT])
+    strongest = tuple(
+        sorted(
+            daily,
+            key=lambda row: (-(row.lead_mwh if row.lead_mwh is not None else ZERO), row.day),
+        )[:RANK_LIMIT]
+    )
     worst_days = tuple(sorted(daily, key=lambda row: (-row.forecast_mae_mwh, row.day))[:RANK_LIMIT])
     hour_rows = [
         HourRankingRow(
@@ -231,17 +261,29 @@ def worst_trial_day(hours: Sequence[PackHour]) -> DayRankingRow | None:
 
 
 def evidence_verdict(hours: Sequence[PackHour]) -> str:
-    """Honest verdict following figures.py clear-lead (10%) and without-best-days rules."""
-    daily = _daily_rows(hours, require_plan=True)
-    plan_total = sum((row.plan_total_error_mwh for row in daily), ZERO)
-    ours_total = sum((row.forecast_total_error_mwh for row in daily), ZERO)
+    """Honest verdict over the exact same paired_with_plan hour set as overall MAE."""
+    by_day_lead: dict[date, Decimal] = defaultdict(lambda: ZERO)
+    plan_total = ZERO
+    ours_total = ZERO
+    for hour in hours:
+        if (
+            hour.paired_with_plan
+            and hour.actual_mwh is not None
+            and hour.plan_mwh is not None
+            and hour.forecast_mwh is not None
+        ):
+            p_err = abs(hour.plan_mwh - hour.actual_mwh)
+            f_err = abs(hour.forecast_mwh - hour.actual_mwh)
+            plan_total += p_err
+            ours_total += f_err
+            by_day_lead[hour.day] += p_err - f_err
     lead = plan_total - ours_total
     if ours_total > ZERO and -lead >= CLEAR_SHARE * ours_total:
         return "plan_closer"
     if plan_total <= ZERO or lead < CLEAR_SHARE * plan_total:
         return "no_clear_difference"
-    ranked = sorted(daily, key=lambda row: row.lead_mwh, reverse=True)
-    without_best = sum((row.lead_mwh for row in ranked[RANK_LIMIT:]), ZERO)
+    ranked = sorted(by_day_lead.values(), reverse=True)
+    without_best = sum(ranked[RANK_LIMIT:], ZERO)
     if without_best <= ZERO:
         return "few_days"
     return "closer"
@@ -260,6 +302,7 @@ def compute_breakeven(
     measured_days: int | None,
     measured_period_label: str | None,
     allow_annualized_period: bool,
+    annualization_eligible: bool = True,
     capacity_changed_in_period: bool,
     annual_yield_mwh_per_mw: Decimal | None,
     annual_yield_basis: YieldBasis | None,
@@ -287,6 +330,7 @@ def compute_breakeven(
 
     if (
         allow_annualized_period
+        and annualization_eligible
         and not capacity_changed_in_period
         and measured_period_mwh is not None
         and measured_period_mwh > ZERO

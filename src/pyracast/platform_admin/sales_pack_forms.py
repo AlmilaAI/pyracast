@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django import forms
 from django.utils.translation import gettext_lazy as _
 
@@ -42,7 +44,7 @@ class EvidencePackForm(forms.Form):
 class TrialPackForm(forms.Form):
     annual_price_tl = forms.DecimalField(
         required=True,
-        min_value=0.01,
+        min_value=Decimal("0.01"),
         decimal_places=2,
         max_digits=14,
         label=_("Annual subscription price (TL)"),
@@ -62,14 +64,14 @@ class TrialPackForm(forms.Form):
     )
     capacity_ac_mw_override = forms.DecimalField(
         required=False,
-        min_value=0.001,
+        min_value=Decimal("0.001"),
         decimal_places=3,
         max_digits=10,
         label=_("AC capacity override (MWe)"),
     )
     capacity_dc_mw_override = forms.DecimalField(
         required=False,
-        min_value=0.001,
+        min_value=Decimal("0.001"),
         decimal_places=3,
         max_digits=10,
         label=_("DC capacity override (MWp)"),
@@ -81,7 +83,7 @@ class TrialPackForm(forms.Form):
     )
     annual_yield_mwh_per_mw = forms.DecimalField(
         required=False,
-        min_value=0.01,
+        min_value=Decimal("0.01"),
         decimal_places=2,
         max_digits=10,
         label=_("Annual yield assumption (MWh/MW)"),

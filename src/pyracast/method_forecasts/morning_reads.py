@@ -13,6 +13,7 @@ from pyracast.method_forecasts.as_issued_reads import (
     by_hour_start,
 )
 from pyracast.plants.comparison_figure import issued_hourly_forecast
+from pyracast.plants.forecast_selection import is_day_ahead
 from pyracast.plants.issued_forecasts import LiveIssue, live_issues_with_versions
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin
@@ -54,7 +55,11 @@ def morning_forecast_days(
         has_recalc = day in recalculated
         cutoff = min(now, datetime.combine(day - timedelta(days=1), morning_clock, MARKET_ZONE))
         prior_end = min(now, datetime.combine(day, time(0, 0), MARKET_ZONE) - datetime.resolution)
-        candidates = [row for row in by_day.get(day, ()) if row.is_morning]
+        candidates = [
+            row
+            for row in by_day.get(day, ())
+            if row.is_morning and is_day_ahead(row.issue.slot_at, day, MARKET_ZONE)
+        ]
         on_time = next((row for row in candidates if shown_at[row.issue.pk] <= cutoff), None)
         if on_time is not None:
             version = next((row for row in on_time.versions if row.committed_at <= cutoff), None)

@@ -138,9 +138,13 @@ def render_evidence_html(pack: EvidencePack) -> str:
                 "day": format_tr_date(row.day),
                 "hours": row.hours,
                 "actual": format_tr_decimal(row.actual_mwh, 3),
-                "plan_error": format_tr_decimal(row.plan_total_error_mwh, 3),
+                "plan_error": (
+                    format_tr_decimal(row.plan_total_error_mwh, 3)
+                    if row.plan_total_error_mwh is not None
+                    else ""
+                ),
                 "forecast_error": format_tr_decimal(row.forecast_total_error_mwh, 3),
-                "lead": format_tr_decimal(row.lead_mwh, 3),
+                "lead": format_tr_decimal(row.lead_mwh, 3) if row.lead_mwh is not None else "",
             }
             for row in pack.strongest_days
         ],
@@ -149,7 +153,9 @@ def render_evidence_html(pack: EvidencePack) -> str:
                 "day": format_tr_date(row.day),
                 "hours": row.hours,
                 "actual": format_tr_decimal(row.actual_mwh, 3),
-                "plan_mae": format_tr_decimal(row.plan_mae_mwh, 3),
+                "plan_mae": (
+                    format_tr_decimal(row.plan_mae_mwh, 3) if row.plan_mae_mwh is not None else ""
+                ),
                 "forecast_mae": format_tr_decimal(row.forecast_mae_mwh, 3),
             }
             for row in pack.worst_days
@@ -266,6 +272,12 @@ def render_trial_html(pack: TrialPack) -> str:
         "forecast_mae": (
             format_tr_decimal(tr.forecast_mae_mwh, 3) if tr.forecast_mae_mwh is not None else ""
         ),
+        "paired_plan_hours": format_tr_int(tr.paired_plan_hours),
+        "paired_forecast_mae": (
+            format_tr_decimal(tr.paired_forecast_mae_mwh, 3)
+            if tr.paired_forecast_mae_mwh is not None
+            else ""
+        ),
         "kgup_mae": format_tr_decimal(tr.kgup_mae_mwh, 3) if tr.kgup_mae_mwh is not None else "",
         "worst_day_date": format_tr_date(tr.worst_day.day) if tr.worst_day is not None else "",
         "worst_day_mae": (
@@ -283,6 +295,11 @@ def render_trial_html(pack: TrialPack) -> str:
         "settlement_calendar_note": SETTLEMENT_CALENDAR_NOTE,
         "settlement_review_sentence": settlement_review_sentence(pack.settlement.review_on),
         "cutoff_caveat": CUTOFF_CAVEAT,
+        "forecast_notes": _forecast_notes(
+            live_late_days=pack.provenance.live_late_days,
+            recalculated_days=pack.provenance.recalculated_days,
+            missing_days=pack.provenance.missing_forecast_days,
+        ),
         "meter_notes": _meter_notes(pack.provenance.meter_status),
     }
     return render_to_string("sales_packs/trial_pack.html", context)

@@ -29,6 +29,7 @@ ZERO_RUN_MIN_HOURS = 3
 ZERO_RUN_MIN_SUN_DEGREES = 15.0
 ZERO_RUN_MIN_CAPACITY_SHARE = Decimal("0.15")
 SATELLITE_DARK_WM2 = 100.0
+SATELLITE_BRIGHT_WM2 = 200.0
 SATELLITE_DARK_MIN_WITNESSES = 2
 _HALF_HOUR = timedelta(minutes=30)
 _CLEAR_SKY_PR = Decimal("0.75")
@@ -79,18 +80,17 @@ def settlement_calendar(last_production_day: date) -> SettlementCalendar | PackR
     )
 
 
-def default_settled_month(today: date) -> tuple[date, date]:
+def default_settled_month(today: date) -> tuple[date, date] | PackRefusal:
     """Return (first_day, last_day) of the latest full month whose review day is <= today."""
-    month_first = today.replace(day=1)
-    for _ in range(24):
-        prev_last = month_first - timedelta(days=1)
-        prev_first = prev_last.replace(day=1)
-        cal = settlement_calendar(prev_last)
-        if isinstance(cal, SettlementCalendar) and cal.review_on <= today:
-            return prev_first, prev_last
-        month_first = prev_first
-    fallback_last = today.replace(day=1) - timedelta(days=1)
-    return fallback_last.replace(day=1), fallback_last
+    prev_last = today.replace(day=1) - timedelta(days=1)
+    prev_first = prev_last.replace(day=1)
+    cal = settlement_calendar(prev_last)
+    if isinstance(cal, PackRefusal):
+        return cal
+    if cal.review_on <= today:
+        return prev_first, prev_last
+    older_last = prev_first - timedelta(days=1)
+    return older_last.replace(day=1), older_last
 
 
 def validate_period(first_day: date, last_day: date, today: date) -> PackRefusal | None:
@@ -122,6 +122,15 @@ def _dark_by_satellites(observations: Sequence[float | None] | None) -> bool:
     valid = [value for value in observations if value is not None]
     return len(valid) >= SATELLITE_DARK_MIN_WITNESSES and all(
         value < SATELLITE_DARK_WM2 for value in valid
+    )
+
+
+def _bright_by_satellites(observations: Sequence[float | None] | None) -> bool:
+    if not observations:
+        return False
+    valid = [value for value in observations if value is not None]
+    return len(valid) >= SATELLITE_DARK_MIN_WITNESSES and all(
+        value >= SATELLITE_BRIGHT_WM2 for value in valid
     )
 
 
@@ -177,10 +186,14 @@ def detect_unverified_zero_runs(
                 if elevation >= ZERO_RUN_MIN_SUN_DEGREES
                 else Decimal(0)
             )
-            sat_dark = _dark_by_satellites(
-                satellite_light.get(hour.start) if satellite_light is not None else None
-            )
-            if elevation >= ZERO_RUN_MIN_SUN_DEGREES and expected_mwh >= threshold and not sat_dark:
+            sat_obs = satellite_light.get(hour.start) if satellite_light is not None else None
+            sat_dark = _dark_by_satellites(sat_obs)
+            sat_bright = _bright_by_satellites(sat_obs)
+            if (
+                elevation >= ZERO_RUN_MIN_SUN_DEGREES
+                and not sat_dark
+                and (expected_mwh >= threshold or sat_bright)
+            ):
                 streak.append(hour.start)
             else:
                 if len(streak) >= ZERO_RUN_MIN_HOURS:
@@ -247,13 +260,7 @@ def evaluate_evidence_guardrails(
                     format_refusal_message(PackRefusalCode.PROVISIONAL_ONLY),
                 )
             )
-        elif has_settlement_readings and (
-            not review_reached
-            or (
-                meter_status not in (MeterStatus.SETTLEMENT_RECHECKED, MeterStatus.FINAL_CONFIRMED)
-                and not rechecked_after_review
-            )
-        ):
+        elif has_settlement_readings and (not review_reached or not rechecked_after_review):
             refusals.append(
                 PackRefusal(
                     PackRefusalCode.SETTLEMENT_UNVERIFIED,

@@ -443,12 +443,26 @@ def test_evidence_verdict_covers_closer_plan_closer_few_days_and_no_clear_differ
 
 
 def test_trial_mae_and_coverage_handle_empty_and_partial_plan() -> None:
-    assert compute_trial_mae([]) == (None, None)
+    assert compute_trial_mae([]) == (None, 0, None, None)
     day1 = date(2026, 11, 1)
     no_plan = [_make_hour(day1, 10, actual="10", forecast="12", plan=None)]
-    assert compute_trial_mae(no_plan) == (Decimal("2.000"), None)
-    with_plan = [_make_hour(day1, 10, actual="10", forecast="12", plan="15")]
-    assert compute_trial_mae(with_plan) == (Decimal("2.000"), Decimal("5.000"))
+    assert compute_trial_mae(no_plan) == (Decimal("2.000"), 0, None, None)
+    # M1 regression: side-by-side MAE uses identical paired hours; missing plan stays None.
+    mixed_plan = [
+        _make_hour(day1, 9, actual="10", forecast="10", plan=None),
+        _make_hour(day1, 10, actual="10", forecast="13", plan="12"),
+    ]
+    assert compute_trial_mae(mixed_plan) == (
+        Decimal("1.500"),
+        1,
+        Decimal("3.000"),
+        Decimal("2.000"),
+    )
+    wd_no_plan = worst_trial_day(no_plan)
+    assert wd_no_plan is not None
+    assert wd_no_plan.plan_mae_mwh is None
+    assert wd_no_plan.plan_total_error_mwh is None
+    assert wd_no_plan.lead_mwh is None
 
     empty_cov = compute_coverage([], period_days=30)
     assert empty_cov.coverage_percent == Decimal("0.0")
@@ -641,8 +655,10 @@ def test_settlement_calendar_handles_workdays_weekends_holidays_and_unknown_year
     # Default settled month picks latest month whose review_on <= today.
     assert default_settled_month(date(2026, 12, 20)) == (date(2026, 11, 1), date(2026, 11, 30))
     assert default_settled_month(date(2026, 12, 10)) == (date(2026, 10, 1), date(2026, 10, 31))
-    # Fallback when year has no known calendar.
-    assert default_settled_month(date(2030, 5, 20)) == (date(2030, 4, 1), date(2030, 4, 30))
+    # M5 regression: unknown holiday year refuses immediately instead of falling back 18+ months.
+    unknown_default = default_settled_month(date(2029, 6, 1))
+    assert isinstance(unknown_default, PackRefusal)
+    assert unknown_default.code == PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN
 
     # Period validation boundaries.
     assert validate_period(date(2026, 11, 10), date(2026, 11, 1), date(2026, 12, 1)) is not None
@@ -1904,8 +1920,8 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
             priced_hours=1,
             total_paired_hours=2,
             unpriced_by_reason={"missing_price": 1},
-            forecast=CostScenarioTotals(Decimal("10.00"), Decimal("5.00")),
-            plan=CostScenarioTotals(Decimal("20.00"), Decimal("10.00")),
+            forecast=CostScenarioTotals(Decimal("10.00"), Decimal("5.00"), Decimal("15.00")),
+            plan=CostScenarioTotals(Decimal("20.00"), Decimal("10.00"), Decimal("30.00")),
             delta_tl=Decimal("-15.00"),
             any_rate_not_final=True,
             non_final_year=2027,
@@ -1958,11 +1974,9 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     assert "sonradan hesaplanmış" in ev_html
     assert "09.00" in ev_html
     assert "canlı tahmin yok" in ev_html
-    assert "Henüz kesinleşmedi" in str(
-        openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))["Özet"].iter_rows(
-            values_only=True
-        )
-    ) or openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
+    ev_wb = openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
+    ev_summary = {row[0]: row[1] for row in ev_wb["Özet"].iter_rows(min_row=2, values_only=True)}
+    assert ev_summary["Piyasa oranları"] == "Henüz kesinleşmedi"
 
     tr_pack = TrialPack(
         tenant_id=1,
@@ -1993,7 +2007,21 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
             yield_source="PVsyst",
         ),
         trial_run=TrialRunSummary(
-            2, 1, 1, 0, 1, 1, 1, 1, 2, Decimal("50.0"), Decimal("1.000"), Decimal("2.000"), None
+            2,
+            1,
+            1,
+            0,
+            1,
+            1,
+            1,
+            1,
+            2,
+            Decimal("50.0"),
+            Decimal("1.000"),
+            1,
+            Decimal("1.000"),
+            Decimal("2.000"),
+            None,
         ),
         costs=ev_pack.costs,
         hours=ev_pack.hours,
@@ -2080,7 +2108,7 @@ def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
     with patch("pyracast.outreach.pack_evidence.stands_an_hour_off", return_value=True):
         assert _check_clock(config, [OCTOBER], [], sample_prod, cap_rows) == (True, False)
 
-    # 4) _undeclared_stops_count skips stops outside span and stops explained by a recorded outage.
+    # 4) _undeclared_stops_count skips stops outside span and stops explained by whole-plant outage.
     outside_start = datetime.combine(date(2026, 9, 1), time(10), MARKET_ZONE).astimezone(UTC)
     StopDecision.objects.create(
         plant=plant,
@@ -2092,16 +2120,11 @@ def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
         evidence={"proven": [outside_start.isoformat()]},
         decided_at=REVIEW_NOW - timedelta(days=5),
     )
-    from pyracast.method_forecasts.as_issued_reads import span_truth
-
-    truth = span_truth(plant, OCTOBER, DAYS[-1], REVIEW_NOW)
     assert (
-        _undeclared_stops_count(
-            plant.pk, OCTOBER, DAYS[-1], REVIEW_NOW, truth, "settlement", truth.meters.settlement
-        )
+        _undeclared_stops_count(plant.pk, OCTOBER, DAYS[-1], REVIEW_NOW, config.measurement_basis)
         == 0
     )
-    # Proven stop inside span that IS explained by a recorded outage is not counted as undeclared.
+    # Proven stop inside span explained by a recorded whole-plant outage is not undeclared.
     explained_start = datetime.combine(date(2026, 10, 12), time(10), MARKET_ZONE).astimezone(UTC)
     record_incident(
         plant_fixture.read.system,
@@ -2119,17 +2142,8 @@ def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
         evidence={"proven": [explained_start.isoformat()]},
         decided_at=REVIEW_NOW - timedelta(days=5),
     )
-    truth_explained = span_truth(plant, OCTOBER, DAYS[-1], REVIEW_NOW)
     assert (
-        _undeclared_stops_count(
-            plant.pk,
-            OCTOBER,
-            DAYS[-1],
-            REVIEW_NOW,
-            truth_explained,
-            "settlement",
-            truth_explained.meters.settlement,
-        )
+        _undeclared_stops_count(plant.pk, OCTOBER, DAYS[-1], REVIEW_NOW, config.measurement_basis)
         == 0
     )
 
@@ -2146,30 +2160,99 @@ def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
         PlantParameters(production_start=date(2026, 1, 1), name="Bare"),
         Values(10, 10),
     )
-    assert _settlement_receipt_read(bare_plant, OCTOBER, DAYS[-1], REVIEW_NOW) is None
+    assert _settlement_receipt_read(bare_plant, OCTOBER, DAYS[-1], REVIEW_NOW) == (None, False)
 
-    # 6) _last_12_settled_energy when 12 months are fully covered (patched meter_hours_by_source).
+    # 6) _last_12_settled_energy (H4): 1h/day is rejected; full >=90% daylight + rechecked succeeds.
+    from pyracast.outreach.pack_evidence import _daylight_hours_for_span
     from pyracast.plants.measurements import MeterHoursBySource
 
-    twelve_months_hours: dict[datetime, float] = {}
+    sparse_hours: dict[datetime, float] = {}
     cur = date(2025, 11, 1)
     while cur <= date(2026, 10, 31):
-        twelve_months_hours[datetime.combine(cur, time(10), MARKET_ZONE).astimezone(UTC)] = 50.0
+        sparse_hours[datetime.combine(cur, time(10), MARKET_ZONE).astimezone(UTC)] = 50.0
         cur += timedelta(days=1)
-    with patch(
-        "pyracast.outreach.pack_evidence.meter_hours_by_source",
-        return_value=MeterHoursBySource(settlement=twelve_months_hours, provisional={}),
+    with (
+        patch(
+            "pyracast.outreach.pack_evidence._settlement_receipt_read",
+            return_value=(REVIEW_NOW, True),
+        ),
+        patch(
+            "pyracast.outreach.pack_evidence.meter_hours_by_source",
+            return_value=MeterHoursBySource(settlement=sparse_hours, provisional={}),
+        ),
     ):
-        total_12m, label_12m = _last_12_settled_energy(plant, date(2026, 10, 31), REVIEW_NOW)
-        assert total_12m == Decimal("18250")
+        assert _last_12_settled_energy(plant, config, date(2026, 10, 31), REVIEW_NOW) == (
+            None,
+            None,
+        )
+
+    daylight_12m = _daylight_hours_for_span(
+        date(2025, 11, 1), date(2026, 10, 31), float(config.latitude), float(config.longitude)
+    )
+    full_12m_hours = {
+        moment: 10.0 for hours_tuple in daylight_12m.values() for moment in hours_tuple
+    }
+    with (
+        patch(
+            "pyracast.outreach.pack_evidence._settlement_receipt_read",
+            return_value=(REVIEW_NOW, True),
+        ),
+        patch(
+            "pyracast.outreach.pack_evidence.meter_hours_by_source",
+            return_value=MeterHoursBySource(settlement=full_12m_hours, provisional={}),
+        ),
+    ):
+        total_12m, label_12m = _last_12_settled_energy(
+            plant, config, date(2026, 10, 31), REVIEW_NOW
+        )
+        assert total_12m == Decimal(len(full_12m_hours)) * Decimal("10")
         assert label_12m is not None
-    # Zero total over 12 months returns (None, None).
-    zero_hours = {k: 0.0 for k in twelve_months_hours}
+        mid_total, _ = _last_12_settled_energy(plant, config, date(2026, 11, 15), REVIEW_NOW)
+        assert mid_total == total_12m
     with patch(
-        "pyracast.outreach.pack_evidence.meter_hours_by_source",
-        return_value=MeterHoursBySource(settlement=zero_hours, provisional={}),
+        "pyracast.outreach.pack_evidence._settlement_receipt_read",
+        return_value=(None, False),
     ):
-        assert _last_12_settled_energy(plant, date(2026, 10, 31), REVIEW_NOW) == (None, None)
+        assert _last_12_settled_energy(plant, config, date(2026, 10, 31), REVIEW_NOW) == (
+            None,
+            None,
+        )
+    zero_12m = dict.fromkeys(full_12m_hours, 0.0)
+    with (
+        patch(
+            "pyracast.outreach.pack_evidence._settlement_receipt_read",
+            return_value=(REVIEW_NOW, True),
+        ),
+        patch(
+            "pyracast.outreach.pack_evidence.meter_hours_by_source",
+            return_value=MeterHoursBySource(settlement=zero_12m, provisional={}),
+        ),
+    ):
+        assert _last_12_settled_energy(plant, config, date(2026, 10, 31), REVIEW_NOW) == (
+            None,
+            None,
+        )
+    assert _last_12_settled_energy(plant, config, date(2028, 3, 31), REVIEW_NOW) == (None, None)
+    assert _last_12_settled_energy(
+        plant,
+        config,
+        date(2026, 10, 31),
+        datetime(2026, 10, 5, 10, 0, tzinfo=MARKET_ZONE).astimezone(UTC),
+    ) == (None, None)
+    with (
+        patch(
+            "pyracast.outreach.pack_evidence._settlement_receipt_read",
+            return_value=(REVIEW_NOW, True),
+        ),
+        patch(
+            "pyracast.outreach.pack_evidence.meter_hours_by_source",
+            return_value=MeterHoursBySource(settlement={}, provisional={}),
+        ),
+    ):
+        assert _last_12_settled_energy(plant, config, date(2026, 10, 31), REVIEW_NOW) == (
+            None,
+            None,
+        )
 
     # 7) morning_forecast_days: provisional forecast at 09:00 and empty hourly figure fallback.
     with patch(
@@ -2262,3 +2345,295 @@ def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
     plant.region.timezone = "Europe/Berlin"
     assert plant_supported_for_packs(plant, [OCTOBER], (), ()) == (False, False)
     _ = IncidentEvidence, OutageEffect  # keep imports used cleanly
+
+
+def test_review_regressions_h3_h5_h6_h8_m2_m3_m4_m6_l2() -> None:
+    from pyracast.incidents.evidence import IncidentEvidence
+    from pyracast.incidents.models import IncidentKind, OutageEffect
+    from pyracast.outreach.pack_evidence import (
+        _effective_ac_mw,
+        _power_out,
+        _resolve_meter_status,
+    )
+    from pyracast.plants.capacity import Row
+    from pyracast.plants.models import MeasurementBasis
+    from pyracast.platform_admin.sales_pack_forms import TrialPackForm
+
+    # H3: final_confirmation_ref WITHOUT post-review recheck stays SETTLEMENT_PRELIMINARY.
+    status_unrechecked = _resolve_meter_status(
+        has_settlement=True,
+        rechecked_after_review=False,
+        review_reached=True,
+        final_confirmation_ref="Oct",
+    )
+    assert status_unrechecked == MeterStatus.SETTLEMENT_PRELIMINARY
+
+    # H5: annualization_eligible=False blocks annualizing sparse readings.
+    sparse_be = compute_breakeven(
+        annual_price_tl=Decimal("73000.00"),
+        vat_included=False,
+        capacity_ac_mw=Decimal("10"),
+        capacity_dc_mw=Decimal("12"),
+        capacity_source="Kayit",
+        last_12_settled_mwh=None,
+        last_12_period_label=None,
+        measured_period_mwh=Decimal("10"),
+        measured_days=30,
+        measured_period_label="Kasim 2026",
+        allow_annualized_period=True,
+        annualization_eligible=False,
+        capacity_changed_in_period=False,
+        annual_yield_mwh_per_mw=None,
+        annual_yield_basis=None,
+        annual_yield_source=None,
+    )
+    assert sparse_be.energy_source == AnnualEnergySource.ANNUAL_ENERGY_UNKNOWN
+    assert sparse_be.breakeven_tl_per_mwh is None
+
+    # H6: overall MAE and evidence_verdict use identical paired_with_plan hours.
+    h6_hours: list[PackHour] = []
+    for offset in range(29):
+        day = date(2026, 11, 1) + timedelta(days=offset)
+        for hr in range(8, 18):
+            h6_hours.append(_make_hour(day, hr, actual="20", forecast="19", plan="18"))
+    day30 = date(2026, 11, 30)
+    for hr in range(8, 15):  # 7/10 hours (<80% day coverage) with huge forecast error (50 MWh!)
+        h6_hours.append(_make_hour(day30, hr, actual="20", forecast="70", plan="18"))
+    for hr in range(15, 18):
+        h6_hours.append(
+            _make_hour(
+                day30, hr, actual=None, forecast="20", plan="18", left_out_reason="no_production"
+            )
+        )
+    fc_mae, kgup_mae, _ = compute_paired_mae(h6_hours)
+    assert fc_mae > kgup_mae
+    assert evidence_verdict(h6_hours) != "closer"
+
+    # H8: grid_limit_mw == 0 on net_export plant counts as full stop (share=1, is_stop=True).
+    cap_row = Row(
+        entry=1,
+        first_day=date(2026, 1, 1),
+        dc_capacity_mw=12.0,
+        inverter_capacity_mw=10.0,
+        export_limit_mw=8.0,
+    )
+    zero_limit = IncidentEvidence(
+        incident_id=1,
+        revision_id=1,
+        revision=1,
+        recorded_at=REVIEW_NOW,
+        kind=IncidentKind.GRID,
+        title="Zero export",
+        notes="",
+        starts_at=datetime(2026, 11, 1, 7, tzinfo=UTC),
+        ends_at=datetime(2026, 11, 1, 12, tzinfo=UTC),
+        effect=OutageEffect.GRID_LIMIT,
+        stations_out=(),
+        available_dc_mw=None,
+        declared_configuration_id=1,
+        cancelled_at=None,
+        grid_limit_mw=0.0,
+    )
+    pout = _power_out(
+        date(2026, 11, 1),
+        (zero_limit,),
+        (cap_row,),
+        limited=False,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    assert pout is not None
+    assert pout.is_stop is True
+    assert pout.share == Decimal(1)
+
+    # M2: zero forecast does NOT mask 3 sunny zero hours when satellites prove >=200 W/m2.
+    july = date(2026, 7, 15)
+    zero_fc_hours = [_make_hour(july, h, actual="0", forecast="0") for h in (10, 11, 12)]
+    bright_sat = {h.start: (700.0, 800.0) for h in zero_fc_hours}
+    runs = detect_unverified_zero_runs(
+        zero_fc_hours,
+        ac_mw_by_day={july: Decimal("10")},
+        dc_mw_by_day={july: Decimal("12")},
+        latitude=37.87,
+        longitude=32.48,
+        satellite_light=bright_sat,
+    )
+    assert len(runs) == 1
+
+    # M3: _effective_ac_mw uses inverter MW, falling back to export limit only if None.
+    assert _effective_ac_mw(cap_row) == Decimal("10")
+    export_only = Row(entry=1, first_day=date(2026, 1, 1), dc_capacity_mw=12.0, export_limit_mw=8.0)
+    assert _effective_ac_mw(export_only) == Decimal("8")
+
+    # M4: total_tl computed from unrounded components avoids 1-kurus mismatch with delta_tl.
+    d_m4 = date(2026, 11, 1)
+    h_m4 = _make_hour(d_m4, 10, actual="10.000", forecast="11.123", plan="10.000")
+    m4_rates = ErrorCostDayRates(
+        quarter_hour=False,
+        formula="stepped",
+        imbalance_terms={Direction.SHORT: STEPPED_SHORT},
+        deviation_terms=DEV_2026,
+        many_faults_threshold=30,
+        many_faults_coefficient=Decimal("0.08"),
+        used_rules=(),
+    )
+    m4_cost = evaluate_paired_costs(
+        [h_m4],
+        timezone_name=MARKET_ZONE.key,
+        first_day=d_m4,
+        last_day=d_m4,
+        regime_rows=(),
+        capacity_rows=(),
+        prices={
+            h_m4.start: MarketHourPrice(Decimal("2000.01"), Decimal("2500.03"), Direction.SHORT)
+        },
+        rates_on=lambda _d: m4_rates,
+    )
+    assert m4_cost.forecast is not None
+    assert m4_cost.plan is not None
+    assert m4_cost.plan.total_tl == Decimal("0.00")
+    assert m4_cost.delta_tl == m4_cost.forecast.total_tl
+
+    # M6: non-final rule on an UNPRICED 2027 day does NOT contaminate priced 2026 days.
+    d_2026 = date(2026, 12, 31)
+    d_2027 = date(2027, 1, 1)
+    h_2026 = _make_hour(d_2026, 10, actual="10", forecast="11", plan="12")
+    h_2027 = _make_hour(d_2027, 10, actual="10", forecast="11", plan="12")  # unpriced (no price)
+    non_final_2027 = UsedRule(
+        code="imbalance.formula",
+        title="Formula",
+        unit="text",
+        value="plain",
+        first_day=d_2027,
+        decision_id=2,
+        decision_title="2027",
+        article="1",
+        gazette_url="https://example.invalid",
+        is_final=False,
+    )
+    m6_cost = evaluate_paired_costs(
+        [h_2026, h_2027],
+        timezone_name=MARKET_ZONE.key,
+        first_day=d_2026,
+        last_day=d_2027,
+        regime_rows=(),
+        capacity_rows=(),
+        prices={h_2026.start: MarketHourPrice(Decimal("2000"), Decimal("2500"), Direction.SHORT)},
+        rates_on=lambda d: ErrorCostDayRates(
+            quarter_hour=False,
+            formula="stepped",
+            imbalance_terms={Direction.SHORT: STEPPED_SHORT},
+            deviation_terms=DEV_2026,
+            many_faults_threshold=30,
+            many_faults_coefficient=Decimal("0.08"),
+            used_rules=(non_final_2027,) if d == d_2027 else (),
+        ),
+    )
+    assert m6_cost.priced_hours == 1
+    assert m6_cost.any_rate_not_final is False
+    assert m6_cost.non_final_year is None
+
+    # L2: DecimalField min_value accepts exact Decimal("0.01") and Decimal("0.001").
+    form = TrialPackForm(
+        data={
+            "annual_price_tl": "0.01",
+            "capacity_ac_mw_override": "0.001",
+            "capacity_dc_mw_override": "0.001",
+            "annual_yield_mwh_per_mw": "0.01",
+            "annual_yield_basis": "ac",
+            "annual_yield_source": "Test",
+            "output_format": "json",
+        }
+    )
+    assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db(transaction=True)
+def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.incidents.models import OutageEffect
+    from pyracast.outreach.pack_evidence import _settlement_receipt_read, _undeclared_stops_count
+
+    _, admin = verified_admin()
+    plant_fixture = _setup_clean_october_plant(
+        series_reads, settled=True, rechecked=True, with_prices=False
+    )
+    plant = plant_fixture.read.plant
+    config = plant.current_configuration
+    assert config is not None
+    scope = PackScope(tenant_id=plant.region.tenant_id, plant_id=plant.pk)
+
+    # H1: D-2 morning forecast alone is missing; D-2 + late D-1 is live_late.
+    d_only_d2 = date(2026, 11, 2)
+    d_d2_plus_late = date(2026, 11, 3)
+    plant_fixture.issue(d_only_d2, energies(1), clock=time(8, 0), days_before=2)
+    plant_fixture.issue(d_d2_plus_late, energies(1), clock=time(8, 0), days_before=2)
+    plant_fixture.issue(d_d2_plus_late, energies(1), clock=time(9, 30), days_before=1)
+    h1_days = morning_forecast_days(plant.pk, d_only_d2, d_d2_plus_late, REVIEW_NOW)
+    assert h1_days[d_only_d2].status == "missing"
+    assert h1_days[d_d2_plus_late].status == "live_late"
+
+    # H2: Multi-month Sep-Oct where ONLY Oct has post-review receipt -> all_rechecked is False!
+    _, rechecked_sep_oct = _settlement_receipt_read(
+        plant, date(2026, 9, 15), date(2026, 10, 31), REVIEW_NOW
+    )
+    assert rechecked_sep_oct is False
+    # Unknown calendar month inside receipt check also returns all_rechecked=False.
+    _, rechecked_2028 = _settlement_receipt_read(
+        plant,
+        date(2027, 12, 1),
+        date(2027, 12, 31),
+        datetime(2028, 2, 1, 10, 0, tzinfo=MARKET_ZONE).astimezone(UTC),
+    )
+    assert rechecked_2028 is False
+
+    # H7: Partial outage (REDUCED_CAPACITY leaving 9.9 MWp) does NOT explain a proven full stop!
+    stop_at = datetime.combine(date(2026, 10, 15), time(10), MARKET_ZONE).astimezone(UTC)
+    record_incident(
+        plant_fixture.read.system,
+        plant,
+        stop_at,
+        stop_at + timedelta(hours=2),
+        effect=OutageEffect.REDUCED_CAPACITY,
+        available_dc_mw=9.9,
+    )
+    StopDecision.objects.create(
+        plant=plant,
+        starts_at=stop_at,
+        ends_at=stop_at + timedelta(hours=2),
+        still_standing=False,
+        verdict=StopVerdict.PRICE,
+        engine_version=1,
+        evidence={"proven": [stop_at.isoformat()]},
+        decided_at=REVIEW_NOW - timedelta(days=5),
+    )
+    assert (
+        _undeclared_stops_count(plant.pk, OCTOBER, DAYS[-1], REVIEW_NOW, config.measurement_basis)
+        == 1
+    )
+    refused_h7 = build_evidence_pack(
+        Platform(admin), scope, EvidenceRequest(month="2026-10"), now=REVIEW_NOW
+    )
+    assert isinstance(refused_h7, PackRefused)
+    assert PackRefusalCode.UNDECLARED_STOP in {r.code for r in refused_h7.refusals}
+
+    # L3: Evidence pack does NOT invoke _last_12_settled_energy.
+    StopDecision.objects.filter(plant=plant).delete()
+    with patch(
+        "pyracast.outreach.pack_evidence._last_12_settled_energy",
+        side_effect=AssertionError("Evidence pack must not read 12-month settled history"),
+    ):
+        ok_ev = build_evidence_pack(
+            Platform(admin), scope, EvidenceRequest(month="2026-10"), now=REVIEW_NOW
+        )
+        assert isinstance(ok_ev, EvidencePack)
+
+    # M5 via build_evidence_pack default period in unknown holiday year -> HOLIDAY_CALENDAR_UNKNOWN.
+    future_default = build_evidence_pack(
+        Platform(admin),
+        scope,
+        EvidenceRequest(),
+        now=datetime(2029, 6, 1, 10, 0, tzinfo=MARKET_ZONE).astimezone(UTC),
+    )
+    assert isinstance(future_default, PackRefused)
+    assert future_default.refusals[0].code == PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN
