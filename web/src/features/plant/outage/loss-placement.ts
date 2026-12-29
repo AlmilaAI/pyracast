@@ -8,6 +8,7 @@ import type {
     OutageRow,
     OutageScreen,
 } from "./model";
+import type { OutageCardRow } from "./outage-receipt-model";
 
 export type OpenLossQuestion =
     components["schemas"]["OpenLossQuestionKindEnum"];
@@ -34,7 +35,7 @@ type Placement = {
 };
 
 // An outage whose stated end has come is asked about although it counts as ended.
-export function isAskedAbout(row: OutageRow): boolean {
+export function isAskedAbout(row: OutageCardRow): boolean {
     return (
         isCheckedLoss(row.effect) &&
         (row.status === "active" || row.open_loss_question === "ran_over")
@@ -49,7 +50,7 @@ export function returnActionKey(
 }
 
 export function openLossPlacement(
-    row: OutageRow,
+    row: OutageCardRow,
     {
         propose,
         hasCard,

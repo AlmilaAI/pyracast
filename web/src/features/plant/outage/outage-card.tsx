@@ -16,8 +16,8 @@ import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
 import { isPartial } from "@/lib/outages";
-import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
-import { outageCardReceipt } from "./outage-receipt-model";
+import type { Outage, OutageChange, Workflow } from "./model";
+import { outageCardReceipt, type OutageCardRow } from "./outage-receipt-model";
 import {
     pastInstant,
     PastTimeField,
@@ -45,7 +45,7 @@ function OutageReceiptLine({
     outage,
     timezone,
 }: {
-    outage: OutageRow;
+    outage: OutageCardRow;
     timezone: string;
 }) {
     const receipt = useTranslations("OutageReceipt");
@@ -161,7 +161,7 @@ function LossRecord({
     outage,
     timezone,
 }: {
-    outage: OutageRow;
+    outage: OutageCardRow;
     timezone: string;
 }) {
     const t = useTranslations("OpenLosses");
@@ -200,7 +200,7 @@ export function OutageCard({
     onReload,
     ...form
 }: OutageFormState & {
-    outage: OutageRow;
+    outage: OutageCardRow;
     scope: PlantScope;
     tenantId: number;
     pendingLink: ApprovalLink | null;

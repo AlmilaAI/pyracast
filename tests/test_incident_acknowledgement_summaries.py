@@ -90,8 +90,15 @@ def test_summary_query_bounds_each_row_by_its_own_revision_before_distinct_on(
     sql = captured_sql[0]
     assert "DISTINCT ON" in sql
     assert "snapshot" not in sql
-    assert '"revision" <= 2' in sql
-    assert '"revision" <= 1' in sql
+    # Each revision group binds its own incident IDs to its own <= revision ceiling in WHERE.
+    assert (
+        '("incidents_incidentrevision"."incident_id" IN (11, 13) '
+        'AND "incidents_incidentrevision"."revision" <= 2)'
+    ) in sql
+    assert (
+        '("incidents_incidentrevision"."incident_id" IN (12) '
+        'AND "incidents_incidentrevision"."revision" <= 1)'
+    ) in sql
 
 
 def test_incident_list_serializer_exposes_only_current_revision_receipt() -> None:

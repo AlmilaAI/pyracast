@@ -2,6 +2,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
 import { cadence, useApiQuery } from "@/lib/api/query";
 import { formatShortDate, plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
@@ -76,6 +77,8 @@ export function PendingOutagesStrip({ tenantId }: { tenantId: number }) {
     const [extra, setExtra] = useState<ExtraPagesState>(EMPTY_EXTRA);
     const [clockNow, setClockNow] = useState(() => new Date());
     const mountedRef = useRef(true);
+    // Allows at most one automatic page-1 reload when pagination drifts between pages.
+    const driftRepairedRef = useRef(false);
 
     useEffect(() => {
         mountedRef.current = true;
@@ -143,6 +146,7 @@ export function PendingOutagesStrip({ tenantId }: { tenantId: number }) {
         if (!baseData || activeNextPage === null || loadingMore) return;
         const targetPage = activeNextPage;
         const snapshotUpdatedAt = baseUpdatedAt;
+        const expectedCount = baseData.count;
         setExpanded(true);
         setExtra({
             baseUpdatedAt: snapshotUpdatedAt,
@@ -157,23 +161,66 @@ export function PendingOutagesStrip({ tenantId }: { tenantId: number }) {
                 query: { scope: "pending", page: targetPage },
             });
             if (!mountedRef.current) return;
+            const nextPage = nextPageNumber(answer.next);
+            const combinedExtra = mergePendingPages(
+                activeExtraItems,
+                answer.results,
+            );
+            const combinedAll = mergePendingPages(
+                baseData.results,
+                combinedExtra,
+            );
+            const drifted =
+                answer.count !== expectedCount ||
+                (nextPage === null && combinedAll.length !== answer.count);
+            if (drifted) {
+                if (!driftRepairedRef.current) {
+                    driftRepairedRef.current = true;
+                    setExtra(EMPTY_EXTRA);
+                    void pending.reload().catch(() => {});
+                    return;
+                }
+                setExtra((current) => {
+                    if (current.baseUpdatedAt !== snapshotUpdatedAt)
+                        return current;
+                    return { ...current, loading: false, error: true };
+                });
+                return;
+            }
+            driftRepairedRef.current = false;
             setExtra((current) => {
                 if (current.baseUpdatedAt !== snapshotUpdatedAt) return current;
                 return {
                     baseUpdatedAt: snapshotUpdatedAt,
                     items: mergePendingPages(current.items, answer.results),
-                    nextPage: nextPageNumber(answer.next),
+                    nextPage,
                     loading: false,
                     error: false,
                 };
             });
-        } catch {
+        } catch (error) {
             if (!mountedRef.current) return;
+            if (
+                error instanceof ApiError &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                // Immediately drop stale page-1 rows and revalidate page 1 on access denial.
+                driftRepairedRef.current = false;
+                setExtra(EMPTY_EXTRA);
+                pending.discard();
+                return;
+            }
             setExtra((current) => {
                 if (current.baseUpdatedAt !== snapshotUpdatedAt) return current;
                 return { ...current, loading: false, error: true };
             });
         }
+    }
+
+    function handleRetryBase() {
+        driftRepairedRef.current = false;
+        setExtra(EMPTY_EXTRA);
+        pending.retry();
     }
 
     function handleShowMore() {
@@ -218,7 +265,7 @@ export function PendingOutagesStrip({ tenantId }: { tenantId: number }) {
                     <button
                         type="button"
                         className="button secondary"
-                        onClick={pending.retry}
+                        onClick={handleRetryBase}
                     >
                         {t("retry")}
                     </button>

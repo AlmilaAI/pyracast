@@ -25,6 +25,12 @@ export type AckActionState =
 
 export type CopyFeedback = "idle" | "copied" | "failed";
 
+export type OutageCardRow = Omit<
+    OutageRow,
+    "acknowledgement_status" | "acknowledgement"
+> &
+    Partial<Pick<OutageRow, "acknowledgement_status" | "acknowledgement">>;
+
 export type OutageCardReceipt =
     | { kind: "none" }
     | { kind: "pending" }
@@ -32,7 +38,7 @@ export type OutageCardReceipt =
     | { kind: "acknowledged"; name: string; acknowledgedAt: string }
     | { kind: "unavailable" };
 
-export function outageCardReceipt(outage: OutageRow): OutageCardReceipt {
+export function outageCardReceipt(outage: OutageCardRow): OutageCardReceipt {
     if (outage.status === "cancelled") {
         return { kind: "none" };
     }
@@ -56,7 +62,7 @@ export function outageCardReceipt(outage: OutageRow): OutageCardReceipt {
         return { kind: "unavailable" };
     }
     if (status === "pending" || status === "stale") {
-        if (ack != null) {
+        if (!("acknowledgement" in outage) || ack !== null) {
             return { kind: "unavailable" };
         }
         if (outage.status === "resolved") {
@@ -70,7 +76,7 @@ export function outageCardReceipt(outage: OutageRow): OutageCardReceipt {
 const MARKET_TIMEZONE = "Europe/Istanbul";
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
-export function dbpDeadlineOf(outage: OutageRow): DbpDeadline {
+export function dbpDeadlineOf(outage: OutageCardRow): DbpDeadline {
     const notice = outage.dbp_notice;
     if (!notice) return { kind: "none" };
     if (notice.filer === "aggregator") return { kind: "aggregator" };

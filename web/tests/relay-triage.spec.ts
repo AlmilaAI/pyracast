@@ -214,6 +214,30 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
             }),
         ),
     ).toEqual({ kind: "unavailable" });
+    // Omitted acknowledgement field must be treated as unavailable, not as valid null.
+    const omittedAck = {
+        ...makeOutageRow({ acknowledgement_status: "pending" }),
+    };
+    delete (omittedAck as { acknowledgement?: unknown }).acknowledgement;
+    expect(outageCardReceipt(omittedAck)).toEqual({ kind: "unavailable" });
+    // Preserved verified receipt survives when an outage leaves the list during workflow.
+    expect(
+        outageCardReceipt({
+            ...makeOutageRow({
+                revision: 2,
+                acknowledgement_status: "acknowledged",
+                acknowledgement: {
+                    revision_acknowledged: 2,
+                    acknowledged_by: { name: "Deniz Kaya" },
+                    acknowledged_at: "2027-01-05T07:24:00Z",
+                },
+            }),
+        }),
+    ).toEqual({
+        kind: "acknowledged",
+        name: "Deniz Kaya",
+        acknowledgedAt: "2027-01-05T07:24:00Z",
+    });
 
     // 2. Pending outages model: region_id !== plant_id, day buckets, midnight ms, pagination
     expect(pendingOutageHref(1, { region_id: 11, incident_id: 77 })).toBe(
@@ -595,8 +619,8 @@ test("portfolio pending ordering, Istanbul midnight rollover, and 51-item on-dem
         makePendingItem({
             incident_id: 2,
             plant_name: "Bugün Eşit A",
-            starts_at: "2027-01-05T19:00:00Z",
-            ends_at: "2027-01-05T20:00:00Z",
+            starts_at: "2027-01-05T20:00:00Z", // 23:00 Istanbul today, active past 20:59:58Z
+            ends_at: "2027-01-05T22:00:00Z",
             effect: "stations_out",
             stations_out: [1, 2],
         }),
@@ -788,22 +812,21 @@ test("portfolio handoff navigation uses region_id (not plant_id), focuses outage
     expect(ackPosts).toBe(0);
 });
 
-test("receipt refresh and self acknowledgement update card and portfolio on both normal and uncertain POST", async ({
+test("receipt refresh and self acknowledgement update card and preloaded portfolio on both normal and uncertain POST", async ({
     page,
 }) => {
     await setupPortfolioWorkspace(page, { language: "tr", role: "admin" });
 
-    let acked = false;
-    let postMode: "uncertain_saved" | "normal" = "uncertain_saved";
+    const ackedIds = new Set<number>();
     let listRequests = 0;
 
-    const currentAck: Schemas["IncidentAcknowledgementOutput"] = {
-        incident_id: 77,
+    const makeAck = (id: number): Schemas["IncidentAcknowledgementOutput"] => ({
+        incident_id: id,
         revision_acknowledged: 2,
         acknowledged_at: "2027-01-05T07:24:00Z", // 10:24 Istanbul
         acknowledged_by: { name: "Ada Test" },
         estimated_impact_mwh: 4.5,
-    };
+    });
 
     await page.route("**/api/**/plants/*/outages/", (route) => {
         listRequests += 1;
@@ -813,11 +836,26 @@ test("receipt refresh and self acknowledgement update card and portfolio on both
                     makeOutageRow({
                         id: 77,
                         revision: 2,
-                        title: "Kendi kaydım",
-                        acknowledgement_status: acked
+                        title: "Belirsiz yanıt kaydı",
+                        acknowledgement_status: ackedIds.has(77)
                             ? "acknowledged"
                             : "pending",
-                        acknowledgement: acked
+                        acknowledgement: ackedIds.has(77)
+                            ? {
+                                  revision_acknowledged: 2,
+                                  acknowledged_by: { name: "Ada Test" },
+                                  acknowledged_at: "2027-01-05T07:24:00Z",
+                              }
+                            : null,
+                    }),
+                    makeOutageRow({
+                        id: 78,
+                        revision: 2,
+                        title: "Normal yanıt kaydı",
+                        acknowledgement_status: ackedIds.has(78)
+                            ? "acknowledged"
+                            : "pending",
+                        acknowledgement: ackedIds.has(78)
                             ? {
                                   revision_acknowledged: 2,
                                   acknowledged_by: { name: "Ada Test" },
@@ -832,38 +870,49 @@ test("receipt refresh and self acknowledgement update card and portfolio on both
         });
     });
 
-    await page.route("**/api/tenants/1/outage-acknowledgements/**", (route) =>
-        route.fulfill({
+    await page.route("**/api/tenants/1/outage-acknowledgements/**", (route) => {
+        const remaining = [77, 78]
+            .filter((id) => !ackedIds.has(id))
+            .map((id) =>
+                makePendingItem({
+                    incident_id: id,
+                    region_id: 11,
+                    plant_id: 21,
+                    plant_name: "Antalya Güneş 1",
+                    title:
+                        id === 77
+                            ? "Belirsiz yanıt kaydı"
+                            : "Normal yanıt kaydı",
+                }),
+            );
+        return route.fulfill({
             json: answer(
                 "WorkspaceOutageAcknowledgementPage",
-                paged(
-                    acked
-                        ? []
-                        : [
-                              makePendingItem({
-                                  incident_id: 77,
-                                  region_id: 11,
-                                  plant_id: 21,
-                                  plant_name: "Antalya Güneş 1",
-                              }),
-                          ],
-                ),
+                paged(remaining),
             ),
-        }),
-    );
+        });
+    });
 
     await page.route(
-        "**/api/**/plants/*/outages/77/acknowledgements/**",
-        (route) =>
-            route.fulfill({
+        "**/api/**/plants/*/outages/*/acknowledgements/**",
+        (route) => {
+            const match = /\/outages\/(\d+)\/acknowledgements\//.exec(
+                route.request().url(),
+            );
+            const id = Number(match?.[1] ?? 77);
+            const isAcked = ackedIds.has(id);
+            return route.fulfill({
                 json: {
                     ...paged(
-                        acked
+                        isAcked
                             ? [
                                   {
-                                      ...currentAck,
+                                      ...makeAck(id),
                                       kind: "inverter",
-                                      title: "Kendi kaydım",
+                                      title:
+                                          id === 77
+                                              ? "Belirsiz yanıt kaydı"
+                                              : "Normal yanıt kaydı",
                                       notes: "",
                                       effect: "plant_stopped",
                                       starts_at: "2027-01-05T07:00:00Z",
@@ -876,62 +925,238 @@ test("receipt refresh and self acknowledgement update card and portfolio on both
                               ]
                             : [],
                     ),
-                    incident_id: 77,
+                    incident_id: id,
                     revision: 2,
-                    acknowledgement_status: acked ? "acknowledged" : "pending",
-                    acknowledgement_status_label: acked
+                    acknowledgement_status: isAcked
+                        ? "acknowledged"
+                        : "pending",
+                    acknowledgement_status_label: isAcked
                         ? "Görüldü"
                         : "Henüz görülmedi",
                 },
-            }),
+            });
+        },
     );
 
     await page.route("**/api/**/plants/*/outages/77/acknowledge/", (route) => {
-        // Server saved the acknowledgement, then connection dropped before reply reached browser.
-        acked = true;
-        if (postMode === "uncertain_saved") {
-            return route.abort("failed");
-        }
-        return route.fulfill({ json: currentAck });
+        // Server saved #77, then connection dropped before reply reached browser (uncertain POST).
+        ackedIds.add(77);
+        return route.abort("failed");
+    });
+    await page.route("**/api/**/plants/*/outages/78/acknowledge/", (route) => {
+        // Normal 200 POST for #78.
+        ackedIds.add(78);
+        return route.fulfill({ json: makeAck(78) });
     });
 
-    await page.goto(`${plantPath}/outages/`);
-    const card = page.locator("#outage-77");
-    await expect(
-        card.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    // Preload Portfolio in the same SPA session so we prove cache invalidation on in-app return.
+    await page.goto("/app/w/1/");
+    const strip = page.locator('[data-pending-outages="ready"]');
+    await expect(strip.locator("[data-pending-outages-count]")).toHaveText("2");
+    await strip.locator('[data-pending-outage="77"] a').click();
+    await expect(page).toHaveURL(
+        /\/app\/w\/1\/plants\/11\/outages\/#outage-77$/,
+    );
 
+    // 1. Uncertain POST verified via history.reload(): shows "Görüldü" (never "Masa gördü") and triggers onReload!
+    const card77 = page.locator("#outage-77");
+    await expect(
+        card77.locator('[data-outage-receipt-status="pending"]'),
+    ).toHaveText("Henüz görülmedi");
     await page
         .locator('button[data-opens="receipt"][data-outage="77"]')
         .click();
-    const sheet = page.locator('dialog[data-outage-receipt-sheet="77"]');
-    await expect(sheet).toBeVisible();
-    await expect(sheet).toContainText(
+    const sheet77 = page.locator('dialog[data-outage-receipt-sheet="77"]');
+    await expect(sheet77).toBeVisible();
+    await expect(sheet77).toContainText(
         "Kaydı giren kişi de Gördüm diyebilir. Bu bilgi, planı hazırlayan kişinin kaydı gördüğünü garanti etmez.",
     );
-
-    const beforePosts = listRequests;
-    await sheet.getByRole("button", { name: "Gördüm", exact: true }).click();
-
-    // Uncertain POST verified via history.reload(): banner shows "Görüldü" (never "Masa gördü") AND triggers onReload!
-    const banner = sheet.locator('[data-ack-status="acknowledged"]');
-    await expect(banner).toBeVisible();
-    await expect(banner).toContainText("Görüldü");
-    await expect(banner).not.toContainText("Masa gördü");
-    await expect(banner).toContainText("Ada Test");
-
-    await sheet.getByRole("button", { name: "Kapat" }).click();
-    await expect.poll(() => listRequests).toBeGreaterThan(beforePosts);
+    const beforeUncertain = listRequests;
+    await sheet77.getByRole("button", { name: "Gördüm", exact: true }).click();
+    const banner77 = sheet77.locator('[data-ack-status="acknowledged"]');
+    await expect(banner77).toBeVisible();
+    await expect(banner77).toContainText("Görüldü");
+    await expect(banner77).not.toContainText("Masa gördü");
+    await expect(banner77).toContainText("Ada Test");
+    await sheet77.getByRole("button", { name: "Kapat" }).click();
+    await expect.poll(() => listRequests).toBeGreaterThan(beforeUncertain);
     await expect(
-        card.locator('[data-outage-receipt-status="acknowledged"]'),
+        card77.locator('[data-outage-receipt-status="acknowledged"]'),
     ).toHaveText("Görüldü · Ada Test · 10:24");
 
-    // Returning to Portfolio reflects the cleared pending queue cleanly.
-    await page.goto("/app/w/1/");
+    // 2. Normal 200 POST on #78 updates card #78 and triggers workspace cache invalidation.
+    const card78 = page.locator("#outage-78");
+    await expect(
+        card78.locator('[data-outage-receipt-status="pending"]'),
+    ).toHaveText("Henüz görülmedi");
+    await page
+        .locator('button[data-opens="receipt"][data-outage="78"]')
+        .click();
+    const sheet78 = page.locator('dialog[data-outage-receipt-sheet="78"]');
+    await expect(sheet78).toBeVisible();
+    const beforeNormal = listRequests;
+    await sheet78.getByRole("button", { name: "Gördüm", exact: true }).click();
+    await expect(
+        sheet78.locator('[data-ack-status="acknowledged"]'),
+    ).toContainText("Ada Test");
+    await sheet78.getByRole("button", { name: "Kapat" }).click();
+    await expect.poll(() => listRequests).toBeGreaterThan(beforeNormal);
+    await expect(
+        card78.locator('[data-outage-receipt-status="acknowledged"]'),
+    ).toHaveText("Görüldü · Ada Test · 10:24");
+
+    // 3. Return to the preloaded Portfolio via in-app sidebar navigation (NOT page.goto) -> strip is gone!
+    await page
+        .getByRole("navigation", { name: "Ana menü" })
+        .getByRole("button", { name: "Santraller" })
+        .click();
     await expect(page.locator(".plant-list")).toBeVisible();
     await expect(page.locator("[data-pending-outages]")).toHaveCount(0);
-    postMode = "normal";
-    expect(postMode).toBe("normal");
+});
+
+test("portfolio page-2 403 immediately clears all 50 stale rows and shows error on revalidation", async ({
+    page,
+}) => {
+    await setupPortfolioWorkspace(page, { language: "tr" });
+    const page1Items = Array.from({ length: 50 }, (_, idx) =>
+        makePendingItem({
+            incident_id: idx + 1,
+            plant_name: `Gizli Santral ${idx + 1}`,
+            starts_at: `2027-01-06T${String(6 + (idx % 10)).padStart(2, "0")}:00:00Z`,
+            ends_at: `2027-01-06T${String(7 + (idx % 10)).padStart(2, "0")}:00:00Z`,
+        }),
+    );
+
+    let revoked = false;
+    await page.route("**/api/tenants/1/outage-acknowledgements/**", (route) => {
+        if (revoked) {
+            return route.fulfill({
+                status: 403,
+                json: errorBody("permission_denied", "Access denied"),
+            });
+        }
+        return route.fulfill({
+            json: answer("WorkspaceOutageAcknowledgementPage", {
+                count: 51,
+                next: "http://localhost/api/tenants/1/outage-acknowledgements/?scope=pending&page=2",
+                previous: null,
+                results: page1Items,
+            }),
+        });
+    });
+
+    await page.goto("/app/w/1/");
+    const strip = page.locator('[data-pending-outages="ready"]');
+    await expect(strip).toBeVisible();
+    await strip.getByRole("button", { name: "48 kayıt daha" }).click();
+    await expect(strip.locator(".pending-outage-row")).toHaveCount(50);
+
+    // Revoke membership before loading page 2: all 50 stale rows must vanish immediately!
+    revoked = true;
+    await strip.getByRole("button", { name: "1 kayıt daha" }).click();
+    const errorStrip = page.locator('[data-pending-outages="error"]');
+    await expect(errorStrip).toBeVisible();
+    await expect(errorStrip).toContainText("Bekleyen kesintiler alınamadı.");
+    await expect(page.locator("[data-pending-outage]")).toHaveCount(0);
+    await expect(errorStrip).not.toContainText("Gizli Santral");
+});
+
+test("portfolio pagination drift triggers bounded page-1 repair and surfaces persistent inconsistency", async ({
+    page,
+}) => {
+    await setupPortfolioWorkspace(page, { language: "tr" });
+    const all52 = Array.from({ length: 52 }, (_, idx) =>
+        makePendingItem({
+            incident_id: idx + 1,
+            plant_name: `Kuyruk Santral ${idx + 1}`,
+            starts_at: `2027-01-06T${String(6 + (idx % 10)).padStart(2, "0")}:00:00Z`,
+            ends_at: `2027-01-06T${String(7 + (idx % 10)).padStart(2, "0")}:00:00Z`,
+        }),
+    );
+
+    let mode: "initial_52" | "shifted_51" | "persistent_drift" = "initial_52";
+    let page1Requests = 0;
+
+    await page.route("**/api/tenants/1/outage-acknowledgements/**", (route) => {
+        const url = new URL(route.request().url());
+        const pageParam = url.searchParams.get("page") ?? "1";
+        if (pageParam === "1") {
+            page1Requests += 1;
+            if (mode === "initial_52") {
+                return route.fulfill({
+                    json: answer("WorkspaceOutageAcknowledgementPage", {
+                        count: 52,
+                        next: "http://localhost/api/tenants/1/outage-acknowledgements/?scope=pending&page=2",
+                        previous: null,
+                        results: all52.slice(0, 50),
+                    }),
+                });
+            }
+            // After #1 was seen elsewhere, fresh page 1 holds #2..#51 (count 51).
+            return route.fulfill({
+                json: answer("WorkspaceOutageAcknowledgementPage", {
+                    count: 51,
+                    next: "http://localhost/api/tenants/1/outage-acknowledgements/?scope=pending&page=2",
+                    previous: null,
+                    results: all52.slice(1, 51),
+                }),
+            });
+        }
+        if (mode === "persistent_drift") {
+            // Inconsistent page 2 claims count 51 with next=null but returns empty results (missing #52).
+            return route.fulfill({
+                json: answer("WorkspaceOutageAcknowledgementPage", {
+                    count: 51,
+                    next: null,
+                    previous:
+                        "http://localhost/api/tenants/1/outage-acknowledgements/?scope=pending",
+                    results: [],
+                }),
+            });
+        }
+        return route.fulfill({
+            json: answer("WorkspaceOutageAcknowledgementPage", {
+                count: 51,
+                next: null,
+                previous:
+                    "http://localhost/api/tenants/1/outage-acknowledgements/?scope=pending",
+                results: all52.slice(51, 52),
+            }),
+        });
+    });
+
+    await page.goto("/app/w/1/");
+    const strip = page.locator('[data-pending-outages="ready"]');
+    await expect(strip.locator("[data-pending-outages-count]")).toHaveText(
+        "52",
+    );
+    await strip.getByRole("button", { name: "49 kayıt daha" }).click();
+    await expect(strip.locator(".pending-outage-row")).toHaveCount(50);
+    expect(page1Requests).toBe(1);
+
+    // 1. Item #1 is acknowledged elsewhere before page 2 loads -> drift triggers one page-1 reload.
+    mode = "shifted_51";
+    await strip.getByRole("button", { name: "2 kayıt daha" }).click();
+    await expect.poll(() => page1Requests).toBe(2);
+    await expect(strip.locator("[data-pending-outages-count]")).toHaveText(
+        "51",
+    );
+    await expect(strip.locator('[data-pending-outage="1"]')).toHaveCount(0);
+    await expect(strip.locator('[data-pending-outage="51"]')).toBeVisible();
+
+    // 2. If page 2 STILL drifts after the bounded repair, surface a visible error instead of silent drop.
+    mode = "persistent_drift";
+    await strip.getByRole("button", { name: "1 kayıt daha" }).click();
+    await expect(strip.locator(".notice.error")).toContainText(
+        "Bekleyen kesintiler alınamadı.",
+    );
+    expect(page1Requests).toBe(2);
+
+    // 3. Once page 2 is consistent again, clicking Retry finishes cleanly with all 51 rows (#2..#52).
+    mode = "shifted_51";
+    await strip.getByRole("button", { name: "Tekrar dene" }).click();
+    await expect(strip.locator(".pending-outage-row")).toHaveCount(51);
+    await expect(strip.locator('[data-pending-outage="52"]')).toBeVisible();
 });
 
 test("support pending handoff stays read-only even with editing enabled", async ({

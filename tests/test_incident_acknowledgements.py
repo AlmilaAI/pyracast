@@ -1810,6 +1810,44 @@ def test_receipt_summary_is_bounded_by_each_row_revision(
             available_dc_mw=row.available_dc_mw,
         )
 
+    # Case 0a: v1 read with v1 acked by Deniz, while v2 is later created and acked by Ece ->
+    # Deniz's v1 ack is kept (proving mixed v1 and v2 rows on the same page stay independently
+    # bounded to their own revision).
+    v1_and_v2 = make_outage(6, "v1 and v2 acked v1")
+    deniz_v1_ack = acknowledge_incident(
+        Member(deniz),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_and_v2.pk,
+        expected_revision=1,
+    )
+    snap_v1_and_v2 = PlantIncident.objects.get(pk=v1_and_v2.pk)
+    assert snap_v1_and_v2.revision == 1
+    bump(v1_and_v2, 1, "v1 and v2 acked v2")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_and_v2.pk,
+        expected_revision=2,
+    )
+
+    # Case 0b: v1 read with no v1 ack, while v2 is later created and acked by Ece -> pending.
+    v1_only_v2 = make_outage(7, "v1 only v2 acked v1")
+    snap_v1_only_v2 = PlantIncident.objects.get(pk=v1_only_v2.pk)
+    assert snap_v1_only_v2.revision == 1
+    bump(v1_only_v2, 1, "v1 only v2 acked v2")
+    acknowledge_incident(
+        Member(ece),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=v1_only_v2.pk,
+        expected_revision=2,
+    )
+
     # Case 1: v2 read with no ack <= v2, while v3 is later created and acknowledged -> pending.
     only_v3 = make_outage(8, "Only v3 acked v1")
     bump(only_v3, 1, "Only v3 acked v2")
@@ -1873,8 +1911,21 @@ def test_receipt_summary_is_bounded_by_each_row_revision(
     )
 
     with query_budget(1):
-        summaries = outage_acknowledgement_summaries([snap_only_v3, snap_v1_and_v3, snap_v2_and_v3])
+        summaries = outage_acknowledgement_summaries(
+            [snap_v1_and_v2, snap_v1_only_v2, snap_only_v3, snap_v1_and_v3, snap_v2_and_v3]
+        )
     by_id = {summary.incident.pk: summary for summary in summaries}
+
+    assert by_id[v1_and_v2.pk].status == AcknowledgementStatus.ACKNOWLEDGED
+    v1_ack = by_id[v1_and_v2.pk].acknowledgement
+    assert v1_ack is not None
+    assert v1_ack.pk == deniz_v1_ack.pk
+    assert v1_ack.acknowledged_by_id == deniz.pk
+    assert by_id[v1_and_v2.pk].last_acknowledged_revision == 1
+
+    assert by_id[v1_only_v2.pk].status == AcknowledgementStatus.PENDING
+    assert by_id[v1_only_v2.pk].acknowledgement is None
+    assert by_id[v1_only_v2.pk].last_acknowledged_revision is None
 
     assert by_id[only_v3.pk].status == AcknowledgementStatus.PENDING
     assert by_id[only_v3.pk].acknowledgement is None
@@ -2073,7 +2124,7 @@ def test_receipt_summary_preserves_shared_responses(
 
 def test_receipt_summary_respects_access(monkeypatch: pytest.MonkeyPatch) -> None:
     system_a, plant_a, _ = _make_plant_and_facts(monkeypatch)
-    system_b, _, _ = _make_plant_and_facts(monkeypatch)
+    system_b = make_system(approved=True, label="tenant-b")
     day_start = local_day_bounds(TOMORROW, system_a.region.timezone)[0]
 
     deniz = User.objects.create_user(username="deniz-access", first_name="Deniz", last_name="Kaya")

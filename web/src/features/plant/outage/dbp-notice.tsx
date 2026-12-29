@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import styles from "./dbp-notice.module.css";
-import type { OutageRow } from "./model";
+import type { OutageCardRow } from "./outage-receipt-model";
 
 // Live DBP address is not published as of 26/12/2026; swap url, labelKey and noteKey here
 // together once the production portal opens (1 January 2027).
@@ -42,7 +42,7 @@ type Field =
 
 const fmtIst = (ms: number) => ISTANBUL.format(new Date(ms)).replace(",", "");
 
-export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
+export function DbpNoticeNote({ outage }: { outage: OutageCardRow }) {
     const t = useTranslations("DbpNotice");
     const { recorded } = useFormat();
     const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
