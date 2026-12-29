@@ -12,7 +12,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-from uuid import uuid4
 
 import openpyxl
 import pytest
@@ -50,15 +49,6 @@ from pyracast.metering.market_price_models import (
     MarketPrice,
     PriceSeries,
     SystemDirection,
-)
-from pyracast.metering.models import (
-    EpiasSourceKind,
-    MeterEdition,
-    MeterEnergyUnit,
-    MeterProvider,
-    MeterReceipt,
-    MeterReceiptOutcome,
-    MeterRequest,
 )
 from pyracast.method_forecasts.morning_reads import morning_forecast_days
 from pyracast.method_forecasts.stored_light import stored_satellite_light
@@ -132,7 +122,14 @@ from pyracast.plants.capacity import (
 from pyracast.plants.error_cost_month import ErrorCostDayRates, MarketHourPrice, UsedRule
 from pyracast.plants.models import CapacityOrigin
 from tests.support.api import verified_admin
-from tests.support.compared_month import DAYS, OCTOBER, ComparedPlant, energies, planned_plant
+from tests.support.compared_month import (
+    DAYS,
+    OCTOBER,
+    ComparedPlant,
+    energies,
+    planned_plant,
+    record_settlement_receipt,
+)
 from tests.support.domain import NOW, make_system
 from tests.support.incidents import incident as record_incident
 from tests.support.series_reads import HOUR, SeriesReads
@@ -282,63 +279,6 @@ def _seed_market_prices(
     SystemDirection.objects.bulk_create(dir_rows)
 
 
-def _record_settlement_receipt(
-    plant_fixture: ComparedPlant,
-    first_day: date,
-    last_day: date,
-    *,
-    acquired_at: datetime,
-) -> MeterReceipt:
-    _, connection = plant_fixture.source
-    connection.settlement_plant_id = 77
-    connection.save(update_fields=("settlement_plant_id",))
-    start, _ = local_day_bounds(first_day, MARKET_ZONE.key)
-    _, end = local_day_bounds(last_day, MARKET_ZONE.key)
-    sha = "a" * 64
-    edition = MeterEdition.objects.create(
-        provider=MeterProvider.EPIAS,
-        product=EpiasSourceKind.SETTLEMENT_INJECTION,
-        market_zone=MARKET_ZONE.key,
-        provider_identifier=77,
-        wire_start_day=first_day,
-        wire_end_day=last_day,
-        period_start=start,
-        period_end=end,
-        normalization_contract="epias-v1",
-        edition_key=f"content:{sha}",
-        content_sha256=sha,
-        energy_unit=MeterEnergyUnit.MWH,
-        readings={},
-        raw_items=[],
-        expected_hours=24,
-        reported_hours=24,
-        period_complete=True,
-        day_completeness={},
-        first_acquired_at=acquired_at,
-    )
-    req = MeterRequest.objects.create(
-        request_uuid=uuid4(),
-        endpoint="https://seffaflik.epias.com.tr/v1/generation/data/injection-quantity",
-        provider=MeterProvider.EPIAS,
-        product=EpiasSourceKind.SETTLEMENT_INJECTION,
-        market_zone=MARKET_ZONE.key,
-        provider_identifier=77,
-        wire_start_day=first_day,
-        wire_end_day=last_day,
-        period_start=start,
-        period_end=end,
-        normalization_contract="epias-v1",
-        requested_at=acquired_at,
-    )
-    return MeterReceipt.objects.create(
-        request=req,
-        outcome=MeterReceiptOutcome.ADMITTED,
-        edition=edition,
-        acquired_at=acquired_at,
-        recorded_at=acquired_at,
-    )
-
-
 def _setup_clean_october_plant(
     read: SeriesReads,
     *,
@@ -360,7 +300,7 @@ def _setup_clean_october_plant(
         plant_fixture.issue(day, energies(day_err), clock=issue_clock)
         plant_fixture.measure(day, energies(), kind=kind)
     if settled and rechecked:
-        _record_settlement_receipt(
+        record_settlement_receipt(
             plant_fixture,
             OCTOBER,
             DAYS[-1],
@@ -1088,7 +1028,7 @@ def test_evidence_pack_refuses_provisional_unrechecked_clock_shift_stops_replays
     assert PackRefusalCode.SETTLEMENT_UNVERIFIED in {r.code for r in refused_unverified.refusals}
 
     # Add receipt after review_on -> now passes; next test undeclared StopDecision (PRICE).
-    _record_settlement_receipt(
+    record_settlement_receipt(
         plant_fixture,
         OCTOBER,
         DAYS[-1],
@@ -1140,7 +1080,7 @@ def test_evidence_pack_refuses_clock_shift_replay_only_zero_run_and_unsupported_
     for day in DAYS:
         plant_fixture.recalculate(day, energies(1))
         plant_fixture.measure(day, shifted, kind="settlement_injection")
-    _record_settlement_receipt(
+    record_settlement_receipt(
         plant_fixture,
         OCTOBER,
         DAYS[-1],

@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Count, Exists, Max, Min, OuterRef
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
@@ -26,6 +26,8 @@ from pyracast.outreach.models import (
     LastMailDayEnd,
     Offer,
     OfferState,
+    ProofRequest,
+    ProofRequestStatus,
 )
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import REMIND_AFTER, reminder_due
@@ -69,6 +71,7 @@ class Task(StrEnum):
     DAY_PASSED = "passed"
     STOPPED = "stopped"
     AFTER_RESTORE = "restore"
+    PROOF = "proof"
     HOLIDAYS = "holidays"
 
 
@@ -80,6 +83,7 @@ class WaitingLine:
     offer: Offer | None = None
     plant: Plant | None = None
     also_open: str = ""
+    latest_request: int | None = None
     turned_on: Sequence[Plant] = ()
     last_days_gone: Sequence[Plant] = ()
 
@@ -114,6 +118,8 @@ class WaitingLine:
     def key(self) -> str:
         """The same on every day the line stands; another one once a new step or period begins."""
         subject = f"plant-{self.plant.pk}" if self.plant else self.offer.pk if self.offer else ""
+        if self.latest_request:
+            return f"{self.task}:{self.latest_request}"
         return f"{self.task}:{subject}:{self.since.isoformat()}"
 
 
@@ -378,6 +384,22 @@ def _offer_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
     return sorted((line for line in found if line is not None), key=lambda line: line.since)
 
 
+def _proof_line() -> WaitingLine | None:
+    pending = ProofRequest.objects.filter(status=ProofRequestStatus.SUBMITTED).aggregate(
+        count=Count("pk"), first=Min("submitted_at"), latest=Max("pk")
+    )
+    if not pending["count"]:
+        return None
+    text = ngettext(
+        "Check authority for %(count)d plant comparison request",
+        "Check authority for %(count)d plant comparison requests",
+        pending["count"],
+    ) % {"count": pending["count"]}
+    return WaitingLine(
+        Task.PROOF, istanbul_day(pending["first"]), text, latest_request=pending["latest"]
+    )
+
+
 def _all_lines(
     offers: Sequence[Offer],
     stopped: Sequence[Plant],
@@ -386,7 +408,7 @@ def _all_lines(
 ) -> list[WaitingLine]:
     restore, holidays = _restore_line(now), _holiday_line(istanbul_day(now))
     ending = [*_last_mail_lines(last_days, now), *(_stopped_line(plant, now) for plant in stopped)]
-    lines = [restore, *ending, *_offer_lines(offers, now), holidays]
+    lines = [restore, _proof_line(), *ending, *_offer_lines(offers, now), holidays]
     return [line for line in lines if line is not None]
 
 

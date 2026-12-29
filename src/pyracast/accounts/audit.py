@@ -89,6 +89,13 @@ class SecurityEvent(StrEnum):
     FEED_TOKEN_ROTATED = "feed_token_rotated"  # noqa: S105
     FEED_TOKEN_REVOKED = "feed_token_revoked"  # noqa: S105
     FEED_AUTH_FAILED = "feed_auth_failed"
+    PROOF_REQUEST_SUBMITTED = "proof_request_submitted"
+    PROOF_LINK_RELEASED = "proof_link_released"
+    PROOF_LINK_REVOKED = "proof_link_revoked"
+    PROOF_REQUEST_ERASED = "proof_request_erased"
+    PROOF_REQUEST_SPAM_DROPPED = "proof_request_spam_dropped"
+    PROOF_REQUEST_LIMITED = "proof_request_limited"
+    PROOF_VIEW_FAILED = "proof_view_failed"
 
 
 # Lines that report a change or a success, not a refusal, a failed attempt or a throttle. Written
@@ -133,6 +140,10 @@ CHANGE_EVENTS = frozenset(
         SecurityEvent.FEED_TOKEN_MINTED,
         SecurityEvent.FEED_TOKEN_ROTATED,
         SecurityEvent.FEED_TOKEN_REVOKED,
+        SecurityEvent.PROOF_REQUEST_SUBMITTED,
+        SecurityEvent.PROOF_LINK_RELEASED,
+        SecurityEvent.PROOF_LINK_REVOKED,
+        SecurityEvent.PROOF_REQUEST_ERASED,
     }
 )
 
@@ -224,6 +235,13 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.FEED_TOKEN_ROTATED: WORKSPACE_DETAILS,
     SecurityEvent.FEED_TOKEN_REVOKED: WORKSPACE_DETAILS | {"reason"},
     SecurityEvent.FEED_AUTH_FAILED: frozenset({"reason", "method"}),
+    SecurityEvent.PROOF_REQUEST_SUBMITTED: frozenset({"target_id", "subject"}),
+    SecurityEvent.PROOF_LINK_RELEASED: frozenset({"target_id"}),
+    SecurityEvent.PROOF_LINK_REVOKED: frozenset({"target_id", "reason"}),
+    SecurityEvent.PROOF_REQUEST_ERASED: frozenset({"target_id", "reason"}),
+    SecurityEvent.PROOF_REQUEST_SPAM_DROPPED: frozenset({"reason"}),
+    SecurityEvent.PROOF_REQUEST_LIMITED: frozenset({"reason"}),
+    SecurityEvent.PROOF_VIEW_FAILED: frozenset({"reason"}),
 }
 
 

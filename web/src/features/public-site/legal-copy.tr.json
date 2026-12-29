@@ -108,10 +108,10 @@
     "privacy": {
         "title": "Gizlilik ve aydınlatma",
         "intro": "Hangi kişisel verileri neden ve ne kadar süre sakladığımız, hangi sağlayıcıların bu verileri aldığı ve haklarınız. Bu sayfa 6698 sayılı KVKK m. 10 uyarınca aydınlatma metnimizdir.",
-        "updated": "2026-12-29",
+        "updated": "2026-12-30",
         "summaryTitle": "Kısaca",
         "summary": [
-            "Hesap güvenliği, teklifler, faturalama ve destek için veri sorumlusu biziz. Çalışma alanındaki üyeler, dosyalar ve alıcı listeleri için şirketinizin veri işleyeniyiz.",
+            "Hesap güvenliği, santral karşılaştırma talepleri, teklifler, faturalama ve destek için veri sorumlusu biziz. Çalışma alanındaki üyeler, dosyalar ve alıcı listeleri için şirketinizin veri işleyeniyiz.",
             "Reklam veya analiz çerezi kullanmıyoruz.",
             "Kişisel verilerinizle ilgili başvurular için {email} adresine yazın."
         ],
@@ -120,7 +120,7 @@
                 "id": "roles",
                 "title": "Veri sorumlusu ve roller",
                 "paragraphs": [
-                    "Ana sayfa, hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, teklifler, faturalama ve firmalarla ilk iletişim için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
+                    "Ana sayfa, hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, santral karşılaştırma talepleri, teklifler, faturalama ve firmalarla ilk iletişim için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
                     "Çalışma alanına kimlerin katılacağına, tahmin e-postalarını kimin alacağına ve hangi dosyaların yükleneceğine şirketiniz karar verir. Bu verileri şirketinizin talimatıyla veri işleyen olarak işleriz."
                 ],
                 "links": [
@@ -192,6 +192,12 @@
                             "Şirketin kamuya açık sayfalarından, kamuya açık sicillerden veya kendi talebinden alınan iş adresi, kaynak ve ret kaydı",
                             "Kurumsal tanıtım meşru menfaatimiz (KVKK m. 5/2-f, 6563 m. 6 · GDPR m. 6/1-f). İletideki bağlantıyla durdurabilirsiniz.",
                             "Gönderilen iletiler 10 yıl. Ret kaydı, yeniden yazmamak için gerekli olduğu sürece."
+                        ],
+                        [
+                            "Santral karşılaştırma talebi",
+                            "İş e-postanız, göreviniz, varsa şirketiniz, santral adı ve verdiğiniz piyasa kodu, il veya kapasite bilgileri. Dil tercihinizi, gördüğünüz aydınlatma metninin sürümünü ve bildirimi okuduğunuzu belirttiğiniz zamanı kaydederiz. Yetkili bir Pyracast çalışanı santrali temsil yetkinizi kontrol eder ve yöntemi, zamanı ve kısa bir notu kaydeder. Bağlantının ilk ve son görüntülenme zamanını ve görüntüleme sayısını kaydederiz.",
+                            "Talebinizi yanıtlamak ve karşılaştırmayı paylaşmadan önce yetkinizi doğrulamaktaki meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f).",
+                            "Her bağlantı en fazla 30 gün geçerlidir. Bağlantı iptal edildikten veya süresi dolduktan 30 gün sonra karşılaştırmanın içeriğini sileriz. Talep reddedildikten, bağlantı iptal edildikten veya süresi dolduktan 90 gün sonra talepteki kişisel bilgileri sileriz. Henüz sonuçlanmamış taleplerde bu süre başvurudan itibaren 180 gündür."
                         ]
                     ]
                 }
@@ -318,7 +324,8 @@
                 "title": "Yedekler ve hesap silme",
                 "paragraphs": [
                     "Canlı sistemden silinen kayıtlar, yedekler yenilenene kadar yedeklerde kalabilir.",
-                    "Hesabınızın silinmesi için {email} adresine yazın. Tek çalışma alanı yöneticisiyseniz önce yeni yönetici atanır. Hesap silinince kişisel bilgileriniz kaldırılır. Paylaşılan santral kayıtları ve denetim geçmişi yalnızca anonim hesap kimliğine bağlı kalır. Gönderilmiş teklif ve yazışmalar, iletişim ret kaydı, destek erişimi ve güvenlik kayıtları bu işlemle silinmez."
+                    "Hesabınızın silinmesi için {email} adresine yazın. Tek çalışma alanı yöneticisiyseniz önce yeni yönetici atanır. Hesap silinince kişisel bilgileriniz kaldırılır. Paylaşılan santral kayıtları ve denetim geçmişi yalnızca anonim hesap kimliğine bağlı kalır. Gönderilmiş teklif ve yazışmalar, iletişim ret kaydı, destek erişimi ve güvenlik kayıtları bu işlemle silinmez.",
+                    "Hesabınızla ilişkilendirilen karşılaştırma taleplerindeki kişisel bilgiler ve karşılaştırma içeriği de silinir. Paylaşılan bağlantılar erişime kapanır."
                 ]
             },
             {

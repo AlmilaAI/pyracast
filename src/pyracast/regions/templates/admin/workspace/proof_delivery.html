@@ -1,0 +1,18 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n static %}
+{% block extrahead %}<script src="{% static 'pyracast/proof-copy.js' %}" defer></script>{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_proof_request' row.pk %}">{{ row.requested_plant_name }}</a>{% endblock %}
+{% block content %}
+<section class="panel form form-page">
+  <p class="callout">{% translate "Copy the link now. It is shown only once. No email has been sent." %}</p>
+  <div class="field"><label for="link">{% translate "Private link" %}</label><input readonly id="link" value="{{ link }}"></div>
+  <button class="btn" data-copy="link" data-done="{% translate 'Copied' %}">{% translate "Copy link" %}</button>
+  <div class="field"><label for="reply">{{ row.requester_email }}</label><textarea readonly id="reply" rows="7" lang="{{ row.language }}">{{ message }}</textarea></div>
+  <div class="form-actions">
+    <button class="btn" data-copy="reply" data-done="{% translate 'Copied' %}">{% translate "Copy reply" %}</button>
+    <a class="btn btn--primary" href="{{ mailto }}">{% translate "Open email draft" %}</a>
+  </div>
+</section>
+{% endblock %}

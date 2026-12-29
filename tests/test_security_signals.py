@@ -123,6 +123,13 @@ WRITTEN = frozenset(
         "feed_token_rotated",
         "feed_token_revoked",
         "feed_auth_failed",
+        "proof_request_submitted",
+        "proof_link_released",
+        "proof_link_revoked",
+        "proof_request_erased",
+        "proof_request_spam_dropped",
+        "proof_request_limited",
+        "proof_view_failed",
     }
 )
 CHANGES = frozenset(
@@ -162,6 +169,10 @@ CHANGES = frozenset(
         "feed_token_minted",
         "feed_token_rotated",
         "feed_token_revoked",
+        "proof_request_submitted",
+        "proof_link_released",
+        "proof_link_revoked",
+        "proof_request_erased",
     }
 )
 ADDRESS = "Private.Person@Example.com"

@@ -13,6 +13,12 @@ from pyracast.method_forecasts.stop_light import purge_old_light
 from pyracast.notifications.outbox import purge_finished_mail
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.outreach.comparisons import drop_unused_comparisons
+from pyracast.outreach.proof_lifecycle import (
+    CLOSED_RETENTION,
+    erase_closed_proof_requests,
+    expire_elapsed_proof_links,
+    trim_expired_proof_payloads,
+)
 from pyracast.outreach.queue import forget_notes_of_deleted_workspaces
 from pyracast.plants.production_import_jobs import expire_abandoned_production_imports
 
@@ -43,6 +49,9 @@ RETENTION = (
     Retention("abandoned_signups", timedelta(days=7), reclaim_abandoned_signups),
     Retention("deleted_workspace_notes", timedelta(0), forget_notes_of_deleted_workspaces),
     Retention("unused_comparisons", timedelta(0), drop_unused_comparisons),
+    Retention("expired_proof_links", timedelta(0), expire_elapsed_proof_links),
+    Retention("expired_proof_payloads", timedelta(days=30), trim_expired_proof_payloads),
+    Retention("closed_proof_requests", CLOSED_RETENTION, erase_closed_proof_requests),
     Retention("finished_mail", timedelta(days=7), purge_finished_mail),
     Retention("closed_invitations", timedelta(days=90), purge_closed_invitations),
     Retention("rendered_reminder_mail", timedelta(days=90), trim_rendered_mail),

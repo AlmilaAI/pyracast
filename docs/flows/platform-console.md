@@ -1,14 +1,9 @@
 # Platform console
 
-The Django console under `/admin/` lets platform administrators review plants and workspaces,
-manage settings, inspect delivery health and send outreach.
-
 ## Where
 
-- `src/pyracast/platform_admin/` — `site.py` (`PlatformAdminSite`), `records.py` (read-only
-  models), `first_page.py`, `health.py`, `operations_page.py`, `plant_review.py`,
-  `market_collection.py`, `market_rules.py`, `grid_review.py`, `weather_withdrawal.py`,
-  `layout_views.py`, `trial_setup_views.py`, `sales_packs.py`, `outreach.py`.
+- `src/pyracast/platform_admin/` — `site.py` mounts all routes, including
+  `proof_requests.py` under Emails.
 - `src/pyracast/accounts/console_proof.py` — recent second-factor console proof window.
 
 ## How it works
@@ -20,13 +15,13 @@ manage settings, inspect delivery health and send outreach.
 2. Overview (`first_page.py`), plant lists (`src/pyracast/regions/customer_order.py`) and
    Operations read [delivery health](delivery-health-check.md) via `health.py` without external
    calls.
-3. Operators manage market collection, plant approval/EIC checks
-   ([plant-onboarding-and-approval.md](plant-onboarding-and-approval.md)), layout declarations
-   (`layout_views.py`), weather withdrawals (`weather_withdrawal.py`), weather-grid height
-   reviews (`/admin/weather-grid/`), market rules (`market_rules.py`), retrospective renewals
-   ([retrospective-values.md](retrospective-values.md)), trial setup (`trial_setup_views.py`),
-   Verified Evidence / CFO Trial Approval Packs (`sales_packs.py`) and outreach/offers
-   ([email-transport.md](email-transport.md), [company-offers.md](company-offers.md)).
+3. Operators manage [plant approval](plant-onboarding-and-approval.md), market and weather
+   settings, [renewals](retrospective-values.md), trials, sales packs,
+   [outreach](email-transport.md) and [offers](company-offers.md).
+4. **Private comparisons.** The public intake checks no plant or account. Submitted requests
+   appear in Emails and the morning task list by count. Check authority, review the customer
+   page and release once. Copy the link immediately or open the email draft. Replacement
+   disables the previous link. Nothing goes to the requester automatically.
 
 ## Must hold
 
@@ -42,6 +37,12 @@ manage settings, inspect delivery health and send outreach.
   market collection, plant connection/reconnection, weather authority and grid review, market
   rules, workspace designation, trial roles/adoption, outreach and call records in every
   session of that operator.
+- **Comparison requests:** require a passkey outside support visits. Both preview and release
+  restrict the market code to internal plants or the requester’s memberships. Confirm missing
+  codes. Verify authority before copying a reply or marking a request as waiting, even for
+  untracked plants. Only settled, ready figures can be released. Review changed figures again.
+  The snapshot survives plant deletion. See
+  `src/pyracast/outreach/proof_lifecycle.py` and `src/pyracast/retention.py` for disposal.
 - **Operational guards:**
   - Market-collection Stop and Reopen both require an operator, a valid reason and the
     displayed version; Stop additionally requires zero active subscriptions and deletes
@@ -64,3 +65,4 @@ manage settings, inspect delivery health and send outreach.
 ## Check
 
 `pyracast inspect_weather_grid_changes --json` lists weather-grid transitions.
+See `tests/test_proof_requests.py` for private comparisons.

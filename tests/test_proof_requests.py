@@ -1,0 +1,473 @@
+import hashlib
+import json
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.cache import caches
+from django.db import IntegrityError, transaction
+from django.test import Client
+from django.utils import timezone
+
+from pyracast import trash
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
+from pyracast.erasure import erase_account
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.outreach.models import ProofRequest
+from pyracast.outreach.proof_release import Action
+from pyracast.retention import RETENTION
+from tests.support.account_sessions import capture_security_events
+from tests.support.api import verified_admin
+from tests.support.compared_month import (
+    DAYS,
+    OCTOBER,
+    ComparedPlant,
+    energies,
+    planned_plant,
+    record_settlement_receipt,
+    team_member,
+)
+from tests.support.concurrency import behind_held_statement, behind_open_transaction
+from tests.support.domain import make_system
+from tests.support.market_directory import hold_directory
+from tests.support.prepared_rows import prepared
+from tests.support.provisional_measurements import SAMPLE_EIC
+from tests.support.series_reads import SeriesReads
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.support_visits import confirm_with_passkey, operator_in_visit, operator_session
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+QUEUE = "/admin/emails/proof-requests/"
+VIEW = "/api/proofs/view/"
+NOW = datetime(2026, 12, 30, 8, tzinfo=UTC)
+OCT = {"first_day": "2026-10-01", "last_day": "2026-10-31"}
+CHECK = {
+    "verification_method": "phone_callback",
+    "verification_note": "Called the registered office.",
+}
+
+
+def submit(**changes: object) -> ProofRequest:
+    data = {
+        "plant_name": "Test Delta GES",
+        "plant_eic": SAMPLE_EIC,
+        "email": "owner@firm.example",
+        "role": "plant_owner",
+        "kvkk_notice_version": "2026-12-30",
+        "kvkk_acknowledged": True,
+        "company_name": "Example Trading",
+        "language": "tr",
+    } | changes
+    response = Client().post("/api/proof-requests/", data, content_type="application/json")
+    assert response.status_code == 202, response.content
+    return ProofRequest.objects.latest("pk")
+
+
+def operator() -> Client:
+    client, user = verified_admin()
+    confirm_with_passkey(client, user)
+    return client
+
+
+def path(row: ProofRequest) -> str:
+    return f"{QUEUE}{row.pk}/"
+
+
+def view(token: str, endpoint: str = VIEW, **extra: str) -> Any:
+    return Client().post(endpoint, {"token": token, **extra}, content_type="application/json")
+
+
+def unavailable(token: str, endpoint: str = VIEW) -> tuple[bytes, dict[str, str]]:
+    response = view(token, endpoint)
+    assert response.status_code == 404
+    assert response.json()["code"] == "proof_unavailable"
+    assert response["Cache-Control"] == "private, no-store"
+    assert response["Referrer-Policy"] == "no-referrer"
+    assert response["X-Robots-Tag"] == "noindex, nofollow"
+    return response.content, dict(response.headers)
+
+
+def digest(response: Any) -> str:
+    match = re.search(r'name="preview_digest" value="([a-f0-9]{64})"', response.content.decode())
+    assert match, response.content[-1200:]
+    return match[1]
+
+
+def link(response: Any) -> str:
+    assert response.status_code == 200
+    assert "no-store" in response["Cache-Control"]
+    assert response["Referrer-Policy"] == "no-referrer"
+    assert response["X-Robots-Tag"] == "noindex, nofollow"
+    match = re.search(r"/app/proof/#token=(pyr_proof_[\w-]{43})", response.content.decode())
+    assert match
+    return match[1]
+
+
+@pytest.fixture
+def measured(series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch) -> ComparedPlant:
+    def build() -> ComparedPlant:
+        tenant = series_reads.system.tenant
+        tenant.name = "CanaryWorkspace"
+        tenant.is_internal = True
+        tenant.save()
+        series_reads.plant.name = "CanaryPlant"
+        series_reads.plant.save(update_fields=["name"])
+        study = planned_plant(series_reads)
+        for day in DAYS:
+            study.issue(day, energies(2))
+            study.measure(day, energies(), kind="settlement_injection")
+        hold_directory([("Realtime name", "Realtime", SAMPLE_EIC)])
+        hold_directory([("Amber Plain GES", "Amber", SAMPLE_EIC)], DirectoryScope.SETTLEMENT)
+        return study
+
+    plant = prepared("measured-proof", build)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    return plant
+
+
+def recheck(plant: ComparedPlant) -> None:
+    record_settlement_receipt(plant, OCTOBER, DAYS[-1], acquired_at=NOW - timedelta(days=1))
+
+
+def release_data(console: Client, row: ProofRequest, plant: ComparedPlant) -> dict[str, Any]:
+    selection = OCT | {"plant_id": str(plant.read.plant.pk)}
+    page = console.get(path(row), selection)
+    assert page.status_code == 200
+    assert b"Amber Plain GES" in page.content
+    return selection | CHECK | {"expected_revision": row.revision, "preview_digest": digest(page)}
+
+
+def test_two_simultaneous_views_of_a_live_link_both_count(measured: ComparedPlant) -> None:
+    recheck(measured)
+    console = operator()
+    row = submit()
+    token = link(console.post(path(row) + "release/", release_data(console, row, measured)))
+    first, second = behind_open_transaction(lambda: view(token), lambda: view(token))
+    assert first.status_code == second.status_code == 200
+    row.refresh_from_db()
+    assert row.view_count == 2
+    assert caches["default"].get("proof:fail:127.0.0.1") is None
+
+
+def test_waiting_without_a_mapping_requires_authority(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    console = operator()
+    row = submit(email="owner@gmail.com")
+    url = path(row)
+    wait = url + "mark_insufficient_history/"
+    data = OCT | {"plant_id": "", "expected_revision": "1"}
+    for invalid in (
+        {},
+        CHECK | {"verification_note": " "},
+        CHECK | {"verification_method": "domain_match"},
+        CHECK | {"verification_method": "existing_workspace"},
+    ):
+        denied = console.post(wait, data | invalid)
+        assert denied.status_code == 400
+        assert b'id="reply"' not in denied.content
+    assert console.post(wait, data | CHECK).status_code == 302
+    row.refresh_from_db()
+    assert row.status == "insufficient_history"
+    assert row.plant_id is row.released_payload is row.token_hash is None
+    assert row.verified_at == NOW
+    assert row.verified_by_id is not None
+    assert row.verification_note == CHECK["verification_note"]
+    assert b'data-copy="reply"' in console.get(url).content
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProofRequest.objects.filter(pk=row.pk).update(
+            verified_by=None, verified_at=None, verification_note="", verification_method=""
+        )
+
+
+def test_a_refused_period_allows_verification_for_a_reply_only(measured: ComparedPlant) -> None:
+    console = operator()
+    row = submit()
+    url = path(row)
+    initial = console.get(url)
+    assert initial.status_code == 200
+    assert initial.context["period"].plant_id == measured.read.plant.pk
+    assert initial.context["period"].first_day.isoformat() == "2026-11-01"
+    assert initial.context["preview"].payload["status"] == "refused"
+    assert b"<iframe" in initial.content
+    assert b'id="reply"' not in initial.content
+    november = {
+        "plant_id": str(measured.read.plant.pk),
+        "first_day": "2026-11-01",
+        "last_day": "2026-11-30",
+    }
+    refused = november | CHECK | {"expected_revision": 1, "preview_digest": digest(initial)}
+    for action in ("release", "mark_insufficient_history"):
+        assert console.post(f"{url}{action}/", refused).status_code == 409
+    assert console.post(url + "verify/", refused).status_code == 302
+    assert (url + "verify/").encode() in initial.content
+    row.refresh_from_db()
+    assert row.status == "verified"
+    assert row.released_payload is row.token_hash is None
+    assert b'data-copy="reply"' in console.get(url).content
+    assert b'data-copy="reply"' not in console.get(url, OCT | {"plant_id": ""}).content
+
+
+def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
+    measured: ComparedPlant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    console = operator()
+    events = capture_security_events(caplog, monkeypatch)
+    row = submit(email="office@gmail.com")
+    url = path(row)
+    pending = release_data(console, row, measured)
+    pending_page = console.post(url + "release/", pending | {"allow_provisional": 1})
+    assert pending_page.status_code == 409
+    assert pending_page.context["preview"].payload["status"] == "insufficient_history"
+    assert b"<iframe" in pending_page.content
+    assert b'data-copy="reply"' not in pending_page.content
+    assert console.post(url + "mark_insufficient_history/", pending).status_code == 302
+    row.refresh_from_db()
+    assert (row.status, row.released_payload, row.token_hash) == (
+        "insufficient_history",
+        None,
+        None,
+    )
+    assert b'data-copy="reply"' in console.get(url).content
+    recheck(measured)
+    data = release_data(console, row, measured)
+    for invalid in (
+        {"verification_method": ""},
+        {"verification_note": "  "},
+        {"verification_method": "domain_match"},
+        {"verification_method": "existing_workspace"},
+        {"ttl_days": 31},
+    ):
+        assert console.post(url + "release/", data | invalid).status_code == 400
+    assert console.post(url + "release/", data | {"expected_revision": 1}).status_code == 409
+    old = console.get(url).context["preview"].payload
+    measured.measure(DAYS[1], energies(1), kind="settlement_injection", minute=30)
+    stale = console.post(url + "release/", data | {"verification_note": "New check."})
+    assert stale.status_code == 409
+    assert b"proof_preview_stale" in stale.content
+    assert stale.context["preview"].payload["metrics"] != old["metrics"]
+    row.refresh_from_db()
+    assert row.verification_note == CHECK["verification_note"]
+    assert row.token_hash is None
+    data["preview_digest"] = digest(stale)
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=2))
+    other = operator()
+    first, second = behind_held_statement(
+        lambda sql: sql.startswith('UPDATE "outreach_proofrequest"'),
+        lambda: console.post(url + "release/", data),
+        lambda: other.post(url + "release/", data),
+    )
+    assert second.status_code == 409
+    assert b"proof_request_changed" in second.content
+    token = link(first)
+    assert b"mailto:office@gmail.com" in first.content
+    assert "Santraliniz için" in first.content.decode()
+    row = ProofRequest.objects.get(pk=row.pk)
+    assert row.token_hash == hashlib.sha256(token.encode()).hexdigest()
+    assert row.released_by_id == row.verified_by_id
+    assert row.released_at == NOW + timedelta(seconds=2)
+    assert row.released_payload is not None
+    assert row.released_payload["generated_at"] == row.released_at.isoformat()
+    assert token not in str(vars(row))
+    assert token not in console.get(url).content.decode()
+    assert [e["event"] for e in events()].count("proof_link_released") == 1
+    assert token not in caplog.text
+    before = unavailable("broken")
+    assert unavailable("pyr_proof_" + "X" * 43) == before
+    assert unavailable(token, VIEW + "?token=forbidden") == before
+    read = view(token)
+    assert read.json()["proof"] == row.released_payload
+    for ext in ("html", "json"):
+        export = view(token, "/api/proofs/export/", format=ext)
+        assert export.status_code == 200
+        assert "Amber Plain GES" in export.content.decode()
+        if ext == "json":
+            assert json.loads(export.content) == row.released_payload
+        else:
+            assert "default-src 'none'" in export["Content-Security-Policy"]
+        for item in (read, export):
+            text = item.content.decode() + str(item.headers)
+            for private in (
+                "CanaryWorkspace",
+                "CanaryPlant",
+                "tenant_id",
+                "plant_id",
+                "region_id",
+                "is_internal",
+                token,
+                "office@gmail.com",
+            ):
+                assert private not in text
+    row.refresh_from_db()
+    assert row.view_count == 1
+    first_view = row.first_viewed_at
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=5))
+    rotated = link(console.post(url + "release/", data | {"expected_revision": row.revision}))
+    assert unavailable(token) == before
+    assert view(rotated).status_code == 200
+    row.refresh_from_db()
+    assert (row.first_viewed_at, row.view_count) == (first_view, 2)
+    assert row.last_viewed_at == timezone.now()
+    for key, limit in ((f"proof:read:tok:{row.pk}", 30), ("proof:read:ip:127.0.0.1", 60)):
+        caches["default"].set(key, limit, timeout=300)
+        assert view(rotated).status_code == 429
+        caches["default"].delete(key)
+    revoked, raced = behind_open_transaction(
+        lambda: console.post(url + "revoke/", {"expected_revision": row.revision}),
+        lambda: unavailable(rotated),
+        expect_waiter="blocks",
+    )
+    assert revoked.status_code == 302
+    assert raced == unavailable(rotated) == before
+    row = ProofRequest.objects.get(pk=row.pk)
+    assert (row.status, row.token_hash, row.view_count) == ("expired", None, 2)
+    sweep(timezone.now() + timedelta(days=30))
+    row.refresh_from_db()
+    assert row.released_payload is None
+    assert row.erased_at is None
+
+
+def test_only_the_right_code_and_workspace_can_be_proven(
+    measured: ComparedPlant,
+) -> None:
+    recheck(measured)
+    tenant = measured.read.system.tenant
+    tenant.is_internal = False
+    tenant.save()
+    requester = team_member(measured)
+    console = operator()
+    row = submit(email=requester.email, plant_eic="", province="Konya", language="en")
+    url = path(row)
+    assert console.get(url).context["period"].plant_id is None
+    data = release_data(console, row, measured) | {"verification_method": "existing_workspace"}
+    assert console.post(url + "release/", data).status_code == 400
+    data["confirmed_eic"] = SAMPLE_EIC
+    assert console.post(url + "verify/", data).status_code == 302
+    row.refresh_from_db()
+    assert row.status == "verified"
+    data["expected_revision"] = row.revision
+    stranger = User.objects.create_user("unverified", email="other@firm.example")
+    Membership.objects.create(user=stranger, tenant=tenant)
+    another = submit(email=stranger.email)
+    wrong = submit(email=requester.email, plant_eic="99W000000000001B")
+    for refused in (another, wrong):
+        assert console.get(path(refused), OCT | {"plant_id": str(row.plant_id)}).status_code == 409
+        forged = data | CHECK | {"expected_revision": 1}
+        assert console.post(path(refused) + "release/", forged).status_code == 409
+    response = console.post(url + "release/", data)
+    assert b"You can view" in response.content
+    token = link(response)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProofRequest.objects.filter(pk=row.pk).update(verification_note=" ")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProofRequest.objects.filter(pk=row.pk).update(verification_method="")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        ProofRequest.objects.filter(pk=row.pk).update(released_payload={"kind": "evidence"})
+    trash.trash_region(
+        Member(measured.read.system.member), tenant.pk, measured.read.system.region.pk
+    )
+    for _ in range(8):
+        if trash.purge_expired(NOW + timedelta(days=365))["regions"]:
+            break
+    row.refresh_from_db()
+    assert row.plant_id is None
+    assert view(token).status_code == 200
+    assert erase_account(requester.pk, execute=True).changes["outreach.ProofRequest"] == 2
+    row.refresh_from_db()
+    assert row.released_by_id is not None
+    assert row.erased_at
+    assert row.released_payload is None
+    assert not any(
+        (row.requester_email, row.requester_company, row.verification_note, row.token_hash)
+    )
+    assert unavailable(token) == unavailable("malformed")
+
+
+def sweep(now: datetime) -> None:
+    for entry in RETENTION:
+        if "proof" in entry.rows:
+            entry.run(now)
+
+
+def test_retention_order_including_a_missed_expiry(
+    measured: ComparedPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recheck(measured)
+    console = operator()
+    opened = submit()
+    declined = submit(email="declined@firm.example")
+    assert (
+        console.post(
+            path(declined) + "decline/",
+            {"expected_revision": 1, "decline_reason": "unsupported_plant"},
+        ).status_code
+        == 302
+    )
+    released = submit(email="ready@firm.example")
+    token = link(
+        console.post(path(released) + "release/", release_data(console, released, measured))
+    )
+    missed = submit(email="missed@firm.example")
+    old = link(
+        console.post(
+            path(missed) + "release/", release_data(console, missed, measured) | {"ttl_days": 30}
+        )
+    )
+    expires = NOW + timedelta(days=14)
+    monkeypatch.setattr(timezone, "now", lambda: expires)
+    assert unavailable(token) == unavailable("broken")
+    sweep(expires)
+    released.refresh_from_db()
+    assert released.status == "expired"
+    assert released.released_payload
+    assert not released.token_hash
+    sweep(NOW + timedelta(days=120))
+    for closed in (released, missed, declined):
+        closed.refresh_from_db()
+        assert closed.erased_at
+        assert closed.released_payload is None
+        assert closed.requester_email == ""
+    assert unavailable(old) == unavailable(token)
+    assert ProofRequest.objects.get(pk=opened.pk).requester_email
+    sweep(NOW + timedelta(days=180))
+    opened.refresh_from_db()
+    assert opened.erased_at
+    assert opened.requested_eic == ""
+
+
+def test_every_route_requires_a_passkey_and_no_support_visit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system()
+    ordinary = User.objects.create_user("viewer")
+    Membership.objects.create(tenant=system.tenant, user=ordinary)
+    viewer = Client()
+    viewer.force_login(ordinary)
+    member = Client()
+    member.force_login(system.member)
+    no_key, admin = verified_admin()
+    without_proof, _ = verified_admin()
+    confirm_with_passkey(operator_session(admin), admin)
+    visiting, visit = operator_in_visit(system.tenant)
+    confirm_with_passkey(visiting, visit.user)
+    row = submit()
+    for client in (Client(), viewer, member, no_key, without_proof, visiting):
+        for page in (QUEUE, path(row)):
+            answer = client.get(page)
+            assert answer.status_code in (302, 403)
+            assert row.requester_email.encode() not in answer.content
+        assert client.post(path(row), OCT).status_code in (302, 403)
+        for action in Action:
+            answer = client.post(f"{path(row)}{action}/", {"expected_revision": 1})
+            assert answer.status_code in (302, 403)
+            assert row.requester_email.encode() not in answer.content
+    row.refresh_from_db()
+    assert row.revision == 1
+    console = operator()
+    assert console.get("/admin/emails/").context["proof_count"] == 1
+    assert row.requester_email.encode() in console.get(QUEUE).content
+    assert console.post(path(row) + "erase/", {"expected_revision": 1}).status_code == 302
+    assert console.get("/admin/emails/").context["proof_count"] == 0

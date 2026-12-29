@@ -1,0 +1,77 @@
+from datetime import datetime, timedelta
+
+from django.db import transaction
+from django.db.models import F, Q
+from django.db.models.functions import Coalesce
+
+from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.outreach.models import OPEN_PROOF_STATUSES, ProofRequest
+from pyracast.outreach.models import ProofRequestStatus as Status
+
+CLOSED_RETENTION = timedelta(days=90)
+OPEN_RETENTION = timedelta(days=180)
+
+
+def erase_proof(
+    row: ProofRequest, now: datetime, *, reason: str, actor_id: int | None = None
+) -> None:
+    if row.status != Status.DECLINED:
+        row.status = Status.EXPIRED
+    row.erased_at = now
+    row.token_hash = row.released_payload = None
+    row.requester_email = row.requester_email_digest = row.requester_company = ""
+    row.requested_plant_name = row.requested_eic = row.requested_province = ""
+    row.requested_capacity_mw = None
+    row.plant = None
+    row.period_first_day = row.period_last_day = None
+    row.verification_note = row.display_plant_name = row.dedup_key = ""
+    row.revision += 1
+    row.save()
+    record_security_event(
+        SecurityEvent.PROOF_REQUEST_ERASED, target_id=row.pk, reason=reason, user_id=actor_id
+    )
+
+
+@transaction.atomic
+def expire_elapsed_proof_links(cutoff: datetime, limit: int) -> int:
+    ids = list(
+        ProofRequest.objects.select_for_update(skip_locked=True)
+        .filter(token_hash__isnull=False, expires_at__lte=cutoff)
+        .order_by("expires_at", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+    return ProofRequest.objects.filter(pk__in=ids).update(
+        token_hash=None, status=Status.EXPIRED, revision=F("revision") + 1
+    )
+
+
+@transaction.atomic
+def trim_expired_proof_payloads(cutoff: datetime, limit: int) -> int:
+    ids = list(
+        ProofRequest.objects.select_for_update(skip_locked=True)
+        .alias(closed=Coalesce("revoked_at", "expires_at"))
+        .filter(status=Status.EXPIRED, released_payload__isnull=False, closed__lte=cutoff)
+        .order_by("closed", "pk")
+        .values_list("pk", flat=True)[:limit]
+    )
+    return ProofRequest.objects.filter(pk__in=ids).update(
+        released_payload=None, revision=F("revision") + 1
+    )
+
+
+@transaction.atomic
+def erase_closed_proof_requests(cutoff: datetime, limit: int) -> int:
+    now = cutoff + CLOSED_RETENTION
+    rows = (
+        ProofRequest.objects.select_for_update(skip_locked=True)
+        .alias(closed=Coalesce("declined_at", "revoked_at", "expires_at"))
+        .filter(
+            Q(status__in=(Status.DECLINED, Status.EXPIRED), closed__lte=cutoff)
+            | Q(status__in=OPEN_PROOF_STATUSES, submitted_at__lte=now - OPEN_RETENTION),
+            erased_at=None,
+        )
+        .order_by("submitted_at", "pk")[:limit]
+    )
+    for row in rows:
+        erase_proof(row, now, reason="retention")
+    return len(rows)

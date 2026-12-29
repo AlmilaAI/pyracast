@@ -7,7 +7,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
 from django.db import connection
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone, translation
 from pytest_django.fixtures import DjangoAssertNumQueries
@@ -533,3 +533,36 @@ def test_two_open_pages_write_one_invoice(operator: User, firm: Firm) -> None:
     with pytest.raises(ConflictError):
         invoice_operations.write_invoice(Platform(operator), offer.mail_id, opened, facts)
     assert Invoice.objects.get().number == "PYR-1"
+
+
+def test_comparison_requests_reach_platform_operators_without_requester_information(
+    operator: User,
+    at: At,
+) -> None:
+    at("2026-12-30 10:00")
+    request = {
+        "email": "planner@fiction.example",
+        "plant_name": "Copper Vale GES",
+        "province": "Bursa",
+        "role": "trading_desk",
+        "kvkk_notice_version": "2026-12-30",
+        "kvkk_acknowledged": True,
+    }
+    client = Client()
+    response = client.post("/api/proof-requests/", request, content_type="application/json")
+    assert response.status_code == 202
+    assert tell(at, "2026-12-30 10:01") == 1
+    (message,) = mail.outbox
+    assert message.to == [operator.email]
+    assert isinstance(message, mail.EmailMultiAlternatives)
+    assert "Check authority for 1 plant comparison request" in str(message.body)
+    for value in ("planner@fiction.example", "Copper Vale", "Bursa"):
+        assert value not in str(message.body)
+        assert value not in str(message.alternatives)
+    client.post(
+        "/api/proof-requests/",
+        request | {"plant_name": "South Vale"},
+        content_type="application/json",
+    )
+    assert tell(at, "2026-12-31 10:00") == 1
+    assert "2 plant comparison requests" in str(mail.outbox[-1].body)

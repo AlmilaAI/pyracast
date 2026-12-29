@@ -43,6 +43,8 @@ def test_production_rates_cover_every_endpoint_kind() -> None:
         "forecast",
         "days",
         "feed_read",
+        "proof_request",
+        "proof_view",
         "production_import",
         "refused_rows",
         "submission",

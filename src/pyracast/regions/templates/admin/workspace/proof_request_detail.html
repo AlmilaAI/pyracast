@@ -1,0 +1,88 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n static %}
+{% block extrahead %}<script src="{% static 'pyracast/proof-copy.js' %}" defer></script>{% endblock %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ row.requested_plant_name|default:title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_proof_requests' %}">{% translate "Comparison requests" %}</a>{% endblock %}
+{% block lead %}<p class="lead">{{ row.get_status_display }} · {{ row.submitted_at|date:"j F Y H:i" }}{% if row.erased_at %} · {% translate "Erased" %}{% endif %}</p>{% endblock %}
+{% block content %}
+{% if error %}<section class="notice notice--error" role="alert" data-code="{{ code }}">{{ error }}</section>{% endif %}
+{% if not row.erased_at %}
+<div class="columns">
+  <div class="stack">
+    {% if period %}
+    <form method="post" class="panel form" id="proof" action="{% url 'admin:workspace_proof_request' row.pk %}">{% csrf_token %}
+      <input type="hidden" name="expected_revision" value="{{ row.revision|unlocalize }}">
+      <input type="hidden" name="preview_digest" value="{{ preview.digest }}">
+      <div class="field"><label for="plant">{% translate "Plant code" %}</label>
+        <select name="plant_id" id="plant">
+          <option value="">—</option>
+          {% for choice in choices %}<option value="{{ choice.scope.plant_id|unlocalize }}"{% if period.plant_id == choice.scope.plant_id %} selected{% endif %}>{{ choice.eic }} · {% if choice.internal %}{% translate "Internal workspace" %}{% else %}{% translate "Requester’s workspace" %}{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field-grid">
+        <div class="field"><label for="first">{% translate "From" %}</label><input id="first" required name="first_day" type="date" value="{{ period.first_day|date:'Y-m-d' }}"></div>
+        <div class="field"><label for="last">{% translate "To" %}</label><input id="last" required name="last_day" type="date" value="{{ period.last_day|date:'Y-m-d' }}"></div>
+      </div>
+      <div class="form-actions"><button class="btn" formnovalidate>{% translate "Update preview" %}</button></div>
+    </form>
+    {% endif %}
+    {% if html %}<iframe sandbox title="{% translate 'Customer preview' %}" width="100%" height="960" srcdoc="{{ html|force_escape }}"></iframe>{% endif %}
+  </div>
+  <div class="stack">
+    <section class="panel">
+      <h2>{{ row.requester_company|default:row.get_requester_role_display }}</h2>
+      <p class="row-meta">{{ row.requester_email }} · {{ row.language|upper }}</p>
+      <p>{{ row.get_requester_role_display }} · {{ row.requested_eic }} {{ row.requested_province }}{% if row.requested_capacity_mw %} · {{ row.requested_capacity_mw }} MW{% endif %}</p>
+      {% if row.declined_at %}<p>{{ row.get_decline_reason_display }} · {{ row.declined_at }}</p>{% endif %}
+      {% if row.released_at %}<p>{% translate "Views" %} · {{ row.view_count }}{% if row.last_viewed_at %} · {{ row.last_viewed_at }}{% endif %}</p>{% endif %}
+      {% if row.status == 'released' and row.expires_at > now %}
+      <form method="post" class="form" action="{% url 'admin:workspace_proof_request_revoke' row.pk %}">{% csrf_token %}
+        <input type="hidden" name="expected_revision" value="{{ row.revision|unlocalize }}">
+        <p>{% translate "Valid until" %} {{ row.expires_at }}</p>
+        <button class="btn">{% translate "Revoke link" %}</button>
+      </form>{% endif %}
+    </section>
+    {% if preview %}
+    {% if preview.payload.status != "ready" and row.verified_at and row.plant_id == period.plant_id %}
+      <div class="panel form"><div class="field">
+        <textarea readonly rows="4" aria-label="{% translate 'Reply' %}" id="reply">{{ preview.payload.message }}{% for refusal in preview.payload.refusals %}
+{{ refusal.message }}{% endfor %}</textarea>
+      </div><button class="btn" data-copy="reply" data-done="{% translate 'Copied' %}">{% translate "Copy reply" %}</button></div>
+    {% endif %}
+    {% if open or preview.payload.status == "ready" %}
+    <div class="panel form">
+        {% include "admin/workspace/field.html" with field=form.verification_method %}
+        {% include "admin/workspace/field.html" with field=form.verification_note %}
+        {% if not row.requested_eic and preview.mapping %}<label><input form="proof" required type="checkbox" name="confirmed_eic" value="{{ preview.mapping.eic }}"> {% translate "I confirm the plant code" %} {{ preview.mapping.eic }}</label>{% endif %}
+        {% if preview.payload.status == "ready" %}
+          {% include "admin/workspace/field.html" with field=form.ttl_days %}
+          <button form="proof" class="btn btn--primary" formaction="{% url 'admin:workspace_proof_request_release' row.pk %}">{% if row.status == 'released' %}{% translate "Replace link and invalidate the old one" %}{% else %}{% translate "Release link" %}{% endif %}</button>
+        {% elif preview.payload.status == "insufficient_history" %}
+          <button form="proof" class="btn btn--primary" formaction="{% url 'admin:workspace_proof_request_mark_insufficient_history' row.pk %}">{% translate "Wait for settlement" %}</button>
+        {% endif %}
+        {% if open %}<button form="proof" class="btn" formaction="{% url 'admin:workspace_proof_request_verify' row.pk %}">{% translate "Save verification only" %}</button>{% endif %}
+    </div>
+    {% endif %}
+    {% endif %}
+    <section class="panel stack">
+      {% if open %}
+      <form method="post" class="form" action="{% url 'admin:workspace_proof_request_decline' row.pk %}">{% csrf_token %}
+        <input type="hidden" name="expected_revision" value="{{ row.revision|unlocalize }}">
+        <div class="field"><label for="reason">{% translate "Reason for declining" %}</label>
+          <select id="reason" name="decline_reason" required><option value="">—</option>{% for value,label in reasons %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+        </div>
+        <button class="btn">{% translate "Decline request" %}</button>
+      </form>
+      {% endif %}
+      <details class="disclosure"><summary>{% translate "Erase personal data" %}</summary>
+        <form method="post" class="form" action="{% url 'admin:workspace_proof_request_erase' row.pk %}">{% csrf_token %}
+          <input type="hidden" name="expected_revision" value="{{ row.revision|unlocalize }}">
+          <button class="btn btn--danger">{% translate "Permanently erase and disable access" %}</button>
+        </form>
+      </details>
+    </section>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

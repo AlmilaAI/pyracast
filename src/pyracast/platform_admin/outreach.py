@@ -43,6 +43,8 @@ from pyracast.outreach.models import (
     OutreachOutcome,
     OutreachRecipient,
     OutreachStatus,
+    ProofRequest,
+    ProofRequestStatus,
     RecipientRole,
     SenderDetails,
 )
@@ -416,6 +418,7 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     leaving = _mails().filter(status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING))
     recent = _mails().filter(status__in=TRANSMITTED, finished_at__gte=now - RECENT)
     context = {
+        "proof_count": ProofRequest.objects.filter(status=ProofRequestStatus.SUBMITTED).count(),
         "leaving": _rows(leaving.order_by("planned_at", "pk")),
         "waiting": _rows(_mails().filter(status=OutreachStatus.DRAFT).order_by("-pk")),
         "sent": _rows(

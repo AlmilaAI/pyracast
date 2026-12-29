@@ -41,6 +41,7 @@ from pyracast.api.workspaces import (
 )
 from pyracast.incidents.acknowledgements_api import WorkspaceOutageAcknowledgementsView
 from pyracast.outreach.api import MailRefusalPreviewView, MailRefusalView
+from pyracast.outreach.proof_api import ProofExportAPIView, ProofRequestCreateView, ProofViewAPIView
 from pyracast.plants.code_api import RegisteredPlantsView
 from pyracast.plants.site_api import SiteLocationCheckView, SitePreviewView, SitesView
 from pyracast.platform_admin.site import site
@@ -108,6 +109,9 @@ urlpatterns = [
     path("api/invitations/preview/", InvitationPreviewView.as_view()),
     path("api/email-refusals/", MailRefusalView.as_view()),
     path("api/email-refusals/preview/", MailRefusalPreviewView.as_view()),
+    path("api/proof-requests/", ProofRequestCreateView.as_view()),
+    path("api/proofs/view/", ProofViewAPIView.as_view()),
+    path("api/proofs/export/", ProofExportAPIView.as_view()),
     path("api/tenants/<int:tenant_id>/registered-plants/", RegisteredPlantsView.as_view()),
     path("api/tenants/<int:tenant_id>/sites/", SitesView.as_view()),
     path("api/tenants/<int:tenant_id>/sites/location-check/", SiteLocationCheckView.as_view()),
