@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { test, expect } from "./support/test";
 import budget from "../bundle-budget.json";
@@ -20,6 +21,144 @@ import {
 } from "../src/lib/forecast-file-metadata";
 import { roundedEnergy } from "../src/lib/format/number";
 import { signUpPath } from "../src/lib/sign-up-path";
+
+async function inspectLayoutPolish(page: Page) {
+    return page.evaluate(() => {
+        const table = document.querySelector<HTMLTableElement>(
+            '[data-testid="sample-forecast-table"]',
+        )!;
+        const wrap = table.parentElement!;
+        const caption = table.querySelector("caption")!;
+        const wrapRect = wrap.getBoundingClientRect();
+        const tableRect = table.getBoundingClientRect();
+        const captionRect = caption.getBoundingClientRect();
+
+        const cards = [
+            ...document.querySelectorAll<HTMLAnchorElement>(
+                "#ilgili-rehberler a",
+            ),
+        ];
+        const cardStyles = cards.map((card) => {
+            const strong = card.querySelector("strong")!;
+            const desc = card.querySelector(":scope > span")!;
+            return {
+                cardLine: getComputedStyle(card).textDecorationLine,
+                descLine: getComputedStyle(desc).textDecorationLine,
+                strongLine: getComputedStyle(strong).textDecorationLine,
+            };
+        });
+
+        const orphanArrows: string[] = [];
+        for (const card of cards) {
+            const strong = card.querySelector("strong")!;
+            const walker = document.createTreeWalker(
+                strong,
+                NodeFilter.SHOW_TEXT,
+            );
+            const nodes: Text[] = [];
+            while (walker.nextNode()) {
+                nodes.push(walker.currentNode as Text);
+            }
+            const arrowNode = nodes.find((n) => n.data.includes("→"));
+            if (!arrowNode) {
+                orphanArrows.push(`missing-arrow:${strong.textContent}`);
+                continue;
+            }
+            const arrowIdx = arrowNode.data.indexOf("→");
+            const arrowRange = document.createRange();
+            arrowRange.setStart(arrowNode, arrowIdx);
+            arrowRange.setEnd(arrowNode, arrowIdx + 1);
+            const arrowRect = arrowRange.getBoundingClientRect();
+
+            // Locate the last non-space character before the arrow across text nodes.
+            let prevCharRect: DOMRect | null = null;
+            for (let i = nodes.indexOf(arrowNode); i >= 0; i--) {
+                const node = nodes[i]!;
+                const limit =
+                    i === nodes.indexOf(arrowNode)
+                        ? arrowIdx
+                        : node.data.length;
+                for (let j = limit - 1; j >= 0; j--) {
+                    if (!/\s/.test(node.data[j]!)) {
+                        const r = document.createRange();
+                        r.setStart(node, j);
+                        r.setEnd(node, j + 1);
+                        prevCharRect = r.getBoundingClientRect();
+                        break;
+                    }
+                }
+                if (prevCharRect) break;
+            }
+            if (
+                !prevCharRect ||
+                Math.abs(prevCharRect.top - arrowRect.top) > 2
+            ) {
+                orphanArrows.push(strong.textContent?.trim() ?? "");
+            }
+        }
+
+        // Verify the middot ("·") shares the same line as the following date characters
+        // (never stranded trailing on the preceding line).
+        const heading = document.querySelector<HTMLHeadingElement>(
+            "#tahmin-dosyasi-testi h2",
+        )!;
+        const headingWalker = document.createTreeWalker(
+            heading,
+            NodeFilter.SHOW_TEXT,
+        );
+        const headingNodes: Text[] = [];
+        while (headingWalker.nextNode()) {
+            headingNodes.push(headingWalker.currentNode as Text);
+        }
+        let dotRect: DOMRect | null = null;
+        let dateFirstRect: DOMRect | null = null;
+        let dateLastRect: DOMRect | null = null;
+        let seenDot = false;
+        for (const node of headingNodes) {
+            for (let i = 0; i < node.data.length; i++) {
+                const ch = node.data[i]!;
+                if (!seenDot) {
+                    if (ch === "·") {
+                        const r = document.createRange();
+                        r.setStart(node, i);
+                        r.setEnd(node, i + 1);
+                        dotRect = r.getBoundingClientRect();
+                        seenDot = true;
+                    }
+                    continue;
+                }
+                if (!/\s/.test(ch)) {
+                    const r = document.createRange();
+                    r.setStart(node, i);
+                    r.setEnd(node, i + 1);
+                    const rect = r.getBoundingClientRect();
+                    dateFirstRect ??= rect;
+                    dateLastRect = rect;
+                }
+            }
+        }
+        const middotAttachedToDate = Boolean(
+            dotRect &&
+            dateFirstRect &&
+            dateLastRect &&
+            Math.abs(dotRect.top - dateFirstRect.top) <= 2 &&
+            Math.abs(dateFirstRect.top - dateLastRect.top) <= 2,
+        );
+
+        return {
+            tableFitsWrap:
+                table.scrollWidth <= wrap.clientWidth + 1 &&
+                tableRect.right <= wrapRect.right + 1,
+            captionFitsWrap:
+                captionRect.left >= wrapRect.left - 1 &&
+                captionRect.right <= wrapRect.right + 1,
+            cardCount: cards.length,
+            cardStyles,
+            orphanArrows,
+            middotAttachedToDate,
+        };
+    });
+}
 
 test("model enforces planColumn contract and diagnoses every paste-back failure mode", () => {
     // 24-hour copy column matches planColumn() contract and refuses missing sunlit hours.
@@ -508,6 +647,20 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
         .click();
     await expect(shareStatus).toContainText("Bağlantı kopyalanamadı.");
 
+    // Desktop layout polish: table & caption unclipped, related-card descriptions not underlined,
+    // arrows never orphaned on their own line, and left card title middot stays attached to date.
+    const desktopLayout = await inspectLayoutPolish(page);
+    expect(desktopLayout.tableFitsWrap).toBe(true);
+    expect(desktopLayout.captionFitsWrap).toBe(true);
+    expect(desktopLayout.cardCount).toBe(3);
+    for (const style of desktopLayout.cardStyles) {
+        expect(style.cardLine).toBe("none");
+        expect(style.descLine).toBe("none");
+        expect(style.strongLine).toBe("underline");
+    }
+    expect(desktopLayout.orphanArrows).toEqual([]);
+    expect(desktopLayout.middotAttachedToDate).toBe(true);
+
     // Zero CSP violations, zero horizontal overflow, zero axe violations at 1440x900.
     const cspViolations = await page.evaluate(
         () => (window as unknown as { __csp: string[] }).__csp,
@@ -710,16 +863,95 @@ test.describe("mobile 390x844 ergonomics and reduced-motion", () => {
             ),
         ).toBe(true);
 
-        // Every stage button meets >= 48px touch target height.
-        const minButtonHeight = await page.evaluate(() => {
-            const stage = document.querySelector("#tahmin-dosyasi-testi");
-            if (!stage) return 0;
-            const buttons = [...stage.querySelectorAll("button")];
-            return Math.min(
-                ...buttons.map((b) => b.getBoundingClientRect().height),
+        const mobileLayout = await inspectLayoutPolish(page);
+        expect(mobileLayout.tableFitsWrap).toBe(true);
+        expect(mobileLayout.captionFitsWrap).toBe(true);
+        expect(mobileLayout.cardCount).toBe(3);
+        for (const style of mobileLayout.cardStyles) {
+            expect(style.cardLine).toBe("none");
+            expect(style.descLine).toBe("none");
+            expect(style.strongLine).toBe("underline");
+        }
+        expect(mobileLayout.orphanArrows).toEqual([]);
+        expect(mobileLayout.middotAttachedToDate).toBe(true);
+
+        // Every stage button and action link meets >= 48x48 touch target dimensions,
+        // decorative sparkline column is hidden at <= 480px, and buttons align cleanly.
+        const mobileMetrics = await page.evaluate(() => {
+            const stage = document.querySelector("#tahmin-dosyasi-testi")!;
+            const controls = [
+                ...stage.querySelectorAll<HTMLElement>("button, a"),
+            ];
+            const minWidth = Math.min(
+                ...controls.map((el) => el.getBoundingClientRect().width),
             );
+            const minHeight = Math.min(
+                ...controls.map((el) => el.getBoundingClientRect().height),
+            );
+
+            const table = document.querySelector<HTMLTableElement>(
+                '[data-testid="sample-forecast-table"]',
+            )!;
+            const barHeaderDisplay = getComputedStyle(
+                table.querySelector("thead th:nth-child(3)")!,
+            ).display;
+
+            // Action row controls stack full-width flush with their container.
+            const firstAction = stage.querySelector("button")!;
+            const actionRow = firstAction.parentElement!;
+            const actionRowRect = actionRow.getBoundingClientRect();
+            const actionRects = [
+                ...actionRow.querySelectorAll<HTMLElement>("button, a"),
+            ].map((el) => el.getBoundingClientRect());
+            const actionsAlignedFullWidth = actionRects.every(
+                (r) =>
+                    Math.abs(r.left - actionRowRect.left) <= 1 &&
+                    Math.abs(r.right - actionRowRect.right) <= 1,
+            );
+
+            // Preset buttons form a clean 2-column grid with the odd 5th pill spanning full width.
+            const presetGroup = stage.querySelector<HTMLElement>(
+                '[role="group"][aria-label="Hazır test örnekleri"]',
+            )!;
+            const presetRect = presetGroup.getBoundingClientRect();
+            const presetButtons = [
+                ...presetGroup.querySelectorAll<HTMLButtonElement>("button"),
+            ].map((b) => b.getBoundingClientRect());
+            const presetsBalanced =
+                presetButtons.length === 5 &&
+                Math.abs(presetButtons[0]!.left - presetRect.left) <= 1 &&
+                Math.abs(presetButtons[1]!.right - presetRect.right) <= 1 &&
+                Math.abs(presetButtons[0]!.top - presetButtons[1]!.top) <= 1 &&
+                Math.abs(presetButtons[2]!.left - presetRect.left) <= 1 &&
+                Math.abs(presetButtons[3]!.right - presetRect.right) <= 1 &&
+                Math.abs(presetButtons[2]!.top - presetButtons[3]!.top) <= 1 &&
+                Math.abs(presetButtons[4]!.left - presetRect.left) <= 1 &&
+                Math.abs(presetButtons[4]!.right - presetRect.right) <= 1;
+
+            return {
+                minWidth,
+                minHeight,
+                barHeaderDisplay,
+                actionsAlignedFullWidth,
+                presetsBalanced,
+            };
         });
-        expect(minButtonHeight).toBeGreaterThanOrEqual(48);
+        expect(mobileMetrics.minWidth).toBeGreaterThanOrEqual(48);
+        expect(mobileMetrics.minHeight).toBeGreaterThanOrEqual(48);
+        expect(mobileMetrics.barHeaderDisplay).toBe("none");
+        expect(mobileMetrics.actionsAlignedFullWidth).toBe(true);
+        expect(mobileMetrics.presetsBalanced).toBe(true);
+
+        // Large text scale (32px root font size at 390px) still reflows without horizontal overflow.
+        const largeTextOverflow = await page.evaluate(() => {
+            const prev = document.documentElement.style.fontSize;
+            document.documentElement.style.fontSize = "32px";
+            const overflow =
+                document.documentElement.scrollWidth > window.innerWidth;
+            document.documentElement.style.fontSize = prev;
+            return overflow;
+        });
+        expect(largeTextOverflow).toBe(false);
 
         await page
             .getByRole("button", { name: "Ondalık hatasını dene" })
@@ -731,6 +963,46 @@ test.describe("mobile 390x844 ergonomics and reduced-motion", () => {
             "data-issue",
             "decimal_separator",
         );
+
+        // Diff table fits inside its wrapper on mobile, keeps short numbers like 5.729 intact on one line,
+        // and 6-button preset grid stays balanced.
+        const afterPasteMobile = await page.evaluate(() => {
+            const diffWrap = document.querySelector<HTMLElement>(
+                '[data-testid="paste-diff-table"]',
+            )!;
+            const diffTable = diffWrap.querySelector("table")!;
+            const pastedCell = diffTable.querySelector(
+                "tbody td:nth-child(3)",
+            )!;
+            const pastedRange = document.createRange();
+            pastedRange.selectNodeContents(pastedCell);
+            const pastedRects = [...pastedRange.getClientRects()];
+            const pastedSingleLine =
+                pastedRects.length > 0 &&
+                pastedRects.every(
+                    (r) => Math.abs(r.top - pastedRects[0]!.top) <= 2,
+                );
+            const presetGroup = document.querySelector<HTMLElement>(
+                '[role="group"][aria-label="Hazır test örnekleri"]',
+            )!;
+            const presetRect = presetGroup.getBoundingClientRect();
+            const btns = [
+                ...presetGroup.querySelectorAll<HTMLButtonElement>("button"),
+            ].map((b) => b.getBoundingClientRect());
+            return {
+                diffFitsWrap: diffTable.scrollWidth <= diffWrap.clientWidth + 1,
+                pastedSingleLine,
+                sixPresetsBalanced:
+                    btns.length === 6 &&
+                    Math.abs(btns[4]!.left - presetRect.left) <= 1 &&
+                    Math.abs(btns[5]!.right - presetRect.right) <= 1 &&
+                    Math.abs(btns[4]!.top - btns[5]!.top) <= 1 &&
+                    Math.min(...btns.map((b) => b.height)) >= 48,
+            };
+        });
+        expect(afterPasteMobile.diffFitsWrap).toBe(true);
+        expect(afterPasteMobile.pastedSingleLine).toBe(true);
+        expect(afterPasteMobile.sixPresetsBalanced).toBe(true);
 
         expect(
             await page.evaluate(

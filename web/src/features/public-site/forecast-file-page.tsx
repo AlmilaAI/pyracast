@@ -183,7 +183,10 @@ export function ForecastFilePage() {
                                         href={kgupGuidePath}
                                     >
                                         <strong>
-                                            KGÜP ve piyasa saatleri →
+                                            KGÜP ve piyasa{" "}
+                                            <span className={styles.nowrap}>
+                                                {"saatleri\u00a0→"}
+                                            </span>
                                         </strong>
                                         <span>
                                             Şu anda hangi saatlerin satış (GİP)
@@ -195,7 +198,12 @@ export function ForecastFilePage() {
                                         className={styles.crossLinkCard}
                                         href={kupstPath}
                                     >
-                                        <strong>KÜPST hesaplayıcı →</strong>
+                                        <strong>
+                                            KÜPST{" "}
+                                            <span className={styles.nowrap}>
+                                                {"hesaplayıcı\u00a0→"}
+                                            </span>
+                                        </strong>
                                         <span>
                                             Plandan sapmanın güncel taban fiyat
                                             ve toleransla saatlik tutarını
@@ -206,7 +214,12 @@ export function ForecastFilePage() {
                                         className={styles.crossLinkCard}
                                         href={marketPages.outageCalculator.path}
                                     >
-                                        <strong>Arıza simülatörü →</strong>
+                                        <strong>
+                                            Arıza{" "}
+                                            <span className={styles.nowrap}>
+                                                {"simülatörü\u00a0→"}
+                                            </span>
+                                        </strong>
                                         <span>
                                             Köşk veya inverter devre dışı
                                             kalınca kalan kapasite ve DBP

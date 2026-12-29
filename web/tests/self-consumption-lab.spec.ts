@@ -288,6 +288,50 @@ test("self-consumption model matches worked example, conservation invariants, ho
     expect(formatKwhTr(missingEval.current.incrementalGridKwh)).toBe("—");
     expect(formatNumberTr(null)).toBe("—");
 
+    // formatNumberTr: null/non-finite, zero/-0, negatives, grouping, trailing zeros, rounding boundaries
+    const formatCases: readonly [number | null, number | undefined, string][] =
+        [
+            [null, undefined, "—"],
+            [Number.NaN, undefined, "—"],
+            [Number.POSITIVE_INFINITY, undefined, "—"],
+            [Number.NEGATIVE_INFINITY, undefined, "—"],
+            [0, undefined, "0"],
+            [-0, undefined, "0"],
+            [-0.04, 1, "0"],
+            [-0.05, 1, "0"],
+            [-0.06, 1, "−0,1"],
+            [0.05, 1, "0,1"],
+            [1, undefined, "1"],
+            [999, undefined, "999"],
+            [1000, undefined, "1.000"],
+            [10000, undefined, "10.000"],
+            [1234567, undefined, "1.234.567"],
+            [1234567.89, 1, "1.234.567,9"],
+            [1234567.89, 2, "1.234.567,89"],
+            [1234567.8, 3, "1.234.567,8"],
+            [1234567.0, 3, "1.234.567"],
+            [12.34, 3, "12,34"],
+            [0.05, 3, "0,05"],
+            [999.96, 1, "1.000"],
+            [-999.96, 1, "−1.000"],
+            [999.996, 2, "1.000"],
+            [0.996, 2, "1"],
+            [-1, undefined, "−1"],
+            [-1000, undefined, "−1.000"],
+            [-1234.56, 1, "−1.234,6"],
+            [-1234.5, 2, "−1.234,5"],
+            [1999.6, 0, "2.000"],
+            [-1999.6, 0, "−2.000"],
+            [2 ** 55, 0, "36.028.797.018.963.968"],
+            [1e21, 1, "1e+21"],
+        ];
+    for (const [value, maxDecimals, expected] of formatCases) {
+        expect(
+            formatNumberTr(value, maxDecimals),
+            `formatNumberTr(${String(value)}, ${String(maxDecimals)})`,
+        ).toBe(expected);
+    }
+
     const allDaylightMissing = BASE_SOLAR_KW.map((kw, h) =>
         h >= 6 && h <= 19 ? null : kw,
     );

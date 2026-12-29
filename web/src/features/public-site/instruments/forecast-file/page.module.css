@@ -123,11 +123,22 @@
     gap: var(--space-1) var(--space-3);
 }
 
-.cardTitle {
+.page .cardTitle {
     font-size: 1.12rem;
     font-weight: 700;
     margin: 0;
     color: var(--ink);
+    text-wrap: balance;
+}
+
+.titleGroup {
+    display: inline-block;
+    max-width: 100%;
+    white-space: normal;
+}
+
+.nowrap {
+    white-space: nowrap;
 }
 
 .metaPill {
@@ -246,6 +257,7 @@
 
 .table {
     width: 100%;
+    min-width: 0;
     border-collapse: separate;
     border-spacing: 0;
     font-size: 0.9rem;
@@ -272,6 +284,7 @@
     color: var(--ink);
     background: var(--cream);
     border-bottom: 1px solid var(--rule);
+    white-space: normal;
 }
 
 .table thead th:nth-child(2),
@@ -318,6 +331,7 @@
     background: var(--cream);
     border-top: 1.5px solid var(--rule);
     text-align: start;
+    white-space: normal;
 }
 
 .barCell {
@@ -537,6 +551,7 @@
 
 .diffTable {
     width: 100%;
+    min-width: 0;
     border-collapse: collapse;
     font-size: 0.82rem;
     font-variant-numeric: tabular-nums;
@@ -548,7 +563,17 @@
     border-bottom: 1px solid var(--line);
     text-align: start;
     color: var(--ink);
+    white-space: normal;
     overflow-wrap: anywhere;
+}
+
+.diffTable tbody th,
+.diffTable tbody td:nth-child(2) {
+    white-space: nowrap;
+}
+
+.diffTable tbody td:nth-child(3) {
+    overflow-wrap: break-word;
 }
 
 .diffTable thead th {
@@ -616,7 +641,7 @@
     margin-top: var(--space-4);
 }
 
-.crossLinkCard {
+.reading article a.crossLinkCard {
     display: grid;
     gap: var(--space-1);
     padding: var(--space-4);
@@ -630,11 +655,13 @@
     color: var(--article-link);
     text-decoration: underline;
     text-underline-offset: 3px;
+    text-wrap: balance;
 }
 
-.crossLinkCard span {
+.crossLinkCard > span {
     font-size: 0.9rem;
     color: var(--muted);
+    text-decoration: none;
 }
 
 .ctaBand {
@@ -683,6 +710,49 @@
 .page .ctaSecondary {
     border: 1.5px solid var(--cream);
     color: var(--white);
+}
+
+@media (max-width: 30rem) {
+    .actionRow {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .primaryButton,
+    .secondaryLink,
+    .shareButton {
+        width: 100%;
+    }
+
+    .presetRow {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .presetButton {
+        width: 100%;
+        padding: var(--space-2) var(--space-2-5);
+        text-align: center;
+    }
+
+    .presetButton:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+
+    .table caption,
+    .table thead th,
+    .table tbody th,
+    .table tbody td,
+    .table tfoot th,
+    .table tfoot td {
+        padding-inline: var(--space-2-5);
+    }
+
+    .table thead th:nth-child(3),
+    .table tbody td:nth-child(3),
+    .table tfoot td:nth-child(3) {
+        display: none;
+    }
 }
 
 @media (min-width: 34rem) {

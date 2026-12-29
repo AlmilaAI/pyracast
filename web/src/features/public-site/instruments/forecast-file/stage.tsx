@@ -134,8 +134,12 @@ export function ForecastFileStage() {
                 <div className={styles.card}>
                     <div className={styles.cardHeader}>
                         <h2 className={styles.cardTitle}>
-                            {SAMPLE_PLANT.plantName} ·{" "}
-                            {SAMPLE_PLANT.dateLabelTr}
+                            <span className={styles.titleGroup}>
+                                {SAMPLE_PLANT.plantName}
+                            </span>{" "}
+                            <span className={styles.titleGroup}>
+                                {`·\u00a0${SAMPLE_PLANT.dateLabelTr}`}
+                            </span>
                         </h2>
                         <span className={styles.metaPill}>
                             {SAMPLE_PLANT.capacityDcMw} MWp /{" "}
