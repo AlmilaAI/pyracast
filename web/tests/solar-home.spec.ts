@@ -228,6 +228,10 @@ test("evening arrival opens on tomorrow's coherent daylight preview with a 1-tap
     );
 
     await page.reload();
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "day",
+    );
     await expect(axis).toHaveValue("720");
     await page.clock.runFor(650);
     await expect(axis).toHaveValue("720");
@@ -2185,7 +2189,33 @@ test("16:55 compares the displayed hour even after the instantaneous lead change
     await expect(caption).toContainText(/sabit panel bu saatte daha az/i);
 });
 
-for (const tr of [true, false])
+for (const tr of [true, false]) {
+    test(`scrubbing tomorrow keeps the exact time visible on phones in ${tr ? "Turkish" : "English"}`, async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.setExtraHTTPHeaders({
+            "cf-ipcountry": "TR",
+            "cf-ipcity": "Konya",
+        });
+        await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+        await page.goto(tr ? "/tr/" : "/");
+        const strip = page.locator("[data-solar-strip]");
+        const slider = strip.getByRole("slider");
+        await expect(slider).toHaveValue("720");
+        const summary = strip.locator("[data-solar-summary] [data-narrow]");
+        for (const width of [390, 320]) {
+            await page.setViewportSize({ width, height: 844 });
+            await expect(summary).toBeVisible();
+            for (const hour of [12, 15]) {
+                await slider.fill(String(hour * 60 + 30));
+                await expect(summary).toHaveText(
+                    `${tr ? "Yarın" : "Tomorrow"} · ${hour}:30`,
+                );
+            }
+        }
+    });
+
     test(`tomorrow at 07:30 shows a single-line total and winter comparison in ${tr ? "Turkish" : "English"}`, async ({
         page,
     }) => {
@@ -2209,7 +2239,11 @@ for (const tr of [true, false])
             /Takipçi gece|Trackers lie flat/,
         );
         await expect(caption).toContainText(tr ? /yılda.*%17/ : /17%.*year/i);
-        await expect(caption).toContainText("29°");
+        await expect(caption).toContainText(
+            tr
+                ? "Güneşin en yüksek açısı 29°. Açık havada"
+                : "29°. In clear skies",
+        );
         await page.evaluate(() => document.fonts.ready);
         for (const [width, height] of [
             [320, 700],
@@ -2225,10 +2259,12 @@ for (const tr of [true, false])
                 tr ? "Yarın toplam 37,3 MWh" : "Tomorrow total 37.3 MWh",
             );
             expect(
-                await caption.evaluate(
-                    (el) => el.getBoundingClientRect().height,
-                ),
-            ).toBeLessThan(34);
+                await caption.evaluate((el) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(el);
+                    return range.getClientRects().length;
+                }),
+            ).toBeLessThanOrEqual(2);
             for (const part of [summary, total]) {
                 expect(
                     await part.evaluate((el) => {
@@ -2248,6 +2284,24 @@ for (const tr of [true, false])
             ).toBe(width);
         }
     });
+}
+
+test("the city picker works without the Popover API", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+    });
+    await page.goto("/tr/");
+    const place = page.locator("[data-place]");
+    await place.click();
+    const dialog = page.getByRole("dialog", { name: "Örnek santralin ili" });
+    await dialog.getByRole("button", { name: "Kapat" }).click();
+    await expect(place).toBeFocused();
+    await place.click();
+    await dialog.getByRole("searchbox", { name: "İl ara" }).fill("Ankara");
+    await dialog.getByRole("button", { name: "Ankara" }).click();
+    await expect(place).toContainText("Ankara");
+});
 
 test("a failed city picker download leaves the dial usable and can be retried", async ({
     page,
@@ -2272,6 +2326,13 @@ test("a failed city picker download leaves the dial usable and can be retried", 
 test("the first sunrise sweeps from morning to the visitor's afternoon in tracker mode", async ({
     page,
 }) => {
+    await page.addInitScript(() => {
+        new MutationObserver(([change], observer) => {
+            const root = change!.target as HTMLElement;
+            root.dataset.firstSky = root.dataset.sky;
+            observer.disconnect();
+        }).observe(document, { subtree: true, attributeFilter: ["data-sky"] });
+    });
     await page.clock.pauseAt(new Date("2026-12-30T12:55:00Z"));
     await page.setExtraHTTPHeaders({
         "cf-ipcountry": "TR",
@@ -2284,7 +2345,12 @@ test("the first sunrise sweeps from morning to the visitor's afternoon in tracke
     await expect
         .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
         .toBe("1");
-    await page.clock.runFor(260);
+    await page.clock.runFor(16);
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-first-sky",
+        "low",
+    );
+    await page.clock.runFor(244);
     await expect(page.locator("[data-active-curve]")).toHaveAttribute(
         "data-active-curve",
         "tracker",
@@ -2294,6 +2360,39 @@ test("the first sunrise sweeps from morning to the visitor's afternoon in tracke
     expect(morning).toBeLessThan(720);
     await page.clock.runFor(1500);
     await expect(slider).toHaveValue("955");
+});
+
+test("cancelling before the first sunrise frame still paints the live sky", async ({
+    page,
+}) => {
+    await page.clock.pauseAt(new Date("2026-12-30T09:00:00Z"));
+    await page.goto("/tr/");
+    await expect
+        .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
+        .toBe("1");
+    await page.keyboard.press("Shift");
+    await page.clock.runFor(32);
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "day",
+    );
+});
+
+test("the clock stays live before sunrise without sweeping backwards", async ({
+    page,
+}) => {
+    await page.clock.pauseAt(new Date("2026-12-30T04:35:00Z"));
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Yozgat",
+    });
+    await page.goto("/tr/");
+    const slider = page.getByRole("slider", {
+        name: "Örnek santralin yerel saati",
+    });
+    await expect(slider).toHaveValue("455");
+    await page.clock.runFor(128);
+    expect(await slider.inputValue()).toBe("455");
 });
 
 test("the English daytime preview leaves room for the winter caption on a 320px phone", async ({

@@ -65,8 +65,8 @@ function physicsReadout(
     if (day.total.fixed > day.total.tracker && (dark || diff < 0)) {
         const high = Math.round(day.high);
         return tr
-            ? `Güneş en çok ${high}° yükselir. Günlük toplamda ${fixed}, yılda %${annualGain} farkla takipçi önde.`
-            : `The sun peaks at ${high}°. Fixed panels lead for the day. Trackers yield about ${annualGain}% more per year.`;
+            ? `Güneşin en yüksek açısı ${high}°. Açık havada günlük toplamda ${fixed}, yılda %${annualGain} farkla takipçi önde.`
+            : `The sun peaks at ${high}°. In clear skies, fixed panels lead for the day and trackers yield about ${annualGain}% more per year.`;
     }
     if (dark) {
         if (tracker)
@@ -107,6 +107,7 @@ function useReading(
     tracker: boolean,
     night: boolean,
     live: boolean,
+    scrubbingTomorrow: boolean,
 ) {
     const mode: "tracker" | "fixed" = tracker ? "tracker" : "fixed";
     const altMode = tracker ? "fixed" : "tracker";
@@ -147,9 +148,10 @@ function useReading(
             : tr
               ? "açık hava"
               : "clear sky");
-    const narrowSummary = dark
-        ? `${live ? "10 MW" : previewPrefix} · ${time}`
-        : `${previewPrefix} · ${ex}`;
+    const narrowSummary =
+        dark || scrubbingTomorrow
+            ? `${live ? "10 MW" : previewPrefix} · ${time}`
+            : `${previewPrefix} · ${ex}`;
     const equatorWord = south
         ? tr
             ? "kuzey"
@@ -249,6 +251,7 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
     const pickerId = useId();
     const triggerRef = useRef<HTMLButtonElement>(null);
 
+    const scrubbingTomorrow = isTomorrow && !live && !preview;
     const {
         mode,
         altMode,
@@ -273,8 +276,9 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
         tracker,
         night,
         live,
+        scrubbingTomorrow,
     );
-    const showPreviewTime = preview || (isTomorrow && !live);
+    const showPreviewTime = preview || scrubbingTomorrow;
     const dragBaselineRef = useRef<string | null>(null);
     const { wash, trigger, clear, cancel } = useSettleWash();
     function triggerWash(nextReading: string, previous: string) {

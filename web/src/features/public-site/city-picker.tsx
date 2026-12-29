@@ -49,7 +49,7 @@ export default function CityPicker({
 
     useLayoutEffect(() => {
         const panel = panelRef.current;
-        panel?.showPopover();
+        panel?.showPopover?.();
         inputRef.current?.focus({ preventScroll: true });
         const placePanel = () => {
             const btn = anchorRef.current;
