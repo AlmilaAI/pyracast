@@ -1,8 +1,10 @@
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from functools import reduce
 from http.cookies import SimpleCookie
+from importlib import import_module, util
 from operator import or_
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -23,10 +25,12 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.epias import EpiasPlant
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunAvailability,
     HostedRunEvidence,
+    HostedRunRecheck,
     WeatherFeed,
     WeatherPointSpend,
 )
@@ -50,9 +54,10 @@ from pyracast.openmeteo.series import VARIABLES, Model
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
@@ -62,6 +67,7 @@ from tests.support.metering import FixtureClient, connect, shorten_meter_history
 from tests.support.method_issues import recorded_access
 from tests.support.openmeteo import body
 from tests.support.prepared_rows import prepared
+from tests.support.production_files import enter_observations
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -93,6 +99,15 @@ class WeatherKey:
 
 def midnight(day: date) -> datetime:
     return datetime.combine(day, time.min, UTC)
+
+
+GATE_DAY = midnight(TODAY)
+REFUSED_RUN = {"error": True, "reason": "No archived run for this initialization"}
+RECHECK_INTERVAL = 30 * DAY
+
+
+class InterruptedDeliveryError(BaseException):
+    pass
 
 
 def request_key(request: httpx.Request) -> WeatherKey:
@@ -486,6 +501,106 @@ def missing_keys(
 def new_load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:
     weather.reconcile()
     return weather.feeds(plant).get()
+
+
+def quote_history(plant: Plant, now: datetime) -> Any:
+    name = "pyracast.method_forecasts.weather_history_planning"
+    assert util.find_spec(name) is not None, "Expose the database-only weather history quote."
+    return import_module(name).quote_weather_history(plant, now)
+
+
+def quote_has(quote: Any, key: WeatherKey) -> bool:
+    return any(
+        (item.model, item.kind, item.window.start) == (key.model, key.kind, key.first_hour)
+        for item in quote.keys
+    )
+
+
+def plant_member(plant: Plant) -> Member:
+    return Member(Membership.objects.get(tenant_id=plant.region.tenant_id).user)
+
+
+def record_day(plant: Plant, day: date, *, quality: str = "valid") -> list[int]:
+    first = datetime.combine(day, datetime.min.time(), ZONE).astimezone(UTC)
+    assert plant.current_configuration_id is not None
+    result = enter_observations(
+        plant_member(plant),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        configuration_id=plant.current_configuration_id,
+        unit="MWh",
+        observations=[
+            ObservationInput(first + hour * HOUR, first + (hour + 1) * HOUR, Decimal(1), quality)
+            for hour in range(24)
+        ],
+    )
+    assert result["count"] == 24
+    return result["ids"]
+
+
+def seed_facts(weather: WeatherScenario, plant: Plant, first: date) -> None:
+    PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        altitude_m=1000,
+        recorded_at=weather.clock.now,
+        history_from=first,
+        actor=weather.admin,
+        reason="Dated facts at the approved point",
+    )
+
+
+def plant_without_weather(
+    weather: WeatherScenario,
+    *,
+    name: str = "Plant without weather",
+    longitude: float = 35,
+    measured: bool = True,
+    history_from: date | None = ENTRY_START,
+) -> Plant:
+    if history_from is not None:
+        shorten_history(weather, history_from)
+    plant = weather.plant(name, longitude=longitude)
+    weather.connect(plant, measured=measured)
+    return plant
+
+
+def dispatch_slice(weather: WeatherScenario) -> int:
+    (message,) = weather.publish()
+    assert message.actor_name == "deliver_weather_feed"
+    (identifier,) = message.args
+    weather.deliver(identifier)
+    return int(identifier)
+
+
+def observe_missing_run(
+    plant: Plant, key: WeatherKey, recorded_at: datetime, *, mode: str = "paid"
+) -> None:
+    HostedRunRecheck.objects.create(
+        contract_sha256=contract_sha256(mode, key.model, key.kind),
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        mode=mode,
+        model=key.model,
+        kind=key.kind,
+        first_hour=key.first_hour,
+        recorded_at=recorded_at,
+        cause="mature_confirmed_absence",
+        due_at=recorded_at + RECHECK_INTERVAL,
+    )
+
+
+def incident_pair(weather: WeatherScenario) -> tuple[Plant, list[WeatherKey]]:
+    hours = (midnight(date(2026, 6, 11)), midnight(date(2026, 6, 10)) + 18 * HOUR)
+    missing = [WeatherKey(Model.ECMWF_AIFS025_SINGLE, hour) for hour in hours]
+    observed = {WeatherKey(Model.ECMWF_IFS025, hour) for hour in hours}
+    plant = missing_keys(weather, set(missing) | observed, first=JUNE)
+    for key in observed:
+        observe_missing_run(plant, key, weather.clock.now - 10 * DAY)
+    return plant, missing
 
 
 @pytest.fixture
