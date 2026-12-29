@@ -1142,6 +1142,9 @@ msgstr "Çalışma alanı türünü değiştir"
 msgid "Changed %(resource)s"
 msgstr "%(resource)s değiştirildi"
 
+msgid "Changed since seen"
+msgstr "Görüldükten sonra değişti"
+
 msgid "Changes"
 msgstr "Değişiklikler"
 
@@ -4080,6 +4083,9 @@ msgstr "Henüz okunmadı"
 msgid "Not scheduled"
 msgstr "Planlanmadı"
 
+msgid "Not seen yet"
+msgstr "Henüz görülmedi"
+
 msgid "Not sent"
 msgstr "Gönderilmedi"
 
@@ -4505,6 +4511,12 @@ msgstr "Gündüz saatlerindeki ortalama saatlik hatamız, ilk KGÜP’ün yanın
 
 msgid "Our own addresses can only be in Cc or Bcc."
 msgstr "Kendi adreslerimiz yalnızca Bilgi veya Gizli olabilir."
+
+msgid "Outage acknowledgement history"
+msgstr "Kesinti görüldü geçmişi"
+
+msgid "Outage acknowledgements"
+msgstr "Kesinti görüldü onayları"
 
 msgid "Outage added"
 msgstr "Kesinti eklendi"
@@ -5840,6 +5852,9 @@ msgstr "Çalışma alanı ara"
 
 msgid "See on the satellite map"
 msgstr "Uydu haritasında gör"
+
+msgid "Seen"
+msgstr "Görüldü"
 
 msgid ""
 "Select a basis only when you have verified how the market plan measures "

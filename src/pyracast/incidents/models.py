@@ -150,6 +150,35 @@ class IncidentRevision(models.Model):
         )
 
 
+class IncidentAcknowledgement(models.Model):
+    """Explicit desk receipt confirmation recorded against one outage revision."""
+
+    revision = models.OneToOneField(
+        IncidentRevision,
+        on_delete=models.PROTECT,
+        related_name="acknowledgement",
+    )
+    acknowledged_at = models.DateTimeField()
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+    estimated_impact_mwh = models.FloatField(null=True)
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                name="%(class)s_impact_chk",
+                condition=Q(estimated_impact_mwh__isnull=True)
+                | Q(
+                    estimated_impact_mwh__gte=0,
+                    estimated_impact_mwh__lt=float("inf"),
+                ),
+            ),
+        )
+
+
 class OpenLossAnswer(models.Model):
     revision = models.ForeignKey(
         IncidentRevision, on_delete=models.PROTECT, related_name="open_loss_answers"

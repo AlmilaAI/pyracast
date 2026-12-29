@@ -22,6 +22,7 @@ PURGED = frozenset(
         "change_requests.IncidentChange",
         "change_requests.ProductionChangeItem",
         "incidents.IncidentRevision",
+        "incidents.IncidentAcknowledgement",
         "incidents.OpenLossAnswer",
         "incidents.OutageCandidate",
         "incidents.OutageCandidateEvidence",
