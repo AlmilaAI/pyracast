@@ -108,7 +108,7 @@
     "privacy": {
         "title": "Gizlilik ve aydınlatma",
         "intro": "Hangi kişisel verileri neden ve ne kadar süre sakladığımız, hangi sağlayıcıların bu verileri aldığı ve haklarınız. Bu sayfa 6698 sayılı KVKK m. 10 uyarınca aydınlatma metnimizdir.",
-        "updated": "2026-12-27",
+        "updated": "2026-12-29",
         "summaryTitle": "Kısaca",
         "summary": [
             "Hesap güvenliği, teklifler, faturalama ve destek için veri sorumlusu biziz. Çalışma alanındaki üyeler, dosyalar ve alıcı listeleri için şirketinizin veri işleyeniyiz.",
@@ -120,7 +120,7 @@
                 "id": "roles",
                 "title": "Veri sorumlusu ve roller",
                 "paragraphs": [
-                    "Hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, teklifler, faturalama ve firmalarla ilk iletişim için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
+                    "Ana sayfa gösterimi, hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, teklifler, faturalama ve firmalarla ilk iletişim için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
                     "Çalışma alanına kimlerin katılacağına, tahmin e-postalarını kimin alacağına ve hangi dosyaların yükleneceğine şirketiniz karar verir. Bu verileri şirketinizin talimatıyla veri işleyen olarak işleriz."
                 ],
                 "links": [
@@ -134,7 +134,7 @@
                 "id": "purposes",
                 "title": "Hangi verileri neden ve ne kadar süre işliyoruz?",
                 "paragraphs": [
-                    "Verileri kısmen otomatik yollarla, elektronik ortamda toplarız: formlar, Google veya Microsoft girişi, yöneticinizin eklediği kayıtlar, yüklenen dosyalar ve güvenlik kayıtları. Hesap açmak için e-posta adresi zorunludur. Üretim dosyalarına gereksiz kişisel veri eklemeyin. Yöntemimizi geliştirirken kişisel veri kullanmayız."
+                    "Verileri kısmen otomatik yollarla, elektronik ortamda toplarız: formlar, Google veya Microsoft girişi, yöneticinizin eklediği kayıtlar, yüklenen dosyalar, istek başlıkları ve güvenlik kayıtları. Hesap açmak için e-posta adresi zorunludur. Üretim dosyalarına gereksiz kişisel veri eklemeyin. Yöntemimizi geliştirirken kişisel veri kullanmayız."
                 ],
                 "table": {
                     "caption": "İşleme amaçları, veri türleri, hukuki sebepler ve olağan saklama süreleri",
@@ -174,6 +174,12 @@
                             "IP adresi, tarayıcı bilgisi, cihaz oturumları, hız sınırı önbelleği, anahtarlı e-posta özeti",
                             "Güvenli işletme meşru menfaatimiz ve yasal yükümlülük (KVKK m. 5/2-ç, f · GDPR m. 6/1-f)",
                             "Önbellek 24 saat, sistem kayıtları 30 gün, güvenlik kayıtları 1 yıl."
+                        ],
+                        [
+                            "Ana sayfada yerel gökyüzü",
+                            "Cloudflare'in IP adresinden türettiği yaklaşık şehir, koordinatlar ve saat dilimi (yoksa ülke kodu)",
+                            "Yalnızca ana sayfada yerel gökyüzünü ve güneş yolunu gösterme meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f). Şehri sayfadan değiştirebilirsiniz.",
+                            "Pyracast tarafından saklanmaz; yalnızca sayfa açılırken anlık kullanılır, profil çıkarma veya izleme yapılmaz."
                         ],
                         [
                             "Teklifler ve faturalama",
@@ -234,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Trafik yönlendirme ve güvenlik",
-                            "İnternet trafiği, IP adresi, istek başlıkları, ülke kodu",
+                            "Trafik yönlendirme, güvenlik ve ana sayfa için yaklaşık konum",
+                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke kodu, yaklaşık şehir, koordinatlar ve saat dilimi",
                             "ABD ve diğer ülkeler"
                         ],
                         [

@@ -108,7 +108,7 @@
     "privacy": {
         "title": "Privacy notice",
         "intro": "What personal data we hold, why and for how long, which providers receive them and how to exercise your rights. This page is our notice under Turkish Law 6698 (KVKK) Art. 10.",
-        "updated": "2026-12-27",
+        "updated": "2026-12-29",
         "summaryTitle": "In short",
         "summary": [
             "We act as data controller for account security, offers, billing and support, and as data processor for members, files and recipient lists in your workspace.",
@@ -120,7 +120,7 @@
                 "id": "roles",
                 "title": "Data controller and roles",
                 "paragraphs": [
-                    "For account creation, sign-in security, security logs, support visits, offers, billing and first contact with companies, the data controller is {name} ({address}, {country}, contact: {email}).",
+                    "For the home page, account creation, sign-in security, security logs, support visits, offers, billing and first contact with companies, the data controller is {name} ({address}, {country}, contact: {email}).",
                     "Your company decides who joins its workspace, who receives forecast emails and which files are uploaded. We process those data on your company's instructions as a processor."
                 ],
                 "links": [
@@ -134,7 +134,7 @@
                 "id": "purposes",
                 "title": "What data we process, why and for how long",
                 "paragraphs": [
-                    "We collect data electronically by partly automated means: forms, Google or Microsoft sign-in, entries added by your administrator, uploaded files and security logs. An email address is required for an account. Do not add unnecessary personal data to production files. We do not use personal data when improving our method."
+                    "We collect data electronically by partly automated means: forms, Google or Microsoft sign-in, entries added by your administrator, uploaded files, request headers and security logs. An email address is required for an account. Do not add unnecessary personal data to production files. We do not use personal data when improving our method."
                 ],
                 "table": {
                     "caption": "Processing purposes, data, legal bases and usual retention",
@@ -174,6 +174,12 @@
                             "IP address, browser details, device sessions, rate-limit cache, keyed email hash",
                             "Legitimate interest in safe operation and legal obligation (KVKK Art. 5(2)(ç), (f) · GDPR Art. 6(1)(f))",
                             "Cache 24 hours, system logs 30 days, security logs 1 year."
+                        ],
+                        [
+                            "Home page local sky",
+                            "Approximate city, coordinates and time zone derived by Cloudflare from the IP address (or country code as fallback)",
+                            "Legitimate interest in showing the matching local sky and sun path solely on the home page (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f)). You can change the city on the page.",
+                            "Not stored by Pyracast; used transiently while serving the page, with no profiling or tracking."
                         ],
                         [
                             "Offers and billing",
@@ -234,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Traffic routing and security",
-                            "Web traffic, IP address, request headers, country code",
+                            "Traffic routing, security and approximate location for the home page",
+                            "Web traffic, IP address, request headers; IP-derived country code, approximate city, coordinates and time zone",
                             "United States and other countries"
                         ],
                         [
