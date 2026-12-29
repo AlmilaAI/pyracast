@@ -8,6 +8,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
+from itertools import combinations
 from typing import Any, cast, overload
 from zoneinfo import ZoneInfo
 
@@ -19,7 +20,7 @@ from django.utils import timezone
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
 from pyracast.accounts.models import ServiceCursor
 from pyracast.background.deadlines import LEASE
-from pyracast.forecast_method.contract import DatedFacts, DayForecast
+from pyracast.forecast_method.contract import DatedFacts, DayForecast, Member
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
@@ -30,11 +31,13 @@ from pyracast.shared_correction.base_record import (
     cap_in_service,
     dc_in_service,
 )
+from pyracast.shared_correction.centre_base import MET_OFFICE, CentreModel
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
     DayAtIssue,
     DayMembers,
     DayPast,
+    NotLearntError,
     WithheldError,
     apply_day,
 )
@@ -97,8 +100,33 @@ def storage() -> Iterator[None]:
             cursor.execute(limits, previous)
 
 
+_CENTRE_MODELS = tuple(cast(Member, model) for model in CentreModel)
+
+
 def members_key(members: DayMembers) -> bytes:
     return sha256(repr(members).encode()).digest()
+
+
+def candidate_members_keys(prepared: PreparedCall, day: date) -> tuple[bytes, ...]:
+    """Every `members_key` a kept past for `day` can match given `prepared.runs`.
+
+    Ordinary members follow `prepared.runs`; centre participation also depends on historical IFS
+    levels inside the kept past, so all centre subsets (with Met Office replacing GFS) stay open.
+    """
+    present = {run.member for run in prepared.runs if run.day == day}
+    ordinary = tuple(member for member in Member if member in present)
+    if not ordinary:
+        return ()
+    keys: list[bytes] = []
+    for count in range(len(_CENTRE_MODELS) + 1):
+        for centres in combinations(_CENTRE_MODELS, count):
+            kept_ordinary = (
+                tuple(member for member in ordinary if member is not Member.GFS)
+                if MET_OFFICE in centres
+                else ordinary
+            )
+            keys.append(members_key(DayMembers(ordinary, (*kept_ordinary, *centres))))
+    return tuple(keys)
 
 
 def _key(row: KeptPast, tenant: int) -> bytes:
@@ -459,28 +487,44 @@ class Candidate:
             )
 
     def applied(self, prepared: PreparedCall) -> tuple[Calculation, DayForecast] | None:
+        allowed_keys = candidate_members_keys(prepared, self.source.day)
         with storage():
             choices = self.rows().filter(prepared_at__isnull=False)
             # The preparation begins with the weather models that a day normally has.
-            rows = list(
-                choices.filter(
-                    build=BUILD, inputs=self.fingerprint.past, selection=self.selection
-                ).order_by("prepared_at")
+            rows = (
+                list(
+                    choices.filter(
+                        build=BUILD,
+                        inputs=self.fingerprint.past,
+                        selection=self.selection,
+                        members__in=allowed_keys,
+                    ).order_by("prepared_at")
+                )
+                if allowed_keys
+                else []
             )
             if not rows:
-                self.reason = self._why_none(choices)
+                self.reason = self._why_none(choices, has_target_runs=bool(allowed_keys))
         for row in rows:
             try:
                 return self._apply(row, prepared)
+            except NotLearntError as error:
+                self.reason = str(error)
+                return None
             except (WithheldError, past_codec.DamagedPastError) as error:
                 self.reason = str(error)
         return None
 
-    def _why_none(self, choices: QuerySet[KeptPast]) -> str:
-        newest = choices.order_by("-prepared_at").values_list("build", "inputs").first()
-        if newest is None:
+    def _why_none(self, choices: QuerySet[KeptPast], *, has_target_runs: bool) -> str:
+        rows = list(choices.order_by("-prepared_at").values_list("build", "inputs", "selection"))
+        if not rows:
             return "missing"
-        build, inputs = newest
+        if any(
+            build == BUILD and inputs == self.fingerprint.past and selection == self.selection
+            for build, inputs, selection in rows
+        ):
+            return "different_weather_models" if has_target_runs else "no_target_weather"
+        build, inputs, _ = rows[0]
         if build != BUILD:
             return "build"
         return "inputs" if inputs != self.fingerprint.past else "selection"
@@ -517,8 +561,6 @@ class Candidate:
             old,
             day != after,
         )
-        if not weather.runs:
-            raise WithheldError("no_target_weather")
         result = apply_day(
             past, weather, *prepared.plant_for(day), panel_dc=prepared.panel_dc_for(day)
         )
