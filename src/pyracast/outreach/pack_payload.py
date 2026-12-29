@@ -1,7 +1,7 @@
 """Canonical versioned JSON payloads for Evidence Pack, Trial Pack, and Refusals."""
 
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypedDict
 
 from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_LABELS,
@@ -30,18 +30,75 @@ from pyracast.outreach.pack_types import (
 )
 
 
-def _dec(value: Decimal | None, quantum: Decimal = THREE_DECIMALS) -> str | None:
-    if value is None:
-        return None
+class SettlementCalendarPayload(TypedDict):
+    production_month: str
+    preliminary_due: str
+    final_due: str
+    review_on: str
+
+
+class DayRankingPayload(TypedDict):
+    day: str
+    hours: int
+    actual_mwh: str
+    plan_total_error_mwh: str | None
+    forecast_total_error_mwh: str
+    lead_mwh: str | None
+    plan_mae_mwh: str | None
+    forecast_mae_mwh: str
+
+
+class HourRankingPayload(TypedDict):
+    day: str
+    start: str
+    actual_mwh: str
+    plan_mwh: str | None
+    forecast_mwh: str
+    plan_error_mwh: str | None
+    forecast_error_mwh: str
+
+
+def format_decimal(value: Decimal, quantum: Decimal = THREE_DECIMALS) -> str:
     return f"{round_decimal(value, quantum)}"
 
 
-def _settlement_dict(cal: SettlementCalendar) -> dict[str, str]:
+def format_optional_decimal(value: Decimal | None, quantum: Decimal = THREE_DECIMALS) -> str | None:
+    if value is None:
+        return None
+    return format_decimal(value, quantum)
+
+
+def settlement_calendar_dict(cal: SettlementCalendar) -> SettlementCalendarPayload:
     return {
         "production_month": f"{cal.production_month:%Y-%m}",
         "preliminary_due": cal.preliminary_due.isoformat(),
         "final_due": cal.final_due.isoformat(),
         "review_on": cal.review_on.isoformat(),
+    }
+
+
+def day_ranking_row_dict(row: DayRankingRow) -> DayRankingPayload:
+    return {
+        "day": row.day.isoformat(),
+        "hours": row.hours,
+        "actual_mwh": format_decimal(row.actual_mwh),
+        "plan_total_error_mwh": format_optional_decimal(row.plan_total_error_mwh),
+        "forecast_total_error_mwh": format_decimal(row.forecast_total_error_mwh),
+        "lead_mwh": format_optional_decimal(row.lead_mwh),
+        "plan_mae_mwh": format_optional_decimal(row.plan_mae_mwh),
+        "forecast_mae_mwh": format_decimal(row.forecast_mae_mwh),
+    }
+
+
+def hour_ranking_row_dict(row: HourRankingRow) -> HourRankingPayload:
+    return {
+        "day": row.day.isoformat(),
+        "start": row.start.isoformat(),
+        "actual_mwh": format_decimal(row.actual_mwh),
+        "plan_mwh": format_optional_decimal(row.plan_mwh),
+        "forecast_mwh": format_decimal(row.forecast_mwh),
+        "plan_error_mwh": format_optional_decimal(row.plan_error_mwh),
+        "forecast_error_mwh": format_decimal(row.forecast_error_mwh),
     }
 
 
@@ -73,23 +130,23 @@ def _costs_dict(costs: CostSummary) -> dict[str, Any]:
         "unpriced_by_reason": dict(costs.unpriced_by_reason),
         "forecast": (
             {
-                "imbalance_tl": _dec(costs.forecast.imbalance_tl, TWO_DECIMALS),
-                "kupst_tl": _dec(costs.forecast.kupst_tl, TWO_DECIMALS),
-                "total_tl": _dec(costs.forecast.total_tl, TWO_DECIMALS),
+                "imbalance_tl": format_optional_decimal(costs.forecast.imbalance_tl, TWO_DECIMALS),
+                "kupst_tl": format_optional_decimal(costs.forecast.kupst_tl, TWO_DECIMALS),
+                "total_tl": format_optional_decimal(costs.forecast.total_tl, TWO_DECIMALS),
             }
             if costs.forecast is not None
             else None
         ),
         "plan": (
             {
-                "imbalance_tl": _dec(costs.plan.imbalance_tl, TWO_DECIMALS),
-                "kupst_tl": _dec(costs.plan.kupst_tl, TWO_DECIMALS),
-                "total_tl": _dec(costs.plan.total_tl, TWO_DECIMALS),
+                "imbalance_tl": format_optional_decimal(costs.plan.imbalance_tl, TWO_DECIMALS),
+                "kupst_tl": format_optional_decimal(costs.plan.kupst_tl, TWO_DECIMALS),
+                "total_tl": format_optional_decimal(costs.plan.total_tl, TWO_DECIMALS),
             }
             if costs.plan is not None
             else None
         ),
-        "delta_tl": _dec(costs.delta_tl, TWO_DECIMALS),
+        "delta_tl": format_optional_decimal(costs.delta_tl, TWO_DECIMALS),
         "any_rate_not_final": costs.any_rate_not_final,
         "non_final_year": costs.non_final_year,
         "quarter_hour_unsupported": costs.quarter_hour_unsupported,
@@ -98,31 +155,6 @@ def _costs_dict(costs: CostSummary) -> dict[str, Any]:
         "non_final_note": non_final_rate_note(costs.non_final_year)
         if costs.any_rate_not_final
         else None,
-    }
-
-
-def _day_row_dict(row: DayRankingRow) -> dict[str, Any]:
-    return {
-        "day": row.day.isoformat(),
-        "hours": row.hours,
-        "actual_mwh": _dec(row.actual_mwh),
-        "plan_total_error_mwh": _dec(row.plan_total_error_mwh),
-        "forecast_total_error_mwh": _dec(row.forecast_total_error_mwh),
-        "lead_mwh": _dec(row.lead_mwh),
-        "plan_mae_mwh": _dec(row.plan_mae_mwh),
-        "forecast_mae_mwh": _dec(row.forecast_mae_mwh),
-    }
-
-
-def _hour_row_dict(row: HourRankingRow) -> dict[str, Any]:
-    return {
-        "day": row.day.isoformat(),
-        "start": row.start.isoformat(),
-        "actual_mwh": _dec(row.actual_mwh),
-        "plan_mwh": _dec(row.plan_mwh),
-        "forecast_mwh": _dec(row.forecast_mwh),
-        "plan_error_mwh": _dec(row.plan_error_mwh),
-        "forecast_error_mwh": _dec(row.forecast_error_mwh),
     }
 
 
@@ -184,17 +216,17 @@ def evidence_pack_payload(pack: EvidencePack) -> dict[str, Any]:
             "left_out_counts": dict(pack.coverage.left_out_counts),
         },
         "metrics": {
-            "forecast_mae_mwh": _dec(pack.forecast_mae_mwh),
-            "kgup_mae_mwh": _dec(pack.kgup_mae_mwh),
-            "mae_lead_mwh": _dec(pack.mae_lead_mwh),
+            "forecast_mae_mwh": format_optional_decimal(pack.forecast_mae_mwh),
+            "kgup_mae_mwh": format_optional_decimal(pack.kgup_mae_mwh),
+            "mae_lead_mwh": format_optional_decimal(pack.mae_lead_mwh),
             "verdict": pack.verdict_code,
-            "strongest_days": [_day_row_dict(row) for row in pack.strongest_days],
-            "worst_days": [_day_row_dict(row) for row in pack.worst_days],
-            "worst_hours": [_hour_row_dict(row) for row in pack.worst_hours],
+            "strongest_days": [day_ranking_row_dict(row) for row in pack.strongest_days],
+            "worst_days": [day_ranking_row_dict(row) for row in pack.worst_days],
+            "worst_hours": [hour_ranking_row_dict(row) for row in pack.worst_hours],
         },
         "costs": _costs_dict(pack.costs),
         "review": {
-            **_settlement_dict(pack.settlement),
+            **settlement_calendar_dict(pack.settlement),
             "cutoff_caveat": CUTOFF_CAVEAT,
             "meter_caveat": PROVISIONAL_VS_SETTLED_NOTE,
         },
@@ -238,24 +270,26 @@ def trial_pack_payload(pack: TrialPack) -> dict[str, Any]:
             "coverage_percent": str(tr.coverage_percent),
         },
         "metrics": {
-            "forecast_mae_mwh": _dec(tr.forecast_mae_mwh),
+            "forecast_mae_mwh": format_optional_decimal(tr.forecast_mae_mwh),
             "paired_plan_hours": tr.paired_plan_hours,
-            "paired_forecast_mae_mwh": _dec(tr.paired_forecast_mae_mwh),
-            "kgup_mae_mwh": _dec(tr.kgup_mae_mwh),
-            "worst_day": _day_row_dict(tr.worst_day) if tr.worst_day is not None else None,
+            "paired_forecast_mae_mwh": format_optional_decimal(tr.paired_forecast_mae_mwh),
+            "kgup_mae_mwh": format_optional_decimal(tr.kgup_mae_mwh),
+            "worst_day": day_ranking_row_dict(tr.worst_day) if tr.worst_day is not None else None,
             "breakeven": {
-                "annual_price_tl": _dec(be.annual_price_tl, TWO_DECIMALS),
+                "annual_price_tl": format_optional_decimal(be.annual_price_tl, TWO_DECIMALS),
                 "vat_included": be.vat_included,
-                "capacity_ac_mw": _dec(be.capacity_ac_mw),
-                "capacity_dc_mw": _dec(be.capacity_dc_mw),
+                "capacity_ac_mw": format_optional_decimal(be.capacity_ac_mw),
+                "capacity_dc_mw": format_optional_decimal(be.capacity_dc_mw),
                 "capacity_source": be.capacity_source,
                 "energy_source": be.energy_source.value,
                 "energy_source_label": ANNUAL_ENERGY_LABELS[be.energy_source],
-                "annual_energy_mwh": _dec(be.annual_energy_mwh),
-                "breakeven_tl_per_mwh": _dec(be.breakeven_tl_per_mwh, TWO_DECIMALS),
+                "annual_energy_mwh": format_optional_decimal(be.annual_energy_mwh),
+                "breakeven_tl_per_mwh": format_optional_decimal(
+                    be.breakeven_tl_per_mwh, TWO_DECIMALS
+                ),
                 "energy_period_label": be.energy_period_label,
                 "measured_days": be.measured_days,
-                "yield_mwh_per_mw": _dec(be.yield_mwh_per_mw, TWO_DECIMALS),
+                "yield_mwh_per_mw": format_optional_decimal(be.yield_mwh_per_mw, TWO_DECIMALS),
                 "yield_basis": be.yield_basis,
                 "yield_source": be.yield_source,
                 "non_binding_note": NON_BINDING_PRICE_NOTE,
@@ -263,7 +297,7 @@ def trial_pack_payload(pack: TrialPack) -> dict[str, Any]:
         },
         "costs": _costs_dict(pack.costs),
         "review": {
-            **_settlement_dict(pack.settlement),
+            **settlement_calendar_dict(pack.settlement),
             "is_review_day_reached": pack.is_review_day_reached,
             "protocol_note": settlement_review_sentence(pack.settlement.review_on),
             "cutoff_caveat": CUTOFF_CAVEAT,
