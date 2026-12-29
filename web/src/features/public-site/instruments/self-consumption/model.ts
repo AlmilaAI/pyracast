@@ -410,7 +410,7 @@ export function formatKwTr(value: number | null): string {
 export function formatTiedStartsTr(starts: readonly number[]): string {
     if (starts.length <= 1) return "";
     if (starts.length === 2) {
-        return `${formatHour(starts[0]!)} ve ${formatHour(starts[1]!)}`;
+        return `${formatHour(starts[0]!)} ve ${formatHour(starts[1]!)} başlangıçları`;
     }
     const ranges: string[] = [];
     let runStart = starts[0]!;

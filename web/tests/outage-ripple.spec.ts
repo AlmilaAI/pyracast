@@ -433,6 +433,26 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
         () => document.documentElement.scrollWidth <= window.innerWidth,
     );
     expect(desktopOverflow).toBe(true);
+
+    // SVG MW unit header sits clearly above the 40 tick without touching or clipping top bound
+    const desktopMwGap = await page.evaluate(() => {
+        const svg = document.querySelector("#ariza-etkisi svg");
+        if (!svg) return null;
+        const svgBox = svg.getBoundingClientRect();
+        const texts = [...svg.querySelectorAll("text")];
+        const unit = texts.find((el) => el.textContent?.trim() === "MW");
+        const topTick = texts.find((el) => el.textContent?.trim() === "40");
+        if (!unit || !topTick) return null;
+        const uBox = unit.getBoundingClientRect();
+        const tBox = topTick.getBoundingClientRect();
+        return {
+            topMargin: uBox.top - svgBox.top,
+            gap: tBox.top - uBox.bottom,
+        };
+    });
+    expect(desktopMwGap).not.toBeNull();
+    expect(desktopMwGap!.topMargin).toBeGreaterThanOrEqual(0);
+    expect(desktopMwGap!.gap).toBeGreaterThanOrEqual(2);
 });
 
 test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
@@ -601,7 +621,25 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
         await page.keyboard.press("ArrowRight");
         await expect(delaySlider).toHaveValue(String(afterSwipe + 1));
 
-        // Zero axe violations at 390x844
+        // Zero axe violations at 390x844 and MW unit header keeps clean gap above 40 tick
+        const mobileMwGap = await page.evaluate(() => {
+            const svg = document.querySelector("#ariza-etkisi svg");
+            if (!svg) return null;
+            const svgBox = svg.getBoundingClientRect();
+            const texts = [...svg.querySelectorAll("text")];
+            const unit = texts.find((el) => el.textContent?.trim() === "MW");
+            const topTick = texts.find((el) => el.textContent?.trim() === "40");
+            if (!unit || !topTick) return null;
+            const uBox = unit.getBoundingClientRect();
+            const tBox = topTick.getBoundingClientRect();
+            return {
+                topMargin: uBox.top - svgBox.top,
+                gap: tBox.top - uBox.bottom,
+            };
+        });
+        expect(mobileMwGap).not.toBeNull();
+        expect(mobileMwGap!.topMargin).toBeGreaterThanOrEqual(0);
+        expect(mobileMwGap!.gap).toBeGreaterThanOrEqual(1);
         expect(await accessibilityViolations(page)).toEqual([]);
     });
 });

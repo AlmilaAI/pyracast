@@ -53,10 +53,10 @@ function useClientEnabled(): boolean {
 }
 
 const SVG_W = 640;
-const SVG_H = 216;
+const SVG_H = 228;
 const PAD_L = 42;
 const PAD_R = 16;
-const PAD_T = 18;
+const PAD_T = 30;
 const PAD_B = 30;
 const PLOT_H = SVG_H - PAD_T - PAD_B;
 const DAY_START_MIN = DAYLIGHT_HOURS[0] * 60; // 06:00 (360)
@@ -121,7 +121,7 @@ const StaticCurveGrid = memo(function StaticCurveGrid() {
             })}
             <text
                 x={PAD_L - 8}
-                y={PAD_T - 6}
+                y={PAD_T - 16}
                 textAnchor="end"
                 className={styles.axisUnit}
             >

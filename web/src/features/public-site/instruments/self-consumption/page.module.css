@@ -6,6 +6,12 @@
     overflow-wrap: anywhere;
 }
 
+.page sub {
+    font-size: 0.72em;
+    line-height: 0;
+    vertical-align: -0.22em;
+}
+
 .topBar {
     position: relative;
     z-index: 2;
@@ -378,7 +384,7 @@
 
 .svgFrame {
     width: 100%;
-    aspect-ratio: 440 / 210;
+    aspect-ratio: 440 / 220;
 }
 
 .svg {
