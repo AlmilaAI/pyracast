@@ -1,82 +1,66 @@
 # Platform console
 
-The Django console under `/admin/` (`src/pyracast/platform_admin`) lets platform administrators
-review plants and workspaces, change settings and read records.
+The Django console under `/admin/` lets platform administrators review plants and workspaces,
+manage settings, inspect delivery health and send outreach.
 
-## Entering the console
-- Only an active staff superuser with a live second factor enters, checked on every request
-  ([proof windows](../ARCHITECTURE.md#authentication-and-sessions)).
-- Mount every view through `pyracast.platform_admin.site.PlatformAdminSite`, which checks the proof
-  (`src/pyracast/accounts/console_proof.py`); operations recheck role, not factor.
-- The window runs from the proof, not from use, and ends early when its passkey is removed or a
-  credential changes in another session. A form sent later asks for the passkey at the button and goes on.
-- No sign-in form exists; the admin flag in `src/pyracast/api/session.py` must match this gate, or
-  `/admin/` and `/app/` redirect to each other.
+## Where
 
-## Market collection
-- It shows official unit collections and shared meter feeds with their state and incidents; plant schedules show active capacity refusals.
-- Stop, Reopen and Check again are logged under the public identity and unavailable during support visits.
-  Stop and Reopen need a reason and the displayed version; Stop needs zero active subscriptions and deletes nothing.
-- Rechecking a stopped unit keeps daily collection stopped; returning subscribers reopen it.
+- `src/pyracast/platform_admin/` — `site.py` (`PlatformAdminSite`), `records.py` (read-only
+  models), `first_page.py`, `health.py`, `operations_page.py`, `plant_review.py`,
+  `market_collection.py`, `market_rules.py`, `grid_review.py`, `weather_withdrawal.py`,
+  `layout_views.py`, `trial_setup_views.py`, `sales_packs.py`, `outreach.py`.
+- `src/pyracast/accounts/console_proof.py` — recent second-factor console proof window.
 
-## Records and pages
-- Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
-  issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
-  factors and sessions stay excluded.
-- Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
-- Overview, plant list and Operations read [health report](delivery-health-check.md) via
-  `src/pyracast/platform_admin/health.py` without external calls: live summaries show
-  unresolved warnings; Operations separates diagnostics, outcomes and internal warnings; leases
-  and stopped scopes stay in owning lists.
-- Operations, or a plant's own page, [renews](retrospective-values.md) past days that an earlier method
-  forecast (`src/pyracast/platform_admin/forecast_renewal.py`).
-- Plant lists lead with mailed plants, then those a customer can open
-  (`src/pyracast/regions/customer_order.py`).
-- Overview (`src/pyracast/platform_admin/first_page.py`): today's customer emails,
-  [what waits for us](company-offers.md), faults by plant name, and what ends by itself, dated only by a
-  measured pace.
-- A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
-  accepted offer covering later days refuses the end. It leads to the page of its last forecast email
-  (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
-- An approved plant of an internal workspace can be
-  [emptied](plant-trash-and-restore.md#emptying-a-test-plant).
-- Emails writes one email per company with chosen recipients in To, Cc and Bcc: a text, a plant's
-  hourly error beside its first KGÜP ([email-transport](email-transport.md#emails-to-companies)) or an
-  [offer](company-offers.md) to one company. Several companies get one email each: their plant's comparison,
-  sent only after each was opened, or one text naming no customer.
-- "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first.
+## How it works
 
-## Weather grid review
-- `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
-  first hour starts the window and run time is unknown.
-- A changed height stays open until a platform administrator records a reason for that exact pair; a cell
-  that only moved asks for none. Disposition, actor and time are permanent. A support visit closes these pages to its operator.
-- `pyracast inspect_weather_grid_changes --json` reads transitions.
+1. Only an active staff superuser with a live second factor enters; every view mounts through
+   `pyracast.platform_admin.site.PlatformAdminSite`, which enforces `console_proof.py` on all
+   console views except its explicit proof and passkey enrolment routes
+   ([proof windows](../ARCHITECTURE.md#authentication-and-sessions)). No sign-in form exists.
+2. Overview (`first_page.py`), plant lists (`src/pyracast/regions/customer_order.py`) and
+   Operations read [delivery health](delivery-health-check.md) via `health.py` without external
+   calls.
+3. Operators manage market collection, plant approval/EIC checks
+   ([plant-onboarding-and-approval.md](plant-onboarding-and-approval.md)), layout declarations
+   (`layout_views.py`), weather withdrawals (`weather_withdrawal.py`), weather-grid height
+   reviews (`/admin/weather-grid/`), market rules (`market_rules.py`), retrospective renewals
+   ([retrospective-values.md](retrospective-values.md)), trial setup (`trial_setup_views.py`),
+   Verified Evidence / CFO Trial Approval Packs (`sales_packs.py`) and outreach/offers
+   ([email-transport.md](email-transport.md), [company-offers.md](company-offers.md)).
 
-## Changing settings and workspaces
-- Outside support visits, confirmed operators toggle workspaces between ordinary and internal
-  (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
-- Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
-  (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
-- Location review shows a move's weather calls; an internal plant buys none.
-  Settings retries [earlier history](weather-extensions.md).
-- Workspace, account, incident and point actions write admin history. Settings
-  takes verified terms, opening balances or exposure estimates and resolves incidents with dated
-  evidence; stale forms never clear new refusals. Plant changes leave [audit events](audit-trail.md).
-- Only platform administrators may confirm a plant code failing just its check character; history records
-  it. The console handles that confirmation, lookup
-  retries, disconnects and held-code removal for any plant; resolving review reasons, picking ambiguous
-  candidates, rechecking held codes (retiring open proposals for other codes) and rechecking enabled codes
-  (blocked by open non-platform proposals for another code; platform proposals retire) require a current
-  approved configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant
-  use an editing support visit ([support-visit](support-visit.md)).
-- Of a plant that nobody outside Pyracast sees, we ask neither what its plan measures nor, when files feed
-  it, for an EPİAŞ connection. The plan counts as net export, stored without a person, until somebody sees the
-  plant or a person answers.
-- Production data shows paused settlement reads, contradictions and only this plant's connection. A registration in review names another
-  workspace running its code only while nobody outside Pyracast sees it.
-  “Reconnection pending” means a restored plant's connection awaits checks. Outside support visits, verify pairs
-  against both directories; mismatches refresh choices and keep the hold. After workspace code removal, verification closes the hold without
-  reconnecting only if current revision evidence matches
-  ([plant-onboarding-and-approval](plant-onboarding-and-approval.md),
-  [plant-trash-and-restore](plant-trash-and-restore.md)).
+## Must hold
+
+- **Gate parity:** the admin flag in `src/pyracast/api/session.py` must match the console gate,
+  or `/admin/` and `/app/` redirect loop. Console proof runs from proof time (not last use),
+  ends early if its passkey is removed or a credential changes elsewhere, and re-prompts inline
+  on expired form submit.
+- **Read-only records and exclusions:** `records.py` exposes metadata only (never forecast or
+  meter values) and excludes accounts, addresses, second factors, sessions and
+  `PortfolioFeedToken`. Times render in Türkiye time; weather grid, runs and account stay in
+  labelled UTC.
+- **Support-visit blocks:** live [support visits](support-visit.md) block console controls for
+  market collection, plant connection/reconnection, weather authority and grid review, market
+  rules, workspace designation, trial roles/adoption, outreach and call records in every
+  session of that operator.
+- **Operational guards:**
+  - Market-collection Stop and Reopen both require an operator, a valid reason and the
+    displayed version; Stop additionally requires zero active subscriptions and deletes
+    nothing. Rechecking a stopped unit keeps daily collection stopped until a subscriber
+    returns.
+  - Turning a plant's [forecast delivery](forecast-email.md#settings) off takes effect at
+    midnight — except during a [restore hold](host-supervision-and-alerting.md#backups), when
+    it applies immediately — and is refused while an accepted offer covers later days; turning
+    it on is immediate. Internal workspaces use spare capacity, stay off ordinary alarms, buy
+    no weather on moves and may have approved plants [emptied](plant-trash-and-restore.md).
+  - Sales packs (`sales_packs.py`) serve HTML/XLSX/JSON with `Cache-Control: private, no-store`
+    and return 422 when prerequisites are missing.
+  - Weather-grid height changes require a permanent disposition (actor, time, reason) for that
+    exact pair; cell moves without height change do not.
+  - Only console operators may confirm an EIC failing solely its check character; stale forms
+    never clear new refusals. Unseen internal plants default to net-export without asking.
+  - Workspace, account, incident and point changes write admin history; plant changes write
+    [audit events](audit-trail.md).
+
+## Check
+
+`pyracast inspect_weather_grid_changes --json` lists weather-grid transitions.

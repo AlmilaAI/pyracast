@@ -1,50 +1,55 @@
 # Full stops
 
-Asks a person about hours in which the whole plant stood in daylight and nobody recorded it. Code:
-`src/pyracast/outage_engine/stops.py`, `src/pyracast/method_forecasts/stop_judgement_runtime.py`,
-`src/pyracast/incidents/stop_decisions.py`. No other rule looks for stops.
+Detecting unrecorded whole-plant daylight standstills from meter readings and satellite
+irradiance, prompting users, and excluding proven stops or false zeros from forecast training.
 
-- A stop is proven by the meter and by satellites, never by forecast weather: mean power not above the
-  producing limit (`produced` in `src/pyracast/plants/standing.py`) while every satellite product present sees
-  the light the rule asks for. It then reaches over dimmer hours beside it, and over a night when the next
-  morning stands too. A missing reading proves nothing and ends the stop within its day.
-- New, imported, corrected or withdrawn readings mark the plant in the transaction that stores them, with the first
-  moment they change; so does a corrected location, and a changed capacity, battery or second source behind
-  the meter once stops were decided. The `judge_stops` job judges whole past days from there and clears the mark; today waits for its
-  end. Until then the questions about later hours are neither shown nor mailed. A refused weather request is
-  repeated later, with every day missed meanwhile. Morning forecasts go first.
-- A new configuration of a plant starts without the market's readings. The judgement waits until the days that
-  an earlier one held are copied to it, but not for a day the feed tried in vain or, while it is paused, never
-  queued. A stop whose hours no reading covers, as while the market is disconnected, stays as it was decided;
-  connecting the same meter again has all stops judged again.
-- The light of a weather point is one row for each UTC day, shared by its plants and kept 150 days, with its
-  request; a value that is impossible or silent is null. Days are fetched once, and again only while a
-  satellite may still deliver one of the last three. The service refuses a request that names an hour after
-  the present UTC day, so only passed hours are asked for and the rest is null. Older stops cannot be judged.
-- Every stop gets one `StopDecision` with its reason and the rule's version, listed in the console. A stop
-  is not asked about when a record, even cancelled, or a plan not cancelled covers it, a person refused it,
-  a battery or second source feeds the meter, or the price explains it: zero or less for most of its proven
-  hours, at a plant recorded as paid the market price on each day it stood (`paid_market_price`). A plant at a
-  fixed price, unlicensed or with its scheme not recorded has no known reason to stand, so it is asked.
-- Ask only while the last standing interval ended less than seven elapsed days ago, matching the
-  [nightly refresh](epias-collection.md). An import, correction or new judgement starts no new clock.
-  A long stop stays current with fresh evidence. Silence proves neither continuation nor return.
-  Older stops keep their proof without a new question, regardless of size.
-- The dispatcher retires pending questions at expiry, even without new readings. Reads and reviews
-  enforce the same cutoff while a plant is busy. A recovered stop at a plant nobody outside Pyracast
-  sees can reopen on visibility only within that period. Retirement leaves the judgement and the
-  readings used by forecasts and scores intact.
-- Forecast links to the latest pending stop and Comparison to one overlapping the displayed hours.
-  The card in [Outages](outage-management.md) records nothing. Later readings can move or withdraw
-  it until answered. An answered question stays as asked and later hours can raise another one.
-- The answer `The plant was running` (stored as a refusal) means that the readings are missing or wrong. It
-  holds for the whole run of zeros, over dim and silent days, until production returns: nobody is asked
-  about the run again, [the forecast](../FORECAST_METHOD.md) learns from none of its zeros and no error
-  figure counts them (`src/pyracast/plants/false_zeros.py`). Meanwhile
-  the plant is among the [steps waiting for us](delivery-health-check.md). A recorded outage outweighs it.
-- The card offers undo for seven plant days from the answer, even if the stop has since expired.
-  Undo never reopens an expired question. Both actions request recomputation of forecasts and past
-  days, as recording an outage does.
-- The hours of every other proven stop are left out of what the forecast learns from once the plant
-  produces again, whatever its reason, unless a battery or second source feeds the meter.
-- The one regular daily email asks about a plant that stood until yesterday's dusk; an update never does.
+## Where
+
+- `src/pyracast/outage_engine/stops.py` — stop detection rule and version.
+- `src/pyracast/method_forecasts/stop_judgement_runtime.py`, `stop_light.py` — `judge_stops`
+  execution and shared UTC-day satellite light cache.
+- `src/pyracast/orchestration/kinds.py` — `STOP_JUDGEMENT` job definition.
+- `src/pyracast/incidents/stop_decisions.py` — `StopDecision` storage, expiry and undo.
+- `src/pyracast/plants/standing.py`, `false_zeros.py` — `produced` threshold and false-zero
+  exclusion.
+- `src/pyracast/retention.py` — satellite light row retention.
+
+## How it works
+
+1. New, imported, corrected or withdrawn readings (and corrected locations or post-judgement
+   capacity/battery/second-source changes) mark the plant in the write transaction from the
+   earliest changed timestamp.
+2. `judge_stops` judges completed past days from the mark (today waits for day-end; morning
+   forecasts take priority) using meter mean power at or below `standing.produced` while every
+   present satellite product confirms sufficient daylight, extending across adjacent dimmer
+   hours and across a night when the next morning also stands. Missing readings prove nothing
+   and break a stop within its day.
+3. Satellite light (`stop_light.py`) stores one shared row per weather point and UTC day
+   (retained per `retention.py`), re-fetching only within the recent-delivery window and never
+   querying future hours.
+4. Each proven stop writes one versioned `StopDecision`. Qualifying recent stops surface on
+   Forecast, Comparison, [Outages](outage-management.md) and the regular daily email (if
+   standing through yesterday's dusk; update emails never ask).
+
+## Must hold
+
+- **Meter + satellite only:** stops are never inferred from forecast weather.
+- **When no question is asked:** skip if covered by any outage record (even cancelled) or
+  uncancelled plan, previously refused, behind a shared meter (battery or second source), or
+  explained by zero/negative prices across most proven hours on a `paid_market_price` day.
+  Fixed-price, unlicensed or unrecorded-scheme plants have no price reason to stand and are
+  asked.
+- **Non-resetting expiry:** questions ask only while the last standing interval ended within
+  the recency window matching the nightly meter refresh ([epias-collection.md](epias-collection.md)).
+  Imports, edits or re-judgements never reset that clock; the dispatcher retires expired
+  questions even without new readings, and undo (available for its bounded window) never
+  reopens an expired question.
+- **False zeros vs real stops:** answering "The plant was running" stores a refusal covering
+  the entire zero run (across dim/silent days) until production returns: no re-asking,
+  excluded from [forecast training](../FORECAST_METHOD.md) and error scoring
+  (`false_zeros.py`), and surfaced under [delivery health](delivery-health-check.md). A
+  recorded outage outweighs it. Every other proven stop leaves training once production
+  resumes (except shared-meter plants). Both answering and undo trigger forecast and past-day
+  recomputation.
+- **Configuration switches:** judgement waits for prior meter history copy (excluding failed
+  or paused days); disconnecting leaves unbacked decisions intact, reconnecting re-judges all.

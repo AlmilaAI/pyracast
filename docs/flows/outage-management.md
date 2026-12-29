@@ -1,66 +1,61 @@
 # Outages
 
-Record and review outages in `src/pyracast/incidents/`. See [stop detection](full-stops.md).
+Recording, reviewing, meter-reconciling and desk-acknowledging plant outages and export
+limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
 
-- Choose full outage, inverter stations out (within the station count), panels out (remaining power
-  entered in `dc_power`, stored in MWp), grid limit or unknown effect. The reason names untitled
-  outages and follows the effect until explicitly chosen.
-- Half-open periods begin no earlier than production start. Partial outages may overlap anything.
-  Full and unknown-effect outages may overlap only between planned and observed records.
-- Only net-export plants can record the [confirmed maximum left](../MARKET.md#a-temporary-export-limit)
-  in nonnegative AC MW. Choose grid for dispatch, fault or maintenance for technical limits.
-  A zero limit explains zero readings after repair. A positive limit does not. Only a person
-  can correct or lift a running limit, which may remain open indefinitely.
-- Select an end date and hour, a whole plant day in one press, or an unknown end for an ongoing
-  outage or limit. Nothing is preselected. Forecast uses the recorded end.
-- Starts up to 14 days ahead require an end and known effect. Future times use whole plant
-  hours, ending within a year. `stated_as_estimate` distinguishes running outages' estimated
-  ends from advance plans by recording time.
-- A full outage stated before its end is `planned`. Once an hour passes, it leaves the forecast when the plant
-  averaged above 2 % of that day's AC capacity (`standing.py`); such an hour is scored against the forecast
-  without it. The platform notice (`incidents/dbp_notice.py`) ignores this flag (its “Planlı” means entered before
-  it began).
-- The form collects missing station counts and, without station sizes, missing total inverter
-  power. `with_stated_stations` saves these atomically from that capacity row's first day,
-  preserving earlier days without station losses. Mark occupied stations for reuse only in
-  earlier periods or future jobs.
-- Mail, Forecast and Outages ask about a stated end that day and the next. Silence confirms it.
-  Skip advance full-stop plans, stations still held elsewhere and plants that remained stopped.
-- Capacity in service loses the panels behind each station out by its inverter-power share (else
-  equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep
-  records within the row's stations and panels. Training per effect:
-  [conventions](../FORECAST_METHOD.md#conventions); forecast:
-  [a part of the plant out](../FORECAST_METHOD.md#a-part-of-the-plant-out).
-- The meter moves the end of a full outage both ways, right after either changes and daily
-  (`src/pyracast/method_forecasts/open_stop_runtime.py`). Two consecutive daylight producing hours end one
-  without an end, or before its estimated end, at the first of them. After a stated end that has come, two
-  zero hours (or one repeated value below 0.5 % of AC capacity) reopen it, within seven days, and
-  screens and mail say so; not under a sun below 15 degrees, where healthy plants read two such hours on 4 % of
-  winter days (higher up on 0.4 %), nor where another outage explains them. A gap, invalid values, values corrected
-  to production, and shared meters (battery or other source) prove nothing; a stop for the price is never reopened.
-  What a person says afterwards outweighs earlier readings. A measured standstill rests the question below,
-  measured production after a stated end the one above.
-- The meter never ends a partial outage. For equipment losses it raises a question despite the seven-day rest
-  (`partial_contradictions.py`): two consecutive daylight hours above 1.05 times what is left, on a
-  completed day across the hours the record covers after it was last stated. The first hour is the
-  suggested return. Open station losses count together per hour; limits the loss does not lower,
-  shared meters and invalid readings do not. “None” holds until the loss changes.
-- Every write adds an immutable revision.
-- Open losses prompt for a return from the day after entry or change. Forecast offers returns
-  and end changes even between questions.
-- The plant list links to the newest pending [full stop](full-stops.md), otherwise for administrators
-  to the newest recorded question due, by start then id. [Support](support-visit.md) needs editing
-  to answer. Viewers can propose an outage. Administrators can record one, link one (settling only
-  the question) or say the plant was running.
-- Reporting only some stations back (`stations_back`) atomically gives those an ended record from the
-  same start and leaves the rest open, answered. A proposed return covers all.
-- “Still so” appends an `OpenLossAnswer` without changing the forecast, resting the question seven plant days. Any
-  change of `loss_state_key` ends the hold without reviving earlier answers.
-- Viewers only propose returns; pending open edits or cancellations block new proposals and link to
-  their approval.
-- Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin
-  writes and approvals return `forecast_update`; `change_follow_up` names the email covering changed
-  daylight hours ([forecast-email.md](forecast-email.md#updated-forecasts)). Writes or proposals
-  affecting over 31 eligible live forecast days require atomic confirmation
-  (`409 outage_update_confirmation_required`, repeated with `confirm_large_update=true`); pending
-  proposals show `forecast_update_impact`.
+## Where
+
+- `src/pyracast/incidents/operations.py`, `open_losses.py`, `partial_contradictions.py`,
+  `dbp_notice.py` — immutable outage revisions, open-loss follow-ups, partial contradictions
+  and platform notices.
+- `src/pyracast/incidents/acknowledgements.py`, `acknowledgements_api.py` — desk receipt
+  confirmations (`IncidentAcknowledgement`, `acknowledge_incident`).
+- `src/pyracast/plants/standing.py` — production-presence threshold (`produced`) used by
+  outage and stop rules.
+- `src/pyracast/method_forecasts/open_stop_runtime.py`, `forecast_update_impact.py`,
+  `outage_impact.py` — meter end/reopen moves and forecast-impact estimation.
+- `web/src/features/plant/outage/outage-receipt-sheet.tsx`, `outage-share-card.ts` — desk
+  receipt confirmation sheet and shareable summary card.
+
+## How it works
+
+1. Workspace admins record (or viewers propose) half-open periods starting no earlier than
+   production start: full outage, inverter stations out, panels out (remaining MWp), grid
+   limit (net-export plants only, [MARKET.md](../MARKET.md#a-temporary-export-limit)) or
+   unknown effect. Every write appends an immutable `IncidentRevision`.
+2. Partial outages may overlap anything; full and unknown-effect outages overlap only between
+   planned and observed records. Capacity in service deducts each out station's panel share
+   (capped by lowest panel total; every station out is refused;
+   [FORECAST_METHOD.md](../FORECAST_METHOD.md#a-part-of-the-plant-out)).
+3. `open_stop_runtime.py` moves full-outage ends from meter readings (ending on sustained
+   daylight production; reopening after a stated end on sustained daylight zeros or repeated
+   constant low positive readings below the standing floor above the sun-angle threshold, never
+   on gaps, shared meters or price stops). Meters never end partial outages;
+   `partial_contradictions.py` prompts when readings exceed remaining capacity.
+4. Desk receipt confirmations (`acknowledgements.py`) track each active outage revision as
+   `pending`, `acknowledged` or `stale` (any newer revision invalidates prior confirmation).
+5. Outage changes trigger forecast [replay](forecast-issuance.md) and return
+   `forecast_update` / `change_follow_up` ([forecast-email.md](forecast-email.md)).
+
+## Must hold
+
+- **Planned vs observed:** a full outage stated before its end is `planned` and drops from a
+  passed hour's forecast when the plant averaged above the producing threshold in
+  `src/pyracast/plants/standing.py` (scored without it). `dbp_notice.py` ignores this flag
+  ("Planlı" means entered before start). `stated_as_estimate` distinguishes running estimates
+  from advance plans.
+- **Desk receipt acknowledgement:** `POST .../outages/<id>/acknowledge/` uses
+  `Access.PERSONAL` (any workspace member confirms for themself; never admitted during a
+  [support visit](support-visit.md)). First confirmation wins idempotently per
+  `(incident, revision)` (an existing acknowledgement returns before the closed-outage check)
+  and pins `estimated_impact_mwh` computed outside the lock and rechecked against
+  revision-pinned `ImpactInputs` under lock (one retry on concurrent change; stores `null` if
+  inputs still changed on retry). New confirmations refuse stale `expected_revision` (409) and
+  cancelled or ended outages (`INCIDENT_CLOSED`).
+- **Open-loss answers and partial returns:** reporting `stations_back` atomically splits an
+  ended record for returned stations and leaves the rest open. Answering "Still so" appends
+  an `OpenLossAnswer` resting prompts without changing forecasts; any `loss_state_key` change
+  ends the rest. Later human input outweighs earlier meter readings.
+- **Large-update confirmation:** writes or proposals affecting more than the threshold of
+  eligible live forecast days in `forecast_update_impact.py` require atomic confirmation
+  (`409 outage_update_confirmation_required`, repeated with `confirm_large_update=true`).

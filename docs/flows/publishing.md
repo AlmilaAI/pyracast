@@ -1,48 +1,70 @@
 # Publishing guides and rules
 
-Guides, pictures and notice deadlines publish through the protected `content` branch without building images or restarting containers. Changes pass checks in under a minute and appear on the site one to two minutes after merge.
+Publishing Turkish guides, media and notice deadlines through the protected `content` branch
+without rebuilding app images, alongside console-owned market rates.
+
+## Where
+
+- `src/pyracast/market_rules/catalog.py`, `src/pyracast/platform_admin/market_rules.py` —
+  console-owned market rate register and append-only decisions.
+- `web/src/lib/content/market-file.ts`, `store.ts`, `blocks.ts` — rate-file ownership rules,
+  bundle reader and `SCHEMA_VERSION` / `MIN_SCHEMA_VERSION`.
+- `scripts/publish_content.py`, `.github/workflows/content.yml` — `content` branch validation
+  and package publishing.
+- `deploy/content_sync.py`, `deploy/systemd/pyracast-content.timer`, `deploy/watchdog.py` —
+  host atomic sync, rollback and freshness watchdog.
+- `scripts/setup-content-branch.sh` — initial `content` branch bootstrap.
 
 ## Market rates
 
-In **Piyasa oranları**, choose **Karar ekle** or **Kesinleştir**. Enter the first Istanbul day, decision, Gazette link and article, and only the values that change (4,9 means 4.9 %). Check the effect, then confirm with a passkey. **Geçmiş** moves a first day or reverses an entry; each appends a decision, and nothing is overwritten.
+Console operators enter dated decisions in **Piyasa oranları** and confirm with a passkey;
+corrections append decisions and never overwrite history.
 
-The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`, `yekdem.solarJ` and `balancing.quarterHour`; the content check refuses them in `rules.json`. The dispatcher replaces `TR.json` within 30 seconds of a new decision, and a release or a restore writes it before the site opens. The web server reads that file without the API, and the content check and the watcher read [its public copy](https://pyracast.app/market-rules.json). A missing or damaged file hides the affected results instead of showing an old figure. A local preview needs `PYRACAST_MARKET_RULES_DIR` set to the absolute path of `src/pyracast/market_rules/migrations` or of a local export.
+- The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
+  `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
+  them in `content/rules/TR/rules.json`.
+- The dispatcher writes `TR.json` after each decision; releases and restores write it before
+  opening the site. The web server reads it without the API; content checks and the watcher
+  read `https://pyracast.app/market-rules.json`. A missing or damaged file hides affected
+  outputs rather than showing stale numbers.
+- Local previews need `PYRACAST_MARKET_RULES_DIR` set to the absolute path of
+  `src/pyracast/market_rules/migrations` or a local export.
 
-Guides roll back without touching a rate. An app release from before the register takes its rates from the guide bundle: going back to one also needs the host content rollback below, to a package that still holds them.
+## How it works
 
-## Files on the `content` branch
+1. Authors branch from `content`, edit `content/TR/tr/<slug>.md`, `content/media/<file>`,
+   `content/rules/TR/rules.json`, `content/withdrawn.json` or `indexnow-key.txt` (authoring
+   reference: `content/README.md`), and never commit the compiled bundle.
+2. `.github/workflows/content.yml` checks out the validator commit deployed in production,
+   rejects edits outside `content/`, and passes the compiled bundle to `publish`.
+3. `scripts/publish_content.py` publishes `content-<run_number>` and updates `manifest.json`
+   on the `content-live` release.
+4. `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync` on the host,
+   verifying size, SHA-256, archive paths, `schemaVersion` and withdrawals before atomically
+   flipping `current` and notifying IndexNow. `deploy/watchdog.py` alerts if the timer stops or
+   `last_succeeded` goes stale.
 
-| Path | Holds |
-| --- | --- |
-| `content/TR/tr/<slug>.md` | One Turkish guide per file (schema, tags and placeholders in `content/README.md`) |
-| `content/media/<file>` | Guide images (`.webp`, `.png`, `.jpg`, `.svg`, lowercase `[a-z0-9._-]`) |
-| `content/rules/TR/rules.json` | Deadlines, usage limits, sources, observations and optional `underReview` quarantine |
-| `content/withdrawn.json` | Permanently withdrawn slugs (`{"slugs": [...]}`) |
-| `indexnow-key.txt` in the same folder | Optional public IndexNow key (8–128 `[A-Za-z0-9-]`), served at `/indexnow-key.txt` |
+## Must hold
 
-Never commit the compiled bundle: the workflow makes it when it publishes and local tooling builds it on demand.
+- **Release decoupling:** app releases never download content and never block on `content`.
+  New hosts serve `503` (`Retry-After: 60`) for guides until the first sync succeeds.
+- **Withdrawn slugs are permanent:** remove the `.md` file and add the slug to
+  `content/withdrawn.json`. Both CI and host rollback refuse to resurrect it; the site returns
+  `410 Gone` with `noindex`.
+- **Rollback:** normally revert via a PR on `content`. For immediate host rollback as root, run
+  `python3 /opt/pyracast/current/deploy/content_sync.py rollback` (optional sequence number);
+  the timer records the rejected high-water mark and will not flip back until a newer merge.
+- **Raising `schemaVersion`:** (1) deploy an app raising `SCHEMA_VERSION` while keeping
+  `MIN_SCHEMA_VERSION` at the prior value (dual-read in `blocks.ts` and `content_sync.py`);
+  (2) merge to `content` or rerun its last workflow so production emits the new schema;
+  (3) optionally raise `MIN_SCHEMA_VERSION` later. Rolling the app back past (1) after (2)
+  requires rolling back host content too.
 
-## Check locally and open a pull request
-
-Create a branch from `content`, edit files under `content/`, and run from the repository root:
+## Check
 
 ```bash
 npm --prefix web run check:content
 npm --prefix web run content:impact -- --source <sourceId>
 ```
 
-Fix any gate issue and open a pull request targeting `content`. `.github/workflows/content.yml` checks out the validator commit currently running in production (from GitHub `production` deployments), rejects any change outside `content/`, and hands the compiled bundle to `publish` as an artifact. An app release performs no network download for content and never waits on or fails because of `content`.
-
-After the merge `publish` runs `scripts/publish_content.py` using `github.run_number` as the package sequence number. A second attempt of the same run replaces its own `content-<seq>` tarball, writes `manifest.json` of the `content-live` release with retries, and heals a missing pointer on the next run or when a run is started again. Every minute `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync`, which verifies size, SHA-256, safe archive paths, `schemaVersion` and withdrawals, unpacks beside earlier releases, never deletes the currently served folder, flips `current` atomically, and notifies IndexNow of changed URLs. `deploy/watchdog.py` alerts if the timer stops or `last_succeeded` (the last run that reached and understood that manifest) is older than 10 minutes.
-
-## Going back and withdrawing an article
-
-- **Normal rollback:** open a `git revert` pull request on `content`. Merging publishes a higher sequence number that replaces the mistake within two minutes.
-- **Immediate host rollback:** on the VM as root, run `python3 /opt/pyracast/current/deploy/content_sync.py rollback` (or pass a sequence number). The timer remembers the rejected high-water sequence and will not flip back until a newer merge publishes.
-- **Withdraw a text:** remove its `.md` file and add its slug to `content/withdrawn.json`. Both CI and host rollback refuse to resurrect a withdrawn slug, and the site answers `410 Gone` with `noindex`.
-
-## Starting anew and raising `schemaVersion`
-
-- **A repository without the branch:** run `bash scripts/setup-content-branch.sh` from a checkout that holds `content/`. It seeds and protects the branch and publishes the first package.
-- **A new host:** guides answer `503` with `Retry-After: 60` until the timer's first sync, one to two minutes after the first release.
-- **Raising `schemaVersion`:** (1) deploy an app release that raises `SCHEMA_VERSION` while keeping `MIN_SCHEMA_VERSION` at the previous number (dual-read in `web/src/lib/content/blocks.ts` and `deploy/content_sync.py`); (2) merge a change to `content`, or start its last run again, so production's validator emits the new schema and the host swaps cleanly; (3) optionally raise `MIN_SCHEMA_VERSION` in a later app release. Rolling the app back past step (1) after step (2) also needs the host content rollback above: the older app cannot read the newer package.
+Bootstrap a repository without the branch using `bash scripts/setup-content-branch.sh`.

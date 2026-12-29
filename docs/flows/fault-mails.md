@@ -1,20 +1,41 @@
 # A fault from its beginning to its end
 
-- The watchdog's [report](delivery-health-check.md) (`check_delivery_health --record`) keeps one `HealthFault`
-  for each fault and plant (`src/pyracast/orchestration/standing_faults.py`); a page never writes one. It ends
-  when a report that could read the check no longer sees it: a failed report ends nothing, a broker that does
-  not answer leaves the queue faults open, a restore hold `regular_mail_not_planned`. An email that went wrong
-  is an event: one row for each email, told once.
-- `Check.told` says what is mailed: both ends, the beginning only, or nothing. Mailed is what the operator must
-  act on now or what may cost a customer an email or a forecast; beyond that only a customer's plant that stays
-  affected for more than a day with no other mailed fault telling it. The rest stands in the console. A forecast
-  version that failed plant after plant is mailed without an end, since it clears once the version works anywhere.
-- A beginning is mailed after 20 minutes, longer than any heal, release or catch-up needs, or at the third
-  appearance within a day; an event at once. Further plants of the same fault are gathered for an hour and told
-  even when theirs is over by then. An end is mailed once no plant of that fault has had it for 20 minutes.
-- A notice keeps its number until the log took its line and the watchdog acknowledged it
-  (`fault_notice_sent`), so a refused line comes again and the cloud mails a number once. Only one beginning
-  and one end wait at a time, for the cloud drops the third new mail of a minute; an end that waits is
-  withdrawn when its fault is back.
-- The mail names no plant, since it passes through the cloud log; it links the console, which does.
-- A condition must not read a field that a retry moves, such as `available_at` of a tried job alone.
+Turning [delivery health](delivery-health-check.md) checks into deduplicated start/end
+operator emails via Cloud Logging.
+
+## Where
+
+- `src/pyracast/orchestration/standing_faults.py` — `HealthFault` state machine (`LASTING`
+  wait, batching, start/end notices and acknowledgement).
+- `src/pyracast/orchestration/fault_observation.py` — feeds health checks into
+  `standing_faults.Observation`, including `immediate` and `by_detail` exceptions.
+
+## How it works
+
+1. Only the watchdog's `check_delivery_health --record` writes `HealthFault` rows (console
+   page views never write). A standing fault ends only when a report able to read that check
+   no longer sees it (failed reports end nothing; an unreachable broker leaves queue faults
+   open; a restore hold leaves `regular_mail_not_planned` open). Failed forecast emails are
+   one-shot events told once per delivery.
+2. `Check.told` decides whether a check mails both ends, start only (e.g. a broken forecast
+   version that clears once it succeeds anywhere), or nothing (console only). Mailed checks
+   are those needing immediate action or risking customer mail/forecasts, plus any customer
+   plant affected over a day without another mailed fault.
+3. Ordinary standing faults wait for `LASTING` (longer than heals, releases or catch-up) or
+   repeated appearances in a day before mailing start, batch additional plants in the gather
+   window, and mail end once clear for `LASTING`.
+
+## Must hold
+
+- **Immediate per-source exception (`fault_observation.py`):**
+  `immediate=("weather_centre_silent",)` and `by_detail=("weather_centre_silent",)` bypass
+  the `LASTING` wait on **both** start and end and track each silent weather source
+  independently.
+- **At-most-once cloud delivery:** a notice keeps its number until the log accepts its line
+  and the watchdog records `fault_notice_sent`, so rejected lines retry while Cloud Monitoring
+  mails each notice number once. At most one start and one end wait at a time (Cloud
+  Monitoring drops a third new mail within a minute); a waiting end withdraws if the fault
+  returns.
+- **Privacy and state integrity:** fault mails travel through Cloud Logging so they never name
+  a plant (they link the console, which does). Check conditions must never depend on fields
+  mutated by retries (such as a retried job's `available_at` alone).

@@ -1,78 +1,63 @@
 # Hosted weather
 
-[Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
+Paid and free Open-Meteo weather access, point-feed accounting, run storage and credential
+rotation. [Irradiance units and missingness](../IRRADIANCE.md) apply to every run; lock order
+lives in [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
-## Access and requests
-- `PYRACAST_OPENMETEO_API_KEY` is optional in production. Settings switches the paid road (key
-  needed for on); an unused road closes without incidents, alarms, probes or limits. When paid is
-  off, refused or rate-limited (429), the next open road in `ROADS`
-  (`src/pyracast/openmeteo/access.py`) serves: morning tries stored [ICON](weather-centres.md) and
-  the store; history reads recent named runs (~80 days) from the store first, falling to the free
-  host without delay or alarm; all else uses free hosts. Production runs keep mode `paid`, host and
-  receipt road; debug's free runs stay excluded. Scrub keys and reject echoes.
-- A bounded process isolates decoder crashes (`src/pyracast/openmeteo/public_store`).
-  [Weather-centre collection](weather-centres.md) pre-stores live IFS/AIFS (18/00 UTC) and GFS
-  (18 UTC) runs; morning shares one store read per missing run across waiting points with
-  zero-weight receipts. Missing store runs are not ready, never absent.
-- Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
-  Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
-  satellite backfill share the rest (backfill bypasses the monthly guard and yields to morning). Free
-  uses four fifths of its rolling limits and stops history first.
+## Where
 
-## Which weather is held
-- Derive the zone at six decimals, the request point at hundredths, ties away from zero.
-- Reuse requires the same point, mode and versioned contract
-  (`src/pyracast/hosted_weather/contracts.py`).
-- Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and
-  contract. Altitude comes from the first compatible run in the configured mode with valid metadata and
-  a daylight hour holding all required values (any such hour in polar night).
-- Before storage, check hourly light against the sun at the returned cell and check the cloud
-  percentages. A refused answer follows the bad-answer retry and spending rules.
-- Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
-  Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Administrators may
-  withdraw a reviewed observation; issued forecasts, frozen mail and replay survive. Dependent automatic
-  altitudes recheck before reuse. Named gaps allow one budgeted repair; repeated withdrawn values and fixed
-  leads stay gaps.
-- For each named run and local day, choose the newest version covering every daylight hour with
-  three radiation components and temperature; never join versions. Zero counts; the rest is optional. Repairs
-  use the request point and returned height; forecasts use the actual site and altitude, keeping extra gaps.
-  Fixed leads keep partial hours in private history.
-- Within a point, mode, contract, model, kind and UTC cycle, inserts compare adjacent initialisations
-  and versions under a series lock. Only valid cells and heights with matching stored requests qualify.
+- `src/pyracast/openmeteo/access.py`, `public_store/` — `ROADS` fallback order and isolated
+  public-store decoder process.
+- `src/pyracast/hosted_weather/contracts.py`, `capacity.py`, `roads.py`, `plan.py`,
+  `rechecks.py` — versioned contracts, reserve budgets, road routing, archive plan and miss
+  rechecks.
+- `src/pyracast/method_forecasts/weather_history_delivery.py`, `weather_history_spending.py` —
+  history delivery and `STORE_HISTORY_DAYS` / spending guards.
 
-## Shared purchases
-- [Lock order](../ARCHITECTURE.md#tenancy-and-authorization). One claim per item; history skips busy items,
-  morning joins unpaid within budget. Recheck authority, time and need lock-free before sending. Unsent expiry
-  refunds once; armed expiry stays charged until a late answer resolves. Higher reported weight raises billing
-  and blocks background buys until verified.
-- Reference-open points get live gates regardless of plants, history stops or caps.
-  `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
-- Terms and opening balances set billing periods; until verified, count trailing 31 days plus
-  today and the exposure buffer in Settings (clearing it pauses discretionary spending).
-  History also obeys entry, repair, and the active road's UTC monthly guard and slot limit (2 paid, 1 free).
-- Equal eligible answers confirm freshness without new versions or availability changes. Competing late named replies must
-  keep known values and grid provenance while adding usable daylight hours; other conflicts stay unselected.
+## How it works
 
-## Point feeds
-- Supported sites open a paid rounded-point feed on approval or discovery, covering 365 prior
-  local days and named runs published through opening. Later approvals share it and may add
-  [earlier days](weather-extensions.md). Internal workspaces read only held runs. Plant changes, imports
-  and readings never alter feeds or purchases.
-- Entry and forward purchases leave morning runs to the live checks until 09:25 UTC. Recent work
-  precedes older days and repairs. Fixed 24-hour leads cover the archive boundary
-  in `src/pyracast/hosted_weather/plan.py`.
-- Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
-  after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
-  negatives get one recheck. Invalid metadata cannot authorize spending.
-- [Bad answers](weather-extensions.md#bad-answers) hold up only their own span.
-- Twenty first misses trigger hourly trials. Refused key, quota or satellite requests retry hourly
-  (key and quota also twice before the window's last look and first catch-up); changed keys and
-  other incidents need dated Settings evidence. Buyers share each service's rate limit (up to a day).
-  Refused diagnostic or satellite reads block only that endpoint.
+1. **Road selection (`openmeteo/access.py`):** `PYRACAST_OPENMETEO_API_KEY` is optional in
+   production; Settings toggles the paid road (unused roads close with no alarms or limits).
+   When paid is off, refused or rate-limited, `ROADS` falls back: morning tries stored
+   [ICON](weather-centres.md) and the public store; history reads recent named runs
+   (`STORE_HISTORY_DAYS` in `weather_history_spending.py`) from the store before free hosts;
+   other calls use free hosts. [Weather-centre collection](weather-centres.md) pre-stores live
+   IFS/AIFS/GFS runs, and morning shares one zero-weight store read across waiting points.
+2. **Budgets (`capacity.py`):** every exchange reserves weight from Open-Meteo pricing and
+   verified Settings terms (or trailing period + exposure buffer when unverified; clearing the
+   buffer pauses discretionary buys). Paid operational work (morning, steady-state satellite)
+   holds a dedicated reserve; history, diagnostics and backfill share the rest, and free roads
+   stop history first.
+3. **Point feeds:** supported external sites open a paid rounded-point feed (hundredths, ties
+   away from zero; zone derived at six decimals) covering prior local days and published named
+   runs; later plants share it and may add [earlier days](weather-extensions.md). Internal
+   workspaces read only held runs.
 
-## Release and recovery
-- Drain workers, sweep claims and run `rehearse_weather_feeds --username USER` on a migrated copy.
-  Resolve shortfalls and incidents first.
-- Rotate: `attest_weather_credential --username USER` with `--pause`, wait via
-  `--status`, deploy, run `--attest --deployment-ref ID`. `--resume` cancels with
-  the original key.
+## Must hold
+
+- **Storage and selection:** immutable runs store digests and versioned contracts
+  (`contracts.py`); separate evidence binds cell, height, receipt and contract. Intake checks
+  solar geometry and cloud ranges before saving. Per named run and local day, pick the newest
+  version covering all daylight hours with three radiation components and temperature — never
+  join versions. A competing late named reply is accepted only if it keeps the same grid cell
+  and existing values while strictly adding usable daylight hours.
+- **Availability and withdrawals:** record availability after commit (never before receipt);
+  unpublished or late runs prevent duplicate buys without qualifying at cutoff. Operators may
+  withdraw a reviewed observation without breaking issued forecasts, frozen mail or replays;
+  dependent automatic altitudes recheck before reuse.
+- **Spending safety:** recheck authority, time and need lock-free before sending; unsent expiry
+  refunds once, armed expiry stays charged until resolved. Higher reported weight raises
+  billing and pauses background buys until verified. Reference-open points get live gates
+  regardless of history caps. Scrub API keys and reject echoes; debug free runs never enter
+  production.
+- **Misses and refusals (`rechecks.py`):** only explicit emptiness or verified absence records
+  a miss (missing store runs are not ready, never absent). [Bad answers](weather-extensions.md)
+  hold only their own span. Key/quota/satellite refusals retry on their backoff; changed keys
+  and incidents need dated Settings evidence.
+
+## Check
+
+- Rehearse on a migrated copy after draining workers and sweeping claims:
+  `rehearse_weather_feeds --username USER`.
+- Rotate key: `attest_weather_credential --username USER` with `--pause`, `--status`, deploy,
+  `--attest --deployment-ref ID` (`--resume` cancels with original key).

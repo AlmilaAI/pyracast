@@ -1,72 +1,60 @@
 # Plant details over time
 
-Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
+Versioned plant configuration, dated capacity/layout, licence/sales regimes, display units
+and location changes.
 
-## Technical details
-- Workspace admins and editing support can record panel washing and what the plant does after snow.
-  A blank answer means unknown. The answers follow the plant and share the Technical details revision.
-  The tracker answer is available when the current layout contains tracking arrays. Saved tracker answers
-  remain editable after a layout change.
-- Changes append an immutable configuration revision holding meter point and production start; stale saves fail,
-  name-only edits append none, and suspended plants refuse edits.
-- Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all
-  rows, workspace admins can switch mounting and edit total AC; once platform staff declare a layout, Technical
-  details omits mounting and refuses overrides while keeping name, meter point, production start and AC editable.
-- For inverter output, a row without an inverter AC takes its stations' total or its neighbour's as `derived`,
-  shown under Capacity; panels or an export limit below it refuse a new AC until platform staff declare the row.
-- Before approval, edits stay on the submission and apply at approval. New configurations supersede prior
-  meter jobs.
-- EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)), unseen while an unlicensed plant has
-  neither a code nor a licensed period. Proposed codes must pass format and check-character rules
-  (`src/pyracast/eic.py`), except codes previously connected on that plant skip the check-character refusal;
-  non-40W codes only warn.
-- Workspace writers set the forecast interval (`Plant.forecast_interval_minutes`) of active plants in Technical
-  details, independent of declaration, approval or `parameters_revision`, recording
-  `FORECAST_INTERVAL_CHANGED`; non-writers and suspended plants read it there.
+## Where
 
-## Capacity and layout
-- Panel capacity, export limit (`> 0`, `0`, or unknown), inverter AC, optional station count (1–100), panel
-  arrays (`dc_share` summing to `1.000000`, placement, mount geometry or `other`, bifacial/thermal fields),
-  stations, inline storage, other generation and provenance (`assumed`/`derived`) form one dated list saved
-  whole as an immutable revision. Forecasts and past-day requests pin their revision.
-- Workspace admins manage rows under Capacity, keeping `0` export limits read-only, letting
-  unknown (`null`) export limits become positive (and back only for a plant metered at its inverters that feeds
-  its own site first), and preserving declared arrays, storage, other generation and stations (breaking a full
-  station-AC sum clears per-station AC only). Editing `export_limit_mw` or `inverter_capacity_mw` drops
-  `assumed`; an assumed inverter AC is the agreement power, or a higher limit while one is recorded.
-  All roles read the in-force layout under Capacity.
-- Platform admins declare any row's layout in the console (`DeclareLayout`), converting per-array DC powers
-  via Hamilton largest-remainder (`dc_share` `derived`). `first_day` and `dc_capacity_mw` stay read-only there
-  (before first approval, edit row 1 on Edit plant).
-- Invalid edits fail on the field; stale edits fail when the row or its neighbours changed. A correction sets
-  or clears station count. Repeating the list records nothing.
+- `src/pyracast/plants/capacity.py`, `regime.py`, `panel_care.py`, `display_units.py` —
+  dated capacity/layout, `PlantRegime` (`FIELD_SCOPES`), panel/snow care and unit derivation.
+- `src/pyracast/eic.py`, `src/pyracast/regions/` — EIC format/check-character validation and
+  location moves.
+- `web/src/features/plant/workspace/settings-section.tsx`, `region-settings.tsx` — Settings
+  UI and location/map-URL editing (shared `web/src/features/portfolio/coordinate-field.tsx`).
 
-## Licence and sales
-- Licence status, two powers, seller, scheme with its end, purchase start, grid level and consumer presence
-  form an immutable dated `PlantRegime` revision with provenance (`declared`, `derived`, `assumed`).
-- Workspace admins edit and all roles read Settings **Licence and sales** (sub-tabs: **Forecast email**,
-  **Technical details** with location, **Licence and sales**). Settings shows product-read fields
-  (`first_day`, `licence_kind`, `seller`/`seller_other`, `grid_level`, unlicensed
-  `feeds_consumer_at_connection_point`, read-only 10-year phase), and the add form starts from the row in
-  force on `first_day` so untouched fields never send `null`; viewers get no licence warnings.
-- Omitted API fields inherit from the corrected revision (or row in force on `first_day` for adds, 409 if that
-  row changed); explicit `null` clears. `FIELD_SCOPES` in `src/pyracast/plants/regime.py` says when a field
-  applies: outside it a sent value is refused and an omitted one cleared. A declared grid level stays.
-- Unlicensed grid level defaults to `distribution` (`assumed`); only platform staff change it. The 10-year phase
-  derives from `purchase_start` for `unlicensed_purchase`; warnings compute on read.
+## How it works
 
-## Display units
-- `src/pyracast/plants/display_units.py` derives units from today's licence row (`unlicensed` →
-  `kWh`/`kW`/`kWp`/`kW AC`; else `MWh`/`MW`/`MWp`/`MW AC`) and steps from `dc_capacity_mw`. The
-  licence's `MWe` keeps its unit.
-- API figures stay in MW/MWh and carry `display_units`. Open editors bind unit and decimals and guard
-  ambiguous thousands separators.
-- Interval displays, mails and Excel exports use fixed `hourly_decimals`; totals use fixed `summary_decimals`
-  (rounded once; shown rows may differ). Browser downloads
-  show 15-minute mean power with `summary_decimals`, not for whole hours, and recorded capacities as entered. All surfaces round half away from zero from shifted decimal text.
+1. **Technical details:** edits append an immutable configuration revision holding meter point
+   and production start (name-only edits append none; pre-approval edits stay on the
+   submission; new configurations supersede prior meter jobs). Panel washing and snow-care
+   answers share the Technical details revision (`panel_care.py`; tracker answers unlock when
+   tracking arrays exist and stay editable afterwards).
+2. **Capacity and layout (`capacity.py`):** panel capacity, export limit (`> 0`, `0` or
+   unknown), inverter AC, optional station count, arrays, stations, inline storage, other
+   generation and provenance (`assumed`/`derived`) save whole as one immutable dated revision
+   pinned by forecasts and past-day requests. Platform operators declare layouts in the
+   console (`DeclareLayout`), computing `dc_share` via Hamilton largest-remainder.
+3. **Licence and sales (`regime.py`):** licence kind, powers, seller, scheme/end, purchase
+   start, grid level and consumer presence save as immutable dated `PlantRegime` revisions.
+   Omitted API fields inherit from the corrected revision (or the row in force on `first_day`
+   for adds, 409 if that row changed) only while valid in the new regime's `FIELD_SCOPES`
+   (out-of-scope fields are cleared, out-of-scope sent values refused); explicit `null` clears.
+4. **Display units (`display_units.py`):** API values stay in MW/MWh with `display_units`
+   derived from today's licence row (kW/kWh for unlicensed, MW/MWh otherwise; licence `MWe`
+   keeps its unit). All surfaces round half away from zero from shifted decimal text;
+   intervals use `hourly_decimals`, totals use `summary_decimals`.
+5. **Location:** `region-settings.tsx` accepts pasted map URLs or coordinate pairs via
+   `coordinate-field.tsx` and links to a satellite map. Never-approved plants move
+   immediately; approved plants keep serving during a proposed move and return to review on
+   approval.
 
-## Location
-- Service continues during a proposed move; approval moves the site and requires renewed review. Never-approved
-  plants move immediately.
-- Known location errors warrant immediate suspension. Platform corrections supersede pending moves and return
-  the plant to review; workers close obsolete jobs on claim or publication.
+## Must hold
+
+- **Concurrency and suspension:** stale technical, capacity or regime edits fail with 409;
+  repeating an identical capacity list records nothing; suspended plants refuse technical
+  edits.
+- **Layout lock vs workspace edits:** workspace admins can switch mounting while one assumed
+  array spans all rows; once platform staff declare a layout, Technical details hides
+  mounting and refuses overrides while keeping name, meter point, production start and AC
+  editable. Zero export limits stay read-only; unknown export limits become `null` again only
+  for inverter-metered own-consumption plants. Missing inverter AC derives from stations or a
+  neighbour; capacity edits below it require platform declaration.
+- **Forecast interval:** workspace writers set `Plant.forecast_interval_minutes` on active
+  plants independently of approval or `parameters_revision` (logging
+  `FORECAST_INTERVAL_CHANGED`).
+- **EIC and grid-level guards:** proposed EICs follow `src/pyracast/eic.py` (previously
+  connected codes skip check-character refusal; non-40W codes only warn). Unlicensed grid
+  level defaults to `distribution` (`assumed`) and only platform staff change it.
+- **Location errors:** known location errors warrant immediate suspension; platform
+  corrections supersede pending moves, return the plant to review, and workers close obsolete
+  jobs on claim or publication.

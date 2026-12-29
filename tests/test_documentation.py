@@ -13,7 +13,19 @@ import pytest
 from tests.support.documents import DOCUMENTS, ROOT, documentation, is_ignored
 
 # Ceilings in words, so line length cannot hide growth: cut or split a page that passes one.
-AREA_PAGE_WORDS = 800
+FLOW_INDEX = "docs/flows/README.md"
+
+
+def _area_pages() -> list[str]:
+    return [
+        page
+        for page in DOCUMENTS
+        if PurePosixPath(page).parent == PurePosixPath("docs/flows") and page != FLOW_INDEX
+    ]
+
+
+AREA_PAGE_WORDS = 500
+FLOW_INDEX_WORDS = 50 + 12 * len(_area_pages())
 TOP_LEVEL_PAGE_WORDS = 1400
 DEPLOYMENT_WORDS = 3300
 # A backticked word that starts with one of these directories is read as a repository path.
@@ -470,6 +482,8 @@ def _word_count(text: str) -> int:
 
 def _word_ceiling(document: str) -> tuple[str, int] | None:
     path = PurePosixPath(document)
+    if document == FLOW_INDEX:
+        return "the area index", FLOW_INDEX_WORDS
     if path.parent == PurePosixPath("docs/flows"):
         return "an area page", AREA_PAGE_WORDS
     if document == "docs/DEPLOYMENT.md":
@@ -528,12 +542,8 @@ def test_the_checked_pages_are_the_tracked_guides_outside_the_working_notes() ->
 
 
 def test_every_area_page_has_one_link_in_the_area_index() -> None:
-    index = "docs/flows/README.md"
-    pages = [
-        page
-        for page in DOCUMENTS
-        if PurePosixPath(page).parent == PurePosixPath("docs/flows") and page != index
-    ]
+    index = FLOW_INDEX
+    pages = _area_pages()
     linked, problems = _index_links(index)
 
     problems += _index_problems(index, linked, pages, once=True)
@@ -615,7 +625,7 @@ def test_every_page_stays_under_the_word_ceiling_of_its_kind(document: str) -> N
     ("document", "words"),
     [
         ("docs/flows/area.md", AREA_PAGE_WORDS),
-        ("docs/flows/README.md", AREA_PAGE_WORDS),
+        ("docs/flows/README.md", FLOW_INDEX_WORDS),
         ("docs/STACK.md", TOP_LEVEL_PAGE_WORDS),
         ("docs/DEPLOYMENT.md", DEPLOYMENT_WORDS),
     ],

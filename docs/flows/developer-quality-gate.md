@@ -1,62 +1,60 @@
 # Checking and landing a change
 
-## Running the checks
+Local and hosted verification gates and the merge-queue rules for landing pull requests on
+`main`.
 
-- `scripts/check.py` runs Python, API schema and web static checks before pytest. Only local runs skip web
-  checks when `web/node_modules` is missing. The static web checks run the Node coverage gate for
-  `web/content-tools/`. The browser and running site supply application coverage.
-- Each hosted Python part imports only the modules it runs. When `Python coverage`
-  reports uneven parts or missing modules, run `uv run --locked python -m scripts.refresh_test_durations`.
-- Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
-  `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden.
-- `tests/test_pytest_shard.py` keeps migration test modules within 5 % of total suite weight. Test a new
-  migration as [writing-tests](../../.agents/skills/writing-tests/SKILL.md) says; once production applies
-  it, the next change deletes that test.
-- Python parts check `--session-timeout` between tests: leave an ordinary test and teardown in the step
-  limit, setup and uploads in the job's. Limits let a machine three times slower than usual finish, other
-  long jobs 2.5 times.
-- Every Sunday the Python suite also runs at 00:20, 09:20 and 23:50 Istanbul time
-  (`.github/workflows/time-of-day.yml`, 00:20 five days ahead), gating nothing: repair what a red run names.
-- Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
-  relock with `uv lock --no-config --script scripts/check_web.py`. `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test`
-  moves the mocked web server off port 3100 for parallel checkouts.
-- Workers copy one migrated database, reach the server past Docker's published port and plan nested
-  loops in the written order only: no test proves a query plan.
-- A transactional teardown empties every table but keeps Django's original content types and
-  permissions; other `post_migrate` receivers turn that off (`tests/database_teardown`).
-- Property tests run the reproducible `gate` profile; pin a counterexample found with `explore` by `@example`.
-- After an API change run `npm --prefix web run api:generate` and commit both generated files. Generation
-  fails on any schema warning, so a new view declares its serializer or `@extend_schema`. The allauth routes
-  under `/api/auth/` are outside the schema and typed by hand in `web/src/lib/auth-api.ts`.
+## Where
+
+- `scripts/check.py`, `scripts/check_web.py`, `scripts/refresh_test_durations.py` — full/focused
+  local gate, standalone web checker and Python shard duration balancer.
+- `tests/settings.py`, `tests/conftest.py`, `tests/database_teardown/`,
+  `tests/test_pytest_shard.py` — test DB planner settings, markers, teardown and migration
+  weight cap.
+- `.github/workflows/draft.yml`, `.github/workflows/ci.yml`,
+  `.github/workflows/time-of-day.yml` — draft, full PR/queue and scheduled Istanbul-time CI.
+- `deploy/release_authorization.py` (`PULL_REQUEST_PROOF_HOURS`) — PR-proof reuse window.
+
+## How it works
+
+1. `scripts/check.py` runs Python, OpenAPI schema and web static checks before pytest (local
+   runs skip web when `web/node_modules` is absent; web static checks include Node coverage
+   for `web/content-tools/`). Hosted Python shards import only their assigned modules.
+2. Test workers copy one migrated database (`tests/database_teardown` empties tables while
+   keeping Django's original content types and permissions). `tests/settings.py` disables hash
+   and merge joins and fixes join order for small test tables, so tests never prove query plans.
+3. Both `.github/workflows/ci.yml` and `draft.yml` wrap the main checkout's `git fetch` in a
+   40 s timeout inside a 3-minute checkout step so stalled fetches fail fast and retry within
+   step bounds.
+4. Weekly `.github/workflows/time-of-day.yml` runs Python tests at three Istanbul clocks
+   (non-gating; fix any failure it reports).
+
+## Must hold
+
+- **Test timeouts and sharding:** `pyproject.toml` sets ordinary timeouts and
+  `tests/conftest.py` applies the longer `migration` timeout; `tests/test_pytest_shard.py`
+  caps migration test weight. Delete temporary
+  migration tests once production applies the migration
+  ([writing-tests](../../.agents/skills/writing-tests/SKILL.md)). Rebalance uneven shards with
+  `uv run --locked python -m scripts.refresh_test_durations`.
+- **Schema and web tooling:** after any API change, run `npm --prefix web run api:generate`
+  and commit both generated files (schema warnings fail; `/api/auth/` stays hand-typed in
+  `web/src/lib/auth-api.ts`). After editing `scripts/check_web.py`'s header, relock with
+  `uv lock --no-config --script scripts/check_web.py`. Use `PLAYWRIGHT_WEB_PORT=<port>` for
+  parallel checkouts. Pin Hypothesis `explore` counterexamples with `@example`.
 
 ## Landing a pull request
 
-- Each push to a draft pull request runs the static gate and the changed test modules and browser specs
-  (`.github/workflows/draft.yml`). `CI result` fails until the pull request is ready and runs in full.
-- The `main` ruleset on GitHub, which has no bypass, requires a pull request, `CI result` from GitHub
-  Actions, linear history and a merge queue. It takes only a squash merge with the pull request title as
-  subject and no body. Auto-merge and strict checks stay off: the queue tests the exact commit that lands.
-- The squash queue requires every entry to pass its own checks (`ALLGREEN`), builds 5 entries concurrently
-  and merges 1 to 5 without waiting. The longest chain of job limits plus 15 min for runner pickup must fit
-  the 90 min check timeout, after which GitHub removes an entry.
-- One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
-  `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue tests each entry
-  stacked on earlier ones.
-- Every full run is the same, also in a ready pull request: it makes the release images, tests the shipped
-  web and passes Sonar. A queue group on the tree of its pull request's run then runs nothing again if that
-  run belongs to this repository, is the newest of the head, passed every job with Sonar at its first attempt,
-  is at most 12 hours old and still has its images; Release accepts the same proof
-  ([release-pipeline.md](release-pipeline.md)). A manual dispatch, an untested tree (`main` moved, or several
-  pull requests grouped), a pull request from a fork or Dependabot and any doubtful proof run in full; the
-  first job logs why. A pipeline change is judged by its own jobs, so only review guards the gate.
-- A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
-  PR run passes and Sonar re-scans its head (a full queue run replaced the PR's scan).
-- CI does not run on `main`; each landing starts its release, which takes the newest commit when its turn
-  comes, so a grouped or waiting commit deploys with the newer one. Enqueue a PR needing an earlier one
-  deployed only after that release ends.
-- After a failed release, stop enqueueing; entries already queued still land, and while production is blocked
-  their automatic releases install nothing. Land only what its recovery in
-  [DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance) calls for: a release that starts
-  on a blocked host and fails never restarts the previous one.
-- Without the merge queue, turn strict checks on and squash an up-to-date branch whose `CI result` passed;
-  Release then refuses each landing until a CI dispatch on `main` passed: dispatch Release after it.
+- Draft PR pushes run static checks plus changed test modules and browser specs (`draft.yml`);
+  `CI result` fails until the PR is ready and passes a full run.
+- `main`'s ruleset (no bypass) requires a PR, `CI result`, linear history and squash merge
+  via the merge queue (PR title as subject, no body; auto-merge and strict checks stay off).
+- Enqueue ready passing PRs via GraphQL `enqueuePullRequest` with `expectedHeadOid` set to the
+  reviewed head without updating the branch first.
+- A merge-group run reuses a ready PR's full run when the tree matches, the run belongs to
+  this repo, is newest for head, passed all jobs with Sonar on first attempt, is within
+  `PULL_REQUEST_PROOF_HOURS` (`deploy/release_authorization.py`) and still has its images
+  ([release-pipeline.md](release-pipeline.md)). Otherwise (moved `main`, grouped PRs, forks,
+  Dependabot, manual dispatch, doubtful proof) it runs in full.
+- Failed/cancelled queue entries are dropped; re-enqueue only after the PR run passes and
+  Sonar re-scans head. Stop enqueueing after a failed release until recovery completes
+  ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)).

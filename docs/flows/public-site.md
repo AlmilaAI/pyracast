@@ -1,56 +1,62 @@
 # Public site
 
-The marketing, legal and market-law pages: `web/src/features/public-site`,
-`web/src/lib/public-metadata.ts`, `web/src/proxy.ts`.
+Marketing, legal, calculator and market-law pages served without database or API reads (except
+the language link).
 
-- A public page renders from copy held in code with no database or API call; only its language link calls
-  the API.
-- The front page loads the licensed directory on focus. Only the name, EIC and province are public; all three can be searched.
-  The dial uses a city centre and a clear sky. All examples are independent of the selected plant's records.
-  The Turkish cost example uses the rules on the price day. Revising the schedule leaves the sale unchanged.
-  The two finders share one choice. Only the sign-up link for that choice saves its EIC in tab storage.
-  The price chart, timeline and panorama use the page-only stylesheet in `web/public/solar/scenes.css`.
-- After each renewal of `src/pyracast/plants/known_plants/known_plants.json`, run
-  `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts` from the root to
-  refresh `web/src/features/public-site/licensed-plants.json` with the names, codes and provinces of
-  licensed solar plants with a recorded production start and an EPİAŞ code.
-- Guides live as Markdoc files under `content/TR/tr/<slug>.md` with dated rules in `content/rules/TR/rules.json`
-  and pictures in `content/media/` (authoring reference: `content/README.md`).
-  `npm --prefix web run content:build` validates them with Zod, YAML and Markdoc and writes `bundle.json`
-  with its `schemaVersion`; rule references stay references so values follow the day.
-- At runtime the web app combines [console rates](publishing.md#market-rates) with `bundle.json` through the `current` symlink in `PYRACAST_CONTENT_DIR`
-  (defaulting to `content/`), keeping the last valid bundle in memory if the pointer is missing, broken or
-  incompatible. Interactive calculators (`marketPages` in `web/src/lib/public-metadata.ts`) ship with the app.
-- The list page (`/tr/rehber/`), Atom feed (`/tr/rehber/feed.xml`), dynamic sitemap and `web/src/proxy.ts`
-  read the live bundle; unknown paths return `X-Robots-Tag: noindex, nofollow`.
-- Static pages join `web/src/lib/public-metadata.ts`. The site origin is also written in
-  `web/src/app/layout.tsx`; change both together.
-- The path decides a page's language. The proxy overwrites any client-sent language header and sends a
-  visitor from `/` to `/tr/` only when their cookie or `Accept-Language` chooses Turkish (never by country);
-  every other public page opens in the language of its path. The language link sets the language cookie and,
-  for a signed-in visitor, saves the account's preference too.
+## Where
 
-## Watching for changed rules
+- `web/src/features/public-site/site-shell.tsx`, `home-page.tsx`, `plant-finder.tsx` — shared
+  shell, hero sun-dial and licensed plant finder.
+- `web/src/app/not-found.tsx` — bilingual 404 shell.
+- `web/src/proxy.ts` — canonical redirects, trailing slashes, language negotiation, CSP and
+  withdrawn/missing content responses.
+- `web/src/lib/public-metadata.ts`, `web/src/app/sitemap.ts` — static public route metadata
+  and dynamic sitemap.
+- Standalone app-shipped routes (outside `public-metadata.ts`, registered in `web/src/proxy.ts`
+  and `web/src/app/sitemap.ts`): `/tr/hesapla/kirpma/` (`clipping-lab-metadata.ts`),
+  `/tr/hesapla/tahmin-dosyasi/` (`forecast-file-metadata.ts`), `/eu-15min/`
+  (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`) under
+  `web/src/lib/`.
+- `scripts/watch_market_rules.py`, `.github/workflows/market-rules-watch.yml` — Resmî Gazete
+  rule watcher.
 
-- `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` at 09:15 and 18:15
-  Istanbul time. It reads seven calendar days of dated Resmî Gazete indexes and advertised Mükerrer
-  editions. Check the log for the date, edition (M0 is the base), endpoint and elapsed time.
-- A title match opens a `market-rules` issue even without an excerpt. An omnibus law needs a readable
-  body. Open and closed issues count. A date needs a complete pass after that day and publication
-  of every finding. A new edition or required link reopens it. Timeouts get one retry.
-- Warnings retry on the next run. Investigate an open date at 18:15 six days later, older gaps,
-  a total Gazette outage, or a register, publication or checkpoint failure. Missed dates catch up
-  in batches of seven. A failed register read defers issue creation.
-- Serialized runs use `actions: read` to restore the last dated snapshot from this workflow on main,
-  including failed runs and earlier attempts of the same run. If startup fails before the first
-  upload, the next run scans the missed window. Artifacts last 30 days.
-- If a completed upload is lost or invalid, inspect the last intact snapshot and issues. Start
-  a new dispatch with `recover_from` set to the earliest unverified date (YYYY-MM-DD). Reruns
-  resume from the newest upload. Preview with `dry_run` first. A preview writes nothing.
-- The script also warns 30 days before any register row's last `validUntil` without a successor, or before
-  `balancing.quarterHour` enters force, so a new row is prepared before tests turn red.
-- Compare each finding with the primary text. Record rates in the console and other rules on the content
-  branch. Update affected guides there and keep `docs/MARKET.md` current.
-- `Metinlerle son karşılaştırma` (`web/src/features/public-site/checked-on.tsx`) shows the earliest
-  `readOn` across non-expired versions of the register. A quiet watcher day never advances `readOn`,
-  `updated`, or `lastmod`: watching the index is not a re-read of the consolidated texts.
+## How it works
+
+1. `web/src/proxy.ts` issues 308 redirects for `/en/` -> `/`, `legacyKupstPath` -> `kupstPath`,
+   and missing trailing slashes, then resolves static pages, the four standalone app routes,
+   and content-backed routes (`/tr/rehber/*` and `/tr/hesapla/kupst/`).
+2. Content-backed guides (`content/TR/tr/<slug>.md`, `content/rules/TR/rules.json`,
+   `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`
+   through the `current` symlink in `PYRACAST_CONTENT_DIR` and combine at runtime with
+   [console rates](publishing.md#market-rates). Unknown paths send `X-Robots-Tag: noindex, nofollow`.
+3. The front page loads `web/src/features/public-site/licensed-plants.json` on focus (public
+   name, EIC and province only). Selecting a plant shares one choice across finders; its
+   sign-up link saves EIC and name via `web/src/lib/chosen-plant.ts` and `?plant=<eic>`
+   (persisted by `web/src/features/auth/auth.tsx`).
+4. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` twice daily
+   to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
+   matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.
+
+## Must hold
+
+- **NotFound preload hazard:** `web/src/app/not-found.tsx` MUST pass `includeMotion={false}` to
+  `SiteShell` (`web/src/features/public-site/site-shell.tsx`): Next.js serializes `NotFound`
+  into every route's RSC payload and would otherwise emit an unused `/solar/motion.css` preload
+  on `/app/`. (`scenes.css`, `motion.css` and `guides.css` live under `web/public/solar/`.)
+- **Language vs country:** path decides page language; `web/src/proxy.ts` overwrites any
+  client language header and redirects `/` to `/tr/` only on cookie or `Accept-Language` (never
+  by country). `home-page.tsx` uses `cf-ipcountry` solely to pick the hero sun-dial's default
+  city.
+- **Origin parity:** update the site origin in `web/src/lib/public-metadata.ts` and
+  `web/src/app/layout.tsx` together.
+- **Last-good bundle:** if the content symlink is missing, broken or incompatible, the server
+  keeps the last valid bundle in memory (or returns 503 `Retry-After: 60` on cold start).
+- **Rule verification honesty:** `checked-on.tsx` shows the earliest `readOn` across active
+  register rows; quiet watcher runs never advance `readOn`, `updated` or `lastmod`.
+
+## Check
+
+- After updating `src/pyracast/plants/known_plants/known_plants.json`, run
+  `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts`.
+- If a watcher snapshot is lost, dispatch `market-rules-watch.yml` with `dry_run` first, then
+  `recover_from=YYYY-MM-DD` for the earliest unverified date.

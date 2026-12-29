@@ -1,81 +1,61 @@
 # Production values
 
-`src/pyracast/plants/` owns entered values, file imports and downloads.
+Entering, importing, validating, selecting and exporting plant meter readings.
 
-## Which value counts
+## Where
 
-- Entries belong to a plant and basis: re-approval and a corrected plant code keep them, while
-  another code's readings never count. Other-basis overlaps show read-only and never enter
-  calculations.
-- Entries mask overlapping provider hours. Where code runs overlap, the later one counts.
-  Corrections never supersede across runs or bases.
-- Only `net_export` with EPİAŞ enabled uses provider readings ([epias-collection.md](epias-collection.md)),
-  applying cutoff, matching snapshot/job and delivery floor; issues and replays pin equal-timestamp
-  evidence.
-  Shared-code peers never alter readings or entries. Settlement (UEVM) outranks real-time.
-- Outages mark overlapping valid readings, a planned one only those without production; the production
-  page leaves out partial losses.
-- Per configuration, period, product and day, use the latest complete publication by cutoff, else
-  latest partial with readings (including zeros). Withdrawn hours take the plant's older
-  same-kind readings, then real-time or gap; identical rereads never restore them.
-- All readers share one policy; replays keep the recorded one.
+- `src/pyracast/plants/` — `production_import_review.py`, `production_import_analysis.py`,
+  `production_import_clock.py` (`daylight_sample`), `production_import_runtime.py`,
+  `reading_checks.py`, `sensor_readings.py`; `plant_export.py`, `portfolio_csv.py`,
+  `portfolio_workbook.py`.
+- `src/pyracast/orchestration/portfolio.py`, `src/pyracast/api/portfolio.py` — portfolio
+  exports.
+- `web/src/features/production/sunrise-test-model.ts`, `web/src/lib/exports.ts` — sunrise
+  preview and browser exports.
 
-## Entering and correcting values
+## How it works
 
-- Saves append actor-named revisions in the present code run, removals reversions in the run of
-  the entry shown, revealing earlier runs' entries, meter readings or gaps. Basis or run changes block
-  writes and invalidate proposals ([change-requests.md](change-requests.md)).
-- Changes name the revision shown and removals name `expected_revert_token`; stale or mixed
-  batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
-- Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
-  on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
-  (half away from zero; `-0` → `0`). Editors never round values.
-- Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals.
-- Edits, removals, previews, proposals and imports never leave an earlier run's entry or
-  a provider reading partially masked (`production_partial_hour_coverage`). Where one removal would
-  break an hour's coverage, all its entries go together after a preview.
-- Grid reads sum complete finer intervals and refuse finer grids.
+1. **Selection:** every reader shares one policy (replays pin the recorded one). Manual entries
+   mask overlapping provider hours; later code runs beat earlier ones; settlement (UEVM) beats
+   real-time. Only `net_export` plants with EPİAŞ enabled read provider values
+   ([epias-collection.md](epias-collection.md)). Per configuration, period, product and day,
+   use the latest complete publication by cutoff, else latest partial with readings (zeros
+   count); withdrawn hours fall back to older same-kind readings, then real-time or gap.
+2. **Manual edits:** saves append actor-named revisions in the active code run; removals
+   append reversions revealing earlier entries, meter readings or gaps. Edits accept aligned
+   15-, 30- and 60-minute plant-local intervals, enforce `hourly_step`, store exact MWh
+   decimals and require confirmation above ceiling × `PLAUSIBLE_CAPACITY_FACTOR`.
+3. **File imports:** workspace admins upload CSV, `.txt` or `.xlsx` (support needs editing).
+   Pre-approval uploads validate against declared details without saving (`MOST_WAITING_FILES`
+   per workspace); after approval, the confirmed file re-reads under approved details and
+   invalidates the prior confirmation (returning to human review or refusal) if any new
+   question, displayed warning, different unit or extra refused row appears
+   (`production_import_analysis.py`, `production_import_runtime.py`).
+   `production_import_clock.py` checks clearest monthly days (`daylight_sample`) against
+   clear-sky output to refuse clock-shifted files; `reading_checks.py` refuses frozen daylight
+   runs, spikes and over-ceiling values without masking meters. Light and temperature columns
+   import via `sensor_readings.py`.
+4. **Downloads:** browser exports keep storage scale in `display_units` so production files
+   re-upload unchanged. Single-plant server exports (`plant_export.py`, `src/pyracast/xlsx/`)
+   stream workbooks in plant-clock dates without provenance or internal IDs. Multi-plant
+   portfolio CSV/XLSX (`portfolio_csv.py`, `portfolio_workbook.py`, `api/portfolio.py`) build
+   in memory (`HttpResponse`) in the market timezone and include `plant.pk`.
 
-## File imports
+## Must hold
 
-- Workspace admins upload one CSV, `.txt` or `.xlsx` per plant; support only reviews it during a visit
-  unless editing is granted.
-- A plant in its first review is read by its declared details (`configuration` stays empty) and
-  saves nothing. Approval has the confirmed file read again under the approved details and saved,
-  unless a question, warning, other unit or more refused rows wait for the person. At most
-  `MOST_WAITING_FILES` wait per workspace.
-- Single-cell lines above the headings are skipped.
-- Times are plant-local (offsets distinguish repeated hours), in one column or a date beside its hour;
-  midnight-ending intervals belong to the prior day. Text such as `1,234` needs other cells of its
-  column to prove the decimal mark.
-- Only a unique capacity match preselects; single time columns need a start/end choice. Conflicting
-  meter points stop import.
-- `production_import_clock.py` compares each month's clearest days with clear-sky output of the
-  panels in force. Months shifted by about an hour are refused; with an unstated panel direction, a
-  shift that a one-sided roof could cause only warns.
-- Each day uses dated capacity (zero export ceiling stops export imports). For panels, night readings
-  and daytime negatives within 0.5% of ceiling become zero.
-- Readings that `reading_checks.py` faults are refused, never masking a meter: frozen daylight values;
-  for panels alone power above 110% of the ceiling and lone spikes; with a battery or another source only
-  power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR`. A value held below 0.5% of AC capacity is a
-  standing plant unless it spans a night.
-  `check_stored_readings` counts earlier uploads; `--apply` marks them.
-- Confirmation names the review version. Each day group rechecks configuration, code run, capacity
-  and readings; mismatches stop the import and keep saved days.
-- One `ProductionImport` links revisions. A repeated file joins the open import; a finished one is
-  read again and writes only differences.
-- Equal values keep their source and, without a status column, marks typed by hand. Finer saved
-  values equal an hour within its rounding. Length changes must fully cover what they displace.
-- Each day keeps its own step of 15, 30 or 60 minutes (`production_import_slots.py`). Steps mix within
-  a day only where rows name their end; otherwise the file is refused, naming the day. Incomplete
-  hours add nothing to totals; forecasts use complete valid UTC hours (`complete_utc_hours_v3`).
-- Light and panel temperature columns keep their own steps (`sensor_readings.py`); values, not
-  headings, decide W or kW. Suspect readings are marked; later files replace what they measure.
+- **Basis and code-run isolation:** entries belong to `(plant, basis)`; other-basis overlaps
+  show read-only and never enter calculations. Shared-code peers never alter each other's
+  readings or entries. Basis or run changes block writes and invalidate
+  [change requests](change-requests.md).
+- **Partial-hour coverage (`production_partial_hour_coverage`):** edits, removals, proposals
+  and imports may never leave an earlier entry or provider reading partially masked. Removals
+  that would break coverage must preview and remove all enclosing-hour entries together.
+- **Staleness and replay:** edits name the shown revision; removals name
+  `expected_revert_token`; file confirmation names the review version and rechecks each day
+  group (stopping on mismatch while keeping saved days). Forecasts consume only complete valid
+  UTC hours (`complete_utc_hours_v3`); grid reads sum complete finer intervals and refuse finer
+  grids.
 
-## Download
+## Check
 
-- Browser exports (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) keep storage scale in
-  `display_units` so production files re-upload unchanged; gaps are skipped.
-- The server streams a multi-day plant workbook (`src/pyracast/plants/plant_export.py`,
-  `plant_export_workbook.py`) through the shared workbook writer (`src/pyracast/xlsx/`).
-- Times are plant-clock dates (offset shown at clock changes); omit provenance and internal ids.
+`check_stored_readings` audits earlier uploads (`--apply` marks faulty rows).

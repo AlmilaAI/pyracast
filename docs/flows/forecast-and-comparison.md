@@ -1,75 +1,56 @@
 # Forecast and Comparison
 
-## Which issue a day shows
-- Forecast and saved days give basis and `latest_usable_production_day`, visible past
-  `METER_LAG_DAYS + 3` days. Upload-only plants see `old_production_day` from today.
-- Under 14 production days means provisional everywhere (`src/pyracast/plants/method_outlook.py`).
-- Reads take paid live issues known at read time on the current measurement basis (past days before first
-  daylight; today and later at current location).
-- Missing current or future forecasts show ordered prerequisites.
-- While a plant's [delivery is off](forecast-email.md#settings), the last visible day is the later of
-  the first day off and yesterday.
-- Today and later use `live_selection`, including intraday issues. Show `Updating`, `Updated` or
-  failure with the displayed time. Copy and Excel wait during updates unless late or unreachable.
-  Only scheduled retries send `Retry-After`.
-- Historical comparison views use `past_days` (`src/pyracast/plants/issue_choice.py`).
-  [Morning](forecast-issuance.md) candidates from D−1 until first daylight must cover every
-  scored interval at the day's resolution. If none qualify, remove intervals awaiting any
-  candidate's outage update from every score and retry. Other gaps disqualify.
-  Minimize total absolute error to 1 Wh, newest winning ties. Manual reads include later rounds.
-- Past plan days (`Europe/Istanbul`, licensed on `D` or linked by official KGÜP on `D`,
-  `src/pyracast/plants/plan_source.py`) compare hourly. The original slot and live issue must precede
-  D−1 15:30. Estimates use the slot alone. Otherwise the reason is `no_forecast_before_1530`.
-- Without a [holding forecast](retrospective-values.md), label estimates calculated afterwards.
-  Fall back to older live issues.
-- Read the latest coherent committed refresh of each eligible issue, including corrections after filing.
-  Apply current full stops to both origins. Unknown effects warn and preserve the usable estimate.
-  Replay losses from stored whole power with compatible capacity. Otherwise withhold uncertain
-  intervals. New equipment losses preserve previously unrestricted zero hours. A zero export
-  limit covering a quarter’s daylight zeros it. Dark quarters keep their energy under grid limits.
-  Download stamps track the resulting energy even before renewal.
-- Forecast and Comparison share the selected live call’s update status. Estimate failures apply
-  only to matching inputs until a fresh attempt. Unaffected hours stay comparable.
-- Page, mail, saved days and files share one alternative at most
-  (`src/pyracast/method_forecasts/other_figure.py`). Show “If the outage ends” for open outages,
-  “If the outage goes on” for those ending by day's end, otherwise “Without an outage”.
-  The first two retain plans. Forecast lists counted outages and loads `/forecast/return-hours/`
-  on demand for the file's return-hour choices. Trials neither write, mail nor recalculate.
-- Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
-  start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
-  loss and omits the basis line.
-- Today and later, [open loss questions](outage-management.md) follow current records; failed checks keep the
-  forecast visible. Damaged stored data is logged: discovery omits the rows; decoding answers 400
-  `calculation_out_of_range`.
-- Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`), falling
-  back from `15` to `60`.
-- Market-clock deltas (`/forecast/market-clock/`, `src/pyracast/method_forecasts/market_clock.py`)
-  compare daylight hours from the D−1 09:00 `Europe/Istanbul` morning issue with the latest live
-  forecast (newest chronological live issue on past days), attributing deltas strictly from
-  persisted weather, outage and export-limit metadata beside `12:30`/`15:30`/`H−30` gates.
+Selecting which forecast issue a day displays, projecting live outage scenarios, comparing
+forecasts against meter readings and first KGÜP plans, and exporting portfolio workbooks.
 
-## Comparison
-- Screens and workbooks (`src/pyracast/plants/comparison_workbook.py`) share full-precision
-  `production_comparison` (`src/pyracast/plants/performance.py`). Every role sees interval
-  errors in MWh/kWh from displayed figures.
-- Online and saved days show grid limits. Trials preserve all 24 plan hours, including night zeros.
-- An outage marks each overlapping interval and its day. Stopped hours score at zero forecast, partial
-  stops remove only covered energy and technical limits and orders retain their MWh differences.
-  A curtailed reading removes the whole hour from scoring. [False zeros](full-stops.md) appear as missing.
-  [Planned stops](outage-management.md) yield to valid production. The default is the latest of the last
-  seven days with `compared_intervals > 0`, else yesterday.
-- Ranges start with the first held day and count daylight hours.
-- Without a plan (`plan_state="none"`), the error card shows only average error and
-  `forecast_error_share` (scored error sum over measured production; null at zero production).
-- With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis/code, Automatic
-  and pre-15:30 times pair on common daylight hours (`plan_state="paired"`), setting `lower_error` on shown
-  rounded values (`src/pyracast/plants/plan_comparison.py`). The KGÜP is the first version filed. Paired days set
-  `plan_matches_forecast` when every compared hour equals the compared forecast or any version made before 15:30,
-  rounded half-up to plan decimals (0–3) with `>= 4` positive plan hours.
-  Compared matches share one unhighlighted row and note. Other matches name the earliest pre-filing
-  clock. Later equality proves no clock. Mixed ranges count matches and highlight only when remaining
-  days agree with totals. Times `>= 15:30` score without KGÜP (`plan_state="late"`).
-- Unlicensed 15-minute plants without a link compare quarters when data and `"15"` payloads exist;
-  mixed ranges aggregate to 60 minutes.
-- `day_ahead_accuracy` scores hourly misses at the prior day's 09:00 mail, 12:30 bid and 15:30 plan decisions.
-  It pairs First KGÜP and refresh gains on matching hours, and marks recalculations as missing.
+## Where
+
+- `src/pyracast/plants/` — `issued_forecasts.py`, `issue_choice.py` (`past_days`),
+  `method_outlook.py`, `plan_source.py`, `intervals.py`; `performance.py`
+  (`production_comparison`), `comparison_figure.py`, `comparison_workbook.py`,
+  `plan_comparison.py`, `portfolio_workbook.py`.
+- `src/pyracast/method_forecasts/other_figure.py`, `market_clock.py` — alternative outage
+  scenarios and market-clock delta attribution.
+- `src/pyracast/metering/official_schedules.py` — official KGÜP plan reads.
+
+## Which issue a day shows
+
+1. **Today and future:** use `live_selection` (paid live issues known at read time on the
+   current measurement basis and location, including intraday refreshes). Default resolution
+   follows `Plant.forecast_interval_minutes` (`intervals.py`), falling back from 15 to 60.
+   While [delivery is off](forecast-email.md#settings), the last visible day is the later of
+   first day off and yesterday. Under the minimum production-day floor in `method_outlook.py`,
+   forecasts label provisional everywhere.
+2. **Past days (`issue_choice.py`):** select morning candidates from D−1 until first daylight
+   covering every scored interval; only when no full-coverage candidate qualifies are intervals
+   awaiting any candidate's outage update dropped across all candidates and retried (other gaps
+   disqualify). Pick lowest absolute error (newest wins ties). Past Turkish plan days
+   (`plan_source.py`) compare hourly: live issues require **both** original slot and live issue
+   before D−1 15:30, while retrospective estimates check the slot alone (else
+   `no_forecast_before_1530`). Without a [holding forecast](retrospective-values.md), show
+   labelled estimates, else older live issues.
+3. **Overlays and scenarios:** read the latest coherent committed refresh, applying current
+   full stops, replaying compatible capacity losses (withholding uncertain intervals), and
+   zeroing daylight quarters under zero export limits. `other_figure.py` provides at most one
+   alternative ("If the outage ends", "If the outage goes on", or "Without an outage").
+   `market_clock.py` (`/forecast/market-clock/`) attributes daylight deltas between D−1 09:00
+   and latest live forecasts strictly from persisted weather, outage and export-limit metadata
+   beside market gates.
+
+## Must hold
+
+- **Single source of comparison truth:** screens and workbooks share full-precision
+  `production_comparison` (`performance.py`) and [portfolio exports](production-values.md).
+  Stopped hours score at zero forecast; curtailed readings remove the whole hour;
+  [false zeros](full-stops.md) appear as missing; [planned stops](outage-management.md) yield
+  to valid production.
+- **KGÜP pairing (`plan_comparison.py`):** with an official first-KGÜP link and matching basis
+  and code, pre-filing slots pair on common daylight hours (`plan_state="paired"`), setting
+  `lower_error` on displayed rounded values and `plan_matches_forecast` when pre-filing
+  forecasts match rounded plan hours across at least the minimum count of positive plan hours.
+  Late slots score without KGÜP (`plan_state="late"`); unlinked plants show average error and
+  `forecast_error_share` (`plan_state="none"`). `day_ahead_accuracy` scores hourly misses at
+  prior-day decision gates and marks recalculations missing.
+- **Safe degradation:** damaged stored rows are logged, omitted from discovery and return 400
+  `calculation_out_of_range` on decode. Trials never write, mail or recalculate. Copy and
+  Excel exports wait during active updates unless late or unreachable.
