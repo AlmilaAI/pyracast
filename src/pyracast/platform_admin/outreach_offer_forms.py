@@ -196,16 +196,12 @@ class OfferForm(forms.Form):
         )
 
 
-def _seller_texts(sender: SenderDetails | None) -> tuple[str, ...]:
-    if sender is None:
-        return (mailbox.address(),)
-    return (
-        sender.name,
-        sender.phone,
-        sender.address,
-        sender.registration_number,
-        mailbox.address(),
-    )
+def _seller_texts(sender: SenderDetails | None) -> list[str]:
+    texts: list[str] = []
+    if sender is not None:
+        texts.extend((sender.name, sender.phone, sender.address, sender.registration_number))
+    texts.append(mailbox.address())
+    return texts
 
 
 class ReminderSendForm(SendForm):

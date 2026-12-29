@@ -222,10 +222,12 @@ export function previewChanges(
     return items.map((item) => changeRow(item, wireUnit, draftUnit));
 }
 
+const IDLE_PREVIEW: BatchPreview = Object.freeze({ status: "idle" });
+
 // An edit on this screen is the operator's value; a revert ignores quality and source.
 export function proposalChanges(
     items: readonly StagedChange[],
-    preview: BatchPreview = { status: "idle" },
+    preview: BatchPreview = IDLE_PREVIEW,
     draftUnit: EnergyUnit = "MWh",
 ): ChangeRow[] {
     const wireUnit = proposalUnit(items, draftUnit);

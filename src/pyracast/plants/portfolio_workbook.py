@@ -156,34 +156,45 @@ def _hourly_complete_impact(
     return fsum(impacts) if affected else 0.0
 
 
-def _hourly_summary_row(
-    start_utc: datetime,
-    plants: Sequence[PortfolioPlantForecast],
-    zone: ZoneInfo,
-    *,
-    mixed_basis: bool,
-) -> tuple[CellValue, ...]:
+def _hour_coverage(
+    start_utc: datetime, plants: Sequence[PortfolioPlantForecast], zone: ZoneInfo
+) -> tuple[list[PortfolioPlantForecast], list[PortfolioPlantForecast], CellValue, CellValue]:
     expected = [plant for plant in plants if start_utc in plant.daylight_hours]
     complete = [
         plant
         for plant in expected
         if (hour := plant.hours.get(start_utc)) is not None and hour.forecast_mwh is not None
     ]
-    coverage_cell = text(f"{len(complete)} / {len(expected)}")
-    local_start = start_utc.astimezone(zone)
-    if not mixed_basis:
-        total = (
-            fsum(plant.hours[start_utc].forecast_mwh or 0.0 for plant in complete)
-            if expected and len(complete) == len(expected)
-            else None
-        )
-        impact = _hourly_complete_impact(expected, start_utc)
-        return (
-            clock_time(local_start.time()),
-            number(total, decimals=_MWH_DECIMALS),
-            number(impact, decimals=_MWH_DECIMALS),
-            coverage_cell,
-        )
+    return (
+        expected,
+        complete,
+        clock_time(start_utc.astimezone(zone).time()),
+        text(f"{len(complete)} / {len(expected)}"),
+    )
+
+
+def _single_basis_hourly_row(
+    start_utc: datetime, plants: Sequence[PortfolioPlantForecast], zone: ZoneInfo
+) -> tuple[CellValue, CellValue, CellValue, CellValue]:
+    expected, complete, time_cell, coverage_cell = _hour_coverage(start_utc, plants, zone)
+    total = (
+        fsum(plant.hours[start_utc].forecast_mwh or 0.0 for plant in complete)
+        if expected and len(complete) == len(expected)
+        else None
+    )
+    impact = _hourly_complete_impact(expected, start_utc)
+    return (
+        time_cell,
+        number(total, decimals=_MWH_DECIMALS),
+        number(impact, decimals=_MWH_DECIMALS),
+        coverage_cell,
+    )
+
+
+def _mixed_basis_hourly_row(
+    start_utc: datetime, plants: Sequence[PortfolioPlantForecast], zone: ZoneInfo
+) -> tuple[CellValue, CellValue, CellValue, CellValue, CellValue, CellValue]:
+    expected, _, time_cell, coverage_cell = _hour_coverage(start_utc, plants, zone)
 
     def basis_subset(basis: MeasurementBasis) -> list[PortfolioPlantForecast]:
         return [plant for plant in expected if plant.measurement_basis is basis]
@@ -203,12 +214,56 @@ def _hourly_summary_row(
     net_subset = basis_subset(MeasurementBasis.NET_EXPORT)
     ac_subset = basis_subset(MeasurementBasis.AC_GENERATION)
     return (
-        clock_time(local_start.time()),
+        time_cell,
         number(basis_sum(net_subset), decimals=_MWH_DECIMALS),
         number(basis_sum(ac_subset), decimals=_MWH_DECIMALS),
         number(_hourly_complete_impact(net_subset, start_utc), decimals=_MWH_DECIMALS),
         number(_hourly_complete_impact(ac_subset, start_utc), decimals=_MWH_DECIMALS),
         coverage_cell,
+    )
+
+
+def _hourly_summary_table(
+    portfolio: PortfolioDay,
+    plants: Sequence[PortfolioPlantForecast],
+    zone: ZoneInfo,
+    *,
+    mixed_basis: bool,
+) -> TableBlock:
+    if mixed_basis:
+        return TableBlock(
+            title=_("Hourly portfolio forecast"),
+            columns=(
+                Column(_("Start"), ColumnKind.TIME),
+                Column(_("Grid export (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
+                Column(_("Inverter output (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
+                Column(
+                    _("Grid export outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS
+                ),
+                Column(
+                    _("Inverter output outage loss (MWh)"),
+                    ColumnKind.NUMBER,
+                    decimals=_MWH_DECIMALS,
+                ),
+                Column(_("Plants included"), ColumnKind.TEXT),
+            ),
+            rows=tuple(
+                _mixed_basis_hourly_row(start_utc, plants, zone)
+                for start_utc in portfolio.daylight_hours
+            ),
+        )
+    return TableBlock(
+        title=_("Hourly portfolio forecast"),
+        columns=(
+            Column(_("Start"), ColumnKind.TIME),
+            Column(_("Forecast (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
+            Column(_("Outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
+            Column(_("Plants included"), ColumnKind.TEXT),
+        ),
+        rows=tuple(
+            _single_basis_hourly_row(start_utc, plants, zone)
+            for start_utc in portfolio.daylight_hours
+        ),
     )
 
 
@@ -337,36 +392,8 @@ def _summary_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> FactsSheet:
                     )
                 )
 
-    hourly_columns = (
-        (
-            Column(_("Start"), ColumnKind.TIME),
-            Column(_("Grid export (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
-            Column(_("Inverter output (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
-            Column(_("Grid export outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
-            Column(
-                _("Inverter output outage loss (MWh)"),
-                ColumnKind.NUMBER,
-                decimals=_MWH_DECIMALS,
-            ),
-            Column(_("Plants included"), ColumnKind.TEXT),
-        )
-        if mixed_basis
-        else (
-            Column(_("Start"), ColumnKind.TIME),
-            Column(_("Forecast (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
-            Column(_("Outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
-            Column(_("Plants included"), ColumnKind.TEXT),
-        )
-    )
     tables: list[TableBlock] = [
-        TableBlock(
-            title=_("Hourly portfolio forecast"),
-            columns=hourly_columns,
-            rows=tuple(
-                _hourly_summary_row(start_utc, plants, zone, mixed_basis=mixed_basis)
-                for start_utc in portfolio.daylight_hours
-            ),
-        )
+        _hourly_summary_table(portfolio, plants, zone, mixed_basis=mixed_basis)
     ]
     all_outages = tuple(outage for plant in plants for outage in plant.active_outages)
     if all_outages:

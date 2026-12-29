@@ -698,11 +698,10 @@ def _legacy_version_matches(
     )
 
 
-def _legacy_root_connections(connection: EpiasConnection | None) -> tuple[ConnectionState, ...]:
-    live = _connection_state(connection)
+def _legacy_root_connections(connection: EpiasConnection | None) -> list[ConnectionState]:
+    candidates: list[ConnectionState] = [_connection_state(connection)]
     if connection is not None and is_bin_reservation(connection):
-        return (
-            live,
+        candidates.append(
             LiveConnection(
                 state="connected",
                 code=connection.eic,
@@ -711,9 +710,9 @@ def _legacy_root_connections(connection: EpiasConnection | None) -> tuple[Connec
                 realtime_id=connection.provider_plant_id,
                 settlement_id=connection.settlement_plant_id,
                 settlement_candidates=tuple(connection.settlement_candidates),
-            ),
+            )
         )
-    return (live,)
+    return candidates
 
 
 @dataclass(frozen=True)

@@ -425,28 +425,28 @@ def shown_forecast_reasons(
     return () if level is None else (_above_power(level),)
 
 
-def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
+def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReason]:
     approved = state.region_status == RegionStatus.APPROVED
     if state.measurement_basis is None or (approved and not state.has_configuration):
-        return ()
+        return []
     refusal = layout_refusal(state.rows, state.measurement_basis)
     if refusal == MethodIssueStatus.FACTS_INCOMPLETE:
-        return ()
+        return []
     reasons = list(_layout_reasons(state)) if refusal else []
     if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
-        return tuple(sorted(reasons, key=_action_order))
+        return reasons
     if approved and state.refused_level is not None:
         # A layout row that begins on a later day leaves the earlier day's refusal standing.
-        return tuple(sorted([*reasons, _above_power(state.refused_level)], key=_action_order))
+        return [*reasons, _above_power(state.refused_level)]
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
-        return (_gathering_history(state),)
+        return [_gathering_history(state)]
     if approved and not _approved_waiting(
         refused=refusal is not None,
         computable=refusal is None,
         qualified=qualified_zone(state.timezone_name),
         unissued=not state.has_ever_issued,
     ):
-        return ()
+        return []
     if production := _production_data_reason(state):
         reasons.append(production)
     if state.region_status == RegionStatus.PENDING:
@@ -458,7 +458,11 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
             reasons.append(ForecastReason(ForecastWaitCode.WAITING_FOR_WEATHER_DATA))
         elif state.has_meter_evidence:
             reasons.append(_gathering_history(state))
-    return tuple(sorted(reasons, key=_action_order))
+    return reasons
+
+
+def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
+    return tuple(sorted(_unsorted_forecast_reasons(state), key=_action_order))
 
 
 def _notices_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:

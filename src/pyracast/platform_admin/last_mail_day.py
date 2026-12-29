@@ -198,18 +198,17 @@ def last_mail_day(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
 @require_POST
 def trial_for_several(request: HttpRequest, tenant_id: int) -> HttpResponse:
     tenant = get_object_or_404(Tenant, pk=tenant_id, is_internal=False)
-    page = redirect("admin:workspace_tenant_mail", tenant_id=tenant.pk)
     form = trial_form(timezone.localdate(), request.POST)
     ticked = [int(value) for value in request.POST.getlist("trial") if value.isdecimal()]
     plants = Plant.objects.active().filter(region__tenant=tenant, region__in=ticked)
     if not form.is_valid() or not plants:
         messages.error(request, _("Choose at least one plant and a day."))
-        return page
-    for plant in plants.order_by("name", "pk"):
-        try:
-            said = _give_trial(request, plant.region_id, form.cleaned_data)
-        except ValidationError as refusal:
-            messages.error(request, f"{plant.name}: {' '.join(refusal.messages)}")
-        else:
-            messages.success(request, f"{plant.name}: {said}")
-    return page
+    else:
+        for plant in plants.order_by("name", "pk"):
+            try:
+                said = _give_trial(request, plant.region_id, form.cleaned_data)
+            except ValidationError as refusal:
+                messages.error(request, f"{plant.name}: {' '.join(refusal.messages)}")
+            else:
+                messages.success(request, f"{plant.name}: {said}")
+    return redirect("admin:workspace_tenant_mail", tenant_id=tenant.pk)

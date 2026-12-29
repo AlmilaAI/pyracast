@@ -155,10 +155,10 @@ def other_figure_name(assumption: Assumption) -> str:
 
 def figure_columns(units: DisplayUnits, other: OtherDay | None) -> tuple[str, ...]:
     """Over the hours, with the other figure of the day where it has one."""
-    forecast = _("Forecast (%(unit)s)") % {"unit": units.energy}
-    if other is None:
-        return (forecast,)
-    return forecast, f"{other_figure_name(other.assumption)} ({units.energy})"
+    columns = [_("Forecast (%(unit)s)") % {"unit": units.energy}]
+    if other is not None:
+        columns.append(f"{other_figure_name(other.assumption)} ({units.energy})")
+    return tuple(columns)
 
 
 def unchecked_outages_line(report: ForecastReport) -> str:
