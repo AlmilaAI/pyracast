@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SettleWash, useSettleWash } from "./settle-wash";
 import type { PricedDay } from "./hour-cost";
 import { comparison, type Scenario } from "./hour-comparison";
 import { CaseChips } from "./instruments/case-chips";
@@ -26,38 +27,20 @@ const pct = (value: number) => value * 100 + "%";
 
 export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
     const [scenario, choose] = useState<Scenario>("short");
-    const [kupstWash, setKupstWash] = useState({ id: 0, active: false });
+    const { wash, trigger, clear, cancel } = useSettleWash();
     const result = comparison(day, scenario);
     const { rows } = result;
     const { scale } = day;
     const fault = scenario === "fault" || scenario === "revised";
-    function clearKupstWash(id: number) {
-        setKupstWash((current) =>
-            current.id === id && current.active
-                ? { ...current, active: false }
-                : current,
-        );
-    }
     function selectOption(next: Scenario) {
         if (next === "fault" && fault) return;
-        setKupstWash((current) =>
-            current.active ? { ...current, active: false } : current,
-        );
+        cancel();
         choose(next);
     }
     function selectPlan(next: Scenario) {
         if (next === scenario) return;
         choose(next);
-        if (
-            typeof window !== "undefined" &&
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ) {
-            setKupstWash((current) =>
-                current.active ? { ...current, active: false } : current,
-            );
-            return;
-        }
-        setKupstWash((current) => ({ id: current.id + 1, active: true }));
+        trigger();
     }
     function choices(
         name: string,
@@ -119,16 +102,7 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                                 <strong>{lira.format(result.loss)} TL</strong>,
                                 KÜPST{" "}
                                 <strong className="solar-figure-wrap">
-                                    {kupstWash.active && (
-                                        <span
-                                            key={kupstWash.id}
-                                            aria-hidden="true"
-                                            className="solar-settle-wash"
-                                            onAnimationEnd={() =>
-                                                clearKupstWash(kupstWash.id)
-                                            }
-                                        />
-                                    )}
+                                    <SettleWash wash={wash} onClear={clear} />
                                     {lira.format(result.charge)} TL
                                 </strong>{" "}
                                 tuttu.

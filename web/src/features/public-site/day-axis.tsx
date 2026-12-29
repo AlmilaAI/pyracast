@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
+import { SettleWash, useSettleWash } from "./settle-wash";
 import { clock, type SolarDay } from "./solar";
 import { ClockDigits } from "./instruments/clock-digits";
 import { DragRange, type CommitSource } from "./instruments/drag-range";
@@ -82,23 +83,11 @@ export function DayAxis({
     const reading = readingFor(day, minute, mode);
 
     const dragBaselineRef = useRef<string | null>(null);
-    const [wash, setWash] = useState({ id: 0, active: false });
+    const { wash, trigger, clear, cancel } = useSettleWash();
     function triggerWash(nextReading: string, previous: string) {
         dragBaselineRef.current = null;
         if (nextReading === previous) return;
-        if (
-            typeof window !== "undefined" &&
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ) {
-            setWash((cur) => (cur.active ? { ...cur, active: false } : cur));
-            return;
-        }
-        setWash((cur) => ({ id: cur.id + 1, active: true }));
-    }
-    function clearWash(id: number) {
-        setWash((cur) =>
-            cur.id === id && cur.active ? { ...cur, active: false } : cur,
-        );
+        trigger();
     }
 
     const percent = (value: number) => timelineScale(value) + "%";
@@ -237,9 +226,7 @@ export function DayAxis({
                         onChange={seek}
                         onStart={() => {
                             dragBaselineRef.current ??= reading;
-                            setWash((cur) =>
-                                cur.active ? { ...cur, active: false } : cur,
-                            );
+                            cancel();
                         }}
                         onCancel={() => {
                             dragBaselineRef.current = null;
@@ -269,14 +256,7 @@ export function DayAxis({
                             : "Example: 10 MW, clear sky"}
                     </small>
                     <strong className="solar-figure-wrap">
-                        {wash.active && (
-                            <span
-                                key={wash.id}
-                                aria-hidden="true"
-                                className="solar-settle-wash"
-                                onAnimationEnd={() => clearWash(wash.id)}
-                            />
-                        )}
+                        <SettleWash wash={wash} onClear={clear} />
                         <span className="figure">{reading}</span>
                     </strong>
                     {!dark && (

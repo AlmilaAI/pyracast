@@ -1,5 +1,6 @@
 "use client";
 import { memo, useMemo, useRef, useState } from "react";
+import { SettleWash, useSettleWash } from "./settle-wash";
 import { clock } from "./solar";
 import { DragRange } from "./instruments/drag-range";
 import { linePath, linearScale, svgPoints } from "./instruments/drawing";
@@ -84,23 +85,11 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
 
     const current = series[0]![index]!;
     const dragBaselineRef = useRef<number | null>(null);
-    const [wash, setWash] = useState({ id: 0, active: false });
+    const { wash, trigger, clear: clearWash, cancel } = useSettleWash();
     function triggerWash(nextValue: number, previous: number) {
         dragBaselineRef.current = null;
         if (Math.abs(nextValue - previous) < 0.05) return;
-        if (
-            typeof window !== "undefined" &&
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ) {
-            setWash((cur) => (cur.active ? { ...cur, active: false } : cur));
-            return;
-        }
-        setWash((cur) => ({ id: cur.id + 1, active: true }));
-    }
-    function clearWash(id: number) {
-        setWash((cur) =>
-            cur.id === id && cur.active ? { ...cur, active: false } : cur,
-        );
+        trigger();
     }
 
     return (
@@ -181,11 +170,7 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             onChange={inspect}
                             onStart={() => {
                                 dragBaselineRef.current ??= current;
-                                setWash((cur) =>
-                                    cur.active
-                                        ? { ...cur, active: false }
-                                        : cur,
-                                );
+                                cancel();
                             }}
                             onCancel={() => {
                                 dragBaselineRef.current = null;
@@ -232,14 +217,10 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             <div key={label}>
                                 <dt>{label}</dt>
                                 <dd className="solar-figure-wrap">
-                                    {i === 0 && wash.active && (
-                                        <span
-                                            key={wash.id}
-                                            aria-hidden="true"
-                                            className="solar-settle-wash"
-                                            onAnimationEnd={() =>
-                                                clearWash(wash.id)
-                                            }
+                                    {i === 0 && (
+                                        <SettleWash
+                                            wash={wash}
+                                            onClear={clearWash}
                                         />
                                     )}
                                     <span className="figure">
