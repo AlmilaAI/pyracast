@@ -242,6 +242,42 @@ def forecast_under_outages(
     return dict(result_to_act_on(result, scenario))
 
 
+def strict_forecast_under_outages(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    *,
+    losses: tuple[PartialOutage, ...],
+    stops: tuple[IncidentEvidence, ...],
+    resolution_minutes: int,
+    now: datetime,
+    day: DayWithoutLosses | None = None,
+    stored: tuple[Mapping[str, Any], tuple[PowerInterval, ...]] | None = None,
+) -> dict[str, Any] | None:
+    """Like `forecast_under_outages`, but returns None instead of falling back to the base
+    forecast when a full-stop scenario is missing, unknown-impact, or incomplete."""
+    result, scenario = _under_outages(
+        issue,
+        version,
+        losses=losses,
+        stops=stops,
+        resolution_minutes=resolution_minutes,
+        now=now,
+        day=day,
+        stored=stored,
+    )
+    if not stops:
+        return result
+    if scenario is None or scenario["status"] == "unknown_impact":
+        return None
+    affected = cast(dict[str, Any], scenario["result"])
+    if (
+        result.get("daylight", {}).get("energy_mwh") is not None
+        and affected.get("daylight", {}).get("energy_mwh") is None
+    ):
+        return None
+    return affected
+
+
 def _under_outages(
     issue: MethodIssue,
     version: MethodIssueVersion | None,

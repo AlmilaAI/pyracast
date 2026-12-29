@@ -372,6 +372,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/outage-acknowledgements/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_outage_acknowledgements_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/": {
         parameters: {
             query?: never;
@@ -749,6 +765,38 @@ export interface paths {
         };
         get?: never;
         put: operations["tenants_regions_plants_outages_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledge/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_regions_plants_outages_acknowledge_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledgements/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_outages_acknowledgements_list"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1241,6 +1289,16 @@ export interface components {
             registered_name: string;
             awaits_approval: boolean;
         };
+        AcknowledgedByOutput: {
+            name: string;
+        };
+        /**
+         * @description * `pending` - Not seen yet
+         *     * `acknowledged` - Seen
+         *     * `stale` - Changed since seen
+         * @enum {string}
+         */
+        AcknowledgementStatusEnum: "pending" | "acknowledged" | "stale";
         AddedAddressOutput: {
             /** Format: email */
             address: string;
@@ -2428,6 +2486,15 @@ export interface components {
             /** @default false */
             sensors_only?: boolean;
         };
+        IncidentAcknowledgementOutput: {
+            incident_id: number;
+            revision_acknowledged: number;
+            /** Format: date-time */
+            acknowledged_at: string;
+            acknowledged_by: components["schemas"]["AcknowledgedByOutput"];
+            /** Format: double */
+            estimated_impact_mwh: number | null;
+        };
         IncidentBeforeOutput: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -3129,6 +3196,67 @@ export interface components {
              */
             assumption: components["schemas"]["AssumptionEnum"];
             result: components["schemas"]["PlantForecastResultOutput"];
+        };
+        OutageAcknowledgementHistoryItemOutput: {
+            incident_id: number;
+            revision_acknowledged: number;
+            /** Format: date-time */
+            acknowledged_at: string;
+            acknowledged_by: components["schemas"]["AcknowledgedByOutput"];
+            /** Format: double */
+            estimated_impact_mwh: number | null;
+            kind: components["schemas"]["IncidentKindEnum"];
+            title: string;
+            notes: string;
+            effect: components["schemas"]["OutageEffectEnum"];
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string | null;
+            planned: boolean;
+            stations_out: number[];
+            /** Format: double */
+            available_dc_mw: number | null;
+            /** Format: double */
+            grid_limit_mw: number | null;
+        };
+        OutageAcknowledgementHistoryPage: {
+            count: number;
+            /** Format: uri */
+            next: string | null;
+            /** Format: uri */
+            previous: string | null;
+            incident_id: number;
+            revision: number;
+            acknowledgement_status: components["schemas"]["AcknowledgementStatusEnum"];
+            acknowledgement_status_label: string;
+            results: components["schemas"]["OutageAcknowledgementHistoryItemOutput"][];
+        };
+        OutageAcknowledgementItemOutput: {
+            region_id: number;
+            plant_id: number;
+            plant_name: string;
+            incident_id: number;
+            revision: number;
+            kind: components["schemas"]["IncidentKindEnum"];
+            title: string;
+            notes: string;
+            effect: components["schemas"]["OutageEffectEnum"];
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string | null;
+            planned: boolean;
+            stations_out: number[];
+            /** Format: double */
+            available_dc_mw: number | null;
+            /** Format: double */
+            grid_limit_mw: number | null;
+            acknowledgement_status: components["schemas"]["AcknowledgementStatusEnum"];
+            acknowledgement_status_label: string;
+            acknowledgement:
+                components["schemas"]["IncidentAcknowledgementOutput"] | null;
+            last_acknowledged_revision: number | null;
         };
         OutageCandidate: {
             readonly id: number;
@@ -5308,6 +5436,14 @@ export interface components {
             members: components["schemas"]["WorkspaceMemberOutput"][];
             plants_at_recipient_limit: number;
         };
+        WorkspaceOutageAcknowledgementPage: {
+            count: number;
+            /** Format: uri */
+            next: string | null;
+            /** Format: uri */
+            previous: string | null;
+            results: components["schemas"]["OutageAcknowledgementItemOutput"][];
+        };
         /**
          * @description * `admin` - Administrator
          *     * `viewer` - Viewer
@@ -6887,6 +7023,79 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_outage_acknowledgements_list: {
+        parameters: {
+            query?: {
+                page?: number;
+                /**
+                 * @description * `pending` - pending
+                 *     * `all` - all
+                 */
+                scope?: "pending" | "all";
+            };
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOutageAcknowledgementPage"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
             /** @description Sign-in is required. */
             401: {
@@ -9191,6 +9400,159 @@ export interface operations {
             };
             /** @description Use the content type specified for this request. */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outages_acknowledge_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                incident_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentAcknowledgementOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentConflict"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outages_acknowledgements_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the result set. */
+                page?: number;
+            };
+            header?: never;
+            path: {
+                incident_id: number;
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutageAcknowledgementHistoryPage"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

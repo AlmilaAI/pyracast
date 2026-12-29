@@ -1,0 +1,1350 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+from threading import Barrier, Event
+from typing import Any
+
+import pytest
+from django.contrib.auth.models import User
+from django.db import DatabaseError, IntegrityError, close_old_connections, connection, transaction
+from django.test import Client
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.operations import remove_workspace_member
+from pyracast.incidents.acknowledgements import (
+    AcknowledgementStatus,
+    ImpactEstimate,
+    ImpactInputs,
+    acknowledge_incident,
+)
+from pyracast.incidents.models import (
+    IncidentAcknowledgement,
+    IncidentKind,
+    IncidentRevision,
+    OpenLossAnswer,
+    OutageEffect,
+    PlantIncident,
+)
+from pyracast.incidents.operations import (
+    create_incident,
+    finish_incident,
+    record_open_loss_answer,
+    return_stations,
+    save_incident,
+)
+from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.other_figure import strict_forecast_under_outages
+from pyracast.method_forecasts.outage_impact import (
+    estimate_incident_impact,
+    read_impact_inputs,
+)
+from pyracast.method_forecasts.part_out import DayWithoutLosses
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import (
+    IssueVersionReason,
+    MethodIssue,
+    MethodIssueVersion,
+    Plant,
+    PlantMethodFacts,
+)
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
+from pyracast.trash import trash_region
+from tests.support.budgets import assert_scale_invariant, query_budget
+from tests.support.domain import NOW, System, make_system
+from tests.support.method_email import HOUR, TODAY, TOMORROW, issue
+from tests.support.method_issues import enroll
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+
+
+def _replace_issue(row: MethodIssue, **updates: Any) -> MethodIssue:
+    data = {
+        field.attname: getattr(row, field.attname)
+        for field in MethodIssue._meta.concrete_fields
+        if field.attname != "id"
+    }
+    data.update(updates)
+    row.delete()
+    return MethodIssue.objects.create(**data)
+
+
+def _make_plant_and_facts(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ac_mw: float = 10.0,
+    dc_mw: float = 12.0,
+    stations: int | None = 4,
+    at: datetime = NOW,
+) -> tuple[System, Plant, PlantMethodFacts]:
+    monkeypatch.setattr("django.utils.timezone.now", lambda: at)
+    system = make_system(approved=True)
+    first_day = date(2025, 10, 23)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=first_day, name="Anatolia PV"),
+        Values(
+            ac_mw,
+            dc_mw,
+            first_day,
+            mounting_type="fixed",
+        ),
+    )
+    facts = enroll(system, plant, monkeypatch, at=at)
+    if stations is not None:
+        from pyracast.plants.capacity import plant_capacity
+
+        rev, cap_rows = plant_capacity(plant)
+        client = Client()
+        client.force_login(system.member)
+        for extra in reversed(cap_rows[1:]):
+            del_resp = client.post(
+                f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+                f"/plants/{plant.pk}/capacity/",
+                {"operation": "delete", "revision": rev, "entry": extra.entry},
+                content_type="application/json",
+            )
+            assert del_resp.status_code == 200, del_resp.content
+            rev += 1
+        first = cap_rows[0]
+        resp = client.post(
+            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+            f"/plants/{plant.pk}/capacity/",
+            {
+                "operation": "correct",
+                "revision": rev,
+                "entry": first.entry,
+                "first_day": first.first_day.isoformat(),
+                "dc_capacity_mw": dc_mw,
+                "export_limit_mw": ac_mw,
+                "inverter_station_count": stations,
+            },
+            content_type="application/json",
+        )
+        assert resp.status_code == 200, resp.content
+    return system, plant, facts
+
+
+def _ack_url(system: System, plant: Plant, incident_id: int) -> str:
+    return (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/outages/{incident_id}/acknowledge/"
+    )
+
+
+def _history_url(system: System, plant: Plant, incident_id: int) -> str:
+    return (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/outages/{incident_id}/acknowledgements/"
+    )
+
+
+def _list_url(system: System, query: str = "") -> str:
+    base = f"/api/tenants/{system.tenant.pk}/outage-acknowledgements/"
+    return f"{base}?{query}" if query else base
+
+
+def _with_quarter_payload(row: MethodIssue, *, complete: bool = True) -> MethodIssue:
+    assert row.payloads is not None
+    hourly = row.payloads["60"]
+    quarters: list[dict[str, Any]] = []
+    for interval in hourly["intervals"]:
+        start = datetime.fromisoformat(interval["start"])
+        energy = interval["energy_mwh"]
+        q_energy = None if energy is None else energy / 4.0
+        for q in range(4):
+            q_start = start + timedelta(minutes=15 * q)
+            q_end = q_start + timedelta(minutes=15)
+            quarters.append(
+                {
+                    "start": q_start.isoformat(),
+                    "end": q_end.isoformat(),
+                    "energy_mwh": q_energy,
+                    "partial_energy_mwh": q_energy,
+                    "mean_power_mw": None if q_energy is None else q_energy * 4.0,
+                    "coverage_fraction": 1.0 if complete else 0.0,
+                    "complete": complete,
+                }
+            )
+    payloads = {
+        **row.payloads,
+        "15": {
+            **hourly,
+            "start": quarters[0]["start"],
+            "end": quarters[-1]["end"],
+            "resolution_minutes": 15,
+            "intervals": quarters,
+        },
+    }
+    return _replace_issue(row, payloads=payloads)
+
+
+def _with_whole_plant_stage(row: MethodIssue, cap_mw: float) -> MethodIssue:
+    assert row.steps is not None
+    whole_day = WholePlantDay(
+        cap_mw,
+        tuple(WholeHour(step["power_mw"], ()) for step in row.steps),
+    )
+    stages = {"whole_plant": DayWithoutLosses(whole_day, (), 0.0).as_dict()}
+    return _replace_issue(row, stages=stages)
+
+
+def test_desk_acknowledgement_idempotency_localization_and_immutability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, facts = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    # 5 MW across hours 09:00-13:00 (4 daylight hours -> 20.0 MWh total, 10.0 MWh for 10:00-12:00).
+    issue(facts, TOMORROW, NOW - HOUR, 5.0, daylight_hours=(9, 13))
+
+    outage = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Planned transformer service",
+        notes="Isolation switch at substation",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert outage.planned is True
+
+    viewer = User.objects.create_user(
+        username="desk-trader", first_name="Deniz", last_name="Kaya", email="deniz@example.com"
+    )
+    Membership.objects.create(tenant=system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+    admin_client = Client()
+    admin_client.force_login(system.member)
+
+    # Appears in pending list with localized status labels in EN and TR.
+    pending_tr = viewer_client.get(_list_url(system, "scope=pending"), HTTP_ACCEPT_LANGUAGE="tr")
+    assert pending_tr.status_code == 200
+    assert pending_tr.json()["count"] == 1
+    item = pending_tr.json()["results"][0]
+    assert item["incident_id"] == outage.pk
+    assert item["plant_id"] == plant.pk
+    assert item["plant_name"] == "Anatolia PV"
+    assert item["planned"] is True
+    assert item["acknowledgement_status"] == AcknowledgementStatus.PENDING
+    assert item["acknowledgement_status_label"] == "Henüz görülmedi"
+    assert item["acknowledgement"] is None
+    assert item["last_acknowledged_revision"] is None
+
+    pending_en = viewer_client.get(_list_url(system, "scope=pending"), HTTP_ACCEPT_LANGUAGE="en")
+    assert pending_en.json()["results"][0]["acknowledgement_status_label"] == "Not seen yet"
+
+    # Viewer (trading desk) records "Gördüm" -> 10.0 MWh impact snapshot.
+    first_resp = viewer_client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert first_resp.status_code == 200, first_resp.content
+    first_body = first_resp.json()
+    assert first_body["incident_id"] == outage.pk
+    assert first_body["revision_acknowledged"] == 1
+    assert first_body["acknowledged_by"] == {"name": "Deniz Kaya"}
+    assert first_body["estimated_impact_mwh"] == pytest.approx(10.0)
+    assert IncidentAcknowledgement.objects.count() == 1
+
+    # Idempotent repeat by same user AND by admin -> exact same first desk receipt!
+    repeat_same = viewer_client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    repeat_other = admin_client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert repeat_same.status_code == 200
+    assert repeat_other.status_code == 200
+    assert repeat_same.json() == first_body
+    assert repeat_other.json() == first_body
+    assert IncidentAcknowledgement.objects.count() == 1
+
+    # Disappears from scope=pending, visible in scope=all with Turkish "Görüldü".
+    assert viewer_client.get(_list_url(system, "scope=pending")).json()["count"] == 0
+    all_tr = viewer_client.get(_list_url(system, "scope=all"), HTTP_ACCEPT_LANGUAGE="tr")
+    assert all_tr.status_code == 200
+    assert all_tr.json()["count"] == 1
+    row_all = all_tr.json()["results"][0]
+    assert row_all["acknowledgement_status"] == AcknowledgementStatus.ACKNOWLEDGED
+    assert row_all["acknowledgement_status_label"] == "Görüldü"
+    assert row_all["acknowledgement"] == first_body
+    assert row_all["last_acknowledged_revision"] == 1
+
+    # Database trigger refuses UPDATE (immutable audit receipt).
+    ack_row = IncidentAcknowledgement.objects.get()
+    with pytest.raises(DatabaseError, match="Recorded incident acknowledgements are immutable"):
+        IncidentAcknowledgement.objects.filter(pk=ack_row.pk).update(estimated_impact_mwh=99.0)
+
+    # Database check constraint refuses negative and infinite impact values.
+    rev = IncidentRevision.objects.get(incident=outage, revision=1)
+    rev2_outage = save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=1,
+        kind=IncidentKind.MAINTENANCE,
+        title="Extended service",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 13 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    rev2 = IncidentRevision.objects.get(incident=rev2_outage, revision=2)
+    assert rev.pk != rev2.pk
+    for bad_value in (-0.1, float("inf"), float("nan")):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            IncidentAcknowledgement.objects.create(
+                revision=rev2,
+                acknowledged_at=NOW,
+                acknowledged_by=viewer,
+                estimated_impact_mwh=bad_value,
+            )
+
+
+def test_edit_marks_ack_stale_history_preserves_revisions_and_closed_refuses_new_ack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, facts = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    issue(facts, TOMORROW, NOW - HOUR, 4.0, daylight_hours=(9, 14))
+
+    outage = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Initial window",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    client = Client()
+    client.force_login(system.member)
+
+    ack1 = client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert ack1.status_code == 200
+    assert ack1.json()["estimated_impact_mwh"] == pytest.approx(4.0)
+
+    # Edit outage hours (10:00-13:00 -> 12.0 MWh). Ack automatically becomes stale!
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=1,
+        kind=IncidentKind.MAINTENANCE,
+        title="Extended window",
+        notes="Extra 2 hours",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 13 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    pending_tr = client.get(_list_url(system, "scope=pending"), HTTP_ACCEPT_LANGUAGE="tr")
+    assert pending_tr.status_code == 200
+    assert pending_tr.json()["count"] == 1
+    stale_row = pending_tr.json()["results"][0]
+    assert stale_row["revision"] == 2
+    assert stale_row["acknowledgement_status"] == AcknowledgementStatus.STALE
+    assert stale_row["acknowledgement_status_label"] == "Görüldükten sonra değişti"
+    assert stale_row["acknowledgement"] is None
+    assert stale_row["last_acknowledged_revision"] == 1
+
+    # Submitting stale expected_revision=1 fails with 409 and returns current revision 2.
+    stale_post = client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert stale_post.status_code == 409
+    assert stale_post.json()["code"] == "incident_revision_changed"
+    assert stale_post.json()["current"]["revision"] == 2
+
+    # Acknowledge rev 2 -> impact updates to 12.0 MWh.
+    ack2 = client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 2},
+        content_type="application/json",
+    )
+    assert ack2.status_code == 200
+    assert ack2.json()["revision_acknowledged"] == 2
+    assert ack2.json()["estimated_impact_mwh"] == pytest.approx(12.0)
+
+    # History returns rev 2 then rev 1 descending with structured fields and no raw snapshot.
+    hist = client.get(_history_url(system, plant, outage.pk), HTTP_ACCEPT_LANGUAGE="en")
+    assert hist.status_code == 200
+    body = hist.json()
+    assert body["incident_id"] == outage.pk
+    assert body["revision"] == 2
+    assert body["acknowledgement_status"] == AcknowledgementStatus.ACKNOWLEDGED
+    assert body["acknowledgement_status_label"] == "Seen"
+    assert [row["revision_acknowledged"] for row in body["results"]] == [2, 1]
+    assert [row["estimated_impact_mwh"] for row in body["results"]] == [
+        pytest.approx(12.0),
+        pytest.approx(4.0),
+    ]
+    assert [row["title"] for row in body["results"]] == ["Extended window", "Initial window"]
+    assert all("snapshot" not in row for row in body["results"])
+
+    # Page > 1 on history still computes status from latest revision (not page 2).
+    page2 = client.get(_history_url(system, plant, outage.pk) + "?page=2")
+    assert page2.status_code == 404  # Only 2 items fit on page 1.
+
+    # Naturally elapsed outage: idempotent re-ack for already-acknowledged rev 2 still returns 200!
+    monkeypatch.setattr("django.utils.timezone.now", lambda: day_start + 15 * HOUR)
+    still_idempotent = client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 2},
+        content_type="application/json",
+    )
+    assert still_idempotent.status_code == 200
+    assert still_idempotent.json() == ack2.json()
+
+    # Cancel outage (rev 3): removed from list, refuses new ack with 400 incident_closed.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    finish_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=2,
+        cancel=True,
+    )
+    assert client.get(_list_url(system, "scope=all")).json()["count"] == 0
+    closed_post = client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 3},
+        content_type="application/json",
+    )
+    assert closed_post.status_code == 400
+    assert closed_post.json()["code"] == "incident_closed"
+
+    # History remains readable after cancellation (rev 3 unacked, rev 2 acked -> stale).
+    cancelled_hist = client.get(_history_url(system, plant, outage.pk))
+    assert cancelled_hist.status_code == 200
+    assert cancelled_hist.json()["revision"] == 3
+    assert cancelled_hist.json()["acknowledgement_status"] == AcknowledgementStatus.STALE
+    assert len(cancelled_hist.json()["results"]) == 2
+
+
+def test_open_loss_answer_preserves_ack_and_partial_station_return_invalidates_ack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    earlier = NOW - timedelta(days=2)
+    system, plant, _facts = _make_plant_and_facts(monkeypatch, at=earlier)
+    outage = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Stations 1 and 2 offline",
+        notes="",
+        starts_at=earlier - HOUR,
+        ends_at=None,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1, 2],
+        available_dc_mw=None,
+    )
+    monkeypatch.setattr("django.utils.timezone.now", lambda: NOW)
+    client = Client()
+    client.force_login(system.member)
+
+    # Open-ended outage -> estimated_impact_mwh is honestly None.
+    ack = client.post(
+        _ack_url(system, plant, outage.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert ack.status_code == 200
+    assert ack.json()["estimated_impact_mwh"] is None
+
+    # Recording an OpenLossAnswer ("still_so") does NOT bump revision -> ack stays valid!
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=1,
+        question="still_so",
+    )
+    assert OpenLossAnswer.objects.count() == 1
+    assert client.get(_list_url(system, "scope=pending")).json()["count"] == 0
+
+    # Partial return of station 1 bumps revision to 2 -> ack becomes stale!
+    return_stations(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=1,
+        ends_at=NOW - HOUR,
+        stations_back=[1],
+    )
+    pending = client.get(_list_url(system, "scope=pending")).json()
+    assert pending["count"] == 1
+    assert pending["results"][0]["incident_id"] == outage.pk
+    assert pending["results"][0]["revision"] == 2
+    assert pending["results"][0]["acknowledgement_status"] == AcknowledgementStatus.STALE
+
+
+def test_estimated_impact_mwh_honesty_across_forecast_and_outage_shapes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, facts = _make_plant_and_facts(monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    row = issue(facts, TOMORROW, NOW - HOUR, 8.0, daylight_hours=(9, 13))
+    row = _with_quarter_payload(row)
+    row = _with_whole_plant_stage(row, cap_mw=10.0)
+
+    # 1. Nighttime full stop (02:00-04:00, 0 MWh forecast) -> proven 0.0 (not None).
+    night_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Night maintenance",
+        notes="",
+        starts_at=day_start + 2 * HOUR,
+        ends_at=day_start + 4 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert estimate_incident_impact(plant, night_stop, NOW).impact_mwh == 0.0
+
+    # 2. Partial outage (1 of 4 stations out for 2 daylight hours -> 25% of 8 MW * 2h = 4.0 MWh).
+    partial = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Station 1 down",
+        notes="",
+        starts_at=day_start + 9 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1],
+        available_dc_mw=None,
+    )
+    partial_est = estimate_incident_impact(plant, partial, NOW)
+    assert partial_est.impact_mwh == pytest.approx(4.0)
+
+    # 3. Sub-hourly outage (09:00-09:30 with 15-min payload -> 0.5h * 8 MW = 4.0 MWh if full stop,
+    #    or 09:00-10:00 full stop overlapping partial 09:00-11:00 -> marginal stop loss on top of
+    #    partial is 6.0 MWh, NOT 8.0 MWh!).
+    overlap_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.GRID,
+        title="Feeder trip during station work",
+        notes="",
+        starts_at=day_start + 9 * HOUR,
+        ends_at=day_start + 10 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    # Without overlap_stop, 09:00-10:00 produces 6.0 MWh (3/4 of 8 MW); with it, 0 MWh -> 6.0 MWh.
+    assert estimate_incident_impact(plant, overlap_stop, NOW).impact_mwh == pytest.approx(6.0)
+    # Marginal impact of `partial` while 09:00-10:00 is stopped is only 10:00-11:00 (2.0 MWh).
+    assert estimate_incident_impact(plant, partial, NOW).impact_mwh == pytest.approx(2.0)
+
+    # 4. Multi-day outage extending into day without forecast -> None (never partial-horizon sum!).
+    day_after = TOMORROW + timedelta(days=1)
+    day_after_start = local_day_bounds(day_after, system.region.timezone)[0]
+    multi_day = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Two-day work",
+        notes="",
+        starts_at=day_start + 12 * HOUR,
+        ends_at=day_after_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert estimate_incident_impact(plant, multi_day, NOW).impact_mwh is None
+
+    # Once day_after also gets a forecast, multi-day impact sums cleanly across both days!
+    row2 = issue(facts, day_after, NOW - HOUR, 6.0, daylight_hours=(9, 13))
+    _with_whole_plant_stage(row2, cap_mw=10.0)
+    # TOMORROW 12:00-13:00 (8.0 MWh) + day_after 09:00-12:00 (3 * 6.0 = 18.0 MWh) = 26.0 MWh.
+    assert estimate_incident_impact(plant, multi_day, NOW).impact_mwh == pytest.approx(26.0)
+
+    # 5. OutageEffect.UNKNOWN -> None, AND overlapping UNKNOWN makes co-occurring outage -> None.
+    unknown_outage = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.OTHER,
+        title="Unconfirmed breaker",
+        notes="",
+        starts_at=NOW - 2 * HOUR,
+        ends_at=NOW - HOUR,
+        effect=OutageEffect.UNKNOWN,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert estimate_incident_impact(plant, unknown_outage, NOW).impact_mwh is None
+    assert read_impact_inputs(plant, unknown_outage, NOW).issue_versions == ()
+
+    # 6. Partial outage without DayWithoutLosses stages -> None.
+    row = _replace_issue(row, stages=None)
+    assert estimate_incident_impact(plant, partial, NOW).impact_mwh is None
+
+    # Restore stages, then test capacity mismatch after forecast issued -> None.
+    row = _with_whole_plant_stage(row, cap_mw=10.0)
+    from pyracast.plants.capacity import plant_capacity
+
+    cap_rev, cap_rows = plant_capacity(plant)
+    admin_client = Client()
+    admin_client.force_login(system.member)
+    cap_resp = admin_client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/capacity/",
+        {
+            "operation": "correct",
+            "revision": cap_rev,
+            "entry": cap_rows[0].entry,
+            "first_day": cap_rows[0].first_day.isoformat(),
+            "dc_capacity_mw": 14.0,
+            "export_limit_mw": 10.0,
+            "inverter_station_count": 4,
+        },
+        content_type="application/json",
+    )
+    assert cap_resp.status_code == 200, cap_resp.content
+    assert estimate_incident_impact(plant, partial, NOW).impact_mwh is None
+
+
+def test_sub_hourly_and_edge_branches_of_outage_impact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    day_start = local_day_bounds(TODAY, "Europe/Istanbul")[0]
+    noon = day_start + 12 * HOUR
+    system, plant, facts = _make_plant_and_facts(
+        monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4, at=noon
+    )
+    row = issue(facts, TODAY, day_start + 5 * HOUR, 8.0, daylight_hours=(9, 13))
+
+    # Past sub-hourly full stop (09:15-09:45 -> 30 minutes = 4.0 MWh).
+    sub_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Half-hour trip",
+        notes="",
+        starts_at=day_start + 9 * HOUR + timedelta(minutes=15),
+        ends_at=day_start + 9 * HOUR + timedelta(minutes=45),
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    # Without 15-min payload -> None!
+    assert estimate_incident_impact(plant, sub_stop, noon).impact_mwh is None
+
+    # With 15-min payload -> 4.0 MWh!
+    row = _with_quarter_payload(row)
+    assert estimate_incident_impact(plant, sub_stop, noon).impact_mwh == pytest.approx(4.0)
+
+    # Payload missing "60" -> None!
+    hour_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Whole hour trip",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert row.payloads is not None
+    saved_60 = row.payloads["60"]
+    row = _replace_issue(row, payloads={"15": row.payloads["15"]})
+    assert estimate_incident_impact(plant, hour_stop, noon).impact_mwh is None
+
+    # Incomplete 15-min intervals -> None!
+    row = _replace_issue(row, payloads={"60": saved_60})
+    row = _with_quarter_payload(row, complete=False)
+    assert estimate_incident_impact(plant, sub_stop, noon).impact_mwh is None
+
+    # MethodIssueVersion overrides base MethodIssue and is tracked in ImpactInputs.
+    fresh = issue(facts, TOMORROW, noon - HOUR, 5.0, daylight_hours=(9, 13))
+    assert fresh.payloads is not None
+    ver_payloads = {
+        "60": {
+            **fresh.payloads["60"],
+            "intervals": [
+                {
+                    **interval,
+                    "energy_mwh": (
+                        None if interval["energy_mwh"] is None else interval["energy_mwh"] * 2.0
+                    ),
+                    "partial_energy_mwh": (
+                        None if interval["energy_mwh"] is None else interval["energy_mwh"] * 2.0
+                    ),
+                    "mean_power_mw": (
+                        None if interval["energy_mwh"] is None else interval["energy_mwh"] * 2.0
+                    ),
+                }
+                for interval in fresh.payloads["60"]["intervals"]
+            ],
+        }
+    }
+    ver_steps = [{**step, "power_mw": step["power_mw"] * 2.0} for step in (fresh.steps or [])]
+    version = MethodIssueVersion.objects.create(
+        issue=fresh,
+        plant=plant,
+        capacity=fresh.capacity,
+        version_number=1,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        incident_revision_ids=[],
+        reason=IssueVersionReason.OUTAGE_RECORD,
+        calculated_at=noon - timedelta(minutes=10),
+        committed_at=noon - timedelta(minutes=5),
+        inputs={},
+        diagnostics={},
+        payloads=ver_payloads,
+        steps=ver_steps,
+    )
+    tmr_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    tmr_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Tomorrow maintenance",
+        notes="",
+        starts_at=tmr_start + 10 * HOUR,
+        ends_at=tmr_start + 11 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    est = estimate_incident_impact(plant, tmr_stop, noon)
+    assert est.impact_mwh == pytest.approx(10.0)
+    assert est.inputs.issue_versions == ((fresh.pk, version.pk),)
+    assert read_impact_inputs(plant, tmr_stop, noon) == est.inputs
+
+    # Target revision not yet known at earlier `as_of` -> None.
+    monkeypatch.setattr("django.utils.timezone.now", lambda: noon + timedelta(minutes=10))
+    later_stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Created after as_of",
+        notes="",
+        starts_at=tmr_start + 12 * HOUR,
+        ends_at=tmr_start + 13 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert (
+        estimate_incident_impact(plant, later_stop, noon + timedelta(minutes=5)).impact_mwh is None
+    )
+    monkeypatch.setattr("django.utils.timezone.now", lambda: noon)
+
+    # strict_forecast_under_outages returns None for unknown_impact stop scenario.
+    from pyracast.incidents.evidence import incident_evidence
+
+    unknown_inc = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.OTHER,
+        title="Unknown today",
+        notes="",
+        starts_at=day_start + 11 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.UNKNOWN,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    unknown_evidence = incident_evidence(
+        IncidentRevision.objects.get(incident=unknown_inc, revision=1)
+    )
+    fresh_today = issue(facts, TODAY, noon - HOUR, 5.0, daylight_hours=(9, 13))
+    assert (
+        strict_forecast_under_outages(
+            fresh_today,
+            None,
+            losses=(),
+            stops=(unknown_evidence,),
+            resolution_minutes=60,
+            now=noon,
+        )
+        is None
+    )
+
+
+def test_concurrent_double_ack_and_concurrent_edit_races_on_real_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, facts = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    issue(facts, TOMORROW, NOW - HOUR, 5.0, daylight_hours=(9, 13))
+
+    outage = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Concurrent test",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    viewer = User.objects.create_user(
+        username="concurrent-trader", first_name="Ece", last_name="Yilmaz"
+    )
+    Membership.objects.create(tenant=system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+
+    # 1. Two workspace members click "Gördüm" simultaneously on rev 1 -> single row, both succeed.
+    barrier = Barrier(2)
+
+    def do_ack(user: User) -> tuple[int, str, float | None]:
+        close_old_connections()
+        try:
+            barrier.wait(timeout=5)
+            ack = acknowledge_incident(
+                Member(user),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                incident_id=outage.pk,
+                expected_revision=1,
+                estimate_impact=estimate_incident_impact,
+                read_impact_inputs=read_impact_inputs,
+            )
+            return ack.pk, ack.acknowledged_by.username, ack.estimated_impact_mwh
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(do_ack, system.member)
+        f2 = pool.submit(do_ack, viewer)
+        r1, r2 = f1.result(timeout=15), f2.result(timeout=15)
+    assert r1 == r2
+    assert r1[2] == pytest.approx(10.0)
+    assert IncidentAcknowledgement.objects.filter(revision__incident=outage).count() == 1
+
+    # 2. Concurrent edit wins before ack -> ack gets 409 StaleIncidentError.
+    outage2 = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Race edit vs ack",
+        notes="",
+        starts_at=day_start + 14 * HOUR,
+        ends_at=day_start + 15 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    entered_preview = Event()
+    edit_done = Event()
+
+    def paused_estimate(p: Plant, row: PlantIncident, as_of: datetime) -> ImpactEstimate:
+        est = estimate_incident_impact(p, row, as_of)
+        entered_preview.set()
+        assert edit_done.wait(timeout=10)
+        return est
+
+    def run_edit() -> None:
+        close_old_connections()
+        try:
+            assert entered_preview.wait(timeout=10)
+            save_incident(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                incident_id=outage2.pk,
+                expected_revision=1,
+                kind=IncidentKind.MAINTENANCE,
+                title="Edited before ack",
+                notes="",
+                starts_at=day_start + 14 * HOUR,
+                ends_at=day_start + 16 * HOUR,
+                effect=OutageEffect.PLANT_STOPPED,
+                stations_out=[],
+                available_dc_mw=None,
+            )
+            edit_done.set()
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        editor = pool.submit(run_edit)
+        from pyracast.incidents.operations import StaleIncidentError
+
+        with pytest.raises(StaleIncidentError) as exc_info:
+            acknowledge_incident(
+                Member(viewer),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                incident_id=outage2.pk,
+                expected_revision=1,
+                estimate_impact=paused_estimate,
+                read_impact_inputs=read_impact_inputs,
+            )
+        editor.result(timeout=15)
+    assert exc_info.value.current.revision == 2
+    assert not IncidentAcknowledgement.objects.filter(revision__incident=outage2).exists()
+
+
+def test_lock_free_impact_recheck_retry_and_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _facts = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    outage = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Retry test",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    rev1 = IncidentRevision.objects.get(incident=outage, revision=1)
+    stale_inputs = ImpactInputs(rev1.pk, plant.current_configuration_id, None, (), (rev1.pk,))
+    fresh_inputs = ImpactInputs(
+        rev1.pk, plant.current_configuration_id, None, ((1, None),), (rev1.pk,)
+    )
+    calls = 0
+
+    def changing_estimate(_p: Plant, _r: PlantIncident, as_of: datetime) -> ImpactEstimate:
+        nonlocal calls
+        calls += 1
+        return ImpactEstimate(
+            7.5 if calls == 2 else 5.0, fresh_inputs if calls == 2 else stale_inputs, as_of
+        )
+
+    ack = acknowledge_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=1,
+        estimate_impact=changing_estimate,
+        read_impact_inputs=lambda _p, _r, _t: fresh_inputs,
+    )
+    assert calls == 2
+    assert ack.estimated_impact_mwh == pytest.approx(7.5)
+
+    # If inputs keep changing on retry too -> falls back honestly to None without failing.
+    outage2 = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Fallback test",
+        notes="",
+        starts_at=day_start + 12 * HOUR,
+        ends_at=day_start + 13 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    counter = 0
+
+    def always_mismatched(_p: Plant, _r: PlantIncident, _t: datetime) -> ImpactInputs:
+        nonlocal counter
+        counter += 1
+        return ImpactInputs(counter, None, None, (), ())
+
+    ack2 = acknowledge_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage2.pk,
+        expected_revision=1,
+        estimate_impact=lambda _p, _r, as_of: ImpactEstimate(3.0, stale_inputs, as_of),
+        read_impact_inputs=always_mismatched,
+    )
+    assert ack2.estimated_impact_mwh is None
+
+    # Without an estimator callback at all -> records None directly.
+    outage3 = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="No estimator test",
+        notes="",
+        starts_at=day_start + 14 * HOUR,
+        ends_at=day_start + 15 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    ack3 = acknowledge_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage3.pk,
+        expected_revision=1,
+    )
+    assert ack3.estimated_impact_mwh is None
+
+
+def test_tenancy_support_visit_trashed_region_and_membership_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system_a, plant_a, _ = _make_plant_and_facts(monkeypatch)
+    system_b = make_system(approved=True, label="tenant-b")
+    day_start = local_day_bounds(TOMORROW, system_a.region.timezone)[0]
+    outage_a = create_incident(
+        Member(system_a.member),
+        system_a.tenant.pk,
+        system_a.region.pk,
+        plant_a.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Tenant A maintenance",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 12 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    # Tenant B member cannot list, inspect history, or acknowledge Tenant A's outage.
+    client_b = Client()
+    client_b.force_login(system_b.member)
+    assert client_b.get(_list_url(system_a)).status_code == 403
+    assert client_b.get(_history_url(system_a, plant_a, outage_a.pk)).status_code == 403
+    assert (
+        client_b.post(
+            _ack_url(system_a, plant_a, outage_a.pk),
+            {"expected_revision": 1},
+            content_type="application/json",
+        ).status_code
+        == 403
+    )
+    assert client_b.get(_list_url(system_b)).json()["count"] == 0
+
+    # Support visit can read list and history, but is refused on POST acknowledge.
+    support_client, visit = operator_in_visit(system_a.tenant)
+    editing_on(support_client, visit)
+    headers = support_headers(support_client, visit)
+    assert support_client.get(_list_url(system_a), headers=headers).status_code == 200
+    assert (
+        support_client.get(
+            _history_url(system_a, plant_a, outage_a.pk), headers=headers
+        ).status_code
+        == 200
+    )
+    refused = support_client.post(
+        _ack_url(system_a, plant_a, outage_a.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+        headers=headers,
+    )
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "permission_denied"
+
+    # Removed member gets 403.
+    removed_user = User.objects.create_user(username="former-desk")
+    Membership.objects.create(tenant=system_a.tenant, user=removed_user, role=WorkspaceRole.VIEWER)
+    remove_workspace_member(Member(system_a.member), system_a.tenant.pk, removed_user.pk)
+    removed_client = Client()
+    removed_client.force_login(removed_user)
+    assert (
+        removed_client.post(
+            _ack_url(system_a, plant_a, outage_a.pk),
+            {"expected_revision": 1},
+            content_type="application/json",
+        ).status_code
+        == 403
+    )
+
+    # Trashed region's outages disappear from list and return 404 on ack/history.
+    trash_region(Member(system_a.member), system_a.tenant.pk, system_a.region.pk)
+    client_a = Client()
+    client_a.force_login(system_a.member)
+    assert client_a.get(_list_url(system_a, "scope=all")).json()["count"] == 0
+    assert client_a.get(_history_url(system_a, plant_a, outage_a.pk)).status_code == 404
+    assert (
+        client_a.post(
+            _ack_url(system_a, plant_a, outage_a.pk),
+            {"expected_revision": 1},
+            content_type="application/json",
+        ).status_code
+        == 404
+    )
+
+
+def test_list_and_history_query_budgets_are_scale_invariant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_plant_and_facts(monkeypatch)
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+    client = Client()
+    client.force_login(system.member)
+    assert client.get("/api/session/").status_code == 200
+    created: list[PlantIncident] = []
+
+    def seed(count: int) -> None:
+        while len(created) < count:
+            idx = len(created)
+            outage = create_incident(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                kind=IncidentKind.MAINTENANCE,
+                title=f"Maintenance {idx}",
+                notes="",
+                starts_at=day_start + (idx * 2) * HOUR,
+                ends_at=day_start + (idx * 2 + 1) * HOUR,
+                effect=OutageEffect.PLANT_STOPPED,
+                stations_out=[],
+                available_dc_mw=None,
+            )
+            created.append(outage)
+
+    def read_pending() -> object:
+        with query_budget(22):
+            resp = client.get(_list_url(system, "scope=pending"))
+        assert resp.status_code == 200
+        return resp
+
+    assert_scale_invariant(seed, read_pending, small=1, large=6)
+
+    # Acknowledge one outage across multiple revisions and verify history query budget.
+    target = created[0]
+    for rev in range(1, 5):
+        acknowledge_incident(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            plant.pk,
+            incident_id=target.pk,
+            expected_revision=rev,
+        )
+        if rev < 4:
+            save_incident(
+                Member(system.member),
+                system.tenant.pk,
+                system.region.pk,
+                plant.pk,
+                incident_id=target.pk,
+                expected_revision=rev,
+                kind=IncidentKind.MAINTENANCE,
+                title=f"Revision {rev + 1}",
+                notes="",
+                starts_at=target.starts_at,
+                ends_at=target.ends_at,
+                effect=OutageEffect.PLANT_STOPPED,
+                stations_out=[],
+                available_dc_mw=None,
+            )
+
+    with query_budget(22):
+        hist_resp = client.get(_history_url(system, plant, target.pk))
+    assert hist_resp.status_code == 200
+    assert hist_resp.json()["count"] == 4
+
+
+def test_outage_impact_defensive_honesty_guards(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.method_forecasts import other_figure, outage_impact
+
+    # _interval_deltas rejects length mismatches, shifted intervals, incomplete flags, bad energy.
+    valid_row = {
+        "start": "2026-11-10T09:00:00+00:00",
+        "end": "2026-11-10T10:00:00+00:00",
+        "complete": True,
+        "energy_mwh": 5.0,
+    }
+    assert outage_impact._interval_deltas({"intervals": [valid_row]}, {"intervals": []}) is None
+    shifted = {**valid_row, "end": "2026-11-10T11:00:00+00:00"}
+    assert (
+        outage_impact._interval_deltas({"intervals": [valid_row]}, {"intervals": [shifted]}) is None
+    )
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": [{**valid_row, "complete": False}]}, {"intervals": [valid_row]}
+        )
+        is None
+    )
+    assert (
+        outage_impact._interval_deltas(
+            {"intervals": [{**valid_row, "energy_mwh": -1.0}]}, {"intervals": [valid_row]}
+        )
+        is None
+    )
+
+    day_start = local_day_bounds(TODAY, "Europe/Istanbul")[0]
+    noon = day_start + 12 * HOUR
+    system, plant, facts = _make_plant_and_facts(
+        monkeypatch, ac_mw=10.0, dc_mw=12.0, stations=4, at=noon
+    )
+    row = issue(facts, TODAY, day_start + 5 * HOUR, 8.0, daylight_hours=(9, 13))
+    row = _with_whole_plant_stage(row, cap_mw=10.0)
+
+    # Overlapping UNKNOWN outage on the same hours makes a partial outage's impact None.
+    partial = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Station 1 down",
+        notes="",
+        starts_at=day_start + 9 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[1],
+        available_dc_mw=None,
+    )
+    unknown = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.OTHER,
+        title="Unknown overlapping fault",
+        notes="",
+        starts_at=day_start + 10 * HOUR,
+        ends_at=day_start + 11 * HOUR,
+        effect=OutageEffect.UNKNOWN,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert estimate_incident_impact(plant, partial, noon).impact_mwh is None
+
+    # Cancel unknown so partial becomes measurable again, then test strict helper returning None
+    # and negative delta warning.
+    finish_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=unknown.pk,
+        expected_revision=1,
+        cancel=True,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(outage_impact, "strict_forecast_under_outages", lambda *_a, **_kw: None)
+        assert estimate_incident_impact(plant, partial, noon).impact_mwh is None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outage_impact, "_day_impact_deltas", lambda *_a, **_kw: [-1.5])
+        with caplog.at_level("WARNING"):
+            assert estimate_incident_impact(plant, partial, noon).impact_mwh is None
+        assert "outage_impact_negative" in caplog.text
+
+    # strict_forecast_under_outages returns None when stop scenario drops daylight energy to None.
+    from pyracast.incidents.evidence import incident_evidence
+
+    stop = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Stop",
+        notes="",
+        starts_at=day_start + 9 * HOUR,
+        ends_at=day_start + 10 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    stop_ev = incident_evidence(IncidentRevision.objects.get(incident=stop, revision=1))
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            other_figure,
+            "_under_outages",
+            lambda *_a, **_kw: (
+                {"daylight": {"energy_mwh": 10.0}},
+                {"status": "estimated", "result": {"daylight": {"energy_mwh": None}}},
+            ),
+        )
+        assert (
+            strict_forecast_under_outages(
+                row,
+                None,
+                losses=(),
+                stops=(stop_ev,),
+                resolution_minutes=60,
+                now=noon,
+            )
+            is None
+        )
