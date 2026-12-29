@@ -93,8 +93,7 @@ function gateChanges(rules: MarketRuleBook) {
         ),
     );
     return [...dates]
-        .sort()
-        .reverse()
+        .sort((a, b) => b.localeCompare(a))
         .map((from) => ({ from, gates: deliveryGates(rules, from) }));
 }
 
