@@ -377,11 +377,13 @@ def _overdue_method_jobs(window: Window) -> Q:
         status__in=METHOD_WAITING, available_at__lt=window.cutoff
     )
     # A failed attempt moves `available_at`, so a tried morning is late by its own time,
-    # including while a subsequent retry is running.
+    # including while a subsequent retry is running, until a check succeeds and clears
+    # `last_error`.
     tried = MethodSlotJob.objects.filter(
         morning_phase(),
         at_the_morning("slot_at"),
         issuable(),
+        ~Q(last_error=""),
         Q(status__in=METHOD_WAITING, attempts__gt=0) | Q(status=SlotStatus.RUNNING, attempts__gt=1),
         slot_at=morning_of(window.now - QUIET_AFTER),
     )

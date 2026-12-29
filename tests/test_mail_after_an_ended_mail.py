@@ -24,7 +24,7 @@ from pyracast.mail.errors import (
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.notifications import jobs, scheduler, update_assessment
+from pyracast.notifications import jobs, preparation, scheduler, update_assessment
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
@@ -33,7 +33,9 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import assess_delivery
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration import restore_hold
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import Window, delivery_health
+from pyracast.orchestration.fault_observation import observation
+from pyracast.orchestration.standing_faults import record, standing_since
 from pyracast.plants.models import ForecastUpdateState, MethodIssue, Plant
 from tests.support.delivery_health import health_count
 from tests.support.forecast_replay import (
@@ -376,17 +378,90 @@ def test_a_postponed_update_with_zero_attempts_is_overdue_past_its_scheduled_tim
 
     row.refresh_from_db()
     assert (row.status, row.attempts, row.last_error) == ("retry", 0, "mail_preparation_failed")
-    assert row.available_at > late
+    assert timedelta(seconds=30) <= row.available_at - late <= timedelta(seconds=60)
     assert health_count("overdue_notifications", due + 5 * MINUTE) == 0
-    assert health_count("overdue_notifications", late) == 1
-    assert health_count("failed_notifications", late) == 0
 
-    transport.at(row.available_at)
-    assert process_notification(row.pk, row.available_at)
+    first_window = Window(late, 5 * MINUTE)
+    first_report = delivery_health(late, 5 * MINUTE, window=first_window)
+    assert first_report.counts["overdue_notifications"] == 1
+    assert first_report.counts["failed_notifications"] == 0
+    record(observation(first_report, first_window), late)
+    assert standing_since()["overdue_notifications"] == late
+
+    again = row.available_at
+    with transport.patch.context() as fault:
+        fault.setattr(jobs._unread_outages, "met_by", lambda *_args, **_kwargs: True)
+        transport.at(again)
+        assert not process_notification(row.pk, again)
+    row.refresh_from_db()
+    assert (row.status, row.attempts) == ("retry", 0)
+    assert row.available_at > again
+    second_window = Window(again, 5 * MINUTE)
+    second_report = delivery_health(again, 5 * MINUTE, window=second_window)
+    assert second_report.counts["overdue_notifications"] == 1
+    record(observation(second_report, second_window), again)
+    assert standing_since()["overdue_notifications"] == late
+
+    sent_at = row.available_at
+    transport.at(sent_at)
+    assert process_notification(row.pk, sent_at)
     row.refresh_from_db()
     assert row.status == "sent"
-    assert health_count("overdue_notifications", row.available_at) == 0
-    assert health_count("failed_notifications", row.available_at) == 0
+    done_window = Window(sent_at, 5 * MINUTE)
+    done_report = delivery_health(sent_at, 5 * MINUTE, window=done_window)
+    assert done_report.counts["overdue_notifications"] == 0
+    assert done_report.counts["failed_notifications"] == 0
+    record(observation(done_report, done_window), sent_at)
+    assert "overdue_notifications" not in standing_since()
+
+
+def test_an_unparked_zero_attempt_update_clears_stale_retry_for_a_new_change(
+    transport: Morning,
+) -> None:
+    row = transport.change()
+    due = row.scheduled_for
+
+    with transport.patch.context() as fault:
+        fault.setattr(jobs._unread_outages, "met_by", lambda *_args, **_kwargs: True)
+        transport.at(due)
+        assert not process_notification(row.pk, due)
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.last_error) == ("retry", 0, "mail_preparation_failed")
+
+    t_park = row.available_at + MINUTE
+    transport.publish(t_park - SECOND, 50)
+    transport.at(t_park)
+    enqueue_due(t_park)
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.update_decision_reason) == (
+        "retry",
+        0,
+        "no_longer_material",
+    )
+
+    new_change = t_park + 5 * MINUTE
+    transport.publish(new_change, 40)
+    transport.at(new_change)
+    enqueue_due(new_change)
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.last_error, row.update_decision_reason) == (
+        "pending",
+        0,
+        "",
+        "",
+    )
+
+    # Waiting for the new forecast to prepare moves `available_at` forward and must not trigger a
+    # false overdue alarm from the cleared pre-park deferral.
+    wait_at = row.scheduled_for + 6 * MINUTE
+    with transport.patch.context() as wait:
+        wait.setattr(preparation, "method_waiting", lambda *_args, **_kwargs: True)
+        transport.at(wait_at)
+        assert not process_notification(row.pk, wait_at)
+    row.refresh_from_db()
+    assert (row.status, row.attempts) == ("pending", 0)
+    assert row.available_at > wait_at
+    assert health_count("overdue_notifications", wait_at) == 0
 
 
 def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
