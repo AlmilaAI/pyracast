@@ -10,6 +10,7 @@ import { signUpPath } from "@/lib/sign-up-path";
 import { eu15Colours } from "@/styles/tokens";
 import { Eu15Stage } from "./instruments/eu15/stage";
 import styles from "./instruments/eu15/page.module.css";
+import { GuideReadingProgress } from "./guide-reading-progress";
 import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
 
@@ -54,6 +55,7 @@ export function Eu15Page() {
                     data-instrument-page=""
                     style={eu15Colours as CSSProperties}
                 >
+                    <GuideReadingProgress />
                     <nav className={styles.bar} aria-label="Page navigation">
                         <a href={publicPath("en", "home")}>← Back to home</a>
                         <details>

@@ -257,7 +257,58 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto(methodologyPath);
+
+    // Existing /solar/guides.css reading progress bar is wired and respects reduced motion.
+    await expect(page.locator('link[href^="/solar/guides.css"]')).toHaveCount(
+        1,
+    );
+    const progressBar = page.locator("[data-guide-progress]");
+    await expect(progressBar).toHaveCount(1);
+    await expect(progressBar).toHaveAttribute("aria-hidden", "true");
+    const progressNoPref = await progressBar.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return {
+            supportsScrollTimeline: CSS.supports(
+                "animation-timeline",
+                "scroll()",
+            ),
+            display: s.display,
+            position: s.position,
+        };
+    });
+    if (progressNoPref.supportsScrollTimeline) {
+        expect(progressNoPref.display).toBe("block");
+        expect(progressNoPref.position).toBe("fixed");
+        const progressScales = await progressBar.evaluate(async (el) => {
+            const measure = async (y: number) => {
+                window.scrollTo(0, y);
+                await new Promise<void>((r) =>
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => r()),
+                    ),
+                );
+                return new DOMMatrixReadOnly(getComputedStyle(el).transform).a;
+            };
+            const maxY =
+                document.documentElement.scrollHeight - window.innerHeight;
+            const top = await measure(0);
+            const mid = await measure(Math.round(maxY / 2));
+            const end = await measure(maxY);
+            window.scrollTo(0, 0);
+            return { top, mid, end };
+        });
+        expect(progressScales.top).toBeLessThan(0.05);
+        expect(progressScales.mid).toBeGreaterThan(0.25);
+        expect(progressScales.mid).toBeLessThan(0.75);
+        expect(progressScales.end).toBeGreaterThan(0.95);
+    }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(
+        await progressBar.evaluate((el) => getComputedStyle(el).display),
+    ).toBe("none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
 
     // Opens directly on Sudden-fog day with full day revealed
     const fogTab = page.getByRole("button", { name: "Sudden-fog day" });

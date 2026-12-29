@@ -8,6 +8,7 @@ import { publicPath } from "@/lib/public-metadata";
 import { signUpPath } from "@/lib/sign-up-path";
 import { MethodologyStage } from "./instruments/methodology/stage";
 import styles from "./instruments/methodology/page.module.css";
+import { GuideReadingProgress } from "./guide-reading-progress";
 import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
 
@@ -52,6 +53,7 @@ export function MethodologyPage() {
                     className={styles.page}
                     data-instrument-page=""
                 >
+                    <GuideReadingProgress />
                     <nav className={styles.bar} aria-label="Page navigation">
                         <a href={publicPath("en", "home")}>← Back to home</a>
                         <details>

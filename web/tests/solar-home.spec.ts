@@ -937,7 +937,7 @@ for (const [label, iso] of [
         }
     });
 
-test("Now button triggers settle-wash from midnight and nighttime settle-wash stays readable", async ({
+test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserve night contrast, and respect reduced motion", async ({
     page,
 }) => {
     const noonEpoch = Date.parse("2026-12-29T12:45:00+03:00");
@@ -960,66 +960,51 @@ test("Now button triggers settle-wash from midnight and nighttime settle-wash st
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/tr/");
-    const slider = page.getByRole("slider").first();
-    await slider.fill("0");
-    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
-        "data-sky",
-        "night",
-    );
+    const strip = page.locator("[data-solar-strip]");
+    const slider = strip.getByRole("slider");
 
-    // Clicking Şimdi from 00:00 (daily total) to live 12:45 (hourly output) triggers settle-wash.
-    await page.getByRole("button", { name: "Şimdi" }).click();
-    await expect(page.locator(".solar-settle-wash")).toHaveAttribute(
-        "data-dir",
-        "down",
-    );
-
-    // Clicking Şimdi from low morning output (08:30) to live 12:45 triggers upward wash.
-    await slider.fill("510");
-    await page.getByRole("button", { name: "Şimdi" }).click();
-    await expect(page.locator(".solar-settle-wash")).toHaveAttribute(
-        "data-dir",
-        "up",
-    );
-
-    // Nighttime discrete commit triggers dark-safe wash and keeps >= 4.5:1 contrast over dark strip.
-    await slider.fill("0");
-    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
-        "data-sky",
-        "night",
-    );
-    for (const [buttonName, expectedDir] of [
-        ["Takipçi", "down"],
-        ["Sabit", "up"],
-    ] as const) {
-        await page.getByRole("button", { name: buttonName }).click();
-        const washEl = page.locator(".solar-settle-wash");
-        await expect(washEl).toHaveAttribute("data-dir", expectedDir);
-        const nightWash = await page
-            .locator(".solar-figure-wrap")
-            .first()
-            .evaluate((el) => {
-                const parse = (css: string) =>
-                    css.match(/[\d.]+/g)!.map(Number) as [
-                        number,
-                        number,
-                        number,
-                        number?,
-                    ];
-                const fg = parse(getComputedStyle(el).color);
-                const strip = document.querySelector("[data-solar-strip]")!;
-                const bg = parse(getComputedStyle(strip).backgroundColor);
-                const wash = el.querySelector(".solar-settle-wash")!;
-                const animName = getComputedStyle(wash).animationName;
-                const washBg = parse(getComputedStyle(wash).backgroundColor);
-                const ch = (v: number) => {
-                    const s = v / 255;
-                    return s <= 0.04045
-                        ? s / 12.92
-                        : ((s + 0.055) / 1.055) ** 2.4;
-                };
-                const lum = ([r, g, b]: [number, number, number]) =>
-                    0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+    type WashRecord = {
+        scope: "strip" | "comparison";
+        name: string;
+        duration: string;
+        hasDataDir: boolean;
+        washBg: string;
+        worstContrast: number | null;
+    };
+    await page.evaluate(() => {
+        const log: WashRecord[] = [];
+        (window as unknown as { __washLog?: WashRecord[] }).__washLog = log;
+        const parse = (css: string) =>
+            css.match(/[\d.]+/g)!.map(Number) as [
+                number,
+                number,
+                number,
+                number?,
+            ];
+        const ch = (v: number) => {
+            const c = v / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        };
+        const lum = ([r, g, b]: [number, number, number]) =>
+            0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+        document.addEventListener("animationstart", (event) => {
+            const target = event.target;
+            if (
+                !(target instanceof HTMLElement) ||
+                !target.classList.contains("solar-settle-wash")
+            ) {
+                return;
+            }
+            const stripEl = target.closest("[data-solar-strip]");
+            const compEl = target.closest("dd.solar-figure-wrap");
+            if (!stripEl && !compEl) return;
+            const s = getComputedStyle(target);
+            let worstContrast: number | null = null;
+            if (stripEl) {
+                const wrap = target.closest(".solar-figure-wrap")!;
+                const fg = parse(getComputedStyle(wrap).color);
+                const bg = parse(getComputedStyle(stripEl).backgroundColor);
+                const washBg = parse(s.backgroundColor);
                 const contrastAt = (alpha: number) => {
                     const comp: [number, number, number] = [
                         Math.round(washBg[0] * alpha + bg[0] * (1 - alpha)),
@@ -1032,14 +1017,201 @@ test("Now button triggers settle-wash from midnight and nighttime settle-wash st
                     ].sort((a, b) => b - a);
                     return (hi! + 0.05) / (lo! + 0.05);
                 };
-                return {
-                    animName,
-                    worstContrast: Math.min(contrastAt(0.55), contrastAt(1)),
-                };
+                worstContrast = Math.min(contrastAt(0.45), contrastAt(1));
+            }
+            log.push({
+                scope: stripEl ? "strip" : "comparison",
+                name: s.animationName,
+                duration: s.animationDuration,
+                hasDataDir: target.hasAttribute("data-dir"),
+                washBg: s.backgroundColor,
+                worstContrast,
             });
-        expect(nightWash.animName, buttonName).toBe("solarSettleWash");
-        expect(nightWash.worstContrast, buttonName).toBeGreaterThanOrEqual(4.5);
+        });
+    });
+    const washEvents = (scope: "strip" | "comparison") =>
+        page.evaluate(
+            (wanted) =>
+                (
+                    (window as unknown as { __washLog?: WashRecord[] })
+                        .__washLog ?? []
+                ).filter((item) => item.scope === wanted),
+            scope,
+        );
+
+    await slider.fill("0");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "night",
+    );
+
+    // Clicking Şimdi from 00:00 (daily total) to live 12:45 (hourly output) triggers directionless 400ms wash.
+    await strip.getByRole("button", { name: "Şimdi" }).click();
+    await expect.poll(async () => (await washEvents("strip")).length).toBe(1);
+    const firstStrip = (await washEvents("strip"))[0]!;
+    expect(firstStrip.name).toBe("solarSettleWash");
+    expect(firstStrip.duration).toBe("0.4s");
+    expect(firstStrip.hasDataDir).toBe(false);
+
+    // Clicking Şimdi from low morning output (08:30) to live 12:45 starts a genuinely new animation.
+    await slider.fill("510");
+    await strip.getByRole("button", { name: "Şimdi" }).click();
+    await expect.poll(async () => (await washEvents("strip")).length).toBe(2);
+    expect((await washEvents("strip"))[1]!.hasDataDir).toBe(false);
+
+    // Nighttime discrete commit triggers dark-safe directionless wash and keeps >= 4.5:1 contrast over dark strip.
+    await slider.fill("0");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-sky",
+        "night",
+    );
+    let expectedStripCount = 2;
+    let nightStripWashBg = "";
+    for (const buttonName of ["Takipçi", "Sabit"] as const) {
+        await strip.getByRole("button", { name: buttonName }).click();
+        expectedStripCount += 1;
+        await expect
+            .poll(async () => (await washEvents("strip")).length)
+            .toBe(expectedStripCount);
+        const rec = (await washEvents("strip")).at(-1)!;
+        expect(rec.name, buttonName).toBe("solarSettleWash");
+        expect(rec.duration, buttonName).toBe("0.4s");
+        expect(rec.hasDataDir, buttonName).toBe(false);
+        expect(rec.worstContrast!, buttonName).toBeGreaterThanOrEqual(4.5);
+        nightStripWashBg = rec.washBg;
     }
+
+    // ComparisonExample discriminating regression A:
+    // Hover to 18:00 (0,1 MWh in both Cloudy and Clear) -> clicking Açık gün must NOT trigger a wash.
+    const compRange = page.getByRole("slider", { name: "Karşılaştırma saati" });
+    const compBox = (await compRange.boundingBox())!;
+    await compRange.hover({
+        position: { x: (compBox.width * 12) / 13, y: 55 },
+    });
+    await expect(compRange).toHaveAttribute(
+        "aria-valuetext",
+        /18:00–19:00, Tahmin 0,1 MWh/,
+    );
+    await page.getByRole("button", { name: "Açık gün" }).click();
+    await expect(compRange).toHaveAttribute(
+        "aria-valuetext",
+        /18:00–19:00, Tahmin 0,1 MWh/,
+    );
+    expect(await washEvents("comparison")).toHaveLength(0);
+    await page.getByRole("button", { name: "Bulutlu gün" }).click();
+    expect(await washEvents("comparison")).toHaveLength(0);
+
+    // ComparisonExample discriminating regression B:
+    // Hover to 12:00 (7,3 MWh) -> ArrowRight back to 13:00 (6,9 MWh) MUST trigger a wash
+    // (a stale committedRef left at initial 6,9 MWh would have suppressed this wash).
+    await compRange.hover({
+        position: { x: (compBox.width * 6) / 13, y: 55 },
+    });
+    await expect(compRange).toHaveAttribute(
+        "aria-valuetext",
+        /12:00–13:00, Tahmin 7,3 MWh/,
+    );
+    await compRange.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(compRange).toHaveAttribute(
+        "aria-valuetext",
+        /13:00–14:00, Tahmin 6,9 MWh/,
+    );
+    await expect
+        .poll(async () => (await washEvents("comparison")).length)
+        .toBe(1);
+
+    // Hover to 10:00 (2,4 MWh) -> click Açık gün (6,3 MWh): directionless 400ms wash with light-surface color
+    // even while the hero sky is night.
+    await compRange.hover({ position: { x: (compBox.width * 4) / 13, y: 55 } });
+    await expect(compRange).toHaveAttribute(
+        "aria-valuetext",
+        /10:00–11:00, Tahmin 2,4 MWh/,
+    );
+    await page.getByRole("button", { name: "Açık gün" }).click();
+    await expect(compRange).toHaveAttribute(
+        "aria-valuetext",
+        /10:00–11:00, Tahmin 6,3 MWh/,
+    );
+    await expect
+        .poll(async () => (await washEvents("comparison")).length)
+        .toBe(2);
+    const compRec = (await washEvents("comparison"))[1]!;
+    expect(compRec.name).toBe("solarSettleWash");
+    expect(compRec.duration).toBe("0.4s");
+    expect(compRec.hasDataDir).toBe(false);
+    expect(compRec.washBg).not.toBe(nightStripWashBg);
+
+    // Under prefers-reduced-motion: reduce, neither DayAxis nor ComparisonExample renders a wash,
+    // and switching back to no-preference never replays a stale wash.
+    await expect(strip.locator(".solar-settle-wash")).toHaveCount(0);
+    await expect(
+        page.locator("dd.solar-figure-wrap .solar-settle-wash"),
+    ).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await strip.getByRole("button", { name: "Takipçi" }).click();
+    await page.getByRole("button", { name: "Bulutlu gün" }).click();
+    await expect(strip.locator(".solar-settle-wash")).toHaveCount(0);
+    await expect(
+        page.locator("dd.solar-figure-wrap .solar-settle-wash"),
+    ).toHaveCount(0);
+    expect(await washEvents("strip")).toHaveLength(expectedStripCount);
+    expect(await washEvents("comparison")).toHaveLength(2);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    expect(await washEvents("strip")).toHaveLength(expectedStripCount);
+    expect(await washEvents("comparison")).toHaveLength(2);
+});
+
+test("DayAxis tracks the live reading across clock ticks before keyboard commits", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-29T12:59:00+03:00") });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto("/tr/");
+    const strip = page.locator("[data-solar-strip]");
+    const slider = strip.getByRole("slider");
+    const output = strip.locator(".solar-figure-wrap .figure");
+
+    await strip.evaluate((root) => {
+        (
+            window as unknown as { __liveStripStarts?: number }
+        ).__liveStripStarts = 0;
+        root.addEventListener("animationstart", (event) => {
+            if (
+                event.target instanceof HTMLElement &&
+                event.target.classList.contains("solar-settle-wash")
+            ) {
+                (
+                    window as unknown as { __liveStripStarts: number }
+                ).__liveStripStarts += 1;
+            }
+        });
+    });
+    const stripStarts = () =>
+        page.evaluate(
+            () =>
+                (window as unknown as { __liveStripStarts?: number })
+                    .__liveStripStarts ?? 0,
+        );
+
+    await expect(output).toHaveText("7,46 MWh");
+    // Advance live clock across the 13:00 hour boundary: reading updates silently with zero wash.
+    await page.clock.fastForward("01:00");
+    await expect(output).toHaveText("7,36 MWh");
+    expect(await stripStarts()).toBe(0);
+
+    // ArrowRight stays in the 13:00 hour (7,36 -> 7,36 MWh): must NOT falsely wash against stale 7,46 MWh.
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(output).toHaveText("7,36 MWh");
+    expect(await stripStarts()).toBe(0);
+
+    // ArrowLeft back into the 12:00 hour (7,36 -> 7,46 MWh): MUST wash once.
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await expect(output).toHaveText("7,46 MWh");
+    await expect.poll(stripStarts).toBe(1);
 });
 
 test("hero mount toggles, sunset label, and EN Write to us stay cleanly separated at 390px and 1440px", async ({

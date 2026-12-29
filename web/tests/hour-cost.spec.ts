@@ -70,6 +70,125 @@ test("the keyboard compares one hour at a time after the rules change", async ({
     expect(await accessibilityViolations(page)).toEqual([]);
 });
 
+test("re-clicking İstasyon arızası keeps the revised plan and highlights only KÜPST with reduced-motion support", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2027-01-02T09:00Z"));
+    await page.emulateMedia({
+        reducedMotion: "no-preference",
+        colorScheme: "light",
+    });
+    await page.goto("/tr/");
+    const section = page.getByRole("region", { name: /Aynı 1 MWh/ });
+    const sentence = section.locator("[aria-live]");
+    const faultBtn = section.getByRole("button", { name: "İstasyon arızası" });
+    const reviseBtn = section.getByRole("button", { name: "KGÜP’ü düşür" });
+    const keepBtn = section.getByRole("button", { name: "Aynı bırak" });
+
+    type WashStart = {
+        name: string;
+        duration: string;
+        hasDataDir: boolean;
+        insideImbalance: boolean;
+    };
+    await section.evaluate((root) => {
+        const events: WashStart[] = [];
+        (
+            window as unknown as { __kupstWashStarts?: WashStart[] }
+        ).__kupstWashStarts = events;
+        root.addEventListener("animationstart", (event) => {
+            const target = event.target;
+            if (
+                !(target instanceof HTMLElement) ||
+                !target.classList.contains("solar-settle-wash")
+            ) {
+                return;
+            }
+            const s = getComputedStyle(target);
+            const firstStrong = root.querySelector("[aria-live] strong");
+            events.push({
+                name: s.animationName,
+                duration: s.animationDuration,
+                hasDataDir: target.hasAttribute("data-dir"),
+                insideImbalance: !!firstStrong?.contains(target),
+            });
+        });
+    });
+    const washStarts = () =>
+        page.evaluate(
+            () =>
+                (window as unknown as { __kupstWashStarts?: WashStart[] })
+                    .__kupstWashStarts ?? [],
+        );
+
+    // Entering İstasyon arızası shows fault totals without triggering the KÜPST wash.
+    await faultBtn.click();
+    await expect(sentence).toContainText("Dengesizlik 2.794 TL, KÜPST 455 TL");
+    await expect(section.locator(".solar-settle-wash")).toHaveCount(0);
+    expect(await washStarts()).toHaveLength(0);
+
+    // Lowering KGÜP changes only KÜPST and triggers a directionless 400ms opacity wash behind KÜPST only.
+    await reviseBtn.click();
+    await expect(reviseBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(keepBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(sentence).toContainText("Dengesizlik 2.794 TL, KÜPST 157 TL");
+    await expect.poll(async () => (await washStarts()).length).toBe(1);
+    expect((await washStarts())[0]).toEqual({
+        name: "solarSettleWash",
+        duration: "0.4s",
+        hasDataDir: false,
+        insideImbalance: false,
+    });
+    // Completed wash unmounts cleanly once its 400ms animation ends.
+    await expect(section.locator(".solar-settle-wash")).toHaveCount(0);
+
+    // Re-clicking already-active İstasyon arızası must NOT reset KGÜP’ü düşür or re-trigger the wash.
+    await faultBtn.click();
+    await expect(faultBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(reviseBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(keepBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(sentence).toContainText("Dengesizlik 2.794 TL, KÜPST 157 TL");
+    expect(await washStarts()).toHaveLength(1);
+
+    // Dragging an unrelated slider (DayAxis) toggles main[data-dragging] and must NOT replay the KÜPST wash.
+    const daySlider = page.locator("[data-solar-strip]").getByRole("slider");
+    const sliderBox = (await daySlider.boundingBox())!;
+    await page.mouse.move(
+        sliderBox.x + sliderBox.width * 0.4,
+        sliderBox.y + sliderBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+        sliderBox.x + sliderBox.width * 0.55,
+        sliderBox.y + sliderBox.height / 2,
+    );
+    await page.mouse.up();
+    expect(await washStarts()).toHaveLength(1);
+
+    // Switching back to Aynı bırak updates KÜPST immediately and genuinely starts a second animation.
+    await keepBtn.click();
+    await expect(keepBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(sentence).toContainText("Dengesizlik 2.794 TL, KÜPST 455 TL");
+    await expect.poll(async () => (await washStarts()).length).toBe(2);
+
+    // Leaving the fault scenario clears any active KÜPST wash without starting another.
+    await section.getByRole("button", { name: "Beklenmeyen bulut" }).click();
+    await expect(section.locator(".solar-settle-wash")).toHaveCount(0);
+    expect(await washStarts()).toHaveLength(2);
+
+    // Under prefers-reduced-motion: reduce, totals update immediately without rendering the underlay,
+    // and switching back to no-preference never replays a stale wash.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await faultBtn.click();
+    await reviseBtn.click();
+    await expect(sentence).toContainText("Dengesizlik 2.794 TL, KÜPST 157 TL");
+    await expect(section.locator(".solar-settle-wash")).toHaveCount(0);
+    expect(await washStarts()).toHaveLength(2);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(section.locator(".solar-settle-wash")).toHaveCount(0);
+    expect(await washStarts()).toHaveLength(2);
+});
+
 test.describe("hour price on a phone", () => {
     test.use({
         hasTouch: true,

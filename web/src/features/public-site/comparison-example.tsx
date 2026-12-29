@@ -1,5 +1,6 @@
 "use client";
 import { memo, useMemo, useRef, useState } from "react";
+import { SettleWash, useSettleWash } from "./settle-wash";
 import { clock } from "./solar";
 import { DragRange } from "./instruments/drag-range";
 import { linePath, linearScale, svgPoints } from "./instruments/drawing";
@@ -82,19 +83,13 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
             clear[index]!,
         ]);
 
-    const committedRef = useRef(series[0]![index]!);
-    const [wash, setWash] = useState<{
-        key: number;
-        dir: "up" | "down";
-    } | null>(null);
-    function triggerWash(nextValue: number) {
-        const prev = committedRef.current;
-        committedRef.current = nextValue;
-        if (Math.abs(nextValue - prev) < 0.05) return;
-        setWash((cur) => ({
-            key: (cur?.key ?? 0) + 1,
-            dir: nextValue > prev ? "up" : "down",
-        }));
+    const current = series[0]![index]!;
+    const dragBaselineRef = useRef<number | null>(null);
+    const { wash, trigger, clear: clearWash, cancel } = useSettleWash();
+    function triggerWash(nextValue: number, previous: number) {
+        dragBaselineRef.current = null;
+        if (Math.abs(nextValue - previous) < 0.05) return;
+        trigger();
     }
 
     return (
@@ -109,7 +104,7 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             aria-pressed={i === scenario}
                             onClick={() => {
                                 select(i);
-                                triggerWash(cases[i]![0]![index]!);
+                                triggerWash(cases[i]![0]![index]!, current);
                             }}
                         >
                             {day}
@@ -173,8 +168,18 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                                     .join(", ")
                             }
                             onChange={inspect}
+                            onStart={() => {
+                                dragBaselineRef.current ??= current;
+                                cancel();
+                            }}
+                            onCancel={() => {
+                                dragBaselineRef.current = null;
+                            }}
                             onCommit={(committed) =>
-                                triggerWash(series[0]![committed]!)
+                                triggerWash(
+                                    series[0]![committed]!,
+                                    dragBaselineRef.current ?? current,
+                                )
                             }
                             onPointerMove={(e) => {
                                 if (e.pointerType !== "mouse" || e.buttons)
@@ -212,12 +217,10 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             <div key={label}>
                                 <dt>{label}</dt>
                                 <dd className="solar-figure-wrap">
-                                    {i === 0 && wash && (
-                                        <span
-                                            key={wash.key}
-                                            aria-hidden="true"
-                                            className="solar-settle-wash"
-                                            data-dir={wash.dir}
+                                    {i === 0 && (
+                                        <SettleWash
+                                            wash={wash}
+                                            onClear={clearWash}
                                         />
                                     )}
                                     <span className="figure">

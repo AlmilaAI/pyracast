@@ -105,22 +105,16 @@
     border-radius: 4px;
     opacity: 0;
     pointer-events: none;
-    background: var(--teal-65);
-}
-.solar-settle-wash[data-dir="up"] {
-    background: var(--amber-65);
+    background: var(--amber-220);
 }
 [data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
+    [data-solar-strip]
     .solar-settle-wash {
     background: var(--teal-753);
 }
-[data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-    .solar-settle-wash[data-dir="up"] {
-    background: var(--amber-755);
-}
 @keyframes solarSettleWash {
     from {
-        opacity: 0.55;
+        opacity: 0.45;
     }
     to {
         opacity: 0;
@@ -128,13 +122,9 @@
 }
 @media (prefers-reduced-motion: no-preference) {
     .solar-settle-wash {
-        animation: solarSettleWash var(--dur-settle, 600ms)
+        animation: solarSettleWash var(--dur-slow, 400ms)
             var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) forwards;
     }
-}
-[data-dragging] .solar-settle-wash {
-    animation: none;
-    opacity: 0;
 }
 .solar-price {
     --depth: clamp(190px, 16vw, 290px);
@@ -171,7 +161,7 @@
     max-width: 22em;
     text-wrap: pretty;
 }
-.solar-price-lead p span {
+.solar-price-lead p > span {
     display: block;
 }
 .solar-price-lead strong {
@@ -319,7 +309,7 @@
         max-width: none;
         margin-top: var(--space-3);
     }
-    .solar-price-lead p span {
+    .solar-price-lead p > span {
         display: inline;
     }
     .solar-price-lead strong {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SettleWash, useSettleWash } from "./settle-wash";
 import type { PricedDay } from "./hour-cost";
 import { comparison, type Scenario } from "./hour-comparison";
 import { CaseChips } from "./instruments/case-chips";
@@ -26,14 +27,26 @@ const pct = (value: number) => value * 100 + "%";
 
 export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
     const [scenario, choose] = useState<Scenario>("short");
+    const { wash, trigger, clear, cancel } = useSettleWash();
     const result = comparison(day, scenario);
     const { rows } = result;
     const { scale } = day;
     const fault = scenario === "fault" || scenario === "revised";
+    function selectOption(next: Scenario) {
+        if (next === "fault" && fault) return;
+        cancel();
+        choose(next);
+    }
+    function selectPlan(next: Scenario) {
+        if (next === scenario) return;
+        choose(next);
+        trigger();
+    }
     function choices(
         name: string,
         items: typeof options | typeof plans,
         selected: Scenario,
+        onSelect: (id: Scenario) => void,
     ) {
         return (
             <CaseChips
@@ -41,7 +54,7 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                 label={name}
                 cases={items.map(([id, label]) => ({ id, label }))}
                 selected={selected}
-                onSelect={choose}
+                onSelect={onSelect}
             />
         );
     }
@@ -88,7 +101,10 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                                 Dengesizlik{" "}
                                 <strong>{lira.format(result.loss)} TL</strong>,
                                 KÜPST{" "}
-                                <strong>{lira.format(result.charge)} TL</strong>{" "}
+                                <strong className="solar-figure-wrap">
+                                    <SettleWash wash={wash} onClear={clear} />
+                                    {lira.format(result.charge)} TL
+                                </strong>{" "}
                                 tuttu.
                             </>
                         )}
@@ -99,11 +115,17 @@ export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
                         "Üretim senaryosu",
                         options,
                         fault ? "fault" : scenario,
+                        selectOption,
                     )}
                     {fault && (
                         <>
                             <small aria-hidden="true">Arıza sonrası plan</small>
-                            {choices("Arıza sonrası plan", plans, scenario)}
+                            {choices(
+                                "Arıza sonrası plan",
+                                plans,
+                                scenario,
+                                selectPlan,
+                            )}
                         </>
                     )}
                     <div className="solar-price-legend" aria-hidden="true">
