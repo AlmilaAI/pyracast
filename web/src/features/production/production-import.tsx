@@ -18,6 +18,7 @@ import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { saveFile } from "@/lib/save-file";
 import { useExportPlant } from "@/ui/export-plant";
+import { UnlicensedMeteringChecklist } from "@/features/plant/unlicensed-metering-checklist";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { SunriseTest } from "./sunrise-test";
@@ -912,6 +913,9 @@ export function ProductionImport({
                     <span id="import-hint" className="fine">
                         {t("hint")}
                     </span>
+                    {plant.needsUnlicensedFile && (
+                        <UnlicensedMeteringChecklist showPeriod />
+                    )}
                     <input
                         ref={picker}
                         hidden

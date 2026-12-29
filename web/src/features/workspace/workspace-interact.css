@@ -13,7 +13,7 @@
     flex-wrap: wrap;
     align-items: baseline;
 }
-.mc-head h3,
+.mc-head h2,
 .pyra-sheet-head h1 {
     margin: 0;
     font-size: 16px;
@@ -45,6 +45,12 @@
 .mc-list,
 .mc-toggle {
     margin: var(--space-3) 0 0;
+}
+.mc-toggle-top {
+    margin: 0 0 var(--space-3);
+}
+.mc-toggle-top + div > .mc-panel {
+    margin: 0 0 var(--space-4);
 }
 .mc-gate,
 .mc-h30,

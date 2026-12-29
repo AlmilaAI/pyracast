@@ -12,9 +12,11 @@ import {
     useRef,
     useState,
     useTransition,
+    type Dispatch,
     type ReactNode,
+    type SetStateAction,
 } from "react";
-import type { Tenant } from "@/lib/api";
+import type { Plant, Tenant } from "@/lib/api";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { workspaceLabel } from "@/lib/identity";
@@ -82,11 +84,14 @@ const WorkspaceQuickSwitcher = dynamic(
     { loading: () => null },
 );
 
+type ActivePlant = { siteId: number; plant: Plant };
+
 const Workspace = createContext<{
     workspace?: { tenant: Tenant; tenantLabel: string };
     member?: Tenant;
     user: SessionUser;
     navigating: boolean;
+    setActivePlant: Dispatch<SetStateAction<ActivePlant | null>>;
 } | null>(null);
 
 function useWorkspaceContext() {
@@ -96,12 +101,13 @@ function useWorkspaceContext() {
 }
 
 export function useWorkspace() {
-    const { workspace, user } = useWorkspaceContext();
+    const { workspace, user, setActivePlant } = useWorkspaceContext();
     if (!workspace) throw new Error("A workspace screen needs a workspace.");
     return {
         tenant: workspace.tenant,
         tenantLabel: workspace.tenantLabel,
         user,
+        setActivePlant,
     };
 }
 
@@ -265,6 +271,7 @@ function Shell({
     const refresh = useRefresh();
     const [creatingWorkspace, setCreatingWorkspace] = useState(false);
     const [switcherOpen, setSwitcherOpen] = useState(false);
+    const [activePlant, setActivePlant] = useState<ActivePlant | null>(null);
     const switcherOpenerRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
@@ -525,6 +532,7 @@ function Shell({
                                 member: visit ? undefined : tenant,
                                 user,
                                 navigating,
+                                setActivePlant,
                             }}
                         >
                             <RecentDeletionProvider tenant={tenant?.id}>
@@ -618,6 +626,7 @@ function Shell({
                 <WorkspaceQuickSwitcher
                     tenant={tenant}
                     tenants={rows}
+                    activePlant={activePlant}
                     canManage={canManage}
                     visit={visit}
                     onSelect={(href) => go(href)}

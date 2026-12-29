@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { useRefresh } from "@/lib/api/query";
 import { useOffline } from "@/lib/connection";
@@ -29,11 +29,16 @@ import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
 import { onDemandSection, PlantSectionLoading } from "./on-demand-section";
-import { takesFile } from "./forecast-notice";
+import { sufficientFileRequest, takesFile } from "./forecast-notice";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
-import { latestPlant } from "./workspace/latest-plant";
+import {
+    isErrorCostAvailable,
+    isNeverApprovedPlant,
+    isUnlicensedPlant,
+    latestPlant,
+} from "./latest-plant";
 import { usePlantNavigation } from "./workspace/navigation";
 
 const ProductionImport = dynamic(() =>
@@ -118,8 +123,8 @@ export function PlantWorkspace({
     const exportButtonRef = useRef<HTMLButtonElement>(null);
     const [exportOpen, setExportOpen] = useState(false);
     const offline = useOffline();
-    const { manage, propose } = useWorkspaceCapabilities();
-    const { tenant } = useWorkspace();
+    const { manage, propose, write } = useWorkspaceCapabilities();
+    const { tenant, setActivePlant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
     const {
@@ -133,7 +138,10 @@ export function PlantWorkspace({
         keep,
     } = usePlantNavigation(scope, tab, address);
     const [savedPlant, setSavedPlant] = useState<Plant>();
-    const currentPlant = latestPlant(plant, savedPlant);
+    const currentPlant = useMemo(
+        () => latestPlant(plant, savedPlant),
+        [plant, savedPlant],
+    );
     if (savedPlant && currentPlant === plant) setSavedPlant(undefined);
     const {
         id: currentId,
@@ -146,8 +154,7 @@ export function PlantWorkspace({
     const portfolio = routes.portfolio(tenantId);
     const changed = () => refresh.workspace(tenantId);
     const isPending = status === "pending";
-    const neverApproved =
-        (isPending || status === "rejected") && !configuration;
+    const neverApproved = isNeverApprovedPlant(status, currentPlant);
     const takesFileBeforeApproval =
         manage &&
         isPending &&
@@ -156,16 +163,15 @@ export function PlantWorkspace({
     const tomorrow = plantDay(timezone, 1);
     const forecastDate = date ?? tomorrow;
     const productionView = plantView("production", address);
-    const currentRegime =
-        currentPlant.regime?.rows.find((row) => row.state === "current") ??
-        currentPlant.regime?.rows.find((row) => row.state === "past");
-    const currentCapacity =
-        currentPlant.capacity.rows.find((row) => row.state === "current") ??
-        currentPlant.capacity.rows.find((row) => row.state === "past");
-    const errorCostAvailable =
-        timezone === "Europe/Istanbul" &&
-        currentRegime?.licence_kind !== "unlicensed" &&
-        currentCapacity?.storage.present !== true;
+    const unlicensed = isUnlicensedPlant(currentPlant);
+    const fileRequest = sufficientFileRequest(
+        currentPlant.parameters?.forecast_reasons ?? [],
+        write,
+    );
+    const showMeteringChecklist = Boolean(
+        unlicensed && fileRequest && !fileRequest.after_approval,
+    );
+    const errorCostAvailable = isErrorCostAvailable(timezone, currentPlant);
     const yesterday = plantDay(timezone, -1);
     const productionDay = date && date <= yesterday ? date : yesterday;
     const shownDays: PlantDays | undefined =
@@ -192,6 +198,20 @@ export function PlantWorkspace({
         name: currentName,
         workspace: tenant.name,
     });
+    useEffect(() => {
+        setActivePlant((current) =>
+            current?.siteId === regionId && current.plant === currentPlant
+                ? current
+                : { siteId: regionId, plant: currentPlant },
+        );
+    }, [setActivePlant, regionId, currentPlant]);
+    useEffect(
+        () => () =>
+            setActivePlant((current) =>
+                current?.siteId === regionId ? null : current,
+            ),
+        [setActivePlant, regionId],
+    );
     return (
         <PlantUnits value={currentPlant.display_units}>
             <ExportPlant
@@ -203,6 +223,11 @@ export function PlantWorkspace({
                     name: currentName,
                     timezone,
                     displayUnits: currentPlant.display_units,
+                    unlicensed,
+                    measurementBasis:
+                        configuration?.measurement_basis ??
+                        currentPlant.parameters?.measurement_basis,
+                    needsUnlicensedFile: showMeteringChecklist,
                 }}
             >
                 <button

@@ -8,7 +8,7 @@ import { SkeletonRows } from "@/ui/skeleton";
 import { LossQuestions } from "../loss-questions";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
-import type { PlantAddress } from "@/lib/routes";
+import { routes, type PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
 import { DayChoice } from "@/features/forecast/day-choice";
@@ -22,6 +22,7 @@ import type { Performance } from "@/features/forecast/comparison-figures";
 import { usePastDayComparison } from "@/features/forecast/past-day-comparison";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { AppLink } from "@/ui/app-link";
 import { DayNav } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
@@ -208,6 +209,31 @@ export function ForecastSection({
             forecast: next < today && best ? "best" : undefined,
         });
     }
+    const clockDisclosure = (
+        <>
+            <div className={isPast ? "mc-toggle" : "mc-toggle-top"}>
+                <button
+                    type="button"
+                    className="button secondary"
+                    data-market-clock-toggle=""
+                    aria-expanded={clockOpen}
+                    aria-controls={clockOpen ? clockPanelId : undefined}
+                    onClick={() => setClockOpen((open) => !open)}
+                >
+                    {t("marketClockDelta")}
+                </button>
+            </div>
+            {clockOpen && (
+                <div id={clockPanelId}>
+                    <MarketClockDelta
+                        scope={scope}
+                        date={date}
+                        timezone={timezone}
+                    />
+                </div>
+            )}
+        </>
+    );
     return (
         <>
             <div className="forecast-controls">
@@ -238,6 +264,27 @@ export function ForecastSection({
                 </Notice>
             ) : (
                 <>
+                    {isPast ? (
+                        <div className="mc-toggle-top">
+                            <AppLink
+                                className="button secondary"
+                                href={routes.plant(
+                                    scope.tenant_id,
+                                    scope.region_id,
+                                    "production",
+                                    {
+                                        view: "comparison",
+                                        start: date,
+                                        end: date,
+                                    },
+                                )}
+                            >
+                                {t("openComparison")}
+                            </AppLink>
+                        </div>
+                    ) : (
+                        clockDisclosure
+                    )}
                     <ForecastWithLosses
                         ask={date >= today}
                         scope={scope}
@@ -254,27 +301,7 @@ export function ForecastSection({
                                   : shown
                         }
                     />
-                    <div className="mc-toggle">
-                        <button
-                            type="button"
-                            className="button secondary"
-                            data-market-clock-toggle=""
-                            aria-expanded={clockOpen}
-                            aria-controls={clockPanelId}
-                            onClick={() => setClockOpen((open) => !open)}
-                        >
-                            {t("marketClockDelta")}
-                        </button>
-                    </div>
-                    {clockOpen && (
-                        <div id={clockPanelId}>
-                            <MarketClockDelta
-                                scope={scope}
-                                date={date}
-                                timezone={timezone}
-                            />
-                        </div>
-                    )}
+                    {isPast && clockDisclosure}
                 </>
             )}
         </>

@@ -1,5 +1,4 @@
 "use client";
-import { ForecastWait } from "@/features/plant/forecast-wait";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useCallback, useState, type ReactNode } from "react";
@@ -24,6 +23,15 @@ import type {
     ReturnHourTrialData,
     ReturnHourTrialSnapshot,
 } from "./panel/return-hour-trial";
+
+const ForecastWait = dynamic(
+    () =>
+        import("@/features/plant/forecast-wait").then(
+            (module) => module.ForecastWait,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
 
 const ReturnHourTrialSection = dynamic(
     () =>

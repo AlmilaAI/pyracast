@@ -301,7 +301,15 @@
         "confirmDecimalValue": "{decimal} {unit} kullan",
         "multiDotThousands": "{typed} içindeki noktaları kaldırın ({whole} yazın).",
         "multiCommaThousands": "{typed} içindeki virgülleri kaldırın ({whole} yazın).",
-        "unitChangedDuringEdit": "Bu santralin gösterim birimi {current} olarak değişti. Açık formdaki değerler hâlâ {form} cinsindendir."
+        "unitChangedDuringEdit": "Bu santralin gösterim birimi {current} olarak değişti. Açık formdaki değerler hâlâ {form} cinsindendir.",
+        "fileGuide": {
+            "title": "Dosyayı nereden alabilirsiniz?",
+            "meterAc": "Üretim sayacını veya inverter portalını belirleyin.",
+            "meterExport": "Şebekeye veriş (uzlaştırma/OSOS) sayacını belirleyin.",
+            "fields": "Tarih, saat, enerji birimi ve burada istenen dönemi içeren dosyayı isteyin.",
+            "exportAc": "Öz tüketim varsa şebekeye veriş toplam üretim değildir: 500 kWh üretip 400 kWh tüketen tesiste 500 kWh üretimi yükleyin, şebekeye verilen 100 kWh'ı kullanmayın.",
+            "exportNet": "Bu santral şebekeye verişe göre ayarlı; tesiste öz tüketim varsa net veriş toplam üretim değildir (500 kWh − 400 kWh = 100 kWh), ölçüm noktasını kontrol edin."
+        }
     },
     "PlantCode": {
         "title": "EIC kodu",
@@ -397,6 +405,7 @@
         "productionAfterApproval": "Üretim verileri santral onaylanınca burada görünür.",
         "productionNotReadable": "Üretim şu an okunamıyor. Bu sayfa kendini yeniler.",
         "loadingGeneration": "Üretim tahmini yükleniyor…",
+        "openComparison": "Karşılaştırmada aç",
         "marketClockDelta": "09:00 → Son farkı ve kapanışlar",
         "loadingSection": "Bölüm yükleniyor…",
         "selectDateInRange": "{min} – {max} aralığında bir tarih seçin.",

@@ -492,3 +492,67 @@ test("past day comparison fits 390 px without horizontal scroll or accessibility
     expect(overflow).toBeLessThanOrEqual(0);
     expect(await accessibilityViolations(page)).toEqual([]);
 });
+
+test("past day offers a direct one-click link to Comparison preserving the selected date on phone and desktop, and hides it on today/tomorrow", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(clockNow);
+    await mockPublishedForecast(page, "tr");
+    await routeHourlyForecast(page, (query) => ({
+        ...publishedForecast(60),
+        date: query.get("date") ?? methodDate,
+    }));
+    await page.route("**/plants/21/performance/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        const start = query.get("start_date") ?? methodDate;
+        return route.fulfill({ json: singleDayComparison(start) });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${forecastPath}?date=${methodDate}`);
+
+    const link = page.getByRole("link", {
+        name: "Karşılaştırmada aç",
+        exact: true,
+    });
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute(
+        "href",
+        `${plantPath}/production/?view=comparison&start=${methodDate}&end=${methodDate}`,
+    );
+
+    // No new top-level tab added: tabs remain strictly the four plant sections.
+    await expect(
+        page
+            .getByRole("navigation", { name: "Santral bölümleri" })
+            .getByRole("button"),
+    ).toHaveCount(4);
+
+    // Today and tomorrow hide the past-day comparison link.
+    await page.getByRole("button", { name: "Bugün", exact: true }).click();
+    await expect(link).toHaveCount(0);
+    await page.getByRole("button", { name: "Yarın", exact: true }).click();
+    await expect(link).toHaveCount(0);
+
+    // Return to past day and follow the link directly to Comparison for that exact date.
+    await page.getByRole("button", { name: "Dün", exact: true }).click();
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(
+        new RegExp(
+            `/plants/11/production/\\?view=comparison&start=${methodDate}&end=${methodDate}$`,
+        ),
+    );
+    await expect(
+        page.getByRole("heading", { name: "Karşılaştırma", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("table").first()).toBeVisible();
+
+    const overflow = await page.evaluate(
+        () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+    );
+    expect(overflow).toBeLessThanOrEqual(0);
+    expect(await accessibilityViolations(page)).toEqual([]);
+});

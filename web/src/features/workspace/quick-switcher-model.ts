@@ -1,6 +1,13 @@
-import type { Site, Tenant } from "@/lib/api";
+import {
+    isErrorCostAvailable,
+    isNeverApprovedPlant,
+    latestPlant,
+} from "@/features/plant/latest-plant";
+import type { Plant, Site, Tenant } from "@/lib/api";
 import { workspaceLabel } from "@/lib/identity";
 import { plantSections, routes, type PlantSection } from "@/lib/routes";
+
+export type QuickPlantSection = PlantSection | "comparison" | "error-cost";
 
 export type QuickGroup = "plants" | "sections" | "workspaces" | "pages";
 
@@ -33,6 +40,7 @@ export function buildQuickItems({
     tenant,
     tenants,
     sites,
+    activePlant,
     pathname,
     canManage,
     visit,
@@ -41,6 +49,7 @@ export function buildQuickItems({
     tenant?: Tenant;
     tenants: readonly Tenant[];
     sites: readonly Site[];
+    activePlant?: { siteId: number; plant: Plant } | null;
     pathname: string;
     canManage: boolean;
     visit: boolean;
@@ -50,7 +59,7 @@ export function buildQuickItems({
         inbox: string;
         members: string;
         account: string;
-        section: (section: PlantSection) => string;
+        section: (section: QuickPlantSection) => string;
     };
 }): QuickItem[] {
     const items: QuickItem[] = [];
@@ -80,6 +89,36 @@ export function buildQuickItems({
                     keywords: `${label} ${section}`,
                     href: routes.plant(tenant.id, currentSiteId, section),
                 });
+            }
+            const activeSite = sites.find((site) => site.id === currentSiteId);
+            const activeSitePlant =
+                activeSite?.plant && activePlant?.siteId === currentSiteId
+                    ? latestPlant(activeSite.plant, activePlant.plant)
+                    : activeSite?.plant;
+            if (
+                activeSite &&
+                activeSitePlant &&
+                !isNeverApprovedPlant(activeSite.status, activeSitePlant)
+            ) {
+                const views: ("comparison" | "error-cost")[] =
+                    isErrorCostAvailable(activeSite.timezone, activeSitePlant)
+                        ? ["comparison", "error-cost"]
+                        : ["comparison"];
+                for (const view of views) {
+                    const label = labels.section(view);
+                    items.push({
+                        id: `section-${view}`,
+                        group: "sections",
+                        label,
+                        keywords: `${label} ${view}`,
+                        href: routes.plant(
+                            tenant.id,
+                            currentSiteId,
+                            "production",
+                            { view },
+                        ),
+                    });
+                }
             }
         }
 
