@@ -442,6 +442,13 @@ VISIT_ACTIVITY = (
     ),
     ("GET", "tenants", "Workspaces", "Çal\u0131şma alanlar\u0131"),
     ("GET", "sites", "Plants", "Santraller"),
+    ("GET", "portfolio.csv", "Portfolio forecast CSV", "Portföy tahmini CSV"),
+    (
+        "GET",
+        "portfolio.xlsx",
+        "Portfolio forecast spreadsheet",
+        "Portföy tahmini dosyas\u0131",
+    ),
     ("GET", "change-requests", "Change requests", "Değişiklik talepleri"),
     ("GET", "invitations", "Invitations", "Davetler"),
     ("GET", "members", "Members", "Üyeler"),

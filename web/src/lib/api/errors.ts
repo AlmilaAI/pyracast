@@ -153,6 +153,11 @@ const ERROR_CODES: Record<ErrorCode, true> = {
     regime_entry_changed: true,
     plant_edit_blocked: true,
     unapproved_workspace_limit: true,
+    feed_token_limit_reached: true,
+    feed_token_revoked: true,
+    feed_token_changed: true,
+    feed_auth_invalid: true,
+    feed_token_in_url: true,
 };
 
 export function displayMessage(error: unknown, fallback: string): string {

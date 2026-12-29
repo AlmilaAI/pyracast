@@ -14,6 +14,7 @@ from django.db.models import F, Max, Value
 from django.db.models.functions import Least
 
 from pyracast.accounts.authorization import is_platform_admin, lock_platform_operator
+from pyracast.accounts.feed_tokens import revoke_all_feed_tokens
 from pyracast.accounts.models import OPEN_MAIL, OutboundMail
 from pyracast.accounts.support import end_open_visits
 from pyracast.notifications.forecast_delivery import resume_all
@@ -69,6 +70,7 @@ def hold_after_restore(archive: str, now: datetime) -> Held:
         Session.objects.all().delete()
         UserSession.objects.all().delete()
         end_open_visits(now)
+        revoke_all_feed_tokens(now)
     return Held(hold, inherited=standing is not None, turned_on=turned_on)
 
 

@@ -183,6 +183,7 @@ def _domain(error: DomainError) -> ApiError:
         message,
         {error.field: message} if error.field else None,
         error.retry_after,
+        authenticate=error.authenticate,
         details=error.details,
     )
 

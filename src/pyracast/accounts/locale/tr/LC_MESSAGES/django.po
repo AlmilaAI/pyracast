@@ -88,6 +88,9 @@ msgstr "Bu kodu, kod istediğiniz Pyracast penceresine girin."
 msgid "Enter your authenticator code or a recovery code."
 msgstr "Uygulama kodunuzu veya bir kurtarma kodunu girin."
 
+msgid "Feed tokens are not accepted in URLs."
+msgstr "Veri akışı anahtarını URL'ye eklemeyin."
+
 msgid "IP address"
 msgstr "IP adresi"
 
@@ -103,6 +106,9 @@ msgstr "Bu değişikliği siz yapmadıysanız hesabınızı hemen güvenceye al�
 
 msgid "If you did not request this, you can ignore this email."
 msgstr "Bu isteği siz yapmadıysanız bu e-postayı yok sayabilirsiniz."
+
+msgid "Invalid or revoked feed token."
+msgstr "Veri akışı anahtarı geçersiz veya iptal edilmiş."
 
 msgid "New recovery codes were generated"
 msgstr "Yeni kurtarma kodları oluşturuldu"
@@ -207,6 +213,15 @@ msgid_plural "This code expires in %(minutes)s minutes. Do not share it."
 msgstr[0] "Bu kod %(minutes)s dakika içinde sona erer. Kodu paylaşmayın."
 msgstr[1] "Bu kod %(minutes)s dakika içinde sona erer. Kodu paylaşmayın."
 
+msgid "This feed token has already been revoked."
+msgstr "Bu veri akışı anahtarı zaten iptal edilmiş."
+
+msgid ""
+"This feed token was rotated in another request. Refresh the list and try "
+"again."
+msgstr ""
+"Bu arada veri akışı anahtarı yenilendi. Listeyi yenileyip tekrar deneyin."
+
 msgid ""
 "This invitation is no longer valid. Ask the workspace administrator for a "
 "new one."
@@ -260,6 +275,13 @@ msgstr "%(workspace)s çalışma alanına davet edildiniz"
 #, python-format
 msgid "You are invited to %(workspace)s."
 msgstr "%(workspace)s çalışma alanına davet edildiniz."
+
+msgid ""
+"You can have up to %(limit)d active feed tokens. Revoke one before creating "
+"another."
+msgstr ""
+"En fazla %(limit)d etkin veri akışı anahtarınız olabilir. Yeni anahtar "
+"oluşturmak için birini iptal edin."
 
 msgid "You can no longer sign in to Pyracast with this account."
 msgstr "Artık bu hesapla Pyracast'e giriş yapamazsınız."

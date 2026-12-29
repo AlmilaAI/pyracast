@@ -22,6 +22,7 @@ from pyracast.accounts.authorization import (
     require_platform_admin,
 )
 from pyracast.accounts.event_mail import enqueue_role_mail
+from pyracast.accounts.feed_tokens import revoke_membership_feed_tokens
 from pyracast.accounts.models import (
     InvitationRevocation,
     Membership,
@@ -137,19 +138,22 @@ def reassign_workspace_admin(
         raise DomainError(ErrorCode.MEMBER_UNAVAILABLE)
     if membership.role == WorkspaceRole.ADMIN:
         return False
-    current_admin_id = (
-        Membership.objects.filter(tenant_id=tenant_id, role=WorkspaceRole.ADMIN)
-        .values_list("user_id", flat=True)
-        .first()
-    )
+    current_admin = Membership.objects.filter(tenant_id=tenant_id, role=WorkspaceRole.ADMIN).first()
+    current_admin_id = current_admin.user_id if current_admin is not None else None
     if current_admin_id != expected_admin_id:
         raise ConflictError(ErrorCode.WORKSPACE_ADMIN_CHANGED)
-    Membership.objects.filter(tenant_id=tenant_id, role=WorkspaceRole.ADMIN).update(
-        role=WorkspaceRole.VIEWER
-    )
+    now = timezone.now()
+    if current_admin is not None:
+        revoke_membership_feed_tokens(
+            current_admin,
+            actor_id=actor.pk,
+            now=now,
+            reason="administrator_changed",
+        )
+        current_admin.role = WorkspaceRole.VIEWER
+        current_admin.save(update_fields=["role"])
     membership.role = WorkspaceRole.ADMIN
     membership.save(update_fields=["role"])
-    now = timezone.now()
     invitations_closed_by_reassignment(tenant_id, now).revoke(
         now, InvitationRevocation.ADMINISTRATOR_CHANGED
     )

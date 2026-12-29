@@ -28,6 +28,7 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.accounts.session_cookie import finish_with_session
 from pyracast.api.errors import current_on_conflict
+from pyracast.api.export_lock import HEAVY_EXPORT_LOCK, HEAVY_EXPORT_RETRY_SECONDS
 from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
@@ -684,8 +685,8 @@ DAYS_READ_RETRY_SECONDS = 5
 
 
 # One plant export at a time leaves the process's other thread (deploy/gunicorn_conf.py) free.
-_plant_export = Lock()
-PLANT_EXPORT_RETRY_SECONDS = 5
+_plant_export = HEAVY_EXPORT_LOCK
+PLANT_EXPORT_RETRY_SECONDS = HEAVY_EXPORT_RETRY_SECONDS
 
 
 def _incident_status(row: PlantIncident, now: datetime) -> str:

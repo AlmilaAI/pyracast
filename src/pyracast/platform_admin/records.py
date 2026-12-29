@@ -491,6 +491,8 @@ def _site(names: dict[int, str], site_id: int | None) -> str:
 _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "tenants"): gettext_lazy("Workspaces"),
     ("GET", "sites"): gettext_lazy("Plants"),
+    ("GET", "portfolio.csv"): gettext_lazy("Portfolio forecast CSV"),
+    ("GET", "portfolio.xlsx"): gettext_lazy("Portfolio forecast spreadsheet"),
     ("GET", "change-requests"): gettext_lazy("Change requests"),
     ("GET", "invitations"): gettext_lazy("Invitations"),
     ("GET", "members"): gettext_lazy("Members"),

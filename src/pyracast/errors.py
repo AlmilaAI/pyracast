@@ -99,6 +99,11 @@ class ErrorCode(models.TextChoices):
     PLANT_EDIT_BLOCKED = "plant_edit_blocked"
     UNAPPROVED_WORKSPACE_LIMIT = "unapproved_workspace_limit"
     OUTAGE_UPDATE_CONFIRMATION_REQUIRED = "outage_update_confirmation_required"
+    FEED_TOKEN_LIMIT_REACHED = "feed_token_limit_reached"  # noqa: S105
+    FEED_TOKEN_REVOKED = "feed_token_revoked"  # noqa: S105
+    FEED_TOKEN_CHANGED = "feed_token_changed"  # noqa: S105
+    FEED_AUTH_INVALID = "feed_auth_invalid"
+    FEED_TOKEN_IN_URL = "feed_token_in_url"  # noqa: S105
 
 
 CONTACT_EMAIL = "info@pyracast.app"
@@ -280,12 +285,19 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED: _(
         "This change updates forecasts across more than 31 days. Confirm to save."
     ),
+    ErrorCode.FEED_TOKEN_REVOKED: _("This feed token has already been revoked."),
+    ErrorCode.FEED_TOKEN_CHANGED: _(
+        "This feed token was rotated in another request. Refresh the list and try again."
+    ),
+    ErrorCode.FEED_AUTH_INVALID: _("Invalid or revoked feed token."),
+    ErrorCode.FEED_TOKEN_IN_URL: _("Feed tokens are not accepted in URLs."),
 }
 
 
 class DomainError(ValidationError):
     status = 400
     retry_after: int | None = None
+    authenticate: str | None = None
 
     def __init__(
         self,
@@ -295,6 +307,7 @@ class DomainError(ValidationError):
         field: str | None = None,
         status: int | None = None,
         retry_after: int | None = None,
+        authenticate: str | None = None,
         details: Mapping[str, object] | None = None,
     ) -> None:
         super().__init__(MESSAGES[code] if message is None else message, code=code)
@@ -305,6 +318,8 @@ class DomainError(ValidationError):
             self.status = status
         if retry_after is not None:
             self.retry_after = retry_after
+        if authenticate is not None:
+            self.authenticate = authenticate
 
 
 class ConflictError(DomainError):

@@ -180,7 +180,7 @@ from tests.support.workspace_screens import client_for
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
 type Answer = tuple[int, object]
 TENANT_SLOT = "path:tenant_id"
@@ -520,13 +520,24 @@ def _without_the_callers_session(
     """A request may save its caller's session and device; it removes them only by a new key."""
     own = session_rows({key for key in (before, after) if key is not None})
     replaced = session_rows({before} - {after} if before is not None else set())
-    return RowChanges(changes.added - own, changes.changed - own, changes.removed - replaced)
+    auth_cache = frozenset(
+        key
+        for key in changes.added | changes.changed | changes.removed
+        if key[0] == "pyracast_authentication_cache"
+    )
+    return RowChanges(
+        changes.added - own - auth_cache,
+        changes.changed - own - auth_cache,
+        changes.removed - replaced - auth_cache,
+    )
 
 
 def _refusal(policy: Policy, actor: Actor) -> Outcome | None:
-    if policy.access == Access.ADMIN and actor == "viewer":
+    if policy.access == Access.FEED:
+        return Outcome(401, "feed_auth_invalid")
+    if policy.access in {Access.ADMIN, Access.DIRECT_ADMIN} and actor == "viewer":
         return Outcome(403, "workspace_admin_required")
-    if policy.access == Access.PERSONAL and actor == "visit":
+    if policy.access in {Access.PERSONAL, Access.DIRECT_ADMIN} and actor == "visit":
         return Outcome(403, "permission_denied")
     return None
 
@@ -681,7 +692,9 @@ def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -
     for variant, foreign in _variants(form):
         where = (route, method, form.name, actor, variant)
         outcome = (
-            FOREIGN_WORKSPACE[actor]
+            Outcome(401, "feed_auth_invalid")
+            if policy.access == Access.FEED
+            else FOREIGN_WORKSPACE[actor]
             if TENANT_SLOT in foreign
             else _refusal(policy, actor) or form.refused(foreign)[actor]
         )

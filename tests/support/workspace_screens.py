@@ -108,6 +108,8 @@ class WorkspaceScreens:
             TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
             TENANT + "invitations/": (paths["invitations"],),
             TENANT + "members/": (paths["members"],),
+            TENANT + "portfolio.csv": (self.base + "portfolio.csv?date=2026-11-09",),
+            TENANT + "portfolio.xlsx": (self.base + "portfolio.xlsx?date=2026-11-09",),
             TENANT + "registered-plants/": (self.base + "registered-plants/?name=solar",),
             TENANT + "sites/": (paths["sites"],),
             TENANT + "trash/regions/": (paths["trash"],),
