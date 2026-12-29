@@ -124,9 +124,9 @@ jobs:
           git=$(command -v git)
           cat > "$bin/git" <<'EOF'
           #!/bin/sh
-          # Three fetches including termination and two 20s backoffs must fit in 120s.
+          # Three fetches including termination and two 20s backoffs must fit in 180s.
           if [ "$1" = fetch ] || [ "${3:-}" = fetch ]; then
-            exec timeout --verbose --kill-after=2s 22s "$CHECKOUT_GIT" "$@"
+            exec timeout --verbose --kill-after=2s 40s "$CHECKOUT_GIT" "$@"
           fi
           exec "$CHECKOUT_GIT" "$@"
           EOF

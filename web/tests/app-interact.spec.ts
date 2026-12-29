@@ -979,7 +979,10 @@ test("Cmd+K quick switcher keeps selection stable when sites load late, scrolls 
     });
 
     await page.goto("/app/w/1/inbox/");
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Değişiklik talepleri" }),
+    ).toBeVisible();
+    await expect(page.locator(".pyra-cmd-trigger")).toBeVisible();
     await page.keyboard.press("Control+k");
     const switcher = page.locator("dialog[data-quick-switcher]");
     await expect(switcher).toBeVisible();
@@ -1040,7 +1043,9 @@ test("Cmd+K quick switcher keeps selection stable when sites load late, scrolls 
 
     // Verify /app/account/ loads Quick Switcher styles, trigger button opens & closes cleanly, and pointer select navigates.
     await page.goto("/app/account/");
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(
+        page.getByRole("heading", { level: 1, name: "Hesap" }),
+    ).toBeVisible();
     const triggerBtn = page.locator(".pyra-cmd-trigger");
     await triggerBtn.click();
     await expect(switcher).toBeVisible();

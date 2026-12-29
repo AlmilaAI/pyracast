@@ -577,8 +577,9 @@ def test_matrix_checkout_bounds_each_fetch_and_preserves_git_failures(tmp_path: 
     fetch = "-c protocol.version=2 fetch --no-tags --depth=1 origin event"
     for command in (fetch, "checkout --force event"):
         assert run_command(["git", *command.split()], tmp_path, environment).returncode == 128
+    assert job_step(workflow("draft.yml")["jobs"]["python_part"], "fetch_deadline") == setup
     assert log.read_text(encoding="utf-8").splitlines() == [
-        f"timeout --verbose --kill-after=2s 22s {fakes / 'git'} {fetch}",
+        f"timeout --verbose --kill-after=2s 40s {fakes / 'git'} {fetch}",
         f"git {fetch}",
         "git checkout --force event",
     ]
@@ -588,7 +589,7 @@ def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None
     jobs = ci_jobs()
     shipped = {"deployment", "image_build", "images", "image_checks"}
     matrix = {"python_part", "web_part", "shipped_web"}
-    two_minutes = matrix | {"ci_result"}
+    two_minutes = {"ci_result"}
     shared = {
         "web_production",
         "audit",
@@ -600,7 +601,7 @@ def test_one_bounded_checkout_is_required_before_ci_can_use_the_source() -> None
         "web_coverage",
     }
     assert jobs["merge_proof"]["steps"][0]["env"] == GIT_STALL_LIMITS
-    for name in shipped | two_minutes | shared:
+    for name in shipped | matrix | two_minutes | shared:
         job = jobs[name]
         limits = GIT_STALL_LIMITS.copy()
         if name in matrix:

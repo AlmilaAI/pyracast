@@ -617,13 +617,6 @@ test.describe("Forecast update copy and offline contracts", () => {
                         exact: true,
                     })
                     .click();
-            }
-
-            expect(bodies.at(-1)?.confirm_large_update).toBe(true);
-            expect(bodies.at(-1)?.idempotency_key).toBe(
-                bodies.at(-2)?.idempotency_key,
-            );
-            if (role === "admin") {
                 const receipt = page.locator(".notice").filter({
                     hasText:
                         "Forecasts for 20 Sep 2026–11 Nov 2026 are updating.",
@@ -635,7 +628,19 @@ test.describe("Forecast update copy and offline contracts", () => {
                     "href",
                     `${plantPath}/forecast/?date=2026-11-11`,
                 );
+            } else {
+                const receipt = page.locator(".notice").filter({
+                    hasText:
+                        "Sent for approval. The forecast stays as it is until an administrator approves.",
+                });
+                await expect(receipt).toBeVisible();
             }
+
+            expect(bodies.at(-1)?.confirm_large_update).toBe(true);
+            expect(bodies.at(-1)?.idempotency_key).toMatch(/\S/);
+            expect(bodies.at(-1)?.idempotency_key).toBe(
+                bodies.at(-2)?.idempotency_key,
+            );
         });
     }
 
@@ -1328,32 +1333,42 @@ test.describe("Forecast update copy and offline contracts", () => {
         context,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "tr" });
-        let failNext = false;
+        let failing = false;
         let mode: "updating" | "none" = "updating";
-        let held: { date: string; wait: Promise<void> } | null = null;
+        let held: {
+            date: string;
+            wait: Promise<void>;
+            onStart: () => void;
+        } | null = null;
         const holdFor = (date: string) => {
             let release!: () => void;
+            let onStart!: () => void;
+            const started = new Promise<void>((resolve) => {
+                onStart = resolve;
+            });
             const wait = new Promise<void>((resolve) => {
                 release = () => {
                     held = null;
                     resolve();
                 };
             });
-            held = { date, wait };
-            return release;
+            held = { date, wait, onStart };
+            return { started, release };
         };
         await page.route("**/api/**/plants/*/forecast/**", async (route) => {
             const date =
                 new URL(route.request().url()).searchParams.get("date") ??
                 "2026-11-12";
-            if (failNext) {
-                failNext = false;
+            if (failing) {
                 return route.fulfill({
                     status: 503,
                     json: { code: "unavailable", message: "Unavailable" },
                 });
             }
-            if (held?.date === date) await held.wait;
+            if (held?.date === date) {
+                held.onStart();
+                await held.wait;
+            }
             return route.fulfill({ json: fullDayForecast(date, 50, mode) });
         });
         await page.route("**/api/**/plants/*/outages/", (route) =>
@@ -1421,14 +1436,20 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(unlockBtn).toHaveCount(0);
 
         // A failing read while awaiting renewal counts as late immediately.
-        failNext = true;
+        const refreshAlert = page
+            .getByRole("alert")
+            .filter({ hasText: "Yenilenemedi." });
+        failing = true;
         await page.clock.fastForward(10_000);
+        await expect(refreshAlert).toBeVisible();
         await expect(unlockBtn).toBeVisible();
         await unlockBtn.click();
         await expect(copyBtn).toBeEnabled();
 
         // Recovery to updating (late: false) re-locks; losing connection counts as late too.
+        failing = false;
         await page.clock.fastForward(10_000);
+        await expect(refreshAlert).toHaveCount(0);
         await expect(copyBtn).toBeDisabled();
         await context.setOffline(true);
         await expect(unlockBtn).toBeVisible();
@@ -1438,11 +1459,12 @@ test.describe("Forecast update copy and offline contracts", () => {
         mode = "none";
         await page.clock.fastForward(10_000);
         await expect(copyBtn).toBeEnabled();
-        const releaseAhead = holdFor("2026-11-12");
+        const ahead = holdFor("2026-11-12");
         await saveOutage();
         await page
             .getByRole("link", { name: "Tahmini göster", exact: true })
             .click();
+        await ahead.started;
         await expect(copyBtn).toBeDisabled();
         await expect(excelBtn).toBeDisabled();
         await expect(
@@ -1451,19 +1473,21 @@ test.describe("Forecast update copy and offline contracts", () => {
                 { exact: true },
             ),
         ).toBeVisible();
-        releaseAhead();
+        ahead.release();
         await expect(copyBtn).toBeEnabled();
 
         // Past day (2026-11-10): Excel stays enabled even during an in-flight refetch.
-        await page.getByRole("button", { name: "Önceki gün" }).click();
-        await page.getByRole("button", { name: "Önceki gün" }).click();
+        await page.getByRole("button", { name: "Dün", exact: true }).click();
+        await expect(page).toHaveURL(/date=2026-11-10/);
         await expect(excelBtn).toBeEnabled();
-        const releasePast = holdFor("2026-11-10");
+        const past = holdFor("2026-11-10");
         await saveOutage();
         await page.getByRole("button", { name: "Tahmin", exact: true }).click();
-        await page.getByRole("button", { name: "Önceki gün" }).click();
+        await page.getByRole("button", { name: "Dün", exact: true }).click();
+        await expect(page).toHaveURL(/date=2026-11-10/);
+        await past.started;
         await expect(excelBtn).toBeEnabled();
-        releasePast();
+        past.release();
     });
 
     test("pending update polls fast at first, slows down, stops after ten minutes, and resets on a new renewal", async ({
