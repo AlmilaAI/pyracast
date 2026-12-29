@@ -10,6 +10,7 @@ import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import { formatDay, plantDay } from "../src/lib/format/time";
 import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
+import { eu15Path } from "../src/lib/eu15-metadata";
 import {
     marketPages,
     publicPages,
@@ -111,6 +112,7 @@ test("every link between public pages has a target", async ({ page }) => {
         ...languages.flatMap((language) =>
             publicPages.map((name) => publicPath(language, name)),
         ),
+        eu15Path,
         ...pages.map(({ path }) => path),
     ];
     const idsOf = new Map<string, string[]>();
