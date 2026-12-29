@@ -526,7 +526,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     with transaction.atomic():
         retrospective_runtime._finish_replacement(
             unit,
-            UnitLease(unit, lease_token, read.system.region.revision),
+            UnitLease(unit, lease_token, read.system.region.revision, NOW + HOUR),
             NOW,
             RetrospectiveResult([new_retro], None, None),
             no_mails,
