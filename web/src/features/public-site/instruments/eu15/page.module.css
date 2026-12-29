@@ -1,0 +1,1053 @@
+.page {
+    max-width: 1240px;
+    padding: 0 var(--space-5) var(--space-16);
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+}
+
+.bar {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    border-block: 1px solid var(--rule);
+    font-size: 0.875rem;
+    background: var(--paper);
+    z-index: 2;
+}
+
+.bar > a,
+.bar summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--space-2) 0;
+    color: var(--ink);
+}
+
+.bar details {
+    margin: 0;
+    border: 0;
+}
+
+.bar summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.bar summary::-webkit-details-marker {
+    display: none;
+}
+
+.bar summary::after {
+    content: "+";
+    margin-left: var(--space-1-5);
+}
+
+.bar details[open] summary::after {
+    content: "−";
+}
+
+.bar ol {
+    position: absolute;
+    inset: 100% 0 auto;
+    z-index: 3;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    background: var(--paper);
+    border-bottom: 1px solid var(--rule);
+}
+
+.bar ol a,
+.contents a {
+    display: block;
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--rule);
+    color: var(--ink);
+}
+
+.bar a:hover,
+.contents a:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+
+.lead {
+    padding-block: var(--space-6);
+    max-width: 52rem;
+}
+
+.lead h1 em {
+    font:
+        italic 450 1em/1 News,
+        serif;
+}
+
+.lead p {
+    margin-top: var(--space-4);
+    font-size: 1.08rem;
+    line-height: 1.58;
+    color: var(--ink);
+}
+
+.date {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin-top: var(--space-2-5);
+    font-size: 0.84rem;
+    color: var(--muted);
+}
+
+.reading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-8);
+    margin-top: var(--space-8);
+}
+
+.contents {
+    display: none;
+}
+
+.contents ol {
+    padding: 0;
+    margin: 0;
+    list-style: none;
+}
+
+.reading article {
+    min-width: 0;
+}
+
+.reading article > section {
+    border-top: 1px solid var(--rule);
+    padding-block: var(--space-7);
+}
+
+.reading article h2 {
+    font-size: clamp(1.45rem, 3vw, 1.95rem);
+    letter-spacing: -0.04em;
+    margin-bottom: var(--space-4);
+}
+
+.reading article h3 {
+    margin-top: var(--space-6);
+    margin-bottom: var(--space-2-5);
+    font-size: 1.15rem;
+}
+
+.reading article p,
+.reading article li {
+    color: var(--ink);
+}
+
+.reading article p + p {
+    margin-top: var(--space-3-5);
+}
+
+.reading article ul {
+    margin-block: var(--space-4);
+    padding-left: var(--space-5);
+}
+
+.reading article li + li {
+    margin-top: var(--space-2-5);
+}
+
+.reading article a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+@media (min-width: 58rem) {
+    .page {
+        padding-inline: var(--space-12);
+    }
+
+    .bar details {
+        display: none;
+    }
+
+    .reading {
+        grid-template-columns: minmax(0, 15rem) minmax(0, 44rem);
+        gap: var(--space-16);
+    }
+
+    .contents {
+        display: block;
+        align-self: start;
+        position: sticky;
+        top: var(--space-8);
+        font-size: 0.94rem;
+    }
+
+    .contents strong {
+        display: block;
+        margin-bottom: var(--space-3);
+    }
+}
+
+.range {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: ew-resize;
+    touch-action: pan-y pinch-zoom;
+}
+
+.range:focus-visible {
+    opacity: 1;
+    outline: 3px solid var(--amber-684);
+    outline-offset: 2px;
+    border-radius: 6px;
+    appearance: none;
+    background: transparent;
+}
+
+.range:focus-visible::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    appearance: none;
+}
+
+.range:focus-visible::-moz-range-thumb {
+    opacity: 0;
+}
+
+@media (forced-colors: active) {
+    .range,
+    .range:focus-visible {
+        opacity: 1;
+        appearance: auto;
+    }
+}
+
+.instrument {
+    display: grid;
+    gap: var(--space-8);
+    min-width: 0;
+}
+
+.card {
+    display: grid;
+    gap: var(--space-5);
+    min-width: 0;
+    padding: var(--space-5);
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    background: var(--white);
+}
+
+.cardHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.cardHead h2 {
+    margin: 0;
+    font-size: clamp(1.3rem, 2.6vw, 1.65rem);
+    letter-spacing: -0.035em;
+}
+
+.cardHead p {
+    margin-top: var(--space-1-5);
+    font-size: 0.96rem;
+    color: var(--muted);
+}
+
+.segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+}
+
+.segmented button,
+.presetRow button,
+.stepper {
+    min-height: 44px;
+    min-width: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.25;
+    cursor: pointer;
+    transition:
+        background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+        border-color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.segmented button:hover,
+.presetRow button:hover,
+.stepper:hover:not(:disabled) {
+    border-color: var(--forest);
+}
+
+.segmented button[aria-pressed="true"],
+.presetRow button[aria-pressed="true"] {
+    border-color: var(--forest);
+    background: var(--forest);
+    color: var(--white);
+}
+
+.segmented button:focus-visible,
+.presetRow button:focus-visible,
+.stepper:focus-visible {
+    outline: 3px solid var(--amber-684);
+    outline-offset: 2px;
+}
+
+.stepper:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.presetRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.presetLabel {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr));
+    gap: var(--space-3);
+    padding: var(--space-3-5);
+    border-radius: 10px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    font-variant-numeric: tabular-nums;
+}
+
+.metric {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.metric span {
+    font-size: 0.82rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.metric output,
+.metric strong {
+    font-size: clamp(1.25rem, 4.8vw, 1.65rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+}
+
+.metric[data-emphasis="error"] output {
+    color: var(--amber-755);
+}
+
+.metric[data-emphasis="negative"] output {
+    color: var(--neg-ink);
+}
+
+.metric[data-emphasis="positive"] output {
+    color: var(--teal-753);
+}
+
+.chartBox {
+    position: relative;
+    min-width: 0;
+    padding: var(--space-4) var(--space-3) var(--space-3);
+    border-radius: 10px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+}
+
+.averageLine {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    border-top: 2px dashed var(--forest);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.averageTag {
+    position: absolute;
+    right: var(--space-2);
+    top: -1.45rem;
+    padding: var(--space-0-5) var(--space-1-5);
+    border-radius: 4px;
+    background: var(--white);
+    border: 1px solid var(--rule);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.quarterStage {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2-5);
+    align-items: end;
+    height: 190px;
+    border-bottom: 2px solid var(--forest);
+}
+
+.hourlyBlock {
+    grid-column: 1 / -1;
+    position: relative;
+    height: 50%;
+    display: grid;
+    place-items: center;
+    border-radius: 8px 8px 0 0;
+    background: var(--teal-65);
+    border: 2px solid var(--teal-729);
+    border-bottom: 0;
+    color: var(--ink);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    padding: var(--space-2);
+}
+
+.quarterCol {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    height: 100%;
+    min-width: 0;
+}
+
+.quarterBar {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-origin: bottom;
+    transform: scaleY(var(--share));
+    border-radius: 6px 6px 0 0;
+    background: var(--teal-729);
+    transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.quarterBar[data-side="under"] {
+    background: var(--amber);
+    border: 1.5px solid var(--amber-755);
+    border-bottom: 0;
+}
+
+.quarterBar[data-side="over"] {
+    background: var(--teal-729);
+}
+
+.quarterBar[data-side="even"] {
+    background: var(--green-545);
+}
+
+.quarterReadouts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2-5);
+    margin-top: var(--space-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.quarterCard {
+    display: grid;
+    gap: var(--space-1-5);
+    min-width: 0;
+    padding: var(--space-2);
+    border-radius: 8px;
+    background: var(--white);
+    border: 1px solid var(--rule);
+    text-align: center;
+}
+
+.quarterTime {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.quarterMwh {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.quarterMw {
+    font-size: 0.78rem;
+    color: var(--muted);
+}
+
+.quarterDiff {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.quarterDiff[data-side="under"] {
+    color: var(--amber-755);
+}
+
+.quarterDiff[data-side="over"] {
+    color: var(--teal-753);
+}
+
+.quarterSliderWrap {
+    position: relative;
+    height: 36px;
+    display: grid;
+    align-items: center;
+}
+
+.quarterTrack {
+    position: relative;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--olive-163);
+    overflow: hidden;
+}
+
+.quarterTrackFill {
+    position: absolute;
+    inset: 0;
+    transform-origin: left;
+    transform: scaleX(var(--share));
+    background: var(--forest);
+}
+
+.quarterThumb {
+    position: absolute;
+    top: 50%;
+    left: clamp(10px, calc(var(--share) * 100%), calc(100% - 10px));
+    width: 20px;
+    height: 20px;
+    translate: -50% -50%;
+    border-radius: 50%;
+    border: 2px solid var(--forest);
+    background: var(--amber);
+    pointer-events: none;
+}
+
+.stepperRow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-1);
+}
+
+.stepper {
+    min-width: 0;
+    padding: var(--space-1);
+    font-size: 1rem;
+}
+
+.methodBox {
+    padding: var(--space-3-5) var(--space-4);
+    border-left: 4px solid var(--amber-684);
+    border-radius: 0 8px 8px 0;
+    background: var(--amber-65);
+    color: var(--ink);
+    font-size: 0.94rem;
+    line-height: 1.5;
+}
+
+.methodBox strong {
+    display: block;
+    margin-bottom: var(--space-1);
+}
+
+/* Stage 6B: Contract-aware negative-price breakeven */
+.regimeGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+    gap: var(--space-2);
+}
+
+.regimeBtn {
+    display: grid;
+    gap: var(--space-1);
+    min-height: 48px;
+    padding: var(--space-3);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition:
+        background-color 140ms cubic-bezier(0.2, 0, 0, 1),
+        border-color 140ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.regimeBtn strong {
+    font-size: 0.96rem;
+}
+
+.regimeBtn small {
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: var(--muted);
+}
+
+.regimeBtn[aria-pressed="true"] {
+    border-color: var(--forest);
+    background: var(--forest);
+    color: var(--white);
+}
+
+.regimeBtn[aria-pressed="true"] small {
+    color: var(--cream);
+}
+
+.regimeBtn:focus-visible {
+    outline: 3px solid var(--amber-684);
+    outline-offset: 2px;
+}
+
+.priceControl {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: 10px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+}
+
+.priceTop {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+
+.priceBadge {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-2-5);
+    border-radius: 6px;
+    font-size: 1.25rem;
+    font-weight: 700;
+    background: var(--teal-65);
+    color: var(--teal-824);
+}
+
+.priceBadge[data-negative="true"] {
+    background: var(--neg-fill);
+    color: var(--neg-ink);
+}
+
+.priceTrackBox {
+    position: relative;
+    height: 44px;
+    display: grid;
+    align-items: center;
+}
+
+.priceRail {
+    position: relative;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--olive-163);
+}
+
+.priceZeroMark {
+    position: absolute;
+    top: -10px;
+    bottom: -10px;
+    left: var(--zero-pct);
+    width: 2px;
+    background: var(--forest);
+    pointer-events: none;
+}
+
+.priceFill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--fill-left);
+    width: var(--fill-width);
+    border-radius: 999px;
+    background: var(--teal-729);
+}
+
+.priceFill[data-negative="true"] {
+    background: var(--neg-bar);
+}
+
+.priceThumb {
+    position: absolute;
+    top: 50%;
+    left: clamp(14px, var(--thumb-pct), calc(100% - 14px));
+    width: 28px;
+    height: 28px;
+    translate: -50% -50%;
+    border-radius: 50%;
+    border: 3px solid var(--forest);
+    background: var(--amber);
+    pointer-events: none;
+}
+
+.priceAxisLabels {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.priceAxisZero {
+    position: absolute;
+    left: var(--zero-pct);
+    transform: translateX(-50%);
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.zeroAxisChart {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-2);
+    border-radius: 10px;
+    border: 1px solid var(--rule);
+    background: var(--white);
+}
+
+.zeroAxisPlot {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2-5);
+    height: 152px;
+}
+
+.zeroAxisLine {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 38%;
+    border-top: 2px solid var(--forest);
+    z-index: 2;
+    pointer-events: none;
+}
+
+.zeroAxisLabel {
+    position: absolute;
+    left: var(--space-2);
+    top: calc(38% - 1.3rem);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--white);
+    padding-inline: var(--space-1);
+    z-index: 3;
+}
+
+.priceSlot {
+    position: relative;
+    height: 100%;
+    min-width: 0;
+}
+
+.priceBarPos {
+    position: absolute;
+    left: 12%;
+    right: 12%;
+    bottom: 62%;
+    height: var(--bar-h);
+    border-radius: 6px 6px 0 0;
+    background: var(--teal-729);
+}
+
+.priceBarNeg {
+    position: absolute;
+    left: 12%;
+    right: 12%;
+    top: 38%;
+    height: var(--bar-h);
+    border-radius: 0 0 6px 6px;
+    background: repeating-linear-gradient(
+        -45deg,
+        var(--neg-bar) 0 6px,
+        var(--neg-ink) 6px 8px
+    );
+}
+
+.priceChartLabels {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2-5);
+    padding-top: var(--space-1-5);
+    border-top: 1px solid var(--rule);
+}
+
+.priceSlotTag {
+    text-align: center;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.decisionRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.breakevenNote {
+    padding: var(--space-3) var(--space-3-5);
+    border-radius: 8px;
+    background: var(--neg-fill);
+    border: 1px solid var(--neg-bar);
+    color: var(--neg-ink);
+    font-size: 0.92rem;
+    line-height: 1.5;
+}
+
+.breakevenNote[data-positive="true"] {
+    background: var(--teal-65);
+    border-color: var(--teal-729);
+    color: var(--teal-824);
+}
+
+.boundaryNote {
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+.floorNote {
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: var(--muted);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--rule);
+}
+
+/* Cover band & page-level additions */
+.coverFigure {
+    margin: var(--space-6) 0 0;
+}
+
+.coverFrame {
+    overflow: hidden;
+    border-radius: 12px;
+    border: 1px solid var(--rule);
+    background: var(--cream-45);
+    aspect-ratio: 21 / 9;
+}
+
+.coverFrame img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 55%;
+}
+
+.coverFigure figcaption {
+    margin-top: var(--space-2);
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
+.workedTable {
+    width: 100%;
+    min-width: 0;
+    border-collapse: collapse;
+    margin-block: var(--space-4);
+    font-size: 0.92rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.workedTable th,
+.workedTable td {
+    padding: var(--space-2-5) var(--space-2);
+    border-bottom: 1px solid var(--rule);
+    text-align: start;
+    vertical-align: top;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.workedTable th {
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.ctaBand {
+    display: grid;
+    gap: var(--space-4);
+    margin-top: var(--space-8);
+    padding: var(--space-6);
+    border-radius: 14px;
+    border: 1px solid var(--rule);
+    background: var(--white);
+}
+
+.ctaBand h2 {
+    margin: 0;
+    font-size: clamp(1.35rem, 2.8vw, 1.8rem);
+}
+
+.ctaBand p {
+    color: var(--ink);
+    max-width: 44rem;
+}
+
+.ctaLinks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+
+.ctaPrimary,
+.ctaSecondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: var(--space-2-5) var(--space-5);
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.96rem;
+}
+
+.ctaPrimary {
+    background: var(--forest);
+    color: var(--white);
+}
+
+.ctaSecondary {
+    border: 1px solid var(--forest);
+    color: var(--forest);
+    background: var(--paper);
+}
+
+.sources {
+    display: grid;
+    gap: var(--space-2);
+    padding-left: var(--space-5);
+    font-size: 0.92rem;
+}
+
+@media (max-width: 38rem) {
+    .card {
+        padding: var(--space-3-5);
+    }
+
+    .quarterReadouts {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .quarterStage {
+        height: 150px;
+    }
+
+    .coverFrame {
+        aspect-ratio: 16 / 9;
+    }
+
+    .workedTable thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .workedTable tbody {
+        display: grid;
+        gap: var(--space-3);
+    }
+
+    .workedTable tr {
+        display: grid;
+        gap: var(--space-1-5);
+        padding: var(--space-3);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: var(--white);
+    }
+
+    .workedTable td {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: var(--space-3);
+        padding: 0;
+        border: 0;
+        text-align: end;
+    }
+
+    .workedTable td:first-child {
+        display: block;
+        text-align: start;
+        font-weight: 700;
+        padding-bottom: var(--space-1);
+        border-bottom: 1px solid var(--rule);
+    }
+
+    .workedTable td:not(:first-child)::before {
+        content: attr(data-label);
+        font-weight: 600;
+        color: var(--muted);
+        text-align: start;
+    }
+}
+
+:global([data-dragging]) .quarterBar {
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .quarterBar,
+    .segmented button,
+    .presetRow button,
+    .stepper,
+    .regimeBtn {
+        transition: none;
+    }
+}
+
+@media (scripting: none) {
+    .segmented,
+    .regimeGrid,
+    .presetRow,
+    .quarterSliderWrap,
+    .stepperRow,
+    .priceTrackBox,
+    .decisionRow .segmented {
+        display: none;
+    }
+}

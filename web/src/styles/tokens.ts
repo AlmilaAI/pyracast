@@ -38,6 +38,12 @@ export const brandProperties = {
 
 export const imageShades = { "--amber-296": "#fec369" } as const;
 
+export const eu15Colours = {
+    "--neg-ink": "#4b3f8f",
+    "--neg-fill": "#eceaf6",
+    "--neg-bar": "#6d5fb8",
+} as const;
+
 export const appWindowColour = brand.forest;
 
 export const socialImageSpacing = { page: "54px 62px", title: 48 };
