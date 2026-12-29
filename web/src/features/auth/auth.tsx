@@ -158,12 +158,12 @@ export function Auth({
     );
     const [probing, setProbing] = useState(initialProbe);
     const [holdLaunch, setHoldLaunch] = useState(
-        () => !initialProbe && optionsPending,
+        () => !initialProbe && !ended && optionsPending,
     );
     const [chosenPlant] = useState(readChosenPlant);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const pending = isPending(mode);
-    if (holdLaunch && !optionsPending) setHoldLaunch(false);
+    if (holdLaunch && (!optionsPending || ended)) setHoldLaunch(false);
     const mfaTypes = flows?.find(
         (flow) => flow.id === "mfa_authenticate",
     )?.types;
