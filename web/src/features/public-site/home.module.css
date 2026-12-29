@@ -162,15 +162,13 @@
         )
         bottom/100% 7px no-repeat;
 }
-.plot svg,
-.chart svg {
+.plot svg {
     width: 100%;
     height: 100%;
     display: block;
     overflow: visible;
 }
-.plot polyline,
-.chart polyline {
+.plot polyline {
     fill: none;
     stroke: var(--teal-729);
     stroke-width: 2.3;
@@ -210,8 +208,7 @@
     left: auto;
     right: 0;
 }
-.axis input,
-.chart input {
+.axis input {
     top: auto;
     right: auto;
     appearance: none;
@@ -289,7 +286,6 @@
     padding: 5% 0;
 }
 .proofHeading,
-.analysis,
 .needs {
     display: grid;
     gap: 5%;
@@ -298,10 +294,6 @@
 }
 .proofHeading h2 {
     max-width: 17em;
-}
-.example {
-    margin-top: var(--space-10);
-    font-variant-numeric: tabular-nums;
 }
 .tools {
     display: flex;
@@ -327,143 +319,6 @@
 .choices button {
     padding: 0 var(--space-5);
     white-space: nowrap;
-}
-.analysis {
-    grid-template-columns: 3.7fr minmax(220px, 1fr);
-    margin: var(--space-9) 0 var(--space-4);
-}
-.graph {
-    padding: 0 var(--space-3) 0 var(--space-8);
-}
-.chart {
-    height: clamp(225px, 18vw, 300px);
-    position: relative;
-    background: repeating-linear-gradient(
-        to top,
-        var(--rule) 0 1px,
-        transparent 1px 20%
-    );
-    border-top: 1px solid var(--rule);
-}
-.tick {
-    position: absolute;
-    right: calc(100% + 12px);
-    transform: translateY(50%);
-    font-size: 0.82rem;
-    color: var(--muted);
-}
-.chart .cursor {
-    background: var(--forest);
-    width: 1px;
-}
-.chart .cursor i {
-    position: absolute;
-    transform: translate(-50%, 50%);
-    width: 15px;
-    height: 15px;
-    border: 3px solid var(--teal-729);
-    border-radius: 50%;
-    background: var(--paper);
-}
-.chart .cursor i:nth-child(2) {
-    border-color: var(--amber-684);
-    background: var(--amber);
-    z-index: 1;
-}
-.chart .cursor i:last-child {
-    border-color: var(--forest);
-    border-radius: 2px;
-    width: 12px;
-    height: 12px;
-}
-.chart polygon {
-    fill: var(--amber-329-a20);
-}
-.chart polyline {
-    stroke-width: 3;
-    stroke-linejoin: round;
-}
-.chart polyline:nth-of-type(2) {
-    stroke: var(--amber-684);
-}
-.chart polyline:nth-of-type(3) {
-    stroke: var(--forest);
-    stroke-dasharray: 6 5;
-    stroke-width: 2;
-}
-.chart input {
-    height: 100%;
-    bottom: 0;
-    opacity: 0;
-}
-.chart:has(input:focus-visible) {
-    outline: 3px solid var(--teal-729);
-    outline-offset: 8px;
-}
-.graph .hours {
-    margin: var(--space-3) calc(-1 * var(--space-2)) 0;
-}
-.numbers > strong {
-    font-size: 1.25rem;
-}
-.example dl {
-    display: grid;
-    gap: var(--space-5);
-    margin: var(--space-4) 0 0;
-}
-.example dd {
-    margin: 0;
-    font-size: clamp(2rem, 3.2vw, 4rem);
-    line-height: 1.15;
-    letter-spacing: -0.045em;
-    font-weight: 550;
-}
-.example dd small {
-    font-size: max(0.45em, 12px);
-    letter-spacing: -0.02em;
-    font-weight: 450;
-}
-.example dt {
-    font-size: 1rem;
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-.example dt:before {
-    content: "";
-    width: 26px;
-    border-top: 3px solid var(--teal-729);
-}
-.chart .before {
-    fill: none;
-    stroke: var(--teal-729);
-    stroke-width: 2;
-    stroke-dasharray: 2 5;
-    vector-effect: non-scaling-stroke;
-}
-.entry {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    padding-left: var(--space-2);
-    border-left: 1px solid var(--amber-684);
-    font-size: 0.8rem;
-    white-space: nowrap;
-}
-.example dl div:nth-child(4) dt:before {
-    border-top: 2px dotted var(--teal-729);
-}
-.example dl div:nth-child(2) dt:before {
-    border-color: var(--amber-684);
-}
-.example dl div:nth-child(3) dt:before {
-    border-top: 2px dashed var(--forest);
-}
-.example p {
-    padding-left: var(--space-4);
-    border-left: 4px solid var(--amber);
-    color: var(--ink);
 }
 :global(.solar-price) + .band .wrap {
     border-top: 1px solid var(--teal-708);
@@ -717,8 +572,7 @@
         --strip: 0px;
     }
     .home .instrument,
-    .home .choices,
-    .chart input {
+    .home .choices {
         display: none;
     }
     .opening:has(.canvas) .lead {
@@ -783,22 +637,9 @@
 }
 @media (max-width: 900px) {
     .proofHeading,
-    .analysis,
     .needs {
         grid-template-columns: 100%;
         gap: var(--space-6);
-    }
-    .numbers {
-        text-align: center;
-    }
-    .example dl {
-        display: flex;
-        justify-content: space-around;
-        gap: var(--space-2);
-        flex-wrap: wrap;
-    }
-    .example dt {
-        justify-content: center;
     }
 }
 @media (max-width: 740px) {
@@ -807,38 +648,11 @@
     .proof {
         padding: var(--space-8) 0;
     }
-    .example {
-        margin-top: var(--space-5);
-    }
     .proofHeading {
         gap: var(--space-4);
     }
     .home h2 {
         font-size: 2.15rem;
-    }
-    .analysis {
-        margin-top: var(--space-6);
-        gap: var(--space-4);
-    }
-    .chart {
-        height: 170px;
-    }
-    .graph {
-        padding-left: var(--space-5);
-    }
-    .example dt {
-        display: block;
-        font-size: 0.8rem;
-    }
-    .example dt:before {
-        display: block;
-        margin: 0 auto var(--space-1);
-    }
-    .example dl {
-        margin-top: var(--space-2);
-    }
-    .example dd {
-        font-size: 1.45rem;
     }
     .choices {
         width: 100%;

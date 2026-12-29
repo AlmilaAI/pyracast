@@ -27,6 +27,7 @@ export function ComparisonClient({
     xAxis,
     sliderLabel,
     hint,
+    initialIndex,
     scenarios,
 }: {
     className?: string;
@@ -37,6 +38,7 @@ export function ComparisonClient({
     xAxis: ReactNode;
     sliderLabel: string;
     hint: string;
+    initialIndex: number;
     scenarios: readonly ScenarioView[];
 }) {
     const [scenario, select] = useState(1);
@@ -98,12 +100,14 @@ export function ComparisonClient({
                         {view.chart}
                     </div>
 
+                    {xAxis}
+
                     <DragRange
                         name="comparisonHour"
                         label={sliderLabel}
                         min={0}
                         max={count - 1}
-                        value={hour ?? 6}
+                        value={hour ?? initialIndex}
                         valueText={selected?.valueText ?? hint}
                         onChange={setHour}
                         onStart={() => {
@@ -119,7 +123,7 @@ export function ComparisonClient({
                         }}
                     />
 
-                    {xAxis}
+                    <p>{hint}</p>
                 </figure>
 
                 <div>
