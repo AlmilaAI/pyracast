@@ -453,6 +453,36 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
     expect(desktopMwGap).not.toBeNull();
     expect(desktopMwGap!.topMargin).toBeGreaterThanOrEqual(0);
     expect(desktopMwGap!.gap).toBeGreaterThanOrEqual(2);
+
+    // Desktop 1440x900 preserves side-by-side 2-column layout with sliders below breakers
+    const desktopLayout = await page.evaluate(() => {
+        const kosk4 = [
+            ...document.querySelectorAll("#ariza-etkisi button"),
+        ].find((el) => el.textContent?.includes("Köşk 4"));
+        const faultStart = document.getElementById("fault-start");
+        const svg = document.querySelector("#ariza-etkisi svg");
+        const copyBtn = [
+            ...document.querySelectorAll("#ariza-etkisi button"),
+        ].find((el) => el.textContent?.trim() === "Mesajı kopyala");
+        if (!kosk4 || !faultStart || !svg || !copyBtn) return null;
+        const k = kosk4.getBoundingClientRect();
+        const f = faultStart.getBoundingClientRect();
+        const s = svg.getBoundingClientRect();
+        const c = copyBtn.getBoundingClientRect();
+        return {
+            breakersLeftOfChart: k.right < s.left,
+            slidersLeftOfChart: f.right < s.left,
+            slidersBelowBreakers: f.top > k.bottom && f.top - k.bottom < 140,
+            copyBelowBoth: c.top > Math.max(f.bottom, s.bottom),
+        };
+    });
+    expect(desktopLayout).toEqual({
+        breakersLeftOfChart: true,
+        slidersLeftOfChart: true,
+        slidersBelowBreakers: true,
+        copyBelowBoth: true,
+    });
+    await expect(page.getByTestId("mobile-live-summary")).toBeHidden();
 });
 
 test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
@@ -469,6 +499,80 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
             () => document.documentElement.scrollWidth <= window.innerWidth,
         );
         expect(overflow).toBe(true);
+
+        // Mobile 390x844 places timing controls immediately below Köşk 1-4 and above derived outputs
+        const mobileOrder = await page.evaluate(() => {
+            const kosk4 = [
+                ...document.querySelectorAll("#ariza-etkisi button"),
+            ].find((el) => el.textContent?.includes("Köşk 4"));
+            const faultStart = document.getElementById("fault-start");
+            const delayInput = document.getElementById("report-delay");
+            const svg = document.querySelector("#ariza-etkisi svg");
+            const dbp = document.querySelector('[data-testid="dbp-verdict"]');
+            const lostMw = document.querySelector('[data-testid="lost-mw"]');
+            const gates = document.querySelector('[data-testid="gate-strip"]');
+            const copyBtn = [
+                ...document.querySelectorAll("#ariza-etkisi button"),
+            ].find((el) => el.textContent?.trim() === "Mesajı kopyala");
+            if (
+                !kosk4 ||
+                !faultStart ||
+                !delayInput ||
+                !svg ||
+                !dbp ||
+                !lostMw ||
+                !gates ||
+                !copyBtn
+            ) {
+                return null;
+            }
+            const k = kosk4.getBoundingClientRect();
+            const f = faultStart.getBoundingClientRect();
+            const d = delayInput.getBoundingClientRect();
+            const firstOutputTop = Math.min(
+                svg.getBoundingClientRect().top,
+                dbp.getBoundingClientRect().top,
+                lostMw.getBoundingClientRect().top,
+                gates.getBoundingClientRect().top,
+            );
+            return {
+                gapBelowKosk4: Math.round(f.top - k.bottom),
+                slidersAboveOutputs: d.bottom < firstOutputTop,
+                outputsAboveCopy:
+                    firstOutputTop < copyBtn.getBoundingClientRect().top,
+            };
+        });
+        expect(mobileOrder).not.toBeNull();
+        expect(mobileOrder!.gapBelowKosk4).toBeGreaterThan(0);
+        expect(mobileOrder!.gapBelowKosk4).toBeLessThan(120);
+        expect(mobileOrder!.slidersAboveOutputs).toBe(true);
+        expect(mobileOrder!.outputsAboveCopy).toBe(true);
+
+        // Focusable controls follow non-decreasing visual top-to-bottom, left-to-right order
+        const monotonicTabOrder = await page.evaluate(() => {
+            const stage = document.querySelector("#ariza-etkisi");
+            if (!stage) return false;
+            const controls = [
+                ...stage.querySelectorAll<HTMLElement>(
+                    "button:not(:disabled), input:not(:disabled)",
+                ),
+            ];
+            for (let i = 1; i < controls.length; i++) {
+                const prev = controls[i - 1]!.getBoundingClientRect();
+                const curr = controls[i]!.getBoundingClientRect();
+                const prevMidY = (prev.top + prev.bottom) / 2;
+                const currMidY = (curr.top + curr.bottom) / 2;
+                if (currMidY < prevMidY - 6) return false;
+                if (
+                    Math.abs(currMidY - prevMidY) <= 6 &&
+                    curr.left < prev.left - 2
+                ) {
+                    return false;
+                }
+            }
+            return controls.length >= 18;
+        });
+        expect(monotonicTabOrder).toBe(true);
 
         // Every simulator button meets >= 48px hit-target height
         const minButtonHeight = await page.evaluate(() => {
@@ -620,6 +724,37 @@ test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
         await delaySlider.focus();
         await page.keyboard.press("ArrowRight");
         await expect(delaySlider).toHaveValue(String(afterSwipe + 1));
+
+        // While scrubbing sliders on mobile 390x844, sticky live summary + adjacent chart stay visible in viewport
+        const inViewportFeedback = await page.evaluate(() => {
+            const strip = document.querySelector(
+                '[data-testid="mobile-live-summary"]',
+            );
+            const svg = document.querySelector("#ariza-etkisi svg");
+            if (!strip || !svg) return null;
+            const stripBox = strip.getBoundingClientRect();
+            const svgBox = svg.getBoundingClientRect();
+            return {
+                stripVisible:
+                    stripBox.top >= 0 &&
+                    stripBox.bottom <= window.innerHeight &&
+                    stripBox.height >= 32,
+                stripText: strip.textContent ?? "",
+                chartVisibleBelowSliders:
+                    svgBox.top < window.innerHeight && svgBox.bottom > 0,
+            };
+        });
+        expect(inViewportFeedback).not.toBeNull();
+        expect(inViewportFeedback!.stripVisible).toBe(true);
+        expect(inViewportFeedback!.stripText).toContain("10 MW");
+        expect(inViewportFeedback!.stripText).toContain("11:05");
+        expect(inViewportFeedback!.chartVisibleBelowSliders).toBe(true);
+
+        // Live summary strip updates tone and MW immediately on mobile interaction
+        const liveStrip = page.getByTestId("mobile-live-summary");
+        await page.getByRole("button", { name: "61 dk", exact: true }).click();
+        await expect(liveStrip).toHaveAttribute("data-tone", "late");
+        await expect(liveStrip).toContainText("1 saat aşıldı");
 
         // Zero axe violations at 390x844 and MW unit header keeps clean gap above 40 tick
         const mobileMwGap = await page.evaluate(() => {

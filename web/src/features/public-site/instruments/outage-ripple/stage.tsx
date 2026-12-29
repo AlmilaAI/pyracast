@@ -512,8 +512,38 @@ export function OutageRippleStage() {
             aria-label="Arıza etkisi ve bildirim akışı simülatörü"
             data-stage=""
         >
-            {/* Left column on desktop: regime, breakers, live KPIs & DBP decision */}
+            {/* Left column on desktop, top flow on mobile: regime, breakers, timing scrubbers */}
             <div className={styles.controlPanel}>
+                <div
+                    className={styles.liveStrip}
+                    data-tone={evaluation.dbp.tone}
+                    data-testid="mobile-live-summary"
+                    aria-hidden="true"
+                >
+                    <span className={styles.liveMetric}>
+                        {evaluation.trippedCount === 0 ? (
+                            <>
+                                <strong>0 MW</strong> · Arıza yok
+                            </>
+                        ) : (
+                            <>
+                                <strong>−{evaluation.lostMw} MW</strong> ·{" "}
+                                {lostMwhText}
+                            </>
+                        )}
+                    </span>
+                    <span className={styles.liveVerdict}>
+                        {evaluation.trippedCount === 0 ? (
+                            `${evaluation.availableMw} MW emre amade`
+                        ) : (
+                            <>
+                                DBP {evaluation.dbp.deadlineClock} ·{" "}
+                                <strong>{evaluation.dbp.badge}</strong>
+                            </>
+                        )}
+                    </span>
+                </div>
+
                 <div className={styles.panelBlock}>
                     <span className={styles.blockLabel} id="regime-label">
                         Satış ve bildirim düzeni
@@ -585,6 +615,112 @@ export function OutageRippleStage() {
                     </div>
                 </div>
 
+                <div className={styles.scrubbersBox}>
+                    <ScrubberRow
+                        id="fault-start"
+                        label="Arıza başlangıcı"
+                        displayValue={clock(evaluation.faultStartMin)}
+                        min={MIN_FAULT_START_MIN}
+                        max={MAX_FAULT_START_MIN}
+                        step={TIME_STEP_MIN}
+                        buttonStep={TIME_BUTTON_STEP_MIN}
+                        value={evaluation.faultStartMin}
+                        valueText={`Arıza başlangıcı ${clock(evaluation.faultStartMin)}`}
+                        disabled={!enabled}
+                        onChange={setFaultStart}
+                    />
+                    <ScrubberRow
+                        id="expected-return"
+                        label="Beklenen dönüş"
+                        displayValue={endFormatted}
+                        min={MIN_RETURN_MIN}
+                        max={MAX_RETURN_MIN}
+                        step={TIME_STEP_MIN}
+                        buttonStep={TIME_BUTTON_STEP_MIN}
+                        value={evaluation.expectedReturnMin}
+                        valueText={`Beklenen dönüş ${endFormatted}`}
+                        disabled={!enabled}
+                        onChange={setExpectedReturn}
+                    />
+                    <ScrubberRow
+                        id="report-delay"
+                        label="Bildirim gecikmesi (DBP 1 saat sınırı)"
+                        displayValue={`${evaluation.reportDelayMin} dk`}
+                        min={DELAY_MIN}
+                        max={DELAY_MAX}
+                        step={1}
+                        buttonStep={1}
+                        value={evaluation.reportDelayMin}
+                        valueText={`${evaluation.reportDelayMin} dakika gecikme · ${evaluation.dbp.badge}`}
+                        disabled={!enabled}
+                        cliffPercent={cliffPercent}
+                        onChange={setReportDelay}
+                    />
+                    <div
+                        className={styles.delayPresets}
+                        role="group"
+                        aria-label="Hızlı DBP gecikme eşikleri"
+                    >
+                        {DELAY_PRESETS.map((preset) => (
+                            <button
+                                key={preset}
+                                type="button"
+                                className={styles.presetButton}
+                                aria-pressed={
+                                    evaluation.reportDelayMin === preset
+                                }
+                                data-cliff={preset >= DBP_WINDOW_MIN}
+                                disabled={!enabled}
+                                onClick={() => setReportDelay(preset)}
+                            >
+                                {preset} dk
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            </div>
+
+            {/* Right column on desktop, immediately below scrubbers on mobile: curve, DBP decision, KPIs, hourly gate matrix */}
+            <div className={styles.visualPanel}>
+                <CapacityCurve
+                    daylightHours={evaluation.daylightHours}
+                    faultStartMin={evaluation.faultStartMin}
+                    expectedReturnMin={evaluation.expectedReturnMin}
+                    noticeMin={evaluation.noticeMin}
+                    trippedCount={evaluation.trippedCount}
+                    lostMw={evaluation.lostMw}
+                    lostMwhText={lostMwhText}
+                />
+
+                <div
+                    className={styles.dbpCard}
+                    role="status"
+                    aria-label="DBP bildirim durumu"
+                    data-tone={evaluation.dbp.tone}
+                    data-testid="dbp-verdict"
+                >
+                    <div className={styles.dbpHeader}>
+                        <strong className={styles.dbpHeadline}>
+                            {evaluation.dbp.headline}
+                        </strong>
+                        <span className={styles.dbpBadge}>
+                            {evaluation.dbp.badge}
+                        </span>
+                    </div>
+                    <p className={styles.dbpDetail}>{evaluation.dbp.detail}</p>
+                    <p className={styles.dbpThreshold}>
+                        {evaluation.dbp.thresholdNote}
+                    </p>
+                    {evaluation.dbp.nightNote && (
+                        <p
+                            className={styles.dbpNightNote}
+                            data-testid="night-dbp-note"
+                        >
+                            {evaluation.dbp.nightNote}
+                        </p>
+                    )}
+                </div>
+
                 <div
                     className={styles.kpiGrid}
                     aria-label="Anlık kapasite özeti"
@@ -630,48 +766,6 @@ export function OutageRippleStage() {
                         </output>
                     </div>
                 </div>
-
-                <div
-                    className={styles.dbpCard}
-                    role="status"
-                    aria-label="DBP bildirim durumu"
-                    data-tone={evaluation.dbp.tone}
-                    data-testid="dbp-verdict"
-                >
-                    <div className={styles.dbpHeader}>
-                        <strong className={styles.dbpHeadline}>
-                            {evaluation.dbp.headline}
-                        </strong>
-                        <span className={styles.dbpBadge}>
-                            {evaluation.dbp.badge}
-                        </span>
-                    </div>
-                    <p className={styles.dbpDetail}>{evaluation.dbp.detail}</p>
-                    <p className={styles.dbpThreshold}>
-                        {evaluation.dbp.thresholdNote}
-                    </p>
-                    {evaluation.dbp.nightNote && (
-                        <p
-                            className={styles.dbpNightNote}
-                            data-testid="night-dbp-note"
-                        >
-                            {evaluation.dbp.nightNote}
-                        </p>
-                    )}
-                </div>
-            </div>
-
-            {/* Right column on desktop: curve, 3-state hourly gate matrix, scrubbers */}
-            <div className={styles.visualPanel}>
-                <CapacityCurve
-                    daylightHours={evaluation.daylightHours}
-                    faultStartMin={evaluation.faultStartMin}
-                    expectedReturnMin={evaluation.expectedReturnMin}
-                    noticeMin={evaluation.noticeMin}
-                    trippedCount={evaluation.trippedCount}
-                    lostMw={evaluation.lostMw}
-                    lostMwhText={lostMwhText}
-                />
 
                 <div
                     className={styles.gateBox}
@@ -760,70 +854,6 @@ export function OutageRippleStage() {
                         TEİAŞ talimatı veya kısıt listesi KGÜP&apos;ü daha erken
                         kilitleyebilir.
                     </p>
-                </div>
-
-                <div className={styles.scrubbersBox}>
-                    <ScrubberRow
-                        id="fault-start"
-                        label="Arıza başlangıcı"
-                        displayValue={clock(evaluation.faultStartMin)}
-                        min={MIN_FAULT_START_MIN}
-                        max={MAX_FAULT_START_MIN}
-                        step={TIME_STEP_MIN}
-                        buttonStep={TIME_BUTTON_STEP_MIN}
-                        value={evaluation.faultStartMin}
-                        valueText={`Arıza başlangıcı ${clock(evaluation.faultStartMin)}`}
-                        disabled={!enabled}
-                        onChange={setFaultStart}
-                    />
-                    <ScrubberRow
-                        id="expected-return"
-                        label="Beklenen dönüş"
-                        displayValue={endFormatted}
-                        min={MIN_RETURN_MIN}
-                        max={MAX_RETURN_MIN}
-                        step={TIME_STEP_MIN}
-                        buttonStep={TIME_BUTTON_STEP_MIN}
-                        value={evaluation.expectedReturnMin}
-                        valueText={`Beklenen dönüş ${endFormatted}`}
-                        disabled={!enabled}
-                        onChange={setExpectedReturn}
-                    />
-                    <ScrubberRow
-                        id="report-delay"
-                        label="Bildirim gecikmesi (DBP 1 saat sınırı)"
-                        displayValue={`${evaluation.reportDelayMin} dk`}
-                        min={DELAY_MIN}
-                        max={DELAY_MAX}
-                        step={1}
-                        buttonStep={1}
-                        value={evaluation.reportDelayMin}
-                        valueText={`${evaluation.reportDelayMin} dakika gecikme · ${evaluation.dbp.badge}`}
-                        disabled={!enabled}
-                        cliffPercent={cliffPercent}
-                        onChange={setReportDelay}
-                    />
-                    <div
-                        className={styles.delayPresets}
-                        role="group"
-                        aria-label="Hızlı DBP gecikme eşikleri"
-                    >
-                        {DELAY_PRESETS.map((preset) => (
-                            <button
-                                key={preset}
-                                type="button"
-                                className={styles.presetButton}
-                                aria-pressed={
-                                    evaluation.reportDelayMin === preset
-                                }
-                                data-cliff={preset >= DBP_WINDOW_MIN}
-                                disabled={!enabled}
-                                onClick={() => setReportDelay(preset)}
-                            >
-                                {preset} dk
-                            </button>
-                        ))}
-                    </div>
                 </div>
             </div>
 

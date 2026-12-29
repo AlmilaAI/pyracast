@@ -105,6 +105,56 @@
     min-width: 0;
 }
 
+.controlPanel :is(button, input) {
+    scroll-margin-top: var(--space-16);
+}
+
+.liveStrip {
+    position: sticky;
+    top: var(--space-2);
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2-5);
+    padding: var(--space-2) var(--space-3);
+    border: 1.5px solid var(--rule);
+    border-radius: 10px;
+    background: var(--white);
+    box-shadow:
+        0 -10px 0 10px var(--paper),
+        0 2px 0 2px var(--paper);
+    color: var(--ink);
+    font-size: 0.84rem;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+
+.liveStrip[data-tone="within"] {
+    border-color: var(--teal-708);
+    background: var(--teal-65);
+}
+
+.liveStrip[data-tone="boundary"] {
+    border-color: var(--amber-684);
+    background: var(--amber-65);
+}
+
+.liveStrip[data-tone="late"] {
+    border-color: var(--red-616);
+    background: var(--red-29);
+}
+
+.liveMetric,
+.liveVerdict {
+    min-width: 0;
+}
+
+.liveStrip[data-tone="late"] .liveVerdict strong {
+    color: var(--red-692);
+}
+
 .panelBlock {
     display: grid;
     gap: var(--space-2);
@@ -939,8 +989,22 @@
         gap: var(--space-6);
     }
 
+    .liveStrip {
+        display: none;
+    }
+
     .handoffCard {
         grid-column: 1 / -1;
+    }
+}
+
+@media (min-width: 76rem) {
+    .kpiGrid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .kpiValue {
+        font-size: 1.25rem;
     }
 }
 
@@ -954,6 +1018,7 @@
 }
 
 @media (scripting: none) {
+    .liveStrip,
     .scrubbersBox,
     .delayPresets,
     .copyButton,
