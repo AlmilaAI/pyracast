@@ -168,11 +168,12 @@ class BaseRecord:
         """With the whole power cap on every day."""
         inputs, _ = self._valid
         hours = world_hours(inputs)
-        world = build_world(
-            inputs,
-            sun.daylight_hours(self.site, hours),
-            sun.hour_mid_elevation(self.site, hours),
+        daylight, mid_elevation = (
+            (sun.daylight_hours(self.site, hours), sun.hour_mid_elevation(self.site, hours))
+            if self._shared is None
+            else self._shared.hour_sun(self.site, hours)
         )
+        world = build_world(inputs, daylight, mid_elevation)
         runs = {(run.member, run.day): run.initialised_at for run in self._runs}
         return replace(world, runs=runs)
 
@@ -204,7 +205,9 @@ class BaseRecord:
     @cached_property
     def sun_path(self) -> sun.SunPath:
         """One for all weather models and versions: it is the dearest part of a forecast."""
-        return chain.sun_path(self.site, self.world.starts)
+        if self._shared is None:
+            return chain.sun_path(self.site, self.world.starts)
+        return self._shared.sun_path(self.site, self.world.starts)
 
     def sun_path_at(self, hours: TimeArray) -> sun.SunPath:
         """`hours` may reach beyond the record; only those that do are computed."""

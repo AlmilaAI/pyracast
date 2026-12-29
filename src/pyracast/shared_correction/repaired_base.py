@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from pyracast.forecast_method import chain, sun
 from pyracast.forecast_method.analog import (
     MIN_LOW_SUN_HOURS,
     PLATEAU_SHARE,
@@ -20,7 +21,14 @@ from pyracast.forecast_method.analog import (
     reference_boundary_mw,
 )
 from pyracast.forecast_method.blend import MIN_MEMBERS, Blend, blend_members
-from pyracast.forecast_method.contract import BoolArray, ChainMatrices, FloatArray, Member
+from pyracast.forecast_method.contract import (
+    BoolArray,
+    ChainMatrices,
+    FloatArray,
+    Member,
+    Site,
+    TimeArray,
+)
 from pyracast.forecast_method.levels import METER_LAG_DAYS, _eligible_day_counts
 from pyracast.forecast_method.open_blend import World
 
@@ -309,12 +317,55 @@ def _fit_on_days(known: LevelFits, day_count: int) -> LevelFits:
     )
 
 
+@dataclass(frozen=True)
+class _SolarGeometry:
+    site: Site
+    starts: TimeArray
+    daylight: BoolArray
+    mid_elevation: FloatArray
+    sun_path: sun.SunPath | None = None
+
+    def covers(self, site: Site, starts: TimeArray) -> bool:
+        return (
+            self.site == site
+            and starts.dtype == self.starts.dtype
+            and starts.ndim == self.starts.ndim
+            and len(starts) <= len(self.starts)
+            and np.array_equal(self.starts[: len(starts)], starts)
+        )
+
+
 class SharedBase:
-    """Level fits and past-day base forecasts shared within one job when their inputs match."""
+    """Solar geometry, level fits and past-day base forecasts shared within one job."""
 
     def __init__(self) -> None:
+        self._solar: _SolarGeometry | None = None
         self._fits: dict[bytes, LevelFits] = {}
         self._days: dict[bytes, BaseDay | None] = {}
+
+    def hour_sun(self, site: Site, starts: TimeArray) -> tuple[BoolArray, FloatArray]:
+        stored = self._solar
+        if stored is None or not stored.covers(site, starts):
+            daylight = sun.daylight_hours(site, starts)
+            mid_elevation = sun.hour_mid_elevation(site, starts)
+            owned_starts = starts.copy()
+            _freeze_arrays(owned_starts, daylight, mid_elevation)
+            self._solar = stored = _SolarGeometry(site, owned_starts, daylight, mid_elevation)
+        stop = len(starts)
+        return stored.daylight[:stop], stored.mid_elevation[:stop]
+
+    def sun_path(self, site: Site, starts: TimeArray) -> sun.SunPath:
+        stored = self._solar
+        if stored is None or not stored.covers(site, starts):
+            sun.validate_hour_starts(starts)
+            return chain.sun_path(site, starts)
+        stop = len(starts)
+        path = stored.sun_path
+        if path is None or len(path.elevation) < stop:
+            path = chain.sun_path(site, starts)
+            _freeze_arrays(path.elevation, path.azimuth)
+            self._solar = replace(stored, sun_path=path)
+        return path.over(slice(stop))
 
     def level_fits(self, world: World, power: FloatArray) -> LevelFits:
         key = _fit_key(world, power)
