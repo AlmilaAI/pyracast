@@ -1,22 +1,34 @@
 import hashlib
 import json
 import logging
+import time
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 from decimal import Decimal
 from functools import partial
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Exists, Max, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from pyracast.background.claims import claim_unless_contended
+from pyracast.background.claims import (
+    claim_unless_contended,
+    is_lock_contention,
+    left_unclaimed,
+)
 from pyracast.background.clock import Clock
-from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
+from pyracast.background.deadlines import (
+    ACTORS,
+    DATABASE_LOCK_SECONDS,
+    DATABASE_STATEMENT_SECONDS,
+    DISPATCH_RESERVATION,
+    TIME_LIMIT,
+)
 from pyracast.background.failures import BACK_OFF, run_steps
 from pyracast.background.lease import RELEASED, held, holding, owns, release, take
 from pyracast.background.retry_policy import METER_DELIVERY
@@ -66,11 +78,13 @@ from pyracast.plants.measurements import (
     winning_meter_snapshot_rows,
 )
 from pyracast.plants.models import MeasurementBasis, Plant
+from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region
 from pyracast.update_clock import in_update_window
 
 logger = logging.getLogger(__name__)
 LEASE_DURATION = ACTORS["collect_epias"].lease
+_PUBLISH_RETRY_DELAYS = (0.25, 1.0)
 # A job awaiting publication waits for EPIAS, not for a worker.
 WAITING = (EpiasJobStatus.PENDING,)
 type ProjectionAdmission = Callable[[int, datetime], bool]
@@ -122,7 +136,7 @@ class _RawReading(TypedDict):
     date: str
 
 
-def _locked_job(job_id: int) -> EpiasCollectionJob | None:
+def _locked_job(job_id: int, *, nowait: bool = False) -> EpiasCollectionJob | None:
     hint = (
         EpiasCollectionJob.objects.filter(pk=job_id)
         .values("connection__plant__region_id", "connection__plant_id", "connection_id")
@@ -131,20 +145,24 @@ def _locked_job(job_id: int) -> EpiasCollectionJob | None:
     if hint is None:
         return None
     if (
-        not Region.objects.select_for_update()
+        not Region.objects.select_for_update(nowait=nowait)
         .filter(pk=hint["connection__plant__region_id"])
         .exists()
     ):
         return None
-    Plant.objects.select_for_update().values_list("pk", flat=True).get(
+    Plant.objects.select_for_update(nowait=nowait).values_list("pk", flat=True).get(
         pk=hint["connection__plant_id"]
     )
-    if not EpiasConnection.objects.select_for_update().filter(pk=hint["connection_id"]).exists():
+    if (
+        not EpiasConnection.objects.select_for_update(nowait=nowait)
+        .filter(pk=hint["connection_id"])
+        .exists()
+    ):
         return None
-    MeterSubscription.objects.select_for_update(of=("self",)).filter(
+    MeterSubscription.objects.select_for_update(of=("self",), nowait=nowait).filter(
         epiascollectionjob__pk=job_id
     ).values_list("pk", flat=True).first()
-    return EpiasCollectionJob.objects.select_for_update().filter(pk=job_id).first()
+    return EpiasCollectionJob.objects.select_for_update(nowait=nowait).filter(pk=job_id).first()
 
 
 def job_collects_current_meter(
@@ -331,7 +349,7 @@ def claim_epias_job(
 
 
 def expected_day_hours(day: date, start_bound: datetime) -> frozenset[str]:
-    midnight = datetime.combine(day, time.min, TIMEZONE)
+    midnight = datetime.combine(day, dt_time.min, TIMEZONE)
     return frozenset(
         f"{hour:02}:00" for hour in range(24) if midnight + timedelta(hours=hour) >= start_bound
     )
@@ -549,25 +567,38 @@ def run_epias_job(
     now: datetime | None = None,
     admit_background: ProjectionAdmission | None = None,
     classify: ProjectionClassifier | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+    wait: Callable[[float], None] = time.sleep,
 ) -> bool:
+    deadline = monotonic() + TIME_LIMIT.total_seconds()
     clock = Clock(now or timezone.now())
-    dispatched_stamp = (
-        EpiasCollectionJob.objects.filter(pk=job_id, status=EpiasJobStatus.PENDING)
-        .values_list("dispatched_at", flat=True)
-        .first()
-    )
+    try:
+        dispatched_stamp = (
+            EpiasCollectionJob.objects.filter(pk=job_id, status=EpiasJobStatus.PENDING)
+            .values_list("dispatched_at", flat=True)
+            .first()
+        )
+    except DatabaseError as error:
+        if not left_unclaimed(error, "collect_epias", job_id):
+            raise
+        return False
     lease = claim_unless_contended(
         "collect_epias",
         job_id,
         lambda: claim_epias_job(
-            job_id, clock.entered, admit_background=admit_background, classify=classify
+            job_id, clock.now(), admit_background=admit_background, classify=classify
         ),
     )
     if lease is None:
         if dispatched_stamp is not None:
             release_epias_dispatch(job_id, dispatched_stamp)
         return False
-    return _publish(lease, clock)
+    return _publish(lease, clock, monotonic=monotonic, wait=wait, deadline=deadline)
+
+
+@dataclass(frozen=True, slots=True)
+class _Contended:
+    error_type: str
 
 
 def _job_period_and_receipt(
@@ -588,33 +619,198 @@ def _job_period_and_receipt(
     return (period, receipt) if receipt is not None else None
 
 
-def _publish(lease: EpiasLease, clock: Clock) -> bool:
-    with transaction.atomic():
-        job = _locked_job(lease.job.pk)
-        at = clock.now()
-        if job is None or not owns(job, lease.token, EpiasJobStatus.RUNNING, at):
-            return False
-        if not _current(job, at):
-            job.status = EpiasJobStatus.SUPERSEDED
-        elif (
-            period_store.store is None
-            or (resolved := _job_period_and_receipt(job, period_store.store)) is None
-            or resolved[1].available_at > at
-            or not period_store.matches_period(resolved[1].data, resolved[0])
-        ):
+def _publish_locked(job: EpiasCollectionJob, at: datetime) -> bool:
+    if not _current(job, at):
+        job.status = EpiasJobStatus.SUPERSEDED
+    elif (
+        period_store.store is None
+        or (resolved := _job_period_and_receipt(job, period_store.store)) is None
+        or resolved[1].available_at > at
+        or not period_store.matches_period(resolved[1].data, resolved[0])
+    ):
+        job.status = EpiasJobStatus.PENDING
+        job.available_at = at + BACK_OFF
+    else:
+        _, receipt = resolved
+        if receipt.record is not None:
+            job.receipt = receipt.record
+        job.attempt_ended_at = at
+        _write_days(job, receipt, at)
+    job.active_meter_request = None
+    job.dispatched_at = None
+    release(job)
+    job.save()
+    return job.status == EpiasJobStatus.SUCCEEDED
+
+
+def _publish_once(
+    lease: EpiasLease,
+    clock: Clock,
+    *,
+    nowait: bool,
+) -> bool | Literal["ownership_lost"] | _Contended:
+    acquired = False
+    try:
+        with transaction.atomic():
+            job = _locked_job(lease.job.pk, nowait=True) if nowait else _locked_job(lease.job.pk)
+            acquired = True
+            at = clock.now()
+            if job is None or not owns(job, lease.token, EpiasJobStatus.RUNNING, at):
+                return "ownership_lost"
+            return _publish_locked(job, at)
+    except DatabaseError as error:
+        if acquired or not is_lock_contention(error):
+            raise
+        return _Contended(type(error.__cause__).__name__)
+
+
+def _publish_budget_seconds(
+    expires_at: datetime,
+    clock: Clock,
+    *,
+    monotonic: Callable[[], float],
+    deadline: float,
+) -> float:
+    actor_left = deadline - monotonic()
+    lease_left = (expires_at - clock.now()).total_seconds()
+    return min(actor_left, lease_left)
+
+
+def _defer_contended(
+    lease: EpiasLease,
+    clock: Clock,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    try:
+        with transaction.atomic():
+            job = (
+                EpiasCollectionJob.objects.select_for_update(of=("self",), skip_locked=True)
+                .filter(pk=lease.job.pk)
+                .first()
+            )
+            if job is None:
+                return (
+                    "lease_fallback"
+                    if EpiasCollectionJob.objects.filter(pk=lease.job.pk).exists()
+                    else "ownership_lost"
+                )
+            at = clock.now()
+            if not owns(job, lease.token, EpiasJobStatus.RUNNING, at):
+                return "ownership_lost"
             job.status = EpiasJobStatus.PENDING
-            job.available_at = at + BACK_OFF
-        else:
-            _, receipt = resolved
-            if receipt.record is not None:
-                job.receipt = receipt.record
-            job.attempt_ended_at = at
-            _write_days(job, receipt, at)
-        job.active_meter_request = None
-        job.dispatched_at = None
-        release(job)
-        job.save()
-        return job.status == EpiasJobStatus.SUCCEEDED
+            job.available_at = next_retry_at(at, 0)
+            job.active_meter_request = None
+            job.dispatched_at = None
+            release(job)
+            job.attempts = _last_stored_attempt(job)
+            job.save(
+                update_fields=(
+                    "status",
+                    "available_at",
+                    "active_meter_request",
+                    "dispatched_at",
+                    "lease_token",
+                    "lease_expires_at",
+                    "attempts",
+                )
+            )
+            return "deferred"
+    except DatabaseError as error:
+        if is_lock_contention(error):
+            return "lease_fallback"
+        raise
+
+
+def _publish_fallback(
+    lease: EpiasLease,
+    clock: Clock,
+    *,
+    expires_at: datetime,
+    monotonic: Callable[[], float],
+    deadline: float,
+) -> Literal["deferred", "ownership_lost", "lease_fallback"]:
+    if expires_at <= clock.now():
+        return "ownership_lost"
+    if (
+        _publish_budget_seconds(expires_at, clock, monotonic=monotonic, deadline=deadline)
+        <= DATABASE_LOCK_SECONDS
+    ):
+        return "lease_fallback"
+    return _defer_contended(lease, clock)
+
+
+def _publish(
+    lease: EpiasLease,
+    clock: Clock,
+    *,
+    monotonic: Callable[[], float] = time.monotonic,
+    wait: Callable[[float], None] = time.sleep,
+    deadline: float | None = None,
+) -> bool:
+    expires_at = lease.job.lease_expires_at
+    if expires_at is None or expires_at <= clock.now():
+        return False
+    publish_deadline = monotonic() + TIME_LIMIT.total_seconds() if deadline is None else deadline
+    if (
+        _publish_budget_seconds(expires_at, clock, monotonic=monotonic, deadline=publish_deadline)
+        <= DATABASE_LOCK_SECONDS
+    ):
+        return False
+    outcome = _publish_once(lease, clock, nowait=False)
+    if not isinstance(outcome, _Contended):
+        return outcome is True
+    last_error = outcome.error_type
+    retries = 0
+    for delay in _PUBLISH_RETRY_DELAYS:
+        if (
+            _publish_budget_seconds(
+                expires_at, clock, monotonic=monotonic, deadline=publish_deadline
+            )
+            <= delay + DATABASE_STATEMENT_SECONDS
+        ):
+            break
+        wait(delay)
+        if (
+            _publish_budget_seconds(
+                expires_at, clock, monotonic=monotonic, deadline=publish_deadline
+            )
+            <= DATABASE_STATEMENT_SECONDS
+        ):
+            break
+        retries += 1
+        outcome = _publish_once(lease, clock, nowait=True)
+        if not isinstance(outcome, _Contended):
+            if outcome == "ownership_lost":
+                logger.warning(
+                    "job_finish_contended kind=collect_epias job_id=%s error_type=%s "
+                    "retries=%s outcome=ownership_lost",
+                    lease.job.pk,
+                    last_error,
+                    retries,
+                )
+                return False
+            logger.info(
+                "job_finish_recovered kind=collect_epias job_id=%s error_type=%s retries=%s",
+                lease.job.pk,
+                last_error,
+                retries,
+            )
+            return outcome
+        last_error = outcome.error_type
+    deferred = _publish_fallback(
+        lease,
+        clock,
+        expires_at=expires_at,
+        monotonic=monotonic,
+        deadline=publish_deadline,
+    )
+    logger.warning(
+        "job_finish_contended kind=collect_epias job_id=%s error_type=%s retries=%s outcome=%s",
+        lease.job.pk,
+        last_error,
+        retries,
+        deferred,
+    )
+    return False
 
 
 def reconcile_completed_meter_jobs(now: datetime) -> int:
@@ -792,23 +988,32 @@ def reserve_epias_dispatch(
 
 
 def release_epias_dispatch(job_id: int, dispatched_at: datetime) -> None:
-    with transaction.atomic():
-        row = (
-            EpiasCollectionJob.objects.filter(
-                pk=job_id, status=EpiasJobStatus.PENDING, dispatched_at=dispatched_at
+    try:
+        with transaction.atomic():
+            row = (
+                EpiasCollectionJob.objects.filter(
+                    pk=job_id, status=EpiasJobStatus.PENDING, dispatched_at=dispatched_at
+                )
+                .select_for_update(of=("self",), skip_locked=True)
+                .first()
             )
-            .select_for_update(of=("self",), skip_locked=True)
-            .first()
+            if row is not None:
+                row.dispatched_at = None
+                row.save(update_fields=("dispatched_at",))
+    except DatabaseError as error:
+        if not is_lock_contention(error):
+            raise
+        logger.warning(
+            "job_dispatch_release_contended kind=collect_epias job_id=%s error_type=%s",
+            job_id,
+            type(error.__cause__).__name__,
         )
-        if row is not None:
-            row.dispatched_at = None
-            row.save(update_fields=("dispatched_at",))
 
 
 def _retry_exhausted_jobs(now: datetime) -> None:
     """Once a day, so that a reading comes in by itself once the fault that ended it is repaired.
     Failed readings are told by the day they were scheduled for, so a new failure is told again."""
-    today = datetime.combine(now.astimezone(TIMEZONE).date(), time.min, TIMEZONE)
+    today = datetime.combine(now.astimezone(TIMEZONE).date(), dt_time.min, TIMEZONE)
     eligible_meter_jobs().filter(
         status=EpiasJobStatus.FAILED,
         last_error=EpiasJobError.ATTEMPTS_EXHAUSTED,
