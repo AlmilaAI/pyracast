@@ -2,7 +2,7 @@ import json
 from bisect import bisect_left
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal, Required, TypedDict, Unpack, cast
@@ -84,9 +84,11 @@ from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.runs import Source
 
+from . import assemble
 from .assemble import (
     HistoryCoverageRefusal,
     HistoryThresholds,
+    SharedWeather,
     StoredWeather,
     WeatherSelection,
     canonical_json,
@@ -627,6 +629,17 @@ def _paired_period(configurations: Sequence[PlantConfiguration]) -> PairedReadin
     return PairedReadings(frozenset(eligible)) if eligible else None
 
 
+def _weather_snapshot_key(
+    site: WeatherSite, as_of: datetime, weather_ids: list[int] | None
+) -> _Key:
+    return (
+        site,
+        site.slot.astimezone(UTC),
+        as_of.astimezone(UTC),
+        None if weather_ids is None else tuple(sorted(set(weather_ids))),
+    )
+
+
 class SharedWork:
     """Readings, weather and base calculations shared across the target days of one job. What a
     person can still change while it runs (stop decisions, configurations) is read each time."""
@@ -637,6 +650,7 @@ class SharedWork:
         self._meter_state: Mapping[str, int] | None = None
         self._meters: dict[_Key, tuple[tuple[Measurement, ...], int, MeterEvidence]] = {}
         self._weather_snapshots: dict[_Key, tuple[RunSummary, ...]] = {}
+        self._shared_weather: dict[_Key, SharedWeather] = {}
         self._weather: dict[int, StoredWeather] = {}
 
     def follow_meter(self, state: Mapping[str, int]) -> None:
@@ -706,12 +720,41 @@ class SharedWork:
         as_of: datetime,
         weather_ids: list[int] | None = None,
     ) -> tuple[RunSummary, ...]:
-        key: _Key = (site, as_of, None if weather_ids is None else tuple(sorted(weather_ids)))
+        key = _weather_snapshot_key(site, as_of, weather_ids)
         if key not in self._weather_snapshots:
             self._weather_snapshots[key] = visible_weather_snapshot(
                 site, as_of=as_of, weather_ids=weather_ids
             )
         return self._weather_snapshots[key]
+
+    def shared_weather(
+        self,
+        site: WeatherSite,
+        *,
+        as_of: datetime,
+        weather_ids: list[int] | None = None,
+    ) -> tuple[tuple[RunSummary, ...], SharedWeather]:
+        snapshot = self.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
+        key = _weather_snapshot_key(site, as_of, weather_ids)
+        cached = self._shared_weather.get(key)
+        if cached is None or not cached.matches(
+            site.plant.site,
+            site.plant.timezone,
+            site.slot,
+            snapshot,
+            as_of,
+            assemble.daylight_starts,
+        ):
+            cached = SharedWeather(
+                site.plant.site,
+                site.plant.timezone,
+                site.slot,
+                snapshot,
+                as_of=as_of,
+                calculate=assemble.daylight_starts,
+            )
+            self._shared_weather[key] = cached
+        return snapshot, cached
 
     def read_weather_rows(self, chosen_ids: Iterable[int]) -> list[StoredWeather]:
         wanted = sorted(chosen_ids)
@@ -827,13 +870,20 @@ def history_refusal(
     # Early refusal must hold even with all the ordinary readings available for fallback.
     _, ordinary = _ordinary_learning(site, window, rows, None, window.cutoff)
     meter_starts = tuple(row.starts_at for row in ordinary)
-    weather = (
-        work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
-        if meter_starts
-        else ()
-    )
+    weather: tuple[RunSummary, ...] = ()
+    shared_weather: SharedWeather | None = None
+    if meter_starts:
+        weather, shared_weather = work.shared_weather(site, as_of=as_of, weather_ids=weather_ids)
     return assemble_history_refusal(
-        site.plant, site.slot, first, weather, meter_starts, target_days, thresholds, as_of=as_of
+        site.plant,
+        site.slot,
+        first,
+        weather,
+        meter_starts,
+        target_days,
+        thresholds,
+        as_of=as_of,
+        shared_weather=shared_weather,
     )
 
 
@@ -1165,10 +1215,18 @@ def _prepare_base(
             key=lambda hour: hour.start,
         )
     )
-    snapshot = work.visible_weather_snapshot(
+    snapshot, shared_weather = work.shared_weather(
         site, as_of=as_of, weather_ids=options.get("weather_ids")
     )
-    selection = select_weather(plant, slot, first, snapshot, as_of=as_of, target_days=target_days)
+    selection = select_weather(
+        plant,
+        slot,
+        first,
+        snapshot,
+        as_of=as_of,
+        target_days=target_days,
+        shared_weather=shared_weather,
+    )
     manifest = _manifest(service, readings, meter, snapshot, revision_ids, as_of, errors)
     if target_days is not None:
         manifest["target_days"] = [day.isoformat() for day in target_days]
