@@ -11,6 +11,7 @@ import { formatDay, plantDay } from "../src/lib/format/time";
 import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
 import { eu15Path } from "../src/lib/eu15-metadata";
+import { methodologyPath } from "../src/lib/methodology-metadata";
 import {
     marketPages,
     publicPages,
@@ -113,6 +114,7 @@ test("every link between public pages has a target", async ({ page }) => {
             publicPages.map((name) => publicPath(language, name)),
         ),
         eu15Path,
+        methodologyPath,
         ...pages.map(({ path }) => path),
     ];
     const idsOf = new Map<string, string[]>();

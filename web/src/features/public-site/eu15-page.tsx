@@ -4,6 +4,7 @@ import {
     eu15StructuredGraph,
     eu15Updated,
 } from "@/lib/eu15-metadata";
+import { methodologyPath } from "@/lib/methodology-metadata";
 import { publicPath } from "@/lib/public-metadata";
 import { signUpPath } from "@/lib/sign-up-path";
 import { eu15Colours } from "@/styles/tokens";
@@ -318,7 +319,12 @@ export function Eu15Page() {
                                     hourly forecast. Broken-sky intra-hour cloud
                                     transients cannot be resolved from hourly
                                     weather fields and remain residual balancing
-                                    risk.
+                                    risk. See{" "}
+                                    <a href={methodologyPath}>
+                                        how we measure forecast accuracy without
+                                        hindsight
+                                    </a>{" "}
+                                    for our cutoff and outage-separation rules.
                                 </p>
                             </section>
                         </article>

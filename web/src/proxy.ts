@@ -14,6 +14,7 @@ import {
 } from "@/i18n/request-language";
 import { tryReadBundle } from "@/lib/content/store";
 import { eu15Path } from "@/lib/eu15-metadata";
+import { methodologyPath } from "@/lib/methodology-metadata";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
 
 const languageInputs = "Accept-Language, Cookie";
@@ -84,13 +85,13 @@ function resolvePublicPath(
     }
 
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
-    if (withSlash === eu15Path) {
+    if (withSlash === eu15Path || withSlash === methodologyPath) {
         return {
             language: "en",
-            canonical: eu15Path,
+            canonical: withSlash,
             isHome: false,
             targetFor: (choice) =>
-                choice === "en" ? eu15Path : publicPath(choice, "home"),
+                choice === "en" ? withSlash : publicPath(choice, "home"),
         };
     }
     const article = bundle?.articles.find(
