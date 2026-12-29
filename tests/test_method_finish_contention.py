@@ -539,14 +539,28 @@ def test_nearly_spent_actor_budget_skips_defer_transaction(
     job = open_morning_job(morning, started)
     clock = [0.0]
     delays: list[float] = []
+    original_lock = runtime.Scope.lock
 
     with ExitStack() as locks:
 
-        def leave_one_second_and_hold() -> None:
-            clock[0] = TIME_LIMIT.total_seconds() - 1.0
+        def leave_eight_seconds_and_hold() -> None:
+            clock[0] = TIME_LIMIT.total_seconds() - 8.0
             locks.enter_context(row_locked_elsewhere(Region, morning.system.region.pk))
 
-        morning_version(morning, before_return=leave_one_second_and_hold)
+        def spend_time_during_first_lock(
+            self: runtime.Scope,
+            verify: tuple[runtime.Lease, runtime.CheckAttempt | tuple[int, ...]] | None = None,
+            *,
+            nowait: bool = False,
+        ) -> MethodSlotJob | None:
+            try:
+                return original_lock(self, verify, nowait=nowait)
+            except OperationalError:
+                clock[0] = TIME_LIMIT.total_seconds() - 1.0
+                raise
+
+        morning_version(morning, before_return=leave_eight_seconds_and_hold)
+        morning.monkeypatch.setattr(runtime.Scope, "lock", spend_time_during_first_lock)
         with short_lock_timeout(), CaptureQueriesContext(connection) as queries:
             assert (
                 deliver_method_issue(job.pk, monotonic=lambda: clock[0], wait=delays.append) is True
@@ -557,6 +571,43 @@ def test_nearly_spent_actor_budget_skips_defer_transaction(
     assert not any("FOR UPDATE SKIP LOCKED" in q["sql"] for q in queries)
     assert (job.status, job.attempts) == ("running", 1)
     assert job.lease_token is not None
+    assert not morning.rows().exists()
+    assert finish_logs(pyracast_logs, "job_finish_contended", job.pk) == [
+        (
+            logging.WARNING,
+            f"job_finish_contended kind=method job_id={job.pk} "
+            "error_type=LockNotAvailable retries=0 outcome=lease_fallback stage=store",
+        )
+    ]
+
+
+def test_actor_budget_exhausted_before_first_lock_uses_nowait_and_skips_defer(
+    morning: Morning,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    started = WINDOW[0] + TICK
+    job = open_morning_job(morning, started)
+    clock = [0.0]
+    delays: list[float] = []
+
+    with ExitStack() as locks:
+
+        def spend_almost_all_budget_and_hold() -> None:
+            clock[0] = TIME_LIMIT.total_seconds() - 1.0
+            locks.enter_context(row_locked_elsewhere(Region, morning.system.region.pk))
+
+        morning_version(morning, before_return=spend_almost_all_budget_and_hold)
+        with CaptureQueriesContext(connection) as queries:
+            assert (
+                deliver_method_issue(job.pk, monotonic=lambda: clock[0], wait=delays.append) is True
+            )
+
+    job.refresh_from_db()
+    assert delays == []
+    # First attempt used NOWAIT (did not wait on the 5s DB lock_timeout) and skipped SKIP LOCKED.
+    assert any("FOR UPDATE NOWAIT" in q["sql"] for q in queries)
+    assert not any("FOR UPDATE SKIP LOCKED" in q["sql"] for q in queries)
+    assert (job.status, job.attempts) == ("running", 1)
     assert not morning.rows().exists()
     assert finish_logs(pyracast_logs, "job_finish_contended", job.pk) == [
         (
@@ -960,6 +1011,57 @@ def test_weather_change_handler_contention_clears_checkpoint_for_first_and_secon
     assert (job.status, job.attempts, job.last_error) == ("retry", 2, "weather_withdrawn")
 
 
+def test_double_weather_withdrawal_from_saved_checkpoint_retries_cleanly(
+    morning: Morning,
+) -> None:
+    started = WINDOW[0] + TICK
+    morning.hold_previous()
+    job = open_morning_job(morning, started)
+
+    # First delivery saves check_retry via _store contention deferral.
+    with ExitStack() as locks:
+        morning_version(
+            morning,
+            before_return=lambda: locks.enter_context(
+                row_locked_elsewhere(Region, morning.system.region.pk)
+            ),
+        )
+        with short_lock_timeout():
+            assert deliver_method_issue(job.pk, wait=lambda _: None) is True
+
+    job.refresh_from_db()
+    assert job.check_retry is not None
+
+    # Reclaim starts from saved check_retry (prepared.view is None). Two WeatherChangedErrors in
+    # one delivery must cleanly retry with weather_withdrawn instead of raising ValueError.
+    morning.now = job.available_at
+    morning_version(morning)
+    original_lock = runtime.Scope.lock
+    calls = 0
+
+    def withdraw_twice(
+        self: runtime.Scope,
+        verify: tuple[runtime.Lease, runtime.CheckAttempt | tuple[int, ...]] | None = None,
+        *,
+        nowait: bool = False,
+    ) -> MethodSlotJob | None:
+        nonlocal calls
+        calls += 1
+        if calls in (2, 4):
+            raise runtime.WeatherChangedError(morning.facts)
+        return original_lock(self, verify, nowait=nowait)
+
+    morning.monkeypatch.setattr(runtime.Scope, "lock", withdraw_twice)
+    assert deliver_method_issue(job.pk) is True
+    job.refresh_from_db()
+    assert (job.status, job.attempts, job.last_error, job.check_retry) == (
+        "retry",
+        1,
+        "weather_withdrawn",
+        None,
+    )
+
+
 def test_refresh_transient_and_partial_publish_contention_recover_cleanly(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -1042,14 +1144,15 @@ def test_refresh_transient_and_partial_publish_contention_recover_cleanly(
         )
     ]
 
-    # Reclaim finishes cleanly without duplicating Day 1's issue.
+    # Reclaim finishes cleanly, publishing Day 2 without duplicating Day 1's issue.
     monkeypatch.setattr(timezone, "now", lambda: job2.available_at)
     assert deliver_method_issue(job2.pk) is True
     job2.refresh_from_db()
-    assert job2.status in (SlotStatus.SUCCEEDED, SlotStatus.NO_NEW_RUN)
+    assert job2.status == SlotStatus.SUCCEEDED
     assert [row.pk for row in _live_issues(plant, REFRESH_TOMORROW)] == [
         row.pk for row in tomorrow_after_partial
     ]
+    assert len(_live_issues(plant, REFRESH_AFTER)) == 2
 
 
 def test_refresh_closing_and_prior_failure_contention_policies(
@@ -1064,6 +1167,7 @@ def test_refresh_closing_and_prior_failure_contention_policies(
     # 1. Persistent Region lock on closing _refresh_days tx defers cleanly (stage=refresh_finish).
     original_lock = runtime.Scope.lock
     calls = 0
+    locked_closing = False
 
     with ExitStack() as locks:
 
@@ -1073,10 +1177,11 @@ def test_refresh_closing_and_prior_failure_contention_policies(
             *,
             nowait: bool = False,
         ) -> MethodSlotJob | None:
-            nonlocal calls
+            nonlocal calls, locked_closing
             calls += 1
             # Call 1: _claim; calls 2-3: _refresh_day (verify!=None); call 4: closing (verify=None).
-            if verify is None and calls > 1:
+            if verify is None and calls > 1 and not locked_closing:
+                locked_closing = True
                 locks.enter_context(row_locked_elsewhere(Region, plant.region_id))
             return original_lock(self, verify, nowait=nowait)
 
@@ -1191,6 +1296,19 @@ def test_refresh_stamp_retry_and_read_error_boundaries(
         assert deliver_method_issue(job2.pk) is True
     job2.refresh_from_db()
     assert (job2.status, job2.attempts) == (SlotStatus.RUNNING, 1)
+
+    # _stamp_refresh also detects a deleted job while the lease has not expired.
+    scope2 = runtime.Scope(job2.pk, plant.pk, plant.region_id, plant.region.tenant_id)
+    clock[0] = ready2 + LEASE
+    lease2 = runtime._claim(scope2)
+    assert isinstance(lease2, runtime.Lease)
+    MethodSlotJob.objects.filter(pk=job2.pk).delete()
+    assert (
+        runtime._stamp_refresh(
+            lease2, runtime.CheckAttempt(job2.slot_at, clock[0], clock[0], (), (), {})
+        )
+        is False
+    )
 
     # 3. _retry_refresh under persistent Region lock on 5th attempt preserves method_error
     # instead of turning into attempts_exhausted, and non-contention OperationalError in
@@ -1453,6 +1571,50 @@ def test_stale_region_change_discovered_on_retry_marks_job_stale_and_recovers(
     job.refresh_from_db()
     assert (job.status, job.last_error) == ("stale", "region_changed")
     assert not morning.rows().exists()
+    assert finish_logs(pyracast_logs, "job_finish_recovered", job.pk) == [
+        (
+            logging.INFO,
+            f"job_finish_recovered kind=method job_id={job.pk} "
+            "error_type=LockNotAvailable retries=1 stage=store",
+        )
+    ]
+
+
+@pytest.mark.parametrize("target", ["tenant", "plant"])
+def test_transient_tenant_or_plant_lock_recovers_on_nowait_retry(
+    morning: Morning,
+    pyracast_logs: pytest.LogCaptureFixture,
+    target: str,
+) -> None:
+    started = WINDOW[0] + TICK
+    job = open_morning_job(morning, started)
+    held_once = False
+    delays: list[float] = []
+
+    with ExitStack() as locks:
+
+        def lock_target_once() -> None:
+            nonlocal held_once
+            if held_once:
+                return
+            held_once = True
+            if target == "tenant":
+                locks.enter_context(row_locked_elsewhere(Tenant, morning.system.tenant.pk))
+            else:
+                locks.enter_context(row_locked_elsewhere(Plant, morning.plant.pk))
+
+        def release_during_backoff(delay: float) -> None:
+            delays.append(delay)
+            locks.close()
+
+        morning_version(morning, before_return=lock_target_once)
+        with short_lock_timeout(), CaptureQueriesContext(connection) as queries:
+            assert deliver_method_issue(job.pk, wait=release_during_backoff) is True
+
+    job.refresh_from_db()
+    assert delays == [0.25]
+    assert (job.status, job.attempts) == ("succeeded", 0)
+    assert any("FOR UPDATE NOWAIT" in q["sql"] for q in queries)
     assert finish_logs(pyracast_logs, "job_finish_recovered", job.pk) == [
         (
             logging.INFO,

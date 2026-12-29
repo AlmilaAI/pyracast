@@ -739,7 +739,9 @@ def _retry_lock_step[T](
         [bool], tuple[Literal["ok"], T] | Literal["stale", "ownership_lost"] | _Contended
     ],
 ) -> tuple[Literal["ok"], T] | Literal["stale", "ownership_lost"]:
-    outcome = step(False)
+    if lease.expires_at <= timezone.now():
+        return "ownership_lost"
+    outcome = step(_commit_budget_seconds(lease) <= DATABASE_LOCK_SECONDS)
     if not isinstance(outcome, _Contended):
         return outcome
     last_error = outcome.error_type
@@ -1281,11 +1283,7 @@ def _deliver(lease: Lease, prepared: Preparation, elapsed: Callable[[], float]) 
                     facts: PlantMethodFacts | None = changed_facts,
                     already_refreshed: bool = was_refreshed,
                 ) -> tuple[MethodSlotJob, datetime, CheckAttempt, PlantMethodFacts] | None:
-                    base = (
-                        CheckAttempt.from_record(job.check_retry)
-                        if job.check_retry is not None
-                        else _attempt(prepared.view)
-                    )
+                    saved_retry = job.check_retry
                     job.check_retry = None
                     if facts is None:
                         job.attempts -= 1
@@ -1294,6 +1292,11 @@ def _deliver(lease: Lease, prepared: Preparation, elapsed: Callable[[], float]) 
                     if already_refreshed:
                         _retry_check(job, next_retry_at(now, job.attempts), "weather_withdrawn")
                         return None
+                    base = (
+                        CheckAttempt.from_record(saved_retry)
+                        if saved_retry is not None
+                        else _attempt(prepared.view)
+                    )
                     job.save(update_fields=("check_retry",))
                     return job, now, base, facts
 
