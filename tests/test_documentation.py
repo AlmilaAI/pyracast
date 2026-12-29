@@ -24,16 +24,31 @@ def _area_pages() -> list[str]:
     ]
 
 
+BUSINESS_PAGES = frozenset({"docs/MARKET.md", "docs/PLANTS.md"})
+
 AREA_PAGE_WORDS = 500
 FLOW_INDEX_WORDS = 50 + 12 * len(_area_pages())
-TOP_LEVEL_PAGE_WORDS = 1400
-DEPLOYMENT_WORDS = 3300
+TOP_LEVEL_PAGE_WORDS = 1000
+BUSINESS_PAGE_WORDS = 1400
+DEPLOYMENT_WORDS = 2600
+DOCS_INDEX_WORDS = 300
+AGENTS_WORDS = 800
+README_WORDS = 450
+SKILL_WORDS = 700
+SPECIAL_CEILINGS = {
+    "AGENTS.md": ("the working agreement", AGENTS_WORDS),
+    "README.md": ("the root README", README_WORDS),
+    "docs/README.md": ("the documentation index", DOCS_INDEX_WORDS),
+    "docs/DEPLOYMENT.md": ("the runbook", DEPLOYMENT_WORDS),
+    FLOW_INDEX: ("the area index", FLOW_INDEX_WORDS),
+}
 # A backticked word that starts with one of these directories is read as a repository path.
 TOP_DIRECTORIES = (
     ".agents",
     ".claude",
     ".codex",
     ".github",
+    "content",
     "deploy",
     "docs",
     "infra",
@@ -481,15 +496,17 @@ def _word_count(text: str) -> int:
 
 
 def _word_ceiling(document: str) -> tuple[str, int] | None:
+    if ceiling := SPECIAL_CEILINGS.get(document):
+        return ceiling
+    if document in BUSINESS_PAGES:
+        return "a business page", BUSINESS_PAGE_WORDS
     path = PurePosixPath(document)
-    if document == FLOW_INDEX:
-        return "the area index", FLOW_INDEX_WORDS
     if path.parent == PurePosixPath("docs/flows"):
         return "an area page", AREA_PAGE_WORDS
-    if document == "docs/DEPLOYMENT.md":
-        return "the runbook", DEPLOYMENT_WORDS
     if path.parent == PurePosixPath("docs"):
         return "a top-level page", TOP_LEVEL_PAGE_WORDS
+    if path.full_match(".agents/skills/*/SKILL.md"):
+        return "a skill guide", SKILL_WORDS
     return None
 
 
@@ -517,6 +534,8 @@ def test_the_checked_pages_are_the_tracked_guides_outside_the_working_notes() ->
         "README.md",
         "AGENTS.md",
         "CLAUDE.md",
+        "content/README.md",
+        "content/TR/tr/kgup.md",
         "docs/STACK.md",
         "docs/flows/new-area.md",
         "docs/agents/work/notes.md",
@@ -533,12 +552,19 @@ def test_the_checked_pages_are_the_tracked_guides_outside_the_working_notes() ->
         ".agents/skills/verify/SKILL.md",
         "AGENTS.md",
         "README.md",
+        "content/README.md",
         "docs/STACK.md",
         "docs/flows/new-area.md",
         "tests/fixtures/a/b/README.md",
         "tests/fixtures/forecast_method/README.md",
     )
-    assert {"README.md", "AGENTS.md", "docs/README.md", "docs/flows/README.md"} <= set(DOCUMENTS)
+    assert {
+        "README.md",
+        "AGENTS.md",
+        "content/README.md",
+        "docs/README.md",
+        "docs/flows/README.md",
+    } <= set(DOCUMENTS)
 
 
 def test_every_area_page_has_one_link_in_the_area_index() -> None:
@@ -627,7 +653,13 @@ def test_every_page_stays_under_the_word_ceiling_of_its_kind(document: str) -> N
         ("docs/flows/area.md", AREA_PAGE_WORDS),
         ("docs/flows/README.md", FLOW_INDEX_WORDS),
         ("docs/STACK.md", TOP_LEVEL_PAGE_WORDS),
+        ("docs/MARKET.md", BUSINESS_PAGE_WORDS),
+        ("docs/PLANTS.md", BUSINESS_PAGE_WORDS),
         ("docs/DEPLOYMENT.md", DEPLOYMENT_WORDS),
+        ("docs/README.md", DOCS_INDEX_WORDS),
+        ("AGENTS.md", AGENTS_WORDS),
+        ("README.md", README_WORDS),
+        (".agents/skills/verify/SKILL.md", SKILL_WORDS),
     ],
 )
 def test_a_page_over_the_ceiling_of_its_kind_is_reported(document: str, words: int) -> None:
@@ -638,10 +670,14 @@ def test_a_page_over_the_ceiling_of_its_kind_is_reported(document: str, words: i
     assert "cut or split the page" in (_size_problem(document, page + "more\n") or "")
 
 
-def test_pages_outside_docs_have_no_word_ceiling() -> None:
+def test_fixture_and_content_readmes_have_no_word_ceiling() -> None:
     page = "word " * (DEPLOYMENT_WORDS + 1)
 
-    for document in ("README.md", ".agents/skills/verify/SKILL.md"):
+    for document in (
+        "content/README.md",
+        "tests/fixtures/forecast_method/README.md",
+        "tests/fixtures/shared_correction/README.md",
+    ):
         assert _size_problem(document, page) is None
 
 
@@ -713,6 +749,8 @@ def test_path_rules_accept_globs_placeholders_and_ignored_outputs_only(
         ("pyproject.toml", None),
         ("qodana.yaml", None),
         ("pylock.*.toml", None),
+        ("content/media/", None),
+        ("content/missing-directory/", "content/missing-directory/ does not exist"),
         ("accounts/absent.py", "no accounts/absent.py below the root, src/pyracast/, web/"),
         ("features/Plant/plant-site.tsx", "no features/Plant/plant-site.tsx below the root"),
         ("pyracast/settings.py", "no pyracast/settings.py below the root"),

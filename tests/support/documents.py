@@ -11,6 +11,7 @@ GIT = shutil.which("git")
 DOCUMENT_PATTERNS = (
     "README.md",
     "AGENTS.md",
+    "content/README.md",
     "docs/**/*.md",
     ".agents/skills/*/SKILL.md",
     "tests/fixtures/**/README.md",
