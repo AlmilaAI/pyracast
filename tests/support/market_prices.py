@@ -1,10 +1,13 @@
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 
 import pytest
 
 from pyracast.epias import TIMEZONE
+from pyracast.metering.models import MarketPrice, PriceSeries, SystemDirection
 from pyracast.orchestration import dispatcher
+from tests.support.prepared_rows import prepared
 
 DIRECTIONS: Mapping[str, tuple[str, int]] = {
     "short": ("Enerji Aç\u0131ğ\u0131", 1),
@@ -96,3 +99,28 @@ def direction_rows(
 def leave_out_prices(monkeypatch: pytest.MonkeyPatch) -> None:
     """For a dispatch test about other market work: no price waits for the shared account."""
     monkeypatch.setattr(dispatcher, "watch_market_prices", lambda _now: None)
+
+
+def seed_balancing_history(last: date) -> None:
+    """Complete paired backdrop for turns competing with an already caught-up feed."""
+
+    def build() -> None:
+        first = datetime(2025, 1, 1, tzinfo=TIMEZONE)
+        seen = datetime.combine(last + timedelta(days=1), time(9), TIMEZONE)
+        hours = [first + timedelta(hours=i) for i in range(((last - first.date()).days + 1) * 24)]
+        MarketPrice.objects.bulk_create(
+            MarketPrice(
+                series=PriceSeries.SYSTEM_MARGINAL,
+                starts_at=hour,
+                publication=1,
+                price=Decimal(0),
+                first_seen_at=seen,
+            )
+            for hour in hours
+        )
+        SystemDirection.objects.bulk_create(
+            SystemDirection(starts_at=hour, publication=1, direction="balanced", first_seen_at=seen)
+            for hour in hours
+        )
+
+    prepared(f"balancing-through-{last}", build)
