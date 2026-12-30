@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from functools import lru_cache
@@ -163,23 +164,41 @@ def classify_purchase(
     return Work(item, bucket, status.next_version, due, priority)
 
 
-def pending_purchase(
-    feed: WeatherFeed, item: HistoryItem, now: datetime, *, own: UUID | None = None
-) -> Work | None:
-    priority = 3
+def _purchase_priority(feed: WeatherFeed, item: HistoryItem, now: datetime) -> int:
     if not feed.entry_complete_at and item in _entry_items(feed):
-        priority = _entry_items(feed)[item]
-    elif item.run_time:
+        return _entry_items(feed)[item]
+    if item.run_time:
         published = run_published_at(item.model, item.run_time)
         if feed.forward_cursor < published <= now and forward_published_items(
             published - datetime.resolution, published
         ) == ((published, item),):
-            priority = 0
-    status = _held(feed, (item,), now)[item]
-    if priority == 3 and item not in _repairs(feed):
-        return None
-    work = classify_purchase(feed, item, status, priority, now, own)
-    return work if work and work.due and work.due <= now else None
+            return 0
+    return 3
+
+
+def pending_purchases(
+    feed: WeatherFeed,
+    items: tuple[HistoryItem, ...],
+    now: datetime,
+    *,
+    own: Mapping[HistoryItem, UUID | None],
+) -> dict[HistoryItem, Work]:
+    """Those of the items that are still to be bought now."""
+    priorities = {item: _purchase_priority(feed, item, now) for item in items}
+    held = _held(feed, items, now)
+    repairs = _repairs(feed) if 3 in priorities.values() else {}
+    works = (
+        classify_purchase(feed, item, held[item], priority, now, own.get(item))
+        for item, priority in priorities.items()
+        if priority != 3 or item in repairs
+    )
+    return {work.item: work for work in works if work and work.due and work.due <= now}
+
+
+def pending_purchase(
+    feed: WeatherFeed, item: HistoryItem, now: datetime, *, own: UUID | None = None
+) -> Work | None:
+    return pending_purchases(feed, (item,), now, own={item: own}).get(item)
 
 
 def _repairs(feed: WeatherFeed) -> dict[HistoryItem, int]:

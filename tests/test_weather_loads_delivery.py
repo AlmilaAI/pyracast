@@ -105,10 +105,8 @@ def test_weather_delivery_buys_recent_keys_first(
     assert (charged(load), allowance_used(AS_OF)) == (200, 200)
 
 
-@pytest.mark.parametrize(("paid", "pause"), [(True, timedelta()), (False, SECOND)])
-def test_only_the_free_host_is_asked_with_a_pause(
-    weather: WeatherScenario, paid: bool, pause: timedelta
-) -> None:
+@pytest.mark.parametrize("paid", [True, False])
+def test_no_road_is_asked_with_a_pause(weather: WeatherScenario, paid: bool) -> None:
     missing = {
         WeatherKey(Model.ICON_GLOBAL, midnight(date(2026, 4, 1 + day)), "fixed_24h")
         for day in range(3)
@@ -120,7 +118,7 @@ def test_only_the_free_host_is_asked_with_a_pause(
 
     assert {request_key(request) for _, request in weather.requests} == missing
     assert {request.url.host.startswith("customer-") for _, request in weather.requests} == {paid}
-    assert [at for at, _ in weather.requests] == [AS_OF + index * pause for index in range(3)]
+    assert {at for at, _ in weather.requests} == {AS_OF}
 
 
 def test_live_work_is_never_looked_for_inside_a_transaction(weather: WeatherScenario) -> None:

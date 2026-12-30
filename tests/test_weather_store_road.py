@@ -61,6 +61,8 @@ from tests.support.weather_loads import (
     midnight,
     missing_keys,
     new_load,
+    read_by_one_reader,
+    stored_payload,
     verified_absence,
     weather_answer,
 )
@@ -438,25 +440,6 @@ def test_every_road_down_leaves_the_morning_to_its_next_check(morning: Morning) 
     assert [road for road, _ in asked(morning)] == ["paid", *["store"] * len(Model)]
 
 
-def _store_payload(model: Model, point: Point, run: Any, hours: int) -> dict[str, Any]:
-    from pyracast.openmeteo.series import VARIABLES
-
-    request = httpx.Request(
-        "GET",
-        "https://single-runs-api.open-meteo.com/v1/forecast",
-        params={
-            "latitude": str(point.latitude),
-            "longitude": str(point.longitude),
-            "models": model.value,
-            "hourly": ",".join(VARIABLES),
-            "run": f"{run:%Y-%m-%dT%H:%M}",
-            "forecast_hours": str(hours),
-        },
-    )
-    payload: dict[str, Any] = weather_answer(request).json()
-    return payload
-
-
 def test_recent_history_named_runs_read_from_store_before_free_host(
     scenario: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,16 +451,10 @@ def test_recent_history_named_runs_read_from_store_before_free_host(
     }
     load = new_load(scenario, missing_keys(scenario, keys))
     WeatherService.objects.filter(mode="paid").update(in_use=False)
-    reads: list[tuple[Model, Any]] = []
-
-    def read(model: Model, point: Point, run: Any, hours: int, _seconds: float) -> dict[str, Any]:
-        reads.append((model, run))
-        return _store_payload(model, point, run, hours)
-
-    monkeypatch.setattr(fetch, "read_run_apart", read)
+    readers = read_by_one_reader(monkeypatch)
     scenario.slice(load.pk)
 
-    assert len(reads) == 2
+    assert [len(runs) for runs in readers] == [2]
     assert scenario.requests == []
     assert WeatherUsage.objects.filter(service__mode="free").count() == 0
     assert WeatherReceipt.objects.filter(service__mode="store", billed_weight=0).count() == 2
@@ -505,20 +482,20 @@ def test_missing_or_unusable_store_run_falls_to_free_host_without_delay_or_alarm
     WeatherService.objects.filter(mode="paid").update(in_use=False)
     store_asks = 0
 
-    def read(model: Model, point: Point, run: Any, hours: int, _seconds: float) -> dict[str, Any]:
+    def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, Any]:
         nonlocal store_asks
         store_asks += 1
         if miss == "not_ready":
             raise OpenMeteoError(NOT_READY, retryable=True)
         if miss == "transient":
             raise OpenMeteoError("provider_request_failed", retryable=True)
-        payload = _store_payload(model, point, run, hours)
+        payload: dict[str, Any] = stored_payload(model, point, run, hours)
         payload["hourly"] = {
             k: [None] * len(v) if k != "time" else v for k, v in payload["hourly"].items()
         }
         return payload
 
-    monkeypatch.setattr(fetch, "read_run_apart", read)
+    read_by_one_reader(monkeypatch, read)
     scenario.answer = weather_answer
     scenario.slice(load.pk)
     load.refresh_from_db()
@@ -549,6 +526,7 @@ def test_old_runs_fixed_leads_and_paid_road_skip_the_store(
         raise AssertionError("the store was asked")
 
     monkeypatch.setattr(fetch, "read_run_apart", fail)
+    monkeypatch.setattr(fetch, "read_many_runs_apart", fail)
     load = new_load(
         scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
     )
@@ -591,6 +569,8 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
         scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
     )
     WeatherService.objects.filter(mode="paid").update(in_use=False)
+    # As for an earlier layer's days and a trial, which ask one request after the other.
+    monkeypatch.setattr(delivery, "_runs_beside", lambda *_: False)
 
     # 1. RequestNotSentError during store arm refunds cleanly without asking free.
     monkeypatch.setattr(
@@ -652,7 +632,7 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
     monkeypatch.setattr(
         fetch,
         "read_run_apart",
-        lambda model, point, run, hours, _s: _store_payload(model, point, run, hours),
+        lambda model, point, run, hours, _s: stored_payload(model, point, run, hours),
     )
     scenario.slice(load.pk)
     assert scenario.requests == []
