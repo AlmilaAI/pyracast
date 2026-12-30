@@ -112,6 +112,12 @@ msgstr[0] "%(count)s gün boş: %(reasons)s."
 msgstr[1] "%(count)s gün boş: %(reasons)s."
 
 #, python-format
+msgid "%(count)s day stays empty: its live forecast cannot be used"
+msgid_plural "%(count)s days stay empty: their live forecasts cannot be used"
+msgstr[0] "%(count)s gün boş kalır: canlı tahmini kullanılamıyor"
+msgstr[1] "%(count)s gün boş kalır: canlı tahminleri kullanılamıyor"
+
+#, python-format
 msgid "%(count)s day was calculated by the present method."
 msgid_plural "%(count)s days were calculated by the present method."
 msgstr[0] "%(count)s gün bugünkü yöntemle hesaplandı."

@@ -249,8 +249,8 @@ def _new_unit(request: RetrospectiveRequest, assessment: SlotAssessment) -> Retr
         slot_at=assessment.slot.slot_at,
         available_at=request.created_at,
     )
-    if assessment.saved:
-        unit.outcome = UnitOutcome.ALREADY_THERE
+    if assessment.settled and assessment.ending is not None:
+        unit.outcome, unit.reason = assessment.ending
     else:
         unit.replaces_issue_id = assessment.source_issue_id
         unit.replacement_key = assessment.replacement_key
@@ -513,7 +513,7 @@ def _refused_keys(
             Q(
                 request__facts=selection.facts,
                 request__capacity=selection.capacity,
-                slot_at__in=[a.slot.slot_at for a in missing if a.state == SlotState.ABSENT],
+                slot_at__in=[a.slot.slot_at for a in missing if not a.replacement_key],
             )
             | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
         )
@@ -528,7 +528,7 @@ def _work(selection: Selection, slots: tuple[Slot, ...]) -> list[SlotAssessment]
     assessments = classify_slots(
         selection.plant, selection.facts, selection.capacity, slots, selection.as_of
     )
-    return [assessment for assessment in assessments if not assessment.saved]
+    return [assessment for assessment in assessments if not assessment.settled]
 
 
 def _period_slots(period: Period) -> tuple[Slot, ...]:
@@ -706,7 +706,7 @@ def _days_to_renew(plant: Plant, days: list[SlotAssessment]) -> list[SlotAssessm
     return [
         item
         for item in days
-        if (item.state == SlotState.OTHER_VERSION or item.stands)
+        if (item.state == SlotState.OTHER_VERSION or item.ending is not None)
         and item.slot.target_date not in of_later
         and item.slot.target_date >= first
     ]
@@ -776,13 +776,24 @@ class SelectionPreview:
     to_calculate: int
     saved: int
     refused_before: int
+    # Days whose live forecast cannot be shown and leaves no place for a calculated one.
+    stay_empty: int
 
 
 def selection_preview(selection: Selection, first: date, last: date) -> SelectionPreview:
-    slots = _requested_slots(selection.period, first, last, None)
-    missing = _work(selection, slots)
-    refused = _refused_keys(selection, missing) if missing else set()
-    return SelectionPreview(len(missing), len(slots) - len(missing), len(refused))
+    assessments = classify_slots(
+        selection.plant,
+        selection.facts,
+        selection.capacity,
+        _requested_slots(selection.period, first, last, None),
+        selection.as_of,
+    )
+    work = [item for item in assessments if not item.settled]
+    saved = sum(item.settled and item.stands for item in assessments)
+    refused = _refused_keys(selection, work) if work else set()
+    return SelectionPreview(
+        len(work), saved, len(refused), stay_empty=len(assessments) - len(work) - saved
+    )
 
 
 class ProgressCounts(TypedDict):

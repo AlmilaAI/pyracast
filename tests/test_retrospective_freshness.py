@@ -26,7 +26,7 @@ def _capture_stored_sql(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         self._result_cache = []
 
     monkeypatch.setattr(QuerySet, "_fetch_all", fake_fetch)
-    retrospective_freshness._stored(Plant(pk=7), (Slot(DAY, SLOT), Slot(NEXT_DAY, SLOT)))
+    retrospective_freshness._stored(Plant(pk=7), (Slot(DAY, SLOT), Slot(NEXT_DAY, SLOT)), NOW)
     return compiled
 
 

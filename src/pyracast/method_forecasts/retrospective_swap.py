@@ -1,6 +1,7 @@
-"""Taking earlier calculations of a past day away. No email, filed plan or version names one: those
-belong to forecasts issued live, which no calculation removes."""
+"""Taking earlier calculations of a past day away. What was issued live stays with all that names
+it."""
 
+from collections.abc import Callable, Collection
 from datetime import date
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,12 @@ from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
 from pyracast.plants.present_version import of_another_version
 
 from .retrospective_freshness import Slot
+
+type ForgetMails = Callable[[Collection[int]], None]
+
+
+def no_mails(issue_ids: Collection[int]) -> None:
+    """No email names a calculation; a delivery that does refuses the deletion."""
 
 
 def _past_rows(plant: Plant, day: date) -> QuerySet[MethodIssue]:
@@ -30,6 +37,9 @@ def rows_in_the_way(plant: Plant, slot: Slot) -> QuerySet[MethodIssue]:
     return _past_rows(plant, slot.target_date).filter(of_another_version() | same_slot)
 
 
-def discard(issues: QuerySet[MethodIssue]) -> None:
+def discard(issues: QuerySet[MethodIssue], forget_mails: ForgetMails) -> None:
     ids = list(issues.select_for_update().order_by("pk").values_list("pk", flat=True))
+    if not ids:
+        return
+    forget_mails(ids)
     MethodIssue.objects.filter(pk__in=ids).delete()

@@ -838,7 +838,9 @@ def test_a_failed_live_morning_stays_and_its_day_is_not_calculated(site: Morning
     assert selection.period is not None
     assert selection.period.last == (EDIT - STEP).date()
     unit = manual(site, FIRST_MORNING.date() + STEP).units.get()
-    assert (unit.status, unit.outcome) == ("done", "already_there")
+    assert (unit.status, unit.outcome) == ("done", "not_computed")
+    refused = MethodIssue.objects.get(origin="live", target_date=unit.target_date)
+    assert unit.reason == refused.status != "issued"
     assert stored(MethodIssue.objects.filter(origin="live")) == live
 
 

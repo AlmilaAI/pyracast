@@ -613,6 +613,9 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "Resume updates": "Güncellemeyi sürdür",
     "To calculate: %(count)s": "Hesaplanacak: %(count)s",
     "(%(count)s already saved)": "(%(count)s zaten kay\u0131tl\u0131)",
+    "%(count)s day stays empty: its live forecast cannot be used": (
+        "%(count)s gün boş kal\u0131r: canl\u0131 tahmini kullan\u0131lam\u0131yor"
+    ),
     "%(count)s failed before": "%(count)s daha önce hesaplanamad\u0131",
     "about %(duration)s; live work can extend this.": (
         "yaklaş\u0131k %(duration)s; canl\u0131 işler uzatabilir."
