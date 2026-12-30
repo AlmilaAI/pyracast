@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { freshRegister } from "../content-tools/fresh-register";
+import {
+    openLink,
+    reduce,
+    startOf,
+    viewOf,
+} from "@/features/public-site/instruments/imbalance/model";
+import { formatInputNumber } from "@/features/public-site/number-input";
 import { marketRates } from "@/lib/content/market-file";
 import { plantDay } from "@/lib/format/time";
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
@@ -73,4 +80,48 @@ test("every shared hour costs what the law says", () => {
             kupst: amount(hour.kupst),
             reason: hour.reason,
         });
+});
+
+test("the imbalance page's own calculation passes the shared hours", () => {
+    const noon = {
+        hour: 12,
+        dayAheadPrice: 2450,
+        systemMarginalPrice: 3200,
+        direction: "deficit" as const,
+    };
+    const start = startOf(
+        book,
+        "2026-12-10",
+        { "2026-12-10": [noon] },
+        "2026-12-10",
+    );
+    const text = (value: string) => formatInputNumber(Number(value));
+    // The page asks for a sale: a bought night draw cannot be typed there.
+    for (const hour of cases.filter(({ sold }) => Number(sold) >= 0)) {
+        const day = plantDay("Europe/Istanbul", 0, new Date(hour.start));
+        const link = new URLSearchParams({
+            day,
+            // Istanbul has kept UTC+3 all year since 2016.
+            hour: String((new Date(hour.start).getUTCHours() + 3) % 24),
+            soldMwh: text(hour.sold),
+            plan: text(hour.plan),
+            producedMwh: text(hour.produced),
+            dayAheadPrice: text(hour.ptf),
+            systemMarginalPrice: text(hour.smf),
+            direction: hour.direction === "short" ? "deficit" : hour.direction,
+            plant: "licensed",
+            linked: "0",
+            group: "0",
+            faults: "0",
+        });
+        const open = openLink(link, book, start);
+        const view = open && viewOf(book, reduce(book, start, open));
+        expect(
+            { loss: view?.loss ?? null, kupst: view?.cost ?? null },
+            hour.id,
+        ).toEqual({
+            loss: hour.loss === undefined ? null : Number(hour.loss),
+            kupst: hour.kupst === undefined ? null : Number(hour.kupst),
+        });
+    }
 });

@@ -205,7 +205,11 @@ export function Scene({
                 >
                     {seller && (
                         <span className={styles.key} data-look="loss">
-                            <small>Dengesizlik</small> {amountOf(view.loss)}
+                            <small>
+                                Dengesizlik
+                                {view.unconfirmed.hour && " (kesinleşmedi)"}
+                            </small>{" "}
+                            {amountOf(view.loss)}
                         </span>
                     )}
                     <span className={styles.key} data-look="cost">

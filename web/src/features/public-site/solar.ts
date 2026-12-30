@@ -129,16 +129,6 @@ export function exampleMW(
     return Math.min(10, (10 * 0.85 * poa) / 1000);
 }
 
-// The priced example uses its original beam-only production schedule.
-function pricedFixedMW(sun: Sun, south: boolean, slope: number) {
-    if (sun.altitude <= 0) return 0;
-    return (
-        10 *
-        Math.max(0, beamCos(sun, slope, south ? 0 : 180)) *
-        Math.exp(0.12 * (1 - 1 / Math.sin(sun.altitude * RAD)))
-    );
-}
-
 // Sample a representative day per month in UTC to avoid DST gaps and folds.
 export function annualTrackerGain(place: Place, year: number) {
     let fixed = 0;
@@ -193,7 +183,7 @@ function dayInstantMapper(date: string, zone: string) {
     };
 }
 
-export function solarDay(place: Place, date: string, pricedTilt?: number) {
+export function solarDay(place: Place, date: string) {
     const instantAt = dayInstantMapper(date, place.zone);
     const at = (minute: number) => sunAt(place, instantAt(minute));
     const samples: [number, number][] = [];
@@ -202,10 +192,7 @@ export function solarDay(place: Place, date: string, pricedTilt?: number) {
     const daylight = Array.from({ length: 24 }, () => false);
     let high = 0;
     const south = place.latitude < 0;
-    const fixedMW = (sun: Sun) =>
-        pricedTilt === undefined
-            ? exampleMW(sun, false, south)
-            : pricedFixedMW(sun, south, pricedTilt);
+    const fixedMW = (sun: Sun) => exampleMW(sun, false, south);
     for (let t = 0; t < 1440; t += 5) {
         const sun = at(t);
         curve.push({

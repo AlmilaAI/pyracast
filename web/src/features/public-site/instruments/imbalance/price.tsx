@@ -9,6 +9,17 @@ import shared from "../stage.module.css";
 import { useCase } from "./case";
 import { amountOf, baseOf, lira } from "./texts";
 
+// The ruler shows one side; its amount is named only where the two texts disagree on it.
+function TextNote({ short, amount }: { short: boolean; amount: boolean }) {
+    const { unconfirmed } = useCase().view;
+    return (
+        amount &&
+        unconfirmed[short ? "short" : "long"] && (
+            <p>Eşikli metin · kesinleşmedi</p>
+        )
+    );
+}
+
 export function Price() {
     const { view, act, opened } = useCase();
     const { settlement, rules, read, priced, seller } = view;
@@ -51,6 +62,7 @@ export function Price() {
             key={opened}
         >
             <div>
+                <TextNote short={short} amount={ready} />
                 {ready && (
                     <p>
                         {baseOf(probe.pricingCase, probe.basePrice === ptf)}{" "}
