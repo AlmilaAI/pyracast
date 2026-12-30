@@ -164,6 +164,11 @@
 .cellLabel {
     display: none;
 }
+.cellLinks a {
+    display: block;
+    width: fit-content;
+    padding-bottom: var(--space-1);
+}
 .cellSmall {
     font-size: 0.78rem;
     color: var(--muted);
