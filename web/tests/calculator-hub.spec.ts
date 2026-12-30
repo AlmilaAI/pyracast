@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { expect, test } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readBundle } from "../src/lib/content/store";
+import { plantDay, shiftDay } from "../src/lib/format/time";
 import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { forecastFilePath } from "../src/lib/forecast-file-metadata";
 import {
@@ -352,8 +353,9 @@ test("hub figures match the default figures shown on each linked calculator page
     await expect(page.locator("#hesapla")).toContainText("1.884");
     expect(hubImbalance).toBe("1.884 TL");
 
-    // Outage default matches hub (10 MW, 10:05, aggregator -> first open sale hour and deadline)
+    // Outage sample matches hub (10 MW, 10:05, aggregator -> first open sale hour and deadline)
     await page.goto(outagePath);
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
     await expect(page.getByLabel("Kayıp güç")).toHaveValue("10");
     await expect(page.getByLabel("Başladı")).toHaveValue("10:05");
     await expect(
@@ -486,4 +488,70 @@ test("nav targets, calculator back bars, breadcrumbs, and /tr/rehber/#hesaplayic
     await expect(
         page.locator(`main nav a[href="${guideListPath}"]`).first(),
     ).toContainText("← Tüm rehberler");
+});
+
+test("hub /tr/hesapla/ KGÜP card matches /tr/rehber/kgup/ next open hour at winter dusk and in summer", async ({
+    page,
+}) => {
+    // 1. Model parity at winter dusk (30 Dec 2026 18:37 TRT -> tomorrow 08:00) and summer evening (21 Jun 2027 21:00 TRT -> tomorrow 05:00)
+    const winterHub = computeKgupHubAnswer(
+        hubKgupGates(rules, "2026-12-30"),
+        new Date("2026-12-30T15:37:00Z"),
+    );
+    expect(winterHub.available).toBe(true);
+    if (winterHub.available) {
+        expect(winterHub.tomorrow).toBe(true);
+        expect(winterHub.hour).toBe(8);
+        expect(winterHub.answer).toContain("Yarın 08:00–09:00:");
+    }
+
+    const summerHub = computeKgupHubAnswer(
+        hubKgupGates(rules, "2027-06-21"),
+        new Date("2027-06-21T18:00:00Z"), // 21:00 TRT -> tomorrow 05:00
+    );
+    expect(summerHub.available).toBe(true);
+    if (summerHub.available) {
+        expect(summerHub.tomorrow).toBe(true);
+        expect(summerHub.hour).toBe(5);
+        expect(summerHub.answer).toContain("Yarın 05:00–06:00:");
+    }
+
+    // 2. End-to-end browser parity on the server's actual served Istanbul date (independent of calendar),
+    //    plus explicit unknown-gates check when browser date is outside the server's 3-day window.
+    const probe = await page.request.get(calculatorHubPath);
+    const serverDateHeader = probe.headers()["date"];
+    expect(serverDateHeader).toBeTruthy();
+    const serverDay = plantDay(
+        "Europe/Istanbul",
+        0,
+        new Date(serverDateHeader!),
+    );
+    const serverEvening = new Date(`${serverDay}T21:15:00+03:00`);
+    const expectedServed = computeKgupHubAnswer(
+        hubKgupGates(rules, serverDay),
+        serverEvening,
+    );
+    expect(expectedServed.available).toBe(true);
+    if (!expectedServed.available) return;
+    const expectedSpan = `${String(expectedServed.hour).padStart(2, "0")}:00–${String((expectedServed.hour + 1) % 24).padStart(2, "0")}:00`;
+
+    await page.clock.install({ time: serverEvening });
+    await page.goto(calculatorHubPath);
+    const kgupCard = page.locator(`main a[href="${kgupPath}"]`).first();
+    await expect(kgupCard).toContainText(`Yarın ${expectedSpan}`);
+    await kgupCard.click();
+    await page.waitForURL(new RegExp(`${kgupPath}$`));
+    await expect(page.locator("#kalan")).toContainText(`${expectedSpan} için`);
+
+    // Outside the server's 3-day window: hub refuses borrowed gates; guide refreshes from /kgup-gates.json.
+    const distantDay = shiftDay(serverDay, 10);
+    await page.clock.setFixedTime(new Date(`${distantDay}T21:15:00+03:00`));
+    await page.goto(calculatorHubPath);
+    await expect(kgupCard).toContainText(
+        "Bu günün piyasa saatleri bilinmiyor.",
+    );
+    await kgupCard.click();
+    await page.waitForURL(new RegExp(`${kgupPath}$`));
+    await expect(page.locator('[data-stale="true"]')).toHaveCount(0);
+    await expect(page.locator("#kalan")).toContainText("için");
 });

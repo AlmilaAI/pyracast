@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { clearChosenPlant } from "../src/lib/sign-up-path";
 import { rememberChosenPlant, takeChosenPlant } from "../src/lib/chosen-plant";
 
 function installWindow(window: object) {
@@ -43,5 +44,16 @@ test("a refusal to access session storage skips remembering a plant", () => {
         },
     });
     expect(() => rememberChosenPlant("40W0000000123055")).not.toThrow();
+    expect(() => clearChosenPlant()).not.toThrow();
+    expect(takeChosenPlant()).toBeUndefined();
+});
+
+test("clearChosenPlant removes both stored EIC and plant name", () => {
+    rememberChosenPlant("40W0000000123055", "Konya GES");
+    clearChosenPlant();
+    expect(window.sessionStorage.getItem("pyracast.chosenPlant")).toBeNull();
+    expect(
+        window.sessionStorage.getItem("pyracast.chosenPlantName"),
+    ).toBeNull();
     expect(takeChosenPlant()).toBeUndefined();
 });

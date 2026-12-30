@@ -353,7 +353,6 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                         : "sık arıza"
                     : undefined
             }
-            saleEqualsPlan={!kind.startsWith("unlicensed")}
         >
             <fieldset
                 className={shared.settings}

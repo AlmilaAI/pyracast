@@ -15,6 +15,7 @@ import {
 import { noon, sampleDay } from "./instruments/day-range";
 import { SAMPLE_HOURS, SAMPLE_PLANT } from "./instruments/forecast-file/model";
 import { clock, hourSpan } from "./instruments/gates";
+import { konyaDaylight } from "./instruments/kgup/daylight";
 import { datedGates, type DatedGates } from "./instruments/kgup/model";
 import { marketHours, marketSample } from "./instruments/market-days";
 import {
@@ -117,7 +118,7 @@ export function hubKgupGates(
     rules: MarketRuleBook | null,
     today: string,
 ): DatedGates {
-    return rules ? datedGates(rules, today) : [];
+    return rules ? datedGates(rules, today, konyaDaylight) : [];
 }
 
 export type OutageHubAnswer = { example: string; answer: string } & (
