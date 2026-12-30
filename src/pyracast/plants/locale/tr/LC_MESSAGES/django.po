@@ -142,9 +142,6 @@ msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 msgid "Both"
 msgstr "İkisi de"
 
-msgid "Calculated afterwards"
-msgstr "Sonradan hesaplandı"
-
 msgid "Calculated at"
 msgstr "Hesap zamanı"
 
@@ -701,6 +698,17 @@ msgstr "Bu dönemin oranı henüz açıklanmadı."
 msgid "Measurement basis"
 msgstr "Ölçüm noktası"
 
+msgid "Model forecast"
+msgstr "Model tahmini"
+
+msgid "Model forecast on %(count)d day, KGÜP forecast on the rest."
+msgid_plural "Model forecast on %(count)d days, KGÜP forecast on the rest."
+msgstr[0] "%(count)d günde model tahmini, kalanında KGÜP tahmini."
+msgstr[1] "%(count)d günde model tahmini, kalanında KGÜP tahmini."
+
+msgid "Model forecast."
+msgstr "Model tahmini."
+
 msgid "Month"
 msgstr "Ay"
 
@@ -1167,12 +1175,6 @@ msgstr "Geçici AC güç sınırı (MW)"
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
 
-msgid "The forecast for %(count)d of these days was calculated afterwards."
-msgstr "Bu günlerden %(count)d günün tahmini sonradan hesaplandı."
-
-msgid "The forecast for these days was calculated afterwards."
-msgstr "Bu günlerin tahmini sonradan hesaplandı."
-
 msgid "The imbalance calculation for %(year)d is not final."
 msgstr "Dengesizlik hesabı %(year)d için kesinleşmedi."
 
@@ -1304,6 +1306,13 @@ msgstr "Batı"
 
 msgid "What the plan measures was confirmed"
 msgstr "Planın neyi ölçtüğü onaylandı"
+
+msgid ""
+"What would our model have forecast that day? Calculated with the previous "
+"day's weather forecasts."
+msgstr ""
+"Modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava "
+"tahminleriyle hesaplandı."
 
 msgid "When did the plant start producing?"
 msgstr "Santral ne zaman üretime başladı?"

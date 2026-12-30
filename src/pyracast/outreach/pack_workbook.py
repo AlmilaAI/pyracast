@@ -15,6 +15,7 @@ from pyracast.outreach.pack_copy import (
     FORECAST_ORIGIN_LABELS,
     LEFT_OUT_LABELS,
     METER_STATUS_LABELS,
+    MODEL_FORECAST_METHOD,
     NON_BINDING_PRICE_NOTE,
     TIMEZONE_LABEL,
     format_tr_period,
@@ -197,7 +198,12 @@ def evidence_pack_workbook(pack: EvidencePack) -> bytes:
             ),
         ),
         FactRow("KGÜP", text(FIRST_KGUP_PLAN_SOURCE)),
-        FactRow("Sonradan hesaplanan gün sayısı", integer(pack.provenance.recalculated_days)),
+        FactRow("Model tahmini gün sayısı", integer(pack.provenance.recalculated_days)),
+        *(
+            (FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)),)
+            if pack.provenance.recalculated_days > 0
+            else ()
+        ),
         FactRow("Yöntem", text(FORECAST_NOTE)),
         *_cost_facts(pack.costs),
     ]
@@ -237,7 +243,12 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
         FactRow("Zamanında (gün)", integer(tr.on_time_days)),
         FactRow("Geç (gün)", integer(tr.late_days)),
         FactRow("Kullanılabilir tahmin yok (gün)", integer(tr.missed_days)),
-        FactRow("Sonradan hesaplanan gün sayısı", integer(tr.recalculated_days)),
+        FactRow("Model tahmini gün sayısı", integer(tr.recalculated_days)),
+        *(
+            (FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)),)
+            if tr.recalculated_days > 0
+            else ()
+        ),
         FactRow("Bildirilen duruş (saat)", integer(tr.declared_stop_hours)),
         FactRow("Karşılaştırılan saat", integer(tr.paired_hours)),
         FactRow("Beklenen gündüz saati", integer(tr.expected_hours)),

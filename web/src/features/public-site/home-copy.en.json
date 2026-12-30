@@ -14,7 +14,7 @@
     "accent": "hour by hour.",
     "intro": "Hourly or 15-minute forecasts for your bid and schedule. The forecast updates as inputs change. You choose when to receive it by email.",
     "comparison": "Check our forecast against your plant’s history.",
-    "basis": "Days when your plan was closer stay visible. We show estimates calculated later from day-ahead weather forecasts separately from the KGÜP forecast.",
+    "basis": "Days when your plan was closer stay visible. We keep the model forecast separate from the KGÜP forecast.",
     "process": "From bid to review in Türkiye",
     "steps": [
         [

@@ -905,7 +905,8 @@ def test_copy_helpers_cover_all_variants() -> None:
     assert "30 günlük" in seasonality_warning(30)
     assert "tamamında" in trial_delivery_sentence(30, 30, 0, 0)
     assert "2 gün geç" in trial_delivery_sentence(30, 27, 2, 1)
-    assert "3 gün için sonradan" in recalculated_note(3)
+    assert "3 gün için model tahmini var." in recalculated_note(3)
+    assert "Modelimiz o gün çalışsaydı ne tahmin ederdi?" in recalculated_note(3)
     from pyracast.outreach.pack_copy import missed_days_note
 
     assert "2 gün" in missed_days_note(2)
@@ -1971,7 +1972,8 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
         ),
     )
     ev_html = render_evidence_html(ev_pack)
-    assert "sonradan hesaplanmış" in ev_html
+    assert "1 gün için model tahmini var." in ev_html
+    assert "Modelimiz o gün çalışsaydı ne tahmin ederdi?" in ev_html
     assert "15:30" in ev_html
     assert "09.00" not in ev_html
     assert "kullanılabilir KGÜP tahmini yok" in ev_html

@@ -103,7 +103,7 @@ def _direction_label(direction: Direction | None) -> str | None:
 
 def _forecast_time(day_row: DayErrorCost, zone: ZoneInfo) -> CellValue:
     if day_row.forecast_calculated_afterwards:
-        return text(_("Calculated afterwards"))
+        return text(_("Model forecast"))
     slot = day_row.forecast_slot_at
     return moment(slot.astimezone(zone)) if slot is not None else moment(None)
 
@@ -329,17 +329,21 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
         )
     ]
     if data.calculated_afterwards_days > 0:
-        rows.append(
-            FactRow(
-                _("Forecast note"),
-                text(
-                    _("The forecast for these days was calculated afterwards.")
-                    if data.calculated_afterwards_days == data.compared_days
-                    else _("The forecast for %(count)d of these days was calculated afterwards.")
-                    % {"count": data.calculated_afterwards_days}
-                ),
+        summary = (
+            _("Model forecast.")
+            if data.calculated_afterwards_days == data.compared_days
+            else ngettext(
+                "Model forecast on %(count)d day, KGÜP forecast on the rest.",
+                "Model forecast on %(count)d days, KGÜP forecast on the rest.",
+                data.calculated_afterwards_days,
             )
+            % {"count": data.calculated_afterwards_days}
         )
+        explanation = _(
+            "What would our model have forecast that day? "
+            "Calculated with the previous day's weather forecasts."
+        )
+        rows.append(FactRow(_("Forecast note"), text(f"{summary} {explanation}")))
     forecast = cast(CostPair, data.compared_forecast)
     plan = data.compared_plan if show_plan else None
     if plan is not None:

@@ -91,7 +91,7 @@ for (const { language, copy } of [
             daily: "Daily forecasts since 2 Dec",
             whole: "Whole record",
             wholeCoverage:
-                "Common hours · 3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
+                "Common hours · 3 days · 15 of 18 hours · model forecast up to 1 Dec 2026",
             dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
             plan: "First KGÜP",
             slot: "Forecast time: 2 Dec 2026, 08:40",
@@ -107,7 +107,7 @@ for (const { language, copy } of [
             daily: "Günlük tahmin (2 Ara ve sonrası)",
             whole: "Tüm kayıt",
             wholeCoverage:
-                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
+                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar model tahmini",
             dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
             plan: "İlk KGÜP",
             slot: "Tahmin saati: 2 Aralık 2026, 08:40",

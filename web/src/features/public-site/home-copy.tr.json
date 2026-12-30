@@ -14,7 +14,7 @@
     "accent": "saat saat.",
     "intro": "Teklif ve KGÜP için saatlik veya 15 dakikalık tahmin. Veriler değiştikçe tahmin güncellenir. E-posta saatini siz seçersiniz.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
-    "basis": "KGÜP’ünüzün üretime daha yakın olduğu günleri de gösteririz. Bir gün önceki hava tahminiyle sonradan hesaplanan değerleri KGÜP tahmininden ayrı tutarız.",
+    "basis": "KGÜP’ünüzün üretime daha yakın olduğu günleri de gösteririz. Model tahminini KGÜP tahmininden ayrı tutarız.",
     "process": "Tekliften üretim sonrasına",
     "steps": [
         [

@@ -35,6 +35,9 @@ TRIAL_INTERIM_TITLE = "Deneme ara sonucu"
 TRIAL_REVIEW_TITLE = "Uzlaştırma incelemesi"
 
 KGUP_METHOD = "KGÜP tahmini, üretimden bir gün önce saat 15:30'dan önceki son tahmindir."
+MODEL_FORECAST_METHOD = (
+    "Modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı."
+)
 FORECAST_NOTE = (
     f"{KGUP_METHOD} Planınızı hazırlarken tahminimizden yararlandıysanız iki değer birbirinden "
     "bağımsız değildir."
@@ -117,7 +120,7 @@ FORECAST_ORIGIN_LABELS: dict[ForecastOrigin, str] = {
     ForecastOrigin.INVALID: "Geçersiz tahmin",
     ForecastOrigin.PROVISIONAL: "Ön tahmin",
     ForecastOrigin.LIVE_LATE: "Canlı tahmin · Geç",
-    ForecastOrigin.RECALCULATED: "Sonradan hesaplanmış tahmin",
+    ForecastOrigin.RECALCULATED: "Model tahmini",
     ForecastOrigin.MISSING: "Tahmin yok",
 }
 
@@ -138,7 +141,7 @@ LEFT_OUT_LABELS: dict[str, str] = {
     "no_forecast": "Tahmin yok",
     "provisional_meter": "Geçici ölçüm",
     "late_forecast": "KGÜP bildirim süresine yetişmeyen tahmin",
-    "recalculated_forecast": "Sonradan hesaplandı",
+    "recalculated_forecast": "Model tahmini",
     "unverified_meter": "Ölçüm doğrulanamadı",
     "missing_price": "Piyasa fiyatı yok",
     "missing_direction": "Sistem yönü bilinmiyor",
@@ -300,8 +303,8 @@ def trial_delivery_sentence(
 
 def recalculated_note(recalculated_days: int) -> str:
     return (
-        f"{recalculated_days} gün için sonradan hesaplanmış tahmin var. "
-        "Bu tahminleri hata hesabına katmadık."
+        f"{recalculated_days} gün için model tahmini var. "
+        f"Bu günleri hata hesabına katmadık. {MODEL_FORECAST_METHOD}"
     )
 
 

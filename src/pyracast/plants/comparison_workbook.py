@@ -63,7 +63,7 @@ def _percentage(value: Decimal | None) -> CellValue:
 
 def _forecast_time(day_row: ComparedDay, zone: ZoneInfo) -> CellValue:
     if day_row.forecast_calculated_afterwards:
-        return text(_("Calculated afterwards"))
+        return text(_("Model forecast"))
     slot = day_row.forecast_slot_at
     return moment(slot.astimezone(zone)) if slot is not None else moment(None)
 
@@ -236,6 +236,16 @@ def _what_is_counted(
         yield FactRow(_("Production"), text("; ".join(named)))
     if data.plan_state != "none":
         yield FactRow("KGÜP", text(_plan_text(data)))
+    if any(day_row.forecast_calculated_afterwards for day_row in data.days):
+        yield FactRow(
+            _("Model forecast"),
+            text(
+                _(
+                    "What would our model have forecast that day? "
+                    "Calculated with the previous day's weather forecasts."
+                )
+            ),
+        )
     if data.compared_intervals < data.daylight_intervals:
         yield FactRow(_("Not counted"), text(_left_out_text(data, is_quarter=is_quarter)))
     yield FactRow(_("Prepared on"), day(data.evaluated_at.astimezone(zone).date()))
