@@ -1,0 +1,4 @@
+Contact: mailto:info@pyracast.app
+Expires: 2027-06-30T00:00:00Z
+Preferred-Languages: tr, en
+Canonical: https://pyracast.app/.well-known/security.txt

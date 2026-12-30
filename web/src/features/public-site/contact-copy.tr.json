@@ -1,0 +1,50 @@
+{
+    "leadPrefix": "Pyracast’i ",
+    "leadSuffix": " işletir.",
+    "draftsTitle": "Bize yazın",
+    "drafts": [
+        {
+            "id": "talk",
+            "intent": "Görüşme",
+            "description": "Ürün, çalışma şekli ve teknik sorular.",
+            "action": "Görüşme isteyin",
+            "subject": "Pyracast — Görüşme",
+            "body": "Şirket:\nKonu:"
+        },
+        {
+            "id": "offer",
+            "intent": "Teklif",
+            "description": "Tek santral için ücretli kullanım teklifi.",
+            "action": "Teklif isteyin",
+            "subject": "Pyracast — Teklif",
+            "body": "Şirket:\nSantral adı veya ili:\nLisans durumu:"
+        },
+        {
+            "id": "portfolio",
+            "intent": "Portföy",
+            "description": "Toplayıcılar ve birden fazla santral yönetenler.",
+            "action": "Portföyünüzü anlatın",
+            "subject": "Pyracast — Portföy",
+            "body": "Şirket veya toplayıcı:\nSantral sayısı:\nİller:"
+        }
+    ],
+    "practicesTitle": "Güvenlik ve veri",
+    "practices": [
+        {
+            "label": "Destek erişimi",
+            "detail": "Destek için çalışma alanınıza süreli bir ziyaretle gireriz. Ziyaret, baktığımız bölümler ve yaptığımız değişiklikler kaydedilir."
+        },
+        {
+            "label": "İki adımlı giriş",
+            "detail": "Girişinize doğrulama uygulaması veya geçiş anahtarıyla ikinci bir adım ekleyebilirsiniz. Geçiş anahtarıyla parolasız da girebilirsiniz."
+        },
+        {
+            "label": "Ayrı çalışma alanları",
+            "detail": "Her çalışma alanının üyeleri, yetkileri ve santralleri ayrıdır."
+        },
+        {
+            "label": "Barındırma",
+            "detail": "Uygulama ve ana veritabanı Belçika’da, Google Cloud üzerinde çalışır."
+        }
+    ]
+}
