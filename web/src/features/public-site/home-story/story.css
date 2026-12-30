@@ -445,11 +445,18 @@
     white-space: nowrap;
 }
 .day-story:not([data-ready])
-    :is(.day-choices, .day-column button, .day-reading),
+    :is(.day-choices, .day-column button, .day-reading) {
+    visibility: hidden;
+}
 .day-story[data-ready] .day-description {
     display: none;
 }
-@media print {
+@media (scripting: none) {
+    .day-reading {
+        display: none;
+    }
+}
+@media (scripting: none), print {
     .day-choices,
     .day-column button {
         display: none;
