@@ -27,6 +27,7 @@ type FieldKey =
 type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const REQUEST_TIMEOUT_MS = 15_000;
+const NOTICE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FIELD_ORDER: readonly FieldKey[] = [
     "plant_name",
     "province",
@@ -186,7 +187,13 @@ async function submitRequest(
         let rawBody: unknown = null;
         try {
             rawBody = await response.json();
-        } catch {
+        } catch (parseError) {
+            if (
+                controller.signal.aborted ||
+                !(parseError instanceof SyntaxError)
+            ) {
+                throw parseError;
+            }
             rawBody = null;
         }
         const body = asRecord(rawBody);
@@ -254,6 +261,45 @@ async function submitRequest(
     }
 }
 
+async function fetchCurrentNoticeVersion(
+    language: Language,
+): Promise<string | null> {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return null;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(
+        () => controller.abort(),
+        REQUEST_TIMEOUT_MS,
+    );
+    try {
+        const response = await fetch(proofRequestPath(language), {
+            method: "GET",
+            credentials: "omit",
+            cache: "no-store",
+            referrerPolicy: "no-referrer",
+            redirect: "error",
+            signal: controller.signal,
+            headers: {
+                Accept: "text/html",
+                "Accept-Language": language,
+            },
+        });
+        if (!response.ok) return null;
+        const html = await response.text();
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const found = doc
+            .querySelector("[data-proof-notice-version]")
+            ?.getAttribute("data-proof-notice-version")
+            ?.trim();
+        return found && NOTICE_DATE_RE.test(found) ? found : null;
+    } catch {
+        return null;
+    } finally {
+        window.clearTimeout(timer);
+    }
+}
+
 const subscribeNoop = () => () => {};
 const getClientHydrated = () => true;
 const getServerHydrated = () => false;
@@ -278,9 +324,13 @@ export function ProofRequestForm({
     const [email, setEmail] = useState("");
     const [role, setRole] = useState<RequesterRole | "">("");
     const [acknowledged, setAcknowledged] = useState(false);
+    const [activeNoticeVersion, setActiveNoticeVersion] =
+        useState(noticeVersion);
     const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
     const [banner, setBanner] = useState<string | null>(null);
+    const [noticeInfo, setNoticeInfo] = useState<string | null>(null);
     const [staleNotice, setStaleNotice] = useState(false);
+    const [refreshingNotice, setRefreshingNotice] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [receipt, setReceipt] = useState<string | null>(null);
 
@@ -321,9 +371,34 @@ export function ProofRequestForm({
         });
     }
 
+    async function handleRefreshNotice() {
+        if (inFlightRef.current || refreshingNotice) return;
+        setRefreshingNotice(true);
+        setNoticeInfo(null);
+        try {
+            const latest = await fetchCurrentNoticeVersion(language);
+            if (!latest) {
+                setBanner(copy.errors.noticeRefreshFailed);
+                window.requestAnimationFrame(() => bannerRef.current?.focus());
+                return;
+            }
+            setActiveNoticeVersion(latest);
+            setAcknowledged(false);
+            setStaleNotice(false);
+            setBanner(null);
+            clearFieldError("kvkk_acknowledged");
+            setNoticeInfo(copy.noticeRefreshedMessage);
+            window.requestAnimationFrame(() =>
+                acknowledgedRef.current?.focus(),
+            );
+        } finally {
+            setRefreshingNotice(false);
+        }
+    }
+
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (inFlightRef.current) return;
+        if (inFlightRef.current || refreshingNotice) return;
 
         const { errors, normalizedEic } = validateForm(
             {
@@ -340,6 +415,7 @@ export function ProofRequestForm({
         if (Object.keys(errors).length > 0) {
             setFieldErrors(errors);
             setBanner(copy.errors.checkFields);
+            setNoticeInfo(null);
             setStaleNotice(false);
             window.requestAnimationFrame(() => focusFirstError(errors));
             return;
@@ -349,6 +425,7 @@ export function ProofRequestForm({
         setSubmitting(true);
         setFieldErrors({});
         setBanner(null);
+        setNoticeInfo(null);
         setStaleNotice(false);
 
         const payload: ProofRequestCreateInput = {
@@ -363,7 +440,7 @@ export function ProofRequestForm({
             role: role as RequesterRole,
             language,
             kvkk_acknowledged: true,
-            kvkk_notice_version: noticeVersion,
+            kvkk_notice_version: activeNoticeVersion,
         };
 
         try {
@@ -408,7 +485,8 @@ export function ProofRequestForm({
     }
 
     const privacyHref = publicPath(language, "privacy");
-    const noticeDateLabel = formatDay(language, noticeVersion);
+    const noticeDateLabel = formatDay(language, activeNoticeVersion);
+    const busy = submitting || refreshingNotice;
 
     return (
         <form
@@ -429,290 +507,326 @@ export function ProofRequestForm({
                     <p>{banner}</p>
                     {staleNotice && (
                         <p className={styles.alertAction}>
-                            <a href={proofRequestPath(language)}>
-                                {copy.refreshLinkLabel}
-                            </a>
+                            <button
+                                type="button"
+                                className={styles.alertButton}
+                                disabled={busy}
+                                onClick={() => {
+                                    void handleRefreshNotice();
+                                }}
+                            >
+                                {refreshingNotice
+                                    ? copy.refreshingNoticeLabel
+                                    : copy.refreshNoticeLabel}
+                            </button>
                         </p>
                     )}
                 </div>
             )}
-
-            <div className={styles.field}>
-                <label className={styles.label} htmlFor="proof-plant-name">
-                    {copy.plantNameLabel}
-                </label>
-                <input
-                    ref={plantNameRef}
-                    id="proof-plant-name"
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={200}
-                    value={plantName}
-                    onChange={(event) => {
-                        setPlantName(event.target.value);
-                        clearFieldError("plant_name");
-                    }}
-                    className={styles.input}
-                    aria-invalid={Boolean(fieldErrors.plant_name)}
-                    aria-describedby={
-                        fieldErrors.plant_name
-                            ? "proof-plant-name-hint proof-plant-name-error"
-                            : "proof-plant-name-hint"
-                    }
-                />
-                <span id="proof-plant-name-hint" className={styles.hint}>
-                    {copy.plantNameHint}
-                </span>
-                {fieldErrors.plant_name && (
-                    <span
-                        id="proof-plant-name-error"
-                        className={styles.fieldError}
-                    >
-                        {fieldErrors.plant_name}
-                    </span>
-                )}
-            </div>
-
-            <fieldset className={styles.fieldset}>
-                <legend className={styles.legend}>
-                    {copy.identifierLegend}
-                </legend>
-                <div className={styles.modes}>
-                    <label
-                        className={`${styles.modeOption} ${mode === "province" ? styles.modeOptionActive : ""}`}
-                    >
-                        <input
-                            type="radio"
-                            name="identifier_mode"
-                            value="province"
-                            checked={mode === "province"}
-                            onChange={() => {
-                                setMode("province");
-                                clearFieldError("plant_eic");
-                            }}
-                        />
-                        <span>{copy.modeProvince}</span>
-                    </label>
-                    <label
-                        className={`${styles.modeOption} ${mode === "eic" ? styles.modeOptionActive : ""}`}
-                    >
-                        <input
-                            type="radio"
-                            name="identifier_mode"
-                            value="eic"
-                            checked={mode === "eic"}
-                            onChange={() => {
-                                setMode("eic");
-                                clearFieldError("province");
-                            }}
-                        />
-                        <span>{copy.modeEic}</span>
-                    </label>
-                </div>
-
-                {mode === "province" ? (
-                    <div className={styles.field}>
-                        <label
-                            className={styles.label}
-                            htmlFor="proof-province"
-                        >
-                            {copy.provinceLabel}
-                        </label>
-                        <input
-                            ref={provinceRef}
-                            id="proof-province"
-                            type="text"
-                            required
-                            minLength={2}
-                            maxLength={80}
-                            value={province}
-                            onChange={(event) => {
-                                setProvince(event.target.value);
-                                clearFieldError("province");
-                            }}
-                            className={styles.input}
-                            aria-invalid={Boolean(fieldErrors.province)}
-                            aria-describedby={
-                                fieldErrors.province
-                                    ? "proof-province-error"
-                                    : undefined
-                            }
-                        />
-                        {fieldErrors.province && (
-                            <span
-                                id="proof-province-error"
-                                className={styles.fieldError}
-                            >
-                                {fieldErrors.province}
-                            </span>
-                        )}
-                    </div>
-                ) : (
-                    <div className={styles.field}>
-                        <label
-                            className={styles.label}
-                            htmlFor="proof-plant-eic"
-                        >
-                            {copy.eicLabel}
-                        </label>
-                        <input
-                            ref={plantEicRef}
-                            id="proof-plant-eic"
-                            type="text"
-                            required
-                            maxLength={32}
-                            autoCapitalize="characters"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            value={plantEic}
-                            onChange={(event) => {
-                                setPlantEic(event.target.value);
-                                clearFieldError("plant_eic");
-                            }}
-                            className={styles.input}
-                            aria-invalid={Boolean(fieldErrors.plant_eic)}
-                            aria-describedby={
-                                fieldErrors.plant_eic
-                                    ? "proof-eic-hint proof-eic-error"
-                                    : "proof-eic-hint"
-                            }
-                        />
-                        <span id="proof-eic-hint" className={styles.hint}>
-                            {copy.eicHint}
-                        </span>
-                        {fieldErrors.plant_eic && (
-                            <span
-                                id="proof-eic-error"
-                                className={styles.fieldError}
-                            >
-                                {fieldErrors.plant_eic}
-                            </span>
-                        )}
-                    </div>
-                )}
-            </fieldset>
-
-            <div className={styles.field}>
-                <label className={styles.label} htmlFor="proof-email">
-                    {copy.emailLabel}
-                </label>
-                <input
-                    ref={emailRef}
-                    id="proof-email"
-                    type="email"
-                    required
-                    maxLength={254}
-                    autoComplete="email"
-                    value={email}
-                    onChange={(event) => {
-                        setEmail(event.target.value);
-                        clearFieldError("email");
-                    }}
-                    className={styles.input}
-                    aria-invalid={Boolean(fieldErrors.email)}
-                    aria-describedby={
-                        fieldErrors.email ? "proof-email-error" : undefined
-                    }
-                />
-                {fieldErrors.email && (
-                    <span id="proof-email-error" className={styles.fieldError}>
-                        {fieldErrors.email}
-                    </span>
-                )}
-            </div>
-
-            <div className={styles.field}>
-                <label className={styles.label} htmlFor="proof-role">
-                    {copy.roleLabel}
-                </label>
-                <select
-                    ref={roleRef}
-                    id="proof-role"
-                    required
-                    value={role}
-                    onChange={(event) => {
-                        setRole(event.target.value as RequesterRole | "");
-                        clearFieldError("role");
-                    }}
-                    className={styles.select}
-                    aria-invalid={Boolean(fieldErrors.role)}
-                    aria-describedby={
-                        fieldErrors.role ? "proof-role-error" : undefined
-                    }
-                >
-                    <option value="">{copy.rolePlaceholder}</option>
-                    {copy.roles.map((option) => (
-                        <option key={option.value} value={option.value}>
-                            {option.label}
-                        </option>
-                    ))}
-                </select>
-                {fieldErrors.role && (
-                    <span id="proof-role-error" className={styles.fieldError}>
-                        {fieldErrors.role}
-                    </span>
-                )}
-            </div>
-
-            <div className={styles.field}>
+            {noticeInfo && (
                 <div
-                    className={`${styles.checkboxRow} ${fieldErrors.kvkk_acknowledged ? styles.checkboxRowError : ""}`}
+                    role="status"
+                    aria-live="polite"
+                    className={styles.noticeInfo}
                 >
+                    <p>{noticeInfo}</p>
+                </div>
+            )}
+
+            <fieldset className={styles.controlsFieldset} disabled={busy}>
+                <div className={styles.field}>
+                    <label className={styles.label} htmlFor="proof-plant-name">
+                        {copy.plantNameLabel}
+                    </label>
                     <input
-                        ref={acknowledgedRef}
-                        id="proof-kvkk"
-                        type="checkbox"
+                        ref={plantNameRef}
+                        id="proof-plant-name"
+                        type="text"
                         required
-                        checked={acknowledged}
+                        minLength={2}
+                        maxLength={200}
+                        value={plantName}
                         onChange={(event) => {
-                            setAcknowledged(event.target.checked);
-                            clearFieldError("kvkk_acknowledged");
+                            setPlantName(event.target.value);
+                            clearFieldError("plant_name");
                         }}
-                        className={styles.checkbox}
-                        aria-invalid={Boolean(fieldErrors.kvkk_acknowledged)}
+                        className={styles.input}
+                        aria-invalid={Boolean(fieldErrors.plant_name)}
                         aria-describedby={
-                            fieldErrors.kvkk_acknowledged
-                                ? "proof-kvkk-meta proof-kvkk-error"
-                                : "proof-kvkk-meta"
+                            fieldErrors.plant_name
+                                ? "proof-plant-name-hint proof-plant-name-error"
+                                : "proof-plant-name-hint"
                         }
                     />
-                    <label
-                        className={styles.checkboxLabel}
-                        htmlFor="proof-kvkk"
-                    >
-                        {copy.noticeBeforeLink}
-                        <a
-                            href={privacyHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                        >
-                            {copy.noticeLinkLabel}
-                        </a>
-                        {copy.noticeAfterLink}{" "}
-                        <span>{copy.noticeNewTabHint}</span>
-                        <span
-                            id="proof-kvkk-meta"
-                            className={styles.noticeMeta}
-                        >
-                            {copy.noticeVersionPrefix}:{" "}
-                            <time dateTime={noticeVersion}>
-                                {noticeDateLabel}
-                            </time>
-                        </span>
-                    </label>
-                </div>
-                {fieldErrors.kvkk_acknowledged && (
-                    <span id="proof-kvkk-error" className={styles.fieldError}>
-                        {fieldErrors.kvkk_acknowledged}
+                    <span id="proof-plant-name-hint" className={styles.hint}>
+                        {copy.plantNameHint}
                     </span>
-                )}
-            </div>
+                    {fieldErrors.plant_name && (
+                        <span
+                            id="proof-plant-name-error"
+                            className={styles.fieldError}
+                        >
+                            {fieldErrors.plant_name}
+                        </span>
+                    )}
+                </div>
+
+                <fieldset className={styles.fieldset}>
+                    <legend className={styles.legend}>
+                        {copy.identifierLegend}
+                    </legend>
+                    <div className={styles.modes}>
+                        <label
+                            className={`${styles.modeOption} ${mode === "province" ? styles.modeOptionActive : ""}`}
+                        >
+                            <input
+                                type="radio"
+                                name="identifier_mode"
+                                value="province"
+                                checked={mode === "province"}
+                                onChange={() => {
+                                    setMode("province");
+                                    clearFieldError("plant_eic");
+                                }}
+                            />
+                            <span>{copy.modeProvince}</span>
+                        </label>
+                        <label
+                            className={`${styles.modeOption} ${mode === "eic" ? styles.modeOptionActive : ""}`}
+                        >
+                            <input
+                                type="radio"
+                                name="identifier_mode"
+                                value="eic"
+                                checked={mode === "eic"}
+                                onChange={() => {
+                                    setMode("eic");
+                                    clearFieldError("province");
+                                }}
+                            />
+                            <span>{copy.modeEic}</span>
+                        </label>
+                    </div>
+
+                    {mode === "province" ? (
+                        <div className={styles.field}>
+                            <label
+                                className={styles.label}
+                                htmlFor="proof-province"
+                            >
+                                {copy.provinceLabel}
+                            </label>
+                            <input
+                                ref={provinceRef}
+                                id="proof-province"
+                                type="text"
+                                required
+                                minLength={2}
+                                maxLength={80}
+                                value={province}
+                                onChange={(event) => {
+                                    setProvince(event.target.value);
+                                    clearFieldError("province");
+                                }}
+                                className={styles.input}
+                                aria-invalid={Boolean(fieldErrors.province)}
+                                aria-describedby={
+                                    fieldErrors.province
+                                        ? "proof-province-error"
+                                        : undefined
+                                }
+                            />
+                            {fieldErrors.province && (
+                                <span
+                                    id="proof-province-error"
+                                    className={styles.fieldError}
+                                >
+                                    {fieldErrors.province}
+                                </span>
+                            )}
+                        </div>
+                    ) : (
+                        <div className={styles.field}>
+                            <label
+                                className={styles.label}
+                                htmlFor="proof-plant-eic"
+                            >
+                                {copy.eicLabel}
+                            </label>
+                            <input
+                                ref={plantEicRef}
+                                id="proof-plant-eic"
+                                type="text"
+                                required
+                                maxLength={32}
+                                autoCapitalize="characters"
+                                autoCorrect="off"
+                                spellCheck={false}
+                                value={plantEic}
+                                onChange={(event) => {
+                                    setPlantEic(event.target.value);
+                                    clearFieldError("plant_eic");
+                                }}
+                                className={styles.input}
+                                aria-invalid={Boolean(fieldErrors.plant_eic)}
+                                aria-describedby={
+                                    fieldErrors.plant_eic
+                                        ? "proof-eic-hint proof-eic-error"
+                                        : "proof-eic-hint"
+                                }
+                            />
+                            <span id="proof-eic-hint" className={styles.hint}>
+                                {copy.eicHint}
+                            </span>
+                            {fieldErrors.plant_eic && (
+                                <span
+                                    id="proof-eic-error"
+                                    className={styles.fieldError}
+                                >
+                                    {fieldErrors.plant_eic}
+                                </span>
+                            )}
+                        </div>
+                    )}
+                </fieldset>
+
+                <div className={styles.field}>
+                    <label className={styles.label} htmlFor="proof-email">
+                        {copy.emailLabel}
+                    </label>
+                    <input
+                        ref={emailRef}
+                        id="proof-email"
+                        type="email"
+                        required
+                        maxLength={254}
+                        autoComplete="email"
+                        value={email}
+                        onChange={(event) => {
+                            setEmail(event.target.value);
+                            clearFieldError("email");
+                        }}
+                        className={styles.input}
+                        aria-invalid={Boolean(fieldErrors.email)}
+                        aria-describedby={
+                            fieldErrors.email ? "proof-email-error" : undefined
+                        }
+                    />
+                    {fieldErrors.email && (
+                        <span
+                            id="proof-email-error"
+                            className={styles.fieldError}
+                        >
+                            {fieldErrors.email}
+                        </span>
+                    )}
+                </div>
+
+                <div className={styles.field}>
+                    <label className={styles.label} htmlFor="proof-role">
+                        {copy.roleLabel}
+                    </label>
+                    <select
+                        ref={roleRef}
+                        id="proof-role"
+                        required
+                        value={role}
+                        onChange={(event) => {
+                            setRole(event.target.value as RequesterRole | "");
+                            clearFieldError("role");
+                        }}
+                        className={styles.select}
+                        aria-invalid={Boolean(fieldErrors.role)}
+                        aria-describedby={
+                            fieldErrors.role ? "proof-role-error" : undefined
+                        }
+                    >
+                        <option value="">{copy.rolePlaceholder}</option>
+                        {copy.roles.map((option) => (
+                            <option key={option.value} value={option.value}>
+                                {option.label}
+                            </option>
+                        ))}
+                    </select>
+                    {fieldErrors.role && (
+                        <span
+                            id="proof-role-error"
+                            className={styles.fieldError}
+                        >
+                            {fieldErrors.role}
+                        </span>
+                    )}
+                </div>
+
+                <div className={styles.field}>
+                    <div
+                        className={`${styles.checkboxRow} ${fieldErrors.kvkk_acknowledged ? styles.checkboxRowError : ""}`}
+                    >
+                        <input
+                            ref={acknowledgedRef}
+                            id="proof-kvkk"
+                            type="checkbox"
+                            required
+                            checked={acknowledged}
+                            onChange={(event) => {
+                                setAcknowledged(event.target.checked);
+                                clearFieldError("kvkk_acknowledged");
+                            }}
+                            className={styles.checkbox}
+                            aria-invalid={Boolean(
+                                fieldErrors.kvkk_acknowledged,
+                            )}
+                            aria-describedby={
+                                fieldErrors.kvkk_acknowledged
+                                    ? "proof-kvkk-meta proof-kvkk-error"
+                                    : "proof-kvkk-meta"
+                            }
+                        />
+                        <label
+                            className={styles.checkboxLabel}
+                            htmlFor="proof-kvkk"
+                        >
+                            {copy.noticeBeforeLink}
+                            <a
+                                href={privacyHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                {copy.noticeLinkLabel}
+                            </a>
+                            {copy.noticeAfterLink}{" "}
+                            <span>{copy.noticeNewTabHint}</span>
+                            <span
+                                id="proof-kvkk-meta"
+                                className={styles.noticeMeta}
+                            >
+                                {copy.noticeVersionPrefix}:{" "}
+                                <time
+                                    dateTime={activeNoticeVersion}
+                                    data-proof-notice-version={
+                                        activeNoticeVersion
+                                    }
+                                >
+                                    {noticeDateLabel}
+                                </time>
+                            </span>
+                        </label>
+                    </div>
+                    {fieldErrors.kvkk_acknowledged && (
+                        <span
+                            id="proof-kvkk-error"
+                            className={styles.fieldError}
+                        >
+                            {fieldErrors.kvkk_acknowledged}
+                        </span>
+                    )}
+                </div>
+            </fieldset>
 
             <button
                 type="submit"
                 className={styles.submit}
-                disabled={submitting || !hydrated}
+                disabled={busy || !hydrated}
                 aria-busy={submitting}
             >
                 {submitting ? copy.submittingLabel : copy.submitLabel}

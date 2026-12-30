@@ -33,7 +33,11 @@ export function ProofRequestPage({ language }: { language: Language }) {
                         {copy.languageNote && <p>{copy.languageNote}</p>}
                     </div>
                 </header>
-                <section className={styles.card} aria-label={copy.title}>
+                <section
+                    className={styles.card}
+                    aria-label={copy.title}
+                    data-proof-notice-version={noticeVersion}
+                >
                     <ProofRequestForm
                         language={language}
                         noticeVersion={noticeVersion}

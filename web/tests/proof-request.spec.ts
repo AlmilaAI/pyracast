@@ -150,6 +150,15 @@ test("form keeps edits across mode switches and privacy notice tab, guards doubl
     });
 
     await expect.poll(() => calls.length).toBe(1);
+    // All editable controls are locked while submission is in flight
+    await expect(page.getByLabel("Santral adı")).toBeDisabled();
+    await expect(page.getByRole("radio", { name: "İl" })).toBeDisabled();
+    await expect(
+        page.getByRole("textbox", { name: "Piyasa kodu (EIC)" }),
+    ).toBeDisabled();
+    await expect(page.getByLabel("İş e-postası")).toBeDisabled();
+    await expect(page.getByLabel("Santraldeki göreviniz")).toBeDisabled();
+    await expect(page.getByRole("checkbox")).toBeDisabled();
     releaseFirst();
 
     await expect(
@@ -319,6 +328,167 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
             },
         }),
     );
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Request received" }),
+    ).toBeVisible();
+});
+
+test("stale notice recovery loads the updated notice version without wiping edits and requires re-acknowledgement", async ({
+    page,
+}) => {
+    const submittedVersions: string[] = [];
+    await page.route("**/api/proof-requests/", (route) => {
+        const body = route.request().postDataJSON() as {
+            kvkk_notice_version?: string;
+        };
+        submittedVersions.push(String(body.kvkk_notice_version ?? ""));
+        if (submittedVersions.length === 1) {
+            return route.fulfill({
+                status: 400,
+                contentType: "application/json",
+                json: {
+                    code: "invalid_request",
+                    message: "Check the privacy notice date.",
+                    fields: {
+                        kvkk_notice_version: "Check the privacy notice date.",
+                    },
+                },
+            });
+        }
+        return route.fulfill({
+            status: 202,
+            contentType: "application/json",
+            json: {
+                status: "received",
+                message:
+                    "Your request has been received; we will check your authority for this plant and whether sufficient settled data is available, then reply to your work email.",
+            },
+        });
+    });
+
+    await page.goto("/proof-request/");
+    await page.getByLabel("Plant name").fill("Keep Edits Solar GES");
+    await page.getByRole("textbox", { name: "Province" }).fill("Izmir");
+    await page.getByLabel("Work email").fill("ops@keep.example");
+    await page
+        .getByLabel("Your role for this plant")
+        .selectOption("plant_owner");
+    await page.getByRole("checkbox").check();
+
+    // Serve an updated notice version when the form fetches /proof-request/ in place
+    await page.route("**/proof-request/", async (route) => {
+        const response = await route.fetch();
+        const html = (await response.text()).replaceAll(
+            legalCopy("en", "privacy").updated,
+            "2027-01-05",
+        );
+        await route.fulfill({ response, body: html });
+    });
+
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(page.locator("main")).toContainText(
+        /privacy notice has been updated/i,
+    );
+    const loadCurrent = page.getByRole("button", {
+        name: "Load current privacy notice",
+    });
+    await expect(loadCurrent).toBeVisible();
+    await loadCurrent.click();
+
+    // All typed edits are preserved; acknowledgement is unchecked for re-confirmation
+    await expect(page.getByLabel("Plant name")).toHaveValue(
+        "Keep Edits Solar GES",
+    );
+    await expect(page.getByRole("textbox", { name: "Province" })).toHaveValue(
+        "Izmir",
+    );
+    await expect(page.getByLabel("Work email")).toHaveValue("ops@keep.example");
+    await expect(page.getByLabel("Your role for this plant")).toHaveValue(
+        "plant_owner",
+    );
+    await expect(page.getByRole("checkbox")).not.toBeChecked();
+    await expect(page.locator("time")).toHaveAttribute(
+        "datetime",
+        "2027-01-05",
+    );
+
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Request received" }),
+    ).toBeVisible();
+    expect(submittedVersions).toEqual([
+        legalCopy("en", "privacy").updated,
+        "2027-01-05",
+    ]);
+});
+
+test("response body timeout reports timeout instead of malformed reply and keeps edits for retry", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const realFetch = window.fetch.bind(window);
+        let calls = 0;
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+            const url =
+                typeof input === "string"
+                    ? input
+                    : input instanceof URL
+                      ? input.href
+                      : input.url;
+            if (url.endsWith("/api/proof-requests/")) {
+                calls += 1;
+                if (calls === 1) {
+                    const signal = init?.signal;
+                    return Promise.resolve({
+                        status: 202,
+                        headers: new Headers({
+                            "Content-Type": "application/json",
+                        }),
+                        json: () =>
+                            new Promise((_resolve, reject) => {
+                                signal?.addEventListener("abort", () => {
+                                    reject(
+                                        new DOMException(
+                                            "The operation was aborted.",
+                                            "AbortError",
+                                        ),
+                                    );
+                                });
+                            }),
+                    } as unknown as Response);
+                }
+            }
+            return realFetch(input, init);
+        };
+    });
+    await page.route("**/api/proof-requests/", (route) =>
+        route.fulfill({
+            status: 202,
+            contentType: "application/json",
+            json: {
+                status: "received",
+                message:
+                    "Your request has been received; we will check your authority for this plant and whether sufficient settled data is available, then reply to your work email.",
+            },
+        }),
+    );
+
+    await page.goto("/proof-request/");
+    await page.getByLabel("Plant name").fill("Timeout Body GES");
+    await page.getByRole("textbox", { name: "Province" }).fill("Bursa");
+    await page.getByLabel("Work email").fill("ops@timeout.example");
+    await page
+        .getByLabel("Your role for this plant")
+        .selectOption("aggregator");
+    await page.getByRole("checkbox").check();
+
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await page.clock.fastForward(16_000);
+    await expect(page.locator("main")).toContainText(/timed out/i);
+    await expect(page.getByLabel("Plant name")).toHaveValue("Timeout Body GES");
+
     await page.getByRole("button", { name: "Request comparison" }).click();
     await expect(
         page.getByRole("heading", { name: "Request received" }),

@@ -116,7 +116,7 @@
             <tr class="total"><th scope="row">{% if proof.costs.is_partial %}Ara toplam{% else %}Toplam{% endif %}</th><td>{{ proof.costs.forecast.total_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.total_tl|floatformat:"2g" }}</td></tr>
           </tbody>
         </table>
-        <p>Tahmini maliyet farkı (Pyracast − ilk KGÜP) <strong>{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>.</p>
+        <p>Tahmini maliyet farkı (Pyracast − ilk KGÜP) <strong>{{ cost_delta_sign }}{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>.</p>
         <p>{{ proof.costs.caveat }}</p>
       {% else %}
         <p>{{ proof.costs.unavailable_note }}</p>

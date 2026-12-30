@@ -48,6 +48,7 @@ export type ProofRequestCopy = Readonly<{
     }>;
     errors: Readonly<{
         staleNotice: string;
+        noticeRefreshFailed: string;
         forbidden: string;
         throttledWithWait: (wait: string) => string;
         throttledGeneric: string;
@@ -57,7 +58,9 @@ export type ProofRequestCopy = Readonly<{
         offline: string;
         checkFields: string;
     }>;
-    refreshLinkLabel: string;
+    refreshNoticeLabel: string;
+    refreshingNoticeLabel: string;
+    noticeRefreshedMessage: string;
 }>;
 
 export function formatRetryWait(language: Language, seconds: number): string {
@@ -130,7 +133,9 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
         },
         errors: {
             staleNotice:
-                "Aydınlatma metni güncellenmiş. Güncel metni görmek için sayfayı yenileyip yeniden gönderebilirsiniz; yazdığınız bilgiler şu an ekranda korunuyor.",
+                "Aydınlatma metni güncellenmiş. Yazdığınız bilgiler korunarak güncel metni yükleyebilir, inceleyip yeniden onaylayabilirsiniz.",
+            noticeRefreshFailed:
+                "Güncel aydınlatma metni sürümü şu an alınamadı. Yazdığınız bilgiler korundu; biraz sonra yeniden deneyin.",
             forbidden:
                 "İstek kabul edilmedi. Yazdığınız bilgiler korundu; sayfayı yenileyip yeniden deneyebilirsiniz.",
             throttledWithWait: (wait) =>
@@ -147,7 +152,10 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
                 "Sunucuya ulaşılamadı; bağlantınızı kontrol edip yeniden deneyin. Yazdığınız bilgiler korundu.",
             checkFields: "İşaretli alanları kontrol edip yeniden gönderin.",
         },
-        refreshLinkLabel: "Sayfayı yenile",
+        refreshNoticeLabel: "Güncel aydınlatma metnini yükle",
+        refreshingNoticeLabel: "Güncel sürüm yükleniyor...",
+        noticeRefreshedMessage:
+            "Güncel aydınlatma metni sürümü yüklendi. Yazdığınız bilgiler korundu; güncel metni inceleyip onay kutusunu yeniden işaretleyin.",
     },
     en: {
         backHome: "Back to home",
@@ -205,7 +213,9 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
         },
         errors: {
             staleNotice:
-                "The privacy notice has been updated. Refresh the page to review the latest notice before sending again; your entries are still on screen.",
+                "The privacy notice has been updated. Load the current version without losing your entries, then review and confirm it again.",
+            noticeRefreshFailed:
+                "Could not load the current privacy notice version right now. Your entries are still here; try again shortly.",
             forbidden:
                 "The request was not accepted. Your entries are still here; refresh the page or try again.",
             throttledWithWait: (wait) =>
@@ -222,6 +232,9 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
                 "Could not reach the server; check your connection and try again. Your entries are still here.",
             checkFields: "Check the highlighted fields and try again.",
         },
-        refreshLinkLabel: "Refresh page",
+        refreshNoticeLabel: "Load current privacy notice",
+        refreshingNoticeLabel: "Loading current version...",
+        noticeRefreshedMessage:
+            "Loaded the current privacy notice version. Your entries are still here; review the updated notice and check the confirmation box again.",
     },
 };

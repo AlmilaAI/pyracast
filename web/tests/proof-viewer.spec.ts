@@ -186,6 +186,9 @@ test("viewer rejects query credentials, malformed fragments, untrusted HTML, and
             name: "This comparison link is unavailable",
         }),
     ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Print / Save PDF" }),
+    ).toBeHidden();
     expect(viewCalls).toBe(0);
 
     // Malformed fragment is stripped immediately without calling API
@@ -318,6 +321,132 @@ test("hashchange clears old report, ignores stale completion, and pagehide/back 
         }),
     ).toBeVisible();
     await expect(page.locator("main.proof-sheet")).toHaveCount(0);
+});
+
+test("same-document Back clears report B and ignores delayed B response", async ({
+    page,
+}) => {
+    let holdSecond = false;
+    let releaseSecond: () => void = () => {};
+    let secondStarted = false;
+    await page.route("**/api/proofs/view/", async (route) => {
+        const body = route.request().postDataJSON() as { token?: string };
+        if (body.token === SAMPLE_TOKEN) {
+            await route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                json: readyResponse("PLANT-A"),
+            });
+            return;
+        }
+        if (holdSecond) {
+            secondStarted = true;
+            await new Promise<void>((resolve) => {
+                releaseSecond = resolve;
+            });
+        }
+        await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            json: readyResponse("PLANT-B"),
+        });
+    });
+
+    // Completed B -> same-document Back must clear B and show unavailable
+    await page.goto(`/app/proof/#token=${SAMPLE_TOKEN}`);
+    await expect(page.locator("main.proof-sheet")).toContainText("PLANT-A");
+    await page.evaluate((nextToken) => {
+        window.location.hash = `#token=${nextToken}`;
+    }, SECOND_TOKEN);
+    await expect(page.locator("main.proof-sheet")).toContainText("PLANT-B");
+    await page.goBack();
+    await expect(
+        page.getByRole("heading", {
+            name: "This comparison link is unavailable",
+        }),
+    ).toBeVisible();
+    await expect(page.locator("main.proof-sheet")).toHaveCount(0);
+
+    // Delayed B -> same-document Back before B resolves -> releasing B must NOT mount B
+    holdSecond = true;
+    await page.goto(`/app/proof/#token=${SAMPLE_TOKEN}`);
+    await expect(page.locator("main.proof-sheet")).toContainText("PLANT-A");
+    await page.evaluate((nextToken) => {
+        window.location.hash = `#token=${nextToken}`;
+    }, SECOND_TOKEN);
+    await expect.poll(() => secondStarted).toBe(true);
+    await page.goBack();
+    await expect(
+        page.getByRole("heading", {
+            name: "This comparison link is unavailable",
+        }),
+    ).toBeVisible();
+    releaseSecond();
+    await page.waitForTimeout(100);
+    await expect(page.locator("main.proof-sheet")).toHaveCount(0);
+    await expect(
+        page.getByRole("heading", {
+            name: "This comparison link is unavailable",
+        }),
+    ).toBeVisible();
+});
+
+test("response body timeout preserves token and offers manual retry", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        const realFetch = window.fetch.bind(window);
+        let calls = 0;
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+            const url =
+                typeof input === "string"
+                    ? input
+                    : input instanceof URL
+                      ? input.href
+                      : input.url;
+            if (url.endsWith("/api/proofs/view/")) {
+                calls += 1;
+                if (calls === 1) {
+                    const signal = init?.signal;
+                    return Promise.resolve({
+                        status: 200,
+                        headers: new Headers({
+                            "Content-Type": "application/json",
+                        }),
+                        json: () =>
+                            new Promise((_resolve, reject) => {
+                                signal?.addEventListener("abort", () => {
+                                    reject(
+                                        new DOMException(
+                                            "The operation was aborted.",
+                                            "AbortError",
+                                        ),
+                                    );
+                                });
+                            }),
+                    } as unknown as Response);
+                }
+            }
+            return realFetch(input, init);
+        };
+    });
+    await page.route("**/api/proofs/view/", (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            json: readyResponse("BODY-TIMEOUT-RETRY-GES"),
+        }),
+    );
+
+    await page.goto(`/app/proof/#token=${SAMPLE_TOKEN}`);
+    await page.clock.fastForward(16_000);
+    await expect(page.locator("#pv-status")).toContainText("timed out");
+    const retry = page.getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(page.locator("main.proof-sheet")).toContainText(
+        "BODY-TIMEOUT-RETRY-GES",
+    );
 });
 
 test.describe("Turkish viewer", () => {

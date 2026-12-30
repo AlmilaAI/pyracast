@@ -127,6 +127,7 @@ function buildViewerCss(): string {
         .join(";");
     return [
         `:root{${vars}}`,
+        `[hidden]{display:none !important}`,
         `*,*::before,*::after{box-sizing:border-box}`,
         `body{margin:0;background:var(--pv-bg);color:var(--pv-ink);font:1rem/1.55 system-ui,-apple-system,Segoe UI,sans-serif}`,
         `.pv-chrome{max-width:54rem;margin:1rem auto 0;padding:0.75rem 1rem;background:var(--pv-surface);border:1px solid var(--pv-line);border-radius:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem 1rem}`,
@@ -327,7 +328,7 @@ body:JSON.stringify({token})
 });
 if(mySeq!==seq)return;
 let raw=null;
-try{raw=await response.json();}catch{raw=null;}
+try{raw=await response.json();}catch(parseErr){if(controller.signal.aborted||!(parseErr instanceof SyntaxError))throw parseErr;raw=null;}
 if(mySeq!==seq)return;
 const body=isPlainObject(raw)?raw:null;
 if(response.status===200){
@@ -389,7 +390,15 @@ const token=retryToken;
 retryToken=null;
 void fetchProof(token);
 });
-window.addEventListener("hashchange",()=>{openFromLocation();});
+let skipNextHashchange=false;
+window.addEventListener("popstate",()=>{
+skipNextHashchange=Boolean(window.location.hash);
+openFromLocation();
+});
+window.addEventListener("hashchange",()=>{
+if(skipNextHashchange){skipNextHashchange=false;return;}
+openFromLocation();
+});
 window.addEventListener("pagehide",()=>{clearReport();showUnavailable();});
 window.addEventListener("pageshow",(event)=>{if(event.persisted){clearReport();showUnavailable();}});
 

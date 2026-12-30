@@ -60,6 +60,17 @@
     display: grid;
     gap: var(--space-5);
 }
+.controlsFieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    display: grid;
+    gap: var(--space-5);
+}
+.controlsFieldset:disabled {
+    opacity: 0.72;
+}
 .field {
     display: grid;
     gap: var(--space-1-5);
@@ -198,14 +209,38 @@
 .alertAction {
     margin-top: var(--space-3);
 }
-.alertAction a {
+.alertButton {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid var(--red-616);
+    border-radius: 8px;
+    background: var(--white);
     color: var(--red-692);
+    font: inherit;
+    font-size: 0.94rem;
     font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    cursor: pointer;
+}
+.alertButton:focus-visible {
+    outline: 3px solid var(--amber-684);
+    outline-offset: 2px;
+}
+.alertButton:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+.noticeInfo {
+    padding: var(--space-4);
+    border-radius: 8px;
+    border: 1px solid var(--green-202);
+    background: var(--neutral-49-a);
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+.noticeInfo p {
+    color: var(--ink);
 }
 .submit {
     justify-self: start;
