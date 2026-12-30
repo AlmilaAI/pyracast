@@ -354,7 +354,9 @@ def test_an_outage_updates_the_days_before_a_row_that_cannot_be_computed(
     assert all(version.inputs["capacity_until"] < LATER.isoformat() for version in versions)
 
 
-DUAL_AXIS = (CapacityArray(Decimal(1), ArrayPlacement.GROUND, MountKind.DUAL_AXIS),)
+UNSUPPORTED = (
+    CapacityArray(Decimal(1), ArrayPlacement.GROUND, MountKind.OTHER, other_description="Seasonal"),
+)
 ASSUMED_DIRECTION = (assumed_array_for_mounting(MountingType.FIXED),)
 NET, AC = MeasurementBasis.NET_EXPORT, MeasurementBasis.AC_GENERATION
 # 00:30 on 4 December in Istanbul, so the last forecast day there is the sixth.
@@ -379,10 +381,16 @@ def test_the_query_and_the_rule_agree_on_which_dated_rows_count(
     monkeypatch.setattr(timezone, "now", lambda: JUST_AFTER_MIDNIGHT)
     good = Row(1, HISTORY_FROM, 80, 100, inverter_capacity_mw=80, arrays=TRACKING_ARRAYS)
     later = replace(good, entry=2, first_day=first_day)
+    dual = replace(later, arrays=(assumed_array_for_mounting(MountingType.DUAL_AXIS),))
+    enrol_capacity(plant, system.admin, JUST_AFTER_MIDNIGHT - DAY, (good, dual))
+    plants = with_latest_capacity_id(Plant.objects.filter(pk=plant.pk))
+    assert method_serves_plant(plants.get())
+    assert plants.filter(layout_filters().computable).exists()
+    assert not plants.filter(layout_filters().refusal).exists()
     faults: list[tuple[MeasurementBasis, Row]] = [
         (NET, replace(later, export_limit_mw=0.0)),
         (NET, replace(later, storage=BATTERY)),
-        (NET, replace(later, arrays=DUAL_AXIS)),
+        (NET, replace(later, arrays=UNSUPPORTED)),
         (AC, replace(later, arrays=ASSUMED_DIRECTION)),
         (AC, replace(later, inverter_capacity_mw=None)),
         (AC, replace(later, export_limit_mw=40)),

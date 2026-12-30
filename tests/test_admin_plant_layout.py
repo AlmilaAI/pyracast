@@ -450,7 +450,7 @@ def test_other_mount_saves_warns_before_save_refuses_forecast_and_lists_in_deliv
     assert plant.name in body
 
 
-def test_console_defaults_blank_gamma_pdc_on_tracker_and_keeps_dual_axis_and_other_blank(
+def test_console_defaults_thermal_and_gamma_for_trackers_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -522,6 +522,12 @@ def test_console_defaults_blank_gamma_pdc_on_tracker_and_keeps_dual_axis_and_oth
         )
         assert resp.status_code == 302, resp.content
         (updated_row,) = capacity_rows(current_capacity(plant.pk))
+        if mount == "dual_axis":
+            array = updated_row.arrays[0]
+            assert array.gamma_pdc == -0.0035
+            assert array.thermal_class == "freestanding"
+            assert array.provenance["gamma_pdc"] == array.provenance["thermal_class"] == "assumed"
+            continue
         assert updated_row.arrays[0].gamma_pdc is None
         assert updated_row.arrays[0].thermal_class is None
         assert "gamma_pdc" not in updated_row.arrays[0].provenance

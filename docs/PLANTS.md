@@ -40,7 +40,8 @@ The person who enters an outage is often not the one who files the plan: name wh
 | Stations | Count of "trafo köşkü"; "inverter sayısı" may mean hundreds of string inverters | - |
 | Tilt, direction | Per roof face; compass word, or degrees with the convention stated (reports: south 0, west +90) | Often |
 | Panel care | Usual washing by robot, tractor, crew or rain and what the plant does after snow | A washing robot does not establish snow clearing practice |
-| Tracker | Axis, row pitch in metres | Limit angle, backtracking |
+| Single-axis tracker | Horizontal axis, row pitch in metres | Limit angle, backtracking |
+| Dual-axis tracker | Mount only | [Assumed travel and operation](FORECAST_METHOD.md#dual-axis-tracking) |
 | Module | Brand, watt class, bifacial | Temperature coefficient |
 | A production file | Meter point (settlement meter or inverter portal), unit, missing-value marker, time zone, and one example interval showing start or end | Often |
 | Scheme and its dates; aggregator | Look them up first: YEK list, EPİAŞ unit register. A plant missing from the YEK list may be YEKA, and one behind an aggregator may have support | The engineer often |
@@ -83,3 +84,9 @@ The person who enters an outage is often not the one who files the plan: name wh
 M = mevzuat.gov.tr consolidated text, by number; RG = resmigazete.gov.tr/eskiler/.
 - [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf
 - [YEKA] M 22923, 14(2); tender papers on enerji.gov.tr
+
+## Dual-axis declarations
+
+Assume one freestanding ground array with standard tracker modules. Administrators can enter mixed shares and thermal properties. Re-save incomplete legacy layouts through the editor. Mechanical travel stays outside stored geometry.
+
+[AllEarth S20/S24, p. 2](https://www.allearthrenewables.com/wp-content/uploads/2021/01/AllEarth_Solar_Tracker_Technical_Spec_Sheet_S20_S24.pdf) and [M18KD](https://mechatron-trackers.com/products/m18kd) support the [assumed travel](FORECAST_METHOD.md#dual-axis-tracking). Stow thresholds vary from 30 mph on the AllEarth sheet to a configurable 40 mph on the [M18KD-20](https://mechatron-solar.com/wp-content/uploads/2024/07/M18KD-20-data-sheet.pdf). Hour-end and synthetic quarter wind cannot identify gusts or restart times. A single row coverage ratio cannot describe [field spacing and shape](https://www.pvsyst.com/help/project-design/orientations-in-v8/orientations-procedure.html).

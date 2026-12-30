@@ -812,35 +812,18 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
         revision=2,
     )
     weather.connect(custom)
+    dual = weather.plant("Dual tracker", longitude=36.5, mounting="dual_axis")
+    weather.connect(dual)
 
-    for _ in range(3):
+    for _ in range(4):
         weather.reconcile()
-    for served in (fixed_net, fixed_ac, custom):
+    for served in (fixed_net, fixed_ac, custom, dual):
         load = weather.feeds(served).get()
         assert load.status == "active"
         assert len(delivery_items(load, weather.clock.now)) > 0
 
     # 4. Every Ruling 3 refusal creates zero loads and makes zero provider requests.
     refused_specs: list[tuple[str, str, Row]] = [
-        (
-            "dual_axis",
-            MeasurementBasis.NET_EXPORT,
-            Row(
-                1,
-                DECLARED_START,
-                70.0,
-                90.0,
-                arrays=(
-                    CapacityArray(
-                        dc_share=Decimal("1.000000"),
-                        placement=ArrayPlacement.GROUND,
-                        mount=MountKind.DUAL_AXIS,
-                        gamma_pdc=-0.0035,
-                        thermal_class=ThermalClass.FREESTANDING,
-                    ),
-                ),
-            ),
-        ),
         (
             "other_mount",
             MeasurementBasis.NET_EXPORT,

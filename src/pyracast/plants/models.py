@@ -42,7 +42,8 @@ class MeasurementBasis(models.TextChoices):
 
 class MountingType(models.TextChoices):
     FIXED = "fixed", gettext_lazy("Fixed")
-    TRACKING = "tracking", gettext_lazy("Single-axis tracking")
+    TRACKING = "tracking", gettext_lazy("Single-axis tracker")
+    DUAL_AXIS = "dual_axis", gettext_lazy("Dual-axis tracker")
 
 
 class ArrayPlacement(models.TextChoices):

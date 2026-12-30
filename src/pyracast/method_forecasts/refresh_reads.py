@@ -90,6 +90,8 @@ _NEWEST_SHOWN_SQL = sql.SQL(
         m.plant_id,
         m.target_date,
         m.reference_at,
+        (CASE WHEN v.issue_id IS NOT NULL THEN v.diagnostics ELSE m.diagnostics END)
+            ->> 'correction_withheld',
         jsonb_build_object(
             'meter_state',
             CASE WHEN v.issue_id IS NOT NULL THEN m.inputs -> 'meter_state' ELSE p.meter_state END,
@@ -107,7 +109,7 @@ _NEWEST_SHOWN_SQL = sql.SQL(
     FROM chosen
     JOIN plants_methodissue m ON m.id = chosen.pk
     LEFT JOIN LATERAL (
-        SELECT v.issue_id, v.capacity_id, v.inputs
+        SELECT v.issue_id, v.capacity_id, v.inputs, v.diagnostics
         FROM plants_methodissueversion v
         WHERE v.issue_id = m.id
         ORDER BY v.version_number DESC
@@ -164,8 +166,8 @@ def newest_shown_issues(
         cursor.execute(query, params)
         fetched = cursor.fetchall()
     return {
-        (plant_id, target_date): Shown(reference_at, json.loads(pins))
-        for plant_id, target_date, reference_at, pins in fetched
+        (plant_id, target_date): Shown(reference_at, json.loads(pins), withheld)
+        for plant_id, target_date, reference_at, withheld, pins in fetched
     }
 
 

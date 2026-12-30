@@ -239,6 +239,50 @@ def test_worker_delivery_verifies_only_claimed_call_and_skips_blobs_on_long_hist
     assert updated.diagnostics["correction_withheld"] == issued.diagnostics["correction_withheld"]
 
 
+@pytest.mark.parametrize("original_dual", [False, True])
+def test_changed_layout_updates_the_permanent_withholding_reason(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, *, original_dual: bool
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import assumed_array_for_mounting
+    from tests.support.method_issues import FACTS
+
+    rp = _seed_plant(monkeypatch, settings)
+    dual = (assumed_array_for_mounting("dual_axis"),)
+    mixed = (replace(FACTS[0], arrays=dual), FACTS[1])
+    if original_dual:
+        rp.capacity(mixed, LIVE_SLOT - HOUR)
+    rp.morning(LIVE_SLOT)
+    change = LIVE_SLOT + HOUR
+    rp.at(change)
+    rp.capacity(FACTS if original_dual else mixed, change)
+    start, _ = local_day_bounds(FIRST, ZONE)
+    rp.outage(
+        start,
+        start + timedelta(days=2),
+        recorded_at=change,
+        effect="reduced_capacity",
+        panels_mw=60,
+    )
+    now = change + timedelta(minutes=1)
+    rp.at(now)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    deliver_forecast_update(state.pk, bypass_admission=True)
+
+    first = MethodIssueVersion.objects.get(issue=rp.issue_on(FIRST))
+    second = MethodIssueVersion.objects.get(issue=rp.issue_on(FIRST + timedelta(days=1)))
+    assert first.diagnostics["correction_withheld"] == (
+        "no_correction_served" if original_dual else "dual_axis"
+    )
+    assert first.inputs["calculation"] == {"corrected": False}
+    assert "centre_runs" not in first.inputs
+    assert second.diagnostics["correction_withheld"] == "no_correction_served"
+    assert set(first.payloads) == set(second.payloads) == {"15", "60"}
+
+
 def test_missing_reason_retries_without_fetching_the_whole_diagnostics(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

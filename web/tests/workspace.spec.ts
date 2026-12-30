@@ -216,7 +216,7 @@ test("technical details validate, save and clear inverter capacity", async ({
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
     await expect(inverter).toHaveValue("4.25");
-    await page.getByRole("radio", { name: "On the ground, tracking" }).check();
+    await page.getByRole("radio", { name: "Single-axis tracker" }).check();
     await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
@@ -224,6 +224,10 @@ test("technical details validate, save and clear inverter capacity", async ({
         mounting_type: "tracking",
         inverter_capacity_mw: null,
     });
+    await page.getByRole("radio", { name: "Dual-axis tracker" }).check();
+    await page.getByRole("button", { name: "Save technical details" }).click();
+    await expect.poll(() => bodies.length).toBe(3);
+    expect(bodies[2]).toMatchObject({ mounting_type: "dual_axis" });
 });
 
 test("a day without plant configuration shows the empty forecast", async ({

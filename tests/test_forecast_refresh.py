@@ -206,6 +206,21 @@ def _setup_morning(
     return owner, plant
 
 
+def test_only_permanent_dual_axis_withholding_ignores_new_centre_runs() -> None:
+    shown = Shown(REFERENCE, {"calculation": {"corrected": False}}, "dual_axis")
+    weather = {"weathernext": Run(bid_run(TOMORROW).starts_at, 1, REFERENCE)}
+    ignored = newer_for_day(TOMORROW, TOMORROW, shown, weather, {})
+    assert ignored.reason == "not_newer"
+    assert not ignored.bid
+    assert not ignored.arrivals
+    transient = replace(shown, correction_withheld="short_record")
+    assert newer_for_day(TOMORROW, TOMORROW, transient, weather, {}).bid
+    weather["icon_global"] = Run(REFERENCE, 2)
+    changed = newer_for_day(TOMORROW, TOMORROW, shown, weather, {"day": 1})
+    assert changed.sources == {"icon_global"}
+    assert changed.meter_changed
+
+
 def test_morning_is_blocked_only_if_every_shared_run_is_older() -> None:
     midnight = datetime.combine(TODAY - DAY, time(), UTC)
     shown = {

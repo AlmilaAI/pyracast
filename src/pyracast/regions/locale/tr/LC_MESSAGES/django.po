@@ -6263,9 +6263,6 @@ msgstr "%(when)s tarihinden beri."
 msgid "Single domain"
 msgstr "Tek alan"
 
-msgid "Single-axis tracking"
-msgstr "Tek eksenli takip"
-
 msgid "Skip to main content"
 msgstr "Ana içeriğe geç"
 

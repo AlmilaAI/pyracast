@@ -87,7 +87,8 @@
         "mountCard": {
             "roof": "Çatıda",
             "ground_fixed": "Arazide, sabit",
-            "tracker": "Arazide, güneşi izleyen",
+            "tracker": "Tek eksenli takip",
+            "dual_axis": "Çift eksenli takip",
             "other": "Başka"
         },
         "mountCardHelp": {
@@ -177,6 +178,7 @@
         "eastWestShareLabel": "Doğu / batı payı",
         "eastSharePercentLabel": "Doğu payı (%)",
         "technicalAssumptions": "Teknik varsayımlar",
+        "dualAxisTilt": "Eğim aralığı 0–{deg}°",
         "trackerGcr": "Zemin kaplama oranı {percent}",
         "trackerAxisNorthSouth": "Eksen: kuzey-güney",
         "trackerAxisFromNorth": "Eksen: kuzeyden {deg}°",
@@ -218,7 +220,8 @@
         "netExport": "Şebekeye verilen enerji",
         "mountingType": "Panel montajı",
         "fixed": "Arazide, sabit",
-        "tracking": "Arazide, güneşi izleyen",
+        "tracking": "Tek eksenli takip",
+        "dual_axis": "Çift eksenli takip",
         "dcCapacityLabel": "Panel gücü (DC, {unit})",
         "inverterCapacityLabel": "İnverter gücü ({unit}, isteğe bağlı)",
         "exportLimitLabel": "Şebekeye veriş sınırı (AC, {unit})",
@@ -898,8 +901,8 @@
         },
         "mount": {
             "fixed": "sabit",
-            "single_axis": "güneşi izleyen",
-            "dual_axis": "güneşi iki eksende izleyen",
+            "single_axis": "tek eksenli takip",
+            "dual_axis": "çift eksenli takip",
             "other": "diğer"
         },
         "tilt": "eğim {deg}°",

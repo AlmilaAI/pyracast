@@ -88,28 +88,6 @@ def _declared_fixed(
 
 REFUSAL_CASES = [
     (
-        "dual_axis",
-        MeasurementBasis.NET_EXPORT,
-        Row(
-            1,
-            HISTORY_FROM,
-            70.0,
-            90.0,
-            arrays=(
-                CapacityArray(
-                    dc_share=Decimal("1.000000"),
-                    placement=ArrayPlacement.GROUND,
-                    mount=MountKind.DUAL_AXIS,
-                    gamma_pdc=-0.0035,
-                    thermal_class=ThermalClass.FREESTANDING,
-                ),
-            ),
-        ),
-        "unsupported_mounting",
-        "Dual-axis tracker is not modelled yet.",
-        "Çift eksenli takip henüz modellenmiyor.",
-    ),
-    (
         "other_mount",
         MeasurementBasis.NET_EXPORT,
         Row(
@@ -378,7 +356,16 @@ def test_served_controls_and_actionable_failures_keep_alarming(
 ) -> None:
     from pyracast.plants.layout import layout_refusal
 
-    # Served controls: none refused.
+    dual = CapacityArray(
+        Decimal(1), "ground", "dual_axis", gamma_pdc=-0.0035, thermal_class="freestanding"
+    )
+    assert layout_refusal((Row(1, HISTORY_FROM, 70, 90, arrays=(dual,)),), "net_export") is None
+    incomplete = CapacityArray(Decimal(1), "ground", "dual_axis")
+    assert (
+        layout_refusal((Row(1, HISTORY_FROM, 70, 90, arrays=(incomplete,)),), "net_export")
+        == "facts_incomplete"
+    )
+
     assert (
         layout_refusal(
             (

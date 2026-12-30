@@ -11,6 +11,7 @@ import numpy as np
 from .contract import (
     DatedFacts,
     DatedLayout,
+    DualAxisMount,
     FixedMount,
     HourlyWeather,
     Member,
@@ -98,6 +99,8 @@ def _validate_mount(mount: object) -> None:
                 raise ValueError("Rotation limit must be above 0 and at most 90 degrees")
             if not isinstance(mount.backtrack, bool):
                 raise ValueError("Backtracking must be true or false")
+        case DualAxisMount():
+            return
         case _:
             raise ValueError(f"Unsupported mount: {type(mount).__name__}")
 

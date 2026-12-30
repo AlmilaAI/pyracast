@@ -19,6 +19,7 @@ const CHOICES = {
     ac_generation: "acGeneration",
     fixed: "fixed",
     tracking: "tracking",
+    dual_axis: "dual_axis",
 } as const;
 
 export function ParameterConflict({ conflict }: { conflict: Conflict }) {

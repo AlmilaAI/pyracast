@@ -4,7 +4,15 @@ from typing import assert_never
 
 import numpy as np
 
-from .contract import FixedMount, FloatArray, Mount, SingleAxisMount, TimeArray
+from .contract import (
+    DUAL_AXIS_MAX_TILT,
+    DualAxisMount,
+    FixedMount,
+    FloatArray,
+    Mount,
+    SingleAxisMount,
+    TimeArray,
+)
 
 ALBEDO = 0.20
 DIFFUSE_IAM = 0.96
@@ -124,6 +132,9 @@ def mount_plane(mount: Mount, zenith: FloatArray, sun_azimuth: FloatArray) -> Pl
             tilt, azimuth = fixed_orientation(mount, zenith.shape)
         case SingleAxisMount():
             tilt, azimuth = single_axis_orientation(mount, zenith, sun_azimuth)
+        case DualAxisMount():
+            tilt = np.where(zenith < 90, np.minimum(zenith, DUAL_AXIS_MAX_TILT), 0.0)
+            azimuth = np.where(tilt == 0, 90.0, sun_azimuth)
         case _:
             assert_never(mount)
     return plane_angles(tilt, azimuth, zenith, sun_azimuth)

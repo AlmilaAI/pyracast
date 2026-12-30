@@ -19,7 +19,11 @@ import {
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
 type Mounting = NonNullable<Configuration["mounting_type"]>;
-const mountings = ["tracking", "fixed"] as const satisfies readonly Mounting[];
+const mountings = [
+    "tracking",
+    "dual_axis",
+    "fixed",
+] as const satisfies readonly Mounting[];
 
 export function mountingInput(data: FormData): Mounting {
     const mounting = mountings.find(

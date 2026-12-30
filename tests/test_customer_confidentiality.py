@@ -359,6 +359,7 @@ CUSTOMER_FIELDS = {
     "declared_configuration_id",
     "direction",
     "directions",
+    "dual_axis_max_tilt",
     "energy_mwh",
     "field_sources",
     "gamma_pdc",

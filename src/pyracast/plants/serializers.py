@@ -23,6 +23,7 @@ from pyracast.api.serializers import (
 )
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
+from pyracast.forecast_method.contract import DUAL_AXIS_MAX_TILT
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
@@ -337,7 +338,7 @@ class PlantRegistrationInput(InputSerializer):
     def to_internal_value(self, data: Any) -> dict[str, Any]:
         if (
             isinstance(data, dict)
-            and data.get("mount_card") in (MountCard.TRACKER, MountCard.OTHER)
+            and data.get("mount_card") in (MountCard.TRACKER, MountCard.DUAL_AXIS, MountCard.OTHER)
             and data.get("array_overrides")
         ):
             raise serializers.ValidationError({"array_overrides": [OVERRIDES_NOT_ALLOWED]})
@@ -574,6 +575,7 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
     timezone = serializers.CharField()
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     measurement_basis_source = serializers.ChoiceField(choices=ValueSource.choices)
+    dual_axis_max_tilt = serializers.FloatField(read_only=True, allow_null=True)
     directions = PanelDirectionOutput(many=True)
     arrays = CapacityArrayOutput(many=True)
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
@@ -596,8 +598,10 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
 def serialize_registration_preview(
     built: BuiltRegistration, *, timezone_name: str
 ) -> dict[str, Any]:
+    dual_axis = any(array.mount == MountKind.DUAL_AXIS for array in built.arrays)
     payload = {
         "timezone": timezone_name,
+        "dual_axis_max_tilt": DUAL_AXIS_MAX_TILT if dual_axis else None,
         "measurement_basis": built.measurement_basis,
         "measurement_basis_source": built.measurement_basis_source,
         "directions": [

@@ -1,12 +1,27 @@
 """How a version makes a day, as an issue records it: an update or a replay follows the record."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
+from pyracast.forecast_method.contract import DatedLayout, FixedMount, SingleAxisMount
+from pyracast.plants.capacity import Row, covering
+from pyracast.plants.models import MountKind
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, Fit, WithheldError
 from pyracast.shared_correction.old_readings import OldReadings
+
+DUAL_AXIS = "dual_axis"
+
+
+def shared_fit_applies(layouts: Sequence[DatedLayout | Row], day: date) -> bool:
+    layout = covering(layouts, day)
+    return all(
+        array.mount in (MountKind.FIXED, MountKind.SINGLE_AXIS)
+        if isinstance(array.mount, str)
+        else isinstance(array.mount, FixedMount | SingleAxisMount)
+        for array in layout.arrays
+    )
 
 
 @dataclass(frozen=True)
