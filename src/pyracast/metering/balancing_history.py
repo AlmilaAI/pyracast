@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from math import ceil
+from typing import Literal
 
 from django.db import connection, transaction
 from django.db.models import CharField, DateField, DateTimeField, Func, OuterRef, Subquery, Value
@@ -114,18 +115,21 @@ class BalancingHistory:
         self._set_day("operational", first)
         self._set_day("before", first)
 
-    def repair_after(self) -> datetime | None:
-        value = self.changes.get("repair", self.values.get("repair"))
+    def retry_at(self, name: Literal["repair", "settlement"]) -> datetime | None:
+        value = self.changes.get(name, self.values.get(name))
         return datetime.fromtimestamp(value, TIMEZONE) if value else None
+
+    def settlement_retry(self, until: datetime | None) -> None:
+        self.changes["settlement"] = ceil(until.timestamp()) if until else 0
 
     def defer_repair(self, first: date, until: datetime, now: datetime) -> None:
         # Keep sweeping earlier windows without postponing the first retry.
-        retry = self.repair_after()
+        retry = self.retry_at("repair")
         self.changes["repair"] = ceil((retry if retry and retry > now else until).timestamp())
         self._set_day("repair_before", first)
 
     def repair_through(self, last: date, now: datetime) -> date:
-        retry = self.repair_after()
+        retry = self.retry_at("repair")
         if retry and retry > now and (before := self._day("repair_before")):
             return min(last, before - DAY)
         return last

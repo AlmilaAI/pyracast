@@ -1639,6 +1639,49 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verified() -> None:
+    PlantConfiguration.objects.update(production_start=date(2025, 3, 1))
+    market = _march_market()
+    today = date(2025, 5, 19)
+    market.published_through = today
+    february = date(2025, 2, 1), date(2025, 2, 28)
+    corrected = date(2025, 2, 20)
+    market.marginal_prices[corrected, 4] = 3111.5
+
+    def omit(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if row["date"] != "2025-02-20T23:00:00+03:00"]
+
+    market.direction_edit = omit
+    market.marginal_asked.clear()
+    market.direction_asked.clear()
+    _drain(market, at("09:21", today))
+    assert market.marginal_asked[:2] == [(date(2025, 5, 17), date(2025, 5, 18)), february]
+    assert market.marginal_asked.count(february) == 1
+    assert market.marginal_asked.count(JANUARY) == 1
+    for day in (JANUARY[0], date(2025, 3, 31), date(2025, 4, 30)):
+        assert len(direction_values(day)) == 24
+    assert market.visit(at("10:00", today)) is None
+    assert missing_prices(at("10:00", today)) == 1
+    assert market.visit(at("10:25", today))
+    assert market.marginal_asked[-1] == february
+    assert market.direction_asked == market.marginal_asked
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert feed.settled_month == JANUARY[0]
+    assert smf_values(corrected)[4] == Decimal("2804.25")
+    assert missing_prices(at("11:00", today)) == 1
+
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("11:30", today))
+    feed.refresh_from_db()
+    assert feed.settled_month == february[0]
+    assert smf_values(corrected)[4] == Decimal("3111.5")
+    _drain(market, at("11:31", today))
+    assert missing_prices(at("11:40", today)) == 0
+    assert market.marginal_asked.count(JANUARY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_a_month_left_unsettled_at_the_month_end_is_read_again_and_alarms_until_then(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

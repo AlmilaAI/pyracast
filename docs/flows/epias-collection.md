@@ -22,7 +22,7 @@
    and `official_schedule_knowledge.py` (sequence) govern private visibility. Outside protected
    mornings `market_prices.py` collects published day-ahead prices (never `interim-mcp`) and
    whole SMF/direction pairs. Monthly rechecks start the day after final notification falls
-   due (`settlement_calendar.py`, [DUY 132/A](../MARKET.md)). Later first reads count.
+   due (`settlement_calendar.py`, [DUY 132/A](../MARKET.md)). First reads count unless reviews are pending.
 
 ## Must hold
 
@@ -53,16 +53,15 @@ run read-only, yielding to due work.
 
 After live reads, settlement and recent repairs, `balancing_history.py` scans backward
 (≤31 days, ≤744 hours) to 1 January 2025 or an earlier plan on a connected plant’s
-unrevoked mapping. Hourly operational retries allow earlier repairs.
+unrevoked mapping. Incomplete reviews and repairs retry hourly without blocking history.
 
 Alarms start at the earliest of the contiguous tail, first eligible live pair at creation
-or previous month at initialization. This boundary is fixed. Coverage and `market_history_range`
+or previous month at initialization. It stays fixed. Coverage and `market_history_range`
 show earlier omissions. Confirm only the first wholly unpaired window next day.
 Provider error bodies defer history until then. Changed formats or permanent HTTP 400/422
-stop history alone. After verifying a reader fix, clear only
+stop history alone. After verifying a fix, clear only
 `smf:<id>:blocked` to resume.
 
 `report_market_coverage [--from-month YYYY-MM] [--to-month YYYY-MM] [--json]` defaults to January
-2025 through this Istanbul month. It counts latest hours across series,
-corrections once per hour, full-month expectations and finished days below 24 matches
-(`missing_days`).
+2025 through this Istanbul month. It counts corrections once per hour, expects full months
+and lists finished days below 24 matches (`missing_days`).

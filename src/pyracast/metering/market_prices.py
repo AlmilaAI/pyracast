@@ -284,7 +284,8 @@ def _balancing_days(
         tail = last_gap + DAY if last_gap else floor
         start = max(floor, min(tail, _first_live_day(feed), recent_balancing_start(now)))
         history.start(start)
-    if (month := _month_to_settle(feed, now)) is not None:
+    retry = history.retry_at("settlement")
+    if (retry is None or retry <= now) and (month := _month_to_settle(feed, now)) is not None:
         return Wanted(*calendar_month(month), settled_month=month)
     if gap:
         return Wanted(*window(recent_start, gap), repair=True)
@@ -320,8 +321,12 @@ def _wanted_days(
 
 def _idle_until(series: str, now: datetime, history: BalancingHistory | None) -> datetime:
     publication = _next_publication(series, now)
-    retry = history.repair_after() if history else None
-    return min(publication, retry) if retry and retry > now else publication
+    if history is None:
+        return publication
+    for retry in (history.retry_at("settlement"), history.retry_at("repair")):
+        if retry and now < retry < publication:
+            publication = retry
+    return publication
 
 
 def _next_check(
@@ -349,7 +354,7 @@ def _next_check(
     yielded = isinstance(error, EpiasError) and str(error) == "market_account_unavailable"
     if yielded or (wanted.last == newest and not refused):
         return now + RETRY
-    return min(now + SLOW_RETRY, _next_publication(feed.series, now))
+    return min(now + SLOW_RETRY, _idle_until(feed.series, now, claim.history))
 
 
 def _save_progress(
@@ -467,13 +472,19 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
         _store(feed.series, result, now)
         if history and wanted.repair and balancing_gap(wanted.first, wanted.last):
             history.defer_repair(wanted.first, now + SLOW_RETRY, now)
-        if wanted.settled_month is not None and result.prices.keys() >= _held_days(
-            feed.series, wanted.first, wanted.last
+        if history and wanted.settled_month is not None:
+            if result.prices.keys() >= _held_days(feed.series, wanted.first, wanted.last):
+                feed.settled_month = wanted.settled_month
+                history.settlement_retry(None)
+            else:
+                history.settlement_retry(now + SLOW_RETRY)
+        elif (
+            history
+            and (wanted.history or wanted.repair)
+            and feed.settled_month is not None
+            and history.retry_at("settlement") is None
         ):
-            feed.settled_month = wanted.settled_month
-        elif (wanted.history or wanted.repair) and feed.settled_month is not None:
-            # All previously held months due for review precede repairs and history.
-            # A first read after notification already includes the settlement revision.
+            # First reads after notification count only when no held month awaits review.
             eligible = newest_settled_month(clock.entered.astimezone(TIMEZONE).date())
             feed.settled_month = max(
                 (
