@@ -1266,5 +1266,23 @@ test("market months stay readable across atomic updates but never borrow another
         write(now, "1");
         writeFileSync(file, readFileSync(file, "utf8").replace('"1"', '"2"'));
         expect((await get()).status).toBe(503);
+
+        // First-HTML SSR renders the labelled example and sliders within the HTML gzip budget
+        write(now, "1000");
+        for (const [route, heading, example] of [
+            ["/tr/hesapla/sapma-maliyeti/", "Bir ayın sapması", "Örnek toplam"],
+            ["/deviation-cost/", "A month of deviations", "Example total"],
+        ] as const) {
+            const page = await fetch(origin + route);
+            expect(page.status).toBe(200);
+            const html = await page.text();
+            expect(html).toContain(heading);
+            expect(html).toContain(example);
+            expect(html).toContain('type="range"');
+            expect(html).not.toContain("Dönem");
+            expect(gzipBytes(Buffer.from(html))).toBeLessThanOrEqual(
+                budget.instruments.htmlGzip,
+            );
+        }
     });
 });

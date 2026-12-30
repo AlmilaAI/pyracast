@@ -658,8 +658,38 @@ for (const language of ["en", "tr"] as const)
             await writeFile(sample, bytes);
         expect(parts(bytes)).toEqual(parts(await readFile(sample)));
         const hours = await sheetRows(bytes);
+        expect(hours[0]).toEqual(
+            language === "tr"
+                ? [
+                      "Tarih",
+                      "Saat",
+                      "Satış (MWh)",
+                      "KGÜP (MWh)",
+                      "Üretim (MWh)",
+                      "Satıştan sapma (TL)",
+                      "Plandan sapma (TL)",
+                      "Toplam (TL)",
+                      "Eksik",
+                  ]
+                : [
+                      "Date",
+                      "Hour",
+                      "Sale (MWh)",
+                      "KGÜP (MWh)",
+                      "Output (MWh)",
+                      "Deviation from sale (TL)",
+                      "Deviation from plan (TL)",
+                      "Total (TL)",
+                      "Missing",
+                  ],
+        );
         expect(hours[1]!.slice(2, 8)).toEqual([2, 3, 1, 60, 88, 148]);
-        expect(hours[2]!.slice(5)).toEqual([null, null, null, "SMF"]);
+        expect(hours[2]!.slice(5)).toEqual([
+            null,
+            null,
+            null,
+            language === "tr" ? "SMF yayımlanmadı" : "SMF not published",
+        ]);
         const facts = await sheetRows(bytes, 2);
         expect(facts.at(-1)![1]).toBe(148);
         expect(facts.flat()).toContain(

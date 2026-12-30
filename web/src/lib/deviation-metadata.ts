@@ -12,15 +12,15 @@ export const deviationLanguages = {
     "x-default": siteOrigin + deviationPath.en,
 };
 export const deviationTitle = {
-    tr: "Günlük ve aylık sapma maliyeti",
-    en: "Daily and monthly deviation cost",
+    tr: "Aylık dengesizlik ve KÜPST hesaplama",
+    en: "Monthly imbalance and KÜPST calculator",
 };
 export function deviationMetadata(language: Language): Metadata {
     const title = deviationTitle[language] + " | " + siteName;
     const description =
         language === "tr"
-            ? "Saatlik satış, düzeltilmiş KGÜP ve üretimle dengesizlik farkını ve KÜPST’yi hesaplayın. Sonucu Excel’e indirin."
-            : "Check imbalance against PTF and KÜPST from hourly sales, corrected schedules and output. Download the results in Excel.";
+            ? "Saatlik satış, KGÜP ve üretimle dengesizlik ve KÜPST maliyetini hesaplayın. Sonucu Excel’e indirin."
+            : "Work out monthly imbalance and KÜPST from hourly sale, KGÜP and output. Download the result in Excel.";
     const canonical = deviationPath[language];
     return {
         title: { absolute: title },

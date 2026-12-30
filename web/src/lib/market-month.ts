@@ -9,6 +9,7 @@ export type MarketMonth = {
     rows: PriceRow[];
     rules: MarketRuleBook;
 };
+export type ServedMarketMonth = MarketMonth & { servedAt: string };
 
 export function daysInMonth(month: string) {
     return new Date(

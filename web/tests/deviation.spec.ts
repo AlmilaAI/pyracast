@@ -1,14 +1,15 @@
-import { labels } from "../src/features/public-site/instruments/deviation/copy";
-import { costSheet } from "../src/features/public-site/instruments/deviation/sheet";
-import { instant } from "./support/test";
-import { expect, test } from "@playwright/test";
-import { readBundle } from "../src/lib/content/store";
-import { imbalanceDays } from "../src/features/public-site/instruments/day-range";
-
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import Decimal from "big.js";
+import { imbalanceDays } from "../src/features/public-site/instruments/day-range";
+import {
+    labels,
+    problem,
+} from "../src/features/public-site/instruments/deviation/copy";
+import { exampleValues } from "../src/features/public-site/instruments/deviation/example";
 import {
     parseGrid,
     textGrid,
@@ -17,15 +18,24 @@ import {
 import {
     calculate,
     kurus,
+    lira,
     type Plant,
 } from "../src/features/public-site/instruments/deviation/model";
+import {
+    costSheet,
+    templateSheet,
+} from "../src/features/public-site/instruments/deviation/sheet";
 import { monthResponse } from "../src/lib/content/market-month";
+import { readBundle } from "../src/lib/content/store";
+import { imbalanceRules } from "../src/lib/imbalance";
 import {
     daysInMonth,
-    type PriceRow,
     type MarketMonth,
+    type PriceRow,
 } from "../src/lib/market-month";
-import { imbalanceRules } from "../src/lib/imbalance";
+import { workbookBlob } from "../src/lib/workbook";
+import { sheetRows } from "./support/workbook";
+import { instant } from "./support/test";
 
 const book = readBundle().ruleData.rules;
 test("an earlier price decision cannot open unsupported hourly dates", () => {
@@ -161,9 +171,12 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
     }
 });
 
-test("positional and timestamp inputs retain their hour and separate references", () => {
-    const parse = (text: string, period = "2026-11-01") =>
-        parseGrid(textGrid(text), period);
+test("positional and timestamp inputs retain their hour, accept short headers, Turkish dates and auto-detect month", () => {
+    const parse = (
+        text: string,
+        period = "2026-11-01",
+        available?: readonly string[],
+    ) => parseGrid(textGrid(text), period, available);
     for (const [month, length] of [
         ["2025-02", 672],
         ["2026-11", 720],
@@ -183,6 +196,47 @@ test("positional and timestamp inputs retain their hour and separate references"
         expect(data.values.get(2)).toEqual(["1.234567", "2", "0"]);
         expect(() => parse(rows.slice(1).join("\n"), month)).toThrow("length");
     }
+    // Short headers, Turkish timestamps, half-filled templates, and cross-month auto-detection
+    const shortTr = parse(
+        "Saat;Satış;KGÜP;Üretim\n01.10.2026 00:00\n01.10.2026 14:00;2;2;1\n01.10.2026 15:00;2;2",
+        "2026-11",
+        ["2026-11", "2026-10"],
+    );
+    expect(shortTr.month).toBe("2026-10");
+    expect(shortTr.readCount).toBe(2);
+    expect(shortTr.values.get(0)).toEqual([null, null, null]);
+    expect(shortTr.values.get(14)).toEqual(["2", "2", "1"]);
+    expect(shortTr.values.get(15)).toEqual(["2", "2", null]);
+
+    const shortEn = parse(
+        "Hour;Sale;KGÜP;Output\n01/11/2026 14:00;2;2;-0.5",
+        "2026-10",
+        ["2026-11", "2026-10"],
+    );
+    expect(shortEn.month).toBe("2026-11");
+    expect(shortEn.values.get(14)).toEqual(["2", "2", "-0.5"]);
+
+    // Output basis is checked against the file's detected month (Oct rejects negative output even when viewed on Nov)
+    expect(() =>
+        parse("Hour;Sale;KGÜP;Output\n01.10.2026 14:00;2;2;-0.5", "2026-11", [
+            "2026-11",
+            "2026-10",
+        ]),
+    ).toThrow("injection");
+    // Mixed months and unavailable months
+    expect(() =>
+        parse("01.10.2026 14:00;2;2;1\n01.11.2026 14:00;2;2;1", "2026-11", [
+            "2026-11",
+            "2026-10",
+        ]),
+    ).toThrow("months");
+    expect(() =>
+        parse("01.09.2024 14:00;2;2;1", "2026-11", ["2026-11", "2026-10"]),
+    ).toThrow("unavailable");
+    expect(() =>
+        parse("Saat;Satış;KGÜP;Üretim\n01.11.2026 00:00;;;", "2026-11"),
+    ).toThrow("empty");
+
     expect(
         parse('Hour,Sold,Corrected KGÜP,Output\n2026-11-01 03:00,"12,500",0,-1')
             .ambiguous,
@@ -213,9 +267,22 @@ test("positional and timestamp inputs retain their hour and separate references"
     ] as const)
         expect(() => parse(row)).toThrow(reason);
     expect(() => parse("1;2;-1", "2026-10")).toThrow("injection");
+    expect(
+        problem(
+            (() => {
+                try {
+                    parse("01.09.2024 14:00;2;2;1", "2026-11", ["2026-11"]);
+                } catch (e) {
+                    return e;
+                }
+            })(),
+            "tr",
+            "2026-11",
+        ),
+    ).toBe("Eylül 2024 için fiyat yok.");
 });
 
-test("plain, stepped, cap, surplus debt, fault tiers and independent rounding", () => {
+test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and independent rounding", () => {
     function hour(
         day: string,
         energy: Energy = ["2", "3", "1"],
@@ -303,6 +370,9 @@ test("plain, stepped, cap, surplus debt, fault tiers and independent rounding", 
         kurus(rounding.kupst),
         kurus(rounding.combined),
     ]).toEqual([0, 0, 0.01]);
+    expect(lira(new Decimal("102840.6"), new Decimal("12552.5"))).toEqual([
+        102841, 12552, 115393,
+    ]);
     const half = hour(
         "2026-11-01",
         ["0", "0", "0.000125"],
@@ -334,6 +404,43 @@ test("plain, stepped, cap, surplus debt, fault tiers and independent rounding", 
         hour("2026-11-01", ["1", null, "2"], ["0", null, null]).days[0]!
             .hours[0]!.gaps,
     ).toEqual(["plan", "smf", "direction"]);
+
+    // Current-month trailing unpublished hours stay blank, while earlier gaps are reported as missing
+    const running = market("2026-12");
+    running.rows[10] = ["1000", null, "deficit"];
+    for (let i = 700; i < 744; i++) running.rows[i] = ["1000", null, null];
+    const runningResult = calculate(
+        running,
+        "2026-12",
+        normal,
+        exampleValues("2026-12"),
+        "2026-12",
+    );
+    expect(runningResult.summary.priced).toBe(699);
+    expect(runningResult.missing.map((h) => h.index)).toEqual([10]);
+    expect(runningResult.hours[700]!.unpublished).toBe(true);
+    expect(runningResult.hours[10]!.unpublished).toBe(false);
+});
+
+test("template workbook round-trips in both languages", async () => {
+    for (const language of ["tr", "en"] as const) {
+        const blob = await workbookBlob(templateSheet("2026-11", language));
+        const rows = await sheetRows(Buffer.from(await blob.arrayBuffer()));
+        expect(rows).toHaveLength(721);
+        expect(rows[0]).toEqual(
+            language === "tr"
+                ? ["Saat", "Satış (MWh)", "KGÜP (MWh)", "Üretim (MWh)"]
+                : ["Hour", "Sale (MWh)", "KGÜP (MWh)", "Output (MWh)"],
+        );
+        rows[1] = [rows[1]![0]!, 2, 2, 1];
+        const parsed = parseGrid(rows as never, "2026-10", [
+            "2026-11",
+            "2026-10",
+        ]);
+        expect(parsed.month).toBe("2026-11");
+        expect(parsed.readCount).toBe(1);
+        expect(parsed.values.get(0)).toEqual(["2", "2", "1"]);
+    }
 });
 
 test("rule status follows the applicable direction, plant, tier and settlement interval", () => {

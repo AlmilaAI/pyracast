@@ -1,7 +1,40 @@
 import type { Language } from "@/i18n/language";
 import type { Sheet, SheetCell } from "@/lib/export-file";
+import { daysInMonth } from "@/lib/market-month";
+import { gapLabel, labels, monthName, pad2 } from "./copy";
 import { kurus, type Result, type Summary } from "./model";
-import { labels } from "./copy";
+
+export function templateSheet(month: string, language: Language): Sheet {
+    const t = labels(language);
+    const days = daysInMonth(month);
+    const rows: SheetCell[][] = [];
+    for (let d = 0; d < days; d++) {
+        const day = `${month}-${pad2(d + 1)}`;
+        for (let h = 0; h < 24; h++) {
+            rows.push([
+                {
+                    kind: "moment",
+                    wall: `${day}T${pad2(h)}:00:00`,
+                    offset: null,
+                },
+                null,
+                null,
+                null,
+            ]);
+        }
+    }
+    return {
+        name: monthName(month, language),
+        columns: ["moment", "number", "number", "number"],
+        header: [
+            t.hour,
+            `${t.sold} (MWh)`,
+            `${t.plan} (MWh)`,
+            `${t.output} (MWh)`,
+        ],
+        rows,
+    };
+}
 
 export function costSheet(result: Result, language: Language): Sheet {
     const tr = language === "tr";
@@ -12,7 +45,7 @@ export function costSheet(result: Result, language: Language): Sheet {
         [tr ? "Saat dilimi" : "Time zone", t.time],
         [tr ? "Santral" : "Plant", t[plant.kind]],
         [t.output, t.outputBasis(period)],
-        [tr ? "Kapsam" : "Scope", t.scope],
+        [tr ? "Kapsam" : "Scope", t.scope(plant.kind === "storage")],
         [tr ? "Kaynak" : "Source", t.source(result.checked)],
         [tr ? "Uzlaştırma" : "Settlement", t.settlement(result.settled)],
         [tr ? "Kural" : "Rule", t.status(result)],
@@ -60,26 +93,37 @@ export function costSheet(result: Result, language: Language): Sheet {
             t.gaps,
         ],
         rows: result.days.flatMap(({ hours }) =>
-            hours.map(({ day, clock, energy, cost, gaps }): SheetCell[] => [
-                { kind: "day", day },
-                { kind: "time", clock, offset: null },
-                ...energy.map((value): SheetCell =>
-                    value === null
-                        ? null
-                        : { kind: "number", value: Number(value) },
-                ),
-                ...(["loss", "kupst", "combined"] as const).map(
-                    (key): SheetCell =>
-                        cost
-                            ? {
-                                  kind: "number",
-                                  value: cost[key].toNumber(),
-                                  decimals: 2,
-                              }
-                            : null,
-                ),
-                gaps.map((key) => t[key]).join(", "),
-            ]),
+            hours.map(
+                ({
+                    day,
+                    clock,
+                    energy,
+                    cost,
+                    gaps,
+                    unpublished,
+                }): SheetCell[] => [
+                    { kind: "day", day },
+                    { kind: "time", clock, offset: null },
+                    ...energy.map((value): SheetCell =>
+                        value === null
+                            ? null
+                            : { kind: "number", value: Number(value) },
+                    ),
+                    ...(["loss", "kupst", "combined"] as const).map(
+                        (key): SheetCell =>
+                            cost
+                                ? {
+                                      kind: "number",
+                                      value: cost[key].toNumber(),
+                                      decimals: 2,
+                                  }
+                                : null,
+                    ),
+                    unpublished
+                        ? t.unpublished
+                        : gaps.map((key) => gapLabel(key, language)).join(", "),
+                ],
+            ),
         ),
         facts: {
             name: tr ? "Özet" : "Summary",

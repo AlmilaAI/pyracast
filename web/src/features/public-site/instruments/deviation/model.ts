@@ -9,7 +9,7 @@ import type { MarketMonth } from "@/lib/market-month";
 import { ruleOn } from "@/lib/market-rules";
 import { expected, type Energy } from "./input";
 
-type Gap =
+export type Gap =
     | "sold"
     | "plan"
     | "output"
@@ -20,36 +20,61 @@ type Gap =
     | "quarter";
 type Cost = { loss: Decimal; kupst: Decimal; combined: Decimal };
 export type Hour = {
+    index: number;
     day: string;
     clock: string;
     energy: Energy;
+    ptf: string | null;
+    smf: string | null;
+    direction: SystemDirection | null;
     gaps: Gap[];
+    unpublished: boolean;
     imbalanceProvisional: boolean;
     kupstProvisional: boolean;
     cost: Cost | null;
 };
-export type Summary = { priced: number; count: number; cost: Cost | null };
+export type Summary = {
+    priced: number;
+    count: number;
+    producedMwh: Decimal;
+    cost: Cost | null;
+};
 export type Plant = { kind: "licensed"; faults: number } | { kind: "storage" };
 
 function summarize(hours: Hour[]): Summary {
     let loss = new Decimal(0);
     let kupst = new Decimal(0);
+    let producedMwh = new Decimal(0);
     let priced = 0;
-    for (const { cost } of hours) {
+    for (const { cost, energy } of hours) {
         if (!cost) continue;
         priced++;
         loss = loss.plus(cost.loss);
         kupst = kupst.plus(cost.kupst);
+        if (energy[2] !== null) producedMwh = producedMwh.plus(energy[2]);
     }
     return {
         priced,
         count: hours.length,
+        producedMwh,
         cost: priced ? { loss, kupst, combined: loss.plus(kupst) } : null,
     };
 }
 
 export const kurus = (value: Decimal) =>
     value.round(2, Decimal.roundHalfUp).toNumber();
+
+// Whole lira on screen: the two shown charges always add up to the shown total.
+export function lira(sale: Decimal, plan: Decimal): [number, number, number] {
+    const all = sale.plus(plan).round(0, Decimal.roundHalfUp).toNumber();
+    const s = sale.round(0, Decimal.roundHalfUp).toNumber();
+    const p = plan.round(0, Decimal.roundHalfUp).toNumber();
+    const d = all - s - p;
+    if (!d) return [s, p, all];
+    return sale.minus(s).times(d).gte(plan.minus(p).times(d))
+        ? [s + d, p, all]
+        : [s, p + d, all];
+}
 
 function hourRules(
     rules: MarketMonth["rules"],
@@ -108,6 +133,7 @@ function priceHour(
     index: number,
     plant: Plant,
     energy: Energy,
+    unpublishedTail: boolean,
 ): Hour {
     const clock = String(index % 24).padStart(2, "0") + ":00";
     const [soldMwh, planMwh, producedMwh] = energy;
@@ -132,6 +158,11 @@ function priceHour(
     if (outside(systemMarginalPrice)) gaps.push("smf");
     if (!direction) gaps.push("direction");
     if (gap) gaps.push(gap);
+    const unpublished =
+        unpublishedTail &&
+        (dayAheadPrice === null ||
+            systemMarginalPrice === null ||
+            direction === null);
     let cost: Cost | null = null;
     if (
         !gaps.length &&
@@ -152,10 +183,15 @@ function priceHour(
         cost = { loss, kupst, combined: loss.plus(kupst) };
     }
     return {
+        index,
         day,
         clock,
         energy,
+        ptf: dayAheadPrice,
+        smf: systemMarginalPrice,
+        direction,
         gaps,
+        unpublished,
         cost,
         imbalanceProvisional,
         kupstProvisional,
@@ -167,10 +203,22 @@ export function calculate(
     period: string,
     plant: Plant,
     values: Map<number, Energy>,
+    currentMonth?: string,
 ) {
     if (period.slice(0, 7) !== market.month) throw new Error("Period mismatch");
     const offset =
         period.length === 7 ? 0 : (Number(period.slice(-2)) - 1) * 24;
+    let lastPublished = market.rows.length - 1;
+    if (currentMonth && market.month === currentMonth) {
+        lastPublished = -1;
+        for (let i = market.rows.length - 1; i >= 0; i--) {
+            const row = market.rows[i]!;
+            if (row[0] !== null && row[1] !== null && row[2] !== null) {
+                lastPublished = i;
+                break;
+            }
+        }
+    }
     const hours = Array.from({ length: expected(period) }, (_, i) => {
         const index = i + offset;
         const day =
@@ -183,20 +231,47 @@ export function calculate(
             index,
             plant,
             values.get(i) ?? [null, null, null],
+            index > lastPublished,
         );
     });
     const days = Array.from({ length: hours.length / 24 }, (_, i) => {
         const rows = hours.slice(24 * i, 24 * i + 24);
-        return { day: rows[0]!.day, hours: rows, summary: summarize(rows) };
+        const made = rows.reduce(
+            (acc, hour) =>
+                hour.unpublished
+                    ? acc
+                    : acc + Math.max(0, Number(hour.energy[2] ?? 0)),
+            0,
+        );
+        const missing = rows.filter(
+            (hour) => !hour.unpublished && hour.gaps.length > 0,
+        ).length;
+        const published = rows.filter((hour) => !hour.unpublished).length;
+        return {
+            index: i,
+            day: rows[0]!.day,
+            hours: rows,
+            summary: summarize(rows),
+            made,
+            missing,
+            published,
+        };
     });
     const highest = hours
         .filter((hour) => hour.cost)
         .sort((a, b) => b.cost!.combined.cmp(a.cost!.combined))
         .slice(0, 5);
+    const highestDays = days
+        .filter((day) => day.summary.cost && day.summary.cost.combined.gt(0))
+        .sort((a, b) => b.summary.cost!.combined.cmp(a.summary.cost!.combined))
+        .slice(0, 5);
     const imbalanceProvisional = hours.some(
         (hour) => hour.imbalanceProvisional,
     );
     const kupstProvisional = hours.some((hour) => hour.kupstProvisional);
+    const missing = hours.filter(
+        (hour) => !hour.unpublished && hour.gaps.length > 0,
+    );
     return {
         period,
         plant,
@@ -205,9 +280,13 @@ export function calculate(
         provisional: imbalanceProvisional || kupstProvisional,
         imbalanceProvisional,
         kupstProvisional,
+        hours,
         days,
         highest,
+        highestDays,
+        missing,
         summary: summarize(hours),
     };
 }
 export type Result = ReturnType<typeof calculate>;
+export type DayResult = Result["days"][number];

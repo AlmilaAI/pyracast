@@ -5,7 +5,12 @@ import { z } from "zod";
 import { marketFile } from "./market-file";
 import { plantDay } from "@/lib/format/time";
 import { systemDirections } from "@/lib/imbalance";
-import { daysInMonth, fresh, type MarketMonth } from "@/lib/market-month";
+import {
+    daysInMonth,
+    fresh,
+    type MarketMonth,
+    type ServedMarketMonth,
+} from "@/lib/market-month";
 import {
     imbalanceCalculatorRuleIds,
     kupstCalculatorRuleIds,
@@ -40,17 +45,19 @@ function lastCheck(file: string) {
     }
 }
 
-export function monthResponse(month: string, now = new Date()) {
-    const headers = { "Cache-Control": "private, no-store" };
+export function readMarketMonth(
+    month: string,
+    now = new Date(),
+): ServedMarketMonth | null {
     if (
         !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
         month < "2025-01" ||
         month > plantDay("Europe/Istanbul", 0, now).slice(0, 7)
     )
-        return new Response(null, { status: 404, headers });
+        return null;
     try {
         const register = marketFile();
-        if (!register) throw new Error();
+        if (!register) return null;
         const base = path.join(
             process.env.PYRACAST_MARKET_RULES_DIR ?? "/market-rules",
             `month-${month}`,
@@ -58,7 +65,7 @@ export function monthResponse(month: string, now = new Date()) {
         const check = lastCheck(base + ".check");
         const file = base + ".json";
         const stat = statSync(file, { bigint: true });
-        if (stat.size > 100_000) throw new Error();
+        if (stat.size > 100_000) return null;
         const stamp = [
             base,
             stat.ino,
@@ -75,13 +82,13 @@ export function monthResponse(month: string, now = new Date()) {
                     .update(JSON.stringify(payload))
                     .digest("hex") !== checksum
             )
-                throw new Error();
+                return null;
             const data = snapshot.parse(payload);
             if (
                 data.month !== month ||
                 data.rows.length !== daysInMonth(month) * 24
             )
-                throw new Error();
+                return null;
             const rules = selectRules(register.rates, [
                 ...imbalanceCalculatorRuleIds,
                 ...kupstCalculatorRuleIds,
@@ -113,12 +120,22 @@ export function monthResponse(month: string, now = new Date()) {
             cached.digest === check?.digest
                 ? check.checked
                 : cached.body.checked;
-        if (!fresh(checked, now.getTime())) throw new Error();
-        return Response.json(
-            { ...cached.body, checked, servedAt: now.toISOString() },
-            { headers },
-        );
+        if (!fresh(checked, now.getTime())) return null;
+        return { ...cached.body, checked, servedAt: now.toISOString() };
     } catch {
-        return new Response(null, { status: 503, headers });
+        return null;
     }
+}
+
+export function monthResponse(month: string, now = new Date()) {
+    const headers = { "Cache-Control": "private, no-store" };
+    if (
+        !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
+        month < "2025-01" ||
+        month > plantDay("Europe/Istanbul", 0, now).slice(0, 7)
+    )
+        return new Response(null, { status: 404, headers });
+    const data = readMarketMonth(month, now);
+    if (!data) return new Response(null, { status: 503, headers });
+    return Response.json(data, { headers });
 }
