@@ -52,11 +52,17 @@ def has_live_support_visit(user_id: int, *, now: datetime | None = None) -> bool
     ).exists()
 
 
+def in_live_workspace(visit: SupportVisit) -> bool:
+    """A deleted workspace ends its visits by itself; their rows close with the next request or,
+    at the latest, with the restore."""
+    return Tenant.objects.filter(active_workspace(), pk=visit.tenant_id).exists()
+
+
 def current_visit(request: HttpRequest) -> SupportVisit | None:
     if not authorization.has_platform_admin_session(request):
         return None
     visit = session_visit(request)
-    if visit is None or visit.ends_at <= timezone.now():
+    if visit is None or visit.ends_at <= timezone.now() or not in_live_workspace(visit):
         return None
     return visit
 
@@ -181,7 +187,7 @@ def _locked_open_visit(request: HttpRequest, visit: SupportVisit) -> SupportVisi
     if current.ends_at <= timezone.now():
         close(current, SupportClosing.EXPIRED, request=request)
         return None
-    if revoked:
+    if revoked or not in_live_workspace(current):
         close(current, SupportClosing.REVOKED, request=request)
         return None
     return current

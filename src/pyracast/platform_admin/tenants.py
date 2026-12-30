@@ -14,7 +14,11 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from pyracast.accounts.authorization import Platform, require_platform_admin
+from pyracast.accounts.authorization import (
+    Platform,
+    lock_live_workspace,
+    require_platform_admin,
+)
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     InvitationDeliveryStatus,
@@ -166,7 +170,7 @@ class WorkspaceRenameForm(WorkspaceNameForm):
         require_platform_admin(actor)
         expected, name = self.cleaned_data["expected_name"], self.cleaned_data["name"]
         with transaction.atomic():
-            tenant = Tenant.objects.select_for_update().get(pk=self.instance.pk)
+            tenant = lock_live_workspace(self.instance.pk)
             if tenant.name == name:
                 return False
             if tenant.name != expected:
@@ -258,7 +262,7 @@ def tenant_list_context(
         ),
     ).order_by("name", "pk")
     if kind == "deleted":
-        tenants = tenants.filter(deleted_at__isnull=False)
+        tenants = tenants.filter(~active_workspace())
     else:
         tenants = tenants.filter(active_workspace())
     if kind in {"ordinary", "internal"}:

@@ -15,7 +15,7 @@ from django.db.models.functions import Least
 
 from pyracast.accounts.authorization import is_platform_admin, lock_platform_operator
 from pyracast.accounts.feed_tokens import revoke_all_feed_tokens
-from pyracast.accounts.models import OPEN_MAIL, OutboundMail, Tenant
+from pyracast.accounts.models import OPEN_MAIL, OutboundMail, Tenant, active_workspace
 from pyracast.accounts.support import end_open_visits
 from pyracast.notifications.forecast_delivery import resume_all
 from pyracast.notifications.jobs import settle_archive_deliveries
@@ -128,7 +128,7 @@ def preview(hold: RestoreHold, suppress_through: datetime, now: datetime) -> lis
             lines.append(f"  {region.pk} {due.isoformat()} -> {kept_until.isoformat()}")
     lines.append(f"Deleted workspaces kept until {kept_until.isoformat()}:")
     for tenant in Tenant.objects.filter(
-        deleted_at__isnull=False, purge_started_at__isnull=True
+        ~active_workspace(), purge_started_at__isnull=True
     ).order_by("pk"):
         if (due := purge_due_of(tenant)) < kept_until:
             lines.append(f"  {tenant.pk} {due.isoformat()} -> {kept_until.isoformat()}")

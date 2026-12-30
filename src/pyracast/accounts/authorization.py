@@ -117,8 +117,13 @@ def member_of(request: HttpRequest) -> Member:
     return access
 
 
-def _workspace_deleted(tenant_id: int) -> bool:
-    return not Tenant.objects.filter(active_workspace(), pk=tenant_id).exists()
+def lock_live_workspace(tenant_id: int) -> Tenant:
+    """Every change of a workspace itself starts here: one in the recycle bin changes only by its
+    restore or its final deletion, also when the deletion committed while this waited."""
+    tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+    if tenant.deleted_at is not None:
+        raise ConflictError(ErrorCode.CONFLICT, WORKSPACE_DELETED)
+    return tenant
 
 
 def visit_in_progress(request: HttpRequest, tenant_id: int) -> SupportVisit:
@@ -128,8 +133,7 @@ def visit_in_progress(request: HttpRequest, tenant_id: int) -> SupportVisit:
     if visit.ends_at <= timezone.now():
         support.close(visit, SupportClosing.EXPIRED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    # A visit opened while its workspace was being deleted.
-    if not has_platform_admin_session(request) or _workspace_deleted(tenant_id):
+    if not has_platform_admin_session(request) or not support.in_live_workspace(visit):
         support.close(visit, SupportClosing.REVOKED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
     return visit
@@ -156,7 +160,7 @@ def _visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
         )
         .first()
     )
-    if open_visit is None or _workspace_deleted(tenant_id):
+    if open_visit is None or not support.in_live_workspace(open_visit):
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
     return Authority(tenant_id, open_visit.user, True, None)
 
@@ -222,8 +226,7 @@ def authorize_under_lock(
             authority = _changing_visit_authority(visit, tenant_id)
         case Platform(user):
             authority = _platform_authority(user, tenant_id)
-            if Tenant.objects.select_for_update().get(pk=tenant_id).deleted_at is not None:
-                raise ConflictError(ErrorCode.CONFLICT, WORKSPACE_DELETED)
+            lock_live_workspace(tenant_id)
         case _ as unexpected:
             assert_never(unexpected)
     return _with_role(authority, role)

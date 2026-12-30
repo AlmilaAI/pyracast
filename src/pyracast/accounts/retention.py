@@ -30,6 +30,7 @@ from pyracast.accounts.models import (
     Tenant,
     WorkspaceInvitation,
     WorkspaceRole,
+    active_workspace,
 )
 from pyracast.background.failures import ItemsFailedError, isolate
 
@@ -104,13 +105,16 @@ def purge_ended_support_visits(cutoff: datetime, limit: int) -> int:
 
 def _abandoned(cutoff: datetime) -> QuerySet[User]:
     # Active (a sign-up is; erasure leaves an account inactive), never signed in, no proven
-    # address, and every workspace it belongs to is its own and empty.
+    # address, and every workspace it belongs to is its own, empty and not in the recycle bin.
     shared = Membership.objects.filter(tenant_id=OuterRef("tenant_id")).exclude(
         user_id=OuterRef("user_id")
     )
     invited = WorkspaceInvitation.objects.filter(tenant_id=OuterRef("tenant_id"))
     kept = Membership.objects.filter(user_id=OuterRef("pk")).filter(
-        ~Q(role=WorkspaceRole.ADMIN) | Q(Exists(shared)) | Q(Exists(invited))
+        ~Q(role=WorkspaceRole.ADMIN)
+        | Q(Exists(shared))
+        | Q(Exists(invited))
+        | ~active_workspace("tenant__")
     )
     return (
         User.objects.filter(
