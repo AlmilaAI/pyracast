@@ -699,5 +699,5 @@ test("distinct 2027 ceilings enforce separate limits, and a month holding an ope
     );
     expect(closed.summary.open).toBe(false);
     expect(costSheet(closed, "en").header.at(-1)).toBe("Missing");
-    expect(labels("en").status(closed)).toBe("Calculation rules final");
+    expect(labels("en").status(closed)).toBe("");
 });

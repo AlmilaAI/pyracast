@@ -230,10 +230,7 @@ export function labels(language: Language) {
                         ? "KÜPST hesabı kesinleşmedi"
                         : "KÜPST calculation not final",
                 );
-            return (
-                messages.join(" · ") ||
-                (tr ? "Hesaplama kuralları kesin" : "Calculation rules final")
-            );
+            return messages.join(" · ");
         },
         coverageText: (summary: Summary) =>
             `${summary.priced}/${summary.count} ${tr ? "saat" : "hours"}`,

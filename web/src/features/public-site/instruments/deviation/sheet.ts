@@ -48,8 +48,9 @@ export function costSheet(result: Result, language: Language): Sheet {
         [tr ? "Kapsam" : "Scope", t.scope(plant.kind === "storage")],
         [tr ? "Kaynak" : "Source", t.source(result.checked)],
         [tr ? "Uzlaştırma" : "Settlement", t.settlement(result.settled)],
-        [tr ? "Kural" : "Rule", t.status(result)],
     ];
+    const status = t.status(result);
+    if (status) facts.push([tr ? "Kural" : "Rule", status]);
     if (plant.kind === "licensed" && faultThreshold !== null)
         facts.push([t.faults, t.faultBand(faultThreshold, plant.manyFaults)]);
     function add(label: string, summary: Summary) {
