@@ -5,13 +5,14 @@ import { z } from "zod";
 import { shiftDay } from "@/lib/format/time";
 import {
     isIsoDay,
+    ruleOn,
     type MarketRule,
     type MarketRuleBook,
     type RuleData,
 } from "@/lib/market-rules";
 
 export const isRate = (code: string) =>
-    /^(?:imbalance\.|kupst\.|market\.price(?:Floor|Ceiling)$|yekdem\.solarJ$|balancing\.quarterHour$)/.test(
+    /^(?:imbalance\.|kupst\.|market\.(?:priceFloor|priceCeiling|balancingPriceCeiling)$|yekdem\.solarJ$|balancing\.quarterHour$)/.test(
         code,
     );
 
@@ -30,6 +31,7 @@ const knownRates = new Map<string, MarketRule["unit"] | "choice">([
     ["imbalance.l.balanced", "ratio"],
     ["market.priceFloor", "TL/MWh"],
     ["market.priceCeiling", "TL/MWh"],
+    ["market.balancingPriceCeiling", "TL/MWh"],
     ["yekdem.solarJ", "ratio"],
     ["balancing.quarterHour", "minutes"],
     ["kupst.priceFloor", "TL/MWh"],
@@ -111,6 +113,16 @@ export function marketRates(input: unknown): MarketRuleBook {
     } of decisions) {
         for (const [code, [raw, unit]] of Object.entries(values)) {
             if (!knownRates.has(code)) continue;
+            if (code.startsWith("market.")) {
+                const floor = code === "market.priceFloor";
+                if (
+                    unit !== "TL/MWh" ||
+                    (raw !== null &&
+                        (Number(raw) < (floor ? 0 : 1) ||
+                            Number(raw) > (floor ? 10000 : 100000)))
+                )
+                    throw new Error("Invalid price limit");
+            }
             const dates =
                 lines.get(code) ?? new Map<string, MarketRule | null>();
             lines.set(code, dates);
@@ -142,7 +154,29 @@ export function marketRates(input: unknown): MarketRuleBook {
         });
         if (first) rules[code] = [first, ...rest];
     }
+    validatePriceRanges(rules, (code) => lines.get(code)?.keys() ?? []);
     return rules;
+}
+
+function validatePriceRanges(
+    rules: MarketRuleBook,
+    dates: (code: string) => Iterable<string>,
+) {
+    const ceilings = ["market.priceCeiling", "market.balancingPriceCeiling"];
+    for (const code of ["market.priceFloor", ...ceilings]) {
+        for (const date of dates(code)) {
+            const floor = ruleOn(rules, "market.priceFloor", date);
+            if (
+                floor &&
+                ceilings.some(
+                    (id) =>
+                        (ruleOn(rules, id, date)?.value ?? Infinity) <=
+                        floor.value,
+                )
+            )
+                throw new Error("Invalid price range");
+        }
+    }
 }
 
 export function guideRules(data: RuleData): RuleData {

@@ -1,3 +1,5 @@
+import { priceIssue } from "@/lib/content/price-message";
+import { invalidPrice } from "@/lib/market-rules";
 import { guideRules, marketFile, withRates } from "./market-file";
 import { legacyKupstPath, kupstPath } from "./paths";
 import {
@@ -338,6 +340,8 @@ function blockToPlain(
                     },
                     rules,
                 );
+                if (s.netLoss === null)
+                    return `${title}: ${priceIssue[s.pricingCase]}`;
                 return `${title}: ${energy(sold)} satış, ${energy(actual)} üretim, net kayıp ${money(s.netLoss)}.`;
             }
             const rules = kupstRules(
@@ -348,6 +352,13 @@ function blockToPlain(
             );
             if (!rules) return `${title}: ${MISSING_RULE_NOTICE}`;
             const { plan, actual, ptf, smf } = block.inputs;
+            if (
+                invalidPrice(
+                    { dayAheadPrice: ptf, systemMarginalPrice: smf },
+                    rules.limits,
+                )
+            )
+                return `${title}: ${priceIssue.price_out_of_range}`;
             const { amount } = kupstOfHour(
                 {
                     planMwh: plan,
