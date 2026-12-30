@@ -28,7 +28,7 @@
             "step1": "Confirm your account",
             "step2": "Add your plant",
             "step3": "Plant review and approval",
-            "step4": "Link an EIC code for licensed plants, or upload hourly production or grid-export readings in Excel or CSV for unlicensed plants; the first forecast opens once data and weather are ready"
+            "step4": "Link the EIC code of a licensed plant, or upload the hourly production file of an unlicensed one; you can also do this while the review is running. The first forecast opens once the data is ready"
         },
         "access": "Account access",
         "signIn": "Sign in",

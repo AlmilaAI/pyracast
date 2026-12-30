@@ -1,5 +1,9 @@
-import type { Page } from "@playwright/test";
-import { outageCardReceipt } from "@/features/plant/outage/outage-receipt-model";
+import type { Page, Route } from "@playwright/test";
+import {
+    outageCardReceipt,
+    type AckActionState,
+} from "@/features/plant/outage/outage-receipt-model";
+import { receiptOf } from "@/features/plant/outage/receipt-rule";
 import {
     classifyPendingOutages,
     formatPendingPeriod,
@@ -48,7 +52,7 @@ function makePendingItem(overrides: Partial<PendingItem> = {}): PendingItem {
         available_dc_mw: null,
         grid_limit_mw: null,
         acknowledgement_status: "pending",
-        acknowledgement_status_label: "Henüz görülmedi",
+        acknowledgement_status_label: "Henüz kimse ‘Gördüm’ demedi",
         acknowledgement: null,
         last_acknowledged_revision: null,
         ...overrides,
@@ -178,6 +182,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Deniz Kaya" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: false,
                 },
             }),
         ),
@@ -185,6 +190,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
         kind: "acknowledged",
         name: "Deniz Kaya",
         acknowledgedAt: "2027-01-05T07:24:00Z",
+        isRevisionAuthor: false,
     });
     // Mismatched revision must never leak actor name/time.
     expect(
@@ -196,6 +202,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Old Actor" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: true,
                 },
             }),
         ),
@@ -210,6 +217,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Old Actor" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: false,
                 },
             }),
         ),
@@ -220,7 +228,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
     };
     delete (omittedAck as { acknowledgement?: unknown }).acknowledgement;
     expect(outageCardReceipt(omittedAck)).toEqual({ kind: "unavailable" });
-    // Preserved verified receipt survives when an outage leaves the list during workflow.
+    // Preserved verified receipt survives when an outage leaves the list during workflow, including author flag.
     expect(
         outageCardReceipt({
             ...makeOutageRow({
@@ -230,6 +238,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Deniz Kaya" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: true,
                 },
             }),
         }),
@@ -237,7 +246,63 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
         kind: "acknowledged",
         name: "Deniz Kaya",
         acknowledgedAt: "2027-01-05T07:24:00Z",
+        isRevisionAuthor: true,
     });
+
+    // Receipt model: "nobody" needs a fresh read of the shown revision that the outage itself does not contradict.
+    const idle = { status: "idle" } as const;
+    const read = (revision: number, seen?: number) => ({
+        data: {
+            revision,
+            acknowledgement_status: seen
+                ? ("acknowledged" as const)
+                : ("pending" as const),
+            results: seen
+                ? [
+                      {
+                          incident_id: 1,
+                          revision_acknowledged: seen,
+                          acknowledged_by: { name: "Deniz Kaya" },
+                          acknowledged_at: "2027-01-05T07:24:00Z",
+                          is_revision_author: false,
+                          estimated_impact_mwh: 4.5,
+                      },
+                  ]
+                : [],
+        },
+    });
+    const shown = makeOutageRow({ revision: 2 });
+    const carrying = makeOutageRow({
+        revision: 2,
+        acknowledgement_status: "acknowledged",
+        acknowledgement: {
+            revision_acknowledged: 2,
+            acknowledged_by: { name: "Deniz Kaya" },
+            acknowledged_at: "2027-01-05T07:24:00Z",
+            is_revision_author: false,
+        },
+    });
+    for (const [outage, action, history, kind] of [
+        [shown, idle, read(2), "nobody"],
+        [shown, idle, read(2, 1), "nobody"],
+        [shown, idle, read(2, 2), "seen"],
+        [carrying, idle, read(2), "unknown"],
+        [carrying, idle, read(2, 2), "seen"],
+        [shown, idle, {}, "unknown"],
+        [shown, idle, { ...read(2), error: "Down" }, "unknown"],
+        [shown, { status: "sending", revision: 2 }, read(2), "unknown"],
+        [shown, idle, read(1), "unknown"],
+        [shown, idle, read(1, 1), "unknown"],
+        [shown, idle, read(3), "changed"],
+        [shown, idle, read(3, 3), "changed"],
+        [
+            shown,
+            { status: "conflict", revision: 2, message: "" },
+            read(2),
+            "changed",
+        ],
+    ] as [OutageRow, AckActionState, Parameters<typeof receiptOf>[2], string][])
+        expect(receiptOf(outage, action, history).kind).toBe(kind);
 
     // 2. Pending outages model: region_id !== plant_id, day buckets, midnight ms, pagination
     expect(pendingOutageHref(1, { region_id: 11, incident_id: 77 })).toBe(
@@ -313,7 +378,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 incident_id: 1,
                 revision: 1,
                 acknowledgement_status: "pending",
-                acknowledgement_status_label: "Henüz görülmedi",
+                acknowledgement_status_label: "Henüz kimse ‘Gördüm’ demedi",
             },
         });
     });
@@ -342,6 +407,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 revision_acknowledged: 3,
                 acknowledged_by: { name: "Deniz Kaya" },
                 acknowledged_at: "2027-01-05T07:24:00Z", // 10:24 Istanbul
+                is_revision_author: false,
             },
         }),
         makeOutageRow({
@@ -356,6 +422,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 revision_acknowledged: 1,
                 acknowledged_by: { name: "Ece Yılmaz" },
                 acknowledged_at: "2027-01-05T06:15:00Z", // 09:15 Istanbul
+                is_revision_author: true,
             },
         }),
         makeOutageRow({
@@ -377,6 +444,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 revision_acknowledged: 2,
                 acknowledged_by: { name: "Eski Kişi" },
                 acknowledged_at: "2027-01-05T06:00:00Z",
+                is_revision_author: false,
             },
         }),
         makeOutageRow({
@@ -405,7 +473,7 @@ test("outage cards show only current-revision receipt status without per-card hi
     await expect(pendingCard).toBeVisible();
     await expect(
         pendingCard.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
 
     const staleCard = page.locator("#outage-102");
     await expect(
@@ -415,14 +483,16 @@ test("outage cards show only current-revision receipt status without per-card hi
     const ackedCard = page.locator("#outage-103");
     await expect(
         ackedCard.locator('[data-outage-receipt-status="acknowledged"]'),
-    ).toHaveText("Görüldü · Deniz Kaya · 10:24");
+    ).toHaveText("Görüldü · Deniz Kaya · 5 Ocak 2027, 10:24");
 
     const resolvedAckedCard = page.locator("#outage-104");
     await expect(
         resolvedAckedCard.locator(
             '[data-outage-receipt-status="acknowledged"]',
         ),
-    ).toHaveText("Görüldü · Ece Yılmaz · 09:15");
+    ).toHaveText(
+        "Görüldü · Ece Yılmaz (Bu sürümü kaydeden) · 5 Ocak 2027, 09:15",
+    );
 
     const resolvedUnackedCard = page.locator("#outage-105");
     await expect(resolvedUnackedCard).toBeVisible();
@@ -825,6 +895,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
         revision_acknowledged: 2,
         acknowledged_at: "2027-01-05T07:24:00Z", // 10:24 Istanbul
         acknowledged_by: { name: "Ada Test" },
+        is_revision_author: id === 78,
         estimated_impact_mwh: 4.5,
     });
 
@@ -845,6 +916,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
                                   revision_acknowledged: 2,
                                   acknowledged_by: { name: "Ada Test" },
                                   acknowledged_at: "2027-01-05T07:24:00Z",
+                                  is_revision_author: false,
                               }
                             : null,
                     }),
@@ -860,6 +932,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
                                   revision_acknowledged: 2,
                                   acknowledged_by: { name: "Ada Test" },
                                   acknowledged_at: "2027-01-05T07:24:00Z",
+                                  is_revision_author: true,
                               }
                             : null,
                     }),
@@ -932,7 +1005,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
                         : "pending",
                     acknowledgement_status_label: isAcked
                         ? "Görüldü"
-                        : "Henüz görülmedi",
+                        : "Henüz kimse ‘Gördüm’ demedi",
                 },
             });
         },
@@ -962,7 +1035,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
     const card77 = page.locator("#outage-77");
     await expect(
         card77.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
     await page
         .locator('button[data-opens="receipt"][data-outage="77"]')
         .click();
@@ -978,17 +1051,18 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
     await expect(banner77).toContainText("Görüldü");
     await expect(banner77).not.toContainText("Masa gördü");
     await expect(banner77).toContainText("Ada Test");
+    await expect(banner77).not.toContainText("Bu sürümü kaydeden");
     await sheet77.getByRole("button", { name: "Kapat" }).click();
     await expect.poll(() => listRequests).toBeGreaterThan(beforeUncertain);
     await expect(
         card77.locator('[data-outage-receipt-status="acknowledged"]'),
-    ).toHaveText("Görüldü · Ada Test · 10:24");
+    ).toHaveText("Görüldü · Ada Test · 5 Ocak 2027, 10:24");
 
-    // 2. Normal 200 POST on #78 updates card #78 and triggers workspace cache invalidation.
+    // 2. Normal 200 POST on #78 (author's own receipt) marks "Bu sürümü kaydeden" in sheet and card.
     const card78 = page.locator("#outage-78");
     await expect(
         card78.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
     await page
         .locator('button[data-opens="receipt"][data-outage="78"]')
         .click();
@@ -998,12 +1072,14 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
     await sheet78.getByRole("button", { name: "Gördüm", exact: true }).click();
     await expect(
         sheet78.locator('[data-ack-status="acknowledged"]'),
-    ).toContainText("Ada Test");
+    ).toContainText("Ada Test (Bu sürümü kaydeden)");
     await sheet78.getByRole("button", { name: "Kapat" }).click();
     await expect.poll(() => listRequests).toBeGreaterThan(beforeNormal);
     await expect(
         card78.locator('[data-outage-receipt-status="acknowledged"]'),
-    ).toHaveText("Görüldü · Ada Test · 10:24");
+    ).toHaveText(
+        "Görüldü · Ada Test (Bu sürümü kaydeden) · 5 Ocak 2027, 10:24",
+    );
 
     // 3. Return to the preloaded Portfolio via in-app sidebar navigation (NOT page.goto) -> strip is gone!
     await page
@@ -1214,7 +1290,7 @@ test("support pending handoff stays read-only even with editing enabled", async 
                     incident_id: 91,
                     revision: 1,
                     acknowledgement_status: "pending",
-                    acknowledgement_status_label: "Henüz görülmedi",
+                    acknowledgement_status_label: "Henüz kimse ‘Gördüm’ demedi",
                 },
             }),
     );
@@ -1227,7 +1303,7 @@ test("support pending handoff stays read-only even with editing enabled", async 
     const card = page.locator("#outage-91");
     await expect(
         card.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
 
     await page
         .locator('button[data-opens="receipt"][data-outage="91"]')
@@ -1239,4 +1315,706 @@ test("support pending handoff stays read-only even with editing enabled", async 
         sheet.getByRole("button", { name: "Gördüm", exact: true }),
     ).toHaveCount(0);
     expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("outage receipt sheet marks revision author in EN/TR, carries author marker into share text, and exports long-name PNG without clipping", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        let copied = "";
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: (text: string) => {
+                    copied = text;
+                    return Promise.resolve();
+                },
+                readText: () => Promise.resolve(copied),
+            },
+        });
+        const calls: Array<{
+            text: string;
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            textWidth: number;
+        }> = [];
+        const origFillText = Reflect.get<CanvasRenderingContext2D, "fillText">(
+            CanvasRenderingContext2D.prototype,
+            "fillText",
+        );
+        CanvasRenderingContext2D.prototype.fillText = function (
+            text: string,
+            x: number,
+            y: number,
+            maxWidth?: number,
+        ) {
+            calls.push({
+                text,
+                x,
+                y,
+                width: this.canvas.width,
+                height: this.canvas.height,
+                textWidth: this.measureText(text).width,
+            });
+            return origFillText.call(this, text, x, y, maxWidth);
+        };
+        (
+            window as unknown as {
+                __drawnCardCalls: typeof calls;
+            }
+        ).__drawnCardCalls = calls;
+    });
+
+    await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
+    const longAuthor =
+        "very.long.operations.dispatcher.and.shift.supervisor@solar-portfolio-example-trading.test";
+    await page.route("**/api/**/plants/*/outages/", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([
+                    makeOutageRow({
+                        id: 201,
+                        revision: 1,
+                        title: "Pending transformer check",
+                        acknowledgement_status: "pending",
+                        acknowledgement: null,
+                    }),
+                    makeOutageRow({
+                        id: 202,
+                        revision: 2,
+                        title: "Author-confirmed outage",
+                        acknowledgement_status: "acknowledged",
+                        acknowledgement: {
+                            revision_acknowledged: 2,
+                            acknowledged_by: { name: longAuthor },
+                            acknowledged_at: "2027-01-05T07:24:00Z",
+                            is_revision_author: true,
+                        },
+                    }),
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        }),
+    );
+    await page.route(
+        "**/api/**/plants/*/outages/202/acknowledgements/**",
+        (route) =>
+            route.fulfill({
+                json: {
+                    ...paged([
+                        {
+                            incident_id: 202,
+                            revision_acknowledged: 2,
+                            acknowledged_at: "2027-01-05T07:24:00Z",
+                            acknowledged_by: { name: longAuthor },
+                            is_revision_author: true,
+                            estimated_impact_mwh: 8.2,
+                            kind: "inverter",
+                            title: "Author-confirmed outage",
+                            notes: "",
+                            effect: "plant_stopped",
+                            starts_at: "2027-01-05T07:00:00Z",
+                            ends_at: "2027-01-05T11:00:00Z",
+                            planned: false,
+                            stations_out: [],
+                            available_dc_mw: null,
+                            grid_limit_mw: null,
+                        },
+                    ]),
+                    incident_id: 202,
+                    revision: 2,
+                    acknowledgement_status: "acknowledged",
+                    acknowledgement_status_label: "Seen",
+                },
+            }),
+    );
+
+    await page.goto(`${plantPath}/outages/`);
+    await expect(
+        page
+            .locator("#outage-201")
+            .locator('[data-outage-receipt-status="pending"]'),
+    ).toHaveText("No one has marked this seen yet");
+    await expect(
+        page
+            .locator("#outage-202")
+            .locator('[data-outage-receipt-status="acknowledged"]'),
+    ).toContainText(`${longAuthor} (Recorded this revision)`);
+
+    await page
+        .locator('button[data-opens="receipt"][data-outage="202"]')
+        .click();
+    const sheet = page.locator('dialog[data-outage-receipt-sheet="202"]');
+    await expect(sheet).toBeVisible();
+    await expect(
+        sheet.locator('[data-ack-status="acknowledged"]'),
+    ).toContainText(`${longAuthor} (Recorded this revision)`);
+
+    await sheet.getByRole("button", { name: "Copy handoff text" }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain(`${longAuthor} (Recorded this revision)`);
+    expect(copied).toContain("Confirming receipt does not file KGÜP or DBP.");
+
+    const downloadPromise = page.waitForEvent("download");
+    await sheet.getByRole("button", { name: "Summary PNG" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/\.png$/);
+    const pngPath = await download.path();
+    expect(pngPath).toBeTruthy();
+
+    const drawn = await page.evaluate(
+        () =>
+            (
+                window as unknown as {
+                    __drawnCardCalls: Array<{
+                        text: string;
+                        x: number;
+                        y: number;
+                        width: number;
+                        height: number;
+                        textWidth: number;
+                    }>;
+                }
+            ).__drawnCardCalls,
+    );
+    const joined = drawn.map((entry) => entry.text).join(" ");
+    const compact = joined.replace(/\s+/g, "");
+    expect(compact).toContain(longAuthor);
+    expect(joined).toContain("(Recorded this revision)");
+    expect(joined).toContain("10:24");
+    expect(joined).toContain("Confirming receipt does not file KGÜP or DBP.");
+    expect(joined).not.toContain("…");
+    for (const call of drawn) {
+        expect(call.y).toBeGreaterThan(0);
+        expect(call.y).toBeLessThan(call.height);
+        expect(call.x + call.textWidth).toBeLessThanOrEqual(call.width - 36);
+    }
+});
+
+test("failed outage receipt refresh keeps sharing blocked and offers one refresh until verified", async ({
+    page,
+}) => {
+    await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
+    const outageRow = makeOutageRow({
+        id: 205,
+        revision: 1,
+        title: "Grid feeder trip",
+        acknowledgement_status: "pending",
+        acknowledgement: null,
+    });
+    let historyMode: "pending" | "fail" | "acked" = "pending";
+    await page.route("**/api/**/plants/*/outages/", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([outageRow]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        }),
+    );
+    await page.route(
+        "**/api/**/plants/*/outages/205/acknowledgements/**",
+        (route) => {
+            if (historyMode === "fail") {
+                return route.fulfill({
+                    status: 503,
+                    json: { message: "Temporary outage service error" },
+                });
+            }
+            if (historyMode === "acked") {
+                return route.fulfill({
+                    json: {
+                        ...paged([
+                            {
+                                incident_id: 205,
+                                revision_acknowledged: 1,
+                                acknowledged_at: "2027-01-05T08:00:00Z",
+                                acknowledged_by: { name: "Deniz Kaya" },
+                                is_revision_author: false,
+                                estimated_impact_mwh: 4.5,
+                                kind: "inverter",
+                                title: "Grid feeder trip",
+                                notes: "",
+                                effect: "plant_stopped",
+                                starts_at: "2027-01-05T07:00:00Z",
+                                ends_at: null,
+                                planned: false,
+                                stations_out: [],
+                                available_dc_mw: null,
+                                grid_limit_mw: null,
+                            },
+                        ]),
+                        incident_id: 205,
+                        revision: 1,
+                        acknowledgement_status: "acknowledged",
+                        acknowledgement_status_label: "Seen",
+                    },
+                });
+            }
+            return route.fulfill({
+                json: {
+                    ...paged([]),
+                    incident_id: 205,
+                    revision: 1,
+                    acknowledgement_status: "pending",
+                    acknowledgement_status_label:
+                        "No one has marked this seen yet",
+                },
+            });
+        },
+    );
+    await page.route("**/api/**/plants/*/outages/205/acknowledge/", (route) => {
+        historyMode = "fail";
+        return route.abort("failed");
+    });
+
+    await page.goto(`${plantPath}/outages/`);
+    await page
+        .locator('button[data-opens="receipt"][data-outage="205"]')
+        .click();
+    const sheet = page.locator('dialog[data-outage-receipt-sheet="205"]');
+    await expect(sheet).toBeVisible();
+
+    const copyBtn = sheet.getByRole("button", { name: "Copy handoff text" });
+    const pngBtn = sheet.getByRole("button", { name: "Summary PNG" });
+    await expect(copyBtn).toBeEnabled();
+
+    // Mark seen drops mid-flight and automatic follow-up refresh also fails.
+    await sheet.getByRole("button", { name: "Seen", exact: true }).click();
+    await expect(copyBtn).toBeDisabled();
+    await expect(pngBtn).toBeDisabled();
+    await expect(sheet.locator('[data-ack-status="pending"]')).toHaveCount(0);
+
+    // Clicking Refresh list while backend still fails MUST keep sharing blocked and show failure + retry.
+    await sheet.getByRole("button", { name: "Refresh list" }).click();
+    await expect(copyBtn).toBeDisabled();
+    await expect(pngBtn).toBeDisabled();
+    await expect(sheet.locator('[data-ack-status="pending"]')).toHaveCount(0);
+    await expect(sheet.getByRole("alert")).toHaveCount(1);
+    await expect(sheet.getByRole("alert")).toContainText(
+        "Could not confirm whether the receipt was saved. Refresh to check.",
+    );
+
+    // Once the refresh succeeds with the recorded acknowledgement, sheet confirms it and unlocks sharing.
+    historyMode = "acked";
+    await sheet.getByRole("button", { name: "Refresh list" }).click();
+    await expect(
+        sheet.locator('[data-ack-status="acknowledged"]'),
+    ).toContainText("Deniz Kaya");
+    await expect(copyBtn).toBeEnabled();
+    await expect(pngBtn).toBeEnabled();
+});
+
+// One plant's outages behind a server whose list, receipt read and confirmation a test can slow down, fail or change.
+async function receiptDesk(
+    page: Page,
+    ids: number[],
+    clockMode: "fixed" | "install" = "fixed",
+) {
+    await setupPortfolioWorkspace(page, {
+        language: "en",
+        role: "admin",
+        clockMode,
+    });
+    const server = {
+        revision: 1,
+        read: "pending" as "pending" | "acknowledged" | "fail" | "refuse",
+        reads: 0,
+        list: "pending" as "pending" | "acknowledged" | "fail",
+        confirm: (route: Route) => route.abort("failed"),
+        release: () => {},
+        held: null as Promise<void> | null,
+        hold() {
+            server.held = new Promise<void>((resolve) => {
+                server.release = () => {
+                    server.held = null;
+                    resolve();
+                };
+            });
+        },
+    };
+    const receipt = () => ({
+        revision_acknowledged: server.revision,
+        acknowledged_at: "2027-01-05T08:00:00Z", // 11:00 Istanbul
+        acknowledged_by: { name: "Deniz Kaya" },
+        is_revision_author: false,
+    });
+    await page.route("**/api/**/plants/*/outages/", (route) =>
+        server.list === "fail"
+            ? route.fulfill({ status: 503, json: { message: "Down" } })
+            : route.fulfill({
+                  json: answer("IncidentPage", {
+                      ...paged(
+                          ids.map((id) =>
+                              makeOutageRow({
+                                  id,
+                                  revision: server.revision,
+                                  title: `Trip ${id}`,
+                                  acknowledgement_status:
+                                      server.list === "fail"
+                                          ? "pending"
+                                          : server.list,
+                                  acknowledgement:
+                                      server.list === "acknowledged"
+                                          ? receipt()
+                                          : null,
+                              }),
+                          ),
+                      ),
+                      can_propose: false,
+                      proposal_unavailable_reason: "admin_edits_directly",
+                  }),
+              }),
+    );
+    await page.route(
+        "**/api/**/plants/*/outages/*/acknowledgements/**",
+        async (route) => {
+            server.reads += 1;
+            await server.held;
+            if (server.read === "fail" || server.read === "refuse")
+                return route.fulfill({
+                    status: server.read === "fail" ? 503 : 403,
+                    json: errorBody(
+                        "permission_denied",
+                        "You no longer have access.",
+                    ),
+                });
+            const id = Number(
+                /\/outages\/(\d+)\//.exec(route.request().url())![1],
+            );
+            const seen = server.read === "acknowledged";
+            return route.fulfill({
+                json: {
+                    ...paged(
+                        seen
+                            ? [
+                                  {
+                                      ...receipt(),
+                                      incident_id: id,
+                                      estimated_impact_mwh: 4.5,
+                                      kind: "inverter",
+                                      title: `Trip ${id}`,
+                                      notes: "",
+                                      effect: "plant_stopped",
+                                      starts_at: "2027-01-05T07:00:00Z",
+                                      ends_at: null,
+                                      planned: false,
+                                      stations_out: [],
+                                      available_dc_mw: null,
+                                      grid_limit_mw: null,
+                                  },
+                              ]
+                            : [],
+                    ),
+                    incident_id: id,
+                    revision: server.revision,
+                    acknowledgement_status: server.read,
+                    acknowledgement_status_label: seen
+                        ? "Seen"
+                        : "No one has marked this seen yet",
+                },
+            });
+        },
+    );
+    await page.route("**/api/**/plants/*/outages/*/acknowledge/", (route) =>
+        server.confirm(route),
+    );
+
+    const open = async (id: number) => {
+        await page
+            .locator(`button[data-opens="receipt"][data-outage="${id}"]`)
+            .click();
+        const sheet = page.locator(`dialog[data-outage-receipt-sheet="${id}"]`);
+        await expect(sheet).toBeVisible();
+        const shares = ["Copy handoff text", "Summary PNG"];
+        return {
+            sheet,
+            copy: sheet.getByRole("button", { name: "Copy handoff text" }),
+            seen: sheet.locator('[data-ack-status="acknowledged"]'),
+            refresh: sheet.getByRole("button", { name: "Refresh list" }),
+            markSeen: () =>
+                sheet
+                    .getByRole("button", { name: "Seen", exact: true })
+                    .click(),
+            close: async () => {
+                await sheet.getByRole("button", { name: "Close" }).click();
+                await expect(sheet).toHaveCount(0);
+            },
+            canShare: async () => {
+                for (const name of shares)
+                    await expect(
+                        sheet.getByRole("button", { name }),
+                    ).toBeEnabled();
+            },
+            claimsNothing: async () => {
+                await expect(sheet).not.toContainText(
+                    "No one has marked this seen yet",
+                );
+                for (const name of shares)
+                    await expect(
+                        sheet.getByRole("button", { name, disabled: false }),
+                    ).toHaveCount(0);
+            },
+        };
+    };
+    return { server, open };
+}
+
+test("a reopened outage receipt claims and shares nothing until its own read answers", async ({
+    page,
+    context,
+}) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const { server, open } = await receiptDesk(page, [206, 207, 208]);
+    await page.goto(`${plantPath}/outages/`);
+
+    // The server stored the receipt, its answer was lost and the read after it is slow.
+    let receipt = await open(206);
+    await receipt.canShare();
+    server.confirm = (route) => {
+        server.read = "acknowledged";
+        server.hold();
+        return route.abort("failed");
+    };
+    await receipt.markSeen();
+    await expect(
+        receipt.sheet.getByText(
+            "Could not confirm whether the receipt was saved. Refresh to check.",
+        ),
+    ).toBeVisible();
+    await receipt.claimsNothing();
+    await receipt.close();
+    receipt = await open(206);
+    await receipt.claimsNothing();
+    server.release();
+    await expect(receipt.seen).toContainText("Deniz Kaya · 5 Jan 2027, 11:00");
+    await receipt.canShare();
+    await receipt.close();
+
+    // The receipt never arrived and every read fails until the connection is back.
+    server.read = "pending";
+    receipt = await open(207);
+    await receipt.canShare();
+    server.confirm = (route) => {
+        server.read = "fail";
+        return route.abort("failed");
+    };
+    await receipt.markSeen();
+    await expect(receipt.refresh).toBeEnabled();
+    await receipt.claimsNothing();
+    await receipt.close();
+    receipt = await open(207);
+    const again = receipt.sheet.getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    await receipt.claimsNothing();
+    const failed = server.reads;
+    await again.click();
+    await expect.poll(() => server.reads).toBeGreaterThan(failed);
+    await expect(again).toBeEnabled();
+    await receipt.claimsNothing();
+    server.read = "pending";
+    await again.click();
+    await receipt.canShare();
+    await receipt.copy.click();
+    await expect(
+        receipt.sheet.getByRole("button", { name: "Copied" }),
+    ).toBeEnabled();
+    await expect(receipt.sheet.getByRole("alert")).toHaveCount(0);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+        "Receipt status: No one has marked this seen yet",
+    );
+    await receipt.close();
+
+    // A colleague marked it seen between two openings.
+    receipt = await open(208);
+    await receipt.canShare();
+    await receipt.close();
+    server.read = "acknowledged";
+    server.hold();
+    receipt = await open(208);
+    await receipt.claimsNothing();
+    server.release();
+    await expect(receipt.seen).toContainText("Deniz Kaya");
+    await receipt.canShare();
+});
+
+test("a changed outage keeps its refresh button until the new revision is here", async ({
+    page,
+}) => {
+    const { server, open } = await receiptDesk(page, [209], "install");
+    await page.goto(`${plantPath}/outages/`);
+    const receipt = await open(209);
+    await receipt.canShare();
+
+    // Refused as changed while the list cannot be read: the receipts alone answer for the new revision.
+    server.confirm = (route) => {
+        server.revision = 2;
+        server.list = "fail";
+        return route.fulfill({
+            status: 409,
+            json: errorBody(
+                "incident_revision_changed",
+                "Outage changed since you opened it.",
+            ),
+        });
+    };
+    await receipt.markSeen();
+    await expect(receipt.refresh).toBeVisible();
+    const before = server.reads;
+    await receipt.refresh.click();
+    await expect.poll(() => server.reads).toBeGreaterThan(before);
+    await expect(receipt.refresh).toBeEnabled();
+    await expect(receipt.sheet.getByRole("alert")).toHaveCount(1);
+    await receipt.claimsNothing();
+    server.list = "pending";
+    await receipt.refresh.click();
+    await expect(receipt.sheet).toContainText("v2");
+    await receipt.canShare();
+    await expect(receipt.refresh).toHaveCount(0);
+
+    // The same change noticed by the regular read of an open sheet.
+    server.revision = 3;
+    server.list = "fail";
+    await page.clock.runFor(30_000);
+    await expect(receipt.refresh).toBeEnabled();
+    await receipt.claimsNothing();
+    server.list = "pending";
+    await receipt.refresh.click();
+    await expect(receipt.sheet).toContainText("v3");
+    await receipt.canShare();
+});
+
+test("a receipt the outage already carries silences an older read that knew of none", async ({
+    page,
+}) => {
+    const { server, open } = await receiptDesk(page, [210], "install");
+    await page.goto(`${plantPath}/outages/`);
+    const receipt = await open(210);
+    await receipt.canShare();
+
+    // Back on this tab, the list answers before the receipts do.
+    server.list = "acknowledged";
+    server.read = "acknowledged";
+    server.hold();
+    await page.clock.runFor(3_000);
+    await page.evaluate(() =>
+        window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(
+        page.locator('#outage-210 [data-outage-receipt-status="acknowledged"]'),
+    ).toContainText("Deniz Kaya");
+    await receipt.claimsNothing();
+    server.release();
+    await expect(receipt.seen).toContainText("Deniz Kaya");
+    await receipt.canShare();
+});
+
+test("a refusal after a settled lost answer is shown as the refusal", async ({
+    page,
+}) => {
+    const { server, open } = await receiptDesk(page, [211], "install");
+    await page.goto(`${plantPath}/outages/`);
+    const receipt = await open(211);
+    await receipt.canShare();
+    await receipt.markSeen();
+    await receipt.canShare();
+    await expect(receipt.sheet.getByRole("alert")).toHaveCount(0);
+
+    server.read = "refuse";
+    await page.clock.runFor(30_000);
+    await expect(receipt.sheet.getByRole("alert")).toContainText(
+        "You no longer have access.",
+    );
+    await expect(receipt.sheet).not.toContainText(
+        "Could not confirm whether the receipt was saved.",
+    );
+    await receipt.claimsNothing();
+});
+
+for (const refused of ["a later read", "a 403 press", "a 404 press"] as const)
+    test(`an outage refused by ${refused} leaves only the refusal on its receipt sheet`, async ({
+        page,
+    }) => {
+        const { server, open } = await receiptDesk(page, [213], "install");
+        await page.goto(`${plantPath}/outages/`);
+        const receipt = await open(213);
+        await receipt.canShare();
+        const byRead = refused === "a later read";
+        server.confirm = (route) => {
+            if (!byRead) server.read = "refuse";
+            return byRead
+                ? route.fulfill({
+                      json: {
+                          incident_id: 213,
+                          revision_acknowledged: 1,
+                          acknowledged_at: "2027-01-05T08:00:00Z",
+                          acknowledged_by: { name: "Deniz Kaya" },
+                          is_revision_author: false,
+                          estimated_impact_mwh: 4.5,
+                      },
+                  })
+                : route.fulfill({
+                      status: refused === "a 403 press" ? 403 : 404,
+                      json: errorBody("permission_denied", "Refused press."),
+                  });
+        };
+        await receipt.markSeen();
+        if (byRead) {
+            await expect(receipt.seen).toBeVisible();
+            await receipt.canShare();
+            server.read = "refuse";
+            await page.clock.runFor(30_000);
+        }
+        await expect(receipt.sheet.getByRole("alert")).toHaveText(
+            /^You no longer have access\./,
+        );
+        await expect(receipt.sheet).not.toContainText("Record revision");
+        await expect(
+            receipt.sheet.getByRole("button", { name: "Seen", exact: true }),
+        ).toHaveCount(0);
+        await receipt.claimsNothing();
+    });
+
+test("a confirmation answered after its sheet is gone starts no receipt read", async ({
+    page,
+}) => {
+    const { server, open } = await receiptDesk(page, [212]);
+    await page.goto(`${plantPath}/`);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    const receipt = await open(212);
+    await receipt.canShare();
+    let answered: () => void = () => {};
+    const sent = new Promise<void>((resolve) => {
+        server.confirm = async (route) => {
+            resolve();
+            await new Promise<void>((done) => {
+                answered = done;
+            });
+            return route.fulfill({
+                json: {
+                    incident_id: 212,
+                    revision_acknowledged: 1,
+                    acknowledged_at: "2027-01-05T08:00:00Z",
+                    acknowledged_by: { name: "Deniz Kaya" },
+                    is_revision_author: false,
+                    estimated_impact_mwh: 4.5,
+                },
+            });
+        };
+    });
+    await receipt.markSeen();
+    await sent;
+    const reads = server.reads;
+    await page.goBack();
+    await expect(receipt.sheet).toHaveCount(0);
+    const done = page.waitForResponse("**/acknowledge/");
+    const refreshed = page.waitForRequest("**/api/tenants/1/sites/");
+    answered();
+    await done;
+    await refreshed;
+    await page.waitForTimeout(500);
+    expect(server.reads).toBe(reads);
 });

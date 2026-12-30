@@ -19,7 +19,7 @@ from pyracast.regions.models import active_region
 
 
 class AcknowledgementStatus(models.TextChoices):
-    PENDING = "pending", _("Not seen yet")
+    PENDING = "pending", _("No one has marked this seen yet")
     ACKNOWLEDGED = "acknowledged", _("Seen")
     STALE = "stale", _("Changed since seen")
 
@@ -60,6 +60,10 @@ class OutageAcknowledgementSummary:
 class AcknowledgementHistoryEntry:
     acknowledgement: IncidentAcknowledgement
     evidence: IncidentEvidence
+
+
+def is_revision_author(ack: IncidentAcknowledgement) -> bool:
+    return ack.revision.actor_id is not None and ack.revision.actor_id == ack.acknowledged_by_id
 
 
 def acknowledgement_status_for(

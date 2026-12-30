@@ -218,8 +218,8 @@
         "other_basis_interval": "{basis}, {interval}: {value}",
         "save_implausible": "Yine de kaydet",
         "edit_interval": "{interval} aralığını düzenle",
-        "edit_energy": "{interval} aralığında gerçekleşen üretim ({unit})",
-        "edit_energy_basis": "{interval} aralığında gerçekleşen üretim ({unit}) — {basis}",
+        "edit_energy": "{day} · {interval} · Üretim ({unit})",
+        "edit_energy_basis": "{day} · {interval} · Üretim ({unit}) — {basis}",
         "save": "Kaydet",
         "saving": "Kaydediliyor…",
         "cancel": "Vazgeç",
@@ -326,10 +326,14 @@
             "both": "Işık ve panel sıcaklığı ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}."
         },
         "edge": "Her satırdaki saat neyi gösteriyor?",
+        "edge_example_question": "Dosyadaki {raw}{reading} hangi aralığı gösteriyor?",
+        "edge_selected": "Seçili",
+        "edge_closer": "Gün ışığına daha yakın",
+        "daylight_offset": "Gün ışığı farkı{periods, select, none {} other { ({periods})}}: {offset} dakika.",
         "start": "Aralığın başını",
         "end": "Aralığın sonunu",
         "unit": "Üretim değerlerinin birimi nedir?",
-        "sun_offset_warning": "Üretim saatleri {periods, select, none {} other {({periods}) }}yerel gün ışığından {minutes} dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin.",
+        "sun_offset_warning": "Üretim saatleri {periods, select, none {} other {({periods}) }}yerel gün ışığından {offset} dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin.",
         "timestamp_edge_sun_mismatch": "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin.",
         "formula_column": "Saat veya üretim sütunu formül içeriyor. Excel'de sütunu kopyalayıp aynı yere değer olarak yapıştırın ve dosyayı yeniden yükleyin.",
         "no_unit_fits": "Değerler kW, MW, kWh veya MWh birimlerinin hiçbirinde bu santralin kurulu gücüyle uyuşmuyor. Dosyayı ve kurulu gücü kontrol edin.",
@@ -410,9 +414,10 @@
         "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat 31.12.2026 13:00 biçiminde olmalı.",
         "sunrise": {
             "title": "Gün ışığı kontrolü",
-            "ok": "Gün ışığına uyuyor ({rise}–{set}).",
-            "flip": "Üretim gün ışığı dışında ({rise}–{set}). Diğer saat seçeneğini deneyin.",
-            "shift": "Üretim gün ışığı dışında ({rise}–{set}). Dosyanın saatini kontrol edin."
+            "ok": "Bu günün üretimi gün ışığına uyuyor.",
+            "outside": "Bu günün üretimi gün ışığı saatleri dışına taşıyor.",
+            "flip": "Bu günün üretimi gün ışığı saatleri dışına taşıyor. Diğer saat seçeneği gün ışığına daha iyi uyuyor.",
+            "shift": "Bu günün üretimi gün ışığı saatleri dışına taşıyor. Dosyanın saatini kontrol edin."
         }
     },
     "DataSource": {
