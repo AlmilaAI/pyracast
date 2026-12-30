@@ -81,8 +81,6 @@ export function planState(
     return { open: true, step: "update", close } as const;
 }
 
-export const midCountry = 35;
-
 export function firstOpen(
     hours: readonly number[],
     state: (hour: number) => { open: boolean },

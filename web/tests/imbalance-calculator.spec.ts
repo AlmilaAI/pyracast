@@ -720,7 +720,6 @@ const year = (page: Page, name: string) =>
 const texts = (page: Page) =>
     form(page).getByRole("table", { name: /İki resmî metin/ });
 const ptfField = (page: Page) => field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
-const smfField = (page: Page) => field(page, "Sistem fiyatı (SMF, TL/MWh)");
 
 async function openAt(page: Page, instant: string, hash = "") {
     await page.clock.setFixedTime(new Date(instant));
@@ -807,7 +806,7 @@ test("the two 2027 texts stand side by side only where their money differs", asy
     ).toHaveAttribute("href", /20251229-1\.htm$/);
     await expect(
         texts(page).getByRole("link", { name: "Eşiksiz" }),
-    ).toHaveAttribute("href", /mevzuat\.gov\.tr/);
+    ).toHaveAttribute("href", /20250121-3\.htm$/);
     await expect(year(page, "2027")).toContainText(/eşikli .*eşiksiz /);
     await expect(year(page, "2026")).not.toContainText("eşik");
 
@@ -1095,6 +1094,32 @@ test("the comparison names no sale income for a net draw and the group's own sta
     await expect(compare(page).locator("..")).toContainText(
         /Grup sorumlusunun bildiriminde grup sınırı dışındaki 2,35\sMWh için .* alacak yer alır\./,
     );
+});
+
+test("imbalance desktop bill reserves visible space on both sides of the plus in #tutar", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(guide.path);
+    await expect(loss(page)).toHaveText(lira("1.884"));
+    await expect(page.locator("#tutar")).toContainText("192");
+    await expect(total(page)).toHaveText(lira("2.076"));
+    const spacing = await page.locator("#tutar").evaluate((bill) => {
+        const items = [...bill.children] as HTMLElement[];
+        const lossOut = items[0]!
+            .querySelector("output")!
+            .getBoundingClientRect();
+        const kupstOut = items[1]!
+            .querySelector("output")!
+            .getBoundingClientRect();
+        return {
+            gap: kupstOut.left - lossOut.right,
+        };
+    });
+    expect(
+        spacing.gap,
+        "real gap between 1.884 TL and 192 TL around +",
+    ).toBeGreaterThanOrEqual(28);
 });
 
 test("January prices distinguish an ambiguous shortage from balanced settlement", async ({

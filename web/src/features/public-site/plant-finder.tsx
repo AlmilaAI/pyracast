@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { rememberChosenPlant, signUpPath } from "@/lib/sign-up-path";
+import {
+    clearChosenPlant,
+    rememberChosenPlant,
+    signUpPath,
+} from "@/lib/sign-up-path";
 import { matchPlants, type Plant } from "./match-plant";
 import type { PlantFinderCopy } from "./plant-finder-copy";
 import styles from "./plant-finder.module.css";
@@ -31,6 +35,7 @@ export function PlantFinder({
             ? matchPlants(directory.plants, query)
             : [];
     const visible = open && directory.status === "ready";
+    const listOpen = visible && matches.length > 0;
     const signUp = signUpPath(tr ? "tr" : "en");
     function load() {
         setOpen(true);
@@ -77,11 +82,11 @@ export function PlantFinder({
                             name={id}
                             type="text"
                             role="combobox"
-                            aria-expanded={visible}
+                            aria-expanded={listOpen}
                             aria-controls={id + "s"}
                             aria-autocomplete="list"
                             aria-activedescendant={
-                                visible && matches[active]
+                                listOpen && matches[active]
                                     ? id + "-" + active
                                     : undefined
                             }
@@ -138,6 +143,7 @@ export function PlantFinder({
                                 type="button"
                                 aria-label={copy.clear}
                                 onClick={() => {
+                                    clearChosenPlant();
                                     choose(null);
                                     setQuery("");
                                     setActive(-1);
@@ -149,41 +155,40 @@ export function PlantFinder({
                             </button>
                         )}
                     </div>
+                </div>
+                <small className={styles.note}>
+                    <a href={signUp} onClick={clearChosenPlant}>
+                        {copy.notListed}
+                    </a>
+                </small>
+                <p role="status" className={styles.sr}>
+                    {visible && `${matches.length} ${copy.countUnit}`}
+                </p>
+                <div className={styles.results} hidden={!listOpen}>
                     <div
-                        className={styles.results}
-                        hidden={
-                            !visible && !(open && directory.status === "failed")
-                        }
+                        role="listbox"
+                        id={id + "s"}
+                        aria-label={copy.label}
+                        tabIndex={-1}
                     >
-                        <div
-                            role="listbox"
-                            id={id + "s"}
-                            aria-label={copy.label}
-                            tabIndex={-1}
-                        >
-                            {visible &&
-                                matches.map((plant, index) => (
-                                    <button
-                                        type="button"
-                                        tabIndex={-1}
-                                        key={plant.eic}
-                                        role="option"
-                                        id={id + "-" + index}
-                                        aria-selected={index === active}
-                                        onMouseDown={(e) => e.preventDefault()}
-                                        onClick={() => pick(plant)}
-                                    >
-                                        <strong>{plant.name}</strong>
-                                        <small>
-                                            {plant.province} · {plant.eic}
-                                        </small>
-                                    </button>
-                                ))}
-                        </div>
-                        <p role="status" className={styles.sr}>
-                            {visible && `${matches.length} ${copy.countUnit}`}
-                        </p>
-                        <a href={signUp}>{copy.notListed}</a>
+                        {visible &&
+                            matches.map((plant, index) => (
+                                <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    key={plant.eic}
+                                    role="option"
+                                    id={id + "-" + index}
+                                    aria-selected={index === active}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => pick(plant)}
+                                >
+                                    <strong>{plant.name}</strong>
+                                    <small>
+                                        {plant.province} · {plant.eic}
+                                    </small>
+                                </button>
+                            ))}
                     </div>
                 </div>
             </div>
@@ -201,7 +206,6 @@ export function PlantFinder({
                     </a>
                 </div>
             )}
-            <small>{copy.trialNote}</small>
             <a className={styles.fallback} href={signUp}>
                 {copy.startTrial}
             </a>

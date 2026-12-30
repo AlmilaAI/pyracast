@@ -2,7 +2,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: end;
-    gap: var(--space-1) var(--space-4);
+    gap: var(--space-1) var(--space-9);
     margin-top: var(--space-2-5);
     font-variant-numeric: tabular-nums;
 }
@@ -16,7 +16,7 @@
 .bill > div + div::before {
     content: "+";
     position: absolute;
-    left: calc(-0.5 * var(--space-4));
+    left: calc(-0.5 * var(--space-9));
     bottom: 0.2em;
     translate: -50%;
     font-size: 1.15rem;

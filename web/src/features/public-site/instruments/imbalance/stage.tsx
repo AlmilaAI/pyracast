@@ -290,17 +290,18 @@ function RuleDays() {
     );
 }
 
+// The plain 2027 formula has no register row of its own: [IMB27] in docs/MARKET.md.
+const plainText =
+    "https://www.resmigazete.gov.tr/eskiler/2025/01/20250121-3.htm";
+
 // Both official readings, while they disagree on this hour's money.
 function Texts() {
-    const { book, view } = useCase();
+    const { view } = useCase();
     const { other, rules, loss, total, stale, settlement } = view;
     if (!other || stale) return null;
-    const plain = book["imbalance.formula"]!.find(
-        (row) => row.formula === "plain",
-    );
     const rows = [
-        { name: "Eşikli", source: rules.formula.source, loss, total },
-        { name: "Eşiksiz", source: plain?.source, ...other },
+        { name: "Eşikli", href: rules.formula.source.url, loss, total },
+        { name: "Eşiksiz", href: plainText, ...other },
     ];
     return (
         <table className={styles.texts}>
@@ -316,11 +317,7 @@ function Texts() {
                 {rows.map((row) => (
                     <tr key={row.name}>
                         <th scope="row">
-                            {row.source ? (
-                                <a href={row.source.url}>{row.name}</a>
-                            ) : (
-                                row.name
-                            )}
+                            <a href={row.href}>{row.name}</a>
                         </th>
                         <td>{amountOf(row.loss)}</td>
                         {!settlement.inGroup && <td>{amountOf(row.total)}</td>}
