@@ -393,7 +393,7 @@ def test_the_name_in_the_header_is_the_one_that_signed(
     )
     queue.send_outreach_mail(row.pk, LEAVES)
     (message,) = mailbox.sent
-    assert message.from_email.startswith("Deniz Örnek <")
+    assert message.from_email.startswith("Deniz Örnek - Pyracast <")
     assert "Deniz Örnek" in str(message.body)
 
 

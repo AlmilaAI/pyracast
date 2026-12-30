@@ -1448,6 +1448,11 @@ def test_console_views_and_management_command_end_to_end(
         assert "private" in resp["Cache-Control"]
         assert "no-store" in resp["Cache-Control"]
         assert resp["Content-Type"].startswith(ctype)
+        if fmt == "html":
+            body = resp.content.decode()
+            assert 'class="brand-mark"' in body
+            assert 'aria-hidden="true"' in body
+            assert "Georgia" not in body
 
     # POST trial in HTML, JSON, XLSX -> 200.
     for fmt in ("html", "json", "xlsx"):
