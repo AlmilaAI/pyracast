@@ -261,7 +261,7 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     page = reverse("admin:workspace_settings")
     text = client.get(page).content.decode()
     assert "The last weather came from the free access on 3 Dec 2026, 08:40." in text
-    assert "Morning forecast of 3 Dec 2026 · with that morning's weather: 1 of 1" in text
+    assert "First update on 3 Dec 2026 · with fresh weather: 1 of 1" in text
     assert "Check the payment or the key." in text
 
     morning.transport(lambda _: key_refusal(403))
@@ -275,7 +275,7 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     text = client.get(f"{page}?issue=weather_without_access").content.decode()
     assert "Paid and free weather access refused" in text
     assert "The last weather came from the free access on 3 Dec 2026, 08:40." in text
-    assert "Morning forecast of 4 Dec 2026 · with that morning's weather: 0 of 1" in text
+    assert "First update on 4 Dec 2026 · with fresh weather: 0 of 1" in text
     assert "partly or wholly with older weather: 1" in text
 
     morning.transport(_by_road(lambda _: key_refusal(401)))
@@ -296,7 +296,7 @@ def test_the_console_does_not_promise_new_weather_while_every_road_asks_to_wait(
     client, _ = verified_admin()
     page = reverse("admin:workspace_settings")
     morning.cycle(REFERENCE + TICK)
-    assert "with that morning's weather: 0 of 1 plants · no forecast: 1" in (
+    assert "with fresh weather: 0 of 1 plants · no forecast: 1" in (
         client.get(page).content.decode()
     )
     for at in WINDOW[1:]:
@@ -307,7 +307,7 @@ def test_the_console_does_not_promise_new_weather_while_every_road_asks_to_wait(
     assert "forecasts go on" not in client.get(reverse("admin:index")).content.decode()
     text = client.get(page).content.decode()
     assert "The last weather came" not in text
-    assert "with that morning's weather: 0 of 1 plants · partly or wholly with older" in text
+    assert "with fresh weather: 0 of 1 plants · partly or wholly with older" in text
     assert "Check the payment or the key." in text
 
 
@@ -317,7 +317,7 @@ def test_the_console_asks_for_nothing_on_a_good_morning(morning: Morning) -> Non
     client, _ = verified_admin()
     text = client.get(reverse("admin:workspace_settings")).content.decode()
     assert "The last weather came from the paid access on" in text
-    assert "with that morning's weather: 1 of 1 plants</p>" in text
+    assert "with fresh weather: 1 of 1 plants</p>" in text
     assert "Weather access: nothing to do." in text
 
 

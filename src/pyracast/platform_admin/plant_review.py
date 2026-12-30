@@ -917,8 +917,9 @@ def reset_test_data(request: HttpRequest, page: PlantPage) -> Notice | None:
             return messages.INFO, _("This plant was already emptied. Nothing more was deleted.")
         return messages.SUCCESS, _(
             "The plant is empty. A connected meter brings production back by itself; "
-            "otherwise upload the file. The next morning's forecast and email then come as "
-            "usual. For past days, use “Generation estimates for past days”."
+            "otherwise upload the file. Forecasts resume once there are enough readings. "
+            "The firm chooses the email time. "
+            "For past days, use “Generation estimates for past days”."
         )
 
     return _applied(form, run)

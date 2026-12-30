@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import cos, pi
 from uuid import uuid4
@@ -26,6 +26,7 @@ from pyracast.metering.models import (
     OfficialScheduleUnit,
 )
 from pyracast.metering.official_schedules import production_plant_code
+from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
 from pyracast.outreach.people import Firm
 from pyracast.plants.models import MeasurementBasis, MethodIssue, PlantConfiguration
 from tests.support.meter_periods import meter_source
@@ -89,12 +90,35 @@ class ComparedPlant:
     ) -> None:
         start, _ = local_day_bounds(day - timedelta(days=days_before), "Europe/Istanbul")
         at = start + timedelta(hours=clock.hour, minutes=clock.minute)
-        self.read.issue(
+        issue = self.read.issue(
             _offset(day),
             slot_at=at,
             issued_at=at,
             by_hour={hour: float(energy.get(hour, 0)) for hour in range(24)},
         )
+        published(issue)
+
+
+def published(issue: MethodIssue, finished: datetime | None = None) -> MethodSlotJob:
+    job, _ = MethodSlotJob.objects.get_or_create(
+        plant=issue.plant, slot_at=issue.reference_at, defaults={"available_at": issue.reference_at}
+    )
+    MethodCheck.objects.create(
+        job=job,
+        check_at=issue.issued_at,
+        started_at=issue.issued_at,
+        finished_at=finished or issue.issued_at,
+        runs=[],
+        issued=[
+            {
+                "label": issue.slot_at.astimezone(UTC).isoformat(),
+                "day": issue.target_date.isoformat(),
+            }
+        ],
+        late_days=[],
+        meter_day_complete=True,
+    )
+    return job
 
 
 def _offset(day: date) -> int:
