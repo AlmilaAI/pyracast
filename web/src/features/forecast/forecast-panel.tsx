@@ -274,6 +274,7 @@ export function ForecastPanel({
                     formatWhen={formatWhen}
                     timezone={timezone}
                     renewal={renewal}
+                    priceAwaited={forecast.price_awaited}
                 />
             )}
             <DayNotes

@@ -56,7 +56,6 @@ from pyracast.notifications.mail_changes import (
     changed_hours_line,
 )
 from pyracast.notifications.models import (
-    ForecastUpdateGate,
     NotificationDelivery,
     NotificationDeliveryStatus,
     PreparedMessageFormat,
@@ -99,7 +98,6 @@ from pyracast.notifications.report_data import (
 )
 from pyracast.notifications.report_notes import last_mail_text
 from pyracast.notifications.send_window import may_wait, next_check, overdue
-from pyracast.notifications.zero_price_question import question_for_update
 from pyracast.outreach.last_mail import LastMailLine, LastMailState, last_mail_line
 from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.display_units import DisplayUnits
@@ -884,8 +882,6 @@ def compose(
         context["today_provisional"] = True
     if record.old_day:
         context["old_production_day"] = record.old_day.isoformat()
-    if plant is not None and (question := question_for_update(delivery, plant, now)):
-        context["zero_price_hours"] = question.as_dict()
     context |= _last_mail_context(
         delivery,
         production.last_mail if production else limited_last_mail(delivery, None),
@@ -943,7 +939,6 @@ def _message_matches_live(
     return (
         delivery_matches_live(delivery, plant, now, outages_read=_outages_read(production))
         and (not _outages_read(production) or _outages_hold(delivery, plant, now))
-        and _question_holds(delivery, plant, now)
         and _last_mail_holds(delivery, production.last_mail if production else None)
     )
 
@@ -980,14 +975,6 @@ def _outages_hold(delivery: NotificationDelivery, plant: Plant | None, now: date
 def _outages_were_read(delivery: NotificationDelivery) -> bool:
     message = cast(Mapping[str, Any], delivery.prepared_message or {})
     return OUTAGES_UNCHECKED_SINCE not in (message.get("report_context") or {})
-
-
-def _question_holds(delivery: NotificationDelivery, plant: Plant | None, now: datetime) -> bool:
-    if plant is None or delivery.gate != ForecastUpdateGate.PLAN:
-        return True
-    frozen = cast(Mapping[str, Any], delivery.prepared_message or {}).get("report_context") or {}
-    question = question_for_update(delivery, plant, now)
-    return frozen.get("zero_price_hours") == (question and question.as_dict())
 
 
 def freeze_outdated(delivery: NotificationDelivery, now: datetime) -> bool:

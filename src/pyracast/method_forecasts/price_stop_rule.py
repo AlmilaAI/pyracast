@@ -6,7 +6,11 @@ from decimal import Decimal
 from enum import StrEnum
 from math import fsum, isfinite
 
+# Kept with every stop the rule expects; any change of the rule changes this name.
+RULE_VERSION = "price-stops-1"
 LAG = timedelta(days=2)
+# TL/MWh. No limit is learned from dearer hours, so none is ever above it.
+HIGHEST_LIMIT = 300
 
 
 class Pay(StrEnum):
@@ -112,7 +116,7 @@ class History:
             or row.day < self._first + LAG
             or not row.sun > 10
             or row.price is None
-            or not 0 <= row.price <= 300
+            or not 0 <= row.price <= HIGHEST_LIMIT
         ):
             return
         sample = Sample(row.day, row.price, Decimal(str(row.mwh)) <= _fraction(row.ac_mw))
@@ -227,25 +231,19 @@ def total(rows: Figure) -> float | None:
     return fsum(row.mwh for row in rows if row.mwh is not None)
 
 
+def is_called(
+    price: Decimal, sun: float, mode: Mode, decision: Decision, *, daylight: bool = False
+) -> bool:
+    """Whether the plant is expected to stand in an hour with this price and mid-hour sun."""
+    if decision.limit is None or price > decision.limit:
+        return False
+    return daylight if isinstance(mode, Limit) else sun > 10
+
+
 def adjust(
-    rows: Figure,
-    hour: int,
-    price: Decimal,
-    sun: float,
-    ac_mw: float,
-    mode: Mode,
-    decision: Decision,
-    *,
-    daylight: bool = False,
+    rows: Figure, hour: int, price: Decimal, ac_mw: float, mode: Mode
 ) -> tuple[Figure, Change | None]:
-    if (
-        decision.limit is None
-        or price > decision.limit
-        or not (sun > 10 if isinstance(mode, Auto) else daylight)
-        or not isfinite(ac_mw)
-        or ac_mw <= 0
-    ):
-        return rows, None
+    """A called hour of a forecast, set to zero where the forecast had output."""
     if any("unknown_outage_impact" in r.flags or "outage_update_pending" in r.flags for r in rows):
         return rows, None
     energy = total(rows)

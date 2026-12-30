@@ -1,9 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
-import dynamic from "next/dynamic";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Forecast, PlantScope } from "@/lib/api";
-import { sectionUnavailable } from "@/lib/on-demand";
 import { LossQuestions } from "../loss-questions";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
@@ -26,15 +24,6 @@ import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
 import styles from "./forecast-section.module.css";
-
-const ZeroPriceLine = dynamic(
-    () =>
-        import("../zero-price-line").then(
-            (module) => module.ZeroPriceLine,
-            sectionUnavailable,
-        ),
-    { loading: () => null },
-);
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
@@ -297,13 +286,6 @@ function ForecastWithLosses({
                             />
                         </div>
                         <StopNotice scope={scope} timezone={timezone} />
-                        {losses.data?.zero_price_hours && (
-                            <ZeroPriceLine
-                                zeroPrice={losses.data.zero_price_hours}
-                                scope={scope}
-                                timezone={timezone}
-                            />
-                        )}
                     </>
                 )
             }

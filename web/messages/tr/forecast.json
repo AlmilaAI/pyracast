@@ -1,6 +1,5 @@
 {
     "Forecast": {
-        "zeroPriceTomorrow": "Yarın {hours} saatlerinde fiyat sıfır; {energy} bekleniyor. Santral duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez.",
         "addPlannedOutage": "Planlı kesinti ekle",
         "calculated_afterwards": "Model tahmini",
         "dayTomorrow": "Yarın, {day}",
@@ -97,6 +96,8 @@
         "trialRefresh": "Tahmini yenile",
         "dayOutagesLabel": "Bu gündeki kesintiler",
         "dayOutageFull": "Santralin tamamı",
+        "priceAwaited": "PTF bekleniyor",
+        "dayOutageLowPrice": "Düşük fiyatta duruş",
         "dayOutageStations": "{numbers} numaralı {count, plural, one {istasyon} other {istasyonlar}}",
         "gridLimit": "Şebeke sınırı {power}",
         "noExport": "Veriş yok",

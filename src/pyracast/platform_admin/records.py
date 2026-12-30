@@ -566,6 +566,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ),
     ("POST", "regions/plants/outages"): gettext_lazy("Outage added"),
     ("PUT", "regions/plants/outages"): gettext_lazy("Outage updated"),
+    ("PUT", "regions/plants/outages/price-stops"): gettext_lazy("Stops at low prices switched"),
     ("POST", "regions/plants/outages/cancel"): gettext_lazy("Outage cancelled"),
     ("POST", "regions/plants/outages/resolve"): gettext_lazy("Outage ended"),
     ("POST", "regions/plants/outages/still-open"): gettext_lazy("Open loss confirmed as ongoing"),

@@ -298,9 +298,12 @@ def current_clock_pin(plant_id: OuterRef, now: datetime) -> Subquery:
         )
         # Match last_meter_day even on an issue with no exclusion pin.
         .alias(
-            readable=Least(
-                F("target_date") - timedelta(days=2),
-                TruncDate("reference_at", tzinfo=MARKET_ZONE) - timedelta(days=1),
+            readable=Case(
+                When(diagnostics__yesterday__used=True, then=F("target_date") - timedelta(days=1)),
+                default=Least(
+                    F("target_date") - timedelta(days=2),
+                    TruncDate("reference_at", tzinfo=MARKET_ZONE) - timedelta(days=1),
+                ),
             )
         )
         .order_by("-readable", "-slot_at", "-issued_at", "target_date", "-pk")

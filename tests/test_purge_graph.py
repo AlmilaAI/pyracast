@@ -172,6 +172,7 @@ FOREIGN_KEYS = {
     ("incidents.OutageCandidateEvidence", "candidate"): ORDERED,
     ("incidents.PlantIncident", "declared_configuration"): ORDERED,
     ("incidents.PlantIncident", "plant"): ORDERED,
+    ("incidents.PriceStopSetting", "plant"): ORDERED,
     ("metering.EpiasCollectionJob", "configuration"): ORDERED,
     ("metering.EpiasCollectionJob", "connection"): ORDERED,
     ("metering.EpiasCollectionJob", "plant"): ORDERED,
@@ -387,7 +388,8 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.incidents.models import OpenLossAnswer
+    from pyracast.incidents.models import OpenLossAnswer, PriceStopSetting
+    from pyracast.incidents.operations import set_price_stops
     from tests.support.filed_plans import record_for
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
@@ -444,6 +446,9 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     )
     record_for(plant, system.member)
     record_for(plant, system.member, revision=1)
+    set_price_stops(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, automatic=False
+    )
     revised_observation(system, plant, 2)
     holder = member(system, "holder@example.com")
     schedule = group(system, ["holder@example.com", "external@example.com"])
@@ -490,6 +495,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
     assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
     assert not KeptPast.objects.filter(plant_id=plant.pk).exists()
+    assert not PriceStopSetting.objects.filter(plant_id=plant.pk).exists()
     assert not MethodCheck.objects.filter(pk=check.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
     assert not type(unit).objects.filter(pk=unit.pk).exists()

@@ -23,7 +23,6 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.rendering import render_forecast_bodies
-from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.plants.models import Plant
 from tests.support.method_email import TODAY
 from tests.support.method_email import local_mail as local_mail
@@ -35,7 +34,6 @@ from tests.support.refused_tables import locked, revoked
 from tests.support.stop_questions import asked_stop
 from tests.support.updated_forecast_mail import CHANGE, DUE, Morning
 from tests.support.updated_forecast_mail import morning as morning
-from tests.support.zero_price import LUNCH_PAID, at, plan_stop, publish_forecast, publish_prices
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -283,40 +281,6 @@ def test_a_record_just_ended_deleted_or_changed_is_not_asked_about(
         assert "100.00 MWh" not in body
         assert "Data is missing for part of the day" in body
         assert message.attachments
-
-
-def test_the_zero_price_question_answered_after_composing_is_not_sent(morning: Morning) -> None:
-    m = morning
-    publish_forecast(m, PUBLISHED)
-    m.sent()
-    due = at("14:30")
-    publish_forecast(m, due - QUIET_PERIOD, 60)
-    publish_prices(LUNCH_PAID)
-    row = m.update(due - QUIET_PERIOD, "plan")
-    m.at(due)
-
-    composed: list[str] = []
-
-    def plan() -> None:
-        stored = Delivery.objects.get(pk=row.pk).prepared_message
-        assert stored is not None
-        composed.append(stored["body"])
-        plan_stop(m, "14:30", (9, 12), (13, 18))
-
-    with replying(lambda _: None) as sent:
-        OpeningBackend.action = plan
-        try:
-            assert not process_notification(row.pk, due)
-        finally:
-            OpeningBackend.action = None
-        assert sent == []
-        row.refresh_from_db()
-        m.at(row.available_at)
-        assert process_notification(row.pk, row.available_at)
-
-    assert "stop-hours" in composed[0]
-    (message,) = sent
-    assert "stop-hours" not in _body(message)
 
 
 def test_two_answers_in_a_row_leave_no_question(morning: Morning) -> None:

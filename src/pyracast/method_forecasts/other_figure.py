@@ -14,7 +14,7 @@ from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
 from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.incidents.models import PARTIAL_EFFECTS, OutageEffect
+from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentKind, OutageEffect
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.incident_forecasts import KnownOutages, counted_losses, issue_power_intervals
@@ -113,6 +113,7 @@ class DayOutage:
     stations_out: tuple[int, ...] = ()
     available_dc_mw: float | None = None
     grid_limit_mw: float | None = None
+    low_price: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -122,6 +123,7 @@ class DayOutage:
             "stations_out": list(self.stations_out),
             "available_dc_mw": self.available_dc_mw,
             **({"grid_limit_mw": self.grid_limit_mw} if self.grid_limit_mw is not None else {}),
+            **({"low_price": True} if self.low_price else {}),
         }
 
 
@@ -1043,7 +1045,12 @@ def day_outages(
     items: list[DayOutage] = []
     if scenario is not None and scenario.get("status") != "unknown_impact":
         items.extend(
-            DayOutage(OutageEffect.PLANT_STOPPED.value, stop.starts_at, stop.ends_at)
+            DayOutage(
+                OutageEffect.PLANT_STOPPED.value,
+                stop.starts_at,
+                stop.ends_at,
+                low_price=stop.kind == IncidentKind.PRICE,
+            )
             for stop in known.stops
             if stop.stops_plant and _covers(stop, day_start, day_end)
         )

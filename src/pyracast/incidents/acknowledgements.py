@@ -172,13 +172,15 @@ def workspace_outage_acknowledgements(
     scope: str,
     now: datetime,
 ) -> QuerySet[PlantIncident]:
-    """Active and upcoming outages across a workspace's active plants."""
+    """Active and upcoming outages across a workspace's active plants, without the stops that the
+    system enters for the price: nobody has to confirm those."""
     rows = (
         PlantIncident.objects.filter(
             Q(ends_at__isnull=True) | Q(ends_at__gt=now),
             active_region("plant__region__"),
             plant__region__tenant_id=tenant_id,
             cancelled_at__isnull=True,
+            automatic=False,
         )
         .select_related("plant", "plant__region")
         .order_by("starts_at", "id")

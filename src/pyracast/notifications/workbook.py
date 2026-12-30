@@ -65,10 +65,13 @@ def _notes(
     if report.details_to_check:
         notes.append(str(report.details_to_check.text))
     included = [shown for shown in figures if shown.outage == "included"]
-    if any(not shown.outage_planned for shown in included):
+    named = [shown for shown in included if not shown.price_stop]
+    if any(not shown.outage_planned for shown in named):
         notes.append(_("The Forecast column includes the recorded full outage."))
-    if any(shown.outage_planned for shown in included):
+    if any(shown.outage_planned for shown in named):
         notes.append(_("The Forecast column includes the planned full outage."))
+    if len(named) < len(included):
+        notes.append(_("The Forecast column includes the stop at low prices."))
     notes.extend(
         dict.fromkeys(
             line.replace(NBSP, " ")

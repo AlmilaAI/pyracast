@@ -30,7 +30,7 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
 3. `open_stop_runtime.py` moves full-outage ends from meter readings (ending on sustained
    daylight production; reopening after a stated end on sustained daylight zeros or repeated
    constant low positive readings below the standing floor above the sun-angle threshold, never
-   on gaps, shared meters or price stops). Meters never end partial outages;
+   on gaps, shared meters or [price stops](low-price-stops.md)). Meters never end partial outages;
    `partial_contradictions.py` prompts when readings exceed remaining capacity.
 4. Desk receipt confirmations (`acknowledgements.py`) track each active outage revision as
    `pending`, `acknowledged` or `stale` (any newer revision invalidates prior confirmation).
@@ -41,7 +41,8 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
 
 - **Planned vs observed:** a full outage stated before its end is `planned` and drops from a
   passed hour's forecast when the plant averaged above the producing threshold in
-  `src/pyracast/plants/standing.py` (scored without it). `dbp_notice.py` ignores this flag
+  `src/pyracast/plants/standing.py` (scored without it), except a stop that the system entered.
+  `dbp_notice.py` ignores this flag
   ("Planlı" means entered before start). `stated_as_estimate` distinguishes running estimates
   from advance plans.
 - **Desk receipt acknowledgement:** `POST .../outages/<id>/acknowledge/` uses

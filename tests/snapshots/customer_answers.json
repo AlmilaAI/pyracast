@@ -2781,6 +2781,7 @@
           },
           "plant_id": 1,
           "plant_name": "Plant",
+          "price_awaited": false,
           "production_by_upload": false,
           "provisional_record_days": null,
           "readings_unavailable": false,
@@ -2874,6 +2875,7 @@
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
+              "price_call": null,
               "revision": 1,
               "starts_at": "2026-11-09T09:00:00Z",
               "stations_out": [],
@@ -6966,6 +6968,7 @@
           },
           "plant_id": 1,
           "plant_name": "Plant",
+          "price_awaited": false,
           "production_by_upload": false,
           "provisional_record_days": null,
           "readings_unavailable": false,
@@ -7059,6 +7062,7 @@
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
+              "price_call": null,
               "revision": 1,
               "starts_at": "2026-11-09T09:00:00Z",
               "stations_out": [],
@@ -8671,6 +8675,16 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/price-stops/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "automatic": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/panel-care/": [
         400,
         {
@@ -9128,6 +9142,13 @@
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/price-stops/": [
         403,
         {
           "code": "workspace_admin_required",

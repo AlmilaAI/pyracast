@@ -120,12 +120,14 @@ export function DayFigures({
         version: { updating, time: made },
         refreshState,
     },
+    priceAwaited,
 }: {
     view: DayView;
     names: FigureNames;
     formatWhen: (at: string) => string;
     timezone: string;
     renewal: ForecastRenewal;
+    priceAwaited?: boolean;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
@@ -255,6 +257,7 @@ export function DayFigures({
                     <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
                 )}
                 {updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {priceAwaited && <Tag tone="neutral">{t("priceAwaited")}</Tag>}
                 {!updating && refreshState === "calculating" && (
                     <Tag tone="neutral">{t("refreshCalculating")}</Tag>
                 )}

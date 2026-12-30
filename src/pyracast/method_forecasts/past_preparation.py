@@ -25,7 +25,7 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.old_readings import last_reading
 from pyracast.update_clock import MORNING_UTC
 
-from . import issue, kept_past
+from . import issue, kept_past, yesterday
 from .assemble import WeatherSelection
 from .calculation import shared_fit_applies
 from .gate import horizons
@@ -119,7 +119,8 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool:
 
 def _existing(candidate: Candidate, members: DayMembers) -> tuple[KeptPast, StoredPast] | None:
     with storage():
-        row = candidate.rows().filter(members=members_key(members)).first()
+        key = members_key(members, candidate.source.read_through)
+        row = candidate.rows().filter(members=key).first()
     if not (
         row
         and row.prepared_at
@@ -135,7 +136,10 @@ def _existing(candidate: Candidate, members: DayMembers) -> tuple[KeptPast, Stor
     return row, stored
 
 
-def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple[DayMembers, ...]]]:
+type _Work = tuple[Candidate, Prepared, tuple[DayMembers, ...]]
+
+
+def _read(plant_id: int, now: datetime) -> list[_Work]:
     with read_snapshot():
         site = _site(plant_id, now)
         if site is None:
@@ -169,7 +173,36 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
             now,
             cutoff,
         )
-        return [(candidates[day], selected, members) for day, selected, members in selected_days]
+        work = [(candidates[day], selected, members) for day, selected, members in selected_days]
+        # Last, because the morning rests on the others.
+        return [*work, *_knowing_yesterday(site, tomorrow - DAY, now, renewal, cutoff, shared)]
+
+
+def _knowing_yesterday(
+    site: WeatherSite,
+    today: date,
+    now: datetime,
+    renewal: datetime | None,
+    cutoff: datetime,
+    shared: SharedWork,
+) -> list[_Work]:
+    last = yesterday.teaches(site, today, now)
+    if last is None:
+        return []
+    prepared = prepare(
+        site,
+        now,
+        {},
+        target_days=(today,),
+        meter_known_by=renewal,
+        read_through=last,
+        shared=shared,
+    )
+    if yesterday.unreadable(prepared):
+        return []
+    prepared.centre(today, OPEN_BLEND_V7)
+    candidates = Candidate.of_group(site, ((today, prepared),), now, cutoff)
+    return [(candidates[today], prepared, _TODAY)]
 
 
 def _day_maker(
@@ -178,15 +211,26 @@ def _day_maker(
     record = prepared.record_for(day)
     if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
         raise WithheldError("short_record")
-    last = last_reading(record, day, prepared.unlearnt_hours)
+    lag = (day - prepared.learnt_until(day)).days
+    last = last_reading(record, day, prepared.unlearnt_hours, lag=lag)
     make = past_maker(
         OPEN_BLEND_V7,
         record,
         prepared.centre(day, OPEN_BLEND_V7),
         day,
         last_read=last,
+        lag=lag,
     )
-    return make, last
+    accept = yesterday.judgement(prepared, day)
+    if accept is None:
+        return make, last
+
+    def accepted(members: DayMembers) -> DayPast:
+        past = make(members)
+        accept(past)
+        return past
+
+    return accepted, last
 
 
 def _prepare_day(
@@ -236,8 +280,11 @@ def prepare_plant(
         return False
     judge = kept_past.judge_due(plant_id, now)
     for candidate, prepared, members in _read(plant_id, now):
-        if not _prepare_day(candidate, prepared, members, may_continue=may_continue):
-            return False
+        try:
+            if not _prepare_day(candidate, prepared, members, may_continue=may_continue):
+                return False
+        except yesterday.YesterdayRefusedError:
+            continue
         if not judge:
             continue
         if may_continue is not None and not may_continue(timezone.now()):

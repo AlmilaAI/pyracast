@@ -64,7 +64,7 @@ from pyracast.update_clock import (
     window_checks,
 )
 
-from . import issue, morning_opportunities
+from . import issue, morning_opportunities, yesterday
 from .checking import (
     MorningCheck,
     Progress,
@@ -1004,8 +1004,11 @@ def _compute_group(
     prepared: PreparedCall,
     label: datetime,
     elapsed: Callable[[], float],
+    *,
+    since: float | None = None,
 ) -> list[MethodIssue]:
-    started = _compute_start(elapsed)
+    begun = _compute_start(elapsed)
+    started = begun if since is None else since
     cutoff = lease.started_at if is_refresh_slot(site.slot) else site.slot
     prepared = lease.trial.begin(site, prepared, cutoff)
     rows = issue.compute_rows(
@@ -1584,6 +1587,28 @@ class RefreshResult:
     weather_ids: tuple[int, ...]
 
 
+def _compute_knowing_yesterday(
+    site: WeatherSite,
+    lease: Lease,
+    prepared: PreparedCall,
+    label: datetime,
+    elapsed: Callable[[], float],
+    since: float,
+) -> MethodIssue | yesterday.Refusal:
+    if why := yesterday.unreadable(prepared):
+        return why
+    prepared = lease.trial.begin(site, prepared, lease.started_at)
+    answer = issue.row_that_knows_yesterday(
+        site,
+        cast(PlantConfiguration, lease.configuration),
+        prepared,
+        lambda: elapsed() - since,
+        label=label,
+    )
+    lease.trial.finish(prepared)
+    return answer
+
+
 def _compute_refresh(
     lease: Lease,
     site: WeatherSite,
@@ -1596,11 +1621,37 @@ def _compute_refresh(
     shared.follow_meter(plan.days[day].meter)
     _compute_start(elapsed)
     prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
-    prepared = prepare_inputs(
-        site, claim_now, {}, target_days=(day,), meter_known_by=claim_now, shared=shared
-    )
-    rows = _compute_group(site, lease, prepared, max(lease.job.slot_at, claim_now), elapsed)
+    since: float | None = None
+    label = max(lease.job.slot_at, claim_now)
+
+    def prepared_with(read_through: date | None) -> PreparedCall:
+        return prepare_inputs(
+            site,
+            claim_now,
+            {},
+            target_days=(day,),
+            meter_known_by=claim_now,
+            read_through=read_through,
+            shared=shared,
+        )
+
+    rows: list[MethodIssue] = []
+    known: yesterday.Yesterday | None = None
+    if last := yesterday.teaches(site, day, claim_now):
+        prepared = prepared_with(last)
+        since = elapsed()
+        answer = _compute_knowing_yesterday(site, lease, prepared, label, elapsed, since)
+        if isinstance(answer, MethodIssue):
+            rows, known = [answer], yesterday.Yesterday(last)
+        else:
+            known = yesterday.Yesterday(last, answer)
+    if not rows:
+        # As if yesterday had not been asked: its readings also decide which older ones count.
+        prepared = prepared_with(None)
+        rows = _compute_group(site, lease, prepared, label, elapsed, since=since)
     for row in rows:
+        if known:
+            row.diagnostics["yesterday"] = known.record()
         if row.status == MethodIssueStatus.METHOD_ERROR or row.diagnostics.get(FAILED_VERSIONS):
             raise ComputationError
         row.inputs["meter_state"] = plan.days[day].meter

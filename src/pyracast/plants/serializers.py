@@ -1400,6 +1400,7 @@ class DayOutageOutput(serializers.Serializer[dict[str, Any]]):
     stations_out = serializers.ListField(child=serializers.IntegerField(min_value=1))
     available_dc_mw = serializers.FloatField(allow_null=True)
     grid_limit_mw = serializers.FloatField(required=False)
+    low_price = serializers.BooleanField(required=False)
 
 
 class ReturnHourChoiceOutput(serializers.Serializer[dict[str, Any]]):
@@ -1507,6 +1508,10 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     other_figure = OtherFigureField(allow_null=True, default=None)
     return_hours_available = serializers.BooleanField(default=False)
     day_outages = DayOutageOutput(many=True, default=list)
+    price_awaited = serializers.BooleanField(
+        default=False,
+        help_text="Final prices may still zero hours in which the plant is known to stand.",
+    )
     retrospective = RetrospectiveField(allow_null=True, default=None)
     figure_stamp = serializers.CharField(allow_null=True, default=None)
 

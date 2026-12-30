@@ -19,7 +19,11 @@ def for_meter[T: _WithGridLimit](records: Iterable[T], basis: str | None) -> tup
 
 def excludes_meter_hours(row: IncidentEvidence) -> bool:
     # A positive export can still be limited. Equipment losses scale the plant instead.
-    return (row.stops_plant or row.grid_limit_mw is not None) and row.cancelled_at is None
+    return (
+        (row.stops_plant or row.grid_limit_mw is not None)
+        and row.cancelled_at is None
+        and not row.read_by_learning
+    )
 
 
 def hides_detection_hours(row: IncidentEvidence) -> bool:
