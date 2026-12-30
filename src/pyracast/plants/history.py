@@ -171,6 +171,7 @@ def plant_outlook(
     other_figure: OtherFigureReader | None = None,
     return_hours_available: ReturnHoursAvailableReader | None = None,
     day_outages: DayOutagesReader | None = None,
+    zero_price_hours: Callable[[Plant, date], Sequence[datetime]] | None = None,
     return_hours: ReturnHoursReader | None = None,
     include_export_details: bool = False,
     expected_stamp: str | None = None,
@@ -308,6 +309,7 @@ def plant_outlook(
                     failed_replacements=failed_replacements,
                 ),
                 refresh_state="none",
+                zero_price_hours=zero_price_hours(plant, target_date) if zero_price_hours else [],
             )
             state = assumed_state(chosen) if assumed_state else None
             outlook["assumed_state"] = None if withheld or "outage_adjusted" in flags else state

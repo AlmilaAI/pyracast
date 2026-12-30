@@ -17,6 +17,7 @@ import type {
 import { SeriesMark, type FigureNames } from "./panel/figure-names";
 import { ForecastChart } from "./panel/forecast-chart";
 import styles from "./panel/forecast-hours.module.css";
+import { ZeroPrice } from "./zero-price";
 
 export type ForecastInterval = {
     start: string;
@@ -181,13 +182,14 @@ const gapTarget = (series: Series, hour: DayHour) =>
         ? { id: forecastGapId(hour.start), tabIndex: -1 }
         : null;
 
-function HourMarks({ outage, curtailed }: DayHour) {
+function HourMarks({ outage, curtailed, zeroPrice }: DayHour) {
     const t = useTranslations("ForecastPerformance");
-    if (!outage && !curtailed) return null;
+    if (!outage && !curtailed && !zeroPrice) return null;
     return (
         <span className={styles.marks}>
             {outage && <span>{t("outage")}</span>}
             {curtailed && <span>{t("curtailed")}</span>}
+            {zeroPrice && <ZeroPrice />}
         </span>
     );
 }
