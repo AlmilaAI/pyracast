@@ -173,16 +173,29 @@ test("one missing or wrong value makes the accuracy file a wrong file", () => {
         Object.entries(whole).filter(([name]) => !unread.includes(name)),
     ) as AccuracyFile;
     expect(isAccuracyFile(file)).toBe(true);
+    const [first, second] = file.months;
+    const inTotal = (sums: object) => ({
+        ...file,
+        total: { ...file.total, other: { ...file.total.other, ...sums } },
+    });
     const wrong = [
         ...damaged(file),
         { ...file, months: [] },
-        { ...file, calculated_on: "1 Temmuz 2099" },
+        { ...file, months: [second, first] },
+        { ...file, months: [{ ...first, month: "2099-04" }, second] },
+        { ...file, months: [{ ...first, first_day: "2099-05-30" }, second] },
         { ...file, after_prices: "yes" },
-        { ...file, total: { ...file.total, last_day: "2099-13-01" } },
-        {
-            ...file,
-            total: { ...file.total, other: { ...file.total.other, plants: 0 } },
-        },
+        { ...file, calculated_on: "1 Temmuz 2099" },
+        { ...file, calculated_on: "2099-13-01" },
+        { ...file, calculated_on: "2099-06-31" },
+        { ...file, total: { ...file.total, last_day: "2099-05-30" } },
+        inTotal({ plants: 4 }),
+        inTotal({ model_closer: 4.5 }),
+        inTotal({ model_closer: 6 }),
+        inTotal({ output_wh: 0.5 }),
+        inTotal({ model_error_shares: 0 }),
+        // Percent instead of shares.
+        inTotal({ plan_error_shares: 60 }),
     ];
     expect(wrong.length).toBeGreaterThan(90);
     for (const content of wrong)

@@ -99,7 +99,7 @@ class Inputs:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.rows = invented_rows()
-        self.first_days = {number: JUNE[-1] if number == 11 else MAY for number in AC_MW}
+        self.first_day = {number: JUNE[-1] if number == 11 else MAY for number in AC_MW}
         self.ac_mw = dict(AC_MW)
         self.eic = {number: f"40W-INVENTED-{number:03}" for number in AC_MW}
         self.listed = [self.eic[number] for number in (1, 2, 3, 4, 5, 11)]
@@ -111,19 +111,13 @@ class Inputs:
 
     def run(self) -> dict[str, Any]:
         (self.folder / "export.json").write_text(
-            json.dumps(
-                {
-                    "exported_at": self.exported_at,
-                    "first_days": self.first_days,
-                    "days": self.rows,
-                }
-            )
+            json.dumps({"exported_at": self.exported_at, "days": self.rows})
         )
         with (self.folder / "roster.csv").open("w", newline="") as stream:
             writer = csv.writer(stream)
-            writer.writerow(["plant_id", "eic", "lab_id", "latitude", "longitude", "ac_mw"])
+            writer.writerow(["plant_id", "eic", "latitude", "longitude", "ac_mw", "first_day"])
             for number, ac_mw in self.ac_mw.items():
-                writer.writerow([number, self.eic[number], 900 + number, 39, 35, ac_mw])
+                writer.writerow([number, self.eic[number], 39, 35, ac_mw, self.first_day[number]])
         (self.folder / "excluded.csv").write_text(
             "stage,reason\ncandidate,a\ncandidate,b\noutside shortlist,c\n"
         )
@@ -172,7 +166,7 @@ def test_another_period_needs_no_change_of_code(inputs: Inputs) -> None:
     def earlier(day: str) -> str:
         return f"{date.fromisoformat(day) - timedelta(days=92)}"
 
-    inputs.first_days = {number: earlier(day) for number, day in inputs.first_days.items()}
+    inputs.first_day = {number: earlier(day) for number, day in inputs.first_day.items()}
     for entry in inputs.rows:
         entry["day"] = earlier(entry["day"])
         entry["slot"] = slot_of(entry["day"], "12:20")
@@ -267,21 +261,20 @@ def twice(inputs: Inputs) -> None:
     inputs.rows.append(inputs.rows[0])
 
 
-def first_day(number: int, day: str | None) -> Change:
+def first_day(number: int, day: str) -> Change:
     def change(inputs: Inputs) -> None:
-        inputs.first_days.pop(number, None)
-        if day:
-            inputs.first_days[number] = day
+        inputs.first_day[number] = day
 
     return change
 
 
+def without_may(inputs: Inputs) -> None:
+    # The day on which the model of plant 1 was further off than its plan.
+    inputs.rows = [entry for entry in inputs.rows if (entry["plant"], entry["day"]) != (1, MAY)]
+
+
 def off_the_roster(inputs: Inputs) -> None:
     del inputs.ac_mw[1]
-
-
-def without_first_days(inputs: Inputs) -> None:
-    inputs.first_days = {}
 
 
 def fact(name: str, value: object) -> Change:
@@ -346,10 +339,9 @@ def other_list(inputs: Inputs) -> None:
 REFUSED: dict[str, tuple[Change, str]] = {
     "day twice": (twice, "twice"),
     "plant off the roster": (off_the_roster, "plant 1 is not on the roster"),
-    "plant nobody expected": (first_day(1, None), "plant 1 has no first day"),
-    "no first days": (without_first_days, "plant 1 has no first day; plant 2 has"),
+    "first day missing": (without_may, "plant 1 lacks 1 day from 2099-05-31"),
     "day before the first": (first_day(1, JUNE[0]), "plant 1 has days before 2099-06-01"),
-    "first day after the last": (first_day(12, "2099-07-01"), "plant 12 is not on the roster"),
+    "roster without a first day": (first_day(1, ""), "plant 1 has no first day"),
     "begins after the export ends": (first_day(11, "2099-07-01"), "plant 11 lacks 1 day from"),
     "two methods": (fact("method", "invented-v0"), "mixed forecasts"),
     "no method": (no_fact("method"), "cannot be read: KeyError\\('method'"),

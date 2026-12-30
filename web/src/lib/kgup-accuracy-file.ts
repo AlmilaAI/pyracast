@@ -43,21 +43,22 @@ const has =
             holds((value as Record<string, unknown>)[name]),
         );
 const flag: Check = (value) => typeof value === "boolean";
-const amount: Check = (value) => Number.isFinite(value) && Number(value) >= 0;
-const count: Check = (value) => Number.isInteger(value) && Number(value) > 0;
+const whole: Check = (value) =>
+    Number.isSafeInteger(value) && Number(value) >= 0;
 const day: Check = (value) =>
     typeof value === "string" &&
     /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    !Number.isNaN(Date.parse(value));
-const month: Check = (value) => typeof value === "string" && day(`${value}-01`);
+    // A 31 June would pass as 1 July.
+    new Date(Date.parse(value) || 0).toISOString().startsWith(value);
+const month: Check = (value) => day(`${String(value)}-01`);
 
 const sums = {
-    plants: count,
-    output_wh: amount,
-    model_error_wh: amount,
-    plan_error_wh: amount,
-    model_error_shares: amount,
-    plan_error_shares: amount,
+    plants: whole,
+    output_wh: whole,
+    model_error_wh: whole,
+    plan_error_wh: whole,
+    model_error_shares: Number.isFinite,
+    plan_error_shares: Number.isFinite,
 };
 const period = { first_day: day, last_day: day };
 const monthly = has<AccuracyFile["months"][number]>({
@@ -67,7 +68,7 @@ const monthly = has<AccuracyFile["months"][number]>({
     other: has<AccuracySums>(sums),
 });
 type TotalSums = AccuracyFile["total"]["yekdem"];
-const totalSums = has<TotalSums>({ ...sums, model_closer: amount });
+const totalSums = has<TotalSums>({ ...sums, model_closer: whole });
 const complete = has<AccuracyFile>({
     calculated_on: day,
     after_prices: flag,
@@ -75,19 +76,42 @@ const complete = has<AccuracyFile>({
     learned_from_settled_output: flag,
     recorded_outages: flag,
     weather_arrival_proven: flag,
-    yek_list_year: count,
-    plants_with_public_output: count,
+    yek_list_year: whole,
+    plants_with_public_output: whole,
     total: has<AccuracyFile["total"]>({
         ...period,
         yekdem: totalSums,
         other: totalSums,
     }),
-    months: (value) =>
-        Array.isArray(value) && value.length > 0 && value.every(monthly),
+    months: (value) => Array.isArray(value) && value.every(monthly),
 });
 
+// An error as large as the AC power in every hour is a share of one for each plant.
+const plausibleSums = ({ plants, ...sums }: AccuracySums) =>
+    plants >= 5 &&
+    [sums.model_error_shares, sums.plan_error_shares].every(
+        (share) => share > 0 && share <= plants,
+    );
+
+/** What no true file breaks; that its sums agree is up to the script that writes it. */
+function plausible({ calculated_on, total, months }: AccuracyFile): boolean {
+    const ends = months.flatMap((part) => [part.first_day, part.last_day]);
+    const days = [total.first_day, ...ends, total.last_day, calculated_on];
+    return (
+        months.length > 0 &&
+        days.every((day, index) => index === 0 || days[index - 1]! <= day) &&
+        months.every((part) => part.first_day.startsWith(part.month)) &&
+        [total, ...months]
+            .flatMap(({ yekdem, other }) => [yekdem, other])
+            .every(plausibleSums) &&
+        [total.yekdem, total.other].every(
+            (sums) => sums.model_closer <= sums.plants,
+        )
+    );
+}
+
 export function isAccuracyFile(value: unknown): value is AccuracyFile {
-    return complete(value);
+    return complete(value) && plausible(value as AccuracyFile);
 }
 
 function read(): AccuracyFile | null {

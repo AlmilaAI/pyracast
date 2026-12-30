@@ -47,6 +47,8 @@ class Plant:
     group: str
     ac_w: int
     site: Site
+    # The export has to hold every day from here on.
+    first_day: date
 
 
 @dataclass
@@ -90,14 +92,6 @@ class Day:
 
 
 type PlantDays = Mapping[int, Mapping[date, Day]]
-
-
-@dataclass(frozen=True)
-class Export:
-    exported_on: date
-    # Every plant the export has to hold, with the day its rows begin.
-    first_days: Mapping[int, date]
-    plants: PlantDays
 
 
 @dataclass(frozen=True)
@@ -153,6 +147,7 @@ def read_roster(path: Path, listed: Counter[str]) -> dict[int, Plant]:
                 group="yekdem" if listed[code] else "other",
                 ac_w=_ac_w(row["ac_mw"], number),
                 site=Site(float(row["latitude"]), float(row["longitude"]), 0.0),
+                first_day=_first_day(row["first_day"], number),
             )
     return plants
 
@@ -165,6 +160,13 @@ def _ac_w(text: str, number: int) -> int:
     if not watts.is_finite() or watts <= 0 or watts != watts.to_integral_value():
         raise RefusedInputError(f"plant {number} has an invalid AC power")
     return int(watts)
+
+
+def _first_day(text: str, number: int) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise RefusedInputError(f"plant {number} has no first day") from None
 
 
 def _hourly_kwh(values: Any) -> dict[int, int]:
@@ -208,27 +210,23 @@ def _day(row: Mapping[str, Any]) -> Day:
     )
 
 
-def read_export(path: Path) -> Export:
+def read_export(path: Path) -> tuple[date, PlantDays]:
+    """The local day of the export and its plant-days."""
     plants: dict[int, dict[date, Day]] = defaultdict(dict)
     try:
         export = json.loads(path.read_text(encoding="utf-8"))
         exported_on = _instant(export["exported_at"]).astimezone(ISTANBUL).date()
-        first_days = {
-            int(number): date.fromisoformat(day) for number, day in export["first_days"].items()
-        }
         for row in export["days"]:
             number, day = row["plant"], date.fromisoformat(row["day"])
             if day in plants[number]:
                 raise RefusedInputError(f"plant {number} has {day} twice")
             plants[number][day] = _day(row)
-    except (AttributeError, KeyError, TypeError, json.JSONDecodeError) as error:
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
         raise RefusedInputError(f"the export cannot be read: {error!r}") from error
-    return Export(exported_on, first_days, plants)
+    return exported_on, plants
 
 
-def _incomplete(number: int, first: date | None, last: date, days: Iterable[date]) -> list[str]:
-    if first is None:
-        return [f"plant {number} has no first day"]
+def _incomplete(number: int, first: date, last: date, days: Iterable[date]) -> list[str]:
     got = set(days)
     expected = {first + timedelta(days=n) for n in range(max((last - first).days, 0) + 1)}
     found = []
@@ -240,17 +238,17 @@ def _incomplete(number: int, first: date | None, last: date, days: Iterable[date
     return found
 
 
-def check_complete(export: Export, roster: Iterable[int]) -> None:
-    """Names every plant and day that is missing: left out silently they would change the result."""
-    expected = set(roster)
-    last = max((day for days in export.plants.values() for day in days), default=date.min)
+def check_complete(days: PlantDays, plants: Mapping[int, Plant]) -> None:
+    """Names every plant and day that is missing: left out silently they would change the result.
+
+    What to expect comes from the roster, never from the export that is checked.
+    """
+    last = max((day for plant_days in days.values() for day in plant_days), default=date.min)
     problems = [
-        f"plant {number} is not on the roster"
-        for number in sorted((export.first_days.keys() | export.plants.keys()) - expected)
+        f"plant {number} is not on the roster" for number in sorted(days.keys() - plants.keys())
     ]
-    for number in sorted(expected):
-        first, days = export.first_days.get(number), export.plants.get(number, {})
-        problems += _incomplete(number, first, last, days)
+    for number, plant in sorted(plants.items()):
+        problems += _incomplete(number, plant.first_day, last, days.get(number, {}))
     if problems:
         raise RefusedInputError("the export is not complete: " + "; ".join(problems))
 
@@ -430,7 +428,9 @@ def _write(path: Path, content: object) -> None:
 def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path, required=True, help="plant-days with their facts")
-    parser.add_argument("--roster", type=Path, required=True, help="plants with place and AC power")
+    parser.add_argument(
+        "--roster", type=Path, required=True, help="plants with place, AC power, first day"
+    )
     parser.add_argument("--excluded", type=Path, required=True, help="plants left out, by stage")
     parser.add_argument("--yek-list", type=Path, required=True, help="final YEK list of EPDK, xlsx")
     parser.add_argument("--evidence", type=Path, required=True, help="private, never in git")
@@ -439,10 +439,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
 
     yek_list = read_yek_list(options.yek_list)
     plants = read_roster(options.roster, yek_list.codes)
-    export = read_export(options.export)
-    check_complete(export, plants)
-    common = forecasts(export.plants)
-    result = tally(export.plants, plants)
+    exported_on, days = read_export(options.export)
+    check_complete(days, plants)
+    common = forecasts(days)
+    result = tally(days, plants)
     _check_year(result.days[TOTAL], yek_list.year)
     if too_small := small_groups(result.plants, plants):
         raise RefusedInputError("fewer than five plants: " + "; ".join(too_small))
@@ -478,7 +478,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     _write(
         options.out,
         {
-            "calculated_on": export.exported_on.isoformat(),
+            "calculated_on": exported_on.isoformat(),
             "method": common.method,
             "after_prices": common.round >= PRICES_FINAL,
             "low_price_stops": common.low_price_stops,
