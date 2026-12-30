@@ -589,20 +589,24 @@ def _of_past_days(value: KeyTransform, today: date) -> Case:
     )
 
 
-def morning_cutoff(day: date, now: datetime) -> datetime:
-    return min(now, datetime.combine(day - timedelta(days=1), time(9), MARKET_ZONE))
-
-
 def _morning_candidates(
-    day: date, rows: Sequence[Any], versions: Mapping[int, list[Any]], now: datetime
+    day: date, rows: Sequence[Any], versions: Mapping[int, list[Any]]
 ) -> Iterator[tuple[Any, Any | None]]:
-    limit = morning_cutoff(day, now)
-    for row in rows:
-        if (
-            row.of_the_morning
-            and row.issued_at <= limit
-            and row.reference_at.astimezone(MARKET_ZONE).date() == day - timedelta(days=1)
-        ):
+    previous = day - timedelta(days=1)
+    morning = [
+        row
+        for row in rows
+        if row.of_the_morning and row.reference_at.astimezone(MARKET_ZONE).date() == previous
+    ]
+    if not morning:
+        return
+    # The query already excludes future issues and versions. Freeze at 09:00 or, if the
+    # morning first arrived in catch-up, when that issue was ready.
+    limit = max(
+        datetime.combine(previous, time(9), MARKET_ZONE), min(row.issued_at for row in morning)
+    )
+    for row in morning:
+        if row.issued_at <= limit:
             version = next((v for v in versions.get(row.pk, ()) if v.committed_at <= limit), None)
             yield row, version
 
@@ -775,7 +779,7 @@ def issue_options(  # noqa: C901
     for day, day_issues in grouped_by_day.items():
         if day >= today:
             if include_morning:
-                early = _morning_candidates(day, day_issues, versions_by_issue, known_by)
+                early = _morning_candidates(day, day_issues, versions_by_issue)
                 if ready_morning := built(early):
                     morning[day] = ready_morning[0]
             current = [

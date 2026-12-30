@@ -174,9 +174,48 @@ def test_successful_update_supersedes_the_regular_mail(morning: Morning) -> None
     assert reference(morning, DUE + SECOND, "sent", DUE)[9] == 45
 
 
-def test_first_issue_after_the_morning_cutoff_has_no_reference(morning: Morning) -> None:
-    morning.publish(CHANGE)
-    assert page(morning, CHANGE)["reference"] is None
+def test_first_morning_catch_up_is_the_reference_for_an_intraday_issue(morning: Morning) -> None:
+    day = date(2027, 1, 6)
+    check = datetime(2027, 1, 5, 9, 25, tzinfo=TIMEZONE)
+    ready = check + MINUTE
+    issue(morning.facts, day, check, 40, delay=MINUTE, reference=check.replace(hour=8, minute=40))
+    later = check.replace(hour=10, minute=20)
+    issue(morning.facts, day, later, 45)
+
+    data = page(morning, later, day=day)
+    ref = data["reference"]
+    assert ref is not None
+    assert ref["kind"] == "morning"
+    assert datetime.fromisoformat(ref["at"]) == ready
+    assert [
+        (
+            datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour,
+            row["energy_mwh"],
+            row["delta_mwh"],
+        )
+        for row in ref["hours"]
+        if row["delta_mwh"]
+    ] == [(9, 40, 5), (10, 40, 5)]
+
+
+def test_intraday_issue_alone_is_not_a_morning_reference(morning: Morning) -> None:
+    day = date(2027, 1, 6)
+    later = datetime(2027, 1, 5, 10, 20, tzinfo=TIMEZONE)
+    issue(morning.facts, day, later, 45)
+    data = page(morning, later, day=day)
+    assert data["result"]["intervals"][9]["energy_mwh"] == 45
+    assert data["reference"] is None
+
+
+def test_first_catch_up_keeps_its_own_outages_and_values(morning: Morning) -> None:
+    ready = SLOT + 26 * MINUTE
+    stop = morning.outage(ready - MINUTE, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
+    row = morning.publish(ready, power=40)
+    morning.cancel(stop, ready + MINUTE)
+    lowered_version(row, ready + 2 * MINUTE)
+    morning.publish(ready + 30 * MINUTE, power=45)
+    hours = reference(morning, CHANGE, "morning", ready)
+    assert (hours[9], hours[10]) == (0, 40)
 
 
 def test_partial_morning_does_not_borrow_the_current_hour(morning: Morning) -> None:

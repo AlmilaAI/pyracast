@@ -2,7 +2,7 @@
 
 ## Which issue a day shows
 
-The selection code lives in `src/pyracast/plants/`.
+See `src/pyracast/plants/`.
 
 1. **Live** — `live_selection` in `issued_forecasts.py` uses known paid issues for the
    current basis and location, including intraday refreshes. `intervals.py` follows
@@ -29,18 +29,17 @@ confirmation, then the published first KGÜP (`src/pyracast/metering/official_sc
 collected from delivery day). Otherwise try [frozen reports](forecast-email.md#must-hold)
 from successful deliveries in reverse send order, including updates and today's column.
 Skip damaged reports and references with no comparable daylight or nonzero hour.
-Fall back to the morning issue and version available by cutoff, applying only outages
-known at its displayed ready time. Omit provisional comparisons.
+Fall back to the D−1 morning version available by 09:00 Istanbul time or the first
+late morning issue. Exclude intraday rounds. Show the actual ready time and replay
+outages known then. Omit provisional comparisons.
 
-`web/src/features/forecast/forecast-changes.tsx` subtracts the two displayed hourly values
-at plant precision. Count every nonzero difference and show the largest signed move.
-The market lot threshold affects emphasis only. Group four quarters per elapsed hour
-from plant-local midnight.
-Keep positive plans outside daylight and show omitted daylight hours as missing.
+`web/src/features/forecast/forecast-changes.tsx` subtracts displayed hourly values.
+Count every nonzero difference and show the largest signed move. Market lots affect
+highlighting only. Group quarters hourly from plant-local midnight.
+Keep positive plans outside daylight. Mark omitted daylight hours missing.
 Never fill gaps from another source or infer equality from partial coverage.
-Filing plants see the next market deadline. Advance the response’s `as_of` by elapsed
-time since request start, including transit. Polls cannot reopen a closed deadline.
-Aggregators can close earlier.
+Filing plants see the next market deadline. Advance `as_of` by elapsed time since
+request start, including transit. Polls cannot reopen deadlines. Aggregators can close earlier.
 
 ## Must hold
 
