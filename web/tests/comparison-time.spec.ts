@@ -231,8 +231,10 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(words.closest, { exact: true }),
             ).toHaveCount(0);
+            await expect
+                .poll(() => requests.at(-1)?.get("forecast_time"))
+                .toBe("08:50");
             expect(requests.at(-1)?.get("start_date")).toBe("2026-11-10");
-            expect(requests.at(-1)?.get("forecast_time")).toBe("08:50");
             await expect(
                 page.getByText(words.partialCount, { exact: true }),
             ).toBeVisible();
