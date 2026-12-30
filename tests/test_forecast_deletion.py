@@ -9,18 +9,18 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Platform
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.deletion_record import Counted, Deleted, deletion_of, deletion_records
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
+from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_deletion
 from pyracast.method_forecasts.as_issued_reads import as_issued_report, live_score
-from pyracast.method_forecasts.deleted_days import deleted_days
+from pyracast.method_forecasts.deleted_days import days_without_their_forecast, deleted_days
 from pyracast.method_forecasts.forecast_deletion import (
     Kept,
-    delete_estimates,
-    delete_live_forecasts,
     estimate_deletion,
     live_deletion,
     plant_name,
@@ -34,10 +34,10 @@ from pyracast.method_forecasts.retrospective import (
     selection_preview,
     start_retrospective,
 )
-from pyracast.notifications.issue_mail_status import forget_forecasts, named_in_open_mail
+from pyracast.notifications.issue_mail_status import named_in_open_mail
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.reconcile import reconcile
-from pyracast.outreach.comparisons import compare_plant
+from pyracast.outreach.comparisons import compare_plant, reason_text
 from pyracast.outreach.figures import Origin
 from pyracast.plants.models import (
     FiledPlanConfirmation,
@@ -55,6 +55,7 @@ from pyracast.shared_correction.centre_version import OPEN_BLEND_V6
 from tests.support.compared_month import DAYS, OCTOBER, energies, planned_plant
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW as READS_NOW
+from tests.support.forecast_deletion import ASKED, estimates_seen, remove_estimates, remove_live
 from tests.support.meter_periods import meter_source
 from tests.support.method_issues import VERSION, capacity_of, enroll, neutral_plant
 from tests.support.morning import DAY as STEP
@@ -80,7 +81,6 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
-ASKED = "The firm, by phone on 30 December"
 
 
 @pytest.fixture
@@ -188,52 +188,6 @@ def rows(*models: Any) -> list[list[dict[str, Any]]]:
         ]
         for model in models
     ]
-
-
-def estimates_seen(plant: Plant, first: date, last: date, now: datetime) -> str:
-    return estimate_deletion(plant, first, last, now=now).seen
-
-
-def remove_estimates(
-    plant: Plant, first: date, last: date, *, by: User, now: datetime, seen: str | None = None
-) -> RetrospectiveRequest | None:
-    return delete_estimates(
-        Platform(by),
-        plant.region_id,
-        first,
-        last,
-        seen=estimates_seen(plant, first, last, now) if seen is None else seen,
-        now=now,
-        forget_mails=forget_forecasts,
-    )
-
-
-def remove_live(
-    plant: Plant,
-    first: date,
-    last: date,
-    *,
-    by: User,
-    now: datetime,
-    seen: str | None = None,
-    typed_name: str | None = None,
-) -> RetrospectiveRequest | None:
-    if seen is None:
-        seen = live_deletion(
-            plant, first, last, now=now, named_in_open_mail=named_in_open_mail
-        ).seen
-    return delete_live_forecasts(
-        Platform(by),
-        plant.region_id,
-        first,
-        last,
-        seen=seen,
-        typed_name=plant_name(plant) if typed_name is None else typed_name,
-        asked_by=ASKED,
-        now=now,
-        named_in_open_mail=named_in_open_mail,
-        forget_mails=forget_forecasts,
-    )
 
 
 def only_these_days(site: Morning, first: date, last: date) -> RetrospectiveRequest:
@@ -621,6 +575,97 @@ def test_deleted_live_days_are_missing_and_the_record_keeps_their_score(
     [missing, kept] = read.compare(-3, -2)
     assert missing["reason"] == "forecast_not_available"
     assert kept["compared_intervals"] > 0
+
+
+def test_the_record_keeps_the_score_after_an_outage_that_was_just_entered(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    plant, day = planned_plant(read), DAYS[2]
+    plant.issue(day, energies(3))
+    plant.measure(day, energies())
+    start, end = local_day_bounds(day, "Europe/Istanbul")
+    before = live_score(read.plant, {day}, READS_NOW)
+
+    def enter_an_outage() -> None:
+        save_incident(
+            Member(read.system.member),
+            read.system.tenant.pk,
+            read.system.region.pk,
+            read.plant.pk,
+            kind="grid",
+            title="Grid work",
+            notes="",
+            starts_at=start,
+            ends_at=end,
+            effect=OutageEffect.PLANT_STOPPED,
+            stations_out=[],
+            available_dc_mw=None,
+        )
+
+    _entered, deleted = behind_open_transaction(
+        enter_an_outage,
+        lambda: remove_live(read.plant, day, day, by=read.system.admin, now=READS_NOW),
+        expect_waiter="blocks",
+    )
+    assert deleted is not None
+    kept = deletion_of(deletion_records().get()).live_score
+    assert before is not None
+    assert before.hours > 0
+    assert kept is not None
+    assert (kept.days, kept.hours) == (0, 0)
+
+
+@pytest.mark.parametrize("kind", ["live", "model"])
+def test_a_deletion_never_makes_a_comparison_better(series_reads: SeriesReads, kind: str) -> None:
+    """One bad day hides the lead; without it the month would read "closer"."""
+    read = series_reads
+    plant, (bad, later) = planned_plant(read), (DAYS[0], DAYS[1])
+    for day in DAYS:
+        store = plant.issue if kind == "live" else plant.recalculate
+        store(day, energies(46 if day == bad else 3))
+        plant.measure(day, energies())
+
+    def sendable() -> list[tuple[str | None, bool, bool]]:
+        return [
+            (
+                period.reason,
+                period.may_be_sent(to_a_user=True),
+                period.may_be_sent(to_a_user=False),
+            )
+            for period in compare_plant(read.plant, READS_NOW).figures.offered
+        ]
+
+    assert sendable()[0] == ("small", True, False)
+    remove = remove_live if kind == "live" else remove_estimates
+    remove(read.plant, bad, bad, by=read.system.admin, now=READS_NOW)
+    assert sendable() == [("deleted", False, False)] * 3
+    month = compare_plant(read.plant, READS_NOW).figures.month
+    assert reason_text(month) == (
+        "Forecasts of 1 day were deleted, the last one of 1 October 2026. "
+        "The days that are left do not show our real error."
+    )
+    remove(read.plant, later, later, by=read.system.admin, now=READS_NOW)
+    month = compare_plant(read.plant, READS_NOW).figures.month
+    assert reason_text(month).startswith("Forecasts of 2 days were deleted, the last one of 2 Oct")
+
+
+def test_a_model_forecast_calculated_again_can_be_compared_again(ready: Morning) -> None:
+    day = QUALIFYING[0]
+    estimate(ready, day)
+    span = (ready.plant.pk, day - STEP, day + STEP)
+    assert not days_without_their_forecast(*span)
+    remove_estimates(ready.plant, day, day, by=ready.system.admin, now=ready.now)
+    assert days_without_their_forecast(*span) == {day}
+    assert not days_without_their_forecast(ready.plant.pk, day + STEP, day + STEP)
+    only_these_days(ready, day, day)
+    assert not days_without_their_forecast(*span)
+    deliver(ready)
+    live(ready, day - STEP)
+    remove_live(ready.plant, day - STEP, day - STEP, by=ready.system.admin, now=ready.now)
+    only_these_days(ready, day - STEP, day - STEP)
+    # A live month never takes a model forecast, so a live day stays missing for good.
+    assert days_without_their_forecast(*span) == {day - STEP}
 
 
 def test_deleting_the_first_live_days_turns_no_live_month_into_an_estimate(

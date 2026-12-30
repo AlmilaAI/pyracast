@@ -35,7 +35,7 @@ from pyracast.background.failures import BACK_OFF, Deferrals, isolate, run_steps
 from pyracast.deletion_record import Counted, Deleted, Deletion, record_deletion
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.outreach.models import Offer, WorkspaceCallRecord
-from pyracast.outreach.offers import accepted_offers_of_company, istanbul_day
+from pyracast.outreach.offers import accepted_offers_of_company, close_open_offers, istanbul_day
 from pyracast.regions.models import Region, purge_due_of
 from pyracast.trash import (
     begin_purge,
@@ -158,6 +158,7 @@ def _begin_purge(tenant: Tenant, now: datetime, *, actor: User, asked_by: str) -
     regions = _regions(tenant)
     tenant.purge_started_at = now
     tenant.save(update_fields=("purge_started_at",))
+    close_open_offers(Offer.objects.filter(mail__tenant=tenant))
     record_deletion(
         actor,
         Deletion(

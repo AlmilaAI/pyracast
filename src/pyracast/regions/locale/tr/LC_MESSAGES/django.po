@@ -1457,6 +1457,9 @@ msgstr "Temizle"
 msgid "Clear filters"
 msgstr "Filtreleri temizle"
 
+msgid "Closed: deleted for good"
+msgstr "Kapandı: kalıcı olarak silindi"
+
 msgid "Code confirmed as registered"
 msgstr "Kod kayıtlı haliyle onaylandı"
 
@@ -2855,6 +2858,19 @@ msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
 
 msgid "Forecasts issued in advance"
 msgstr "Tahminler önceden verildi"
+
+msgid ""
+"Forecasts of %(count)s day were deleted, the last one of %(day)s. The days "
+"that are left do not show our real error."
+msgid_plural ""
+"Forecasts of %(count)s days were deleted, the last one of %(day)s. The days "
+"that are left do not show our real error."
+msgstr[0] ""
+"%(count)s günün tahmini silindi, sonuncusu %(day)s. Kalan günler gerçek "
+"hatamızı göstermez."
+msgstr[1] ""
+"%(count)s günün tahmini silindi, sonuncusu %(day)s. Kalan günler gerçek "
+"hatamızı göstermez."
 
 msgid "Forecasts or emails are waiting and nothing works on them."
 msgstr "Tahminler veya e-postalar bekliyor, üzerlerinde çalışan yok."
@@ -4417,6 +4433,9 @@ msgstr "Gitmedi: teklifin yanıtı kaydedildi."
 
 msgid "Not sent: its day ended before it could leave."
 msgstr "Gitmedi: gideceği gün bitti."
+
+msgid "Not sent: the forecasts of days in this comparison were deleted."
+msgstr "Gitmedi: bu karşılaştırmadaki bazı günlerin tahmini silindi."
 
 msgid "Not sent: the mail server could not be reached."
 msgstr "Gitmedi: posta sunucusuna ulaşılamadı."
@@ -6989,6 +7008,10 @@ msgstr[1] ""
 "%(count)s santralin tahminleri kapatılmıştı, yeniden açıldı. Firma hâlâ "
 "istemiyorsa yeniden kapatın:"
 
+msgid ""
+"The forecasts of days in this comparison were deleted. Delete the draft."
+msgstr "Bu karşılaştırmadaki bazı günlerin tahmini silindi. Taslağı silin."
+
 msgid "The forecasts turn off at midnight."
 msgstr "Tahminler gece yarısı kapanacak."
 
@@ -7976,6 +7999,12 @@ msgstr "Bu santral artık bu şirkete ait değil. Taslağı silin."
 
 msgid "This plant was already emptied. Nothing more was deleted."
 msgstr "Bu santral zaten boşaltılmış. Başka bir şey silinmedi."
+
+msgid ""
+"This plant was deleted for good, so its offer is closed. No answer is "
+"recorded."
+msgstr ""
+"Bu santral kalıcı olarak silindi, teklifi de kapandı. Yanıt kaydedilmez."
 
 msgid ""
 "This plant's capacity changed after you opened this page. Reload to see the "

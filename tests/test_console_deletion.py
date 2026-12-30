@@ -11,20 +11,35 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
-from pyracast.deletion_record import Counted, Deleted, Deletion, LiveScore, record_deletion
+from pyracast.deletion_record import (
+    Counted,
+    Deleted,
+    Deletion,
+    LiveScore,
+    deletion_of,
+    deletion_records,
+    record_deletion,
+)
+from pyracast.errors import ConflictError
+from pyracast.method_forecasts.as_issued_reads import live_score
 from pyracast.outreach.models import Offer, OfferState
 from pyracast.outreach.offer_operations import OfferAnswer
+from pyracast.plants.models import Plant
 from pyracast.platform_admin.deletion import COUNTS, KINDS
 from pyracast.regions.models import RETENTION, Region
 from pyracast.regions.operations import submit_region
-from pyracast.trash import purge_expired, trash_region
+from pyracast.trash import purge_expired, purge_now, trash_region
 from pyracast.workspace_deletion import purge_bin
 from tests.support.api import verified_admin
+from tests.support.compared_month import DAYS, energies, planned_plant
+from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.offers import answer, sent_offer
 from tests.support.plant_operations import ConfiguredPlant, make_plant
+from tests.support.series_reads import SeriesReads
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import revised_observation, sibling_plant
 
@@ -270,6 +285,102 @@ def test_the_bin_says_which_offer_keeps_a_deletion(
     assert [timezone.localdate(row["until"], ISTANBUL) for row in rows] == [
         last_day + timedelta(days=1)
     ]
+
+
+@pytest.mark.parametrize("kind", ["plant", "workspace"])
+def test_the_record_keeps_the_score_the_plant_had_before_the_bin(
+    series_reads: SeriesReads, kind: str
+) -> None:
+    read = series_reads
+    plant, day = planned_plant(read), DAYS[2]
+    plant.issue(day, energies(3))
+    plant.measure(day, energies())
+    score = live_score(Plant.objects.get(pk=read.plant.pk), {day}, NOW)
+    client, operator = verified_admin()
+    page, final, target = (
+        ("workspace_plant_deletion", "workspace_plant_deletion_final", read.plant.region_id)
+        if kind == "plant"
+        else (
+            "workspace_tenant_deletion",
+            "workspace_tenant_deletion_final",
+            read.system.tenant.pk,
+        )
+    )
+    client.post(url(page, target), {})
+    touched(client, operator)
+    client.post(url(final, target), final_form(client, url(final, target)))
+
+    [kept] = [
+        found for entry in deletion_records() if (found := deletion_of(entry)).kind == Deleted.PLANT
+    ]
+    assert score is not None
+    assert score.hours > 0
+    assert kept.live_score == score
+
+
+@pytest.mark.parametrize("kind", ["plant", "workspace"])
+def test_an_open_offer_ends_when_the_final_deletion_begins(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5))
+    if kind == "workspace":
+        # It names none of the company's plants.
+        Offer.objects.update(plant=None)
+    client, operator = verified_admin()
+    bin_, final = (
+        ("workspace_plant_deletion", "workspace_plant_deletion_final")
+        if kind == "plant"
+        else ("workspace_tenant_deletion", "workspace_tenant_deletion_final")
+    )
+    target = plant.region_id if kind == "plant" else system.tenant.pk
+    client.post(url(bin_, target), {})
+    page = url(final, target)
+    touched(client, operator)
+    client.post(page, final_form(client, page))
+    assert region_of(plant).purge_started_at == NOW
+
+    def refused() -> None:
+        with pytest.raises(ConflictError, match="was deleted for good"):
+            answer(system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date())
+
+    refused()
+    for _cycle in range(3):
+        purge_bin(NOW)
+    refused()
+    offer.refresh_from_db()
+    assert (offer.state, offer.accepted_on) == ("closed", None)
+    shown = client.get(url("workspace_email_offer_answer", offer.mail_id))
+    assert shown.context["offer"].state.label == "Closed: deleted for good"
+    # Who wants no more mail can still say so.
+    answer(system.admin, offer.mail, OfferAnswer.NO_MORE_MAIL)
+    offer.refresh_from_db()
+    assert offer.state == "closed"
+
+
+def test_a_yes_that_waits_for_a_beginning_purge_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5))
+    client, _operator = verified_admin()
+    client.post(url("workspace_plant_deletion", plant.region_id), {})
+
+    def begin() -> bool:
+        return purge_now(Platform(system.admin), plant.region_id, asked_by="Phone", seen=NOW)
+
+    def accept() -> str:
+        try:
+            answer(system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date())
+        except ConflictError as refusal:
+            return " ".join(refusal.messages)
+        return "accepted"
+
+    begun, said = behind_open_transaction(begin, accept, expect_waiter="blocks")
+    assert begun
+    assert "was deleted for good" in said
+    purge_bin(NOW)
+    assert not Region.objects.filter(pk=plant.region_id).exists()
 
 
 def test_a_location_without_a_plant_goes_too(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5,12 +5,14 @@ from datetime import date, datetime
 
 from django.db import OperationalError
 from django.db.models import Exists, OuterRef, QuerySet
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.method_forecasts.deleted_days import days_without_their_forecast, deleted_since
 from pyracast.outreach.comparison_table import comparison_table, table_name
-from pyracast.outreach.evidence import read_evidence
+from pyracast.outreach.evidence import compared_span, read_evidence
 from pyracast.outreach.figures import Figures, LeftOut, Period, Reason, compare
 from pyracast.outreach.models import COMMITTED, Comparison, OutreachMail
 from pyracast.outreach.people import Addressee, Firm, NotWritten, has_company_to, not_written, team
@@ -98,6 +100,15 @@ def compare_plant(plant: Plant, now: datetime) -> Compared:
     return Compared(plant, now, compare(evidence.months), evidence.public)
 
 
+def lost_a_day(comparison: Comparison) -> bool:
+    """Whether forecasts under a stored comparison were deleted: its figures then speak of a record
+    that nobody can look up any more."""
+    if comparison.plant_id is None:
+        return False
+    span = (comparison.plant_id, *compared_span(comparison.created_at))
+    return deleted_since(*span, comparison.created_at) or bool(days_without_their_forecast(*span))
+
+
 def committed_mails(plant: Plant | None, first: date, last: date) -> QuerySet[OutreachMail]:
     """What left, or is planned, about this period of the plant."""
     return OutreachMail.objects.filter(
@@ -161,6 +172,15 @@ def reason_text(period: Period) -> str:
     if period.reason == Reason.MISSING:
         cause, gap = period.largest_gap
         return str(_GAPS[cause]) % {"gap": gap, "days": period.days}
+    if period.reason == Reason.DELETED:
+        count = len(period.deleted)
+        return ngettext(
+            "Forecasts of %(count)s day were deleted, the last one of %(day)s. The days that "
+            "are left do not show our real error.",
+            "Forecasts of %(count)s days were deleted, the last one of %(day)s. The days that "
+            "are left do not show our real error.",
+            count,
+        ) % {"count": count, "day": date_format(period.deleted[-1], "j F Y")}
     return str(_REASONS[period.reason])
 
 

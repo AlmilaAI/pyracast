@@ -120,6 +120,8 @@ class Month:
     began_inside: bool = False
     # Days whose recalculated forecast knew a partial outage that was recorded later.
     later_outages: tuple[date, ...] = ()
+    # Days whose forecasts we deleted.
+    deleted: tuple[date, ...] = ()
 
     @property
     def usable(self) -> bool:
@@ -130,6 +132,7 @@ class Month:
 class Reason(StrEnum):
     """Why a period claims nothing."""
 
+    DELETED = "deleted"
     TWO_ORIGINS = "two_origins"
     NO_PLAN = "no_plan"
     CLOCK = "clock"
@@ -159,7 +162,7 @@ _VERDICTS = {
     Reason.PLAN_CLOSER: Verdict.PLAN_CLOSER,
     Reason.STOPPED: Verdict.STOPPED,
 }
-_NOTHING_TO_SHOW = {Reason.TWO_ORIGINS, Reason.NO_PLAN, Reason.CLOCK}
+_NOTHING_TO_SHOW = {Reason.DELETED, Reason.TWO_ORIGINS, Reason.NO_PLAN, Reason.CLOCK}
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +171,8 @@ class Period:
     counted: tuple[Hour, ...]
     errors: Errors
     reason: Reason | None
+    # Of the whole record: each mail also shows the longest period.
+    deleted: tuple[date, ...] = ()
 
     @property
     def first(self) -> date:
@@ -267,15 +272,17 @@ class Figures:
 
 
 def compare(months: Sequence[Month]) -> Figures:
-    """`months` follow each other and end with the last closed one."""
+    """`months` follow each other and end with the last closed one. A day we deleted closes every
+    period: what is left of the record would look better than the record was."""
+    deleted = tuple(day for month in months for day in month.deleted)
     end = next((i for i in range(len(months), 0, -1) if months[i - 1].usable), len(months))
     window = tuple(months[:end])
     quarter = window[-MONTHS_OF_A_QUARTER:]
     lasting = _errors(_counted(window)).lead > 0 and _errors(_counted(quarter)).lead > 0
     return Figures(
-        month=_period(window[-1:], lasting=lasting),
-        quarter=_period(quarter, lasting=lasting),
-        longest=_period(_longest(_since_it_was_metered(window)), lasting=lasting),
+        month=_period(window[-1:], deleted, lasting=lasting),
+        quarter=_period(quarter, deleted, lasting=lasting),
+        longest=_period(_longest(_since_it_was_metered(window)), deleted, lasting=lasting),
     )
 
 
@@ -311,10 +318,11 @@ def _errors(hours: Sequence[Hour]) -> Errors:
     return sum((hour.errors for hour in hours if hour.errors is not None), Errors())
 
 
-def _period(months: tuple[Month, ...], *, lasting: bool) -> Period:
+def _period(months: tuple[Month, ...], deleted: tuple[date, ...], *, lasting: bool) -> Period:
     counted = _counted(months)
     errors = _errors(counted)
-    return Period(months, counted, errors, _reason(months, counted, errors, lasting=lasting))
+    reason = Reason.DELETED if deleted else _reason(months, counted, errors, lasting=lasting)
+    return Period(months, counted, errors, reason, deleted)
 
 
 def _reason(

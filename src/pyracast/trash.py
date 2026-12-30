@@ -114,7 +114,13 @@ from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellat
 from pyracast.notifications.transmitting import try_lock_delivery_sender
 from pyracast.orchestration.models import HealthFault
 from pyracast.outreach.models import Comparison, LastMailDay, Offer, ProofRequest
-from pyracast.outreach.offers import accepted_offers_from, ends_at, istanbul_day, running_offer_text
+from pyracast.outreach.offers import (
+    accepted_offers_from,
+    close_open_offers,
+    ends_at,
+    istanbul_day,
+    running_offer_text,
+)
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     FiledPlanConfirmation,
@@ -808,9 +814,12 @@ def begin_purge(region: Region, now: datetime, *, actor: User | None, asked_by: 
     before anything of it is gone. Call it under the locks of `_purge_expired_region`; nothing
     else waits for a plant in the bin, so its score is read under them."""
     plants = _locked_plants(region)
+    # The bin stopped the meter, and a stopped meter has no readings to score against.
+    before_the_bin = cast(datetime, region.deleted_at) - timedelta(microseconds=1)
     region.purge_started_at = now
     region.purge_plant_ids = [plant.pk for plant in plants]
     region.save(update_fields=("purge_started_at", "purge_plant_ids"))
+    close_open_offers(Offer.objects.filter(plant__in=plants))
     if actor is None:
         structured_logger.error("purge_without_a_recorded_deletion", region_id=region.pk)
         return
@@ -836,7 +845,7 @@ def begin_purge(region: Region, now: datetime, *, actor: User | None, asked_by: 
                 },
                 first_day=days.first,
                 last_day=days.last,
-                live_score=_live_score(plant, days.live, now),
+                live_score=_live_score(plant, days.live, before_the_bin),
             ),
         )
 

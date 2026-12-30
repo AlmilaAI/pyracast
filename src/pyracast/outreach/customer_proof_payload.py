@@ -86,6 +86,7 @@ DATA_QUALITY_REFUSAL_CODES: frozenset[PackRefusalCode] = frozenset(
         PackRefusalCode.DECLARED_STOPS,
         PackRefusalCode.UNDECLARED_STOP,
         PackRefusalCode.ZERO_RUN_UNVERIFIED,
+        PackRefusalCode.DELETED_DAYS,
     }
 )
 

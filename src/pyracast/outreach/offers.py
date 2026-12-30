@@ -315,6 +315,12 @@ def issue(offer: Offer, issued_on: date, seller: Seller) -> None:
     offer.save()
 
 
+def close_open_offers(offers: QuerySet[Offer]) -> None:
+    """Call it under the locks that begin a final deletion: nobody accepts what cannot be delivered
+    any more. A late yes to an expired offer would bind too."""
+    offers.filter(state__in=UNSETTLED).update(state=OfferState.CLOSED)
+
+
 def withdraw_unsent(mail: OutreachMail) -> None:
     """Its mail did not leave: a draft again, under a number nobody has seen."""
     offer = offer_of(mail)

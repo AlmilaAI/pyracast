@@ -20,7 +20,7 @@ from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import SpanTruth
-from pyracast.outreach import evidence, operations, queue
+from pyracast.outreach import comparisons, evidence, operations, queue
 from pyracast.outreach.comparisons import compare_plant, drop_unused_comparisons
 from pyracast.outreach.figures import LeftOut, Origin, PowerOut, Reason
 from pyracast.outreach.models import (
@@ -47,6 +47,7 @@ from tests.support.compared_month import (
     team_member,
 )
 from tests.support.domain import NOW
+from tests.support.forecast_deletion import remove_estimates
 from tests.support.invariants import stored_again
 from tests.support.outreach import (
     CONNECTED,
@@ -301,6 +302,37 @@ def test_a_plant_that_left_the_company_keeps_its_figures_here(series_reads: Seri
     queue.send_outreach_mail(planned.pk, LEAVES)
     planned.refresh_from_db()
     assert (planned.status, planned.held_back) == ("draft", "plant_gone")
+    assert Mailbox.sent == []
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["empty", "calculated again"])
+@override_settings(**CONNECTED)
+def test_a_comparison_is_stale_once_a_day_of_it_was_deleted(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, *, again: bool
+) -> None:
+    plant = recalculated_plant(series_reads)
+    operator = operator_of_the_test()
+    sender(operator)
+    team_member(plant)
+    own = write(plant, team(plant.firm))
+    draft, table = (
+        write(plant, team(plant.firm), kind=kind)
+        for kind in (OutreachKind.OWN_TEXT, OutreachKind.TABLE)
+    )
+    (planned,) = plan(operator, own, NOW)
+
+    remove_estimates(
+        series_reads.plant, DAYS[4], DAYS[4], by=operator, now=NOW + timedelta(minutes=1)
+    )
+    if again:
+        monkeypatch.setattr(comparisons, "days_without_their_forecast", lambda *_span: frozenset())
+
+    queue.send_outreach_mail(planned.pk, LEAVES)
+    planned.refresh_from_db()
+    assert (planned.status, planned.held_back) == ("draft", "days_deleted")
+    for submission in (draft, table):
+        with pytest.raises(DomainError, match="forecasts of days in this comparison were deleted"):
+            plan(operator, submission, NOW)
     assert Mailbox.sent == []
 
 

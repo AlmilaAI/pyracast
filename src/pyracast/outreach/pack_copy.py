@@ -191,6 +191,7 @@ REFUSAL_MESSAGES: dict[PackRefusalCode, str] = {
     PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN: (
         "Resmî tatil takvimini doğrulayamadığımız için inceleme gününü belirleyemedik."
     ),
+    PackRefusalCode.DELETED_DAYS: "Bu dönemde tahminleri silinmiş günler var.",
 }
 
 CUSTOMER_REFUSAL_OVERRIDES: dict[PackRefusalCode, str] = {

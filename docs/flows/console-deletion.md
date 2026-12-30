@@ -32,7 +32,8 @@ of a final deletion. The bin and the purge of a plant: [recycle bin](plant-trash
   operator-only: it travels in the console's history, never in `AuditEvent`.
 - **Accepted offers:** a running accepted offer refuses every deletion by us, never the firm's own.
   One accepted while the bin holds what we deleted moves the purge to the end of the offer; the
-  console names the offer.
+  console names the offer. The purge mark closes offers that still wait for an answer; a later yes
+  is refused.
 - **Plants deleted with a workspace leave only with it:** the purge of plants passes over them
   until the workspace's own purge has marked them, so no workspace is restored without them.
 - **A deleted workspace changes only by its restore or its final deletion:** a change of the

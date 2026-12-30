@@ -20,7 +20,10 @@ from pyracast.method_forecasts.as_issued_reads import (
     span_truth,
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
-from pyracast.method_forecasts.deleted_days import first_deleted_live_day
+from pyracast.method_forecasts.deleted_days import (
+    days_without_their_forecast,
+    first_deleted_live_day,
+)
 from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.outreach.departure import ZONE
 from pyracast.outreach.figures import (
@@ -82,6 +85,12 @@ def closed_months(today: date) -> list[date]:
     return closed
 
 
+def compared_span(now: datetime) -> tuple[date, date]:
+    """The first and the last day that a comparison read at `now` rests on."""
+    months = closed_months(now.astimezone(ZONE).date())
+    return months[0], month_after(months[-1]) - timedelta(days=1)
+
+
 def next_to_close(today: date) -> tuple[date, date]:
     """The month that can be compared next, and from which day on."""
     month = today.replace(day=1)
@@ -100,7 +109,7 @@ class Evidence:
 def read_evidence(plant: Plant, now: datetime) -> Evidence:
     today = now.astimezone(ZONE).date()
     months = closed_months(today)
-    first, last = months[0], month_after(months[-1]) - timedelta(days=1)
+    first, last = compared_span(now)
     with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
         # Even a superseded or deleted forecast marks the start of live months. Never backfill them.
@@ -123,6 +132,7 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
             _counted_outages(plant.pk, recalculated.values()),
             plant_capacity(plant)[1],
             first_live,
+            days_without_their_forecast(plant.pk, first, last),
         )
         return Evidence(tuple(map(reading.month, months)), public=meter == "provisional")
 
@@ -175,6 +185,7 @@ class _Reading:
     counted_outages: Mapping[date, tuple[IncidentEvidence, ...]]
     capacity: Sequence[Row]
     first_issued: date | None
+    deleted: Collection[date] = ()
 
     def month(self, first: date) -> Month:
         days = _days(first, month_after(first) - timedelta(days=1))
@@ -195,6 +206,7 @@ class _Reading:
             later_outages=tuple(
                 day for day in days if not was_issued and self._knew_later_outage(day)
             ),
+            deleted=tuple(day for day in days if day in self.deleted),
         )
 
     def _hours(self, day: date, live: KgupDay | None) -> Iterator[Hour]:

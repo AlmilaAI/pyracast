@@ -31,9 +31,11 @@ from pyracast.mail.send import send, sending_domain
 from pyracast.notifications.recipients import carries_exactly
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.outreach import departure, mailbox, offers
+from pyracast.outreach.comparisons import lost_a_day
 from pyracast.outreach.composition import from_address, with_refusal_token
 from pyracast.outreach.models import (
     TRANSMITTED,
+    Comparison,
     Contact,
     HeldBack,
     MailRefusal,
@@ -276,6 +278,12 @@ def refused_recipients(mail: OutreachMail) -> list[str]:
     return [address for address in company if address in refusing]
 
 
+def _why_unsendable(comparison: Comparison, tenant_id: int | None) -> HeldBack | None:
+    if not comparison.belongs_to(tenant_id):
+        return HeldBack.PLANT_GONE
+    return HeldBack.DAYS_DELETED if lost_a_day(comparison) else None
+
+
 def _obstacle(
     mail: OutreachMail, sender: SenderDetails | None, now: datetime
 ) -> tuple[HeldBack, str] | None:
@@ -294,9 +302,9 @@ def _obstacle(
     if (
         mail.copy_of_id is None
         and mail.comparison is not None
-        and not mail.comparison.belongs_to(mail.tenant_id)
+        and (gone := _why_unsendable(mail.comparison, mail.tenant_id)) is not None
     ):
-        return HeldBack.PLANT_GONE, ""
+        return gone, ""
     if offer_obstacle := offers.obstacle(mail, now):
         return offer_obstacle
     return None

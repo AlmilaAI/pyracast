@@ -3,7 +3,7 @@ exactly these days again, which gives each of them a newer unit than its deletio
 
 from collections import defaultdict
 from collections.abc import Collection
-from datetime import date
+from datetime import date, datetime
 
 from django.db.models import Exists, OuterRef
 
@@ -29,6 +29,29 @@ def deleted_days(plant_ids: Collection[int]) -> dict[int, frozenset[date]]:
         if reason in DELETIONS:
             days[plant].add(day)
     return {plant: frozenset(days[plant]) for plant in plant_ids}
+
+
+def days_without_their_forecast(plant_id: int, first: date, last: date) -> frozenset[date]:
+    """The days of a period that a deletion of ours took out of every figure: a model forecast
+    until somebody calculates its day again, a live one for good, as nothing takes its place."""
+    live = RetrospectiveUnit.objects.filter(
+        request__plant=plant_id,
+        reason=RetrospectiveRefusalReason.LIVE_DELETED,
+        target_date__range=(first, last),
+    )
+    held = deleted_days([plant_id])[plant_id].union(live.values_list("target_date", flat=True))
+    return frozenset(day for day in held if first <= day <= last)
+
+
+def deleted_since(plant_id: int, first: date, last: date, moment: datetime) -> bool:
+    """Whether a deletion took a day of this period away at `moment` or later, also where the day
+    was calculated again."""
+    return RetrospectiveUnit.objects.filter(
+        request__plant=plant_id,
+        request__created_at__gte=moment,
+        reason__in=DELETIONS,
+        target_date__range=(first, last),
+    ).exists()
 
 
 def first_deleted_live_day(plant_id: int, last: date) -> date | None:
