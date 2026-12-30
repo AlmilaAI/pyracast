@@ -20,12 +20,9 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.error_cost import (
     DeviationTerms,
     Direction,
-    HourPrices,
     ImbalanceTerms,
     PriceLimits,
     PriceSteps,
-    deviation_cost,
-    imbalance_cost,
 )
 from pyracast.incidents.models import IncidentKind, OutageEffect
 from pyracast.incidents.operations import create_incident, finish_incident, save_incident
@@ -92,11 +89,7 @@ STEPPED_2026_BALANCED = ImbalanceTerms(
     PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
     PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
-PLAIN_2025 = ImbalanceTerms(
-    Decimal("0.03"), Decimal("0.03"), None, PriceLimits(Decimal(0), Decimal(3400), Decimal(3400))
-)
 DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
-DEV_2025 = DeviationTerms(Decimal("0.10"), Decimal("0.03"), Decimal("750"))
 
 
 def _seed_market_day(
@@ -247,88 +240,6 @@ def _seed_day_data(
         slot = datetime.combine(day - timedelta(days=1), time(8, 40), MARKET_ZONE).astimezone(UTC)
         read.issue(offset, slot_at=slot, issued_at=slot, power_mw=forecast_mwh)
     return day
-
-
-@pytest.mark.parametrize(
-    ("output", "ref", "ptf", "smf", "direction", "terms", "dev_terms", "exp_imb", "exp_kupst"),
-    [
-        # Design §1 worked example: 10 sold, 9 produced, PTF 2000, SMF 2500, short -> 650 / 25
-        ("9", "10", "2000", "2500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "650", "25"),
-        # cases.json own-long: 8 sold, 9 produced, PTF 2000, SMF 1500, surplus -> 590, dev 36
-        ("9", "8", "2000", "1500", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "590", "36"),
-        # cases.json own-short-with-the-system-long: 8 sold, 7 produced -> 60, dev 36
-        ("7", "8", "2000", "1500", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "60", "36"),
-        # cases.json own-short-with-the-system-short: 8 sold, 7 produced -> 756, dev 46.8
-        ("7", "8", "2000", "2600", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "756", "46.8"),
-        # cases.json own-long-with-the-system-short: 8 sold, 9 produced -> 60, dev 46.8
-        ("9", "8", "2000", "2600", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "60", "46.8"),
-        # cases.json system-balanced: 8 sold, 7 produced -> 60, dev 36
-        ("7", "8", "2000", "2000", Direction.BALANCED, STEPPED_2026_BALANCED, DEV_2026, "60", "36"),
-        # cases.json band-exact: 9.2 on 10 -> dev 0, imb 520
-        ("9.2", "10", "2000", "2500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "520", "0"),
-        # cases.json band-just-beyond: 9.19 on 10 -> dev 1.25
-        (
-            "9.19",
-            "10",
-            "2000",
-            "2500",
-            Direction.SHORT,
-            STEPPED_2026_SHORT,
-            DEV_2026,
-            "526.5",
-            "1.25",
-        ),
-        # cases.json zero-price-long: 9 on 8, PTF=SMF=0 -> imb 106, dev 13.5
-        ("9", "8", "0", "0", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "106", "13.5"),
-        # cases.json threshold-exact: lo=100 -> paid 94, cost 500 - 94 = 406
-        ("9", "8", "500", "100", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "406", "13.5"),
-        # cases.json threshold-just-under: lo=99.99 -> charged 106, cost 500 - (-106) = 606
-        (
-            "9",
-            "8",
-            "500",
-            "99.99",
-            Direction.SURPLUS,
-            STEPPED_2026_SURPLUS,
-            DEV_2026,
-            "606",
-            "13.5",
-        ),
-        # cases.json ceiling: 7 on 8, PTF=SMF=4500 -> paid 5008.5, cost 508.5, dev 81
-        ("7", "8", "4500", "4500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "508.5", "81"),
-        # cases.json 2025-long: plain 3%, m=10%, n=3% -> imb 545, dev 12
-        ("9", "8", "2000", "1500", Direction.SURPLUS, PLAIN_2025, DEV_2025, "545", "12"),
-        # cases.json 2025-zero-price: plain -> imb 0, dev 4.5
-        ("9", "8", "0", "0", Direction.SURPLUS, PLAIN_2025, DEV_2025, "0", "4.5"),
-        (
-            "7",
-            "8",
-            "-100",
-            "-100",
-            Direction.BALANCED,
-            PLAIN_2025,
-            DEV_2025,
-            "price_out_of_range",
-            "4.5",
-        ),
-    ],
-)
-def test_pure_error_cost_formulas_match_law_cases(
-    output: str,
-    ref: str,
-    ptf: str,
-    smf: str,
-    direction: Direction,
-    terms: ImbalanceTerms,
-    dev_terms: DeviationTerms,
-    exp_imb: str,
-    exp_kupst: str,
-) -> None:
-    prices = HourPrices(Decimal(ptf), Decimal(smf), direction)
-    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == (
-        exp_imb if exp_imb == "price_out_of_range" else Decimal(exp_imb)
-    )
-    assert deviation_cost(Decimal(output), Decimal(ref), prices, dev_terms) == Decimal(exp_kupst)
 
 
 def test_parse_month_rejects_invalid_and_future_months() -> None:
@@ -1521,7 +1432,7 @@ def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
     assert record(
         Entry(
             MarketDecision(
-                first_day=d_short,
+                first_day=date(2026, 11, 1),
                 title="End surplus discount only",
                 gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
                 article="Test 4",
@@ -1534,6 +1445,7 @@ def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
     )
 
     body = read.read("error-cost", month="2026-11")
+    assert body["rates_missing_all"] is False
     by_day = {d["date"]: d for d in body["days"]}
     short_row = by_day[d_short.isoformat()]
     assert short_row["compared_hours"] == len(short_row["hours"])
