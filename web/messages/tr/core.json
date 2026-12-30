@@ -274,7 +274,21 @@
         "tomorrowReading": "Yarının tahmini yükleniyor…",
         "tomorrowUnreadable": "Yarının tahmini şu an okunamıyor.",
         "tomorrowAllPlants": "Yarın, tüm santraller (Excel)",
-        "tomorrowFileHasPrevious": "Dosyada {count, number} santral için önceki tahmin var.",
+        "tomorrowScope": "{included}/{total} santral",
+        "tomorrowExceptions": {
+            "previous": "{count} önceki tahmin",
+            "incomplete": "{count} eksik tahmin",
+            "none": "{count} tahmin yok",
+            "unreadable": "{count} okunamadı"
+        },
+        "noPortfolioTotal": "Portföy toplamı yok",
+        "separateTotals": "Ölçüm türüne göre ayrı toplamlar",
+        "missingDaily": "Günlük toplam eksik",
+        "missingHourly": "Bazı saatlik toplamlar eksik",
+        "noHourly": "Saatlik toplam yok",
+        "fileIncomplete": "eksik tahmin",
+        "fileNone": "tahmin yok",
+        "fileUnreadable": "okunamadı",
         "stationsInService": "{working}/{count} istasyon devrede",
         "panelsInService": "{panels} devrede",
         "wasOutage": "Kesinti miydi?",
@@ -385,7 +399,7 @@
             "uploaded": "Yüklenen dosya",
             "no_forecast": "Tahmin yok",
             "unreadable_forecast": "Okunamadı",
-            "retrospective_note": "Geçmiş hava verileriyle sonradan hesaplandı.",
+            "retrospective_note": "Modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı.",
             "turkiye_time": "Türkiye saati (UTC+3)"
         },
         "facts": {

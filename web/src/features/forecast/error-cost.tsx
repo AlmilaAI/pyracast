@@ -187,12 +187,16 @@ function HowCalculated({
     locale: string;
 }) {
     const t = useTranslations("ErrorCost");
+    const hasModelForecast =
+        data.calculated_afterwards_days > 0 ||
+        data.days.some((day) => day.forecast_calculated_afterwards);
     return (
         <details className="error-cost-how">
             <summary>{t("how_calculated")}</summary>
             <div className="error-cost-how-body">
                 <ul className="error-cost-caveats">
                     <li>{t("caveat_not_included")}</li>
+                    {hasModelForecast && <li>{t("caveat_model_forecast")}</li>}
                     {data.fault_surcharge_segments.length === 1 &&
                         data.fault_surcharge_segments[0] && (
                             <li>

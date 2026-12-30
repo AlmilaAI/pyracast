@@ -5,6 +5,7 @@ from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -282,6 +283,66 @@ def test_a_review_names_the_later_value_and_reopens_with_everything_typed() -> N
     wrong = client.post(path, {**data, floor: "4.500"})
     assert "data-error-summary" in wrong.text
     assert "Write decimals with a comma" in wrong.text
+
+
+def test_an_entry_that_leaves_days_without_a_cost_is_saved_only_when_meant() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    entry = {
+        "group": "imbalance",
+        "title": "Change",
+        "article": "17",
+        "gazette_url": URL,
+        "final": "yes",
+    }
+    plain = {"imbalance.formula": "plain"}
+    ended = {
+        f"end_imbalance.{step}": "on"
+        for step in ("lowPriceThreshold", "lowPriceBase", "ceilingStep")
+    }
+
+    def review(first_day: str, values: dict[str, str]) -> Any:
+        data = {**entry, "first_day": first_day, "revision": revision(), **values}
+        return client.post(path, data)
+
+    def save(page: Any, **ticks: str) -> int:
+        data = {"ticket": page.context["ticket"], "confirm": "yes", **ticks}
+        return client.post(path, data).status_code
+
+    # The warning does not wait for a passkey, only the tick does.
+    stranger, _ = verified_admin()
+    seen = stranger.post(
+        path, {**entry, "first_day": "2027-02-01", "revision": revision(), **ended}
+    ).text
+    assert "First day without an error cost: 1 February 2027" in seen
+    assert 'name="unpriced"' not in seen
+
+    # The plain formula needs no steps: ending them with it or after it leaves every day priced.
+    assert review("2027-02-01", {**plain, **ended}).context["unpriced"] is None
+    assert save(review("2027-02-01", plain)) == 302
+    formula = revision()
+    assert save(review("2027-03-01", ended)) == 302
+
+    # Without the plain formula the stepped one is back, and from March its steps are missing.
+    # Moving it to April leaves that gap for a month, undoing it for good.
+    latest = revision()
+    move = client.post(path, {"move": formula, "first_day": "2027-04-01", "revision": latest})
+    undo = client.post(path, {"undo": formula, "revision": latest})
+    for page in (move, undo):
+        assert page.context["unpriced"] == date(2027, 3, 1)
+        assert "First day without an error cost: 1 March 2027" in page.text
+        assert 'name="unpriced"' in page.text
+        assert save(page) == 400
+    assert revision() == latest
+    assert save(undo, unpriced="yes") == 302
+    assert revision() > latest
+
+    # The rate of one system direction is enough. A day that had no cost before asks nothing.
+    for values in ({"end_imbalance.l.surplus": "on"}, {"balancing.quarterHour": "15"}):
+        assert review("2027-02-15", values).context["unpriced"] == date(2027, 2, 15)
+        assert review("2027-03-01", values).context["unpriced"] is None
 
 
 def test_an_end_never_falls_back_and_rows_cannot_change() -> None:

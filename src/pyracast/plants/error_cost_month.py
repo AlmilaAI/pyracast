@@ -124,7 +124,8 @@ class ErrorCostDayRates:
     used_rules: tuple[UsedRule, ...]
 
     @property
-    def complete(self) -> bool:
+    def prices_some_hours(self) -> bool:
+        """Weaker than DayRates.complete: one system direction is enough for its own hours."""
         return (
             not self.quarter_hour
             and self.formula is not None
@@ -502,7 +503,7 @@ def _build_day(
             "quarter_hour"
             if day_rate.quarter_hour
             else "rate_missing"
-            if not eligible or not day_rate.complete
+            if not eligible or not day_rate.prices_some_hours
             else "missing_output"
         )
         missing_count = comp_day.daylight_intervals
@@ -728,7 +729,7 @@ def month_error_cost(
     rates_by_day = {day: rates_on(day) for day in span_days}
     quarter_hour_unsupported = all(rates_by_day[day].quarter_hour for day in span_days)
     rates_missing_all = not quarter_hour_unsupported and all(
-        not rates_by_day[day].complete for day in span_days
+        not rates_by_day[day].prices_some_hours for day in span_days
     )
 
     has_any_plan = any(

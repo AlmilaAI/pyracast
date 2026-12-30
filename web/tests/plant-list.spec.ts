@@ -97,7 +97,7 @@ test("each plant is one full-width link, and the plants that need attention come
         "In review",
     ]);
     await expect(rows.nth(2)).toHaveText(
-        new RegExp(`Suspended ${STOPPED.source}`),
+        new RegExp(`Suspended No forecast for tomorrow\\. ${STOPPED.source}`),
     );
     await expect(page.getByRole("main").getByRole("img")).toHaveCount(0);
     const [list, row] = await Promise.all([

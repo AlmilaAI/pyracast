@@ -274,7 +274,21 @@
         "tomorrowReading": "Loading tomorrow's forecast…",
         "tomorrowUnreadable": "Tomorrow's forecast cannot be read right now.",
         "tomorrowAllPlants": "Tomorrow, all plants (Excel)",
-        "tomorrowFileHasPrevious": "{count, plural, one {The file has a previous forecast for one plant.} other {The file has a previous forecast for # plants.}}",
+        "tomorrowScope": "{included}/{total} plants",
+        "tomorrowExceptions": {
+            "previous": "{count, plural, one {# previous forecast} other {# previous forecasts}}",
+            "incomplete": "{count} incomplete",
+            "none": "{count} without a forecast",
+            "unreadable": "{count} unreadable"
+        },
+        "noPortfolioTotal": "No portfolio total",
+        "separateTotals": "Separate totals by measurement basis",
+        "missingDaily": "Daily total missing",
+        "missingHourly": "Some hourly sums missing",
+        "noHourly": "No hourly sums",
+        "fileIncomplete": "incomplete",
+        "fileNone": "no forecast",
+        "fileUnreadable": "unreadable",
         "stationsInService": "{working}/{count} stations in service",
         "panelsInService": "{panels} in service",
         "wasOutage": "Was it an outage?",
@@ -385,7 +399,7 @@
             "uploaded": "Uploaded file",
             "no_forecast": "No forecast",
             "unreadable_forecast": "Could not be read",
-            "retrospective_note": "Calculated afterwards from past weather.",
+            "retrospective_note": "What would our model have forecast that day? Calculated with the previous day's weather forecasts.",
             "turkiye_time": "Türkiye time (UTC+3)"
         },
         "facts": {

@@ -468,14 +468,13 @@
         "marketDeadlines": "Bids close at 12:30, the plan at 15:30.",
         "planDeadline": "The plan closes at 15:30.",
         "planFiler": "If someone else prepares the bids or the plan, add their address too.",
-        "ifForecastChanges": "If the forecast changes",
+        "ifForecastChanges": "If the forecast changes significantly",
         "updates": {
             "none": "Do not send again",
             "plan": "Send again until the plan is due (15:30)",
             "untilPlanTime": "Send again until 15:30",
             "day": "Send again until 20:00, also for today's remaining hours"
         },
-        "dayChanges": "The forecast updates as weather and plant records change.",
         "noUpdatesAfter": "Nothing is sent again after the time you chose.",
         "update": "Update",
         "recipientLimitExceeded": "Sending is paused: more than {limit, number} recipients. Remove addresses or turn off All members.",

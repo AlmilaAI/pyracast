@@ -131,6 +131,9 @@
     font-weight: 600;
 }
 .proofRequest {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-6);
     margin-bottom: var(--space-3);
 }
 .proofRequest a {

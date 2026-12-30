@@ -750,6 +750,13 @@ test("excel download, month and day navigation, metric switch, and day edge hour
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${plantPath}/production/?view=error-cost&month=2026-11`);
     await expect(page.getByText("Same")).toBeVisible();
+    await expect(page.locator(".error-cost-coverage")).toContainText(
+        "Model forecast on 1 day, live forecast on the rest.",
+    );
+    await page.locator(".error-cost-how summary").click();
+    await expect(page.locator(".error-cost-how")).toContainText(
+        "Model forecast: What would our model have forecast that day? Calculated with the previous day's weather forecasts.",
+    );
     await expect(page.getByText("Curtailed in 1 hours")).toBeVisible();
 
     await page.getByRole("button", { name: "Excel" }).click();
