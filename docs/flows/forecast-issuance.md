@@ -35,8 +35,8 @@ ahead; later refreshes incorporate newer weather, readings, capacity or outage e
    and recovery stay on dispatcher rounds (`forecast_update_reconcile.py`).
 4. **Selection** differs for [Comparison](forecast-and-comparison.md) and
    [mail](forecast-email.md). `of_the_morning` governs retention and missing-tomorrow alarms.
-5. **Sales** (`kgup_reads.py`) freeze the latest compatible paid D−1 live round.
-   Round (`issued_at`, stamped as it is saved) and revision must precede
+5. **Sales** (`kgup_reads.py`) freeze the latest compatible paid D−1 live round of any
+   method. Round (`issued_at`, stamped as it is saved) and revision must precede
    [KGÜP filing](../MARKET.md#clock) and the read. Replay outages known then.
    Trial copy checks include outage changes while each forecast stood.
    Never select by output or fill gaps. See `test_trial_adoption.py` and `test_sales_packs.py`.

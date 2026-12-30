@@ -774,6 +774,24 @@ def test_comparison_and_the_sales_report_name_one_round_whatever_the_meter_says(
     assert chosen.forecast[_local(-1, time(12))] == 40
 
 
+def test_a_round_of_an_older_method_stands_in_the_sales_report_and_in_comparison(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    read.meter(-1, 20)
+    _published_issue(read, -1, power_mw=20)
+    at = _local(-2, time(12))
+    older = _published_issue(read, -1, slot_at=at, issued_at=at, power_mw=40)
+    stored_again(older, version="open-blend-v6")
+
+    chosen = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert (chosen.status, chosen.available_at) == ("live_on_time", at)
+    assert chosen.forecast[_local(-1, time(12))] == 40
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == at
+
+
 def test_filing_rejects_incompatible_issues_without_filling_invalid_hours(
     series_reads: SeriesReads,
 ) -> None:
@@ -795,7 +813,6 @@ def test_filing_rejects_incompatible_issues_without_filling_invalid_hours(
     stored_again(mismatched, configuration=configuration)
     newer(10, repeated_hour=12)
     stored_again(newer(11), diagnostics={RESERVE_FOR: ["open-blend-v7"]})
-    stored_again(newer(12), version="open-blend-v6")
     stored_again(newer(13), origin=MethodIssueOrigin.SHADOW)
     assert kgup_forecast_days(read.plant, day, day, NOW)[day].status == "invalid_forecast"
     read.system.region.timezone = "Europe/Berlin"

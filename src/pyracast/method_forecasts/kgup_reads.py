@@ -27,7 +27,7 @@ from pyracast.plants.issued_forecasts import (
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import plan_submission_deadline
-from pyracast.plants.present_version import present_forecast
+from pyracast.plants.present_version import reserve
 from pyracast.plants.standing_forecast import rounds_before
 
 type Status = Literal[
@@ -233,7 +233,8 @@ def kgup_forecast_days(
 ) -> dict[date, KgupDay]:
     issues = list(
         live_issue_rounds(plant.pk, first, last, known_by=now)
-        .filter(present_forecast())
+        # What customers were told stands, by whichever method it was made.
+        .filter(~reserve())
         .only("target_date", "reference_at", "slot_at", "issued_at")
     )
     standing = _standing(plant.pk, _rounds(issues), now, check_copies)
