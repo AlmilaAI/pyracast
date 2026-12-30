@@ -24,6 +24,7 @@ from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import log_failure, log_retry, log_yield
 from pyracast.epias import (
     TIMEZONE,
+    EpiasCall,
     EpiasClient,
     EpiasDirection,
     EpiasError,
@@ -455,9 +456,19 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
     wanted = claim.wanted
     history = claim.history
+    feed_error = error
     if isinstance(result, Exception):
         if history and wanted.history:
             history.failed(wanted.first, wanted.last, result, now)
+        elif (
+            history
+            and wanted.settled_month is not None
+            and isinstance(result, EpiasError)
+            and result.call in (EpiasCall.SYSTEM_MARGINAL, EpiasCall.SYSTEM_DIRECTION)
+        ):
+            # Admission still enforces account cooldowns. Only this review waits an hour.
+            history.settlement_retry(now + SLOW_RETRY)
+            feed_error = None
     else:
         if history is not None:
             complete = result.prices.keys() & result.directions.keys()
@@ -494,7 +505,7 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
                 ),
                 default=feed.settled_month,
             )
-    feed.available_at = _next_check(claim, feed, now, error)
+    feed.available_at = _next_check(claim, feed, now, feed_error)
     feed.answered_at = now if error is None else None
     _save_progress(feed, history, now, "answered_at", "settled_month")
     return _FinishResult(error is None, deferred=error is not None)

@@ -53,7 +53,7 @@ run read-only, yielding to due work.
 
 After live reads, settlement and recent repairs, `balancing_history.py` scans backward
 (≤31 days, ≤744 hours) to 1 January 2025 or an earlier plan on a connected plant’s
-unrevoked mapping. Incomplete reviews and repairs retry hourly without blocking history.
+unrevoked mapping. Unsuccessful reviews and incomplete repairs retry hourly without blocking history.
 
 Alarms start at the earliest of the contiguous tail, first eligible live pair at creation
 or previous month at initialization. It stays fixed. Coverage and `market_history_range`

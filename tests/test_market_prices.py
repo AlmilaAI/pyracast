@@ -1640,7 +1640,10 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
-def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verified() -> None:
+@pytest.mark.parametrize("error_body", [False, True], ids=["missing-hour", "error-body"])
+def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verified(
+    error_body: bool,
+) -> None:
     PlantConfiguration.objects.update(production_start=date(2025, 3, 1))
     market = _march_market()
     today = date(2025, 5, 19)
@@ -1652,7 +1655,17 @@ def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verifi
     def omit(rows: list[dict[str, object]]) -> None:
         rows[:] = [row for row in rows if row["date"] != "2025-02-20T23:00:00+03:00"]
 
-    market.direction_edit = omit
+    def fail_review(_rows: list[dict[str, object]]) -> None:
+        market.direction_refusal = (
+            httpx.Response(200, json={"errors": ["unavailable"]})
+            if market.marginal_asked[-1] == february
+            else None
+        )
+
+    if error_body:
+        market.marginal_edit = fail_review
+    else:
+        market.direction_edit = omit
     market.marginal_asked.clear()
     market.direction_asked.clear()
     _drain(market, at("09:21", today))
@@ -1663,14 +1676,17 @@ def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verifi
         assert len(direction_values(day)) == 24
     assert market.visit(at("10:00", today)) is None
     assert missing_prices(at("10:00", today)) == 1
-    assert market.visit(at("10:25", today))
+    assert market.visit(at("10:25", today)) is (not error_body)
     assert market.marginal_asked[-1] == february
     assert market.direction_asked == market.marginal_asked
     feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
     assert feed.settled_month == JANUARY[0]
+    assert (feed.answered_at is None) == error_body
     assert smf_values(corrected)[4] == Decimal("2804.25")
     assert missing_prices(at("11:00", today)) == 1
 
+    market.direction_refusal = None
+    market.marginal_edit = lambda rows: None
     market.direction_edit = lambda rows: None
     assert market.visit(at("11:30", today))
     feed.refresh_from_db()
@@ -1679,6 +1695,47 @@ def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verifi
     _drain(market, at("11:31", today))
     assert missing_prices(at("11:40", today)) == 0
     assert market.marginal_asked.count(JANUARY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_settlement_failure_respects_account_cooldown_before_repairs_resume() -> None:
+    market = _march_market()
+    today = date(2025, 3, 20)
+    market.published_through = today
+    assert market.visit_all(at("09:21", today)) == [True, True]
+    market.marginal_refusal = httpx.Response(429, headers={"Retry-After": "1200"})
+    assert market.visit(at("09:22", today)) is False
+    assert market.marginal_asked[-1] == (date(2025, 2, 1), date(2025, 2, 28))
+    market.marginal_refusal = None
+    assert market.visit(at("09:41", today)) is None
+    assert market.visit(at("09:43", today))
+    assert market.marginal_asked[-1][1] == date(2025, 3, 17)
+    assert market.visit(at("10:23", today))
+    assert market.marginal_asked[-1] == (date(2025, 2, 1), date(2025, 2, 28))
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_settlement_yield_keeps_the_review_first_after_the_short_retry() -> None:
+    market = _march_market()
+    today = date(2025, 3, 20)
+    market.published_through = today
+    assert market.visit_all(at("09:21", today)) == [True, True]
+
+    market.sign_in_headers = {
+        "RateLimit-Limit": "60;w=60",
+        "RateLimit-Remaining": "0",
+        "RateLimit-Reset": "30",
+    }
+    market.direction_asked.clear()
+    assert market.visit(at("09:22", today)) is False
+    assert market.marginal_asked[-1] == (date(2025, 2, 1), date(2025, 2, 28))
+    assert not market.direction_asked
+    market.sign_in_headers = {}
+    assert market.visit(at("09:25", today)) is None
+    assert market.visit(at("09:28", today))
+    assert market.direction_asked == [(date(2025, 2, 1), date(2025, 2, 28))]
 
 
 @pytest.mark.django_db(transaction=True)
