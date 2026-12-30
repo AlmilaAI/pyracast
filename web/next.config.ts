@@ -90,6 +90,21 @@ const config = (phase: string): NextConfig => {
                         { key: "X-Frame-Options", value: "DENY" },
                     ],
                 },
+                ...[
+                    "/app/proof",
+                    "/app/proof/",
+                    "/proof-request",
+                    "/proof-request/",
+                    "/tr/proof-request",
+                    "/tr/proof-request/",
+                ].map((source) => ({
+                    source,
+                    headers: [
+                        { key: "Referrer-Policy", value: "no-referrer" },
+                        { key: "X-Robots-Tag", value: "noindex, nofollow" },
+                        { key: "Cache-Control", value: "private, no-store" },
+                    ],
+                })),
                 ...(phase !== PHASE_DEVELOPMENT_SERVER
                     ? [
                           {

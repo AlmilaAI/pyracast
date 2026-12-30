@@ -46,6 +46,18 @@ export const eu15Colours = {
 
 export const appWindowColour = brand.forest;
 
+export const proofViewerProperties = {
+    "--pv-bg": "#edf2ee",
+    "--pv-surface": "#ffffff",
+    "--pv-ink": "#173b37",
+    "--pv-muted": "#4a655e",
+    "--pv-line": "#cddbd1",
+    "--pv-accent": "#146653",
+    "--pv-accent-hover": "#0f5142",
+    "--pv-focus": "#a16100",
+    "--pv-white": "#ffffff",
+} as const;
+
 export const socialImageSpacing = { page: "54px 62px", title: 48 };
 
 export const landscapePaint = {

@@ -5,6 +5,7 @@ import { kupstPath } from "@/lib/content/paths";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
+import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { marketPages } from "@/lib/public-metadata";
 import { ContactEmail } from "@/ui/contact-email";
 import { homeCopy, type PublicLanguage } from "./home-copy";
@@ -651,6 +652,12 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                             <p>{copy.basis}</p>
                         </div>
                         <ComparisonExample tr={tr} />
+                        <p className={styles.proofRequest}>
+                            <a href={proofRequestPath(language)}>
+                                {copy.proofRequestLink}{" "}
+                                <span aria-hidden="true">→</span>
+                            </a>
+                        </p>
                     </section>
                     {tr && <HourCost />}
                     <MarketDay
