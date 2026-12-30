@@ -1926,7 +1926,9 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
             priced_hours=1,
             total_paired_hours=2,
             unpriced_by_reason={"missing_price": 1},
-            forecast=CostScenarioTotals(Decimal("10.00"), Decimal("5.00"), Decimal("15.00")),
+            forecast=CostScenarioTotals(
+                Decimal("10.00"), Decimal("5.00"), Decimal("15.00"), imbalance_open=True
+            ),
             plan=CostScenarioTotals(Decimal("20.00"), Decimal("10.00"), Decimal("30.00")),
             delta_tl=Decimal("-15.00"),
             any_rate_not_final=True,
@@ -1985,6 +1987,9 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     ev_wb = openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
     ev_summary = {row[0]: row[1] for row in ev_wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert ev_summary["Piyasa oranları"] == "Henüz kesinleşmedi"
+    # An amount of an open hour carries the word; the closed plan amount does not.
+    assert ev_summary["Dengesizlik, KGÜP tahmini (TL, kesinleşmedi)"] == 10
+    assert ev_summary["Dengesizlik, KGÜP (TL)"] == 20
     assert ev_summary["Model tahmini olan gün sayısı"] == 1
 
     tr_pack = TrialPack(
@@ -2694,6 +2699,23 @@ def test_a_shortage_at_the_day_ahead_limit_is_priced_and_marked_open(
         Decimal(plan) > 9,
     )
     assert result.any_rate_not_final is False
+
+
+@pytest.mark.django_db
+def test_an_hour_priced_above_the_limit_is_left_out_of_both_scenarios() -> None:
+    day = date(2027, 1, 1)
+    hour = _make_hour(day, 9, actual="9", forecast="10", plan="8")
+    result = evaluate_paired_costs(
+        [hour],
+        timezone_name=MARKET_ZONE.key,
+        first_day=day,
+        last_day=day,
+        regime_rows=(),
+        capacity_rows=(),
+        prices={hour.start: MarketHourPrice(Decimal(7501), Decimal(6000), Direction.SURPLUS)},
+    )
+    assert result.unpriced_by_reason == {"price_out_of_range": 1}
+    assert (result.priced_hours, result.forecast, result.plan) == (0, None, None)
 
 
 @pytest.mark.django_db(transaction=True)

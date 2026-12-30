@@ -3,6 +3,8 @@
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from typing import cast
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.error_cost import (
@@ -137,14 +139,12 @@ def evaluate_paired_costs(
         if actual is None or forecast is None or plan is None:
             continue  # pragma: no cover -- guaranteed by paired_with_plan.
 
-        forecast_cost = imbalance_cost(actual, forecast, hour_price, imb_terms)
-        plan_cost = imbalance_cost(actual, plan, hour_price, imb_terms)
-        if isinstance(forecast_cost, str):
-            unpriced[forecast_cost] += 1
+        if not imb_terms.limits.accepts(hour_price):
+            unpriced["price_out_of_range"] += 1
             continue
-        if isinstance(plan_cost, str):
-            unpriced[plan_cost] += 1
-            continue
+        # The limits accept the prices, so each result is an amount.
+        forecast_cost = cast(Decimal, imbalance_cost(actual, forecast, hour_price, imb_terms))
+        plan_cost = cast(Decimal, imbalance_cost(actual, plan, hour_price, imb_terms))
         priced_hours += 1
         priced_days.add(hour.day)
         fc_imb += forecast_cost

@@ -39,6 +39,7 @@ from pyracast.metering.models import EpiasSourceKind
 from pyracast.plants.capacity import Row as CapacityRow
 from pyracast.plants.capacity import StorageSpec
 from pyracast.plants.error_cost_month import (
+    CostPair,
     ErrorCostDayRates,
     MarketHourPrice,
     _classify_hour,
@@ -1256,6 +1257,18 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
     )
 
+    # Plan-only hours without a forecast keep their own open mark.
+    plan_only_res = replace(
+        res_2027,
+        no_forecast_hours=1,
+        no_forecast_plan=CostPair(Decimal("611.25"), Decimal("75.00")),
+        no_forecast_imbalance_open=True,
+    )
+    wb_plan_only = openpyxl.load_workbook(
+        io.BytesIO(error_cost_workbook(plan_only_res)), data_only=True
+    )
+    assert _about_map(wb_plan_only)["No-forecast imbalance"] == "Not final"
+
     unpriced_model_res = replace(
         res_2027,
         compared_hours=0,
@@ -1521,7 +1534,7 @@ def test_manual_readings_never_claim_settlement_output_and_exact_diff_rounding(
     assert "settlement output" not in str(about["Basis"]).lower()
 
     # Exact difference rounding (80.504 vs 80.496 -> diff -0.008 -> -0.01, not -0.00 or +0.01)
-    from pyracast.plants.error_cost_month import CostPair, _diff_payload
+    from pyracast.plants.error_cost_month import _diff_payload
 
     diff = _diff_payload(
         CostPair(Decimal("80.504"), Decimal("10.00")),
