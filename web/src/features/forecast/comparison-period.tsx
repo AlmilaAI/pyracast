@@ -1,5 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import {
+    useEffect,
     useId,
     useRef,
     useState,
@@ -116,6 +117,7 @@ export function ComparisonPeriod({
     const locale = useLocale();
     const format = useFormat();
     const fieldsId = useId();
+    const controls = useRef<HTMLDivElement>(null);
     const disclosure = useRef<HTMLButtonElement>(null);
     const [expanded, setExpanded] = useState(false);
     const source = useTranslations("DataSource");
@@ -152,6 +154,18 @@ export function ComparisonPeriod({
         period: Period;
         problem?: Problem;
     }>();
+    useEffect(() => {
+        const group = controls.current;
+        if (!expanded || !group) return;
+        function escape(event: KeyboardEvent) {
+            if (event.key === "Escape") {
+                setDraft(undefined);
+                collapse();
+            }
+        }
+        group.addEventListener("keydown", escape);
+        return () => group.removeEventListener("keydown", escape);
+    }, [expanded]);
     const editing = draft?.key === key ? draft : undefined;
     const values = editing?.period ??
         period ?? { start: defaultDay, end: defaultDay };
@@ -213,12 +227,7 @@ export function ComparisonPeriod({
             role="group"
             aria-label={t("filters")}
             data-expanded={expanded}
-            onKeyDown={(event) => {
-                if (expanded && event.key === "Escape") {
-                    closeEditor();
-                    collapse();
-                }
-            }}
+            ref={controls}
             data-applied-custom={
                 !editing && active === undefined ? "" : undefined
             }

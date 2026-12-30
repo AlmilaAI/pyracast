@@ -434,7 +434,14 @@ function HourlyComparisonBody({
 
     return (
         <section className="comparison-hours-section">
-            <Heading>{label}</Heading>
+            <Heading>
+                {jumps.length > 0 && (
+                    <span className="fine" aria-hidden="true">
+                        {t("largest_diff")}
+                    </span>
+                )}{" "}
+                {label}
+            </Heading>
             {planMatchText && (
                 <p className="comparison-plan-match">{planMatchText}</p>
             )}
@@ -448,10 +455,7 @@ function HourlyComparisonBody({
                 </p>
             )}
             {jumps.length > 0 && (
-                <div className="comparison-jumps">
-                    <span className="fine" aria-hidden="true">
-                        {t("largest_diff")}
-                    </span>
+                <div className="button-group comparison-jumps">
                     {jumps.map((jump) => (
                         <WorstJumpBanner
                             key={jump.side}

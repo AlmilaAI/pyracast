@@ -181,7 +181,7 @@ export function DailyComparison({
             <section className="comparison-list">
                 <h3>{label}</h3>
                 {pageCount > 1 && (
-                    <div className="comparison-pages">
+                    <div className="toolbar comparison-pages">
                         <p className="fine" role="status">
                             {t("daily_page", {
                                 first: offset + 1,

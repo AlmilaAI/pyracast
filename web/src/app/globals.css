@@ -1121,15 +1121,13 @@ button.capacity-row:hover {
     flex-wrap: wrap;
     gap: var(--space-3);
 }
-.comparison-range {
+.comparison-range,
+.comparison-time {
     flex: 0 1 240px;
-    width: 100%;
     min-width: 0;
 }
 .comparison-time {
-    flex: 0 1 180px;
-    width: 100%;
-    min-width: 0;
+    flex-basis: 180px;
 }
 .comparison-time .forecast-time {
     width: 100%;
@@ -1171,24 +1169,14 @@ button.capacity-row:hover {
     color: var(--red-639);
 }
 .comparison-pages {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
-    margin-bottom: var(--space-4);
-}
-.comparison-pages > .fine {
-    margin: 0;
+    margin-block: var(--space-4);
 }
 .comparison-export[aria-disabled="true"],
 .comparison-pages .button[aria-disabled="true"] {
     opacity: 0.65;
     cursor: default;
 }
-.comparison-pages {
-    margin-top: var(--space-4);
-}
+
 .comparison-results,
 .comparison-range-overview,
 .comparison-day,
@@ -1202,11 +1190,9 @@ button.capacity-row:hover {
 .comparison-hours-section {
     gap: var(--space-2);
 }
-.comparison-results > p,
-.comparison-range-overview > p,
-.comparison-day > p,
-.comparison-hours-section > p,
-.comparison-score p {
+.comparison-results :is(p, h3, h4),
+.error-cost-card p,
+.comparison-hours-section > :is(p, h3, h4) {
     margin: 0;
 }
 .comparison-day-heading {
@@ -1222,12 +1208,6 @@ button.capacity-row:hover {
 .archive-date-nav h3 .fine {
     display: block;
 }
-.comparison-day-heading h3,
-.comparison-list h3,
-.comparison-score :is(h3, h4),
-.comparison-hours-section :is(h3, h4) {
-    margin: 0;
-}
 .comparison-day-heading .archive-date-nav h3 {
     flex: 1;
     align-self: center;
@@ -1236,11 +1216,12 @@ button.capacity-row:hover {
 .comparison-day > .notice {
     margin: 0;
 }
-.comparison-list,
-.comparison-score {
+.comparison-list {
     min-width: 0;
 }
-.comparison-score {
+.comparison-score,
+.error-cost-card {
+    min-width: 0;
     display: grid;
     align-content: start;
     gap: var(--space-2);
@@ -1310,8 +1291,8 @@ button.capacity-row:hover {
 .comparison-error-card thead td {
     background: var(--surface);
 }
-.comparison-results .comparison-error-card :is(th, td) {
-    padding-inline: var(--space-2);
+.comparison-error-card :is(th, td) {
+    padding-block: var(--space-1);
 }
 .comparison-results .comparison-hours .forecast-quarter-row > th {
     padding-left: var(--space-5);
@@ -1361,23 +1342,22 @@ button.capacity-row:hover {
         content: "";
     }
 }
-.comparison-results .comparison-score {
+.comparison-score {
     grid-template-columns: fit-content(50%) 1fr;
     align-items: baseline;
 }
-.comparison-results .comparison-score > :is(h3, h4) {
-    grid-area: 1 / 1;
-    width: max-content;
-    max-width: 100%;
+.comparison-score > :is(h3, h4) {
+    grid-area: 1/1;
 }
-.comparison-results .comparison-score > .fine {
-    grid-area: 1 / 2;
+.comparison-score > .fine {
+    grid-area: 1/2;
     text-align: right;
 }
-.comparison-results .comparison-score > :is(table, .comparison-verdict) {
-    grid-column: 1 / -1;
+.comparison-score > :is(table, p.comparison-verdict) {
+    grid-column: 1/-1;
 }
-.comparison-disclosure {
+.comparison-disclosure,
+.comparison-timestamps:empty {
     display: none;
 }
 .comparison-selectors {
@@ -1385,66 +1365,49 @@ button.capacity-row:hover {
 }
 .comparison-timestamps {
     display: grid;
-    gap: var(--space-1);
 }
-.comparison-timestamps:empty {
-    display: none;
-}
+.comparison-timestamps,
 .comparison-jumps {
-    display: grid;
     gap: var(--space-1);
-    min-width: 0;
+}
+.button.comparison-jump,
+.button.comparison-disclosure {
+    justify-content: space-between;
+    text-align: left;
+    padding: var(--space-1) var(--space-2);
 }
 .button.comparison-jump {
-    display: flex;
-    justify-content: space-between;
+    min-height: 36px;
+    flex: 1 1 16rem;
     flex-wrap: wrap;
-    text-align: left;
     font-variant-numeric: tabular-nums;
     font-weight: 400;
-    padding: var(--space-1) var(--space-2);
-    gap: var(--space-1);
     min-height: 36px;
 }
-.comparison-jump strong {
-    color: var(--teal-753);
-}
+.comparison-jump strong,
 .comparison-verdict {
     color: var(--teal-753);
 }
-@media (width >= 600px) {
-    .comparison-results .comparison-error-card :is(th, td) {
-        padding-block: var(--space-1);
-    }
-    .comparison-jumps {
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-    }
-    .comparison-jumps > .fine {
-        grid-column: 1 / -1;
-    }
+.comparison-hours-section .fine[aria-hidden] {
+    float: right;
+    font-weight: 400;
 }
 @media (width < 600px) {
     .comparison-period {
         margin-bottom: var(--space-1);
     }
     .comparison-filters {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
         gap: var(--space-2);
     }
-    .button.comparison-disclosure {
+    .comparison-disclosure {
         display: flex;
-        justify-content: space-between;
-        text-align: left;
-        white-space: normal;
-        padding: var(--space-1) var(--space-2);
-        font-size: 14px;
-        min-height: 44px;
+        flex: 1;
     }
     .comparison-selectors {
         display: flex;
-        grid-column: 1 / -1;
+        order: 1;
+        flex: 100%;
         flex-wrap: wrap;
         gap: var(--space-2);
     }
@@ -1455,12 +1418,7 @@ button.capacity-row:hover {
         :is(.comparison-selectors, .comparison-editor) {
         display: none;
     }
-    .comparison-export {
-        grid-row: 1;
-        grid-column: 2;
-    }
-    .comparison-custom .field,
-    .comparison-custom > .button-group {
+    .comparison-custom :is(.field, .button-group) {
         flex-basis: 100%;
         max-width: none;
     }
@@ -1468,13 +1426,10 @@ button.capacity-row:hover {
     .comparison-day,
     .comparison-hours-section,
     .comparison-range-overview,
-    .comparison-results .comparison-score {
-        gap: var(--space-1);
-    }
+    .comparison-score,
     .comparison-day-heading {
         gap: var(--space-1);
     }
-
     .comparison-day-heading .archive-date-nav {
         flex: 1 1 155px;
         gap: var(--space-1);
@@ -1483,63 +1438,35 @@ button.capacity-row:hover {
         min-width: 36px;
         min-height: 38px;
         padding: var(--space-1);
-        font-size: 14px;
     }
-    .comparison-results :is(h3, h4) {
-        font-size: 15px;
-    }
-    .comparison-results .comparison-score {
-        padding: var(--space-1) var(--space-2);
-    }
-    .comparison-results .comparison-error-card :is(th, td) {
-        padding-block: var(--space-0-5);
-    }
-    .comparison-day .comparison-timestamps,
-    .comparison-results .comparison-months {
-        order: 1;
-    }
-
+    .comparison-results :is(h3, h4),
     .comparison-verdict {
         font-size: 15px;
     }
+    .comparison-score {
+        padding: var(--space-1) var(--space-2);
+    }
+    .comparison-error-card :is(th, td) {
+        padding-block: var(--space-0-5);
+    }
+    .comparison-timestamps,
+    .comparison-months,
     .comparison-hours-section > .fine {
         order: 1;
     }
     .comparison-hours-section > .table-scroll {
         margin-top: 0;
     }
-    .comparison-hours-section .comparison-hours thead th {
+    .comparison-hours thead th {
         padding-block: var(--space-1);
     }
-
     .panel:has(> .comparison-period) {
         padding: var(--space-2);
         margin-top: 0;
     }
-    .comparison-hours-section {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: baseline;
-        justify-content: space-between;
-    }
-    .comparison-hours-section > :is(.table-scroll, p),
-    .comparison-jumps > button {
-        min-width: 0;
-        flex-basis: 100%;
-    }
-    .comparison-jumps {
-        display: contents;
-    }
-    .comparison-hours-section > h4,
-    .comparison-hours-section > h3,
-    .comparison-results .comparison-score > :is(h3, h4) {
+    .comparison-score > :is(h3, h4),
+    .comparison-hours-section > :is(h3, h4) {
         font-size: 14px;
-    }
-    .comparison-jump {
-        font-size: 14px;
-    }
-    .comparison-hours-section > .fine {
-        line-height: 1.25;
     }
 }
 .archive-date-nav {

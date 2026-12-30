@@ -253,7 +253,7 @@ export function CostEstimate({
     return (
         <>
             {loaded.compared_hours > 0 && loaded.compared_forecast ? (
-                <section className="comparison-score error-cost-card">
+                <section className="error-cost-card">
                     <strong>{period}</strong>
                     <p className="fine error-cost-coverage">
                         {t("compared_coverage", {
