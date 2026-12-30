@@ -26,16 +26,19 @@ export function receiptOf(
             results: readonly AcknowledgementRecord[];
         };
         error?: string;
+        denied?: boolean;
     },
 ): Receipt {
     const { revision } = outage;
     const { data } = read;
-    if (action.status === "conflict" || (data && data.revision !== revision))
+    if (read.denied) return { kind: "unknown" };
+    if (action.status === "conflict" || (data && data.revision > revision))
         return { kind: "changed" };
     const ack = action.status === "confirmed" ? action.ack : data?.results[0];
     if (ack?.revision_acknowledged === revision) return { kind: "seen", ack };
     if (
         !data ||
+        data.revision !== revision ||
         read.error ||
         action.status === "sending" ||
         // The outage was read after its receipts were.

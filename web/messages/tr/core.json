@@ -27,8 +27,8 @@
             "heading": "İlk tahmine kadar adımlar",
             "step1": "Hesabınızı doğrulayın",
             "step2": "Santralinizi ekleyin",
-            "step3": "İnceleme sürerken üretim dosyanızı yükleyebilirsiniz",
-            "step4": "Lisanslı santrallerde EIC kodunu bağlayın; lisanssızda saatlik üretim veya şebekeye verilen enerjiyi Excel ya da CSV olarak yükleyin. Veriler hazır olunca ilk tahmin açılır"
+            "step3": "Santral incelemesi ve onayı",
+            "step4": "Lisanslı santralde EIC kodunu bağlayın, lisanssızda saatlik üretim dosyanızı yükleyin; bunu inceleme sürerken de yapabilirsiniz. Veriler hazır olunca ilk tahmin açılır"
         },
         "access": "Hesaba erişim",
         "signIn": "Giriş yap",

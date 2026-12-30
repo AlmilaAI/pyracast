@@ -291,6 +291,8 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
         [shown, idle, {}, "unknown"],
         [shown, idle, { ...read(2), error: "Down" }, "unknown"],
         [shown, { status: "sending", revision: 2 }, read(2), "unknown"],
+        [shown, idle, read(1), "unknown"],
+        [shown, idle, read(1, 1), "unknown"],
         [shown, idle, read(3), "changed"],
         [shown, idle, read(3, 3), "changed"],
         [
@@ -1929,6 +1931,37 @@ test("a refusal after a settled lost answer is shown as the refusal", async ({
     await expect(receipt.sheet).not.toContainText(
         "Could not confirm whether the receipt was saved.",
     );
+    await receipt.claimsNothing();
+});
+
+test("a receipt just given is not shared once its outage is refused", async ({
+    page,
+}) => {
+    const { server, open } = await receiptDesk(page, [213], "install");
+    server.confirm = (route) =>
+        route.fulfill({
+            json: {
+                incident_id: 213,
+                revision_acknowledged: 1,
+                acknowledged_at: "2027-01-05T08:00:00Z",
+                acknowledged_by: { name: "Deniz Kaya" },
+                is_revision_author: false,
+                estimated_impact_mwh: 4.5,
+            },
+        });
+    await page.goto(`${plantPath}/outages/`);
+    const receipt = await open(213);
+    await receipt.canShare();
+    await receipt.markSeen();
+    await expect(receipt.seen).toBeVisible();
+    await receipt.canShare();
+
+    server.read = "refuse";
+    await page.clock.runFor(30_000);
+    await expect(receipt.sheet.getByRole("alert")).toContainText(
+        "You no longer have access.",
+    );
+    await expect(receipt.seen).toHaveCount(0);
     await receipt.claimsNothing();
 });
 

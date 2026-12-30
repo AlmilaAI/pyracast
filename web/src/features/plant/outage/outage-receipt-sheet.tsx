@@ -384,12 +384,12 @@ function useOutageReceipt(
     // Whichever of the two is behind is read again once.
     const readRevision = history.data?.revision;
     const behind =
-        readRevision === revision &&
         receipt.kind === "unknown" &&
-        carriesReceipt(outage);
+        readRevision !== undefined &&
+        (readRevision < revision || carriesReceipt(outage));
     const catchUp = useEffectEvent(() => {
         if (behind) history.retry();
-        else if (readRevision !== undefined && readRevision !== revision)
+        else if (readRevision !== undefined && readRevision > revision)
             onReload();
     });
     useEffect(() => {
