@@ -408,7 +408,7 @@ def test_only_planned_hours_in_which_the_plant_stood_still_leave_the_error(
     for index in (12, 13):
         assert hours[index]["scored"]
         assert hours[index]["forecast_energy_mwh"] == 40
-        assert hours[index]["forecast_error_mwh"] == hours[index]["forecast_energy_mwh"] - 20
+        assert hours[index]["forecast_error_mwh"] == 20 - hours[index]["forecast_energy_mwh"]
     measured = select_measurements(configuration, start, start + 24 * HOUR, NOW)[0]
     usable = {int((row.starts_at - start) / HOUR) for row in measured if row.quality == "valid"}
     assert set(range(24)) - usable == {10, 11}

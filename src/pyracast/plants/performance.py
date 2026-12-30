@@ -2,8 +2,9 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from itertools import groupby
+from math import isfinite
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -72,6 +73,7 @@ from pyracast.plants.plan_comparison import (
     lower_error_hour,
     lower_error_summary,
     match_plan_to_forecast,
+    rounded_decimal,
     shown_difference,
     shows_a_copy,
 )
@@ -298,6 +300,88 @@ def _period_score(days: Sequence[ComparedDay], quantum: Decimal) -> PeriodScore:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ScoreEvidence:
+    provisional: ProvisionalProduction
+    calculated_afterwards_days: int
+    gap_mwh: Decimal | None
+    per_interval: bool
+
+
+def _shown_gap(score: ComparedDay | PeriodScore, quantum: Decimal) -> tuple[Decimal | None, bool]:
+    if score.plan_state != "paired" or score.compared_intervals <= 0:
+        return None, False
+    for per_interval, forecast, plan in (
+        (False, score.forecast_error_total_mwh, score.plan_error_total_mwh),
+        (True, score.forecast_error_average_mwh, score.plan_error_average_mwh),
+    ):
+        if forecast is None or plan is None or not isfinite(forecast) or not isfinite(plan):
+            return None, False
+        delta = rounded_decimal(forecast, quantum=quantum) - rounded_decimal(plan, quantum=quantum)
+        if delta:
+            if score.lower_error == ("forecast" if delta < 0 else "plan"):
+                return abs(delta), per_interval
+            return None, False
+    return (None if score.lower_error else Decimal(0)), False
+
+
+def score_evidence(score: ComparedDay | PeriodScore, quantum: Decimal) -> ScoreEvidence:
+    days = (score,) if isinstance(score, ComparedDay) else score.counted_days
+    flags = {
+        hour.provisional_production
+        for day in days
+        for hour in day.hours
+        if hour.scored or hour.plan_error_mwh is not None
+    }
+    gap, per_interval = _shown_gap(score, quantum)
+    if gap == 0 and any(day.plan_is_compared_forecast for day in days):
+        gap = None
+    return ScoreEvidence(
+        provisional="some" if len(flags) > 1 else "all" if True in flags else "none",
+        calculated_afterwards_days=sum(
+            day.forecast_calculated_afterwards for day in days if day.compared_intervals
+        ),
+        gap_mwh=gap,
+        per_interval=per_interval,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class WorstInterval:
+    index: int
+    start: datetime
+    difference: Decimal
+    ties: int
+
+
+def worst_interval(day: ComparedDay, side: ComparisonSide) -> WorstInterval | None:
+    best: WorstInterval | None = None
+    largest_wh = 0
+    for index, hour in enumerate(day.hours):
+        if hour.curtailed or hour.actual_energy_mwh is None:
+            continue
+        if side == "forecast":
+            if not hour.scored or hour.forecast_energy_mwh is None:
+                continue
+            difference = hour.forecast_error_mwh
+        else:
+            if hour.planned_energy_mwh is None:
+                continue
+            difference = hour.plan_error_mwh
+        if difference is None or not difference.is_finite():
+            continue
+        wh = int(abs(difference).scaleb(6).to_integral_value(rounding=ROUND_HALF_UP))
+        if wh > largest_wh:
+            best = WorstInterval(index, hour.start, difference, 0)
+            largest_wh = wh
+        elif best is not None and wh == largest_wh:
+            if hour.start.astimezone(UTC) < best.start.astimezone(UTC):
+                best = WorstInterval(index, hour.start, difference, best.ties + 1)
+            else:
+                best = replace(best, ties=best.ties + 1)
+    return best
+
+
 def _score_payload(score: ComparedDay | PeriodScore) -> dict[str, Any]:
     return {
         "forecast_error_share": rounded_mwh(score.forecast_error_share, quantum=SHARE_QUANTUM),
@@ -331,6 +415,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
         "configuration_id": result.configuration_id,
         "timezone": result.timezone,
         **_period_payload(result),
+        "evidence": score_evidence(result, summary_quantum),
         "months": [_period_payload(month) for month in result.months],
         "first_forecast_date": result.first_forecast_date,
         "first_daily_forecast_date": result.first_daily_forecast_date,
@@ -366,6 +451,9 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "provisional_production": day.provisional_production,
                 "provisional_record_days": day.provisional_record_days,
                 **_score_payload(day),
+                "evidence": score_evidence(day, summary_quantum),
+                "worst_forecast": worst_interval(day, "forecast"),
+                "worst_plan": worst_interval(day, "plan"),
                 "score_intervals": day.score_intervals,
                 "forecast_error_total_mwh": rounded_mwh(
                     day.forecast_error_total_mwh, quantum=summary_quantum
@@ -998,11 +1086,13 @@ def _build_compared_day(
                 if forecast_val is not None:
                     forecast_misses.append(abs(forecast_val - actual))
                     fc_err = shown_difference(
-                        forecast_val, actual, quantum=units.hourly_quantum_mwh
+                        actual=actual, expected=forecast_val, quantum=units.hourly_quantum_mwh
                     )
                 if planned_val is not None:
                     plan_misses.append(abs(planned_val - actual))
-                    pl_err = shown_difference(planned_val, actual, quantum=units.hourly_quantum_mwh)
+                    pl_err = shown_difference(
+                        actual=actual, expected=planned_val, quantum=units.hourly_quantum_mwh
+                    )
             hours.append(
                 ComparedInterval(
                     start=key[0],

@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from django.utils.formats import number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
@@ -12,8 +13,12 @@ from pyracast.plants.performance import (
     ComparedInterval,
     ComparisonResult,
     LeftOutCause,
+    PeriodScore,
+    ScoreEvidence,
+    score_evidence,
+    worst_interval,
 )
-from pyracast.plants.plan_comparison import SHARE_QUANTUM, rounded_decimal
+from pyracast.plants.plan_comparison import SHARE_QUANTUM, ComparisonSide, rounded_decimal
 from pyracast.plants.report_identity import (
     ReportIdentity,
     export_stem,
@@ -26,7 +31,9 @@ from pyracast.xlsx import (
     ColumnKind,
     FactRow,
     FactsSheet,
+    InternalLink,
     TableSheet,
+    TimeCell,
     Workbook,
     clock_time,
     day,
@@ -100,7 +107,7 @@ def _intervals_text(count: int, *, is_quarter: bool) -> str:
     return template % {"count": count}
 
 
-def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
+def _coverage_label(data: ComparisonResult, evidence: ScoreEvidence, *, is_quarter: bool) -> str:
     if data.requested_days > 1 and data.compared_days < data.requested_days:
         days_text = _("%(days)d of %(requested)d days") % {
             "days": data.compared_days,
@@ -123,9 +130,17 @@ def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
     else:
         intervals_text = _intervals_text(data.compared_intervals, is_quarter=is_quarter)
     label = f"{days_text} \u00b7 {intervals_text}"
-    if data.all_provisional:
-        return f"{label} \u00b7 {_('Provisional')}"
-    return label
+    notes = [label]
+    if evidence.provisional != "none":
+        notes.append(_("Provisional") if evidence.provisional == "all" else _("Partly provisional"))
+    if evidence.calculated_afterwards_days:
+        notes.append(
+            _("Calculated afterwards")
+            if evidence.calculated_afterwards_days == data.compared_days
+            else _("The forecast for %(count)d of these days was calculated afterwards.")
+            % {"count": evidence.calculated_afterwards_days}
+        )
+    return " · ".join(notes)
 
 
 def _error_total_label(name: str, units: DisplayUnits, *, is_quarter: bool) -> str:
@@ -160,6 +175,8 @@ def _about_facts(
 ) -> tuple[FactRow, ...]:
     identity = _identity(data)
     decimals = units.summary_decimals
+    evidence = score_evidence(data, units.summary_quantum_mwh)
+    verdict = _verdict(data, evidence, units)
     rows: list[FactRow] = [
         FactRow(_("Workspace"), text(identity.workspace_label)),
         FactRow(_("Plant"), text(identity.plant_label)),
@@ -172,16 +189,17 @@ def _about_facts(
             ),
         ),
         *([FactRow(_("Forecast time"), text(data.forecast_time))] if data.forecast_time else []),
-        FactRow(_("Coverage"), text(_coverage_label(data, is_quarter=is_quarter))),
+        FactRow(_("Coverage"), text(_coverage_label(data, evidence, is_quarter=is_quarter))),
+        *([FactRow(_("Result"), text(verdict))] if verdict else []),
         FactRow(
-            _error_total_label("Pyracast", units, is_quarter=is_quarter),
+            _error_total_label(_("Forecast"), units, is_quarter=is_quarter),
             _scaled_decimal(units, data.forecast_error_total_mwh, decimals=decimals),
         ),
         FactRow(
-            _error_average_label("Pyracast", units, is_quarter=is_quarter),
+            _error_average_label(_("Forecast"), units, is_quarter=is_quarter),
             _scaled_decimal(units, data.forecast_error_average_mwh, decimals=decimals),
         ),
-        FactRow(_share_label("Pyracast"), _percentage(data.forecast_error_share)),
+        FactRow(_share_label(_("Forecast")), _percentage(data.forecast_error_share)),
     ]
     if data.plan_state != "none":
         if data.plan_state == "late":
@@ -193,14 +211,16 @@ def _about_facts(
         rows.extend(
             (
                 FactRow(
-                    _error_total_label(_("First KGÜP"), units, is_quarter=is_quarter),
+                    _error_total_label(_("KGÜP (production plan)"), units, is_quarter=is_quarter),
                     plan_total,
                 ),
                 FactRow(
-                    _error_average_label(_("First KGÜP"), units, is_quarter=is_quarter),
+                    _error_average_label(_("KGÜP (production plan)"), units, is_quarter=is_quarter),
                     plan_average,
                 ),
-                FactRow(_share_label(_("First KGÜP")), _percentage(data.plan_error_share)),
+                FactRow(
+                    _share_label(_("KGÜP (production plan)")), _percentage(data.plan_error_share)
+                ),
             )
         )
     rows.append(
@@ -225,7 +245,7 @@ def _what_is_counted(
             else _("Absolute difference from production in every hour")
         ),
     )
-    sources = {source for day_row in data.days for source in day_row.production_sources}
+    sources = {source for day_row in data.counted_days for source in day_row.production_sources}
     if sources:
         labels = {
             "settlement_injection": _("Settlement (UEVM)"),
@@ -246,9 +266,9 @@ def _plan_text(data: ComparisonResult) -> str:
     if not data.copied_plan_days:
         return first_version
     if data.compared_days == 1:
-        copied = _("KGÜP matches the rounded Pyracast forecast on the only day compared.")
+        copied = _("KGÜP matches the rounded forecast on the only day compared.")
     else:
-        copied = _("KGÜP matches the rounded Pyracast forecast on %(copied)d of %(days)d days.") % {
+        copied = _("KGÜP matches the rounded forecast on %(copied)d of %(days)d days.") % {
             "copied": data.copied_plan_days,
             "days": data.compared_days,
         }
@@ -269,6 +289,54 @@ def _left_out_text(data: ComparisonResult, *, is_quarter: bool) -> str:
 
 def _shows_updates(data: ComparisonResult) -> bool:
     return any(day_row.forecast_updated_at is not None for day_row in data.days)
+
+
+def _verdict(
+    score: ComparedDay | PeriodScore, evidence: ScoreEvidence, units: DisplayUnits
+) -> str | None:
+    gap = evidence.gap_mwh
+    if gap is None:
+        return None
+    if not gap:
+        return _("Equal errors")
+    template = (
+        _("%(side)s is closer by %(gap)s MWh per hour.")
+        if evidence.per_interval
+        else _("%(side)s is closer by %(gap)s MWh.")
+    )
+    return template % {
+        "side": _("Forecast") if score.lower_error == "forecast" else "KGÜP",
+        "gap": number_format(
+            gap, decimal_pos=units.summary_decimals + (3 if units.scale == 1000 else 0)
+        ),
+    }
+
+
+def _jump(
+    day_row: ComparedDay,
+    side: ComparisonSide,
+    zone: ZoneInfo,
+    units: DisplayUnits,
+    sheet: str,
+    first_row: int,
+) -> CellValue:
+    target = worst_interval(day_row, side)
+    if target is None:
+        return text(None)
+    hour = day_row.hours[target.index]
+    start = target.start.astimezone(zone)
+    clock = clock_time(
+        start, show_offset=start.utcoffset() != hour.end.astimezone(zone).utcoffset()
+    )
+    label = start.strftime("%H:%M")
+    if isinstance(clock, TimeCell) and clock.utc_offset:
+        label += f" ({clock.utc_offset})"
+    sign = "+" if target.difference > 0 else "\u2212"
+    value = number_format(abs(target.difference) * units.scale, decimal_pos=units.hourly_decimals)
+    label += f" · {sign}{value} {units.energy}"
+    if target.ties:
+        label += " " + _("(+%(count)d tied)") % {"count": target.ties}
+    return InternalLink(label, sheet, first_row + target.index, 5 if side == "forecast" else 7)
 
 
 def _day_columns(
@@ -292,23 +360,26 @@ def _day_columns(
         Column(_("Forecast time"), ColumnKind.MOMENT),
         *((Column(_("Updated"), ColumnKind.MOMENT),) if show_updates else ()),
         Column(count_title, ColumnKind.NUMBER),
+        *((Column(_("Result"), ColumnKind.TEXT),) if show_plan_columns else ()),
         Column(
             _compared_production_label(units, is_quarter=is_quarter),
             ColumnKind.NUMBER,
             decimals=decimals,
         ),
         Column(
-            _error_total_label("Pyracast", units, is_quarter=is_quarter),
+            _error_total_label(_("Forecast"), units, is_quarter=is_quarter),
             ColumnKind.NUMBER,
             decimals=decimals,
         ),
         *plan_column,
-        Column(_share_label("Pyracast"), ColumnKind.NUMBER, decimals=1),
+        Column(_share_label(_("Forecast")), ColumnKind.NUMBER, decimals=1),
         *(
             (Column(_share_label("KGÜP"), ColumnKind.NUMBER, decimals=1),)
             if show_plan_columns
             else ()
         ),
+        Column(_("Largest forecast difference"), ColumnKind.TEXT),
+        *((Column(_("Largest KGÜP difference"), ColumnKind.TEXT),) if show_plan_columns else ()),
         Column(_("Provisional"), ColumnKind.TEXT),
         Column(_("Status"), ColumnKind.TEXT),
     )
@@ -319,7 +390,10 @@ def _day_rows(
 ) -> Iterator[tuple[CellValue, ...]]:
     show_updates = _shows_updates(data)
     decimals = units.summary_decimals
+    sheet = _("15 minutes") if data.comparison_interval_minutes == 15 else _("Hours")
+    first_row = 1
     for day_row in data.days:
+        evidence = score_evidence(day_row, units.summary_quantum_mwh)
         updated = day_row.forecast_updated_at
         update_cell: tuple[CellValue, ...] = (
             (moment(None if updated is None else updated.astimezone(zone)),) if show_updates else ()
@@ -334,12 +408,25 @@ def _day_rows(
             _forecast_time(day_row, zone),
             *update_cell,
             integer(day_row.score_intervals),
+            *((text(_verdict(day_row, evidence, units)),) if show_plan_columns else ()),
             _scaled_decimal(units, day_row.compared_production_mwh, decimals=decimals),
             _scaled_decimal(units, day_row.forecast_error_total_mwh, decimals=decimals),
             *plan_cell,
             _percentage(day_row.forecast_error_share),
             *((_percentage(day_row.plan_error_share),) if show_plan_columns else ()),
-            text(_("Yes") if day_row.provisional_production != "none" else None),
+            _jump(day_row, "forecast", zone, units, sheet, first_row),
+            *(
+                (_jump(day_row, "plan", zone, units, sheet, first_row),)
+                if show_plan_columns
+                else ()
+            ),
+            text(
+                _("Partly provisional")
+                if evidence.provisional == "some"
+                else _("Yes")
+                if evidence.provisional == "all"
+                else None
+            ),
             text(
                 " · ".join(
                     filter(
@@ -362,6 +449,7 @@ def _day_rows(
                 or None
             ),
         )
+        first_row += len(day_row.hours)
 
 
 def _interval_columns(units: DisplayUnits, *, show_plan_columns: bool) -> tuple[Column, ...]:
@@ -371,7 +459,7 @@ def _interval_columns(units: DisplayUnits, *, show_plan_columns: bool) -> tuple[
         (
             Column(_("KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
             Column(
-                _("KGÜP \u2212 actual (%(unit)s)") % energy_unit,
+                _("Output \u2212 KGÜP (%(unit)s)") % energy_unit,
                 ColumnKind.NUMBER,
                 decimals=decimals,
             ),
@@ -383,10 +471,10 @@ def _interval_columns(units: DisplayUnits, *, show_plan_columns: bool) -> tuple[
         Column(_("Date"), ColumnKind.DAY),
         Column(_("Start"), ColumnKind.TIME),
         Column(_("End"), ColumnKind.TIME),
-        Column(_("Actual (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
-        Column(_("Pyracast (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+        Column(_("Output (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+        Column(_("Forecast (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
         Column(
-            _("Pyracast \u2212 actual (%(unit)s)") % energy_unit,
+            _("Output \u2212 forecast (%(unit)s)") % energy_unit,
             ColumnKind.NUMBER,
             decimals=decimals,
         ),
@@ -410,7 +498,9 @@ def _interval_rows(
             plan_cells: tuple[CellValue, ...] = (
                 (
                     _scaled_decimal(units, hour.planned_energy_mwh, decimals=decimals),
-                    _scaled_decimal(units, hour.plan_error_mwh, decimals=decimals),
+                    number(
+                        units.scale_decimal_mwh(hour.plan_error_mwh), decimals=decimals, signed=True
+                    ),
                 )
                 if show_plan_columns
                 else ()
@@ -421,7 +511,9 @@ def _interval_rows(
                 clock_time(end, show_offset=crosses_transition),
                 _scaled_decimal(units, hour.actual_energy_mwh, decimals=decimals),
                 _scaled_decimal(units, hour.forecast_energy_mwh, decimals=decimals),
-                _scaled_decimal(units, hour.forecast_error_mwh, decimals=decimals)
+                number(
+                    units.scale_decimal_mwh(hour.forecast_error_mwh), decimals=decimals, signed=True
+                )
                 if hour.scored
                 else number(None),
                 *plan_cells,

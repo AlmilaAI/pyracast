@@ -304,6 +304,9 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
     assert "dispatch-sheet-1" not in str(public)
     assert "retrieved_at" not in str(public)
     assert set(public["days"][0]) == {
+        "evidence",
+        "worst_plan",
+        "worst_forecast",
         "date",
         "reason",
         "forecast_slot_at",
@@ -445,14 +448,14 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
         headers = [str(cell.value or "") for cell in wb["Hours"][1]]
         assert ("KGÜP (MWh)" in headers) is expect_kgup_column
         labels, row = wb["Days"].values
-        assert row[labels.index("Pyracast Error / production (%)")] == 37.5
+        assert row[labels.index("Forecast Error / production (%)")] == 37.5
         plan_share = "KGÜP Error / production (%)"
         facts = {str(label): value for label, value in wb["About"].values}
         assert (plan_share in labels) is expect_kgup_column
-        assert (f"First {plan_share}" in facts) is expect_kgup_column
+        assert ("KGÜP (production plan) Error / production (%)" in facts) is expect_kgup_column
         if expect_kgup_column:
             assert row[labels.index(plan_share)] is None
-            assert facts[f"First {plan_share}"] is None
+            assert facts["KGÜP (production plan) Error / production (%)"] is None
     finally:
         wb.close()
 
@@ -604,9 +607,11 @@ def test_lower_error_hour_and_summary_shown_value_tie_rule() -> None:
 
     # Per hour: the difference is that of the two shown figures, and a tie of it returns None.
     actual = Decimal("77.6")
-    assert shown_difference(Decimal("76.5"), actual, quantum=Decimal(1)) == Decimal(-1)
-    over = shown_difference(Decimal("10.0004"), Decimal(0), quantum=q_hour)
-    under = shown_difference(Decimal("-9.9996"), Decimal(0), quantum=q_hour)
+    assert shown_difference(actual=actual, expected=Decimal("76.5"), quantum=Decimal(1)) == Decimal(
+        1
+    )
+    over = shown_difference(actual=Decimal(0), expected=Decimal("10.0004"), quantum=q_hour)
+    under = shown_difference(actual=Decimal(0), expected=Decimal("-9.9996"), quantum=q_hour)
     assert lower_error_hour(over, under) is None
     assert lower_error_hour(None, Decimal("1")) is None
     assert lower_error_hour(Decimal("1"), None) is None

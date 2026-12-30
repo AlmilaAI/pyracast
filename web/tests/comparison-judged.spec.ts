@@ -93,7 +93,7 @@ for (const { language, copy } of [
             wholeCoverage:
                 "Common hours · 3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
             dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
-            plan: "First KGÜP",
+            plan: "KGÜP (production plan)",
             slot: "Forecast time: 2 Dec 2026, 08:40",
             update: "Updated: 14:12",
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
@@ -109,7 +109,7 @@ for (const { language, copy } of [
             wholeCoverage:
                 "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
             dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
-            plan: "İlk KGÜP",
+            plan: "KGÜP",
             slot: "Tahmin saati: 2 Aralık 2026, 08:40",
             update: "Güncellendi: 14:12",
             stations:
@@ -128,8 +128,12 @@ for (const { language, copy } of [
             await page.goto(page0);
             const range = page.getByLabel(copy.range, { exact: true });
             const coverage = page.locator(".comparison-coverage");
+            if (width === 390)
+                await page.locator(".comparison-disclosure").click();
             await range.selectOption({ label: copy.whole });
             await expect(coverage).toHaveText(copy.wholeCoverage);
+            if (width === 390)
+                await page.locator(".comparison-disclosure").click();
             await range.selectOption({ label: copy.daily });
             await expect(page).toHaveURL(
                 `${page0}&start=${live}&end=${updated}`,
@@ -144,7 +148,7 @@ for (const { language, copy } of [
                     .getByRole("rowheader", { name: copy.plan, exact: true }),
             ).toBeVisible();
 
-            const heading = page.locator(".comparison-day-heading");
+            const heading = page.locator(".comparison-timestamps");
             const opened = page.locator(".comparison-day");
             const open = (date: string) =>
                 page

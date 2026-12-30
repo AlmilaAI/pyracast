@@ -200,10 +200,10 @@ export function comparisonHour(
         (!outage && !curtailed && actual !== null && forecast !== null);
     const forecastError =
         scored && actual !== null && forecast !== null
-            ? forecast - actual
+            ? actual - forecast
             : null;
     const planError =
-        scored && actual !== null && planned !== null ? planned - actual : null;
+        scored && actual !== null && planned !== null ? actual - planned : null;
     let lowerError: "forecast" | "plan" | null = options.lowerError ?? null;
     if (
         options.lowerError === undefined &&

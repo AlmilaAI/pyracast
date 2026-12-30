@@ -58,7 +58,7 @@ function quarterHour(
         actual_energy_mwh: actual,
         forecast_energy_mwh: forecast,
         planned_energy_mwh: null,
-        forecast_error_mwh: scored ? forecast - actual : null,
+        forecast_error_mwh: scored ? actual - forecast : null,
         plan_error_mwh: null,
         lower_error: null,
         provisional_production: false,
@@ -107,8 +107,8 @@ test("automatic past day requests performance once, shows comparison table and t
     await expect(table).toBeVisible();
     await expect(table.locator("thead th")).toHaveText([
         "Saat",
-        "Gerçekleşen",
-        "Pyracast",
+        "Üretim",
+        "Tahmin",
         "Fark",
     ]);
     // Sum of hourlyComparison() forecast column: 1+6+12+18+22+24+22+16+8+2 = 131,00 MWh (forecast answer had 12,00).
@@ -194,8 +194,8 @@ test("past day with no forecast still shows existing heading and comparison tabl
     await expect(table).toBeVisible();
     await expect(table.locator("thead th")).toHaveText([
         "Saat",
-        "Gerçekleşen",
-        "Pyracast",
+        "Üretim",
+        "Tahmin",
         "Fark",
     ]);
     await expect(table.locator("tbody tr").first()).toContainText("8,500");
@@ -319,8 +319,8 @@ test("chosen time and best views keep the forecast table and total without reque
     await expect(page.locator(".day-total")).toContainText("131,00");
     await expect(page.getByRole("table").locator("thead th")).toHaveText([
         "Saat",
-        "Gerçekleşen",
-        "Pyracast",
+        "Üretim",
+        "Tahmin",
         "Fark",
     ]);
     expect(performanceRequests).toHaveLength(1);
@@ -360,8 +360,8 @@ test("failed comparison read keeps the forecast table and retries cleanly", asyn
     await expect(page.locator(".day-total")).toContainText("131,00");
     await expect(page.getByRole("table").locator("thead th")).toHaveText([
         "Saat",
-        "Gerçekleşen",
-        "Pyracast",
+        "Üretim",
+        "Tahmin",
         "Fark",
     ]);
     expect(attempts).toBe(2);
@@ -479,8 +479,8 @@ test("past day comparison fits 390 px without horizontal scroll or accessibility
 
     await expect(page.getByRole("table").locator("thead th")).toHaveText([
         "Saat",
-        "Gerçekleşen",
-        "Pyracast",
+        "Üretim",
+        "Tahmin",
         "Fark",
     ]);
 

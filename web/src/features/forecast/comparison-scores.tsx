@@ -3,7 +3,7 @@ import { shiftDay } from "@/lib/format/time";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
-import type { Performance } from "./comparison-figures";
+import type { ComparisonDayData, Performance } from "./comparison-figures";
 
 type Month = Performance["months"][number];
 type Shares = Pick<
@@ -30,26 +30,48 @@ export function ErrorCard({
     headingLevel: Heading,
     intervalMinutes,
     source,
+    coverage,
 }: {
     headingLevel: "h3" | "h4";
     intervalMinutes: number;
-    source: ErrorSource;
+    source: ErrorSource &
+        Pick<ComparisonDayData, "evidence" | "compared_intervals">;
+    coverage: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
     const { forecast_error_total_mwh: forecast, plan_error_total_mwh: plan } =
         source;
-    const same =
-        format.summary(forecast, units) === format.summary(plan, units) &&
-        source.forecast_error_share === source.plan_error_share;
+    const locale = useLocale();
+    const evidence = source.evidence;
+    const gap = evidence?.gap_mwh;
+    const paired =
+        source.plan_state === "paired" &&
+        source.compared_intervals > 0 &&
+        forecast != null &&
+        plan != null;
+    const winner = paired && gap != null && gap > 0 ? source.lower_error : null;
+    const decimals = units.summary_decimals + (units.scale === 1000 ? 3 : 0);
+    const verdict =
+        winner && gap != null
+            ? t(evidence.per_interval ? "closer_average" : "closer", {
+                  side: winner === "forecast" ? t("forecast") : t("kgup"),
+                  gap: new Intl.NumberFormat(locale, {
+                      minimumFractionDigits: decimals,
+                      maximumFractionDigits: decimals,
+                  }).format(gap),
+              })
+            : paired && gap === 0
+              ? t("equal_errors")
+              : null;
     const row = (
         side: "forecast" | "plan",
         label: string,
         total: number | null,
         share: number | null,
     ) => {
-        const marked = !same && source.lower_error === side;
+        const marked = winner === side && !evidence.per_interval;
         const late = side === "plan" && source.plan_state === "late";
         return (
             <tr className={marked ? "comparison-lower-error" : undefined}>
@@ -80,6 +102,18 @@ export function ErrorCard({
     };
     return (
         <section className="comparison-score">
+            <p
+                className={
+                    "date" in source ? "fine" : "fine comparison-coverage"
+                }
+            >
+                {coverage}
+            </p>
+            {verdict && (
+                <p className="comparison-verdict">
+                    <strong>{verdict}</strong>
+                </p>
+            )}
             <Heading>
                 {t(
                     intervalMinutes === 15
@@ -99,7 +133,7 @@ export function ErrorCard({
                 <tbody>
                     {row(
                         "forecast",
-                        t("pyracast"),
+                        t("forecast"),
                         forecast,
                         source.forecast_error_share,
                     )}
@@ -213,7 +247,7 @@ export function ComparisonMonths({ data }: { data: Performance }) {
             <thead>
                 <tr>
                     <th scope="col">{t("month")}</th>
-                    <th scope="col">{t("pyracast")}</th>
+                    <th scope="col">{t("forecast")}</th>
                     {showPlan && <th scope="col">{t("kgup")}</th>}
                 </tr>
             </thead>

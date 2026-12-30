@@ -133,7 +133,7 @@ test("an hour adds up its daylight quarters and keeps a missing one and a stoppe
         {
             start: "2026-11-11T04:00:00.000Z",
             end: "2026-11-11T05:00:00.000Z",
-            forecast_error_mwh: 0.2,
+            forecast_error_mwh: -0.2,
             outage: false,
         },
         {
@@ -146,7 +146,7 @@ test("an hour adds up its daylight quarters and keeps a missing one and a stoppe
             actual_energy_mwh: 0.4,
             forecast_energy_mwh: 1.2,
             planned_energy_mwh: null,
-            forecast_error_mwh: 0.8,
+            forecast_error_mwh: -0.8,
             outage: false,
         },
     ]);

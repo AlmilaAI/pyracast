@@ -434,12 +434,12 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
             assert row["outage"] is True
             assert row["scored"] is True
             assert row["forecast_energy_mwh"] == 0.0
-            assert row["forecast_error_mwh"] == -actual
+            assert row["forecast_error_mwh"] == actual
         else:
             assert row["outage"] is False
             assert row["scored"] is True
             assert row["forecast_energy_mwh"] == interval["energy_mwh"] == pytest.approx(power_mw)
-            assert row["forecast_error_mwh"] == pytest.approx(power_mw - actual)
+            assert row["forecast_error_mwh"] == pytest.approx(actual - power_mw)
     if not outage:
         assert answer["compared_intervals"] == len(intervals)
         assert answer["forecast_error_average_mwh"] == round(power_mw - 4 + 4 / len(intervals), 2)
@@ -782,7 +782,7 @@ def test_comparison_scores_the_forecast_with_the_recorded_full_outage(
         assert row["outage"] is True
         assert row["scored"] is True
         assert row["forecast_energy_mwh"] == 0.0
-        assert row["forecast_error_mwh"] == -0.833
+        assert row["forecast_error_mwh"] == 0.833
 
 
 def _comparison(read: SeriesReads, first: int = -2, **query: str) -> dict[str, Any]:

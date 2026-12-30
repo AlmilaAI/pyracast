@@ -55,6 +55,8 @@ function makeDay(
 ): ErrorCostDay {
     return {
         date,
+        compared_basis: "settled",
+        excluded_basis: "none",
         compared_hours: 10,
         outage_hours: 0,
         no_forecast_hours: 0,
@@ -117,6 +119,24 @@ function baseErrorCost(
         rates_missing_all: false,
         plan_mode: "paired",
         production_basis: "provisional",
+        compared_basis: "provisional",
+        excluded_basis: "provisional",
+        compared_billing: overrides.billing_segments ?? [
+            {
+                seller: "aggregator",
+                seller_other: null,
+                from_day: "2026-11-01",
+                to_day: "2026-11-30",
+            },
+        ],
+        excluded_billing: [
+            {
+                seller: "aggregator",
+                seller_other: null,
+                from_day: "2026-11-01",
+                to_day: "2026-11-30",
+            },
+        ],
         compared_hours: 226,
         compared_days: 20,
         calculated_afterwards_days: 20,
@@ -261,6 +281,21 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(errorCostUrl);
+    const estimate = page.locator(".error-cost-card");
+    for (const label of [
+        "Kasım 2026",
+        "20 gün",
+        "226 saat",
+        "Geçici üretim",
+        "sonradan hesaplandı",
+        "Satış yerine KGÜP",
+        "toplayıcınız",
+        "20.523 TL daha az",
+        "4.922 TL daha az",
+    ]) {
+        await expect(estimate).toContainText(label);
+    }
+    await expect(estimate).not.toContainText("120 saat");
     await expect(page.getByText("99.860 TL")).toBeVisible();
     await expect(page.getByText("20.523 TL daha az")).toBeVisible();
     await expect(page.getByText("4.922 TL daha az")).toBeVisible();
@@ -307,6 +342,8 @@ test("outage marks never double the plan-only charge", async ({ page }) => {
         days: [
             {
                 date: "2026-11-28",
+                compared_basis: "none",
+                excluded_basis: "settled",
                 compared_hours: 0,
                 outage_hours: 1,
                 no_forecast_hours: 10,
@@ -747,6 +784,9 @@ test("excel download, month and day navigation, metric switch, and day edge hour
     await page.goto(`${plantPath}/production/?view=error-cost&month=2026-11`);
     await expect(page.getByText("Same")).toBeVisible();
     await expect(page.getByText("Curtailed in 1 hours")).toBeVisible();
+    await expect(page.locator(".error-cost-card")).toContainText(
+        "The forecast for 1 of these days was calculated afterwards.",
+    );
 
     await page.getByRole("button", { name: "Excel" }).click();
     await expect(page.getByRole("status")).toContainText(/started/i);
@@ -1025,12 +1065,16 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
     await expect(page.getByText(/balancing group/i)).toBeVisible();
 
     await page.getByRole("button", { name: "Previous month" }).click();
-    await expect(page.getByText(/depends on your contract/i)).toBeVisible();
+    await expect(
+        page.locator(".error-cost-card").getByText(/depends on your contract/i),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Previous month" }).click();
     await expect(page.getByText(/June 10/)).toBeVisible();
 
     // Also exercise Next month button
     await page.getByRole("button", { name: "Next month" }).click();
-    await expect(page.getByText(/depends on your contract/i)).toBeVisible();
+    await expect(
+        page.locator(".error-cost-card").getByText(/depends on your contract/i),
+    ).toBeVisible();
 });

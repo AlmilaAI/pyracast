@@ -19,7 +19,7 @@ const labels = {
         provisional: "Provisional",
         difference: "Difference",
         smallNumbers:
-            "Small numbers: difference from the actual. Bold: closer.",
+            "Small numbers show output − forecast and output − KGÜP. Bold marks the closer value.",
         outage: "Outage",
         lowerError: "lower error",
         first: "11 Nov 2026",
@@ -35,7 +35,8 @@ const labels = {
         excel: "Excel indir",
         provisional: "Geçici",
         difference: "Fark",
-        smallNumbers: "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın.",
+        smallNumbers:
+            "Küçük sayılar üretim − tahmin ve üretim − KGÜP farklarıdır. Kalın değer üretime daha yakındır.",
         outage: "Kesinti",
         lowerError: "daha az hata",
         first: "11 Kasım 2026",
@@ -110,8 +111,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(table.locator("tbody tr")).toHaveCount(10);
             await expect(table.getByRole("columnheader")).toHaveText(
                 language === "tr"
-                    ? ["Saat", "Gerçekleşen", "Pyracast", "Fark"]
-                    : ["Hour", "Actual", "Pyracast", "Difference"],
+                    ? ["Saat", "Üretim", "Tahmin", "Fark"]
+                    : ["Hour", "Output", "Forecast", "Difference"],
             );
             await expect(table.locator("caption")).toHaveText(words.first);
             await expect(
@@ -201,7 +202,7 @@ test("a forecast day with missing production keeps its open hourly values", asyn
         hourly.getByRole("heading", { name: "Hours (MWh)", exact: true }),
     ).toBeVisible();
     await expect(hourly.locator("caption")).toHaveText("11 Nov 2026");
-    await expect(page.locator(".comparison-day-heading")).toContainText(
+    await expect(page.locator(".comparison-timestamps")).toContainText(
         "Forecast time: 10 Nov 2026, 09:00",
     );
     const row = hourly.getByRole("row").filter({
@@ -350,7 +351,18 @@ test("the Excel download fits the viewport and keeps the results in place", asyn
         expect(button.y).toBeGreaterThanOrEqual(0);
         expect(button.y + button.height).toBeLessThanOrEqual(844);
 
-        await page.getByLabel(labels.en.time, { exact: true }).focus();
+        const filters = page.locator(".comparison-disclosure");
+        if (width < 600) {
+            await filters.focus();
+            await page.keyboard.press("Enter");
+            await expect(
+                page.getByLabel(labels.en.time, { exact: true }),
+            ).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(filters).toBeFocused();
+        } else {
+            await page.getByLabel(labels.en.time, { exact: true }).focus();
+        }
         await page.keyboard.press("Tab");
         await expect(download).toBeFocused();
         expect(await resultPosition()).toEqual(before);
@@ -365,7 +377,7 @@ test("the day heading uses the clock of the comparison answer", async ({
         timezone: "Europe/Berlin",
     }));
     await page.goto(`${address}&day=2026-11-10`);
-    const heading = page.locator(".comparison-day-heading");
+    const heading = page.locator(".comparison-timestamps");
     await expect(heading).toContainText("07:00");
     await expect(heading).not.toContainText("09:00");
 });
@@ -422,8 +434,8 @@ for (const language of ["en", "tr"] as const) {
         const rows = page.locator(".comparison-hours tbody tr");
         await expect(page.locator(".comparison-hours thead th")).toHaveText(
             language === "tr"
-                ? ["Saat", "Gerçekleşen", "Pyracast", "KGÜP"]
-                : ["Hour", "Actual", "Pyracast", "KGÜP"],
+                ? ["Saat", "Üretim", "Tahmin", "KGÜP"]
+                : ["Hour", "Output", "Forecast", "KGÜP"],
         );
         const firstCells = rows.nth(0).locator("td");
         await expect(
@@ -439,13 +451,13 @@ for (const language of ["en", "tr"] as const) {
             language === "en" ? "1.240" : "1,240",
         );
         await expect(firstCells.nth(1)).toContainText(
-            language === "en" ? "+0.006" : "+0,006",
+            language === "en" ? "−0.006" : "−0,006",
         );
         await expect(firstCells.nth(2)).toContainText(
             language === "en" ? "1.230" : "1,230",
         );
         await expect(firstCells.nth(2)).toContainText(
-            language === "en" ? "−0.004" : "−0,004",
+            language === "en" ? "+0.004" : "+0,004",
         );
         await expect(firstCells.nth(2).locator("strong")).toHaveCount(1);
         await expect(
@@ -516,7 +528,7 @@ for (const language of ["en", "tr"] as const) {
         const rows = page.locator(".comparison-hours tbody tr");
         await expect(rows).toHaveCount(3);
         await expect(rows.nth(0).locator("td").nth(2)).toHaveText(
-            language === "en" ? "+1.000" : "+1,000",
+            language === "en" ? "−1.000" : "−1,000",
         );
         await expect(rows.nth(1).locator("th")).toHaveText(
             `11:00–12:00 ${words.outage}`,

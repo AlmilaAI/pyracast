@@ -643,10 +643,10 @@ def test_meter_correction_rate_move_and_excel_match_screen_to_the_kurus(
     days_rows = list(days_ws.iter_rows(min_row=2, values_only=True))
     assert len(days_rows) == 31
     idx_cmp_h = days_headers.index("Compared hours")
-    idx_plan_imb = days_headers.index("Plan imbalance (TL)")
-    idx_fc_imb = days_headers.index("Pyracast imbalance (TL)")
-    idx_plan_kupst = days_headers.index("Plan KÜPST (TL)")
-    idx_fc_kupst = days_headers.index("Pyracast KÜPST (TL)")
+    idx_plan_imb = days_headers.index("KGÜP imbalance (TL)")
+    idx_fc_imb = days_headers.index("Forecast imbalance (TL)")
+    idx_plan_kupst = days_headers.index("KGÜP KÜPST (TL)")
+    idx_fc_kupst = days_headers.index("Forecast KÜPST (TL)")
     assert sum(int(str(row[idx_cmp_h])) for row in days_rows) == moved["compared_hours"]
     assert quantize_kurus(
         sum((Decimal(str(row[idx_plan_imb])) for row in days_rows), Decimal(0))
@@ -1192,8 +1192,8 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
     assert any(
         "2027 is not final" in str(v) for k, v in about_2027_rows if k == "Imbalance formula"
     )
-    assert "Plan imbalance (TL)" not in about_2027
-    assert "Pyracast imbalance (TL)" in about_2027
+    assert "KGÜP imbalance (TL)" not in about_2027
+    assert "Forecast imbalance (TL)" in about_2027
 
     # Workbook formatting when days are marked calculated afterwards
     res_2027 = plant_month_error_cost(
@@ -1454,6 +1454,7 @@ def test_manual_readings_never_claim_settlement_output_and_exact_diff_rounding(
         _seed_day_data(read, mapping, offset, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5)
 
     body = read.read("error-cost", month="2026-10")
+    assert body["compared_basis"] == "provisional"
     assert body["is_partial_month"] is False
     assert body["production_basis"] == "provisional"
     wb = load_workbook(
@@ -1555,3 +1556,72 @@ def test_settled_costs_keep_their_basis_across_a_meter_gap(series_reads: SeriesR
     assert body["compared_hours"] > 0
     assert body["not_calculated_by_reason"]["missing_output"] >= 1
     assert body["production_basis"] == "settled"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_only_priced_hours_in_each_group_supply_its_seller_and_output(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(
+        read,
+        seller=SellerKind.SELF,
+        second_row=RegimeRow(
+            entry=2,
+            first_day=local_day(-10),
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.AGGREGATOR,
+            scheme=SchemeKind.MARKET,
+        ),
+    )
+    config = read.plant.current_configuration
+    assert config is not None
+    conn = provider(read.system, read.plant)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    excluded = _seed_day_data(read, mapping, -11, forecast_mwh=None)
+    only = read.read("error-cost", month="2026-10")
+    assert only["no_forecast_plan"]
+    assert only["compared_basis"] == "none"
+    assert only["compared_billing"] == []
+    assert only["excluded_basis"] == "provisional"
+    assert [segment["seller"] for segment in only["excluded_billing"]] == ["self"]
+    day = local_day(-10)
+    _seed_market_day(
+        day, ptf=Decimal("2000"), smf=Decimal("2500"), direction=BalanceDirection.SHORT
+    )
+    official_day(read, mapping, -10, energy=dict.fromkeys(range(24), 10))
+    read.issue(-10, issued_at=plan_day_start(read, -10) - 16 * HOUR, power_mw=10)
+    acquisition((config, conn), EpiasSourceKind.SETTLEMENT_INJECTION, day=day, values=["8"] * 24)
+    answer = read.read("error-cost", month="2026-10")
+    assert answer["compared_basis"] == "settled"
+    assert answer["production_basis"] == answer["excluded_basis"] == "provisional"
+    assert answer["excluded_billing"] == only["excluded_billing"]
+    assert answer["compared_billing"] == [
+        {
+            "seller": "aggregator",
+            "seller_other": None,
+            "from_day": day.isoformat(),
+            "to_day": day.isoformat(),
+        }
+    ]
+    days = {row["date"]: row for row in answer["days"]}
+    assert days[day.isoformat()]["compared_basis"] == "settled"
+    assert days[excluded.isoformat()]["excluded_basis"] == "provisional"
+    book = load_workbook(
+        BytesIO(
+            read.client.get(
+                read.path("error-cost/export"),
+                {"month": "2026-10"},
+                headers={"Accept-Language": "en"},
+            ).content
+        )
+    )
+    try:
+        facts = {str(row[0]): row[1] for row in book["About"].values}
+        assert "settlement output" in str(facts["Basis"])
+        assert "aggregator" in str(facts["Who is billed"])
+        assert "your company" in str(facts["Billed for plan-only hours"])
+        assert "provisional" in str(facts["Plan-only basis"])
+        assert list(facts).index("Who is billed") < list(facts).index("Forecast imbalance (TL)")
+    finally:
+        book.close()

@@ -162,6 +162,7 @@ for (const language of ["en", "tr"] as const) {
                 });
             });
             await page.goto(address + range);
+            await page.locator(".comparison-disclosure").click();
             const select = page.getByLabel(words.time);
             const rangeSelect = page.getByLabel(words.range, { exact: true });
             const start = page.getByLabel(words.start, { exact: true });
@@ -242,7 +243,7 @@ for (const language of ["en", "tr"] as const) {
                 .locator(".comparison-list-table tbody button")
                 .first()
                 .click();
-            await expect(page.locator(".comparison-day-heading")).toContainText(
+            await expect(page.locator(".comparison-timestamps")).toContainText(
                 "08:50",
             );
             await page
@@ -265,6 +266,7 @@ for (const language of ["en", "tr"] as const) {
             }
             offered = ["08:50"];
             await page.reload();
+            await page.locator(".comparison-disclosure").click();
             await expect(select.locator("option")).toHaveText([
                 words.auto,
                 "08:50",
@@ -487,8 +489,8 @@ for (const language of ["en", "tr"] as const) {
             const hourlyHeaders = page.locator(".comparison-hours thead th");
             await expect(hourlyHeaders).toHaveText(
                 language === "tr"
-                    ? ["Saat", "Gerçekleşen", "Pyracast", "Fark"]
-                    : ["Hour", "Actual", "Pyracast", "Difference"],
+                    ? ["Saat", "Üretim", "Tahmin", "Fark"]
+                    : ["Hour", "Output", "Forecast", "Difference"],
             );
             await expect(page.locator(".comparison-hours")).not.toContainText(
                 "KGÜP",

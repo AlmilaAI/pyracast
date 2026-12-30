@@ -901,6 +901,42 @@ def _diff_payload(
     )
 
 
+def cost_basis(days: Sequence[DayErrorCost], group: ErrorCostGroup) -> ProductionBasis:
+    basis: ProductionBasis = "none"
+    for day in days:
+        for hour in day.hours:
+            if hour.group == group:
+                if hour.provisional_production or not hour.settled_production:
+                    return "provisional"
+                basis = "settled"
+    return basis
+
+
+def billed_for(
+    data: MonthErrorCost, group: Literal["compared", "no_forecast"]
+) -> list[BillingSegment]:
+    segments = iter(data.billing_segments)
+    current = next(segments, None)
+    result: list[BillingSegment] = []
+    for day in data.days:
+        if not (day.compared_hours if group == "compared" else day.no_forecast_plan):
+            continue
+        while current and current.to_day < day.date:
+            current = next(segments, None)
+        if current is None or current.from_day > day.date:
+            continue
+        previous = result[-1] if result else None
+        start = day.date
+        if (
+            previous
+            and previous.to_day >= current.from_day
+            and day.date - previous.to_day == timedelta(days=1)
+        ):
+            start = result.pop().from_day
+        result.append(BillingSegment(current.seller, current.seller_other, start, day.date))
+    return result
+
+
 def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dict[str, Any]:
     hourly_quantum = result.display_units.hourly_quantum_mwh
     return {
@@ -920,6 +956,10 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
         "rates_missing_all": result.rates_missing_all,
         "plan_mode": result.plan_mode,
         "production_basis": result.production_basis,
+        "compared_basis": cost_basis(result.days, "compared"),
+        "excluded_basis": cost_basis(result.days, "no_forecast"),
+        "compared_billing": billed_for(result, "compared"),
+        "excluded_billing": billed_for(result, "no_forecast"),
         "compared_hours": result.compared_hours,
         "compared_days": result.compared_days,
         "calculated_afterwards_days": result.calculated_afterwards_days,
@@ -973,6 +1013,8 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
         "days": [
             {
                 "date": day_row.date,
+                "compared_basis": cost_basis((day_row,), "compared"),
+                "excluded_basis": cost_basis((day_row,), "no_forecast"),
                 "compared_hours": day_row.compared_hours,
                 "outage_hours": day_row.outage_hours,
                 "no_forecast_hours": day_row.no_forecast_hours,

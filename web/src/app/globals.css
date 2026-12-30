@@ -1216,8 +1216,11 @@ button.capacity-row:hover {
     gap: var(--space-1) var(--space-3);
     scroll-margin-top: var(--space-5);
 }
-.comparison-day-heading > .fine {
-    flex-basis: 100%;
+.comparison-day-heading h3 .fine {
+    font-weight: 400;
+}
+.archive-date-nav h3 .fine {
+    display: block;
 }
 .comparison-day-heading h3,
 .comparison-list h3,
@@ -1324,6 +1327,7 @@ button.capacity-row:hover {
         display: none;
     }
     .comparison-results[data-range][data-day-open] .comparison-range-overview,
+    .comparison-results[data-range][data-day-open] .comparison-months,
     .comparison-results[data-range][data-day-open] .comparison-list {
         display: none;
     }
@@ -1357,15 +1361,102 @@ button.capacity-row:hover {
         content: "";
     }
 }
+.comparison-results .comparison-score {
+    grid-template-columns: fit-content(50%) 1fr;
+    align-items: baseline;
+}
+.comparison-results .comparison-score > :is(h3, h4) {
+    grid-area: 1 / 1;
+    width: max-content;
+    max-width: 100%;
+}
+.comparison-results .comparison-score > .fine {
+    grid-area: 1 / 2;
+    text-align: right;
+}
+.comparison-results .comparison-score > :is(table, .comparison-verdict) {
+    grid-column: 1 / -1;
+}
+.comparison-disclosure {
+    display: none;
+}
+.comparison-selectors {
+    display: contents;
+}
+.comparison-timestamps {
+    display: grid;
+    gap: var(--space-1);
+}
+.comparison-timestamps:empty {
+    display: none;
+}
+.comparison-jumps {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+.button.comparison-jump {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+    padding: var(--space-1) var(--space-2);
+    gap: var(--space-1);
+    min-height: 36px;
+}
+.comparison-jump strong {
+    color: var(--teal-753);
+}
+.comparison-verdict {
+    color: var(--teal-753);
+}
+@media (width >= 600px) {
+    .comparison-results .comparison-error-card :is(th, td) {
+        padding-block: var(--space-1);
+    }
+    .comparison-jumps {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    }
+    .comparison-jumps > .fine {
+        grid-column: 1 / -1;
+    }
+}
 @media (width < 600px) {
+    .comparison-period {
+        margin-bottom: var(--space-1);
+    }
     .comparison-filters {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: var(--space-2);
     }
-    .comparison-range {
+    .button.comparison-disclosure {
+        display: flex;
+        justify-content: space-between;
+        text-align: left;
+        white-space: normal;
+        padding: var(--space-1) var(--space-2);
+        font-size: 14px;
+        min-height: 44px;
+    }
+    .comparison-selectors {
+        display: flex;
         grid-column: 1 / -1;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
+    .comparison-selectors > div {
+        flex: 1 1 140px;
+    }
+    .comparison-period[data-expanded="false"]
+        :is(.comparison-selectors, .comparison-editor) {
+        display: none;
     }
     .comparison-export {
+        grid-row: 1;
         grid-column: 2;
     }
     .comparison-custom .field,
@@ -1373,10 +1464,82 @@ button.capacity-row:hover {
         flex-basis: 100%;
         max-width: none;
     }
-}
-@media (width < 370px) {
-    .comparison-period[data-applied-custom] .comparison-range {
-        grid-column: 1 / -1;
+    .comparison-results,
+    .comparison-day,
+    .comparison-hours-section,
+    .comparison-range-overview,
+    .comparison-results .comparison-score {
+        gap: var(--space-1);
+    }
+    .comparison-day-heading {
+        gap: var(--space-1);
+    }
+
+    .comparison-day-heading .archive-date-nav {
+        flex: 1 1 155px;
+        gap: var(--space-1);
+    }
+    .comparison-day-heading .button {
+        min-width: 36px;
+        min-height: 38px;
+        padding: var(--space-1);
+        font-size: 14px;
+    }
+    .comparison-results :is(h3, h4) {
+        font-size: 15px;
+    }
+    .comparison-results .comparison-score {
+        padding: var(--space-1) var(--space-2);
+    }
+    .comparison-results .comparison-error-card :is(th, td) {
+        padding-block: var(--space-0-5);
+    }
+    .comparison-day .comparison-timestamps,
+    .comparison-results .comparison-months {
+        order: 1;
+    }
+
+    .comparison-verdict {
+        font-size: 15px;
+    }
+    .comparison-hours-section > .fine {
+        order: 1;
+    }
+    .comparison-hours-section > .table-scroll {
+        margin-top: 0;
+    }
+    .comparison-hours-section .comparison-hours thead th {
+        padding-block: var(--space-1);
+    }
+
+    .panel:has(> .comparison-period) {
+        padding: var(--space-2);
+        margin-top: 0;
+    }
+    .comparison-hours-section {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+    }
+    .comparison-hours-section > :is(.table-scroll, p),
+    .comparison-jumps > button {
+        min-width: 0;
+        flex-basis: 100%;
+    }
+    .comparison-jumps {
+        display: contents;
+    }
+    .comparison-hours-section > h4,
+    .comparison-hours-section > h3,
+    .comparison-results .comparison-score > :is(h3, h4) {
+        font-size: 14px;
+    }
+    .comparison-jump {
+        font-size: 14px;
+    }
+    .comparison-hours-section > .fine {
+        line-height: 1.25;
     }
 }
 .archive-date-nav {
@@ -3491,6 +3654,22 @@ details details {
 }
 .error-cost-export-error {
     color: var(--amber-755);
+    margin: 0;
+}
+.error-cost-figures {
+    min-width: 0;
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-2);
+}
+.error-cost-figures h3 {
+    font-size: 16px;
+    padding-bottom: var(--space-2);
+}
+.error-cost-card .error-cost-num,
+.error-cost-excluded .error-cost-num {
+    white-space: normal;
+}
+.error-cost-excluded-list p {
     margin: 0;
 }
 .error-cost-cards {

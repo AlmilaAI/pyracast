@@ -105,9 +105,11 @@ for (const language of ["en", "tr"] as const) {
                     await expect(heading.locator(".tag")).toHaveText(
                         afterwards ? [copy.mark] : [],
                     );
-                    await expect(heading.getByText(copy.time)).toHaveCount(
-                        afterwards ? 0 : 1,
-                    );
+                    await expect(
+                        page
+                            .locator(".comparison-timestamps")
+                            .getByText(copy.time),
+                    ).toHaveCount(afterwards ? 0 : 1);
                     if (width === 390)
                         await page
                             .getByRole("button", { name: copy.back })

@@ -12114,6 +12114,12 @@
             "DayErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "compared_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
+                    "excluded_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
                     "date": {
                         "type": "string",
                         "format": "date"
@@ -12187,11 +12193,13 @@
                     }
                 },
                 "required": [
+                    "compared_basis",
                     "compared_difference",
                     "compared_forecast",
                     "compared_hours",
                     "compared_plan",
                     "date",
+                    "excluded_basis",
                     "forecast_calculated_afterwards",
                     "forecast_slot_at",
                     "hours",
@@ -12621,6 +12629,12 @@
             "ErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "compared_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
+                    "excluded_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
                     "tenant_id": {
                         "type": "integer"
                     },
@@ -12735,6 +12749,18 @@
                             "$ref": "#/components/schemas/BillingSegmentOutput"
                         }
                     },
+                    "compared_billing": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
+                    },
+                    "excluded_billing": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
+                    },
                     "has_fixed_support": {
                         "type": "boolean"
                     },
@@ -12768,6 +12794,8 @@
                     "any_rate_not_final",
                     "billing_segments",
                     "calculated_afterwards_days",
+                    "compared_basis",
+                    "compared_billing",
                     "compared_days",
                     "compared_difference",
                     "compared_forecast",
@@ -12777,6 +12805,8 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "excluded_basis",
+                    "excluded_billing",
                     "fault_surcharge_segments",
                     "has_fixed_support",
                     "imbalance_not_final_year",
@@ -16590,6 +16620,25 @@
             "PerformanceDay": {
                 "type": "object",
                 "properties": {
+                    "evidence": {
+                        "$ref": "#/components/schemas/ScoreEvidenceOutput"
+                    },
+                    "worst_forecast": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WorstIntervalOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "worst_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WorstIntervalOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "date": {
                         "type": "string",
                         "format": "date"
@@ -16705,6 +16754,7 @@
                     "assumed_state",
                     "compared_intervals",
                     "date",
+                    "evidence",
                     "forecast_calculated_afterwards",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
@@ -16721,7 +16771,9 @@
                     "provisional_production",
                     "provisional_record_days",
                     "reason",
-                    "score_intervals"
+                    "score_intervals",
+                    "worst_forecast",
+                    "worst_plan"
                 ]
             },
             "PerformanceDayReasonEnum": {
@@ -16922,6 +16974,9 @@
                             }
                         ]
                     },
+                    "evidence": {
+                        "$ref": "#/components/schemas/ScoreEvidenceOutput"
+                    },
                     "tenant_id": {
                         "type": "integer"
                     },
@@ -17020,6 +17075,7 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "evidence",
                     "first_daily_forecast_date",
                     "first_forecast_date",
                     "forecast_error_average_mwh",
@@ -20921,6 +20977,31 @@
                 "type": "string",
                 "description": "* `market` - Market\n* `yekdem` - YEKDEM\n* `yeka` - YEKA\n* `unlicensed_purchase` - Unlicensed surplus purchase\n* `other` - Other"
             },
+            "ScoreEvidenceOutput": {
+                "type": "object",
+                "properties": {
+                    "provisional": {
+                        "$ref": "#/components/schemas/ProvisionalProductionEnum"
+                    },
+                    "calculated_afterwards_days": {
+                        "type": "integer"
+                    },
+                    "gap_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "per_interval": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "calculated_afterwards_days",
+                    "gap_mwh",
+                    "per_interval",
+                    "provisional"
+                ]
+            },
             "SeenAllOutput": {
                 "type": "object",
                 "properties": {
@@ -22120,6 +22201,19 @@
                 "enum": ["admin", "viewer"],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
+            },
+            "WorstIntervalOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ties": {
+                        "type": "integer"
+                    }
+                },
+                "required": ["start", "ties"]
             },
             "ZeroExportDeviceEnum": {
                 "enum": ["no", "yes", "not_sure"],

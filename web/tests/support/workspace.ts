@@ -114,6 +114,14 @@ export function missingPerformanceDay(
     return {
         date,
         reason,
+        evidence: {
+            provisional: "none",
+            calculated_afterwards_days: 0,
+            gap_mwh: null,
+            per_interval: false,
+        },
+        worst_forecast: null,
+        worst_plan: null,
         forecast_slot_at: null,
         forecast_updated_at: null,
         forecast_calculated_afterwards: false,

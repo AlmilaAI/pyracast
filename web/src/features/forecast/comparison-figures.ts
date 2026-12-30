@@ -39,7 +39,7 @@ function hourOf(
         planned_energy_mwh: total("planned_energy_mwh"),
         forecast_error_mwh:
             scored && actual != null && forecast != null
-                ? sumMwh([forecast, -actual])
+                ? sumMwh([actual, -forecast])
                 : null,
         plan_error_mwh: null,
         lower_error: null,

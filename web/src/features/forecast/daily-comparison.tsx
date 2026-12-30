@@ -224,7 +224,7 @@ export function DailyComparison({
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">{t("pyracast")}</th>
+                                <th scope="col">{t("forecast")}</th>
                                 {showPlan && <th scope="col">{t("kgup")}</th>}
                             </tr>
                         </thead>

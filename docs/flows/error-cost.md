@@ -24,6 +24,10 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
 - **Unpriced hours and settlement guard:** missing output, first plan, price, direction or rate
   leaves the hour unpriced; only priced hours determine the output basis, and missing readings
   reduce coverage. Quarter-hour settlement stops both sums.
+- The estimate covers priced compared hours only. `cost_basis` and `billed_for` scope
+  production and dated sellers independently for those hours and for priced plan-only
+  hours. Manual readings count as provisional. The overall `production_basis` still
+  covers both groups. Retrospective counts include only days with compared hours.
 - **Outage vs curtailment pricing:** a curtailed reading or any overlap with a `grid` record
   prevents pricing both references because instructed MWh are unknown. Technical export limits
   (fault or maintenance) still compare and price.

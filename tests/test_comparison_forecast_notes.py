@@ -314,7 +314,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     if language == "tr":
         expected = {
             "Kapsam": f"1 gün \u00b7 {counted} saat",
-            "\u0130lk KGÜP saatlik hata, ortalama (MWh)": (10 * 3 + 27) / 11,
+            "KGÜP saatlik hata, ortalama (MWh)": (10 * 3 + 27) / 11,
             "Hata": "Her saatte üretimden fark\u0131n mutlak değeri",
             "Üretim": "Dosyadan yüklenen veya elle girilen",
             "KGÜP": "Gün için girilen ilk sürüm",
@@ -324,7 +324,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     else:
         expected = {
             "Coverage": f"1 day \u00b7 {counted} hours",
-            "First KGÜP hourly error, average (MWh)": (10 * 3 + 27) / 11,
+            "KGÜP (production plan) hourly error, average (MWh)": (10 * 3 + 27) / 11,
             "Error": "Absolute difference from production in every hour",
             "Production": "Uploaded or typed in",
             "KGÜP": "The first version filed for the day",

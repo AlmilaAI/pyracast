@@ -57,6 +57,15 @@ msgstr "%(name)s saatlik hata, ortalama (%(unit)s)"
 msgid "%(name)s hourly error, total (%(unit)s)"
 msgstr "%(name)s saatlik hata, toplam (%(unit)s)"
 
+msgid "%(side)s is closer by %(gap)s MWh per hour."
+msgstr "%(side)s saat başına %(gap)s MWh daha yakın."
+
+msgid "%(side)s is closer by %(gap)s MWh."
+msgstr "%(side)s %(gap)s MWh daha yakın."
+
+msgid "(+%(count)d tied)"
+msgstr "(+%(count)d eşit)"
+
 msgid "15 minutes"
 msgstr "15 dakika"
 
@@ -94,9 +103,6 @@ msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
 
 msgid "Absolute difference from production in every hour"
 msgstr "Her saatte üretimden farkın mutlak değeri"
-
-msgid "Actual (%(unit)s)"
-msgstr "Gerçekleşen (%(unit)s)"
 
 msgid "After 10-year purchase period (ended %(date)s)"
 msgstr "10 yıllık alım dönemi sonrası (%(date)s tarihinde bitti)"
@@ -138,6 +144,9 @@ msgstr "Esas"
 
 msgid "Before 10-year purchase period (starts %(date)s)"
 msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
+
+msgid "Billed for plan-only hours"
+msgstr "Tahminsiz saatlerin faturası"
 
 msgid "Both"
 msgstr "İkisi de"
@@ -409,6 +418,9 @@ msgstr[1] "En fazla %(decimals)d ondalık basamak girin."
 msgid "Enter values only for intervals that have already ended."
 msgstr "Yalnızca bitmiş aralıklar için değer girin."
 
+msgid "Equal errors"
+msgstr "Hatalar eşit"
+
 msgid "Error"
 msgstr "Hata"
 
@@ -448,15 +460,18 @@ msgstr "Arıza bildirimleri"
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
 
-msgid "First KGÜP"
-msgstr "İlk KGÜP"
-
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 
 msgid "Forecast (MWh)"
 msgstr "Tahmin (MWh)"
+
+msgid "Forecast KÜPST (TL)"
+msgstr "Tahmin KÜPST (TL)"
+
+msgid "Forecast imbalance (TL)"
+msgstr "Tahmin dengesizliği (TL)"
 
 msgid "Forecast interval"
 msgstr "Tahmin aralığı"
@@ -616,17 +631,23 @@ msgstr ""
 msgid "KGÜP (%(unit)s)"
 msgstr "KGÜP (%(unit)s)"
 
-msgid ""
-"KGÜP matches the rounded Pyracast forecast on %(copied)d of %(days)d days."
-msgstr ""
-"KGÜP, %(days)d günün %(copied)d gününde yuvarlanmış Pyracast tahminiyle "
-"aynı."
+msgid "KGÜP (production plan)"
+msgstr "KGÜP"
 
-msgid "KGÜP matches the rounded Pyracast forecast on the only day compared."
-msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış Pyracast tahminiyle aynı."
+msgid "KGÜP KÜPST (TL)"
+msgstr "KGÜP KÜPST (TL)"
 
-msgid "KGÜP − actual (%(unit)s)"
-msgstr "KGÜP − gerçekleşen (%(unit)s)"
+msgid "KGÜP imbalance (TL)"
+msgstr "KGÜP dengesizliği (TL)"
+
+msgid "KGÜP matches the rounded forecast on %(copied)d of %(days)d days."
+msgstr "KGÜP, %(days)d günün %(copied)d gününde yuvarlanmış tahminle aynı."
+
+msgid "KGÜP matches the rounded forecast on the only day compared."
+msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış tahminle aynı."
+
+msgid "KGÜP was used in place of actual sales."
+msgstr "Satış yerine KGÜP kullanıldı."
 
 msgid "Known forecast subtotal (MWh)"
 msgstr "Bilinen tahmin ara toplamı (MWh)"
@@ -642,6 +663,12 @@ msgstr "Bilinen kesinti kaybı ara toplamı (MWh)"
 
 msgid "KÜPST difference (TL)"
 msgstr "KÜPST farkı (TL)"
+
+msgid "Largest KGÜP difference"
+msgstr "En büyük KGÜP farkı"
+
+msgid "Largest forecast difference"
+msgstr "En büyük tahmin farkı"
 
 msgid "Latest forecast issued"
 msgstr "Son tahmin zamanı"
@@ -837,6 +864,15 @@ msgstr "Kesinti başlangıcı"
 msgid "Outage status"
 msgstr "Kesinti durumu"
 
+msgid "Output (%(unit)s)"
+msgstr "Üretim (%(unit)s)"
+
+msgid "Output − KGÜP (%(unit)s)"
+msgstr "Üretim − KGÜP (%(unit)s)"
+
+msgid "Output − forecast (%(unit)s)"
+msgstr "Üretim − tahmin (%(unit)s)"
+
 msgid "PTF (TL/MWh)"
 msgstr "PTF (TL/MWh)"
 
@@ -867,6 +903,9 @@ msgstr "Devrede kalan panel gücü (%(unit)s)"
 msgid "Panels in service (MWp)"
 msgstr "Devrede kalan panel gücü (MWp)"
 
+msgid "Partly provisional"
+msgstr "Kısmen geçici üretim"
+
 msgid ""
 "Past days show the morning-before forecast; today and later show the latest "
 "forecast."
@@ -886,12 +925,6 @@ msgstr "Yalın"
 msgid "Plan (%(unit)s)"
 msgstr "Plan (%(unit)s)"
 
-msgid "Plan KÜPST (TL)"
-msgstr "Plan KÜPST (TL)"
-
-msgid "Plan imbalance (TL)"
-msgstr "Plan dengesizliği (TL)"
-
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
 
@@ -909,6 +942,9 @@ msgstr "Plan yok"
 
 msgid "Plan only without a forecast"
 msgstr "Tahminsiz saatlerde yalnız KGÜP"
+
+msgid "Plan-only basis"
+msgstr "Tahminsiz saatlerde üretim"
 
 msgid "Plant ID"
 msgstr "Santral kimliği"
@@ -1010,18 +1046,6 @@ msgstr "Geçici sayaç değerleri"
 
 msgid "Purchase start"
 msgstr "Alım başlangıcı"
-
-msgid "Pyracast (%(unit)s)"
-msgstr "Pyracast (%(unit)s)"
-
-msgid "Pyracast KÜPST (TL)"
-msgstr "Pyracast KÜPST (TL)"
-
-msgid "Pyracast imbalance (TL)"
-msgstr "Pyracast dengesizliği (TL)"
-
-msgid "Pyracast − actual (%(unit)s)"
-msgstr "Pyracast − gerçekleşen (%(unit)s)"
 
 msgid "Quarter-hour period"
 msgstr "Çeyrek saatlik dönem"
@@ -1204,13 +1228,6 @@ msgstr "Değerler önceki dönemle aynı. Bir değeri değiştirin."
 msgid "There is already a change on this day."
 msgstr "Bu günde zaten bir değişiklik var."
 
-msgid ""
-"These amounts are billed to your aggregator. The share passed on to you "
-"depends on your contract."
-msgstr ""
-"Bu tutarlar toplayıcınıza yazılır. Size yansıyan kısım sözleşmenize "
-"bağlıdır."
-
 msgid "This change cannot be deleted because no current values would remain."
 msgstr "Güncel değerler kalmayacağı için bu değişiklik silinemez."
 
@@ -1341,9 +1358,6 @@ msgstr "Evet"
 
 msgid "Yes, nothing goes to the grid"
 msgstr "Evet, şebekeye hiç verilmiyor"
-
-msgid "Your first plan (KGÜP) was used in place of actual sales."
-msgstr "Satışınız yerine ilk planınız (KGÜP) esas alındı."
 
 msgid "comparison"
 msgstr "karsilastirma"

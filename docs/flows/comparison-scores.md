@@ -10,6 +10,14 @@ rules turn its hours into figures. Screens and [workbooks](production-values.md)
   score forecast with meter first, otherwise KGÜP with meter. Late selections withhold KGÜP.
   Plan-only hours count in `score_intervals` but never mark a forecast hour `scored`.
   Keep displayed-energy closeness and positive-hour copy detection in `plan_comparison.py`.
+- Comparison differences subtract displayed forecast or KGÜP from displayed output. Each
+  series links to its largest nonzero absolute difference in Wh, earliest instant on ties.
+  Collapsed hours add complete daylight quarters but always link to the scored quarter.
+- Sum exact absolute misses before rounding. Only a paired score can name a closer side.
+  Subtract rounded totals for the gap in MWh, or rounded hourly averages if only those
+  differ. Keep withheld scores unmarked. Production and forecast notes follow the counted
+  days and scored intervals. Screen and Excel use `score_evidence` and `worst_interval`
+  in `src/pyracast/plants/performance.py`.
 - **Error / production** divides summed absolute interval errors by measured MWh on the same
   intervals. Each local calendar month and the whole selection independently count paired
   days if any, otherwise forecast days if any, otherwise plan days. Sum exact daily values

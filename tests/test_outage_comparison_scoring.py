@@ -75,7 +75,7 @@ def test_partly_stopped_hourly_day_scores_stopped_hours_and_keeps_daily_in_force
         assert h["forecast_energy_mwh"] == 0.0
         assert h["outage"] is True
         assert h["scored"] is True
-        assert h["forecast_error_mwh"] == -20
+        assert h["forecast_error_mwh"] == 20
     assert compared["compared_intervals"] == len(compared["hours"])
     assert compared["reason"] is None
     assert compared["forecast_error_total_mwh"] is not None
@@ -91,8 +91,8 @@ def test_partly_stopped_hourly_day_scores_stopped_hours_and_keeps_daily_in_force
     try:
         hourly_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hourly_sheet[1]]
-        fc_col = headers.index("Pyracast (MWh)")
-        diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        fc_col = headers.index("Forecast (MWh)")
+        diff_col = headers.index("Output \u2212 forecast (MWh)")
         status_col = headers.index("Status")
         outage_rows = [
             row
@@ -102,7 +102,7 @@ def test_partly_stopped_hourly_day_scores_stopped_hours_and_keeps_daily_in_force
         assert len(outage_rows) == 2
         for row in outage_rows:
             assert row[fc_col] == 0
-            assert row[diff_col] == -20
+            assert row[diff_col] == 20
     finally:
         wb.close()
 
@@ -123,7 +123,7 @@ def test_unknown_effect_outage_day_scores_all_hours_and_marks_full_unknown_day(
     assert compared["forecast_error_total_mwh"] is not None
     affected = [h for h in compared["hours"] if h["outage"]]
     assert len(affected) == 2
-    assert all(h["scored"] is True and h["forecast_error_mwh"] == 20 for h in affected)
+    assert all(h["scored"] is True and h["forecast_error_mwh"] == -20 for h in affected)
 
     day_full = local_day(-2)
     start_full, end_full = local_day_bounds(day_full, read.system.region.timezone)
@@ -231,7 +231,7 @@ def test_quarter_plant_scores_stopped_quarters_and_keeps_15m_mode(
         assert datetime.fromisoformat(item["start"]) == stop_start + index * quarter
         assert item["outage"] is True
         assert item["forecast_energy_mwh"] == 0.0
-        assert item["forecast_error_mwh"] == -5
+        assert item["forecast_error_mwh"] == 5
     assert compared["compared_intervals"] == len(compared["hours"])
 
 
@@ -592,8 +592,8 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     try:
         hours_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hours_sheet[1]]
-        fc_col = headers.index("Pyracast (MWh)")
-        diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        fc_col = headers.index("Forecast (MWh)")
+        diff_col = headers.index("Output \u2212 forecast (MWh)")
         status_col = headers.index("Status")
         outage_rows = [
             row
@@ -709,7 +709,7 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_score(
         hours_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hours_sheet[1]]
         start_col = headers.index("Start")
-        fc_diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        fc_diff_col = headers.index("Output \u2212 forecast (MWh)")
         day2_diffs = [
             abs(Decimal(str(row[fc_diff_col])))
             for row in hours_sheet.iter_rows(min_row=2, values_only=True)
