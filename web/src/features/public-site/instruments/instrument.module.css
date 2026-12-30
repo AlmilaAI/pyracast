@@ -261,8 +261,8 @@
 }
 .range.railRange {
     z-index: 2;
-    inset-inline: calc(-1 * var(--space-4-8));
-    width: calc(100% + 2 * var(--space-4-8));
+    inset-inline-start: calc(var(--range-start) - var(--space-4-8));
+    width: calc(var(--range-width) + 2 * var(--space-4-8));
 }
 .range.railRange:focus-visible {
     opacity: 0;

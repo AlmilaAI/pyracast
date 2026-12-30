@@ -311,9 +311,9 @@ const cases: readonly Case[] = [
             direction: "deficit",
             inGroup: true,
         },
-        pricingCase: "negativeStandard",
+        pricingCase: "none",
         billedMwh: 0,
-        unitPrice: 4028,
+        unitPrice: 0,
         epiasDirection: "none",
         epiasAmount: 0,
         dayAheadAmount: 0,
@@ -466,6 +466,7 @@ test("imbalance arithmetic matches DUY art. 110 and 111 across regimes and bound
         );
         expect(rules, c.name).toBeDefined();
         const result = imbalanceOfHour(hour, rules!);
+        if (result.netLoss === null) throw new Error(c.name);
         expect(
             {
                 pricingCase: result.pricingCase,
@@ -516,7 +517,9 @@ test("provisional 2027 keeps all steps and fails closed if one is missing", () =
         zeroRules,
     );
     expect(zeroResult.pricingCase).toBe("positiveLowPrice");
-    expect(zeroResult.epiasDirection).toBe("takes");
+    expect(zeroResult.netLoss !== null && zeroResult.epiasDirection).toBe(
+        "takes",
+    );
     expect(zeroResult.netLoss).toBe(212);
 
     const ceilRules = imbalanceRules(extended, "deficit", "2027-01-01")!;
@@ -531,8 +534,8 @@ test("provisional 2027 keeps all steps and fails closed if one is missing", () =
         },
         ceilRules,
     );
-    expect(ceilResult.pricingCase).toBe("negativeCeiling");
-    expect(ceilResult.netLoss).toBe(1017);
+    expect(ceilResult.pricingCase).toBe("negativeStandard");
+    expect(ceilResult.netLoss).toBe(540);
     expect(ceilRules.groupLimit.value).toBe(0.049);
 
     const floorResult = imbalanceOfHour(
@@ -547,11 +550,11 @@ test("provisional 2027 keeps all steps and fails closed if one is missing", () =
         ceilRules,
     );
     expect(floorResult.pricingCase).toBe("negativeFloor");
-    expect(floorResult.basePrice).toBe(100);
+    expect(floorResult.netLoss !== null && floorResult.basePrice).toBe(100);
 });
 
 test("days outside the rule dates have no imbalance calculation", () => {
-    for (const day of ["2025-04-04", "2028-01-01", "2026-02-30", ""])
+    for (const day of ["2024-12-31", "2028-01-01", "2026-02-30", ""])
         expect(
             imbalanceRules(marketRules, "deficit", day),
             day,

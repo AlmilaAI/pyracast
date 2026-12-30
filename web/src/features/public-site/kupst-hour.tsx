@@ -1,4 +1,7 @@
 "use client";
+import { invalidPrice } from "@/lib/market-rules";
+import { PriceSources } from "./price-sources";
+import { priceMessage } from "@/lib/content/price-message";
 
 import { useState } from "react";
 import { money } from "@/lib/content/figures";
@@ -109,6 +112,8 @@ export function StaticHour({
     foldedSteps: boolean;
     reviews?: readonly ActiveRuleReview[];
 }) {
+    const invalid = invalidPrice(hour, rules.limits);
+    if (invalid) return <p>{priceMessage(invalid, rules.limits)}</p>;
     const fields = initialFields(hour);
     const items: [string, string][] = [
         [copy.fields.planMwh, fields.planMwh],
@@ -149,13 +154,17 @@ export function OneHour({
     const [typed, setTyped] = useState(() =>
         initialFields(initial ?? exampleHour),
     );
-    const read = readHour(typed, kind);
+    const read = readHour(typed, kind, rules?.limits);
     const problems = "problems" in read ? read.problems : {};
     const field = (name: HourField, label: string) => (
         <NumberField
             label={label}
             value={typed[name]}
-            problem={problems[name] && copy.problems[problems[name]]}
+            problem={
+                problems[name] === "priceOutOfRange" && rules
+                    ? priceMessage(name, rules.limits)
+                    : problems[name] && copy.problems[problems[name]]
+            }
             inputMode={
                 name === "producedMwh" && countsConsumption(kind)
                     ? "text"
@@ -179,6 +188,7 @@ export function OneHour({
                 {field("systemMarginalPrice", copy.fields.systemMarginalPrice)}
             </div>
             {!initial && <p className={styles.hint}>{copy.planHint}</p>}
+            {rules && <PriceSources limits={rules.limits} />}
             {rules && charge && (
                 <HourResult
                     plantName={copy.kinds[kind].name}
@@ -202,10 +212,15 @@ export function WholeDay({
     reviews?: readonly ActiveRuleReview[];
 }) {
     const [typed, setTyped] = useState("");
-    const read = typed.trim() ? readDay(typed, kind) : undefined;
+    const read = typed.trim() ? readDay(typed, kind, rules?.limits) : undefined;
     const problem =
         read && "problem" in read
-            ? [read.row && `${read.row}. satır:`, copy.problems[read.problem]]
+            ? [
+                  read.row && `${read.row}. satır:`,
+                  read.problem === "priceOutOfRange" && rules
+                      ? priceMessage(read.field!, rules.limits)
+                      : copy.problems[read.problem],
+              ]
                   .filter(Boolean)
                   .join(" ")
             : undefined;

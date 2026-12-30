@@ -6,10 +6,15 @@ from pyracast.epias import TIMEZONE
 from pyracast.error_cost import (
     Direction,
     HourPrices,
+    PriceProblem,
     deviation_cost,
     imbalance_cost,
 )
-from pyracast.market_rules.rates import resolve_deviation_terms, resolve_imbalance_terms
+from pyracast.market_rules.rates import (
+    price_limits,
+    resolve_deviation_terms,
+    resolve_imbalance_terms,
+)
 from pyracast.market_rules.register import Entry
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries, SystemDirection
 
@@ -50,23 +55,35 @@ def month_prices(month: date, until: date) -> list[HourPrices]:
     return result
 
 
+class UnpricedError(ValueError):
+    def __init__(self, reason: PriceProblem) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
 def example(rates: dict[str, Entry], prices: HourPrices, group: str) -> tuple[Decimal, Decimal]:
     if "balancing.quarterHour" in rates:
         raise ValueError("Quarter hours")
     if group == "kupst":
+        if not price_limits(rates).accepts(prices):
+            raise UnpricedError("price_out_of_range")
         cost = deviation_cost(Decimal(8), Decimal(10), prices, resolve_deviation_terms(rates))
         return cost, cost
     _, terms_by_direction, _ = resolve_imbalance_terms(rates, direction=prices.direction)
     terms_imbalance = terms_by_direction[prices.direction]
-    return (
-        imbalance_cost(Decimal(8), Decimal(10), prices, terms_imbalance),
-        imbalance_cost(Decimal(12), Decimal(10), prices, terms_imbalance),
-    )
+
+    def cost_at(output: int) -> Decimal:
+        result = imbalance_cost(Decimal(output), Decimal(10), prices, terms_imbalance)
+        if isinstance(result, str):
+            raise UnpricedError(result)
+        return result
+
+    return cost_at(8), cost_at(12)
 
 
 def preview(
     before: dict[str, Entry], after: dict[str, Entry], group: str, today: date
-) -> Effect | None:
+) -> Effect | PriceProblem | None:
     until = today.replace(day=1)
     month = (until - timedelta(days=1)).replace(day=1)
     prices = month_prices(month, until)
@@ -81,6 +98,8 @@ def preview(
             changed += a != b
             old = (old[0] + a[0], old[1] + a[1])
             new = (new[0] + b[0], new[1] + b[1])
+    except UnpricedError as error:
+        return error.reason
     except KeyError, ValueError:
         return None
     return Effect(month, len(prices), changed, old, new)
