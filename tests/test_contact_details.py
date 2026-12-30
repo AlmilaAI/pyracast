@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import statistics
 import time
 
 import pytest
@@ -71,25 +70,26 @@ def test_contains_contact_details_scales_linearly(
     expected: bool,
 ) -> None:
     assert callable(builder)
-    batch = 4
-    medians: dict[int, float] = {}
+    batch = 8
+    # The fastest of several runs: a busy machine only ever adds time.
+    fastest: dict[int, float] = {}
     for size in (12_500, 25_000, 50_000):
         payload = str(builder(size))
         assert contains_contact_details(payload) is expected
         samples: list[float] = []
-        for _ in range(5):
+        for _ in range(9):
             started = time.process_time()
             for _ in range(batch):
                 result = contains_contact_details(payload)
                 assert result is expected
             samples.append(time.process_time() - started)
-        medians[size] = statistics.median(samples)
+        fastest[size] = min(samples)
 
-    assert medians[50_000] / batch < 1.0, (
-        f"{label!r} took {medians[50_000] / batch:.4f}s per call at n=50_000"
+    assert fastest[50_000] / batch < 1.0, (
+        f"{label!r} took {fastest[50_000] / batch:.4f}s per call at n=50_000"
     )
-    ratio = medians[50_000] / max(medians[12_500], 1e-4)
+    ratio = fastest[50_000] / max(fastest[12_500], 1e-4)
     assert ratio <= 8.0, (
         f"{label!r} 4x CPU ratio {ratio:.2f} exceeded linear bound "
-        f"(12.5k={medians[12_500]:.6f}s, 25k={medians[25_000]:.6f}s, 50k={medians[50_000]:.6f}s)"
+        f"(12.5k={fastest[12_500]:.6f}s, 25k={fastest[25_000]:.6f}s, 50k={fastest[50_000]:.6f}s)"
     )
