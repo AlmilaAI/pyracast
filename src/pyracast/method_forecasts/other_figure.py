@@ -474,6 +474,8 @@ def current_outage_figure(
     steps: tuple[PowerInterval, ...],
     known: KnownOutages,
     now: datetime,
+    *,
+    pinned_capacity: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     source = version or issue
     with decoding("method_issue", issue.pk):
@@ -497,7 +499,9 @@ def current_outage_figure(
     stops = tuple(row for row in known.stops if row.overlaps(start, end))
     if (equipment or grid) and day is not None:
         pinned = capacity_for_source(issue, version)
-        latest = in_force(plant_capacity(plant)[1], issue.target_date)
+        latest = (
+            pinned if pinned_capacity else in_force(plant_capacity(plant)[1], issue.target_date)
+        )
         if (
             latest is not None
             and pinned.limits == latest.limits

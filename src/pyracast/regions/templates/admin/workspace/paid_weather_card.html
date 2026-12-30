@@ -13,7 +13,7 @@
   {% if account.paid_in_use %}
     <p>{% translate "Forecasts use the paid service first and fall back to the free sources if needed." %}</p>
   {% else %}
-    <p>{% translate "Forecasts run on the free sources with no change to daily mail; the paid service is not asked." %}</p>
+    <p>{% translate "Forecasts run on the free sources with no change to forecast emails; the paid service is not asked." %}</p>
   {% endif %}
   {% if account.condition == 'admission_paused' %}
     <p class="callout callout--warn">{% translate "Weather requests are paused for credential rotation." %}</p>
@@ -30,7 +30,7 @@
       <form method="post" class="form">
         {% csrf_token %}
         {% for field in account.switch_form.hidden_fields %}{{ field }}{% endfor %}
-        <p>{% translate "Forecasts and history switch to the free sources right away; daily forecast emails continue unchanged and the paid account is not used." %}</p>
+        <p>{% translate "Forecasts and history switch to the free sources right away; forecast emails continue unchanged and the paid account is not used." %}</p>
         <div class="form-actions">
           <button type="submit" class="btn btn--quiet" name="action" value="set_paid_weather_road">{% translate "Confirm switching off" %}</button>
         </div>

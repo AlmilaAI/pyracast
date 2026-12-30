@@ -124,7 +124,7 @@ def test_the_live_plants_stop_starts_an_alarm_that_a_silent_plant_left_quiet(
     listed = console.get("/admin/plants/", {"issue": "meter_days_missing"}).context["plants"]
     assert [plant.id for plant in listed] == [mailed.region_id, unseen.region_id]
     assert [str(plant.seen_by) for plant in listed] == [
-        "Daily email goes out",
+        "Forecast email active",
         "Only Pyracast",
     ]
 

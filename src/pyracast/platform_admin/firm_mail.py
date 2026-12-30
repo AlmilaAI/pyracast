@@ -359,7 +359,7 @@ def _names(tenant: Tenant, region_ids: Iterable[int]) -> dict[int, str]:
 
 
 def _mailed_at_nine(rows: Iterable[PlantMail]) -> tuple[int, int]:
-    """How many plants are calculated first for 09:00 today, and with the proposed ones."""
+    """Only the earliest email slot counts toward first-round capacity."""
     today = set(
         mailed_regions()
         .filter(approved_at_current_revision(), reminderschedule__send_time=DEFAULT_SEND_TIME)

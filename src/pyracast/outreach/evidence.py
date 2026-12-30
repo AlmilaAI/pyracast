@@ -20,6 +20,7 @@ from pyracast.method_forecasts.as_issued_reads import (
     span_truth,
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
+from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.outreach.departure import ZONE
 from pyracast.outreach.figures import (
     DAYS_A_MONTH,
@@ -32,16 +33,14 @@ from pyracast.outreach.figures import (
 from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.compared_hours import as_decimal
-from pyracast.plants.forecast_selection import is_day_ahead
 from pyracast.plants.issued_forecasts import (
     counted_outage_ids,
-    day_ahead_issues,
+    live_issue_rounds,
     recalculated_issues,
 )
 from pyracast.plants.measurements import MeterHoursBySource
 from pyracast.plants.models import (
     MethodIssue,
-    MethodIssueOrigin,
     ObservationQuality,
     Plant,
     PlantConfiguration,
@@ -103,13 +102,14 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
     first, last = months[0], month_after(months[-1]) - timedelta(days=1)
     with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
-        standing = day_ahead_issues(
-            plant.pk, {day: day_ahead_decision_cutoff(day) for day in _days(first, last)}
+        # Even a superseded method marks the start of live months. Never backfill them.
+        first_live = (
+            live_issue_rounds(plant.pk, date.min, last, known_by=now)
+            .order_by("target_date")
+            .values_list("target_date", flat=True)
+            .first()
         )
-        # A renewed day can keep only the forecast from two mornings before, which was not its last.
-        issued = {
-            day: issue for day, issue in standing.items() if is_day_ahead(issue.slot_at, day, ZONE)
-        }
+        issued = kgup_forecast_days(plant, first, last, now)
         recalculated = recalculated_issues(plant.pk, first, last, today, known_by=now)
         meter = _covering_meter(truth.meters)
         reading = _Reading(
@@ -119,7 +119,7 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
             recalculated,
             _counted_outages(plant.pk, recalculated.values()),
             plant_capacity(plant)[1],
-            min(issued, default=None),
+            first_live,
         )
         return Evidence(tuple(map(reading.month, months)), public=meter == "provisional")
 
@@ -167,7 +167,7 @@ class _Metered:
 class _Reading:
     truth: SpanTruth
     meter: Meter
-    issued: Mapping[date, MethodIssue]
+    issued: Mapping[date, KgupDay]
     recalculated: Mapping[date, MethodIssue]
     counted_outages: Mapping[date, tuple[IncidentEvidence, ...]]
     capacity: Sequence[Row]
@@ -177,8 +177,11 @@ class _Reading:
         days = _days(first, month_after(first) - timedelta(days=1))
         since = self.first_issued
         was_issued = since is not None and since <= days[-1]
-        issues = self.issued if was_issued else self.recalculated
-        hours = tuple(hour for day in days for hour in self._hours(day, issues.get(day)))
+        hours = tuple(
+            hour
+            for day in days
+            for hour in self._hours(day, self.issued[day] if was_issued else None)
+        )
         if not self._clock_proven(days, hours):
             hours = tuple(replace(h, unusable=h.unusable or LeftOut.CLOCK) for h in hours)
         return Month(
@@ -191,16 +194,14 @@ class _Reading:
             ),
         )
 
-    def _hours(self, day: date, issue: MethodIssue | None) -> Iterator[Hour]:
-        evidence = day_evidence(
-            self.truth, day, None, counted_figure(issue, context="company_comparison")
+    def _hours(self, day: date, live: KgupDay | None) -> Iterator[Hour]:
+        forecast = (
+            live.forecast
+            if live is not None
+            else counted_figure(self.recalculated.get(day), context="company_comparison")
         )
+        evidence = day_evidence(self.truth, day, None, forecast)
         production, plan = self._production, evidence.plan or {}
-        issued_at = (
-            issue.issued_at
-            if issue is not None and issue.origin == MethodIssueOrigin.LIVE
-            else None
-        )
         wrong = evidence.false_zero_hours.get(self.meter, frozenset())
         for start in evidence.scored_hours:
             yield Hour(
@@ -209,7 +210,7 @@ class _Reading:
                 production=_decimal(production.get(start)),
                 plan=_decimal(plan.get(start)),
                 forecast=_decimal(evidence.forecast.get(start)),
-                issued_at=issued_at,
+                issued_at=live.available_at if live and live.selected else None,
                 power_out=self._power_out(day, start, limited=start in evidence.curtailed_hours),
                 unusable=LeftOut.WRONG_READING if start in wrong else None,
             )

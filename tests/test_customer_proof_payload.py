@@ -31,11 +31,11 @@ from pyracast.outreach.pack_copy import (
     COST_UNAVAILABLE_NOTE,
     CUSTOMER_PROOF_SUMMARY,
     CUSTOMER_PROOF_TITLE,
-    CUTOFF_CAVEAT,
     ERROR_COST_CAVEAT,
     EVIDENCE_VERDICT_TEXTS,
     FIRST_KGUP_PLAN_SOURCE,
     FIXED_SUPPORT_COST_NOTE,
+    FORECAST_NOTE,
     INSUFFICIENT_HISTORY_MESSAGE,
     LEFT_OUT_LABELS,
     PROOF_REFUSED_MESSAGE,
@@ -401,8 +401,6 @@ def _settled_january_2027_pack(
             live_late_days=0,
             recalculated_days=0,
             missing_forecast_days=0,
-            cutoff_local="CANARY-CUTOFF",
-            kgup_deadline_local="CANARY-DEADLINE",
         ),
         coverage=polluted_coverage,
         forecast_mae_mwh=fc_mae,
@@ -460,7 +458,7 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
         "refusals",
     }
     assert payload["plant_name"] == "Güneş GES"
-    assert payload["title"] == CUSTOMER_PROOF_TITLE == "Tahminimiz ve ilk KGÜP'ünüz"
+    assert payload["title"] == CUSTOMER_PROOF_TITLE == "KGÜP tahmini ve KGÜP'ünüz"
     assert payload["summary"] == CUSTOMER_PROOF_SUMMARY
     assert payload["period"] == {
         "first_day": "2027-01-01",
@@ -476,9 +474,8 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
         if pack.provenance.meter_last_read_at
         else "",
         "meter_source": SETTLEMENT_METER_SOURCE,
+        "forecast_label": "KGÜP tahmini",
         "plan_source": FIRST_KGUP_PLAN_SOURCE,
-        "cutoff_local": "09.00",
-        "kgup_deadline_local": "15.30",
         "live_on_time_days": 31,
         "live_late_days": 0,
         "recalculated_days": 0,
@@ -519,7 +516,7 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
     assert payload["costs"]["title"] == "Santraliniz tek başına uzlaştırılsaydı"
     assert payload["settlement"]["review_on"] == "2027-02-16"
     assert payload["disclaimers"] == {
-        "cutoff_caveat": CUTOFF_CAVEAT,
+        "cutoff_caveat": FORECAST_NOTE,
         "settlement_calendar_note": SETTLEMENT_CALENDAR_NOTE,
         "meter_notes": [
             VERIFIED_SETTLEMENT_ONLY_NOTE,
@@ -542,7 +539,7 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
     # Reworded exclusion labels match Opus specifications.
     assert LEFT_OUT_LABELS["clock"] == "Üretim kayıtlarında saat kayması"
     assert LEFT_OUT_LABELS["wrong_reading"] == "Hatalı sıfır okuması"
-    assert LEFT_OUT_LABELS["late_forecast"] == "09.00'a yetişmeyen tahmin"
+    assert LEFT_OUT_LABELS["late_forecast"] == "KGÜP bildirim süresine yetişmeyen tahmin"
     assert LEFT_OUT_LABELS["quarter_hour"] == "15 dakikalık uzlaştırma dönemi"
 
     # Without explicit plant_name (or blank whitespace), internal pack.plant_name is never copied.
@@ -1404,7 +1401,7 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
     assert admin_ev_no_cost["costs"]["forecast"] is None
     assert admin_ev_no_cost["costs"]["non_final_note"] == non_final_rate_note(None)
     assert COST_UNAVAILABLE_NOTE in html_lib.unescape(render_evidence_html(no_read_pack))
-    assert CUTOFF_CAVEAT in html_lib.unescape(render_evidence_html(pack))
+    assert FORECAST_NOTE in html_lib.unescape(render_evidence_html(pack))
     full_cost_pack = replace(
         pack,
         provenance=replace(pack.provenance, meter_status=MeterStatus.FINAL_CONFIRMED),

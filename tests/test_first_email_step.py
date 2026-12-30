@@ -219,7 +219,7 @@ def test_a_plant_that_waits_for_its_company_is_asked_for_twice_and_never_again(
     for message in step_mails():
         assert message.to == ["ayse@sun.example"]
         assert subject(message) == "Roof: the forecast email needs one step from you"
-        assert "The daily forecast email starts only once this is done." in message.body
+        assert "Complete this step to start receiving forecast emails." in message.body
         assert step in message.body
         assert f"/app/w/{company.tenant.pk}/plants/{plant.region_id}/{page}" in message.body
 

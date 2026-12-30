@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -17,17 +18,22 @@ from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import SupportVisit, Tenant
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.incidents.candidates import RejectCandidate, review_candidate
+from pyracast.incidents.operations import finish_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import OfficialScheduleMapping
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
+from pyracast.method_forecasts import runtime
+from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
+from pyracast.method_forecasts.models import MethodCheck, SlotStatus
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd
 from pyracast.plants.capacity import Row, plant_capacity, record_capacity
 from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.models import (
+    RESERVE_FOR,
     CapacityOrigin,
     IssueVersionReason,
     MeasurementBasis,
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueVersion,
     ObservationQuality,
     PlantCapacity,
@@ -36,9 +42,12 @@ from pyracast.plants.models import (
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.platform_admin.trial_adoption import trial_adoption
 from pyracast.regions.models import Region
+from tests.support.compared_month import published
 from tests.support.domain import NOW
 from tests.support.incidents import incident
+from tests.support.invariants import stored_again
 from tests.support.meter_periods import meter_source
+from tests.support.method_issues import pending_slot
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
     SeriesReads,
@@ -83,14 +92,17 @@ def _open_trial(
     )
 
 
-def _morning_issue(read: SeriesReads, offset: int, **kwargs: Any) -> MethodIssue:
+def _published_issue(read: SeriesReads, offset: int, **kwargs: Any) -> MethodIssue:
     moment = _local(offset - 1, time(8, 50))
-    return read.issue(
+    finished = kwargs.pop("finished", None)
+    issue = read.issue(
         offset,
         issued_at=kwargs.pop("issued_at", moment),
         slot_at=kwargs.pop("slot_at", moment),
         **kwargs,
     )
+    published(issue, finished)
+    return issue
 
 
 def _hourly_plan_from_issue(
@@ -117,6 +129,7 @@ def _add_version(
 ) -> MethodIssueVersion:
     payloads: dict[str, Any] = {}
     assert issue.payloads is not None
+    assert issue.steps is not None
     for key, payload in issue.payloads.items():
         scaled_intervals = []
         for interval in payload["intervals"]:
@@ -147,7 +160,7 @@ def _add_version(
         calculated_at=committed_at,
         committed_at=committed_at,
         payloads=payloads,
-        steps=issue.steps,
+        steps=[{**step, "power_mw": step["power_mw"] * scale} for step in issue.steps],
         inputs=issue.inputs,
         diagnostics={"method": {"record_days": record_days}},
     )
@@ -165,7 +178,7 @@ def test_early_trial_day4_uses_provisional_and_unmetered_and_settlement_never_do
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
     for offset in (-3, -2, -1):
-        issue = _morning_issue(read, offset)
+        issue = _published_issue(read, offset)
         official_day(
             read,
             mapping,
@@ -195,7 +208,8 @@ def test_early_trial_day4_uses_provisional_and_unmetered_and_settlement_never_do
 
     payload = report.as_dict()
     assert payload["plan_source"] == "epias_first_kgup"
-    assert payload["forecast_decision"] == "09:00"
+    assert payload["forecast_decision"] == "15:30"
+    assert payload["method_version"] == 2
     assert payload["engagement"] == {
         "tracking": "not_recorded",
         "forecast_view_days": None,
@@ -203,7 +217,7 @@ def test_early_trial_day4_uses_provisional_and_unmetered_and_settlement_never_do
     }
 
 
-def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contamination(
+def test_kgup_exact_copy_and_other_prefiling_version_copy_trigger_contamination(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -212,13 +226,14 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
     meter_source(read.plant, read.system.member)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
-    # Day -3: KGÜP exactly matches 09:00 morning forecast.
-    issue_3 = _morning_issue(read, -3)
+    # The plan matches only the superseded base.
+    issue_3 = _published_issue(read, -3)
     official_day(read, mapping, -3, energy=_hourly_plan_from_issue(issue_3))
 
-    # Day -2: 09:00 morning forecast has a pre-09:00 version AND a 12:15 pre-filing version.
-    # Desk copies the 12:15 version -> exact_other_prefiling_match!
-    issue_2 = _morning_issue(read, -2)
+    _add_version(issue_3, version_number=1, committed_at=_local(-4, time(12)), scale=0.8)
+
+    # The plan matches the last version before filing.
+    issue_2 = _published_issue(read, -2)
     _add_version(issue_2, version_number=1, committed_at=_local(-3, time(8, 55)), scale=0.95)
     ver_1215 = _add_version(
         issue_2, version_number=2, committed_at=_local(-3, time(12, 15)), scale=0.70
@@ -237,7 +252,7 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
     # Day -1: Desk matches ONLY the exact 15:30:00 version -> must NOT count as pre-filing copy.
     # Also attach D-2 issue, post-15:30 issue, provisional version, damaged version, provisional
     # base issue, and damaged base issue to verify all prefiling candidate filters.
-    issue_1 = _morning_issue(read, -1)
+    issue_1 = _published_issue(read, -1)
     ver_at_deadline = _add_version(
         issue_1, version_number=1, committed_at=_local(-2, time(15, 30)), scale=0.60
     )
@@ -252,6 +267,7 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
     prov_other = read.issue(-1, issued_at=_local(-2, time(12, 0)), slot_at=_local(-2, time(12, 0)))
     on_record_days(prov_other, 13)
     read.issue(-1, issued_at=_local(-2, time(13, 0)), slot_at=_local(-2, time(13, 0)), damage=True)
+    _published_issue(read, -1, slot_at=_local(-2, time(14)), issued_at=_local(-2, time(14)))
     plan_at_deadline = {
         datetime.fromisoformat(iv["start"]).astimezone(MARKET).hour: Decimal(
             repr(iv["energy_mwh"])
@@ -262,7 +278,7 @@ def test_morning_exact_copy_and_other_prefiling_version_copy_trigger_contaminati
 
     report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
     w7 = report.windows["7"]
-    assert w7.exact_morning_match_days == 1
+    assert w7.exact_kgup_forecast_match_days == 1
     assert w7.exact_other_prefiling_match_days == 1
     assert w7.classification == "contaminated"
     assert w7.possible_contamination is True
@@ -280,7 +296,7 @@ def test_invalid_daylight_figure_never_triggers_exact_match_regression(
     meter_source(read.plant, read.system.member)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
-    issue = _morning_issue(read, -1, partial=True)
+    issue = _published_issue(read, -1, partial=True)
     # Build plan matching the stored intervals verbatim.
     assert issue.payloads is not None
     plan = {
@@ -295,11 +311,11 @@ def test_invalid_daylight_figure_never_triggers_exact_match_regression(
     report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
     w7 = report.windows["7"]
     assert w7.eligible_days == 0
-    assert w7.exact_morning_match_days == 0
+    assert w7.exact_kgup_forecast_match_days == 0
     assert w7.excluded_days["invalid_forecast"] == 1
 
 
-def test_morning_cutoff_visibility_provisional_recalculated_and_invalid_exclusions(
+def test_filing_cutoff_visibility_provisional_recalculated_and_invalid_exclusions(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -308,41 +324,14 @@ def test_morning_cutoff_visibility_provisional_recalculated_and_invalid_exclusio
     meter_source(read.plant, read.system.member)
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
-    # Day -6: exact 09:00:00 accepted.
-    i6 = _morning_issue(read, -6, issued_at=_local(-7, time(9, 0)), slot_at=_local(-7, time(8, 40)))
+    gate = _local(-7, time(15, 30))
+    i6 = _published_issue(read, -6, finished=gate - datetime.resolution)
     official_day(read, mapping, -6, energy=_hourly_plan_from_issue(i6, delta=Decimal("2")))
 
-    # Day -5: 09:00:00.000001 rejected -> no_live_forecast.
-    late = _local(-6, time(9, 0)) + timedelta(microseconds=1)
-    _morning_issue(read, -5, issued_at=late, slot_at=_local(-6, time(8, 40)))
+    _published_issue(read, -5, issued_at=gate + timedelta(days=1, microseconds=1))
     official_day(read, mapping, -5, energy=dict.fromkeys(range(24), 10))
 
-    # Day -4: issued at 08:50, but MethodCheck finished at 09:01 -> shown_at > 09:00 -> rejected.
-    slot_4 = _local(-5, time(8, 40))
-    issue_4 = _morning_issue(read, -4, issued_at=_local(-5, time(8, 50)), slot_at=slot_4)
-    job_4 = MethodSlotJob.objects.create(
-        plant=read.plant,
-        slot_at=slot_4,
-        phase=SlotPhase.WINDOW,
-        status=SlotStatus.SUCCEEDED,
-        available_at=slot_4,
-        finished_at=_local(-5, time(9, 1)),
-    )
-    MethodCheck.objects.create(
-        job=job_4,
-        check_at=_local(-5, time(8, 50)),
-        started_at=_local(-5, time(8, 50)),
-        finished_at=_local(-5, time(9, 1)),
-        runs=[],
-        issued=[
-            {
-                "label": issue_4.slot_at.astimezone(UTC).isoformat(),
-                "day": local_day(-4).isoformat(),
-            }
-        ],
-        late_days=[],
-        meter_day_complete=True,
-    )
+    _published_issue(read, -4, finished=gate + timedelta(days=2))
     official_day(read, mapping, -4, energy=dict.fromkeys(range(24), 10))
 
     # Day -3: retrospective only -> recalculated.
@@ -350,12 +339,14 @@ def test_morning_cutoff_visibility_provisional_recalculated_and_invalid_exclusio
     official_day(read, mapping, -3, energy=dict.fromkeys(range(24), 10))
 
     # Day -2: provisional forecast (13 record days) -> provisional_forecast.
-    i2 = _morning_issue(read, -2)
-    on_record_days(i2, 13)
+    i2 = _published_issue(read, -2)
+    _add_version(
+        i2, version_number=1, committed_at=_local(-3, time(14)), scale=0.90, record_days=13
+    )
     official_day(read, mapping, -2, energy=dict.fromkeys(range(24), 10))
 
     # Day -1: damaged/invalid forecast -> invalid_forecast.
-    _morning_issue(read, -1, damage=True)
+    _published_issue(read, -1, damage=True)
     official_day(read, mapping, -1, energy=dict.fromkeys(range(24), 10))
 
     report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
@@ -374,7 +365,7 @@ def test_incompatible_plan_basis_is_excluded(series_reads: SeriesReads) -> None:
     _open_trial(read, operator, started_at=_local(-10, time(8, 0)))
     meter_source(read.plant, read.system.member)
     bad_mapping = official_mapping(read, MeasurementBasis.AC_GENERATION)
-    i4 = _morning_issue(read, -4)
+    i4 = _published_issue(read, -4)
     official_day(read, bad_mapping, -4, energy=_hourly_plan_from_issue(i4))
     report_bad = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
     assert report_bad.windows["7"].excluded_days["incompatible_plan"] == 1
@@ -395,13 +386,13 @@ def test_outage_curtailment_false_zero_and_plan_errors_are_excluded(
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
     # Day -3: unplanned full stop covering whole day excludes all hours -> low_hour_coverage.
-    i3 = _morning_issue(read, -3)
+    i3 = _published_issue(read, -3)
     official_day(read, mapping, -3, energy=_hourly_plan_from_issue(i3, delta=Decimal("2")))
     d3_start, d3_end = local_day_bounds(local_day(-3), MARKET.key)
     incident(read.system, read.plant, d3_start, d3_end)
 
     # Day -2: curtailed quarter on hour 10 + false-zero on hour 11 + missing energy on hour 12.
-    i2 = _morning_issue(read, -2, missing_hour_energy=12)
+    i2 = _published_issue(read, -2, missing_hour_energy=12)
     full_plan_d2 = _hourly_plan_from_issue(i2, delta=Decimal("2"))
     official_day(read, mapping, -2, energy=full_plan_d2)
     d2_values: list[str | None] = ["20"] * 24
@@ -642,7 +633,7 @@ def test_30_day_multi_version_query_budget_stays_constant(series_reads: SeriesRe
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-35)
 
     for offset in range(-30, 0):
-        issue = _morning_issue(read, offset)
+        issue = _published_issue(read, offset)
         _add_version(
             issue, version_number=1, committed_at=_local(offset - 1, time(11, 0)), scale=0.95
         )
@@ -660,3 +651,385 @@ def test_30_day_multi_version_query_budget_stays_constant(series_reads: SeriesRe
     assert report.windows["30"].eligible_days == 30
     assert report.windows["14"].eligible_days == 14
     assert report.windows["7"].eligible_days == 7
+
+
+def test_filing_version_and_publication_are_strict_and_independent_of_output(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    gate = _local(-2, time(15, 30))
+    early = _published_issue(read, -1, power_mw=20)
+    latest = _published_issue(
+        read,
+        -1,
+        slot_at=gate - HOUR,
+        issued_at=gate - HOUR,
+        finished=gate - datetime.resolution,
+        power_mw=40,
+        missing_hour_energy=13,
+    )
+    _add_version(early, version_number=1, committed_at=gate - datetime.resolution, scale=0.9)
+    standing = _add_version(
+        latest, version_number=1, committed_at=gate - datetime.resolution, scale=0.75
+    )
+    for number in (2, 3):
+        _add_version(
+            latest,
+            version_number=number,
+            committed_at=gate + (number - 2) * datetime.resolution,
+            scale=0.5,
+        )
+    for delay in (0, 1):
+        slot = gate - timedelta(minutes=10 - delay)
+        _published_issue(
+            read, -1, slot_at=slot, issued_at=slot, finished=gate + delay * datetime.resolution
+        )
+    _published_issue(
+        read,
+        -1,
+        slot_at=gate - timedelta(minutes=2),
+        issued_at=gate - timedelta(minutes=2),
+        reference_at=gate - timedelta(days=1),
+    )
+    _published_issue(
+        read,
+        -1,
+        slot_at=gate - timedelta(minutes=1),
+        issued_at=gate - timedelta(minutes=1),
+        mode="free",
+    )
+
+    def pick(at: datetime) -> KgupDay:
+        return kgup_forecast_days(read.plant, day, day, at)[day]
+
+    before = pick(gate - 2 * datetime.resolution)
+    assert before.selected
+    assert before.selected.forecast_id == early.pk
+    chosen = pick(gate - datetime.resolution)
+    assert chosen.selected
+    assert chosen.selected.forecast_id == latest.pk
+    assert chosen.selected.version_id == standing.pk
+    assert chosen.available_at == gate - datetime.resolution
+    assert chosen.forecast[_local(-1, time(12))] == 30
+    assert _local(-1, time(13)) not in chosen.forecast
+    read.meter(-1, 18)
+    assert pick(NOW) == chosen
+    copies = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
+    assert copies.selected == chosen.selected
+    # At the tie neither the older revision nor the new unversioned base stood alone.
+    assert [(opt.forecast_id, opt.version_id) for opt in copies.alternatives] == [(early.pk, None)]
+
+
+def test_publication_evidence_survives_retries_but_an_issue_stamp_is_not_a_check(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    offset = 36
+    day = local_day(offset)
+    gate = _local(offset - 1, time(15, 30))
+    at = gate - HOUR
+    issue = read.issue(offset, slot_at=at, issued_at=at)
+    job = pending_slot(read.plant, at)
+
+    def pick() -> KgupDay:
+        return kgup_forecast_days(read.plant, day, day, gate + HOUR)[day]
+
+    assert pick().status == "missing"
+    runtime._wait_until(job, gate, error="retry")
+    assert pick().status == "missing"
+    runtime._end(job, SlotStatus.FAILED, gate)
+    assert pick().status == "missing"
+    MethodCheck.objects.create(
+        job=job,
+        check_at=at + datetime.resolution,
+        started_at=at + datetime.resolution,
+        finished_at=at + 2 * datetime.resolution,
+        runs=[],
+        issued=[
+            {"label": at.astimezone(UTC).isoformat(), "day": (day - timedelta(days=1)).isoformat()},
+            {"label": (at - HOUR).astimezone(UTC).isoformat(), "day": day.isoformat()},
+        ],
+        late_days=[],
+        meter_day_complete=True,
+    )
+    assert pick().status == "missing"
+    published(issue, gate - datetime.resolution)
+    assert pick().available_at == gate - datetime.resolution
+    later = at + timedelta(minutes=10)
+    read.issue(offset, slot_at=later, issued_at=later)
+    refresh = pending_slot(read.plant, later)
+    runtime._end(refresh, SlotStatus.SUCCEEDED, gate)
+    assert pick().available_at == gate - datetime.resolution
+    last = at + timedelta(minutes=20)
+    newest = read.issue(offset, slot_at=last, issued_at=last)
+    runtime._end(pending_slot(read.plant, last), SlotStatus.SUCCEEDED, last + datetime.resolution)
+    selected = pick()
+    assert selected.selected
+    assert selected.selected.forecast_id == newest.pk
+    assert selected.available_at == last + datetime.resolution
+
+
+def test_filing_replays_only_stops_known_before_close(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    gate = _local(-2, time(15, 30))
+    noon = _local(-1, time(12))
+    _published_issue(read, -1, power_mw=24)
+    monkeypatch.setattr(timezone, "now", lambda: gate - datetime.resolution)
+    stop = incident(read.system, read.plant, noon, noon + HOUR)
+    incident(
+        read.system, read.plant, noon - HOUR, noon, effect="reduced_capacity", available_dc_mw=10
+    )
+    monkeypatch.setattr(timezone, "now", lambda: gate)
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        cancel=True,
+    )
+    incident(read.system, read.plant, noon + HOUR, noon + 2 * HOUR)
+    frozen = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert noon - HOUR not in frozen.forecast
+    assert frozen.forecast[noon] == 0
+    assert frozen.forecast[noon + HOUR] == 24
+
+
+@pytest.mark.parametrize(("start_delta", "eligible"), [(-1, 1), (0, 0), (1, 0)])
+def test_trial_must_start_before_the_filing_decision(
+    series_reads: SeriesReads, start_delta: int, eligible: int
+) -> None:
+    read = series_reads
+    operator = _platform_admin()
+    gate = _local(-2, time(15, 30))
+    _open_trial(read, operator, started_at=gate + start_delta * datetime.resolution)
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    issue = _published_issue(read, -1)
+    official_day(read, mapping, -1, energy=_hourly_plan_from_issue(issue))
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    assert report.windows["7"].eligible_days == eligible
+
+
+@pytest.mark.parametrize("meter", [20, 40])
+def test_only_automatic_comparison_follows_the_meter(series_reads: SeriesReads, meter: int) -> None:
+    read = series_reads
+    day = local_day(-1)
+    early = _published_issue(read, -1, power_mw=20)
+    latest = _published_issue(
+        read, -1, slot_at=_local(-2, time(14)), issued_at=_local(-2, time(14)), power_mw=40
+    )
+    read.meter(-1, meter)
+    expected = early if meter == 20 else latest
+    assert datetime.fromisoformat(read.compare(-1, -1)[0]["forecast_slot_at"]) == expected.slot_at
+    chosen = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert chosen.selected is not None
+    assert chosen.selected.forecast_id == latest.pk
+    assert chosen.forecast[_local(-1, time(12))] == 40
+
+
+def test_filing_rejects_incompatible_issues_without_filling_invalid_hours(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    _published_issue(read, -1)
+
+    def newer(hour: int, **kwargs: Any) -> MethodIssue:
+        at = _local(-2, time(hour))
+        return _published_issue(read, -1, slot_at=at, issued_at=at, **kwargs)
+
+    mismatched = newer(14)
+    configuration = copy(mismatched.configuration)
+    assert configuration
+    configuration.pk = None
+    configuration.revision += 1
+    configuration.measurement_basis = MeasurementBasis.AC_GENERATION
+    configuration.save(force_insert=True)
+    stored_again(mismatched, configuration=configuration)
+    newer(10, repeated_hour=12)
+    stored_again(newer(11), diagnostics={RESERVE_FOR: ["open-blend-v7"]})
+    stored_again(newer(12), version="open-blend-v6")
+    stored_again(newer(13), origin=MethodIssueOrigin.SHADOW)
+    assert kgup_forecast_days(read.plant, day, day, NOW)[day].status == "invalid_forecast"
+    read.system.region.timezone = "Europe/Berlin"
+    read.system.region.save(update_fields=("timezone",))
+    assert kgup_forecast_days(read.plant, day, day, NOW)[day].status == "missing"
+
+
+def test_copy_candidates_keep_the_outages_known_when_each_was_shown(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    noon = _local(-1, time(12))
+    operator = _platform_admin()
+    _open_trial(read, operator, started_at=_local(-8, time(8)))
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    early = _published_issue(read, -1, power_mw=20)
+    official_day(read, mapping, -1, energy=_hourly_plan_from_issue(early))
+    _add_version(early, version_number=1, committed_at=_local(-2, time(11)), scale=0.8)
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(13)))
+    stop = incident(read.system, read.plant, noon, noon + HOUR)
+    at = _local(-2, time(14))
+    _published_issue(read, -1, slot_at=at, issued_at=at, power_mw=40)
+    # Cancellation after filing allows the copied hour to be scored.
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(16)))
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        cancel=True,
+    )
+    # Reading through the next day also loads the post-filing cancellation.
+    result = kgup_forecast_days(read.plant, day, local_day(0), NOW, check_copies=True)[day]
+    assert result.forecast[noon] == 0
+    assert result.forecast[noon - HOUR] == 40
+    assert [
+        (option.intervals[noon - HOUR, noon], option.intervals[noon, noon + HOUR])
+        for option in result.alternatives
+        if option.intervals
+    ] == [(Decimal(16), Decimal(0)), (Decimal(16), Decimal(16)), (Decimal(20), Decimal(20))]
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    assert report.windows["7"].exact_other_prefiling_match_days == 1
+    assert report.windows["7"].possible_contamination
+
+
+@pytest.mark.parametrize("hour", [14, 16])
+def test_negative_hour_invalidates_the_forecast_even_with_a_positive_total(
+    series_reads: SeriesReads, hour: int
+) -> None:
+    day = local_day(-1)
+    at = _local(-2, time(hour))
+    issue = _published_issue(series_reads, -1, slot_at=at, issued_at=at)
+    assert issue.payloads
+    payload = issue.payloads["60"]
+    assert payload["daylight"]["energy_mwh"] > 0
+    payload["intervals"][12]["energy_mwh"] = -2.5
+    stored_again(issue, payloads=issue.payloads)
+    result = kgup_forecast_days(series_reads.plant, day, day, NOW)[day]
+    assert result.status == "invalid_forecast"
+    assert result.forecast == {}
+
+
+def test_late_only_revision_is_classified_but_never_offered_for_copy_checks(
+    series_reads: SeriesReads,
+) -> None:
+    day = local_day(-1)
+    gate = _local(-2, time(15, 30))
+    issue = _published_issue(series_reads, -1, slot_at=gate, issued_at=gate)
+    _add_version(issue, version_number=1, committed_at=gate + HOUR, scale=0.8, record_days=13)
+    _add_version(issue, version_number=2, committed_at=_local(-1, time(0)), scale=0.7)
+
+    def read(at: datetime) -> KgupDay:
+        return kgup_forecast_days(series_reads.plant, day, day, at, check_copies=True)[day]
+
+    late = read(gate)
+    assert late.status == "live_late"
+    assert late.selected is None
+    assert not late.alternatives
+    provisional = read(NOW)
+    assert provisional.status == "provisional_forecast"
+    assert provisional.selected is None
+    assert not provisional.alternatives
+
+
+def test_publication_at_delivery_midnight_is_outside_the_late_window(
+    series_reads: SeriesReads,
+) -> None:
+    day = local_day(-1)
+    _published_issue(series_reads, -1, finished=_local(-1, time(0)))
+    result = kgup_forecast_days(series_reads.plant, day, day, NOW, check_copies=True)[day]
+    assert result.status == "missing"
+    assert result.available_at is None
+    assert result.selected is None
+    assert not result.alternatives
+
+
+def test_pending_loss_cannot_make_an_incomplete_forecast_usable(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = local_day(-1)
+    noon = _local(-1, time(12))
+    issue = _published_issue(series_reads, -1, missing_hour_energy=13)
+    assert issue.payloads
+    hourly = issue.payloads["60"]
+    hourly["intervals"][13]["complete"] = False
+    hourly["daylight"].update(complete=False, energy_mwh=None)
+    stored_again(issue, payloads=issue.payloads)
+
+    # The loss hides a different, complete hour. It cannot explain the missing total.
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(13)))
+    incident(
+        series_reads.system,
+        series_reads.plant,
+        noon,
+        noon + HOUR,
+        effect="reduced_capacity",
+        available_dc_mw=10,
+    )
+    result = kgup_forecast_days(series_reads.plant, day, day, NOW)[day]
+    assert result.status == "invalid_forecast"
+    assert result.forecast == {}
+
+
+@pytest.mark.parametrize(("cancel_hour", "copied_noon"), [(16, 20), (14, 0)])
+def test_stop_without_a_new_issue_preserves_the_copy_seen_before_filing(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, cancel_hour: int, copied_noon: int
+) -> None:
+    read = series_reads
+    operator = _platform_admin()
+    _open_trial(read, operator, started_at=_local(-8, time(8)))
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-3, -2):
+        other = _published_issue(read, offset, power_mw=20)
+        official_day(
+            read, mapping, offset, energy=_hourly_plan_from_issue(other, delta=Decimal(10))
+        )
+
+    day = local_day(-1)
+    noon = _local(-1, time(12))
+    issue = _published_issue(read, -1, power_mw=20)
+    plan = _hourly_plan_from_issue(issue)
+    plan[12] = Decimal(copied_noon)
+    official_day(read, mapping, -1, energy=plan)
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(13)))
+    stop = incident(read.system, read.plant, noon, noon + HOUR)
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(cancel_hour)))
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        cancel=True,
+    )
+    sales = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert sales.forecast[noon] == (0 if cancel_hour == 16 else 20)
+    assert not sales.alternatives
+    with CaptureQueriesContext(connection) as queries:
+        copies = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
+    assert len(queries) <= 9
+    assert copies.selected == sales.selected
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    window = report.windows["7"]
+    assert (window.eligible_days, window.paired_hours) == (3, 33)
+    assert window.exact_kgup_forecast_match_days == 0
+    assert window.exact_other_prefiling_match_days == 1
+    assert window.possible_contamination
+    assert not window.independent_baseline_usable
+    assert window.classification != "independent"
+    (prior,) = copies.alternatives
+    assert prior.intervals is not None
+    assert prior.intervals[noon, noon + HOUR] == copied_noon
