@@ -569,6 +569,32 @@ for (const { language, width, mark, outage } of [
         ).toBeLessThanOrEqual(width);
     });
 
+test("a fault over the hours of a low-price stop draws one band for each hour and keeps its word", async ({
+    page,
+}) => {
+    await openDay(page, TOMORROW, () =>
+        forecastDay(TOMORROW, AFTER_DEADLINE, [5, 0, 0, 0, 0, 2], {
+            zero_price_hours: [10, 11, 12].map((hour) => at(TOMORROW, hour)),
+            day_outages: [
+                lowPriceStop(TOMORROW, 10, 14),
+                { ...lowPriceStop(TOMORROW, 11, 13), low_price: false },
+            ],
+        }),
+    );
+    await expect(chartStops(page)).toHaveText(["fiyat 0 TL", "Kesinti"]);
+    const [free, stopped] = await Promise.all(
+        [0, 1].map((index) =>
+            chartStops(page)
+                .nth(index)
+                .locator("xpath=ancestor::div[1]")
+                .boundingBox(),
+        ),
+    );
+    expect(free!.x + free!.width).toBeLessThanOrEqual(stopped!.x);
+    // 11:00 to 14:00 beside 10:00 alone.
+    expect(stopped!.width).toBeGreaterThan(2.5 * free!.width);
+});
+
 test("a past day at a price of zero keeps the word of a fault and drops that of a low-price stop", async ({
     page,
 }) => {

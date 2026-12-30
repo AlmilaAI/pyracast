@@ -32,7 +32,7 @@ rules turn its hours into figures. Screens and [workbooks](production-values.md)
   in every sum: daylight hours with a final day-ahead price at or below zero, on days for which
   the plant's own record says market pay (`src/pyracast/metering/hour_prices.py`). In a
   [low-price stop](low-price-stops.md) the mark replaces the word of the outage; any other outage
-  keeps its word beside it. The Comparison workbook gives the price of every hour instead.
+  keeps its word, beside the mark or alone on the band of the chart. The Comparison workbook gives the price of every hour instead.
 - `day_ahead_accuracy` scores hourly misses at prior-day gates and marks recalculations missing.
 
 ## Check

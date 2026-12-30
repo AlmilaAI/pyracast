@@ -95,7 +95,7 @@ export type DayView = {
     hours: DayHour[];
     firstOpen: number | null;
     largest: { start: string; delta: number } | null;
-    /** The hours of a low-price stop at a price of zero stand apart from its other hours. */
+    /** Each hour lies in one band at most. One at a price of zero says so, unless something else stopped the plant too. */
     stops: { from: number; to: number; zeroPrice: boolean }[];
 };
 
@@ -212,20 +212,27 @@ function stopsOver(
     hours: readonly DayHour[],
     outages: Forecast["day_outages"],
 ): DayView["stops"] {
-    return (outages ?? []).flatMap((outage) => {
-        if (outage.effect !== "plant_stopped") return [];
-        const start = Date.parse(outage.starts_at);
-        const end = outage.ends_at ? Date.parse(outage.ends_at) : Infinity;
-        const stops: DayView["stops"] = [];
-        hours.forEach((hour, index) => {
-            if (start >= hour.endMs || end <= hour.startMs) return;
-            const zeroPrice = Boolean(outage.low_price && hour.zeroPrice);
-            const last = stops.at(-1);
-            if (last?.zeroPrice === zeroPrice) last.to = index + 1;
-            else stops.push({ from: index, to: index + 1, zeroPrice });
-        });
-        return stops;
+    const full = (outages ?? [])
+        .filter((outage) => outage.effect === "plant_stopped")
+        .map((outage) => ({
+            start: Date.parse(outage.starts_at),
+            end: outage.ends_at ? Date.parse(outage.ends_at) : Infinity,
+            lowPrice: outage.low_price,
+        }));
+    const stops: DayView["stops"] = [];
+    hours.forEach((hour, index) => {
+        const over = full.filter(
+            ({ start, end }) => start < hour.endMs && end > hour.startMs,
+        );
+        if (!over.length) return;
+        const zeroPrice =
+            !!hour.zeroPrice && over.every(({ lowPrice }) => lowPrice);
+        const last = stops.at(-1);
+        if (last?.to === index && last.zeroPrice === zeroPrice)
+            last.to = index + 1;
+        else stops.push({ from: index, to: index + 1, zeroPrice });
     });
+    return stops;
 }
 
 /** A day whose output is known: the output is the bar, the KGÜP the line. */
