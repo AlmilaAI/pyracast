@@ -48,8 +48,9 @@ export function costSheet(result: Result, language: Language): Sheet {
         [tr ? "Kapsam" : "Scope", t.scope(plant.kind === "storage")],
         [tr ? "Kaynak" : "Source", t.source(result.checked)],
         [tr ? "Uzlaştırma" : "Settlement", t.settlement(result.settled)],
-        [tr ? "Kural" : "Rule", t.status(result)],
     ];
+    const status = t.status(result);
+    if (status) facts.push([tr ? "Kural" : "Rule", status]);
     if (plant.kind === "licensed" && faultThreshold !== null)
         facts.push([t.faults, t.faultBand(faultThreshold, plant.manyFaults)]);
     function add(label: string, summary: Summary) {
@@ -57,8 +58,9 @@ export function costSheet(result: Result, language: Language): Sheet {
             label + (summary.priced < summary.count ? " · " + t.subtotal : "");
         facts.push([prefix + " · " + t.coverage, t.coverageText(summary)]);
         for (const key of ["loss", "kupst", "combined"] as const) {
+            const open = summary.open && key !== "kupst" ? " · " + t.open : "";
             facts.push([
-                prefix + " · " + t[key] + " (TL)",
+                prefix + " · " + t[key] + " (TL)" + open,
                 summary.cost
                     ? {
                           kind: "number",
@@ -83,6 +85,7 @@ export function costSheet(result: Result, language: Language): Sheet {
             "number",
             "number",
             "text",
+            ...(result.summary.open ? ["text" as const] : []),
         ],
         header: [
             tr ? "Tarih" : "Date",
@@ -90,6 +93,7 @@ export function costSheet(result: Result, language: Language): Sheet {
             ...[t.sold, t.plan, t.output].map((name) => name + " (MWh)"),
             ...[t.loss, t.kupst, t.combined].map((name) => name + " (TL)"),
             t.gaps,
+            ...(result.summary.open ? [t.openColumn] : []),
         ],
         rows: result.days.flatMap(({ hours }) =>
             hours.map(
@@ -101,6 +105,7 @@ export function costSheet(result: Result, language: Language): Sheet {
                     cost,
                     gaps,
                     unpublished,
+                    imbalanceOpen,
                 }): SheetCell[] => [
                     { kind: "day", day },
                     { kind: "time", clock, offset: null },
@@ -136,6 +141,9 @@ export function costSheet(result: Result, language: Language): Sheet {
                     unpublished
                         ? t.unpublished
                         : gaps.map((key) => gapLabel(key, language)).join(", "),
+                    ...(result.summary.open
+                        ? [imbalanceOpen ? t.open : null]
+                        : []),
                 ],
             ),
         ),

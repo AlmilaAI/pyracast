@@ -1,7 +1,7 @@
 from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal, cast
@@ -21,6 +21,7 @@ from pyracast.error_cost import (
     ImbalanceTerms,
     deviation_cost,
     imbalance_cost,
+    imbalance_open,
 )
 from pyracast.plants.capacity import Row as CapacityRow
 from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capacity
@@ -53,7 +54,6 @@ type NotCalculatedReason = Literal[
     "missing_output",
     "missing_plan",
     "missing_price",
-    "ambiguous_ceiling",
     "price_out_of_range",
 ]
 type PlanMode = Literal["paired", "no_plan", "unpublished_2027"]
@@ -68,7 +68,6 @@ NOT_CALCULATED_REASONS: tuple[NotCalculatedReason, ...] = (
     "missing_output",
     "missing_plan",
     "missing_price",
-    "ambiguous_ceiling",
     "price_out_of_range",
 )
 
@@ -172,6 +171,14 @@ class HourErrorCost:
     forecast_kupst_tl: Decimal | None
     provisional_production: bool
     settled_production: bool = False
+    plan_imbalance_open: bool = False
+    forecast_imbalance_open: bool = False
+
+    @property
+    def imbalance_open(self) -> bool:
+        return self.plan_imbalance_open or self.forecast_imbalance_open
+
+    """The official texts leave an imbalance amount of the hour open."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +197,9 @@ class DayErrorCost:
     provisional_production: bool
     hours: tuple[HourErrorCost, ...]
     all_settled_production: bool = False
+    compared_plan_imbalance_open: bool = False
+    compared_forecast_imbalance_open: bool = False
+    no_forecast_imbalance_open: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,7 +264,9 @@ class MonthErrorCost:
     not_calculated_by_reason: Mapping[NotCalculatedReason, int]
     billing_segments: tuple[BillingSegment, ...]
     has_fixed_support: bool
-    imbalance_not_final_year: int | None
+    compared_plan_imbalance_open: bool
+    compared_forecast_imbalance_open: bool
+    no_forecast_imbalance_open: bool
     any_rate_not_final: bool
     fault_surcharge_segments: tuple[FaultSurchargeSegment, ...]
     rates_used: tuple[MonthRateNote, ...]
@@ -449,8 +461,9 @@ def _classify_hour(
     plan = interval.planned_energy_mwh
     forecast = interval.forecast_energy_mwh
 
+    # The limits accept the prices, so each result is an amount.
     plan_imb = (
-        imbalance_cost(actual, plan, prices, imb_terms)
+        cast(Decimal, imbalance_cost(actual, plan, prices, imb_terms))
         if plan is not None and not standalone_2027
         else None
     )
@@ -461,13 +474,13 @@ def _classify_hour(
     )
 
     forecast_imb = (
-        imbalance_cost(actual, forecast, prices, imb_terms) if forecast is not None else None
+        cast(Decimal, imbalance_cost(actual, forecast, prices, imb_terms))
+        if forecast is not None
+        else None
     )
     forecast_kupst = (
         deviation_cost(actual, forecast, prices, dev_terms) if forecast is not None else None
     )
-    if isinstance(plan_imb, str) or isinstance(forecast_imb, str):
-        return not_calculated("ambiguous_ceiling", plan_kupst, forecast_kupst)
     return HourErrorCost(
         start=start_utc,
         end=end_utc,
@@ -486,6 +499,11 @@ def _classify_hour(
         forecast_kupst_tl=forecast_kupst,
         provisional_production=interval.provisional_production,
         settled_production=interval.settled_production,
+        plan_imbalance_open=plan is not None
+        and plan_imb is not None
+        and imbalance_open(actual - plan, prices, imb_terms),
+        forecast_imbalance_open=forecast is not None
+        and imbalance_open(actual - forecast, prices, imb_terms),
     )
 
 
@@ -528,6 +546,7 @@ def _build_day(
         )
 
     hours: list[HourErrorCost] = []
+    plan_open = forecast_open = no_forecast_open = False
     reason_counts: Counter[NotCalculatedReason] = Counter()
     compared_hours = outage_hours = no_forecast_hours = not_calculated_hours = 0
     cmp_plan_imb = cmp_plan_kupst = ZERO
@@ -557,10 +576,13 @@ def _build_day(
             if row.plan_imbalance_tl is not None and row.plan_kupst_tl is not None:
                 nofc_plan_imb += row.plan_imbalance_tl
                 nofc_plan_kupst += row.plan_kupst_tl
+                no_forecast_open |= row.plan_imbalance_open
                 has_provisional |= row.provisional_production
                 all_settled &= row.settled_production
         else:
             compared_hours += 1
+            plan_open |= row.plan_imbalance_open
+            forecast_open |= row.forecast_imbalance_open
             if row.plan_imbalance_tl is not None and row.plan_kupst_tl is not None:
                 cmp_plan_imb += row.plan_imbalance_tl
                 cmp_plan_kupst += row.plan_kupst_tl
@@ -596,6 +618,9 @@ def _build_day(
         provisional_production=has_provisional,
         hours=tuple(hours),
         all_settled_production=all_settled,
+        compared_plan_imbalance_open=plan_open,
+        compared_forecast_imbalance_open=forecast_open,
+        no_forecast_imbalance_open=no_forecast_open and not standalone_2027,
     )
 
 
@@ -769,9 +794,7 @@ def month_error_cost(
     )
 
     if standalone_2027 and any(
-        day.compared_hours
-        or "ambiguous_ceiling" in day.not_calculated_by_reason
-        or "price_out_of_range" in day.not_calculated_by_reason
+        day.compared_hours or "price_out_of_range" in day.not_calculated_by_reason
         for day in built_days
     ):
         plan_mode: PlanMode = "unpublished_2027"
@@ -825,14 +848,6 @@ def month_error_cost(
         production_basis = "provisional"
 
     rates_used = _month_rate_notes(rates_by_day, span_days)
-    imbalance_not_final_year = next(
-        (
-            note.from_day.year
-            for note in rates_used
-            if note.code == "imbalance.formula" and not note.is_final
-        ),
-        None,
-    )
     any_rate_not_final = any(not note.is_final for note in rates_used)
 
     return MonthErrorCost(
@@ -865,7 +880,11 @@ def month_error_cost(
         not_calculated_by_reason=not_calculated_by_reason,
         billing_segments=_billing_segments(regime_rows, span_days),
         has_fixed_support=_has_fixed_support(regime_rows, span_days),
-        imbalance_not_final_year=imbalance_not_final_year,
+        compared_plan_imbalance_open=any(day.compared_plan_imbalance_open for day in built_days),
+        compared_forecast_imbalance_open=any(
+            day.compared_forecast_imbalance_open for day in built_days
+        ),
+        no_forecast_imbalance_open=any(day.no_forecast_imbalance_open for day in built_days),
         any_rate_not_final=any_rate_not_final,
         fault_surcharge_segments=_fault_surcharge_segments(rates_by_day, span_days),
         rates_used=rates_used,
@@ -902,6 +921,35 @@ def _diff_payload(
     )
 
 
+def cost_basis(days: Sequence[DayErrorCost], group: ErrorCostGroup) -> ProductionBasis:
+    basis: ProductionBasis = "none"
+    for day in days:
+        for hour in day.hours:
+            if hour.group == group and (
+                group != "no_forecast" or hour.plan_imbalance_tl is not None
+            ):
+                if hour.provisional_production or not hour.settled_production:
+                    return "provisional"
+                basis = "settled"
+    return basis
+
+
+def billed_for(
+    data: MonthErrorCost, group: Literal["compared", "no_forecast"]
+) -> list[BillingSegment]:
+    billed = [
+        day.date
+        for day in data.days
+        if (day.compared_hours if group == "compared" else day.no_forecast_plan)
+    ]
+    result: list[BillingSegment] = []
+    for segment in data.billing_segments:
+        dates = [day for day in billed if segment.from_day <= day <= segment.to_day]
+        if dates:
+            result.append(replace(segment, from_day=dates[0], to_day=dates[-1]))
+    return result
+
+
 def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dict[str, Any]:
     hourly_quantum = result.display_units.hourly_quantum_mwh
     return {
@@ -921,6 +969,10 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
         "rates_missing_all": result.rates_missing_all,
         "plan_mode": result.plan_mode,
         "production_basis": result.production_basis,
+        "compared_basis": cost_basis(result.days, "compared"),
+        "excluded_basis": cost_basis(result.days, "no_forecast"),
+        "compared_billing": billed_for(result, "compared"),
+        "excluded_billing": billed_for(result, "no_forecast"),
         "compared_hours": result.compared_hours,
         "compared_days": result.compared_days,
         "calculated_afterwards_days": result.calculated_afterwards_days,
@@ -944,7 +996,9 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
             for segment in result.billing_segments
         ],
         "has_fixed_support": result.has_fixed_support,
-        "imbalance_not_final_year": result.imbalance_not_final_year,
+        "compared_plan_imbalance_open": result.compared_plan_imbalance_open,
+        "compared_forecast_imbalance_open": result.compared_forecast_imbalance_open,
+        "no_forecast_imbalance_open": result.no_forecast_imbalance_open,
         "any_rate_not_final": result.any_rate_not_final,
         "fault_surcharge_segments": [
             {
@@ -974,6 +1028,8 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
         "days": [
             {
                 "date": day_row.date,
+                "compared_basis": cost_basis((day_row,), "compared"),
+                "excluded_basis": cost_basis((day_row,), "no_forecast"),
                 "compared_hours": day_row.compared_hours,
                 "outage_hours": day_row.outage_hours,
                 "no_forecast_hours": day_row.no_forecast_hours,
@@ -985,6 +1041,9 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
                     day_row.compared_plan, day_row.compared_forecast, whole_tl
                 ),
                 "no_forecast_plan": _pair_payload(day_row.no_forecast_plan, whole_tl),
+                "compared_plan_imbalance_open": day_row.compared_plan_imbalance_open,
+                "compared_forecast_imbalance_open": day_row.compared_forecast_imbalance_open,
+                "no_forecast_imbalance_open": day_row.no_forecast_imbalance_open,
                 "forecast_slot_at": day_row.forecast_slot_at,
                 "forecast_calculated_afterwards": day_row.forecast_calculated_afterwards,
                 "provisional_production": day_row.provisional_production,
@@ -1008,6 +1067,7 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
                         "forecast_imbalance_tl": _amount(hour.forecast_imbalance_tl, whole_tl),
                         "forecast_kupst_tl": _amount(hour.forecast_kupst_tl, whole_tl),
                         "provisional_production": hour.provisional_production,
+                        "imbalance_open": hour.imbalance_open,
                     }
                     for hour in day_row.hours
                 ],

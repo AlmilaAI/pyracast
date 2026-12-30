@@ -1804,6 +1804,10 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         PLANT_SLOTS,
         body(lambda _pair, _values: {"forecast_interval_minutes": 15}),
     ),
+    (PLANT + "outages/price-stops/", "PUT"): write(
+        PLANT_SLOTS,
+        body(lambda _pair, _values: {"automatic": False}),
+    ),
     (PLANT + "outage-candidates/", "GET"): read(
         PLANT_SLOTS,
         listing(lambda objects: {objects.screens.candidate.pk, objects.refused_stop.pk}),
@@ -2315,7 +2319,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **{
         (route, "GET", pointer): TIME
         for route in REPORTS
-        for pointer in ("query:start_date", "query:end_date", "query:forecast_time")
+        for pointer in ("query:start_date", "query:end_date")
     },
     (PLANT + "filed-plan/", "GET", "query:date"): TIME,
     **_noted(

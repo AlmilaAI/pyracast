@@ -45,14 +45,14 @@ stored weather and production records without calling external providers.
 ## Must hold
 
 - **No work during morning rest:** no unit starts during `past_days_rest` (`update_clock.py`);
-  running units may finish. Units share the [background slot](background-processing.md) and
-  yield to live work without spending an attempt.
+  running units may finish. One job takes [many days](past-days-pass.md); each yields to live
+  work without spending an attempt.
 - **Version and scope boundaries:** estimates of versions
   [turned back from](../FORECAST_METHOD.md#versions), internal workspaces and plants resting on
   withdrawn weather wait for platform administrators.
 - **Failure and concurrency safety:** if renewing a present-version estimate fails, the old
   result stays; after a final refusal, automatic work waits for records to change (admins may
   retry). Mid-run record changes invalidate replacement and replan.
-- **Customer visibility:** each past day shows one forecast: holding live issue, else committed
-  estimate (present morning slot, else newest calculated — never closest to production), else
-  older live issue. Estimates never trigger email.
+- **Customer visibility:** a past day with any live round is judged by
+  [that round's clock](forecast-and-comparison.md), otherwise by its committed estimate
+  (present morning slot, else newest calculated). Estimates never trigger email.

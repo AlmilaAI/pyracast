@@ -61,14 +61,6 @@ class Issue:
 
 
 @dataclass(frozen=True, slots=True)
-class MorningForecast:
-    issue: MethodIssue
-    version: MethodIssueVersion | None
-    ready_at: datetime
-    has_incidents: bool
-
-
-@dataclass(frozen=True, slots=True)
 class IssueFigureSource:
     issue_id: int
     slot_at: datetime

@@ -115,7 +115,6 @@ CONTACT_EMAIL = "info@pyracast.app"
 UNEXPECTED = _("Something went wrong. Try again.")
 FUTURE_TIME = _("Choose now or an earlier time.")
 UNKNOWN_FORECAST = _("Choose one of this day's forecast times.")
-UNKNOWN_FORECAST_TIME = _("Choose one of this range's forecast times.")
 TECHNICAL_DETAILS_CHANGED = _(
     "The plant's technical details changed. Reload the page and try again."
 )

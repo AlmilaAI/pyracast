@@ -173,6 +173,7 @@ KEPT = {
     "plants.PlantMethodFacts.actor": HISTORY,
     "incidents.PlantIncident.created_by": HISTORY,
     "incidents.PlantIncident.updated_by": HISTORY,
+    "incidents.PriceStopSetting.changed_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,
     "incidents.IncidentAcknowledgement.acknowledged_by": HISTORY,
     "incidents.OpenLossAnswer.actor": HISTORY,

@@ -47,24 +47,25 @@ export function formatDayOutageLines(
     {
         date,
         timezone,
-        asOf,
+        today,
+        planOpen,
         units,
         locale,
         format,
     }: {
         date: string;
         timezone: string;
-        asOf: string;
+        today: string;
+        /** Whether the day's KGÜP can still be changed. */
+        planOpen: boolean;
         units: Units;
         locale: string;
         format: Format;
     },
 ): string[] {
     if (!outages.length) return [];
-    const nowDate = new Date(asOf);
-    const today = plantDay(timezone, 0, nowDate);
-    const tomorrow = plantDay(timezone, 1, nowDate);
-    const yesterday = plantDay(timezone, -1, nowDate);
+    const tomorrow = shiftDay(today, 1);
+    const yesterday = shiftDay(today, -1);
     const isTr = locale.startsWith("tr");
     const dayWord = (day: string) =>
         day === today
@@ -79,7 +80,7 @@ export function formatDayOutageLines(
     for (const item of outages) {
         const subject =
             item.effect === "plant_stopped"
-                ? t("dayOutageFull")
+                ? t(item.low_price ? "dayOutageLowPrice" : "dayOutageFull")
                 : item.effect === "stations_out"
                   ? t("dayOutageStations", {
                         count: item.stations_out.length,
@@ -132,7 +133,7 @@ export function formatDayOutageLines(
         }
         lines.add(`${subject}: ${when}`);
     }
-    if (outages.some((item) => item.effect === "grid_limit"))
+    if (planOpen && outages.some((item) => item.effect === "grid_limit"))
         lines.add(t("gridCheck"));
     return [...lines];
 }
@@ -141,12 +142,14 @@ export function DayOutages({
     outages,
     date,
     timezone,
-    asOf,
+    today,
+    planOpen,
 }: {
     outages: readonly DayOutageItem[];
     date: string;
     timezone: string;
-    asOf?: string;
+    today: string;
+    planOpen: boolean;
 }) {
     const t = useTranslations("Forecast");
     const locale = useLocale();
@@ -155,7 +158,8 @@ export function DayOutages({
     const lines = formatDayOutageLines(outages, t, {
         date,
         timezone,
-        asOf: asOf ?? new Date().toISOString(),
+        today,
+        planOpen,
         units,
         locale,
         format,

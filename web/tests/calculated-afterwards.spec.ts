@@ -12,32 +12,32 @@ import { mockApi } from "./support/workspace";
 
 const labels = {
     en: {
-        heading: "Production forecast",
+        heading: "Friday 6 November",
         tag: "Model forecast",
         date: "Friday 6 November",
-        total: "Daily total",
-        energy: "22.00 MWh",
+        total: "Forecast",
+        energy: "22.000\u00a0MWh",
         file: "Download Excel",
         chart: "Hourly production (MWh)",
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
-        column: "Forecast (MWh)",
+        column: "Forecast",
         issuedDetails:
             /Forecast data:|Forecast of |Forecast made at |Calculated from the data|With outage|Closest to actual|technical details/i,
     },
     tr: {
-        heading: "Üretim tahmini",
+        heading: "6 Kasım Cuma",
         tag: "Model tahmini",
         date: "6 Kasım Cuma",
-        total: "Günlük toplam",
-        energy: "22,00 MWh",
+        total: "Tahmin",
+        energy: "22,000\u00a0MWh",
         file: "Excel indir",
         chart: "Saatlik üretim (MWh)",
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
-        column: "Tahmin (MWh)",
+        column: "Tahmin",
         issuedDetails:
             /Tahmin verisi:|Bir gün önceden bilinen|Kesinti dahil|gerçeğe en yakın|teknik bilgiler/i,
     },
@@ -57,10 +57,7 @@ for (const language of ["en", "tr"] as const) {
             const panel = page.locator("section.panel");
             const heading = panel.getByRole("heading", { name: words.heading });
             await expect(heading).toBeVisible();
-            await expect(panel.locator(".section-heading .fine")).toHaveText([
-                words.date,
-            ]);
-            const tag = panel.locator(".day-totals .tag");
+            const tag = panel.locator(".tag", { hasText: words.tag });
             await expect(tag).toHaveText(words.tag);
             await expect(panel.locator(".day-total")).toContainText(
                 words.total,
@@ -81,7 +78,7 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 hourly.getByRole("columnheader", { name: words.column }),
             ).toBeVisible();
-            await expect(chart).toHaveClass("chart outlined");
+            await expect(chart).toHaveClass(/\bchart\b.*\boutlined\b/);
             const bars = chart.locator(".chart-column > div");
             await expect(bars.nth(0)).toHaveCSS("border-top-width", "2px");
             await expect(bars.nth(0)).toHaveCSS("border-bottom-width", "0px");
@@ -123,7 +120,9 @@ test("a complete zero estimate shows zero with no outlined generation", async ({
 }) => {
     await mockRetrospectiveForecast(page, "en", "viewer", [0]);
     await page.goto(forecastPath + retrospectiveDate);
-    await expect(page.locator(".day-total strong")).toHaveText("0.00 MWh");
+    await expect(page.locator(".day-total strong")).toHaveText(
+        "0.000\u00a0MWh",
+    );
     const bar = page
         .getByRole("img", { name: labels.en.chart })
         .locator(".chart-column > div");
@@ -145,18 +144,15 @@ test("an estimate with a missing interval shows the missing-data notice and no t
     await expect(panel.locator(".day-total")).toHaveCount(0);
 });
 
-test("an unsupported Best forecast address returns to the Automatic estimate", async ({
+test("an address of the former best forecast shows the default", async ({
     page,
 }) => {
     await mockRetrospectiveForecast(page, "en", "viewer");
     await page.goto(`${forecastPath}${retrospectiveDate}&forecast=best`);
-    await expect(page).toHaveURL((url) => !url.searchParams.has("forecast"));
     await expect(
         page.getByRole("heading", { name: labels.en.heading }),
     ).toBeVisible();
-    await expect(page.locator("section.panel .day-totals .tag")).toHaveText(
-        labels.en.tag,
-    );
+    await expect(page.locator("section.panel .tag")).toHaveText(labels.en.tag);
 });
 
 test("issued forecasts take precedence and dates clear the old figures while loading", async ({
@@ -192,10 +188,8 @@ test("issued forecasts take precedence and dates clear the old figures while loa
     });
     await page.goto(forecastPath + firstIssued);
     const panel = page.locator("section.panel");
-    const issuedHeading = panel.getByRole("heading", {
-        name: "Production forecast",
-    });
-    const estimateTag = panel.locator(".day-totals .tag", {
+    const issuedHeading = panel.getByRole("heading", { level: 2 });
+    const estimateTag = panel.locator(".tag", {
         hasText: labels.en.tag,
     });
     const missing = panel.getByText("No forecast for this day.");

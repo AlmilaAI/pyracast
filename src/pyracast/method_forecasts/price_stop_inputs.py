@@ -33,15 +33,20 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.observations import select_manual_observations
 from pyracast.plants.regime import RegimeRow, paid_market_price, regime_rows
+from pyracast.plants.standing import rated_power_mw
 from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRequest
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import Bounds, History, Pay, Reading
+from .price_stop_rule import HIGHEST_LIMIT, Bounds, History, Pay, Reading
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
+
+
+class StaleSiteError(ValueError):
+    """The plant's configuration does not describe where it stands at the cutoff."""
 
 
 def midnight(day: date) -> datetime:
@@ -189,7 +194,7 @@ class Inputs:
 
     def ac(self, day: date) -> float | None:
         row = in_force(self.rows, day)
-        return row.inverter_capacity_mw if row and meters_only_panels(row) else None
+        return rated_power_mw(row) if row and meters_only_panels(row) else None
 
     def sun(self, start: datetime) -> float:
         site = self.configurations[-1]
@@ -211,7 +216,7 @@ def _same_meter(a: PlantConfiguration, b: PlantConfiguration) -> bool:
 def inputs(plant: Plant, as_of: datetime) -> Inputs:
     configurations, watermark = meter_configuration_snapshot(plant, as_of)
     if not configurations or configurations[-1].timezone != str(TIMEZONE):
-        raise ValueError("An Istanbul configuration is required at the cutoff")
+        raise StaleSiteError("An Istanbul configuration is required at the cutoff")
     cfg = configurations[-1]
     # Approval moves the region before a replacement plant configuration exists.
     moved = RegionLocationChangeRequest.objects.filter(
@@ -221,7 +226,7 @@ def inputs(plant: Plant, as_of: datetime) -> Inputs:
         base_revision__gte=cfg.region_revision,
     ).exists()
     if cfg.region_id != plant.region_id or moved:
-        raise ValueError("Stale plant location")
+        raise StaleSiteError("Stale plant location")
     identity = meter_identity_at(
         plant.pk, effective_at=as_of, known_at=as_of, evidence_id_cutoff=watermark
     )
@@ -412,5 +417,5 @@ def readings(
         if ac is None:
             continue
         price = ptf[day].hours[local.hour].value if day in ptf and ptf[day].hours else None
-        sun = data.sun(local) if price is not None and price <= 300 else 0.0
+        sun = data.sun(local) if price is not None and price <= HIGHEST_LIMIT else 0.0
         yield Reading(day, local.hour, price, row.energy_mwh, ac, sun)

@@ -1,188 +1,72 @@
 "use client";
-import { useLocale, useTranslations } from "next-intl";
-import dynamic from "next/dynamic";
-import { useRef, useId, useState, type ReactNode } from "react";
-import type { Forecast } from "@/lib/api";
-import { apiUrl } from "@/lib/api/client";
-import { ApiError } from "@/lib/api/errors";
-import { useOffline } from "@/lib/connection";
-import { forecastExportFilename } from "@/lib/exports";
-import { sectionUnavailable } from "@/lib/on-demand";
-import { downloadServerWorkbook } from "@/lib/server-export";
-import { AppLink } from "@/ui/app-link";
-import { useExportPlant } from "@/ui/export-plant";
-import { plantDay, throughDay } from "@/lib/format/time";
-import { routes } from "@/lib/routes";
-import { Notice, Tag } from "@/ui/ui";
-import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import type { PastDayComparison } from "../past-day-comparison";
-import { ProvisionalForecastNotice } from "../provisional-forecast";
+import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
+import { MISSING } from "@/lib/format/number";
+import { shiftDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import type { useReturnHourTrial } from "./use-return-hour-trial";
-import { PlanCopy, PlanBlock } from "./plan-copy";
-import { needsLongerFile, type PlanColumn } from "../day-forecast";
-import "./day-outages.module.css";
-import { DayFigureNotice, DayTotals } from "./day-total";
-
-const DayOutages = dynamic(
-    () =>
-        import("./day-outages").then(
-            (module) => module.DayOutages,
-            sectionUnavailable,
-        ),
-    { loading: () => null },
-);
-import { AssumedPlantState } from "./forecast-basis";
-import { LatestUsableProductionNotice } from "./latest-usable-production";
-
-const OldProductionRecordNotice = dynamic(
-    () =>
-        import("./old-production-record").then(
-            (module) => module.OldProductionRecordNotice,
-            sectionUnavailable,
-        ),
-    { loading: () => null },
-);
-const ProductionAbovePower = dynamic(
-    () =>
-        import("@/features/plant/production-above-power").then(
-            (module) => module.ProductionAbovePower,
-            sectionUnavailable,
-        ),
-    { loading: () => null },
-);
-import {
-    dayFigure,
-    selectedFigureQuery,
-    forecastDataLine,
-    forecastUpdateState,
-    shownForecastTime,
-    shownUpdateTime,
-    stoppedDay,
-    summaryTotals,
-    unknownScenarioIncident,
-    type ForecastResult,
-} from "./model";
-
-const forecastExportPath =
-    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/";
-
-function ForecastExport({
-    forecast,
-    result,
-    disabled,
-    figureKey,
-    onConflict,
-}: {
-    forecast: Forecast;
-    result: ForecastResult;
-    disabled: boolean;
-    figureKey: string;
-    onConflict: () => boolean;
-}) {
-    const t = useTranslations("Forecast");
-    const dl = useTranslations("ExportDownload");
-    const locale = useLocale();
-    const plant = useExportPlant();
-    const [status, setStatus] = useState<{
-        figureKey: string;
-        stamp: Forecast["figure_stamp"];
-        kind: "preparing" | "changed" | "failed";
-    } | null>(null);
-    const state =
-        status?.kind === "changed"
-            ? forecast.figure_stamp && forecast.figure_stamp !== status.stamp
-                ? "changed"
-                : null
-            : status?.figureKey === figureKey
-              ? status.kind
-              : null;
-    const running = useRef<string | null>(null);
-
-    async function download() {
-        if (disabled || running.current === figureKey) return;
-        const request = { figureKey, stamp: forecast.figure_stamp };
-        running.current = figureKey;
-        setStatus({ ...request, kind: "preparing" });
-        try {
-            const url = apiUrl(forecastExportPath, {
-                path: {
-                    tenant_id: plant.tenantId,
-                    region_id: plant.regionId,
-                    plant_id: forecast.plant_id ?? plant.id,
-                },
-                query: selectedFigureQuery(
-                    forecast,
-                    result.resolution_minutes === 15 ? 15 : 60,
-                ),
-            });
-            const fallback = forecastExportFilename(
-                plant,
-                forecast.date,
-                t("generation_file"),
-                shownUpdateTime(forecast) ?? shownForecastTime(forecast),
-            );
-            await downloadServerWorkbook(url, locale, fallback);
-            if (running.current === figureKey) setStatus(null);
-        } catch (error) {
-            if (running.current !== figureKey) return;
-            if (error instanceof ApiError && error.status === 409) {
-                setStatus(
-                    onConflict() ? { ...request, kind: "changed" } : null,
-                );
-            } else {
-                setStatus({ ...request, kind: "failed" });
-            }
-        } finally {
-            if (running.current === figureKey) running.current = null;
-        }
-    }
-
-    return (
-        <>
-            <button
-                type="button"
-                className="button secondary"
-                disabled={disabled || state === "preparing"}
-                onClick={() => void download()}
-            >
-                {dl("download")}
-            </button>
-            {!disabled && (state === "failed" || state === "changed") && (
-                <p role="alert">{dl(state)}</p>
-            )}
-        </>
-    );
-}
+import { usePlantUnits } from "@/ui/plant-units";
+import { focusTableCell } from "@/ui/scroll-region";
+import { Notice, Tag } from "@/ui/ui";
+import { forecastHourId } from "../day-forecast";
+import type { Deadline } from "./day-clock";
+import type { Against, DayView } from "./day-view";
+import { SeriesMark, type FigureNames } from "./figure-names";
+import type { ForecastRenewal } from "./forecast-actions";
+import styles from "./forecast-day-view.module.css";
 
 export function ForecastHeading({
     date,
+    today,
+    deadlines,
     children,
     actions,
 }: {
     date: string;
+    today: string;
+    deadlines: readonly Deadline[];
     children?: ReactNode;
     actions?: ReactNode;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
-    const plant = useExportPlant();
-    const today = plantDay(plant.timezone);
-    const day = date ? format.weekdayDay(date) : "";
-    const dayLabel = !date
-        ? ""
-        : date === plantDay(plant.timezone, 1)
-          ? t("dayTomorrow", { day })
-          : date === today
-            ? t("dayToday", { day })
-            : date === plantDay(plant.timezone, -1)
-              ? t("dayYesterday", { day })
-              : format.weekdayDay(date, today);
+    const day = date && format.weekdayDay(date);
+    const label =
+        date === shiftDay(today, 1)
+            ? t("dayTomorrow", { day })
+            : date === today
+              ? t("dayToday", { day })
+              : date === shiftDay(today, -1)
+                ? t("dayYesterday", { day })
+                : date && format.weekdayDay(date, today);
     return (
-        <div className="section-heading forecast-heading">
-            <div>
-                <h2>{t("electrical_generation")}</h2>
-                <p className="fine">{dayLabel}</p>
+        <div className={`${styles.top} forecast-heading`}>
+            <div className={styles.headingBlock}>
+                {label && <h2 className={styles.dayTitle}>{label}</h2>}
+                {deadlines.length > 0 && (
+                    <div className={`${styles.deadlines} forecast-changes`}>
+                        {deadlines.map(({ label, value }) => (
+                            <p className={styles.due} key={label}>
+                                <svg
+                                    className={styles.dueIcon}
+                                    width="16"
+                                    height="16"
+                                    viewBox="0 0 16 16"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.6"
+                                    strokeLinecap="round"
+                                    aria-hidden="true"
+                                >
+                                    <circle cx="8" cy="8" r="6.2" />
+                                    <path d="M8 4.6V8l2.3 1.6" />
+                                </svg>
+                                <span>
+                                    {label} <b>{value}</b>
+                                </span>
+                            </p>
+                        ))}
+                    </div>
+                )}
                 {children}
             </div>
             {actions}
@@ -190,329 +74,207 @@ export function ForecastHeading({
     );
 }
 
-export function ForecastSummary({
-    forecast,
-    retrying = false,
-    refreshing = false,
-    readFailed = false,
-    productionFromFiles = false,
-    result,
-    otherName,
-    plan,
-    trial,
-    trialState,
-    loadingId,
-    formatTime,
-    canJump,
-    pastDay,
-    onRefresh,
+function AgainstFigure({
+    figure: { kind, line, value, delta, shared },
+    names,
+    note,
 }: {
-    forecast: Forecast;
-    retrying?: boolean;
-    refreshing?: boolean;
-    readFailed?: boolean;
-    productionFromFiles?: boolean;
-    result: ForecastResult;
-    otherName: string | null;
-    plan: PlanColumn;
-    trial: string | null;
-    trialState: ReturnType<typeof useReturnHourTrial>;
-    loadingId: string;
-    formatTime: (value: string) => string;
-    canJump: boolean;
-    pastDay?: PastDayComparison;
-    onRefresh?: () => void;
+    figure: Against;
+    names: FigureNames;
+    note: string | null;
 }) {
     const t = useTranslations("Forecast");
-    const freshness = useTranslations("Enums.Freshness");
-    const locale = useLocale();
+    const compared = useTranslations("ForecastPerformance");
     const format = useFormat();
-    const plant = useExportPlant();
-    const { manage } = useWorkspaceCapabilities();
-    const figure = dayFigure(result);
-    const scenario = forecast.outage_scenario ?? null;
-    const stopped = stoppedDay(forecast) !== null;
-    const state =
-        stopped && figure.energy === 0 ? null : forecast.assumed_state;
-    const other = forecast.other_figure ?? null;
-    const otherFigure = dayFigure(other?.result);
-    const today = plantDay(plant.timezone);
-    const isPast = forecast.date < today;
-    const showCopyPlan =
-        forecast.date > today && plant.displayUnits.regime !== "unlicensed";
-    const reasonId = useId();
-    const offline = useOffline();
-    const {
-        version,
-        waitingForUpdate,
-        late,
-        waitEpisode,
-        awaitingRefresh,
-        live,
-        refreshState,
-        previousAt,
-    } = forecastUpdateState(forecast, {
-        isPast,
-        retrying,
-        refreshing,
-        readFailed,
-        offline,
-    });
-    const [unlockedEpisode, setUnlockedEpisode] = useState<string | null>(null);
-    if (unlockedEpisode !== null && !late) setUnlockedEpisode(null);
-    const unlocked = late && unlockedEpisode === waitEpisode;
-    const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
-    const formatWhen = (at: string) =>
-        format.updateTime(at, plant.timezone, today);
-    const { time } = version;
-    const line = forecastDataLine(forecast, live, time);
-    let dataLine: string | null = null;
-    if (line.kind === "weather") {
-        const weather = `${format.shortDay(plantDay(plant.timezone, 0, new Date(line.arrival)), today, "short")} ${format.clock(line.arrival, plant.timezone)}`;
-        dataLine = line.productionDay
-            ? t("weatherAndProduction", {
-                  weather,
-                  day: throughDay(locale, line.productionDay, today),
-              })
-            : t("weatherData", { weather });
-    } else if (line.kind !== "none") {
-        dataLine = t("preparedAt", { when: formatWhen(line.at) });
-    }
-    const previousWhen = previousAt ? formatWhen(previousAt) : null;
-
-    const {
-        figureKey,
-        rejected,
-        retired,
-        failed: trialUnavailable,
-        pending: trialPending,
-    } = trialState;
-    const choices = trialState.open ? trialState.choices : null;
-    const column: PlanColumn =
-        trialUnavailable || trialPending ? { kind: "unavailable" } : plan;
-    const copyKey = JSON.stringify([
-        figureKey,
-        rejected,
-        forecast.issue?.slot_at,
-        forecast.freshness,
-        forecast.forecast_update?.state,
-        locale,
-        choices,
-        trial,
-        trialPending,
-        trialUnavailable,
-        retired,
-        exportsWaiting,
-        column,
-    ]);
-    const { totals, labelled, notice } = summaryTotals({
-        figure,
-        label: t(otherName ? "forecast" : "estimated_energy"),
-        other: otherName ? { figure: otherFigure, label: otherName } : null,
-        pastDay,
-    });
-    const unknown = unknownScenarioIncident(scenario);
-    const unknownId = unknown?.id;
-    const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
-    const dayOutages = forecast.day_outages ?? [];
-    const hasPartialDayOutage = dayOutages.some(
-        (item) => item.effect !== "plant_stopped",
+    const units = usePlantUnits();
+    return (
+        <div className={`${styles.figGroup} ${styles.figCompare}`}>
+            <div className={styles.figLabel}>
+                <SeriesMark mark={line} />
+                <span>{names.name(kind)}</span>
+                {note && <small>{note}</small>}
+            </div>
+            <div className={styles.cmpValues}>
+                <span>
+                    {value == null ? MISSING : format.hourly(value, units)}
+                </span>
+                <span className={styles.cmpDelta}>
+                    <small>{t("difference")}</small>
+                    {delta == null
+                        ? MISSING
+                        : format.signedHourly(delta, units)}
+                </span>
+                {shared && <small>{compared("compared_hours", shared)}</small>}
+            </div>
+        </div>
     );
+}
+
+/** The totals of the day: the figure to act on first, then what it is measured against. */
+export function DayFigures({
+    view,
+    names,
+    formatWhen,
+    timezone,
+    renewal: {
+        version: { updating, time: made },
+        refreshState,
+    },
+    priceAwaited,
+}: {
+    view: DayView;
+    names: FigureNames;
+    formatWhen: (at: string) => string;
+    timezone: string;
+    renewal: ForecastRenewal;
+    priceAwaited?: boolean;
+}) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    const units = usePlantUnits();
+    const { primary, total, against, same, other, largest } = view;
+    const isOutput = primary === "output";
+    const version =
+        !view.calculatedAfterwards &&
+        (made.kind === "updated" || made.kind === "prepared")
+            ? t(
+                  made.kind === "prepared" && view.phase === "past"
+                      ? "preparedAt"
+                      : "updatedAt",
+                  { when: formatWhen(made.at) },
+              )
+            : null;
+    const hasFigures =
+        total != null || against.length > 0 || other?.total != null;
     return (
         <>
-            {forecast.freshness === "stale" && (
-                <Notice warning>{freshness("stale")}</Notice>
-            )}
-            {time.kind === "warning" && (
-                <Notice warning>
-                    {t(time.retrying ? "updateRetrying" : "updateFailed", {
-                        when: formatWhen(time.at),
-                    })}
-                </Notice>
-            )}
-            {awaitingRefresh || (waitingForUpdate && !late) ? (
-                <Notice>
-                    {t(
-                        showCopyPlan
-                            ? "exportsWaitForUpdate"
-                            : "downloadWaitsForUpdate",
-                    )}
-                </Notice>
-            ) : waitingForUpdate && unlocked ? (
-                <Notice warning>
-                    {previousWhen
-                        ? t("usingPreviousForecastAt", {
-                              when: previousWhen,
-                          })
-                        : t("usingPreviousForecast")}
-                </Notice>
-            ) : (
-                waitingForUpdate &&
-                late && (
-                    <Notice warning>
-                        <p>
-                            {previousWhen
-                                ? t("updateTakingLongAt", {
-                                      when: previousWhen,
-                                  })
-                                : t("updateTakingLong")}
-                        </p>
-                        <div className="button-group">
-                            <button
-                                type="button"
-                                className="button secondary"
-                                onClick={() => setUnlockedEpisode(waitEpisode)}
-                            >
-                                {t("usePreviousForecast")}
-                            </button>
+            {hasFigures && (
+                <div className={`${styles.figs} day-totals`}>
+                    <div
+                        className={`${styles.figGroup} ${styles.figPrimary}${total == null ? "" : " day-total"}`}
+                    >
+                        <div className={styles.figLabel}>
+                            {against.length > 0 && (
+                                <SeriesMark mark={primary} />
+                            )}
+                            <span>{names.primary}</span>
+                            {!isOutput && version && <small>{version}</small>}
+                            {isOutput &&
+                                view.hours.some(
+                                    (hour) => hour.bar.provisional,
+                                ) && <small>{t("provisionalOutput")}</small>}
                         </div>
-                    </Notice>
-                )
-            )}
-            <ForecastHeading
-                date={forecast.date}
-                actions={
-                    <div className="button-group">
-                        {showCopyPlan && (
-                            <PlanCopy
-                                key={copyKey}
-                                plan={column}
-                                held={
-                                    rejected || exportsWaiting || trialPending
-                                }
-                                trial={choices !== null}
-                                choice={trial}
-                                date={forecast.date}
-                                description={
-                                    trialPending
-                                        ? loadingId
-                                        : !rejected && column.kind === "ready"
-                                          ? undefined
-                                          : reasonId
-                                }
-                            />
+                        {total != null && (
+                            <div className={styles.bigTotal}>
+                                <strong>
+                                    {format.hourly(total, units)}
+                                    {"\u00a0"}
+                                    <small>{units.energy}</small>
+                                </strong>
+                            </div>
                         )}
-                        <ForecastExport
-                            forecast={forecast}
-                            result={result}
-                            key={trialState.selectionKey}
-                            figureKey={figureKey}
-                            disabled={rejected || exportsWaiting}
-                            onConflict={trialState.rejectFigure}
-                        />
                     </div>
-                }
-            />
-            {retired && (
-                <p
-                    id={rejected ? reasonId : undefined}
-                    className="fine"
-                    role="alert"
-                >
-                    {t(rejected ? "figureChanged" : "trialUnavailable")}{" "}
-                    {rejected && showCopyPlan && t("priorPlan")}{" "}
-                    {onRefresh && (
-                        <button
-                            type="button"
-                            className="text-button"
-                            disabled={refreshing}
-                            onClick={onRefresh}
-                        >
-                            {t("trialRefresh")}
-                        </button>
+                    {against.map((figure) => (
+                        <AgainstFigure
+                            key={figure.kind}
+                            figure={figure}
+                            names={names}
+                            note={
+                                figure.kind === "forecast"
+                                    ? version
+                                    : names.source(figure.kind)
+                            }
+                        />
+                    ))}
+                    {same && (
+                        <div className={styles.sameBadge}>
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M3 8.5l3.2 3.2L13 4.8" />
+                            </svg>
+                            <span>
+                                {t(
+                                    same === "kgup_forecast"
+                                        ? "sameAsKgupForecast"
+                                        : "sameAsKgup",
+                                )}
+                            </span>
+                        </div>
                     )}
-                </p>
+                    {other?.total != null && (
+                        <div
+                            className={`${styles.figGroup} ${styles.figCompare} day-total`}
+                        >
+                            <div className={styles.figLabel}>
+                                <SeriesMark mark="other" />
+                                <span>{names.other}</span>
+                            </div>
+                            <div className={styles.cmpValues}>
+                                <span>
+                                    {format.hourly(other.total, units)}
+                                    {"\u00a0"}
+                                    <small>{units.energy}</small>
+                                </span>
+                            </div>
+                        </div>
+                    )}
+                </div>
             )}
-            {showCopyPlan && !rejected && !trialPending && (
-                <PlanBlock
-                    id={reasonId}
-                    plan={column}
-                    time={formatTime}
-                    canJump={canJump}
-                />
+            {largest && (
+                <button
+                    type="button"
+                    className={styles.largestJump}
+                    onClick={() =>
+                        focusTableCell(forecastHourId(largest.start))
+                    }
+                >
+                    <span>
+                        {t("largestOpenDiff", {
+                            hour: format.clock(largest.start, timezone),
+                        })}
+                    </span>
+                    <span className={styles.largestJumpDelta}>
+                        {format.signedHourly(largest.delta, units)}
+                        {"\u00a0"}
+                        {units.energy}
+                    </span>
+                </button>
             )}
-            <DayTotals totals={totals} labelled={labelled}>
-                {dataLine && <span className="fine">{dataLine}</span>}
-                {time.kind === "updated" && (
-                    <Tag tone="success">
-                        {t("updatedAt", { when: formatWhen(time.at) })}
-                    </Tag>
+            <div className={styles.tags}>
+                {!hasFigures && version && (
+                    <span className="fine">{version}</span>
                 )}
-                {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
-                {!version.updating && refreshState === "calculating" && (
+                {view.calculatedAfterwards && (
+                    <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
+                )}
+                {updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {priceAwaited && <Tag tone="neutral">{t("priceAwaited")}</Tag>}
+                {!updating && refreshState === "calculating" && (
                     <Tag tone="neutral">{t("refreshCalculating")}</Tag>
                 )}
                 {refreshState === "failed" && (
                     <span className="fine">{t("refreshFailed")}</span>
                 )}
-            </DayTotals>
-            {dayOutages.length > 0 && (
-                <DayOutages
-                    outages={dayOutages}
-                    date={forecast.date}
-                    timezone={forecast.timezone}
-                />
-            )}
-            {state && !hasPartialDayOutage && (
-                <AssumedPlantState
-                    state={state}
-                    stopped={stopped}
-                    forecastDate={forecast.date}
-                    today={today}
-                />
-            )}
-            {!isPast && state && state.stations_back > 0 && (
-                <p className="fine">
-                    {t("stationsBack", { count: state.stations_back })}
-                </p>
-            )}
-            {forecast.readings_unavailable ? (
-                <Notice>{t("readingsUnavailable")}</Notice>
-            ) : forecast.old_production_day ? (
-                <OldProductionRecordNotice day={forecast.old_production_day} />
-            ) : (
-                !forecast.production_by_upload && (
-                    <LatestUsableProductionNotice
-                        forecastDate={forecast.date}
-                        latestUsableDay={
-                            forecast.forecast_basis
-                                ?.latest_usable_production_day
-                        }
-                        productionFromFiles={productionFromFiles}
-                    />
-                )
-            )}
-            {forecast.forecast_reasons?.some(
-                ({ code }) => code === "production_above_power",
-            ) && (
-                <ProductionAbovePower
-                    reasons={forecast.forecast_reasons}
-                    surface="forecast"
-                />
-            )}
-            <ProvisionalForecastNotice
-                recordDays={forecast.provisional_record_days}
-                comingDay={forecast.date === plantDay(plant.timezone, 1)}
-                needsLongerFile={needsLongerFile(forecast)}
-            />
-            {(unknown || scenario?.status === "unknown_impact") && (
-                <Notice>
-                    {t("unknownImpact")}
-                    {manage && (
-                        <>
-                            {" "}
-                            {t.rich("outageHelp", {
-                                record: (chunks) => (
-                                    <AppLink href={outagesHref}>
-                                        {chunks}
-                                    </AppLink>
-                                ),
-                            })}
-                        </>
-                    )}
-                </Notice>
-            )}
-            <DayFigureNotice {...notice} />
+            </div>
         </>
+    );
+}
+
+/** Why the day has no total. */
+export function NoTotalNotice({ noDaylight }: { noDaylight: boolean }) {
+    const t = useTranslations("Forecast");
+    return noDaylight ? (
+        <p className="fine">{t("no_daylight_on_this_date")}</p>
+    ) : (
+        <Notice>{t("some_forecast_data_is_missing")}</Notice>
     );
 }

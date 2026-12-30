@@ -89,6 +89,7 @@ function dayForecast(
     return {
         date,
         as_of: NOW_ISO,
+        answered_at: NOW_ISO,
         timezone: "Europe/Istanbul",
         freshness: "fresh",
         configuration_id: 31,
@@ -257,10 +258,7 @@ async function setupPage(
         return r.fulfill({ status: res.status ?? 200, json: res.json });
     });
     await page.goto(`/app/w/1/plants/11/forecast/?date=${date}`);
-    const title = lang === "tr" ? "Üretim tahmini" : "Production forecast";
-    await expect(
-        page.getByRole("heading", { name: title, exact: true }),
-    ).toBeVisible();
+    await expect(page.locator("section.panel h2").first()).toBeVisible();
     return { returnHoursCalls, forecastCalls };
 }
 
@@ -321,7 +319,7 @@ browserTest(
             page.getByText("Deneme 15,00 MWh · Yalnızca siz görürsünüz."),
         ).toBeVisible();
         await expect(
-            page.getByRole("columnheader", { name: "Deneme (MWh)" }),
+            page.getByRole("columnheader", { name: "Deneme" }),
         ).toBeVisible();
 
         // Copy button explicitly names trial and copies the server's 24-hour trial column.
@@ -346,8 +344,8 @@ browserTest(
         expect(await accessibilityViolations(page)).toEqual([]);
 
         // Leaving the day drops the trial immediately.
-        await page.getByRole("button", { name: "Önceki gün" }).click();
-        await page.getByRole("button", { name: "Sonraki gün" }).click();
+        await page.getByRole("button", { name: "Bugün", exact: true }).click();
+        await page.getByRole("button", { name: "Yarın", exact: true }).click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(
             page.getByRole("button", { name: "24 saati kopyala (MWh)" }),
@@ -1075,7 +1073,8 @@ test("formatDayOutageLines keeps empty input empty", () => {
         formatDayOutageLines([], ((k: string) => k) as never, {
             date: DAY,
             timezone: "Europe/Istanbul",
-            asOf: NOW_ISO,
+            today: DAY,
+            planOpen: true,
             units: ws.licensed100MwUnits,
             locale: "en",
             format: {} as never,
@@ -1115,9 +1114,16 @@ browserTest(
             .getByRole("link", { name: "Go to missing hour" })
             .press("Enter");
         await expect(page.locator("td:focus")).toContainText("—");
-        await expect(page.locator("td:focus").locator("..")).toContainText(
-            "13:00",
-        );
+        expect(
+            await page
+                .locator("td:focus")
+                .evaluate(
+                    (cell: HTMLTableCellElement) =>
+                        cell.closest("table")!.tHead!.rows[0]!.cells[
+                            cell.cellIndex
+                        ]!.textContent,
+                ),
+        ).toBe("13:00");
         expect(await copied(page)).toEqual([]);
     },
 );

@@ -747,7 +747,6 @@ def _load_past_snapshot(
                 delivery_date,
                 delivery_date,
                 now=moment_now,
-                mode="auto",
                 replay=current_outage_figure,
             )[delivery_date]
         except DamagedStoredDataError as damage:

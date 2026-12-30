@@ -23,7 +23,6 @@ export type Gap =
     | "smf"
     | "smfRange"
     | "direction"
-    | "ambiguousCeiling"
     | "rules"
     | "quarter";
 type Cost = { loss: Decimal; kupst: Decimal; combined: Decimal };
@@ -38,6 +37,8 @@ export type Hour = {
     gaps: Gap[];
     unpublished: boolean;
     imbalanceProvisional: boolean;
+    // The official texts leave the imbalance amount of the hour open.
+    imbalanceOpen: boolean;
     kupstProvisional: boolean;
     hourlyKupst: Decimal | null;
     cost: Cost | null;
@@ -47,6 +48,8 @@ export type Summary = {
     count: number;
     producedMwh: Decimal;
     cost: Cost | null;
+    // A priced hour in the sum is open.
+    open: boolean;
 };
 // `manyFaults` is the coefficient band of the month, which storage-backed plants do not have.
 export type Plant = { kind: "licensed" | "storage"; manyFaults: boolean };
@@ -57,9 +60,11 @@ function summarize(hours: Hour[]): Summary {
     let kupst = new Decimal(0);
     let producedMwh = new Decimal(0);
     let priced = 0;
-    for (const { cost, energy } of hours) {
+    let open = false;
+    for (const { cost, energy, imbalanceOpen } of hours) {
         if (!cost) continue;
         priced++;
+        open ||= imbalanceOpen;
         loss = loss.plus(cost.loss);
         kupst = kupst.plus(cost.kupst);
         if (energy[2] !== null) producedMwh = producedMwh.plus(energy[2]);
@@ -69,6 +74,7 @@ function summarize(hours: Hour[]): Summary {
         count: hours.length,
         producedMwh,
         cost: priced ? { loss, kupst, combined: loss.plus(kupst) } : null,
+        open,
     };
 }
 
@@ -122,12 +128,15 @@ function hourRules(
         !limits ||
         (plant.kind === "licensed" && !threshold) ||
         (direction ? !imbalance : !ruleOn(rules, "imbalance.formula", day));
+    // The formula's standing is said at the hours it leaves open.
     const imbalanceProvisional = imbalance
         ? Object.entries(imbalance).some(
-              ([name, rule]) => name !== "groupLimit" && rule.isFinal === false,
+              ([name, rule]) =>
+                  name !== "formula" &&
+                  name !== "groupLimit" &&
+                  rule.isFinal === false,
           )
-        : ruleOn(rules, "imbalance.formula", day)?.isFinal === false ||
-          limitsProvisional(limits);
+        : limitsProvisional(limits);
     const kupstProvisional =
         !!deviation &&
         ((plant.kind === "licensed" && threshold?.isFinal === false) ||
@@ -224,6 +233,7 @@ function priceHour(
               ).amount
             : null;
     let cost: Cost | null = null;
+    let imbalanceOpen = false;
     if (
         !gaps.length &&
         hourlyKupst !== null &&
@@ -246,12 +256,9 @@ function priceHour(
             imbalance,
         );
         if (imb.netLoss === null) {
-            gaps.push(
-                imb.pricingCase === "ambiguous_ceiling"
-                    ? "ambiguousCeiling"
-                    : "ptfRange",
-            );
+            gaps.push("ptfRange");
         } else {
+            imbalanceOpen = imb.open;
             cost = {
                 loss: imb.netLoss,
                 kupst: hourlyKupst,
@@ -272,6 +279,7 @@ function priceHour(
         hourlyKupst,
         cost,
         imbalanceProvisional,
+        imbalanceOpen,
         kupstProvisional,
     };
 }

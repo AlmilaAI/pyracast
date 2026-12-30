@@ -129,6 +129,8 @@ class PackHour:
     false_zero: bool
     clock_shifted: bool
     left_out_reason: str | None
+    # Standing for a low price as the system forecast; nobody reported it.
+    called_stop: bool = False
 
     @property
     def paired_with_plan(self) -> bool:
@@ -190,6 +192,8 @@ class CostScenarioTotals:
     imbalance_tl: Decimal
     kupst_tl: Decimal
     total_tl: Decimal
+    imbalance_open: bool = False
+    """An hour in the imbalance amount, and so in the total, is left open by the official texts."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,7 +206,6 @@ class CostSummary:
     plan: CostScenarioTotals | None
     delta_tl: Decimal | None
     any_rate_not_final: bool
-    non_final_year: int | None
     quarter_hour_unsupported: bool
     has_fixed_support: bool
 

@@ -166,7 +166,7 @@ export async function focusWindow(page: Page) {
     );
 }
 
-type Outage = Schemas["IncidentListOutput"];
+export type Outage = Schemas["IncidentListOutput"];
 
 export const activeOutage: Outage = {
     id: 51,
@@ -197,6 +197,7 @@ export const activeOutage: Outage = {
     open_loss_reopened_from: null,
     acknowledgement_status: "pending",
     acknowledgement: null,
+    price_call: null,
 };
 
 export async function serveOutages(page: Page, outages: Outage[]) {
@@ -750,23 +751,11 @@ type OutageWrite = Partial<Outage> & {
     further_periods?: Pick<Outage, "starts_at" | "ends_at">[];
 };
 
-// Tomorrow's lunch hour keeps its price between two spells at price zero.
-const zeroPriceHours = {
-    periods: [
-        { starts_at: "2026-11-11T06:00:00Z", ends_at: "2026-11-11T09:00:00Z" },
-        { starts_at: "2026-11-11T10:00:00Z", ends_at: "2026-11-11T15:00:00Z" },
-    ],
-    energy_mwh: 41.2,
-};
-
-const outagePage = (outages: Outage[], member: boolean, zeroPrice = false) =>
+const outagePage = (outages: Outage[], member: boolean) =>
     answer("IncidentPage", {
         ...paged(outages),
         can_propose: member,
         proposal_unavailable_reason: member ? null : "admin_edits_directly",
-        ...(zeroPrice && !outages.some(({ kind }) => kind === "price")
-            ? { zero_price_hours: zeroPriceHours }
-            : {}),
     });
 
 const VALUES = [
@@ -803,10 +792,7 @@ export async function serveOutageWrites(
     page: Page,
     next: () => Answering,
     initial: Outage[] = [],
-    {
-        zeroPrice = false,
-        member = false,
-    }: { zeroPrice?: boolean; member?: boolean } = {},
+    { member = false }: { member?: boolean } = {},
 ) {
     let outages = [...initial];
     let applied = 0;
@@ -816,7 +802,7 @@ export async function serveOutageWrites(
         const request = route.request();
         if (request.method() === "GET")
             return route.fulfill({
-                json: outagePage(outages, member, zeroPrice),
+                json: outagePage(outages, member),
             });
         const url = new URL(request.url()).pathname;
         const body = request.postDataJSON() as OutageWrite;

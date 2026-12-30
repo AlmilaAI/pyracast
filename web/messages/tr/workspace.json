@@ -601,7 +601,6 @@
         "recordedOutages": "Kayıtlı kesintiler",
         "cancelledOutages": "{count, plural, one {# iptal edilen kayıt} other {# iptal edilen kayıt}}",
         "addPeriod": "Başka saat ekle",
-        "proposeSeparately": "Bir talepte tek aralık olur. Şu saatleri ayrı gönderin: {hours}.",
         "removePeriod": "Kaldır",
         "plannedFullOutage": "Planlı tam kesinti",
         "cancelPlan": "Planlı kesintiyi iptal et",
@@ -628,6 +627,14 @@
         "wholeDay": "Tüm gün",
         "repeatedHour": "Tekrarlanan saat",
         "addTitleOrNotes": "Başlık veya not ekle"
+    },
+    "PriceStops": {
+        "title": "Düşük fiyatta duruş{hours, plural, =0 {} other { · # saat}}",
+        "stop": "Düşük fiyatta duruş",
+        "price": "PTF {prices} TL/MWh",
+        "nextDay": "Ertesi günün duruşları",
+        "automatic": "Otomatik",
+        "off": "Kapalı"
     },
     "OutageCandidates": {
         "heading": "Olası kesintiler",

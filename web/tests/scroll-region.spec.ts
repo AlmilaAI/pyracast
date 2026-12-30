@@ -41,9 +41,11 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     const section = await openForecast(page, 390);
     const download = page.getByRole("button", { name: "Download Excel" });
     const scroll = section.locator(".table-scroll");
-    await scroll.locator("table").evaluate((table) => {
-        table.style.minWidth = "410px";
-    });
+    const widen = () =>
+        scroll.locator("table").evaluate((table) => {
+            table.style.minWidth = "410px";
+        });
+    await widen();
     await expect(scroll).toHaveAttribute("role", "region");
     await expect(scroll).toHaveAccessibleName("Hourly values");
     await expect(scroll).toHaveAttribute("tabindex", "0");
@@ -63,7 +65,10 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
         "Hourly values",
     );
 
+    // The wide screen draws another table, so the one that returns is new.
     await page.setViewportSize({ width: 390, height: 900 });
+    await expect(section.getByRole("columnheader")).toHaveCount(2);
+    await widen();
     await expect(scroll).toHaveAttribute("tabindex", "0");
     await expect(scroll).toHaveAccessibleName("Hourly values");
 });
@@ -128,8 +133,8 @@ test("simplified forecast intervals fit mobile without an extra scroll tab stop"
     const download = page.getByRole("button", { name: "Download Excel" });
     const scroll = section.locator(".table-scroll");
     await expect(section.getByRole("columnheader")).toHaveText([
-        "Time",
-        "Forecast (MWh)",
+        "MWh",
+        "Forecast",
     ]);
     expect(
         await scroll.evaluate(

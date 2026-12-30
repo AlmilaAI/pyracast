@@ -194,10 +194,10 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
     yesterday = series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
         series_reads.retrospective(offset, LATE, calculated_at=NOW + timedelta(days=2))
-    series_reads.issue(-3)
+    expected[local_day(-3)] = series_reads.issue(-3)
     series_reads.issue(-2, issued_at=NOW)
 
-    series_reads.issue(-4)
+    expected[local_day(-4)] = series_reads.issue(-4)
     paid = expected[local_day(-6)]
     MethodIssue.objects.create(
         plant=paid.plant,
@@ -235,7 +235,6 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             known_by=NOW + timedelta(days=3),
             today=local_day(0),
             include_retrospective=True,
-            retrospective_only=True,
         ).by_day
         assert {day: opts[0].forecast_id for day, opts in found.items()} == expected_ids
     with django_assert_num_queries(1):
@@ -245,7 +244,6 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             known_by=NOW + timedelta(days=3),
             today=local_day(0),
             include_retrospective=True,
-            retrospective_only=True,
         ).by_day
         assert {day: opts[0].forecast_id for day, opts in found_wide.items()} == {
             **expected_ids,
@@ -258,7 +256,6 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
             known_by=NOW + timedelta(days=3),
             today=local_day(0),
             include_retrospective=True,
-            retrospective_only=True,
         ).by_day
 
 

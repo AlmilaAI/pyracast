@@ -876,12 +876,12 @@ def test_a_day_with_a_live_forecast_and_an_estimate_shows_one_of_them(
         holding = shown(read, -3)
     assert shown(read, -3) == holding == (False, holding[1], True)
     read.retrospective(-3, MORNING, power_mw=20)
+    assert shown(read, -3) == holding
+    old.delete()
     renewed = shown(read, -3)
     assert renewed[0]
     assert renewed[1] != holding[1]
     assert renewed[2]
-    old.delete()
-    assert shown(read, -3) == renewed
     read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
     assert shown(read, -3) == holding
 
@@ -1070,48 +1070,49 @@ def test_morning_and_later_round_of_present_version_hold_the_day(ready: Morning)
     _make_readable_live(site, DEC_NOW.date() + STEP, MORNING, version=VERSION, power_mw=10.0)
 
     seen = _surfaces(site, DEC_DAY)
-    assert seen["page"]["selection"]["forecast_id"] == morning.pk
+    assert seen["page"]["selection"]["forecast_id"] == later.pk
     assert seen["page"]["retrospective"] is None
     assert not seen["compared"]["forecast_calculated_afterwards"]
     assert seen["compared"]["compared_intervals"] > 0
-    assert datetime.fromisoformat(seen["compared"]["forecast_slot_at"]) == morning.slot_at
+    assert datetime.fromisoformat(seen["compared"]["forecast_slot_at"]) == later.slot_at
     assert not seen["saved"]["calculated_afterwards"]
     assert seen["saved"]["total_mwh"] == pytest.approx(
         seen["page"]["result"]["daylight"]["energy_mwh"]
     )
     assert seen["workbook_forecast_sum"] == pytest.approx(seen["saved"]["total_mwh"])
-    assert seen["workbook_times"] == ["2026-12-09 08:40:00"]
+    assert seen["workbook_times"] == ["2026-12-09 10:45:00"]
     assert seen["perf"]["first_daily_forecast_date"] == DEC_DAY.isoformat()
     assert first_live_issue_day(site.plant) == DEC_DAY
     assert seen["old_days"] == frozenset()
     assert DEC_DAY not in planned_days(site)
     assert not any(alarm in seen["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
-    assert later.pk in {opt["forecast_id"] for opt in seen["page"]["selection"]["options"]}
+    assert morning.pk in {opt["forecast_id"] for opt in seen["page"]["selection"]["options"]}
 
     verified_admin()[0].post(reverse("admin:workspace_renew_all"))
     assert not RetrospectiveRequest.objects.exclude(origin="automatic").exists()
     assert not any(row.left for row in all_plants(site.now))
     after = _surfaces(site, DEC_DAY)
-    assert after["page"]["selection"]["forecast_id"] == morning.pk
+    assert after["page"]["selection"]["forecast_id"] == later.pk
     assert after["page"]["retrospective"] is None
     assert not after["compared"]["forecast_calculated_afterwards"]
     assert after["saved"]["total_mwh"] == pytest.approx(seen["saved"]["total_mwh"])
-    assert after["workbook_times"] == ["2026-12-09 08:40:00"]
+    assert after["workbook_times"] == ["2026-12-09 10:45:00"]
 
 
-def test_a_later_round_alone_does_not_hold_a_day_and_renewal_fills_it(ready: Morning) -> None:
+def test_a_later_round_alone_is_shown_and_the_morning_is_still_calculated(ready: Morning) -> None:
     site = _december_ready(ready)
-    _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
+    later = _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
     _make_readable_live(site, DEC_NOW.date() + STEP, LATER_ROUND, version=VERSION, power_mw=20.0)
 
     before = _surfaces(site, DEC_DAY)
-    assert before["page"]["result"] is None
+    assert before["page"]["selection"]["forecast_id"] == later.pk
     assert before["page"]["retrospective"] is None
-    assert before["compared"]["reason"] == "forecast_not_available"
-    assert before["compared"]["compared_intervals"] == 0
-    assert before["saved"]["total_mwh"] is None
-    assert before["workbook_times"] == []
-    assert before["perf"]["first_forecast_date"] is None
+    assert before["compared"]["reason"] is None
+    assert before["compared"]["compared_intervals"] > 0
+    total = before["page"]["result"]["daylight"]["energy_mwh"]
+    assert before["saved"]["total_mwh"] == pytest.approx(total)
+    assert before["workbook_times"] == ["2026-12-09 10:45:00"]
+    assert before["perf"]["first_forecast_date"] == DEC_DAY.isoformat()
     assert before["perf"]["first_daily_forecast_date"] is None
     assert first_live_issue_day(site.plant) is None
     assert before["old_days"] == frozenset()
@@ -1124,36 +1125,33 @@ def test_a_later_round_alone_does_not_hold_a_day_and_renewal_fills_it(ready: Mor
     assert (DEC_DAY, "computed", "") in deliver(site)
 
     after = _surfaces(site, DEC_DAY)
-    assert after["page"]["issue"] is None
-    assert after["page"]["retrospective"] is not None
-    assert after["compared"]["forecast_calculated_afterwards"] is True
-    assert after["compared"]["compared_intervals"] > 0
-    assert after["saved"]["calculated_afterwards"] is True
-    total = after["page"]["retrospective"]["daylight"]["energy_mwh"]
-    assert after["saved"]["total_mwh"] == pytest.approx(total)
-    assert after["workbook_forecast_sum"] == pytest.approx(total)
-    assert after["workbook_times"] == ["Model forecast"]
+    for surface in ("compared", "saved", "workbook_forecast_sum", "workbook_times"):
+        assert after[surface] == before[surface]
+    assert after["page"]["selection"]["forecast_id"] == later.pk
+    assert after["page"]["retrospective"] is None
     assert after["old_days"] == frozenset()
     plans_nothing(site)
 
 
-def test_old_morning_beside_a_present_later_round_stays_and_keeps_its_day(ready: Morning) -> None:
+def test_old_morning_beside_a_present_later_round_stays_and_leaves_it_its_day(
+    ready: Morning,
+) -> None:
     site = _december_ready(ready)
-    old_morning = _make_readable_live(site, DEC_DAY, MORNING, version=OPEN_BLEND_V6, power_mw=10.0)
-    _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
+    _make_readable_live(site, DEC_DAY, MORNING, version=OPEN_BLEND_V6, power_mw=10.0)
+    later = _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
     _make_readable_live(site, DEC_NOW.date() + STEP, MORNING, version=VERSION, power_mw=10.0)
 
     seen = _surfaces(site, DEC_DAY)
-    assert seen["page"]["selection"]["forecast_id"] == old_morning.pk
+    assert seen["page"]["selection"]["forecast_id"] == later.pk
     assert seen["page"]["retrospective"] is None
     assert not seen["compared"]["forecast_calculated_afterwards"]
     assert seen["compared"]["compared_intervals"] > 0
-    assert datetime.fromisoformat(seen["compared"]["forecast_slot_at"]) == old_morning.slot_at
+    assert datetime.fromisoformat(seen["compared"]["forecast_slot_at"]) == later.slot_at
     assert not seen["saved"]["calculated_afterwards"]
     total = seen["page"]["result"]["daylight"]["energy_mwh"]
     assert seen["saved"]["total_mwh"] == pytest.approx(total)
     assert seen["workbook_forecast_sum"] == pytest.approx(total)
-    assert seen["workbook_times"] == ["2026-12-09 08:40:00"]
+    assert seen["workbook_times"] == ["2026-12-09 10:45:00"]
     assert seen["perf"]["first_daily_forecast_date"] is None
     assert first_live_issue_day(site.plant) == DEC_NOW.date() + STEP
     assert not any(alarm in seen["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))

@@ -89,6 +89,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "issues_by_id",
         },
         "plants/incident_forecasts.py": {"MethodIssue"},
+        "plants/standing_forecast.py": {"MethodIssue"},
         "plants/method_outlook.py": {
             "issued_forecasts",
             "issue_is_stale",
@@ -122,7 +123,6 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "MethodIssueOrigin",
         }
         | selectors,
-        "change_requests/zero_price_hours.py": {"issue_choice", "current_forward_days"},
         "notifications/models.py": {"MethodIssue"},
         "notifications/preparation.py": {"MethodIssue", "issue_choice"},
         "notifications/forecast_updates.py": {"issue_choice", "issued_forecasts"},

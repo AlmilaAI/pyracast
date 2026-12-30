@@ -103,6 +103,9 @@ export function Stage(props: StageProps) {
                         summary={summaryOf(view)}
                     />
                 )}
+                <a className={shared.next} href={deviationPath.tr}>
+                    Günlük ve aylık sapma maliyetini hesapla →
+                </a>
             </div>
             <ResultStrip result="tutar" until="nasil-hesaplanir">
                 <span>{view.label}</span>
@@ -116,9 +119,6 @@ export function Stage(props: StageProps) {
                     {amountOf(view.cost)}
                 </strong>
             </ResultStrip>
-            <a href={deviationPath.tr}>
-                Günlük ve aylık sapma maliyetini hesapla →
-            </a>
         </form>
     );
 }
@@ -205,7 +205,7 @@ function Ask(props: StageProps) {
                             {settlement.inGroup
                                 ? "Dengesizlik (grup sınırı dışı)"
                                 : "Enerji dengesizliği"}
-                            {view.other && " · eşikli"}
+                            {view.unconfirmed.hour && " · kesinleşmedi"}
                         </span>
                         <output aria-label="Dengesizlik">
                             {amountOf(loss)}
@@ -225,7 +225,6 @@ function Ask(props: StageProps) {
                     </div>
                 )}
             </div>
-            <Texts />
             {notices.length > 0 && (
                 <div className={styles.note}>
                     {notices.map((notice) => (
@@ -244,7 +243,7 @@ function Ask(props: StageProps) {
                 bildirimindedir.
             </p>
             {props.kgupPath && (
-                <a className={styles.heroNext} href={props.kgupPath}>
+                <a className={shared.next} href={props.kgupPath}>
                     Hangi saat hâlâ düzeltilebilir? →
                 </a>
             )}
@@ -277,16 +276,10 @@ function RuleDays() {
                         }
                     >
                         <strong>{choice.year}</strong>{" "}
-                        <span>
-                            {choice.differs && "eşikli "}
-                            {amountOf(choice.amount)}
-                        </span>
-                        {choice.differs && (
+                        <span>{amountOf(choice.amount)}</span>
+                        {choice.open && (
                             <>
                                 {" "}
-                                <span>
-                                    eşiksiz {amountOf(choice.otherAmount)}
-                                </span>{" "}
                                 <span>kesinleşmedi</span>
                             </>
                         )}
@@ -294,44 +287,6 @@ function RuleDays() {
                 ))}
             </div>
         </div>
-    );
-}
-
-// The plain 2027 formula has no register row of its own: [IMB27] in docs/MARKET.md.
-const plainText =
-    "https://www.resmigazete.gov.tr/eskiler/2025/01/20250121-3.htm";
-
-// Both official readings, while they disagree on this hour's money.
-function Texts() {
-    const { view } = useCase();
-    const { other, rules, loss, total, stale, settlement } = view;
-    if (!other || stale) return null;
-    const rows = [
-        { name: "Eşikli", href: rules.formula.source.url, loss, total },
-        { name: "Eşiksiz", href: plainText, ...other },
-    ];
-    return (
-        <table className={styles.texts}>
-            <caption>İki resmî metin · kesinleşmedi</caption>
-            <thead>
-                <tr>
-                    <th scope="col">Metin</th>
-                    <th scope="col">Dengesizlik</th>
-                    {!settlement.inGroup && <th scope="col">Toplam</th>}
-                </tr>
-            </thead>
-            <tbody>
-                {rows.map((row) => (
-                    <tr key={row.name}>
-                        <th scope="row">
-                            <a href={row.href}>{row.name}</a>
-                        </th>
-                        <td>{amountOf(row.loss)}</td>
-                        {!settlement.inGroup && <td>{amountOf(row.total)}</td>}
-                    </tr>
-                ))}
-            </tbody>
-        </table>
     );
 }
 

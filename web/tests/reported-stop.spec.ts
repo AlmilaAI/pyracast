@@ -463,27 +463,3 @@ for (const language of languages)
             },
         ]);
     });
-
-test("the zero price leads to its own form and leaves the question about yesterday's stop", async ({
-    page,
-}) => {
-    await signIn(page);
-    await serveOutageWrites(page, answers(), [yesterdaysStop], {
-        zeroPrice: true,
-    });
-    await openPlant(page);
-    await page
-        .getByRole("link", { name: "Add planned outage", exact: true })
-        .click();
-
-    await expect(page.getByLabel("Start", { exact: true }).first()).toHaveValue(
-        "2026-11-11T09:00",
-    );
-    await page.getByRole("button", { name: "Close", exact: true }).click();
-
-    const card = page.getByRole("article");
-    await expect(card.getByText(texts.en.asked, { exact: true })).toBeVisible();
-    await expect(
-        card.getByRole("button", { name: texts.en.still, exact: true }),
-    ).toBeVisible();
-});

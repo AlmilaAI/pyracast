@@ -3,12 +3,16 @@ import dynamic from "next/dynamic";
 import type { Ref } from "react";
 import { StopNotice } from "@/features/plant/stop-notice";
 import type { PlantScope } from "@/lib/api";
-import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { DayArrows } from "@/ui/day-nav";
-import { Notice, Tag } from "@/ui/ui";
-import type { ComparisonDayData } from "./comparison-figures";
+import { Notice } from "@/ui/ui";
+import {
+    dayProvisional,
+    scoredIntervals,
+    type ComparisonDayData,
+    type Performance,
+} from "./comparison-figures";
 import { useComparisonReason } from "./comparison-reason";
 import { ErrorCard } from "./comparison-scores";
 import { AssumedPlantState } from "./panel/forecast-basis";
@@ -49,6 +53,7 @@ export function ComparisonUpdate({ day }: { day: ComparisonDayData }) {
 export function ComparisonDay({
     scope,
     day,
+    beside,
     intervalMinutes,
     timezone,
     single = false,
@@ -58,6 +63,7 @@ export function ComparisonDay({
 }: {
     scope: PlantScope;
     day: ComparisonDayData;
+    beside: Performance["beside"];
     intervalMinutes: number;
     timezone: string;
     single?: boolean;
@@ -69,14 +75,32 @@ export function ComparisonDay({
     const format = useFormat();
     const reason = useComparisonReason();
     const headingLevel = single ? "h3" : "h4";
-    const reasonText = day.compared_intervals === 0 ? reason(day.reason) : "";
+    const reasonText =
+        day.compared_intervals === 0
+            ? reason(day.reason, day.forecast_name)
+            : "";
+    const scored = scoredIntervals(day);
+    const coverage = t(
+        intervalMinutes === 15 ? "compared_quarters" : "compared_hours",
+        { compared: scored, total: day.hours.length },
+    );
+    const provisional = dayProvisional(day);
     const title = (
         <h3
             ref={heading}
             tabIndex={inRange ? -1 : undefined}
             aria-live={inRange ? "polite" : undefined}
         >
-            <time dateTime={day.date}>{format.day(day.date)}</time>
+            <time dateTime={day.date}>{format.day(day.date)}</time>{" "}
+            {provisional !== "none" && (
+                <span className="fine">
+                    {t(
+                        provisional === "some"
+                            ? "partly_provisional"
+                            : "provisional_production",
+                    )}
+                </span>
+            )}
         </h3>
     );
     return (
@@ -102,39 +126,7 @@ export function ComparisonDay({
                 ) : (
                     title
                 )}
-                {day.provisional_production !== "none" && (
-                    <span className="fine">{t("provisional_production")}</span>
-                )}
                 <ComparisonUpdate day={day} />
-                {day.forecast_calculated_afterwards ? (
-                    <Tag>{t("calculated_afterwards")}</Tag>
-                ) : (
-                    day.forecast_slot_at && (
-                        <time className="fine" dateTime={day.forecast_slot_at}>
-                            {t("forecast_time_value", {
-                                reference: format.time(
-                                    day.forecast_slot_at,
-                                    timezone,
-                                ),
-                            })}
-                        </time>
-                    )
-                )}
-                {day.forecast_slot_at && day.forecast_updated_at && (
-                    <time className="fine" dateTime={day.forecast_updated_at}>
-                        {t("forecast_updated_value", {
-                            when: format.updateTime(
-                                day.forecast_updated_at,
-                                timezone,
-                                plantDay(
-                                    timezone,
-                                    0,
-                                    new Date(day.forecast_slot_at),
-                                ),
-                            ),
-                        })}
-                    </time>
-                )}
             </div>
             {day.assumed_state && (
                 <AssumedPlantState
@@ -156,6 +148,12 @@ export function ComparisonDay({
                     headingLevel={headingLevel}
                     intervalMinutes={intervalMinutes}
                     source={day}
+                    beside={beside}
+                    coverage={
+                        day.plan_state === "paired"
+                            ? [t("paired_coverage"), coverage].join(" · ")
+                            : coverage
+                    }
                 />
             )}
             {day.hours.length > 0 && (
@@ -168,6 +166,7 @@ export function ComparisonDay({
                     <HourlyComparison
                         key={day.date}
                         day={day}
+                        beside={beside}
                         intervalMinutes={intervalMinutes}
                         timezone={timezone}
                         headingLevel={headingLevel}

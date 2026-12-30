@@ -92,8 +92,12 @@ class MeterEvidence:
     unpublished_ids: set[int] = field(default_factory=set)
     snapshot_ids: set[int] = field(default_factory=set)
     withdrawal_ids: set[int] = field(default_factory=set)
+    # The start of every reading that makes no whole hour.
+    dropped: list[datetime] = field(default_factory=list)
     # Of the readings left out for an outage, by the start of their hour.
     outage_hours: set[datetime] = field(default_factory=set)
+    # Every reading of the window, those left out for an outage too.
+    filed: list[Measurement] = field(default_factory=list)
     paired: PairedReadings | None = None
 
 
@@ -880,25 +884,40 @@ def select_configuration_meter(
     )
     combined = _combine(start, end, manual, (provider_rows, []), outages)
     if evidence is not None:
+        evidence.filed = combined.effective
         evidence.outage_hours.update(
             row.starts_at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
             for row in combined.effective
             if row.quality == "outage"
         )
-    valid, _, dropped = _configuration_hours(combined.effective, meter_policy)
+    valid, _, dropped = _configuration_hours(combined.effective, meter_policy, evidence)
     return [valid[start_at] for start_at in sorted(valid)], dropped
+
+
+def filed_hours(
+    evidence: MeterEvidence, start: datetime, end: datetime, meter_policy: MeterHourPolicy
+) -> dict[datetime, float]:
+    """MWh of each whole hour, whatever our own records say about it."""
+    filed = [
+        replace(row, quality="valid") if row.quality == "outage" else row
+        for row in evidence.filed
+        if row.starts_at >= start and row.ends_at <= end
+    ]
+    hours, _, _ = _configuration_hours(filed, meter_policy)
+    return {hour: row.energy_mwh for hour, row in hours.items()}
 
 
 def _configuration_hours(
     rows: Sequence[Measurement],
     meter_policy: MeterHourPolicy,
+    evidence: MeterEvidence | None = None,
 ) -> tuple[dict[datetime, Measurement], set[datetime], int]:
     hour_length = timedelta(hours=1)
     half_hour = timedelta(minutes=30)
     valid_hours: dict[datetime, Measurement] = {}
     parts: defaultdict[datetime, list[Measurement]] = defaultdict(list)
     overlapping: set[datetime] = set()
-    dropped = 0
+    dropped: list[datetime] = []
     for row in rows:
         start_at = row.starts_at.astimezone(UTC)
         end_at = row.ends_at.astimezone(UTC)
@@ -915,16 +934,18 @@ def _configuration_hours(
         if row.quality != "valid":
             continue
         if start_at != first_hour or end_at - start_at != hour_length:
-            dropped += 1
+            dropped.append(start_at)
             continue
         valid_hours[start_at] = replace(row, starts_at=start_at, ends_at=end_at)
     for hour, group in parts.items():
         combined = _combine_intervals(hour, group)
         if combined is None:
-            dropped += len(group)
+            dropped.extend(row.starts_at for row in group)
         else:
             valid_hours[hour] = combined
-    return valid_hours, overlapping, dropped
+    if evidence is not None:
+        evidence.dropped.extend(dropped)
+    return valid_hours, overlapping, len(dropped)
 
 
 def _combine_intervals(hour: datetime, rows: list[Measurement]) -> Measurement | None:

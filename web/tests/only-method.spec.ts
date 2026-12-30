@@ -162,7 +162,7 @@ test("an irradiance address opens generation and a date change drops the view", 
     await expect(panel.getByRole("heading", { level: 2 })).toBeVisible();
     expect
         .soft(await panel.getByRole("heading", { level: 2 }).textContent())
-        .toBe("Production forecast");
+        .toContain("11 November");
     await expect(
         panel.getByRole("img", { name: "Hourly production (MWh)" }),
     ).toBeVisible();
@@ -234,9 +234,7 @@ for (const language of ["en", "tr"] as const) {
             );
             await page.goto(`${forecastPath}?date=${methodDate}`);
             await expect(
-                page.getByRole("heading", {
-                    name: words.Forecast.electrical_generation,
-                }),
+                page.locator("section.panel h2").first(),
             ).toBeVisible();
             const time = page.getByLabel(words.DataSource.forecast_time, {
                 exact: true,
@@ -262,9 +260,9 @@ for (const language of ["en", "tr"] as const) {
             ).toHaveCount(0);
             expect(dateBox.x).toBeGreaterThanOrEqual(0);
             expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(390);
-            expect(Math.abs(dateBox.width - timeBox.width)).toBeLessThanOrEqual(
-                1,
-            );
+            expect(dateBox.width).toBeLessThanOrEqual(48);
+            expect(timeBox.x).toBeGreaterThanOrEqual(0);
+            expect(timeBox.x + timeBox.width).toBeLessThanOrEqual(390);
             expect(timeBox.y).toBeGreaterThanOrEqual(
                 dateBox.y + dateBox.height,
             );

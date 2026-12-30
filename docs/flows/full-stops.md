@@ -36,7 +36,8 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
 - **Meter + satellite only:** stops are never inferred from forecast weather.
 - **When no question is asked:** skip if covered by any outage record (even cancelled) or
   uncancelled plan, previously refused, behind a shared meter (battery or second source), or
-  explained by zero/negative prices across most proven hours on a `paid_market_price` day.
+  explained by zero/negative prices across most proven hours on a `paid_market_price` day,
+  or around a [stop at low prices](low-price-stops.md) that the system entered.
   Fixed-price, unlicensed or unrecorded-scheme plants have no price reason to stand and are
   asked.
 - **Non-resetting expiry:** questions ask only while the last standing interval ended within

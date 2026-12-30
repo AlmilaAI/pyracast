@@ -131,6 +131,7 @@ def _costs_dict(costs: CostSummary) -> dict[str, Any]:
                 "imbalance_tl": format_optional_decimal(costs.forecast.imbalance_tl, TWO_DECIMALS),
                 "kupst_tl": format_optional_decimal(costs.forecast.kupst_tl, TWO_DECIMALS),
                 "total_tl": format_optional_decimal(costs.forecast.total_tl, TWO_DECIMALS),
+                "imbalance_open": costs.forecast.imbalance_open,
             }
             if costs.forecast is not None
             else None
@@ -140,19 +141,17 @@ def _costs_dict(costs: CostSummary) -> dict[str, Any]:
                 "imbalance_tl": format_optional_decimal(costs.plan.imbalance_tl, TWO_DECIMALS),
                 "kupst_tl": format_optional_decimal(costs.plan.kupst_tl, TWO_DECIMALS),
                 "total_tl": format_optional_decimal(costs.plan.total_tl, TWO_DECIMALS),
+                "imbalance_open": costs.plan.imbalance_open,
             }
             if costs.plan is not None
             else None
         ),
         "delta_tl": format_optional_decimal(costs.delta_tl, TWO_DECIMALS),
         "any_rate_not_final": costs.any_rate_not_final,
-        "non_final_year": costs.non_final_year,
         "quarter_hour_unsupported": costs.quarter_hour_unsupported,
         "has_fixed_support": costs.has_fixed_support,
         "caveat": ERROR_COST_CAVEAT,
-        "non_final_note": non_final_rate_note(costs.non_final_year)
-        if costs.any_rate_not_final
-        else None,
+        "non_final_note": non_final_rate_note() if costs.any_rate_not_final else None,
     }
 
 

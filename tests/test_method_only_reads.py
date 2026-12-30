@@ -17,6 +17,10 @@ FORECAST_KEYS = {
     "plant_name",
     "reference",
     "plan_deadlines",
+    "kgup_eligible",
+    "inverter_capacity_mw",
+    "actual_hours",
+    "answered_at",
     "forecast_basis",
     "assumed_state",
     "provisional_record_days",
@@ -44,6 +48,7 @@ FORECAST_KEYS = {
     "return_hours_available",
     "day_outages",
     "outage_scenario",
+    "price_awaited",
     "issue",
     "selection",
 }

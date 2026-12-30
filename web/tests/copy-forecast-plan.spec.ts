@@ -180,10 +180,7 @@ async function openForecast(
         r.fulfill({ json: body }),
     );
     await page.goto(`/app/w/1/plants/11/forecast/?date=${date}`);
-    const title = lang === "tr" ? "Üretim tahmini" : "Production forecast";
-    await expect(
-        page.getByRole("heading", { name: title, exact: true }),
-    ).toBeVisible();
+    await expect(page.locator("section.panel h2").first()).toBeVisible();
 }
 
 browserTest(
@@ -298,10 +295,13 @@ browserTest(
         );
         const gaps = page.locator(".chart-column.missing");
         await expect(gaps).toHaveCount(2);
-        await expect(gaps.first()).toHaveCSS(
-            "background-image",
-            /repeating-linear-gradient/,
-        );
+        // The pattern lies above the bars, so a gap of a trial shows over a full one too.
+        for (const gap of await gaps.all())
+            expect(
+                await gap.evaluate(
+                    (e) => getComputedStyle(e, "::after").backgroundImage,
+                ),
+            ).toContain("repeating-linear-gradient");
         await expect(
             page.getByText("Eksik tahmin", { exact: true }),
         ).toBeVisible();
@@ -310,7 +310,16 @@ browserTest(
             .press("Enter");
         const focused = page.locator("td:focus");
         await expect(focused).toContainText("—");
-        await expect(focused.locator("..")).toContainText("07:00");
+        // The hours are the columns of a wide table.
+        const column = await focused.evaluate(
+            (cell) => (cell as HTMLTableCellElement).cellIndex,
+        );
+        await expect(
+            page
+                .locator(".forecast-interval-table thead")
+                .locator("th")
+                .nth(column),
+        ).toContainText("07:00");
         await expect(focused).toBeInViewport();
         expect(await readCopied(page)).toEqual([]);
     },

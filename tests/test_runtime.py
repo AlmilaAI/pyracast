@@ -10,6 +10,7 @@ from django.conf import LazySettings
 from django.core.management import CommandError, call_command
 
 from pyracast.background import broker as broker_module
+from pyracast.background.draining import DRAINING
 from pyracast.background.failures import PhaseOutcome
 from pyracast.method_forecasts.background_admission import BackgroundKind, CycleAdmission
 from pyracast.retention import SWEEP_BATCH, Retention
@@ -106,7 +107,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_background", send_background)
     monkeypatch.setattr(command, "reconcile", reconcile)
     outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)
-    check_stops = MagicMock()
+    enter_stops, check_stops = MagicMock(), MagicMock()
+    monkeypatch.setattr(command, "enter_price_stops", enter_stops)
     monkeypatch.setattr(command, "check_open_stops", check_stops)
     monkeypatch.setattr(command, "settle_unseen_stop_questions", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", publish_outages)
@@ -153,6 +155,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         },
         admission=admission,
     )
+    enter_stops.assert_called_once_with(moment)
     check_stops.assert_called_once_with(moment)
     publish_outages.assert_called_once_with(outage_actor, now=moment)
 
@@ -292,6 +295,9 @@ def test_worker_command_closes_broker_when_stopping_fails(monkeypatch: pytest.Mo
     broker, worker = MagicMock(), MagicMock()
     worker.start.side_effect = KeyboardInterrupt
     worker.stop.side_effect = RuntimeError("shutdown failed")
+    # A thread that is still alive begins nothing new while the connections close.
+    broker.close.side_effect = lambda: told.append(DRAINING.is_set())
+    told: list[bool] = []
     monkeypatch.setattr(command, "make_broker", lambda: broker)
     monkeypatch.setattr(command, "Worker", lambda *args, **kwargs: worker)
     stub_actors(monkeypatch)
@@ -299,7 +305,8 @@ def test_worker_command_closes_broker_when_stopping_fails(monkeypatch: pytest.Mo
     with pytest.raises(RuntimeError, match="shutdown failed"):
         call_command("worker")
 
-    broker.close.assert_called_once()
+    assert told == [True]
+    assert not DRAINING.is_set()
 
 
 @pytest.mark.parametrize("interval", [float("nan"), float("inf"), -float("inf")])

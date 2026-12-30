@@ -24,11 +24,12 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How do plant trash, restore, purge and reset work? | [plant-trash-and-restore](plant-trash-and-restore.md) |
 | | How are outages recorded, reconciled and acknowledged? | [outage-management](outage-management.md) |
 | | How are unrecorded full stops detected and handled? | [full-stops](full-stops.md) |
-| | When is a plant asked about zero-price hours? | [zero-price-hours](zero-price-hours.md) |
+| | When does the system enter a stop at low prices? | [low-price-stops](low-price-stops.md) |
 | Measurements | How are meter readings entered, imported and exported? | [production-values](production-values.md) |
 | | How are EPİAŞ meters, plans and prices collected? | [epias-collection](epias-collection.md) |
 | Forecasts | How and when are forecasts issued and refreshed? | [forecast-issuance](forecast-issuance.md) |
 | | How does kept-past caching work and validate? | [kept-past](kept-past.md) |
+| | How does one job calculate many past days? | [past-days-pass](past-days-pass.md) |
 | | How is Open-Meteo weather bought, stored and rotated? | [hosted-weather](hosted-weather.md) |
 | | How are weather-centre public runs collected? | [weather-centres](weather-centres.md) |
 | | How do points extend earlier weather and retry bad replies? | [weather-extensions](weather-extensions.md) |

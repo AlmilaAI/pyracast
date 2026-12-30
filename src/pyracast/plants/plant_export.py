@@ -30,7 +30,6 @@ from pyracast.plants.comparison_figure import (
 from pyracast.plants.day_overlays import Overlays, known_by_day
 from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
 from pyracast.plants.forecast_selection import IntervalKey
-from pyracast.plants.history import PendingCallsReader
 from pyracast.plants.incident_forecasts import KnownOutages, load_counted_losses
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -41,9 +40,9 @@ from pyracast.plants.issue_choice import (
     PlanDays,
     current_forward_days,
     past_days,
+    past_figures,
 )
 from pyracast.plants.issued_forecasts import (
-    comparison_issues_by_id,
     issue_options,
     issued_date_bounds,
 )
@@ -439,7 +438,6 @@ def plant_export_data(
     *,
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay,
-    pending_calls: PendingCallsReader | None = None,
     outages_reader: OutagesReader | None = None,
     market_code_reader: MarketCodeReader | None = None,
     start_date: date | None = None,
@@ -458,7 +456,6 @@ def plant_export_data(
             plant,
             configuration=plant.current_configuration,
             official_plan_read=official_plan_read,
-            pending_calls=pending_calls,
             replay=replay,
             outages_reader=outages_reader,
             market_code_reader=market_code_reader,
@@ -476,7 +473,6 @@ def build_plant_export(
     configuration: PlantConfiguration | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay,
-    pending_calls: PendingCallsReader | None = None,
     outages_reader: OutagesReader | None = None,
     market_code_reader: MarketCodeReader | None = None,
     start_date: date | None = None,
@@ -555,11 +551,6 @@ def build_plant_export(
         past_versions: Mapping[int, MethodIssueVersion] = {}
         if past_dates:
             with stored_data("plant", plant.pk, past_dates[0], "plant_export"):
-                lazy_pending = (
-                    (lambda: pending_calls(plant, now, target_dates=past_dates))
-                    if pending_calls is not None and plant.forecast_updates_dirty_since is not None
-                    else ()
-                )
                 found = issue_options(
                     plant.pk,
                     past_dates,
@@ -567,10 +558,7 @@ def build_plant_export(
                     today=today,
                     include_retrospective=True,
                     include_empty_evidence=True,
-                    include_quarter_intervals=figure_resolution == 15,
                     whole_versions=True,
-                    plan_deadline=plans.deadline,
-                    extra_pending_calls=lazy_pending,
                 )
                 past_map = past_days(
                     plant,
@@ -579,8 +567,6 @@ def build_plant_export(
                     plans,
                     production=production_by_day,
                     snapshot=snapshot,
-                    replay=replay,
-                    with_plan_hours=True,
                 )
             past_versions = found.versions
 
@@ -604,43 +590,22 @@ def build_plant_export(
 
         for batch_start in range(0, len(past_dates), _ISSUE_BATCH):
             batch_days = past_dates[batch_start : batch_start + _ISSUE_BATCH]
-            batch_ids = {
-                picked.forecast_id
-                for day in batch_days
-                if (picked := past_map[day].picked) is not None
-                and picked.forecast_id not in past_map[day].sources
-            }
-            batch_issues = comparison_issues_by_id(plant.pk, batch_ids) if batch_ids else {}
+            figures = past_figures(
+                plant,
+                {day: past_map[day] for day in batch_days},
+                past_versions,
+                context="plant_export",
+                minutes_of=lambda _: figure_resolution,
+                now=now,
+                replay=replay,
+            ).by_day
             for day in batch_days:
                 past_row = past_map[day]
-                picked = past_row.picked
-                figure = (
-                    past_row.figures.get(picked.forecast_id)
-                    if picked is not None
-                    and picked.forecast_id in past_row.figures
-                    and past_row.resolution_minutes == figure_resolution
-                    else comparison_figure(
-                        past_row.sources.get(picked.forecast_id)
-                        or batch_issues.pop(picked.forecast_id),
-                        context="plant_export",
-                        resolution_minutes=figure_resolution,
-                        version=past_versions.get(picked.version_id)
-                        if picked.version_id is not None
-                        else None,
-                        plant=plant,
-                        now=now,
-                        overlays=past_row.overlays,
-                        losses=past_row.known.losses,
-                        replay=replay,
-                    )
-                    if picked is not None
-                    else None
-                )
                 days_out.append(
                     _build_export_day(
                         plant.pk,
                         past_row.production,
-                        figure,
+                        figures.get(day),
                         past_row.marks,
                         past_row.plan_hours,
                         zone=zone,

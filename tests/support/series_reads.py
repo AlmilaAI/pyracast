@@ -252,7 +252,7 @@ class SeriesReads:
         configuration = self.plant.current_configuration
         assert configuration is not None
         start, _ = local_day_bounds(day, configuration.timezone)
-        declared_at = issued_at or min(NOW - HOUR, start - HOUR)
+        declared_at = issued_at or min(NOW - HOUR, start - 12 * HOUR)
         scheduled_at = slot_at or declared_at
         payloads, scenarios, steps = (
             self._payloads(
@@ -526,11 +526,8 @@ def days_by_date(read: SeriesReads) -> dict[str, dict[str, Any]]:
 
 def answers(read: SeriesReads) -> dict[str, Any]:
     forecast_answers = {
-        f"{offset}/{resolution}/{mode}": read.forecast(
-            offset, resolution, **({"selection_mode": mode} if mode == "best" else {})
-        )
+        f"{offset}/{resolution}/auto": read.forecast(offset, resolution)
         for offset, resolution in product((-3, -1, 0, 1, 2), (15, 60))
-        for mode in (("auto", "best") if offset < 0 else ("auto",))
     }
     tomorrow = forecast_answers["1/60/auto"]["selection"]
     if tomorrow is not None and tomorrow["options"]:

@@ -18,6 +18,7 @@ from hypothesis import settings
 from pytest_django import DjangoDbBlocker
 
 from pyracast import provider_retry
+from pyracast.log_context import clear_context
 
 pytest.register_assert_rewrite("tests.support")
 pytest_plugins = ("tests.support.hung_tests",)
@@ -202,6 +203,12 @@ def close_mirrored_database_connections() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_throttle_counters() -> None:
     caches["throttle"].clear()
+
+
+@pytest.fixture(autouse=True)
+def fresh_log_context() -> None:
+    # A test that calls the middleware itself leaves its request number bound.
+    clear_context()
 
 
 @pytest.fixture(autouse=True)

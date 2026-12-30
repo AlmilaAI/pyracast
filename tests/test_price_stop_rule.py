@@ -112,7 +112,7 @@ def test_new_runs_can_raise_or_lower_the_fit_and_never_vote_twice() -> None:
 def test_sun_price_output_and_dearer_run_boundaries() -> None:
     from dataclasses import replace
 
-    from pyracast.method_forecasts.price_stop_rule import Interval, adjust
+    from pyracast.method_forecasts.price_stop_rule import Interval, adjust, is_called
 
     rows = [
         read(-2, 301, 1),
@@ -136,12 +136,15 @@ def test_sun_price_output_and_dearer_run_boundaries() -> None:
         Interval(None),
         Interval(1, flags=("unknown_outage_impact",)),
     ):
-        assert adjust((part,) * 4, 12, Decimal(0), 11, 10, Auto(), auto)[1] is None
-    assert not adjust((Interval(1),), 12, Decimal(0), 10, 10, Auto(), auto)[1]
+        assert adjust((part,) * 4, 12, Decimal(0), 10, Auto())[1] is None
+    assert is_called(Decimal(0), 10.1, Auto(), auto)
+    assert not is_called(Decimal(0), 10, Auto(), auto)
     mode = Limit(Decimal(800))
     manual = decide(evidence, Pay.MARKET, mode, BOUNDS)
     parts = (Interval(0, flags=("outage",)), Interval(0.01), Interval(0.02), Interval(0.03))
-    cut, change = adjust(parts, 12, Decimal(800), 1, 10, mode, manual, daylight=True)
+    assert is_called(Decimal(800), 1, mode, manual, daylight=True)
+    assert not is_called(Decimal("800.01"), 1, mode, manual, daylight=True)
+    cut, change = adjust(parts, 12, Decimal(800), 10, mode)
     assert change
     assert change.before_mwh == 0.06
     assert cut[0] == parts[0]

@@ -11,6 +11,7 @@ from django.db.models import Q, QuerySet
 
 from pyracast.incidents.capacity_timeline import in_force
 from pyracast.incidents.evidence import (
+    PRICE_CALL,
     IncidentEvidence,
     _newest_revisions,
     decode_effect,
@@ -157,7 +158,8 @@ def _concerned(
     rows: Sequence[PlantIncident], now: datetime, zones: Mapping[int, ZoneInfo]
 ) -> dict[int, tuple[PlantIncident, frozenset[int]]]:
     """Of plants' begun outages, those that still run and those whose end has just passed, by id,
-    each with the stations it gave back."""
+    each with the stations it gave back. Nobody is asked about a stop that the system entered."""
+    rows = [row for row in rows if not row.automatic]
     since = {pk: _asked_since(now, zone) for pk, zone in zones.items()}
     ended = {
         row.pk
@@ -647,7 +649,11 @@ def _stated_loss(revision: IncidentRevision) -> _StatedLoss | None:
     with decoding("incident_revision", revision.pk):
         data = decode_recorded(revision)
         effect = decode_effect(data["effect"])
-        if decode_moment(data["cancelled_at"]) is not None or effect not in OPEN_LOSS_EFFECTS:
+        if (
+            decode_moment(data["cancelled_at"]) is not None
+            or effect not in OPEN_LOSS_EFFECTS
+            or PRICE_CALL in data
+        ):
             return None
         stations: tuple[int, ...] = ()
         panels_mwp: float | None = None

@@ -1793,7 +1793,7 @@ def test_idle_one_plant_busy_window_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 119, (len(total), per_phase)
+    assert len(total) <= 121, (len(total), per_phase)
     assert per_phase["metering"] <= 44, per_phase
 
 

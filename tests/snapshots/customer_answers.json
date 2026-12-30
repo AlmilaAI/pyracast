@@ -1659,6 +1659,8 @@
             }
           ],
           "calculated_afterwards_days": 0,
+          "compared_basis": "none",
+          "compared_billing": [],
           "compared_days": 0,
           "compared_difference": null,
           "compared_forecast": null,
@@ -1666,11 +1668,13 @@
           "compared_plan": null,
           "days": [
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-01",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1681,14 +1685,19 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-02",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1699,14 +1708,19 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-03",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1717,14 +1731,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-04",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1735,14 +1754,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-05",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1753,14 +1777,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-06",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1771,14 +1800,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-07",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1789,14 +1823,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-08",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -1807,7 +1846,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             }
           ],
           "display_units": {
@@ -1824,6 +1866,8 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "excluded_basis": "none",
+          "excluded_billing": [],
           "fault_surcharge_segments": [
             {
               "from_day": "2026-11-01",
@@ -1833,7 +1877,6 @@
             }
           ],
           "has_fixed_support": false,
-          "imbalance_not_final_year": null,
           "is_partial_month": true,
           "month": "2026-11",
           "month_end": "2026-11-30",
@@ -2076,7 +2119,10 @@
           "start_date": "2026-11-01",
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
-          "workspace_name": "Tenant"
+          "workspace_name": "Tenant",
+          "no_forecast_imbalance_open": false,
+          "compared_plan_imbalance_open": false,
+          "compared_forecast_imbalance_open": false
         }
       ],
       "/api/tenants/1/regions/1/plants/1/error-cost/export/": [
@@ -2088,11 +2134,11 @@
               [
                 "Date",
                 "Compared hours",
-                "Plan imbalance (TL)",
-                "Pyracast imbalance (TL)",
+                "KGÜP imbalance (TL)",
+                "Forecast imbalance (TL)",
                 "Imbalance difference (TL)",
-                "Plan KÜPST (TL)",
-                "Pyracast KÜPST (TL)",
+                "KGÜP KÜPST (TL)",
+                "Forecast KÜPST (TL)",
                 "KÜPST difference (TL)",
                 "Outage hours",
                 "No-forecast hours",
@@ -2250,16 +2296,16 @@
                 "Group",
                 "Reason",
                 "Outage",
-                "Actual (MWh)",
+                "Output (MWh)",
                 "KGÜP (MWh)",
-                "Pyracast (MWh)",
+                "Forecast (MWh)",
                 "PTF (TL/MWh)",
                 "SMF (TL/MWh)",
                 "System direction",
-                "Plan imbalance (TL)",
-                "Plan KÜPST (TL)",
-                "Pyracast imbalance (TL)",
-                "Pyracast KÜPST (TL)",
+                "KGÜP imbalance (TL)",
+                "KGÜP KÜPST (TL)",
+                "Forecast imbalance (TL)",
+                "Forecast KÜPST (TL)",
                 "Provisional"
               ]
             ]
@@ -2301,7 +2347,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales. Past forecasts include recorded outages."
+                "Estimated calculation. KGÜP was used in place of actual sales. Past forecasts include recorded outages."
               ],
               [
                 "Not calculated",
@@ -2309,7 +2355,7 @@
               ],
               [
                 "Who is billed",
-                "If netted with other plants of your company or a balancing group, the imbalance amount changes."
+                "your company · If netted with other plants of your company or a balancing group, the imbalance amount changes."
               ],
               [
                 "Not included",
@@ -2712,6 +2758,8 @@
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
+          "actual_hours": [],
+          "answered_at": "2026-11-09T13:00:00Z",
           "as_of": "2026-11-09T13:00:00+00:00",
           "assumed_state": null,
           "configuration_id": 1,
@@ -2742,14 +2790,24 @@
           "forecasts_off_since": null,
           "freshness": "missing",
           "has_confirmed_file": false,
+          "inverter_capacity_mw": null,
           "issue": null,
+          "kgup_eligible": true,
           "last_mail": null,
           "old_production_day": null,
           "other_figure": null,
           "outage_scenario": null,
-          "plan_deadlines": null,
+          "plan_deadlines": {
+            "day_start": "2026-11-08T21:00:00Z",
+            "intraday_minutes": 60,
+            "intraday_open": "2026-11-08T15:00:00Z",
+            "plan": "2026-11-08T12:30:00Z",
+            "revision_minutes": 30,
+            "sale": "2026-11-08T09:30:00Z"
+          },
           "plant_id": 1,
           "plant_name": "Plant",
+          "price_awaited": false,
           "production_by_upload": false,
           "provisional_record_days": null,
           "readings_unavailable": false,
@@ -2843,6 +2901,7 @@
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
+              "price_call": null,
               "revision": 1,
               "starts_at": "2026-11-09T09:00:00Z",
               "stations_out": [],
@@ -2878,6 +2937,7 @@
         200,
         {
           "all_provisional": false,
+          "beside": null,
           "compared_days": 0,
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
@@ -2888,10 +2948,17 @@
               "assumed_state": null,
               "compared_intervals": 0,
               "date": "2026-11-08",
+              "evidence": {
+                "calculated_afterwards_days": 0,
+                "gap_mwh": null,
+                "per_interval": false,
+                "provisional": "none"
+              },
               "forecast_calculated_afterwards": false,
               "forecast_error_average_mwh": null,
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
+              "forecast_name": "forecast",
               "forecast_slot_at": null,
               "forecast_updated_at": null,
               "hours": [],
@@ -2904,7 +2971,9 @@
               "provisional_production": "none",
               "provisional_record_days": null,
               "reason": "production_not_in_yet",
-              "score_intervals": 0
+              "score_intervals": 0,
+              "worst_forecast": null,
+              "worst_plan": null
             }
           ],
           "display_units": {
@@ -2921,13 +2990,20 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "evidence": {
+            "calculated_afterwards_days": 0,
+            "gap_mwh": null,
+            "per_interval": false,
+            "provisional": "none"
+          },
           "first_daily_forecast_date": null,
           "first_forecast_date": null,
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
           "forecast_error_total_mwh": null,
-          "forecast_time": null,
-          "forecast_times": [],
+          "forecast_name": "forecast",
+          "gate": null,
+          "gates": [],
           "lower_error": null,
           "months": [],
           "plan_error_average_mwh": null,
@@ -2953,9 +3029,10 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Production in compared hours (MWh)",
-                "Pyracast hourly error, total (MWh)",
-                "Pyracast Error / production (%)",
+                "Output in compared hours (MWh)",
+                "Forecast hourly error, total (MWh)",
+                "Forecast Error / output (%)",
+                "Forecast, largest difference",
                 "Provisional",
                 "Status"
               ],
@@ -2963,6 +3040,7 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
                 null,
                 null,
                 null,
@@ -2978,9 +3056,9 @@
                 "Date",
                 "Start",
                 "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
+                "Output (MWh)",
+                "Forecast (MWh)",
+                "Output − Forecast (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -3019,19 +3097,19 @@
                 "0 days · 0 of 11 hours"
               ],
               [
-                "Pyracast hourly error, total (MWh)",
+                "Forecast hourly error, total (MWh)",
                 null
               ],
               [
-                "Pyracast hourly error, average (MWh)",
+                "Forecast hourly error, average (MWh)",
                 null
               ],
               [
-                "Pyracast Error / production (%)",
+                "Forecast Error / output (%)",
                 null
               ],
               [
-                "Production in compared hours (MWh)",
+                "Output in compared hours (MWh)",
                 null
               ],
               [
@@ -5794,6 +5872,8 @@
             }
           ],
           "calculated_afterwards_days": 0,
+          "compared_basis": "none",
+          "compared_billing": [],
           "compared_days": 0,
           "compared_difference": null,
           "compared_forecast": null,
@@ -5801,11 +5881,13 @@
           "compared_plan": null,
           "days": [
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-01",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5816,14 +5898,19 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-02",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5834,14 +5921,19 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-03",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5852,14 +5944,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-04",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5870,14 +5967,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-05",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5888,14 +5990,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-06",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5906,14 +6013,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-07",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5924,14 +6036,19 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
+              "compared_basis": "none",
               "compared_difference": null,
               "compared_forecast": null,
               "compared_hours": 0,
               "compared_plan": null,
               "date": "2026-11-08",
+              "excluded_basis": "none",
               "forecast_calculated_afterwards": false,
               "forecast_slot_at": null,
               "hours": [],
@@ -5942,7 +6059,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             }
           ],
           "display_units": {
@@ -5959,6 +6079,8 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "excluded_basis": "none",
+          "excluded_billing": [],
           "fault_surcharge_segments": [
             {
               "from_day": "2026-11-01",
@@ -5968,7 +6090,6 @@
             }
           ],
           "has_fixed_support": false,
-          "imbalance_not_final_year": null,
           "is_partial_month": true,
           "month": "2026-11",
           "month_end": "2026-11-30",
@@ -6211,7 +6332,10 @@
           "start_date": "2026-11-01",
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
-          "workspace_name": "Tenant"
+          "workspace_name": "Tenant",
+          "no_forecast_imbalance_open": false,
+          "compared_plan_imbalance_open": false,
+          "compared_forecast_imbalance_open": false
         }
       ],
       "/api/tenants/1/regions/1/plants/1/error-cost/export/": [
@@ -6223,11 +6347,11 @@
               [
                 "Date",
                 "Compared hours",
-                "Plan imbalance (TL)",
-                "Pyracast imbalance (TL)",
+                "KGÜP imbalance (TL)",
+                "Forecast imbalance (TL)",
                 "Imbalance difference (TL)",
-                "Plan KÜPST (TL)",
-                "Pyracast KÜPST (TL)",
+                "KGÜP KÜPST (TL)",
+                "Forecast KÜPST (TL)",
                 "KÜPST difference (TL)",
                 "Outage hours",
                 "No-forecast hours",
@@ -6385,16 +6509,16 @@
                 "Group",
                 "Reason",
                 "Outage",
-                "Actual (MWh)",
+                "Output (MWh)",
                 "KGÜP (MWh)",
-                "Pyracast (MWh)",
+                "Forecast (MWh)",
                 "PTF (TL/MWh)",
                 "SMF (TL/MWh)",
                 "System direction",
-                "Plan imbalance (TL)",
-                "Plan KÜPST (TL)",
-                "Pyracast imbalance (TL)",
-                "Pyracast KÜPST (TL)",
+                "KGÜP imbalance (TL)",
+                "KGÜP KÜPST (TL)",
+                "Forecast imbalance (TL)",
+                "Forecast KÜPST (TL)",
                 "Provisional"
               ]
             ]
@@ -6436,7 +6560,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales. Past forecasts include recorded outages."
+                "Estimated calculation. KGÜP was used in place of actual sales. Past forecasts include recorded outages."
               ],
               [
                 "Not calculated",
@@ -6444,7 +6568,7 @@
               ],
               [
                 "Who is billed",
-                "If netted with other plants of your company or a balancing group, the imbalance amount changes."
+                "your company · If netted with other plants of your company or a balancing group, the imbalance amount changes."
               ],
               [
                 "Not included",
@@ -6847,6 +6971,8 @@
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
+          "actual_hours": [],
+          "answered_at": "2026-11-09T13:00:00Z",
           "as_of": "2026-11-09T13:00:00+00:00",
           "assumed_state": null,
           "configuration_id": 1,
@@ -6877,14 +7003,24 @@
           "forecasts_off_since": null,
           "freshness": "missing",
           "has_confirmed_file": false,
+          "inverter_capacity_mw": null,
           "issue": null,
+          "kgup_eligible": true,
           "last_mail": null,
           "old_production_day": null,
           "other_figure": null,
           "outage_scenario": null,
-          "plan_deadlines": null,
+          "plan_deadlines": {
+            "day_start": "2026-11-08T21:00:00Z",
+            "intraday_minutes": 60,
+            "intraday_open": "2026-11-08T15:00:00Z",
+            "plan": "2026-11-08T12:30:00Z",
+            "revision_minutes": 30,
+            "sale": "2026-11-08T09:30:00Z"
+          },
           "plant_id": 1,
           "plant_name": "Plant",
+          "price_awaited": false,
           "production_by_upload": false,
           "provisional_record_days": null,
           "readings_unavailable": false,
@@ -6978,6 +7114,7 @@
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
+              "price_call": null,
               "revision": 1,
               "starts_at": "2026-11-09T09:00:00Z",
               "stations_out": [],
@@ -7012,6 +7149,7 @@
         200,
         {
           "all_provisional": false,
+          "beside": null,
           "compared_days": 0,
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
@@ -7022,10 +7160,17 @@
               "assumed_state": null,
               "compared_intervals": 0,
               "date": "2026-11-08",
+              "evidence": {
+                "calculated_afterwards_days": 0,
+                "gap_mwh": null,
+                "per_interval": false,
+                "provisional": "none"
+              },
               "forecast_calculated_afterwards": false,
               "forecast_error_average_mwh": null,
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
+              "forecast_name": "forecast",
               "forecast_slot_at": null,
               "forecast_updated_at": null,
               "hours": [],
@@ -7038,7 +7183,9 @@
               "provisional_production": "none",
               "provisional_record_days": null,
               "reason": "production_not_in_yet",
-              "score_intervals": 0
+              "score_intervals": 0,
+              "worst_forecast": null,
+              "worst_plan": null
             }
           ],
           "display_units": {
@@ -7055,13 +7202,20 @@
           },
           "end_date": "2026-11-08",
           "evaluated_at": "2026-11-09T13:00:00Z",
+          "evidence": {
+            "calculated_afterwards_days": 0,
+            "gap_mwh": null,
+            "per_interval": false,
+            "provisional": "none"
+          },
           "first_daily_forecast_date": null,
           "first_forecast_date": null,
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
           "forecast_error_total_mwh": null,
-          "forecast_time": null,
-          "forecast_times": [],
+          "forecast_name": "forecast",
+          "gate": null,
+          "gates": [],
           "lower_error": null,
           "months": [],
           "plan_error_average_mwh": null,
@@ -7087,9 +7241,10 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Production in compared hours (MWh)",
-                "Pyracast hourly error, total (MWh)",
-                "Pyracast Error / production (%)",
+                "Output in compared hours (MWh)",
+                "Forecast hourly error, total (MWh)",
+                "Forecast Error / output (%)",
+                "Forecast, largest difference",
                 "Provisional",
                 "Status"
               ],
@@ -7097,6 +7252,7 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
                 null,
                 null,
                 null,
@@ -7112,9 +7268,9 @@
                 "Date",
                 "Start",
                 "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
+                "Output (MWh)",
+                "Forecast (MWh)",
+                "Output − Forecast (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -7153,19 +7309,19 @@
                 "0 days · 0 of 11 hours"
               ],
               [
-                "Pyracast hourly error, total (MWh)",
+                "Forecast hourly error, total (MWh)",
                 null
               ],
               [
-                "Pyracast hourly error, average (MWh)",
+                "Forecast hourly error, average (MWh)",
                 null
               ],
               [
-                "Pyracast Error / production (%)",
+                "Forecast Error / output (%)",
                 null
               ],
               [
-                "Production in compared hours (MWh)",
+                "Output in compared hours (MWh)",
                 null
               ],
               [
@@ -8571,6 +8727,16 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/price-stops/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "automatic": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/panel-care/": [
         400,
         {
@@ -9028,6 +9194,13 @@
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/<int:incident_id>/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outages/price-stops/": [
         403,
         {
           "code": "workspace_admin_required",

@@ -7,7 +7,6 @@ import {
 } from "@/lib/intervals";
 import type { components } from "@/lib/schema";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
-import type { PastDayComparison } from "../past-day-comparison";
 
 type Schemas = components["schemas"];
 
@@ -133,11 +132,6 @@ export function shownUpdateTime({
     return update?.updated_at ?? undefined;
 }
 
-export type ForecastDataLine =
-    | { kind: "weather"; arrival: string; productionDay: string | null }
-    | { kind: "prepared"; at: string }
-    | { kind: "none" };
-
 export function forecastUpdateState(
     forecast: Pick<
         Forecast,
@@ -188,66 +182,6 @@ export function forecastUpdateState(
         live,
         refreshState,
         previousAt,
-    };
-}
-
-export function forecastDataLine(
-    forecast: Pick<Forecast, "issue" | "forecast_basis">,
-    live: boolean,
-    time: DisplayedForecastTime,
-): ForecastDataLine {
-    if (live && forecast.issue?.weather_arrived_at) {
-        return {
-            kind: "weather",
-            arrival: forecast.issue.weather_arrived_at,
-            productionDay:
-                forecast.forecast_basis?.latest_usable_production_day || null,
-        };
-    }
-    if (time.kind === "prepared") {
-        return { kind: time.kind, at: time.at };
-    }
-    return { kind: "none" };
-}
-
-type DayFigure = ReturnType<typeof dayFigure>;
-
-export function summaryTotals({
-    figure,
-    label,
-    other,
-    pastDay,
-}: {
-    figure: DayFigure;
-    label: string;
-    other?: { figure: DayFigure; label: string } | null;
-    pastDay?: PastDayComparison;
-}): {
-    totals: { label: string; value: number }[];
-    labelled: boolean;
-    notice: { noDaylight: boolean; partial: boolean };
-} {
-    const labelled = Boolean(other);
-    // A past day's hours arrive after its forecast: no total rather than one that then changes.
-    if (pastDay?.kind === "loading")
-        return { totals: [], labelled, notice: figure };
-    const compared = pastDay?.kind === "hours" ? pastDay : undefined;
-    const shown = compared
-        ? (compared.forecastTotal ?? undefined)
-        : figure.energy;
-    const rows = [
-        { label, value: shown },
-        ...(other ? [{ label: other.label, value: other.figure.energy }] : []),
-    ];
-    return {
-        totals: rows.filter(
-            (item): item is { label: string; value: number } =>
-                item.value != null,
-        ),
-        labelled,
-        notice: compared
-            ? { noDaylight: false, partial: compared.forecastTotal == null }
-            : figure,
     };
 }
 
@@ -524,9 +458,7 @@ export function selectedFigureQuery(forecast: Forecast, resolution: 15 | 60) {
         resolution_minutes: resolution,
         ...(selection?.mode === "manual" && selection.forecast_id != null
             ? { forecast_id: selection.forecast_id }
-            : selection?.mode === "best"
-              ? { selection_mode: "best" as const }
-              : {}),
+            : {}),
         ...(forecast.figure_stamp
             ? { expected_stamp: forecast.figure_stamp }
             : {}),
