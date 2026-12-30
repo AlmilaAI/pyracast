@@ -47,9 +47,7 @@ function languageSwitch(
     const target: PublicLanguage = language === "en" ? "tr" : "en";
     if (page === "proof-request") {
         return {
-            href:
-                languageHref ??
-                `${proofRequestPath(target)}?language=${target}`,
+            href: `${proofRequestPath(target)}?language=${target}`,
             label: target === "tr" ? "Türkçe" : "English",
             target,
         };

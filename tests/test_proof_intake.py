@@ -52,12 +52,12 @@ def submit(*, ip: str = "127.0.0.1", **changes: object) -> Any:
 
 EXPECTED_RECEIPT = {
     "tr": (
-        "Talebiniz alındı; santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını "  # noqa: RUF001 -- Turkish copy.
-        "kontrol edip iş e-posta adresinize döneceğiz."
+        "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. "  # noqa: RUF001 -- Turkish copy.
+        "Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz."  # noqa: RUF001 -- Turkish copy.
     ),
     "en": (
-        "Your request has been received; we will check your authority for this plant and "
-        "whether sufficient settled data is available, then reply to your work email."
+        "We first check your authority for the plant and its settled data. "
+        "If a comparison is prepared, we send its link to your work email."
     ),
 }
 
@@ -78,7 +78,9 @@ def test_an_older_notice_is_kept_as_seen() -> None:
     english = submit(plant_eic="", province="Antalya", capacity_mw=5000, language="en")
     assert english.status_code == 202
     assert english.json() == {"status": "received", "message": EXPECTED_RECEIPT["en"]}
-    assert submit(plant_eic="", province="Antalya", plant_name="MAVİ KEMER GES").status_code == 202
+    duplicate = submit(plant_eic="", province="Antalya", plant_name="MAVİ KEMER GES", language="en")
+    assert duplicate.status_code == 202
+    assert duplicate.json() == {"status": "received", "message": EXPECTED_RECEIPT["en"]}
     assert ProofRequest.objects.count() == 2
 
 
@@ -146,8 +148,7 @@ def test_every_submission_has_the_same_public_answer_and_table_set(
         assert response["X-Robots-Tag"] == "noindex, nofollow"
         answers.append((response.content, dict(response.headers)))
     assert all(answer == answers[0] for answer in answers)
-    assert set(response.json()) == {"status", "message"}
-    assert response.json()["status"] == "received"
+    assert response.json() == {"status": "received", "message": EXPECTED_RECEIPT["en"]}
     assert ProofRequest.objects.count() == len(CODES)
     assert [line["event"] for line in events()] == [
         *(["proof_request_submitted"] * len(CODES)),

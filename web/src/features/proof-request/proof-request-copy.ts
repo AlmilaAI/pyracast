@@ -83,8 +83,8 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
         backHome: "Ana sayfaya dön",
         eyebrow: "Özel karşılaştırma",
         title: "Santraliniz için özel karşılaştırma isteyin",
-        intro: "Aynı gündüz saatlerindeki gün öncesi tahminimiz ile EPİAŞ'ta yayımlanan ilk KGÜP'ünüzü tek sayfada karşılaştırırız.",
-        timing: "Ocak 2027 dönemi için ilk değerlendirme, uzlaştırma verileri kesinleştikten sonra en erken 16 Şubat 2027'de başlar. Paylaşım, santral yetkinizin doğrulanmasına ve yeterli kesinleşmiş veri bulunmasına bağlıdır.",
+        intro: "Gün öncesi tahminimizi ve EPİAŞ'ta yayımlanan ilk KGÜP'ünüzü, gerçekleşen üretiminizle tek sayfada karşılaştırırız.",
+        timing: "İlk karşılaştırmalar Ocak 2027 içindir ve uzlaştırma kesinleşince, en erken 16 Şubat 2027'de hazırlanır.",
         languageNote: null,
         plantNameLabel: "Santral adı",
         plantNameHint: "Piyasa kodu girseniz de santral adını yazın.",
@@ -135,7 +135,7 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
             noticeRefreshFailed:
                 "Güncel aydınlatma metni sürümü şu an alınamadı. Yazdığınız bilgiler korundu; biraz sonra yeniden deneyin.",
             forbidden:
-                "İstek kabul edilmedi. Yazdığınız bilgiler korundu; sayfayı yenileyip yeniden deneyebilirsiniz.",
+                "İstek kabul edilmedi. Yazdıklarınız duruyor, yeniden göndermeyi deneyin.",
             throttledWithWait: (wait) =>
                 `Çok fazla istek gönderildi. Yaklaşık ${wait} sonra yeniden deneyin. Yazdığınız bilgiler korundu.`,
             throttledGeneric:
@@ -159,8 +159,8 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
         backHome: "Back to home",
         eyebrow: "Private comparison",
         title: "Request a private plant comparison",
-        intro: "Compare our day-ahead forecast with your first generation schedule (KGÜP) published on EPİAŞ on one sheet.",
-        timing: "The earliest review for January 2027 starts on 16 February 2027 after settlement. Sharing depends on verifying your authority for the plant and having sufficient settled data.",
+        intro: "We compare our day-ahead forecast and your first generation schedule (KGÜP) published on EPİAŞ with your actual production, on one page.",
+        timing: "The first comparisons cover January 2027 and are prepared once settlement is final, on 16 February 2027 at the earliest.",
         languageNote: "The comparison report is prepared in Turkish.",
         plantNameLabel: "Plant name",
         plantNameHint:
@@ -215,7 +215,7 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
             noticeRefreshFailed:
                 "Could not load the current privacy notice version right now. Your entries are still here; try again shortly.",
             forbidden:
-                "The request was not accepted. Your entries are still here; refresh the page or try again.",
+                "The request was not accepted. Your entries are still here, try sending it again.",
             throttledWithWait: (wait) =>
                 `Too many requests were sent. Try again in about ${wait}. Your entries are still here.`,
             throttledGeneric:

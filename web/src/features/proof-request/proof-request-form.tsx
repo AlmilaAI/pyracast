@@ -793,9 +793,12 @@ export function ProofRequestForm({
                                 rel="noopener noreferrer"
                             >
                                 {copy.noticeLinkLabel}
+                                <span className={styles.srOnly}>
+                                    {" "}
+                                    {copy.noticeNewTabHint}
+                                </span>
                             </a>
-                            {copy.noticeAfterLink}{" "}
-                            <span>{copy.noticeNewTabHint}</span>
+                            {copy.noticeAfterLink}
                             <span
                                 id="proof-kvkk-meta"
                                 className={styles.noticeMeta}

@@ -37,7 +37,13 @@ test("proof request stays outside AppRoot, switches language cleanly, and explai
 
     await page.goto("/proof-request/");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expect(page.locator("main")).toContainText("16 February 2027");
+    await expect(page.locator("main header")).toContainText(
+        "We compare our day-ahead forecast and your first generation schedule (KGÜP) published on EPİAŞ with your actual production, on one page.",
+    );
+    await expect(page.locator("main header")).toContainText(
+        "The first comparisons cover January 2027 and are prepared once settlement is final, on 16 February 2027 at the earliest.",
+    );
+    await expect(page.locator("main header")).not.toContainText("authority");
     await expect(page.locator("main")).toContainText(
         "The comparison report is prepared in Turkish.",
     );
@@ -54,7 +60,13 @@ test("proof request stays outside AppRoot, switches language cleanly, and explai
     await switchLink.click();
     await expect(page).toHaveURL(/\/tr\/proof-request\/$/);
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
-    await expect(page.locator("main")).toContainText("16 Şubat 2027");
+    await expect(page.locator("main header")).toContainText(
+        "Gün öncesi tahminimizi ve EPİAŞ'ta yayımlanan ilk KGÜP'ünüzü, gerçekleşen üretiminizle tek sayfada karşılaştırırız.",
+    );
+    await expect(page.locator("main header")).toContainText(
+        "İlk karşılaştırmalar Ocak 2027 içindir ve uzlaştırma kesinleşince, en erken 16 Şubat 2027'de hazırlanır.",
+    );
+    await expect(page.locator("main header")).not.toContainText("yetkiniz");
 
     sessionCalls.length = 0;
     await page.goto("/tr/proof-request/");
@@ -107,7 +119,7 @@ test("form keeps edits across mode switches and privacy notice tab, guards doubl
             json: {
                 status: "received",
                 message:
-                    "Talebiniz alındı; santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını kontrol edip iş e-posta adresinize döneceğiz.",
+                    "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz.",
             },
         });
     });
@@ -133,10 +145,16 @@ test("form keeps edits across mode switches and privacy notice tab, guards doubl
         .getByLabel("Santraldeki göreviniz")
         .selectOption("operations_engineer");
 
-    const noticeLink = page.getByRole("link", { name: "Aydınlatma metnini" });
+    const noticeLink = page.getByRole("link", { name: /Aydınlatma metnini/ });
     await expect(noticeLink).toHaveAttribute("href", "/tr/privacy/");
     await expect(noticeLink).toHaveAttribute("target", "_blank");
     await expect(noticeLink).toHaveAttribute("rel", "noopener noreferrer");
+    await expect(noticeLink).toHaveAccessibleName(
+        "Aydınlatma metnini (yeni sekmede açılır)",
+    );
+    const hintBox = await noticeLink.locator("span").boundingBox();
+    expect(hintBox?.width).toBeLessThanOrEqual(1);
+    expect(hintBox?.height).toBeLessThanOrEqual(1);
 
     const checkbox = page.getByRole("checkbox");
     await expect(checkbox).not.toBeChecked();
@@ -165,7 +183,7 @@ test("form keeps edits across mode switches and privacy notice tab, guards doubl
         page.getByRole("heading", { name: "Talebiniz alındı" }),
     ).toBeVisible();
     await expect(page.locator("main")).toContainText(
-        "santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını kontrol edip",
+        "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz.",
     );
 
     expect(calls).toHaveLength(1);
@@ -300,7 +318,8 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
                     contentType: "application/json",
                     json: { code: "csrf_failed", message: "Forbidden" },
                 }),
-            expectedText: /request was not accepted/i,
+            expectedText:
+                /The request was not accepted\. Your entries are still here, try sending it again\./,
         },
         {
             label: "429 throttled with seconds body",
@@ -442,7 +461,7 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
             json: {
                 status: "received",
                 message:
-                    "Your request has been received; we will check your authority for this plant and whether sufficient settled data is available, then reply to your work email.",
+                    "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
             },
         }),
     );
@@ -480,7 +499,7 @@ test("stale notice recovery loads the updated notice version without wiping edit
             json: {
                 status: "received",
                 message:
-                    "Your request has been received; we will check your authority for this plant and whether sufficient settled data is available, then reply to your work email.",
+                    "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
             },
         });
     });
@@ -601,7 +620,7 @@ test("response body timeout reports timeout instead of malformed reply and keeps
             json: {
                 status: "received",
                 message:
-                    "Your request has been received; we will check your authority for this plant and whether sufficient settled data is available, then reply to your work email.",
+                    "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
             },
         }),
     );
@@ -624,6 +643,96 @@ test("response body timeout reports timeout instead of malformed reply and keeps
     await expect(
         page.getByRole("heading", { name: "Request received" }),
     ).toBeVisible();
+});
+
+test("following the 403 guidance keeps every field and succeeds on resend in both TR and EN", async ({
+    page,
+}) => {
+    for (const spec of [
+        {
+            path: "/tr/proof-request/",
+            plantLabel: "Santral adı",
+            provinceLabel: "İl",
+            emailLabel: "İş e-postası",
+            roleLabel: "Santraldeki göreviniz",
+            submitLabel: "Karşılaştırma iste",
+            receivedHeading: "Talebiniz alındı",
+            expected403:
+                "İstek kabul edilmedi. Yazdıklarınız duruyor, yeniden göndermeyi deneyin.",
+            receivedMessage:
+                "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz.",
+        },
+        {
+            path: "/proof-request/",
+            plantLabel: "Plant name",
+            provinceLabel: "Province",
+            emailLabel: "Work email",
+            roleLabel: "Your role for this plant",
+            submitLabel: "Request comparison",
+            receivedHeading: "Request received",
+            expected403:
+                "The request was not accepted. Your entries are still here, try sending it again.",
+            receivedMessage:
+                "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
+        },
+    ] as const) {
+        const bodies: Record<string, unknown>[] = [];
+        await page.unroute("**/api/proof-requests/");
+        await page.route("**/api/proof-requests/", (route) => {
+            bodies.push(
+                route.request().postDataJSON() as Record<string, unknown>,
+            );
+            if (bodies.length === 1) {
+                return route.fulfill({
+                    status: 403,
+                    contentType: "application/json",
+                    json: { code: "csrf_failed", message: "Forbidden" },
+                });
+            }
+            return route.fulfill({
+                status: 202,
+                contentType: "application/json",
+                json: { status: "received", message: spec.receivedMessage },
+            });
+        });
+
+        await page.goto(spec.path);
+        await page.getByLabel(spec.plantLabel).fill("Güneş Santrali");
+        await page
+            .getByRole("textbox", { name: spec.provinceLabel })
+            .fill("Konya");
+        await page.getByLabel(spec.emailLabel).fill("ops@firm.example");
+        await page.getByLabel(spec.roleLabel).selectOption("trading_desk");
+        await page.getByRole("checkbox").check();
+
+        await page.getByRole("button", { name: spec.submitLabel }).click();
+        const alert = page.locator("main [role='alert']");
+        await expect(alert, spec.path).toHaveText(spec.expected403);
+        await expect(alert, spec.path).not.toContainText(/refresh|yenile/i);
+
+        // Following the message (re-sending directly) keeps every field intact
+        await expect(page.getByLabel(spec.plantLabel)).toHaveValue(
+            "Güneş Santrali",
+        );
+        await expect(
+            page.getByRole("textbox", { name: spec.provinceLabel }),
+        ).toHaveValue("Konya");
+        await expect(page.getByLabel(spec.emailLabel)).toHaveValue(
+            "ops@firm.example",
+        );
+        await expect(page.getByLabel(spec.roleLabel)).toHaveValue(
+            "trading_desk",
+        );
+        await expect(page.getByRole("checkbox")).toBeChecked();
+
+        await page.getByRole("button", { name: spec.submitLabel }).click();
+        await expect(
+            page.getByRole("heading", { name: spec.receivedHeading }),
+        ).toBeVisible();
+        await expect(page.locator("main")).toContainText(spec.receivedMessage);
+        expect(bodies).toHaveLength(2);
+        expect(bodies[1]).toEqual(bodies[0]);
+    }
 });
 
 test("proof request page has no horizontal overflow at 390 and 1440 in TR and EN", async ({

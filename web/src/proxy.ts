@@ -196,6 +196,41 @@ function slashRedirect(
     return setPrivacyHeaders(response, options);
 }
 
+function contentAvailabilityResponse(
+    pathname: string,
+    withSlash: string,
+    bundle: ReturnType<typeof tryReadBundle>,
+): NextResponse | undefined {
+    if (!isContentBackedPath(pathname)) return undefined;
+    if (!bundle) {
+        return new NextResponse("Content unavailable", {
+            status: 503,
+            headers: {
+                "Content-Type": "text/plain; charset=utf-8",
+                "Retry-After": "60",
+                "Cache-Control": "no-store",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        });
+    }
+    const guideMatch = /^\/tr\/rehber\/([a-z0-9-]+)\/?$/.exec(pathname);
+    const slug =
+        withSlash === kupstPath
+            ? instrumentSlugs["kupst-instrument"]
+            : guideMatch?.[1];
+    if (slug && bundle.withdrawn?.includes(slug)) {
+        return new NextResponse("Withdrawn", {
+            status: 410,
+            headers: {
+                "Content-Type": "text/plain; charset=utf-8",
+                "Cache-Control": "private, no-store",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        });
+    }
+    return undefined;
+}
+
 export function proxy(request: NextRequest) {
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
     const development = process.env.NODE_ENV === "development";
@@ -214,34 +249,12 @@ export function proxy(request: NextRequest) {
         );
 
     const bundle = tryReadBundle();
-    if (isContentBackedPath(pathname)) {
-        if (!bundle) {
-            return new NextResponse("Content unavailable", {
-                status: 503,
-                headers: {
-                    "Content-Type": "text/plain; charset=utf-8",
-                    "Retry-After": "60",
-                    "Cache-Control": "no-store",
-                    "X-Robots-Tag": "noindex, nofollow",
-                },
-            });
-        }
-        const guideMatch = /^\/tr\/rehber\/([a-z0-9-]+)\/?$/.exec(pathname);
-        const slug =
-            withSlash === kupstPath
-                ? instrumentSlugs["kupst-instrument"]
-                : guideMatch?.[1];
-        if (slug && bundle.withdrawn?.includes(slug)) {
-            return new NextResponse("Withdrawn", {
-                status: 410,
-                headers: {
-                    "Content-Type": "text/plain; charset=utf-8",
-                    "Cache-Control": "private, no-store",
-                    "X-Robots-Tag": "noindex, nofollow",
-                },
-            });
-        }
-    }
+    const unavailable = contentAvailabilityResponse(
+        pathname,
+        withSlash,
+        bundle,
+    );
+    if (unavailable) return unavailable;
     const route = resolvePublicPath(pathname, bundle);
     // Read the slash from the raw URL: nextUrl may normalize it under trailingSlash.
     const requested = new URL(request.url);

@@ -41,8 +41,7 @@
   account (200/day per IPv6 /48; 2,000/day alerts `proof_intake_full`). Require a passkey
   outside support visits; restrict preview/release to internal plants or requester memberships
   and settled, ready figures. `/app/proof/` strips `#token` from session history, posts once
-  to `/api/proofs/view/` for frozen HTML and counts one view (browser on-disk history still
-  logs pre-script fragment URLs). Snapshots survive plant deletion
+  to `/api/proofs/view/` for frozen HTML and counts one view. Snapshots survive plant deletion
   (`src/pyracast/outreach/proof_lifecycle.py`, `src/pyracast/retention.py`).
 - **Collection.** Stop and Reopen require an operator, a valid reason and the displayed
   version. Stop requires zero active subscriptions and deletes nothing. Rechecks preserve stops

@@ -34,7 +34,7 @@ function readyResponse(plantName = "Örnek Ova GES") {
     };
 }
 
-test("viewer runs outside AppRoot, strips token immediately, mounts nonced server sheet, hides chrome in print, and leaves zero token trace", async ({
+test("viewer runs outside AppRoot, strips token from session history, mounts nonced server sheet, hides chrome in print, and keeps token out of URLs, Referer, storage, and console", async ({
     page,
 }) => {
     const requests: {

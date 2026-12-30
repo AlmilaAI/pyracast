@@ -34,12 +34,12 @@ from .proof_intake import FIRST_PROOF_NOTICE_DATE, submit_proof_request
 _ERROR = {"$ref": "#/components/schemas/Error"}
 _RECEIVED = {
     Language.TR: (
-        "Talebiniz alındı; santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını "  # noqa: RUF001 -- Turkish copy.
-        "kontrol edip iş e-posta adresinize döneceğiz."
+        "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. "  # noqa: RUF001 -- Turkish copy.
+        "Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz."  # noqa: RUF001 -- Turkish copy.
     ),
     Language.EN: (
-        "Your request has been received; we will check your authority for this plant and "
-        "whether sufficient settled data is available, then reply to your work email."
+        "We first check your authority for the plant and its settled data. "
+        "If a comparison is prepared, we send its link to your work email."
     ),
 }
 

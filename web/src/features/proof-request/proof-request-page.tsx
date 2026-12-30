@@ -9,7 +9,6 @@ import styles from "./proof-request.module.css";
 
 export function ProofRequestPage({ language }: { language: Language }) {
     const copy = proofRequestCopy[language];
-    const other: Language = language === "tr" ? "en" : "tr";
     const noticeVersion = legalCopy(language, "privacy").updated;
 
     return (
@@ -17,12 +16,10 @@ export function ProofRequestPage({ language }: { language: Language }) {
             language={language}
             page="proof-request"
             currentPath={proofRequestPath(language)}
-            languageHref={`${proofRequestPath(other)}?language=${other}`}
         >
             <main id="main-content" tabIndex={-1} className={styles.main}>
                 <a className={styles.back} href={publicPath(language, "home")}>
-                    <span aria-hidden="true">← </span>
-                    {copy.backHome}
+                    <span aria-hidden="true">←</span> {copy.backHome}
                 </a>
                 <header className={styles.header}>
                     <p className={styles.eyebrow}>{copy.eyebrow}</p>
