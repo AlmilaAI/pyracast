@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { languages } from "@/i18n/language";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
+import { blindTrialPaths, blindTrialUpdated } from "@/lib/blind-trial-metadata";
 import {
     clippingLabPath,
     clippingLabUpdated,
@@ -72,6 +73,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
             },
         })),
     );
+    const blindTrial = languages.map((language) => ({
+        url: `${siteOrigin}${blindTrialPaths[language]}`,
+        lastModified: blindTrialUpdated,
+        alternates: {
+            languages: {
+                en: `${siteOrigin}${blindTrialPaths.en}`,
+                tr: `${siteOrigin}${blindTrialPaths.tr}`,
+                "x-default": `${siteOrigin}${blindTrialPaths.en}`,
+            },
+        },
+    }));
     const market = [
         ...Object.values(marketPages).map(({ path, updated }) => ({
             url: `${siteOrigin}${path}`,
@@ -106,5 +118,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
             lastModified: timestampAlignmentUpdated,
         },
     ];
-    return [...translated, ...market, ...english, ...guides];
+    return [...translated, ...blindTrial, ...market, ...english, ...guides];
 }
