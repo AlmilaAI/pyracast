@@ -45,57 +45,6 @@ function dayLabel(tomorrow: boolean, tr: boolean) {
     return tomorrow ? (tr ? "Yarın" : "Tomorrow") : tr ? "Bugün" : "Today";
 }
 
-function physicsReadout(
-    tr: boolean,
-    tracker: boolean,
-    eq: string,
-    day: SolarDay,
-    sun: Sun,
-    minute: number,
-    dark: boolean,
-    annualGain: number,
-): string {
-    if (!day.samples.length)
-        return tr
-            ? "Güneş gün boyu ufkun altında kaldığı için üretim yok."
-            : "The sun stays below the horizon all day, so there is no output.";
-    const fixed = tr ? `30° ${eq} sabit panel` : `Panels fixed at 30° ${eq}`;
-    const hour = day.hours[Math.floor(minute / 60)]!;
-    const diff = Math.round(hour.tracker * 100) - Math.round(hour.fixed * 100);
-    if (day.total.fixed > day.total.tracker && (dark || diff < 0)) {
-        const high = Math.round(day.high);
-        return tr
-            ? `Güneşin en yüksek açısı ${high}°. Açık havada günlük toplamda ${fixed}, yılda %${annualGain} farkla takipçi önde.`
-            : `The sun peaks at ${high}°. In clear skies, fixed panels lead for the day and trackers yield about ${annualGain}% more per year.`;
-    }
-    if (dark) {
-        if (tracker)
-            return tr
-                ? "Takipçi gece yatay durur. Gündüz güneşe dönerek sabah ve akşam üretimini artırır."
-                : "Trackers lie flat at night and turn with the sun to capture more morning and evening light.";
-        return tr
-            ? `${fixed} gün boyu aynı açıda kalır. Takipçi sabah ve akşam daha çok ışık alır.`
-            : `${fixed} stay at the same angle. Trackers catch more morning and evening light.`;
-    }
-    if (sun.altitude <= 0)
-        return tr
-            ? "Güneş ufkun altında. Bu saatin üretimi gün ışığı olan bölümünden gelir."
-            : "The sun is below the horizon. This hour’s output comes from its daylit part.";
-
-    if (!diff)
-        return tr
-            ? "Bu saatte sabit panel ile takipçinin üretimi birbirine yakın."
-            : "Fixed and tracking panels produce about the same this hour.";
-    const ahead = tracker ? diff > 0 : diff < 0;
-    if (tr)
-        return tracker
-            ? `${fixed}e göre takipçi bu saatte daha ${ahead ? "fazla" : "az"} üretir.`
-            : `Takipçiye göre ${fixed} bu saatte daha ${ahead ? "fazla" : "az"} üretir.`;
-    return tracker
-        ? `Trackers produce ${ahead ? "more" : "less"} this hour than panels fixed at 30° ${eq}.`
-        : `${fixed} produce ${ahead ? "more" : "less"} this hour than trackers.`;
-}
-
 function useReading(
     tr: boolean,
     place: Place,
@@ -114,8 +63,8 @@ function useReading(
     const south = place.latitude < 0;
     const dark = isDarkHourAt(day, minute, sun);
     const totalDay = (at: number) => (at >= 720 ? tomorrow : day);
-    const shownDay = dark ? totalDay(minute) : day;
-    const shownDate = shownDay === day ? dayDate : nextIsoDay(dayDate);
+    const shownDate =
+        dark && totalDay(minute) !== day ? nextIsoDay(dayDate) : dayDate;
     const year = Number(shownDate.slice(0, 4));
     const gain = useMemo(() => annualTrackerGain(place, year), [place, year]);
 
@@ -159,16 +108,6 @@ function useReading(
         : tr
           ? "güney"
           : "south";
-    const physicsLine = physicsReadout(
-        tr,
-        tracker,
-        equatorWord,
-        shownDay,
-        sun,
-        minute,
-        dark,
-        gain,
-    );
 
     return {
         mode,
@@ -182,7 +121,7 @@ function useReading(
         wideSummary,
         narrowSummary,
         equatorWord,
-        physicsLine,
+        gain,
     } as const;
 }
 
@@ -272,7 +211,7 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
         wideSummary,
         narrowSummary,
         equatorWord,
-        physicsLine,
+        gain,
     } = useReading(
         tr,
         place,
@@ -544,14 +483,37 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                         >
                             {value ? (
                                 <>
-                                    <span data-wide="">
+                                    <span
+                                        data-wide=""
+                                        aria-hidden={gain > 0 || undefined}
+                                    >
                                         {tr
                                             ? "Yatay takipçi"
                                             : "Horizontal tracker"}
                                     </span>
-                                    <span data-narrow="">
+                                    <span
+                                        data-narrow=""
+                                        aria-hidden={gain > 0 || undefined}
+                                    >
                                         {tr ? "Takipçi" : "Tracker"}
                                     </span>
+                                    {gain > 0 && (
+                                        <>
+                                            <span
+                                                data-lead=""
+                                                aria-hidden="true"
+                                            >
+                                                {tr
+                                                    ? `yılda +%${gain}`
+                                                    : `+${gain}% a year`}
+                                            </span>
+                                            <span className={styles.sr}>
+                                                {tr
+                                                    ? `Yatay takipçi, yılda %${gain} fazla`
+                                                    : `Horizontal tracker, ${gain}% more a year`}
+                                            </span>
+                                        </>
+                                    )}
                                 </>
                             ) : (
                                 <>
@@ -564,7 +526,6 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                         </button>
                     ))}
                 </div>
-                <p data-physics-readout="">{physicsLine}</p>
             </div>
         </div>
     );
