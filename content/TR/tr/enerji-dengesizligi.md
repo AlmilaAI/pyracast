@@ -69,7 +69,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 2027 için iki resmî metin uç fiyatlarda ayrışıyor: [iki yılın farkı](#ne-degisiyor).
 
-2026'nın son iki ayında iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlar. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşırsa önce {rule:imbalance.ceilingStep@2026-12-31} artar, ek bedel sonra eklenir. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Aynı fatura dönemindeki dengesizlik alacaklarınız bu borcu karşılayabilir.
+Kasım–Aralık 2026'da iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlıyordu. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşınca önce {rule:imbalance.ceilingStep@2026-12-31} artıyor, ek bedel sonra ekleniyordu. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılıyordu: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Aynı fatura dönemindeki dengesizlik alacaklarınız bu borcu karşılayabiliyordu.
 
 {% source doc="consolidatedDuy" article="madde 109, 110/1–2 ve 111/1–2" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}

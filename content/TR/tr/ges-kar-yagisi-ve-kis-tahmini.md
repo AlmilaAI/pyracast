@@ -6,7 +6,7 @@ description: "Kış sabahı düşük GES üretiminde kar, sis, sayaç sessizliğ
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-29"
+updated: "2026-12-30"
 checked: "2026-12-29"
 sources:
   - epiasDayAheadProcess
@@ -68,7 +68,7 @@ Kış günlerinde en pahalı hatalar, saha ile masanın aynı saate farklı vars
 
 1. **GÖP kapanışı ({rule:market.dayAheadOfferClose}) öncesi:** Panellerin kapalı olup olmadığını sahadan doğrulayın. Ekipman arızasını ve şebeke kısıtını ayırın. Ertesi gün hava sıfırın üstüne çıkacaksa tüm günü körlemesine kısmayın.
 2. **KGÜP ve EAK bildirimi ({rule:plan.firstNotice}) öncesi:** Öğleden sonraki erime durumunu yeniden görün. Piyasa Yönetim Sistemi (PYS) erişiminiz yoksa KGÜP ve EAK'yi Bölgesel Yük Tevzi Merkezine (BYTM) {rule:plan.firstNoticeWithoutAccess}'a kadar verin.
-3. **Arıza, dâhilî bilgi ve şebeke kısıtı ayrımı:** Düşüş ekipman arızasından doğuyorsa işlem yapmadan önce açıklama gereğini kontrol edin. Toplayıcı portföyündeki tesisler durumu derhâl toplayıcısına bildirir; açıklamayı toplayıcı yapar. {from:dbp.reportWindow} itibarıyla arıza veya bakım değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde DBP'de açıklayın. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Eşik altındaki dâhilî bilgiler de açıklama gerektirebilir; açıklanmamış bilgiyle işlem yapmayın. Tek başına YAT talimatı arıza kaynaklı kapasite kaybı sayılmaz; bağlantıdaki üst sınırı ayrı kaydedin. Eşik ve kurallar [DBP bildirim bölümünde](/tr/rehber/kgup/#dbp) yer alır.
+3. **Arıza, dâhilî bilgi ve şebeke kısıtı ayrımı:** Düşüş ekipman arızasından doğuyorsa işlem yapmadan önce açıklama gereğini kontrol edin. Toplayıcı portföyündeki tesisler durumu derhâl toplayıcısına bildirir; açıklamayı toplayıcı yapar. Arıza veya bakım değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde DBP'de açıklayın. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Eşik altındaki dâhilî bilgiler de açıklama gerektirebilir; açıklanmamış bilgiyle işlem yapmayın. Tek başına YAT talimatı arıza kaynaklı kapasite kaybı sayılmaz; bağlantıdaki üst sınırı ayrı kaydedin. Eşik ve kurallar [DBP bildirim bölümünde](/tr/rehber/kgup/#dbp) yer alır.
 4. **Teslim gününde GİP ve son KGÜP:** Önce dâhilî bilgi kontrolünü bitirin. Ertesi sabah kar geç açılırsa ya da erken erirse gün içine dönün. Satışınızı gün içi piyasasında (GİP) teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltin. Talimat veya kısıtla erken kesinleşme yoksa KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyin.
 
 Tüm kapı saatleri [KGÜP rehberinde](/tr/rehber/kgup/) ayrıntılıdır. Ekipman kaybında izlenecek adımları [arıza aracında](/tr/hesapla/ariza/) görebilirsiniz.
@@ -118,7 +118,7 @@ Kış sabahı iki farklı maliyeti birbirine karıştırmayın. Biri satış poz
 
 Kış sabahı dış bir portalda sıfır görmek, santralin durduğunu tek başına kanıtlamaz. EPİAŞ Şeffaflık Platformundaki gerçek zamanlı üretim verisi geçicidir. Haberleşme gecikmesi nedeniyle ilk okumada sıfır görünen saatler sonradan pozitife dönebilir.
 
-14968 sayılı Kurul Kararı eki listede (sıra 66) santral bazında saatlik üretim verisi yer alır. Bu verinin 1 Ocak 2027'den itibaren teslim günü (G) yayımlanması öngörülür. Yine de bu takvim, verinin {rule:market.dayAheadOfferClose} GÖP kapısından önce eksiksiz ulaşacağını garanti etmez.
+14968 sayılı Kurul Kararı eki listede (sıra 66) santral bazında saatlik üretim verisi yer alır. Bu veri 1 Ocak 2027'den itibaren teslim günü (G) yayımlanma kapsamındadır. Yine de bu takvim, verinin {rule:market.dayAheadOfferClose} GÖP kapısından önce eksiksiz ulaşacağını garanti etmez.
 
 Kar veya sis şüphesinde dış portala değil, kendi inverter sisteminize ve saha kamerasına bakın. Trafo köşkü sayacını da kontrol edin. Santral çalışıyorken sıfır yazan saatleri ayrıca kaydedin.
 

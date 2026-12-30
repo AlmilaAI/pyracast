@@ -1,10 +1,10 @@
 ---
-title: "GES'ler için 1 Ocak 2027'de ne değişiyor?"
+title: "GES'ler için 1 Ocak 2027'de ne değişti?"
 description: "1 Ocak 2027'de güneş santralleri için değişen kurallar: DBP arıza bildirimi, para cezaları, DSG sınırı, dengesizlik formülü ve lisanssız takvimi."
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-29"
+updated: "2026-12-30"
 checked: "2026-12-28"
 sources:
   - fines2027Notice
@@ -47,7 +47,7 @@ topic:
   id: "mevzuat"
   title: "Piyasa kuralları ve takvim"
 questions:
-  - question: "1 Ocak 2027'de güneş santralleri için hangi kurallar değişiyor?"
+  - question: "1 Ocak 2027'de güneş santralleri için hangi kurallar değişti?"
     type: "2027 özeti"
   - question: "Arıza bildiriminde yeni DBP süresi ve ceza sınırı nedir?"
     type: "DBP ve cezalar"
@@ -60,13 +60,13 @@ next:
   href: "/tr/rehber/enerji-dengesizligi/"
 ---
 
-1 Ocak'ta tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeri güç değişimini {rule:dbp.reportWindow@2027-01-01} içinde yeni platformda açıklayacaksınız. Yılbaşından önce EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınızı tanımlayın, toplayıcıdaysanız arıza bildirim akışını netleştirin. Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oluyor. Dengesizlik formülünde iki resmî metin ayrışıyor; [fark](#dengesizlik-formulu) uç fiyatlı saatlerde çıkar.
+1 Ocak'tan beri tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeri güç değişimi {rule:dbp.reportWindow@2027-01-01} içinde DBP'de açıklanıyor. EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınız yoksa hemen tanımlayın. Toplayıcıdaysanız arıza bildirim akışını netleştirin. Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu. Dengesizlik formülünde iki resmî metin ayrışıyor; [fark](#dengesizlik-formulu) uç fiyatlı saatlerde çıkar.
 
 | Konu | 31 Aralık 2026'ya kadar | 1 Ocak 2027'den itibaren |
 | --- | --- | --- |
-| Arıza açıklaması | Piyasa Mesaj Sistemi | Yeni platform, {rule:dbp.reportWindow@2027-01-01} |
-| Açıklamama cezası, en çok | Yok (yükümlülük 1 Ocak 2027'de başlar) | {rule:dbp.fine.disclosure@2027-01-01} |
-| Şirkete suistimal cezası | Yok (yükümlülük 1 Ocak 2027'de başlar) | {rule:dbp.fine.abuseCompany@2027-01-01} |
+| Arıza açıklaması | Piyasa Mesaj Sistemi | DBP, {rule:dbp.reportWindow@2027-01-01} |
+| Açıklamama cezası, en çok | Yoktu (yükümlülük 1 Ocak 2027'de başladı) | {rule:dbp.fine.disclosure@2027-01-01} |
+| Şirkete suistimal cezası | Yoktu (yükümlülük 1 Ocak 2027'de başladı) | {rule:dbp.fine.abuseCompany@2027-01-01} |
 | Dengesizlikte {rule:imbalance.lowPriceThreshold@2026-12-31} taban | Var | Kesinleşmedi |
 | Tavan fiyatta {rule:imbalance.ceilingStep@2026-12-31} ek | Var | Kesinleşmedi |
 | Grup sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} |
@@ -82,7 +82,7 @@ Tesisiniz bir toplayıcıdaysa arızayı ona hemen bildirin. Portföyü adına a
 
 Örnek: 50 MW'lık lisanslı santralinizde saat 10:15'te 35 MW devreden çıktı. En geç 11:15'te açıklamanız gerekir. Meşru menfaatiniz gerektiriyorsa ve tüm şartları sağlıyorsanız açıklamayı geciktirebilirsiniz. Bilgiyi gizli tutar, ona göre işlem yapmaz, kamuyu yanıltmaz ve bilgiyi gerekçesiyle hemen EPİAŞ'a bildirirsiniz. EPİAŞ bunları EPDK'ya iletir. Geciktirme şartı kalkınca açıklamayı yine yaparsınız. Geçerli gerekçe yoksa EPİAŞ ihlali EPDK'ya raporlar ve ceza {rule:dbp.fine.disclosure@2027-01-01} üst sınırına kadar çıkar.
 
-Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasasında açığınızı kapatmaktır. Bu, dâhilî bilgi suistimalidir ve şirket için üst sınır {rule:dbp.fine.abuseCompany@2027-01-01} olur. İşlem kararına katılan gerçek kişiler de, işlemi bizzat girmeseler bile, {rule:dbp.fine.disclosure@2027-01-01} tutarına kadar ceza alabilir. İhlalden kazanç sağlanmış veya zarar doğmuşsa ceza bunun iki katından az olamaz.
+Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasasında açığınızı kapatmaktır. Bu, dâhilî bilgi suistimalidir ve şirket için üst sınır {rule:dbp.fine.abuseCompany@2027-01-01}'dir. İşlem kararına katılan gerçek kişiler de, işlemi bizzat girmeseler bile, {rule:dbp.fine.disclosure@2027-01-01} tutarına kadar ceza alabilir. İhlalden kazanç sağlanmış veya zarar doğmuşsa ceza bunun iki katından az olamaz.
 
 {% source rule="dbp.reportWindow" /%}
 {% source rule="dbp.plantThreshold" /%}
@@ -113,11 +113,11 @@ Yenilenebilir Enerji Kaynakları Destekleme Mekanizması (YEKDEM) yönetmeliğin
 {% source rule="market.priceCeiling" /%}
 {% source doc="yekdemRegulation" article="madde 23/6–7" /%}
 
-## Grup sınırı {rule:imbalance.groupLimit@2027-01-01} oluyor {% #grup-siniri %}
+## Grup sınırı {rule:imbalance.groupLimit@2027-01-01} oldu {% #grup-siniri %}
 
-Dengeden sorumlu gruptaysanız (DSG) 2026'da saatlik piyasa hacminizin {rule:imbalance.groupLimit@2026-12-31} kadarı grup içinde değerlendirilir. Bu hacim, o saatteki üretim, alış ve satışlarınızdan hesaplanır. 1 Ocak 2027'den itibaren sınır {rule:imbalance.groupLimit@2027-01-01}. Aşan kısmın tutarı bireysel dengesizliğiniz olarak hesaplanır ve grup sorumlusuna ayrıca yazılır. Kuralın ayrıntısı [DSG bölümünde](/tr/rehber/enerji-dengesizligi/#dsg-kim-tasir) anlatılır.
+Dengeden sorumlu gruptaysanız (DSG) 2026'da saatlik piyasa hacminizin {rule:imbalance.groupLimit@2026-12-31} kadarı grup içinde değerlendiriliyordu. Bu hacim, o saatteki üretim, alış ve satışlarınızdan hesaplanır. 1 Ocak 2027'den itibaren sınır {rule:imbalance.groupLimit@2027-01-01}. Aşan kısmın tutarı bireysel dengesizliğiniz olarak hesaplanır ve grup sorumlusuna ayrıca yazılır. Kuralın ayrıntısı [DSG bölümünde](/tr/rehber/enerji-dengesizligi/#dsg-kim-tasir) anlatılır.
 
-Örnek: hacminiz 50 MWh, eksiğiniz 4 MWh. PTF 2.700 TL, SMF 3.800 TL ve sistem açık. 2026'da 1,50 MWh sınırı aşar ve grup dışında hesaplanan ek maliyet 1.992 TL olur. 2027'de aşan miktar 1,55 MWh, grup dışı ek maliyet **2.058,40 TL** çıkar. Grup dışında hesaplanan maliyet saatte 66,40 TL artar. Size yansıyan fark grup sonucuna ve sözleşmenize bağlıdır.
+Örnek: hacminiz 50 MWh, eksiğiniz 4 MWh. PTF 2.700 TL, SMF 3.800 TL ve sistem açık. 2026'da 1,50 MWh sınırı aşıyordu, grup dışında hesaplanan ek maliyet 1.992 TL oluyordu. 2027'de aşan miktar 1,55 MWh, grup dışı ek maliyet **2.058,40 TL** çıkar. Grup dışında hesaplanan maliyet saatte 66,40 TL arttı. Size yansıyan fark grup sonucuna ve sözleşmenize bağlıdır.
 
 {% source doc="amendment2024" article="madde 24 (Yönetmelik 111/3-5)" /%}
 {% source rule="imbalance.groupLimit" /%}
@@ -127,13 +127,13 @@ Dengeden sorumlu gruptaysanız (DSG) 2026'da saatlik piyasa hacminizin {rule:imb
 
 Güneş için üretim planından sapma (KÜPST) toleransı iletime bağlıysanız {rule:kupst.tolerance.unlicensedTransmission}, dağıtıma bağlıysanız {rule:kupst.tolerance.unlicensedDistribution} olarak kalıyor. İletime bağlı bazı tesisler ve toplayıcıdaki birimler ayrı kurala tabidir. Tam tablo [KÜPST oranları](/tr/hesapla/kupst/#oranlar) bölümünde yer alır.
 
-23 Aralık'tan beri 5/1-ç ve 5/1-h tesislerinizin grubuna müstakil tüketim tesisi de ekleyebilirsiniz. Eklenen tesis aynı vergi numarasına ve aynı abone grubuna bağlı olmalıdır. 5/1-ç tesisindeki fazlayı başka tesise aktaramazsınız. Meskenlerde bedelli üretim sınırı yoktur. Diğer gruplarda sınır aşılınca mahsuplaşma sürer, kalan fazlaya ödeme yapılmaz.
+23 Aralık 2026'dan beri 5/1-ç ve 5/1-h tesislerinizin grubuna müstakil tüketim tesisi de ekleyebilirsiniz. Eklenen tesis aynı vergi numarasına ve aynı abone grubuna bağlı olmalıdır. 5/1-ç tesisindeki fazlayı başka tesise aktaramazsınız. Meskenlerde bedelli üretim sınırı yoktur. Diğer gruplarda sınır aşılınca mahsuplaşma sürer, kalan fazlaya ödeme yapılmaz.
 
 Tüketim yerinizde 2026 veya 2027 yıllık tüketimi {rule:consumer.eligibleLimit@2027-01-01} sınırını aşarsa 2027'de tedarikçinizi seçebilirsiniz. Faturanızın tarifesi için aşağıdaki sınırlara bakın.
 
-Konutlarda Son Kaynak Tedarik Tarifesi yıllık sınırı {rule:sktt.residentialLimit@2026-12-31} yerine {rule:sktt.residentialLimit@2027-01-01} oluyor. Çatısında GES olan evler de bu sınıra tabidir. İkili anlaşmanız yoksa sınıra ilk kez ulaştığınız ayı izleyen üçüncü ayın başında yüksek tüketim tarifesine geçersiniz. 2026 tüketiminiz de hesaba katılır. Ticarethane ve sanayide sınır {rule:sktt.otherLimit@2027-01-01} olarak kalıyor.
+Konutlarda Son Kaynak Tedarik Tarifesi yıllık sınırı {rule:sktt.residentialLimit@2026-12-31} yerine {rule:sktt.residentialLimit@2027-01-01} oldu. Çatısında GES olan evler de bu sınıra tabidir. İkili anlaşmanız yoksa sınıra ilk kez ulaştığınız ayı izleyen üçüncü ayın başında yüksek tüketim tarifesine geçersiniz. 2026 tüketiminiz de hesaba katılır. Ticarethane ve sanayide sınır {rule:sktt.otherLimit@2027-01-01} olarak kalıyor.
 
-On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyor. 28 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
+On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyordu. 28 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
 
 {% source rule="kupst.tolerance.unlicensedTransmission" /%}
 {% source rule="consumer.eligibleLimit" /%}
@@ -191,7 +191,7 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 
 ## Yapılacaklar {% #yapilacaklar %}
 
-- Piyasa katılımcısı olan lisanslı santral: EKYS'de DBP kullanıcınızı tanımlayın. Girişi [deneme ortamında](https://dahilibilgi-prp.epias.com.tr/homepage) sınayın.
+- Piyasa katılımcısı olan lisanslı santral: EKYS'de DBP kullanıcınız yoksa hemen tanımlayın. Canlı DBP erişiminizi doğrulayın.
 - Toplayıcıdaki santral: arızayı kimin, kime, kaç dakikada haber vereceğini yazılı belirleyin.
 - DSG üyesi: aşan kısmın size nasıl yansıtıldığını sözleşmenizden kontrol edin.
 - Dağıtıma bağlı, {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.

@@ -6,7 +6,7 @@ description: "KGÜP bir gün önce {rule:plan.firstNotice}'a kadar bildirilir, t
 market: TR
 language: tr
 published: "2026-12-27"
-updated: "2026-12-27"
+updated: "2026-12-30"
 checked: "2026-12-27"
 sources:
   - consolidatedDuy
@@ -51,7 +51,7 @@ GÖP (Gün Öncesi Piyasası), yarının elektriğini bugünden alıp sattığı
 
 İkili anlaşmayla satıyorsanız saatlik miktarları bir gün önce {rule:market.bilateralNoticeClose}'ye kadar iki taraf da bildirir. Miktarlar tutmazsa bildirim geçersiz olur. Pazartesi günkü miktarları cuma günü onaylatın.
 
-TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinde başlar. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
+TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinden beri yürürlükte. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
 
 24 saatlik tahmin sütununu ve örnek Excel dosyasını kendi şablonunuzda test etmek için [tahmin dosyası aracını](/tr/hesapla/tahmin-dosyasi/) açabilirsiniz.
 
@@ -79,7 +79,7 @@ DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda
 
 ## Arıza kaçta DBP'de olmalı? {% #dbp %}
 
-EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinde başlar. Arıza veya bakım kaynaklı güç değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Süre olay anında başlar: **arıza 10:15'teyse en geç 11:15.** Değişiklikleri gecikmeden güncelleyin.
+EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinden beri yürürlükte. Arıza veya bakım kaynaklı güç değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Süre olay anında başlar: **arıza 10:15'teyse en geç 11:15.** Değişiklikleri gecikmeden güncelleyin.
 
 - Henüz kamuya açıklanmamış değişim tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} veya üzerindeyse açıklama gerekir.
 - Fiyatları önemli ölçüde etkileyebilecekse daha küçük değişimi de açıklayın.

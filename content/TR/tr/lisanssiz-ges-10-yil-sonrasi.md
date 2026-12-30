@@ -6,7 +6,7 @@ description: "10 yıllık YEKDEM bitince lisanssız GES ne kazanır? LÜ-2 eksi 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-29"
+updated: "2026-12-30"
 checked: "2026-12-29"
 sources:
   - unlicensedAfterTenYearsDecree
@@ -43,7 +43,7 @@ questions:
     type: "Karşılaştırma"
     anchor: "lisansliya-gecis"
 next:
-  question: "1 Ocak 2027'de güneş santralleri için hangi kurallar değişiyor?"
+  question: "1 Ocak 2027'de güneş santralleri için hangi kurallar değişti?"
   href: "/tr/rehber/ges-2027-degisiklikleri/"
 examples:
   cap90:
