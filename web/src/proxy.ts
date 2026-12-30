@@ -25,8 +25,15 @@ import {
 import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
+import { legacyTurkishContactPath } from "@/lib/public-paths";
 
 const languageInputs = "Accept-Language, Cookie";
+
+const permanentAliases = new Map<string, string>([
+    [legacyKupstPath, kupstPath],
+    [legacyTurkishContactPath, publicPath("tr", "contact")],
+    ["/en/", "/"],
+]);
 
 function contentSecurityPolicy(nonce: string, development: boolean) {
     return [
@@ -237,14 +244,10 @@ export function proxy(request: NextRequest) {
     const policy = contentSecurityPolicy(nonce, development);
     const pathname = request.nextUrl.pathname;
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
-    if (withSlash === legacyKupstPath)
+    const aliasTarget = permanentAliases.get(withSlash);
+    if (aliasTarget)
         return NextResponse.redirect(
-            new URL(kupstPath + request.nextUrl.search, request.url),
-            308,
-        );
-    if (withSlash === "/en/")
-        return NextResponse.redirect(
-            new URL(`/${request.nextUrl.search}`, request.url),
+            new URL(`${aliasTarget}${request.nextUrl.search}`, request.url),
             308,
         );
 
@@ -340,6 +343,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
     matcher: [
-        "/((?!api/|admin(?:/|$)|static/|solar/|guides/|samples/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
+        "/((?!api/|admin(?:/|$)|static/|solar/|guides/|samples/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|\\.well-known/security\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
     ],
 };

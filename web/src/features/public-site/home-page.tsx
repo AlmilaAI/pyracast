@@ -6,7 +6,7 @@ import { eu15Path } from "@/lib/eu15-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
-import { marketPages } from "@/lib/public-metadata";
+import { marketPages, publicPath } from "@/lib/public-metadata";
 import { ContactEmail } from "@/ui/contact-email";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { plantFinderCopy } from "./plant-finder-copy";
@@ -678,6 +678,11 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                 ))}
                             </div>
                             <p className={styles.offer}>{copy.offer}</p>
+                            <p className={styles.portfolioContact}>
+                                <a href={publicPath(language, "contact")}>
+                                    {copy.portfolioContact}
+                                </a>
+                            </p>
                         </section>
                         <DecisionStrip language={language} />
                     </div>

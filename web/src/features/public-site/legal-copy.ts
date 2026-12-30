@@ -49,13 +49,14 @@ type RawLegalDocument = {
     title: string;
     intro: string;
     updated: string;
-    summaryTitle: string;
-    summary: string[];
+    summaryTitle?: string;
+    summary?: string[];
     sections: LegalSection[];
 };
 
 export type LegalContent = RawLegalDocument & {
     kind: LegalKind;
+    operator: PublicOperator;
 };
 
 // Optional public disclosures (fullAddress, phone, taxNumber, mersis, kep) stay omitted until configured.
@@ -107,12 +108,16 @@ function withOperator(text: string, operator: PublicOperator): string {
     );
 }
 
+function optionalValue(value: string | undefined): string | undefined {
+    return hasValue(value) ? value.trim() : undefined;
+}
+
 export function legalCopy(
     language: Language,
     kind: LegalKind,
     operatorOverride?: Partial<PublicOperator>,
 ): LegalContent {
-    const operator: PublicOperator = {
+    const merged: PublicOperator = {
         name: operatorDetails.name,
         address: operatorDetails.address[language],
         country: operatorDetails.country,
@@ -124,14 +129,35 @@ export function legalCopy(
         kep: operatorDetails.kep,
         ...operatorOverride,
     };
+    const fullAddress = optionalValue(merged.fullAddress);
+    const operator: PublicOperator = {
+        name: merged.name,
+        address: fullAddress ?? merged.address,
+        country: merged.country,
+        email: merged.email,
+        fullAddress,
+        phone: optionalValue(merged.phone),
+        taxNumber: optionalValue(merged.taxNumber),
+        mersis: optionalValue(merged.mersis),
+        kep: optionalValue(merged.kep),
+    };
     const document = documents[language][kind];
     return {
         kind,
+        operator,
         title: withOperator(document.title, operator),
         intro: withOperator(document.intro, operator),
         updated: document.updated,
-        summaryTitle: document.summaryTitle,
-        summary: document.summary.map((line) => withOperator(line, operator)),
+        ...(document.summaryTitle
+            ? { summaryTitle: document.summaryTitle }
+            : {}),
+        ...(document.summary
+            ? {
+                  summary: document.summary.map((line) =>
+                      withOperator(line, operator),
+                  ),
+              }
+            : {}),
         sections: document.sections.map((section) => {
             const facts = section.facts
                 ?.filter((fact) => !fact.when || hasValue(operator[fact.when]))

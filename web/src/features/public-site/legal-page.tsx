@@ -1,9 +1,10 @@
 import { homeCopy, type PublicLanguage } from "./home-copy";
+import { contactCopy } from "./contact-copy";
 import { formatDay } from "@/lib/format/time";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { ContactEmail, ContactText } from "@/ui/contact-email";
 import { ArticlePage } from "./article-page";
-import type { LegalContent, LegalTable } from "./legal-copy";
+import type { LegalContent, LegalTable, PublicOperator } from "./legal-copy";
 import styles from "./legal-page.module.css";
 
 function LegalTableView({ table }: { table: LegalTable }) {
@@ -117,9 +118,71 @@ function LegalText({
     );
 }
 
+function ContactOpening({
+    language,
+    operator,
+}: {
+    language: PublicLanguage;
+    operator: PublicOperator;
+}) {
+    const copy = contactCopy[language];
+    return (
+        <div className={styles.contactOpening}>
+            <div className={styles.contactLead}>
+                <p>
+                    {copy.leadPrefix}
+                    <strong>{operator.name}</strong> ({operator.address},{" "}
+                    {operator.country}){copy.leadSuffix}
+                </p>
+                <address className={styles.contactAddress}>
+                    <ContactEmail />
+                    {operator.phone && (
+                        <a href={`tel:${operator.phone.replace(/\s/gu, "")}`}>
+                            {operator.phone}
+                        </a>
+                    )}
+                </address>
+            </div>
+            <section className={styles.contactSection}>
+                <h2>{copy.draftsTitle}</h2>
+                <div className={styles.contactDraftGrid}>
+                    {copy.drafts.map((draft) => (
+                        <article
+                            key={draft.id}
+                            className={styles.contactDraftCard}
+                        >
+                            <h3>{draft.intent}</h3>
+                            <p>{draft.description}</p>
+                            <p className={styles.contactDraftAction}>
+                                <ContactEmail
+                                    label={draft.action}
+                                    subject={draft.subject}
+                                    body={draft.body}
+                                />
+                            </p>
+                        </article>
+                    ))}
+                </div>
+            </section>
+            <section className={styles.contactSection}>
+                <h2>{copy.practicesTitle}</h2>
+                <dl className={styles.legalFacts}>
+                    {copy.practices.map((practice) => (
+                        <div key={practice.label}>
+                            <dt>{practice.label}</dt>
+                            <dd>{practice.detail}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </section>
+        </div>
+    );
+}
+
 export function LegalPage({
     language,
     kind,
+    operator,
     title,
     intro,
     updated,
@@ -143,19 +206,26 @@ export function LegalPage({
                 </>
             }
             summary={
-                <aside
-                    className={styles.legalSummary}
-                    aria-label={summaryTitle}
-                >
-                    <h2>{summaryTitle}</h2>
-                    <ul>
-                        {summary.map((line) => (
-                            <li key={line}>
-                                <ContactText text={line} />
-                            </li>
-                        ))}
-                    </ul>
-                </aside>
+                kind === "contact" ? (
+                    <ContactOpening language={language} operator={operator} />
+                ) : (
+                    summary &&
+                    summaryTitle && (
+                        <aside
+                            className={styles.legalSummary}
+                            aria-label={summaryTitle}
+                        >
+                            <h2>{summaryTitle}</h2>
+                            <ul>
+                                {summary.map((line) => (
+                                    <li key={line}>
+                                        <ContactText text={line} />
+                                    </li>
+                                ))}
+                            </ul>
+                        </aside>
+                    )
+                )
             }
             sections={sections.map((section) => ({
                 id: section.id,

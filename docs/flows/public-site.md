@@ -24,9 +24,10 @@ the language link).
 ## How it works
 
 1. `web/src/proxy.ts` issues 308 redirects for `/en/` -> `/`, `legacyKupstPath` -> `kupstPath`,
-   and missing trailing slashes, then resolves static pages (including `/tr/hesapla/` in
-   `marketPages`), the standalone app routes, and content-backed routes (`/tr/rehber/*` and
-   `/tr/hesapla/kupst/`).
+   `legacyTurkishContactPath` (`/tr/contact/`) -> `/tr/iletisim/`, and missing trailing slashes,
+   then resolves static pages (including `/tr/hesapla/` in `marketPages`), the standalone app
+   routes, and content-backed routes (`/tr/rehber/*` and `/tr/hesapla/kupst/`). It exempts only
+   the exact static path `/.well-known/security.txt`.
 2. Content-backed guides (`content/TR/tr/<slug>.md`, `content/rules/TR/rules.json`,
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`
    through the `current` symlink in `PYRACAST_CONTENT_DIR` and combine at runtime with
@@ -57,6 +58,12 @@ the language link).
   keeps the last valid bundle in memory (or returns 503 `Retry-After: 60` on cold start).
 - **Rule verification honesty:** `checked-on.tsx` shows the earliest `readOn` across active
   register rows; quiet watcher runs never advance `readOn`, `updated` or `lastmod`.
+- **Security contact renewal:** `web/public/.well-known/security.txt` carries one fixed UTC
+  `Expires` under a year ahead; CI fails once `expires - now <= 60` days. The release coordinator
+  owns renewal and records a calendar reminder at least 75 days before expiry so a quiet CI period
+  cannot hide it. To renew: verify who reads the published `Contact` mailbox, edit `Expires` in
+  `web/public/.well-known/security.txt`, release, and recheck `https://pyracast.app/.well-known/security.txt`
+  for a direct `200` with `text/plain; charset=utf-8`.
 
 ## Check
 

@@ -630,7 +630,7 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
         writeFileSync(
             guidePath,
             kupstRaw +
-                "\n[Arıza](/tr/hesapla/ariza/)\n[EU 15m](/eu-15min/)\n[Method](/how-we-measure-forecasts/)\n[Sunrise](/solar-timestamp-alignment/)\n",
+                "\n[Arıza](/tr/hesapla/ariza/)\n[EU 15m](/eu-15min/)\n[Method](/how-we-measure-forecasts/)\n[Sunrise](/solar-timestamp-alignment/)\n[İletişim](/tr/iletisim/)\n[Eski iletişim](/tr/contact/)\n",
         );
         assert.deepEqual(buildContentBundle(root, checkDay).issues, []);
 
