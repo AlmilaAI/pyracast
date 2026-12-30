@@ -198,7 +198,7 @@ def has_settled_forecast(
     plant_id: int, known_by: datetime, *, reference_until: datetime | None = None
 ) -> bool:
     """Whether a live forecast, as last updated, rests on enough of the plant's own production,
-    or one was already emailed: a past day's forecast can be renewed, its email cannot."""
+    or one was already emailed."""
     issues = _eligible_issues(plant_id, known_by, current_basis_only=False)
     if reference_until is not None:
         issues = issues.filter(reference_at__lte=reference_until)

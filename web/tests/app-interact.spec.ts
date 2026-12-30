@@ -932,7 +932,7 @@ test("RELAY1 sheet lets viewer confirm Gördüm, keeps button mounted with aria-
                         : "pending",
                     acknowledgement_status_label: acknowledged
                         ? "Seen"
-                        : "Not seen yet",
+                        : "No one has marked this seen yet",
                 },
             }),
     );
@@ -951,6 +951,7 @@ test("RELAY1 sheet lets viewer confirm Gördüm, keeps button mounted with aria-
                 revision_acknowledged: 2,
                 acknowledged_at: "2027-01-05T07:24:00Z", // 10:24 Istanbul
                 acknowledged_by: { name: "A. Yılmaz" },
+                is_revision_author: false,
                 estimated_impact_mwh: 6.8,
             };
             await route.fulfill({ json: acknowledged });
@@ -1199,7 +1200,8 @@ test("RELAY1 prevents old revision impact/receipt leak, handles 400 incident_clo
                     incident_id: 88,
                     revision: currentRevision,
                     acknowledgement_status: "pending",
-                    acknowledgement_status_label: "Not seen yet",
+                    acknowledgement_status_label:
+                        "No one has marked this seen yet",
                 },
             });
         },

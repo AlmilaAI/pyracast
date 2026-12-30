@@ -1,0 +1,79 @@
+{
+    "calculated_on": "2099-07-01",
+    "method": "invented-v1",
+    "after_prices": true,
+    "low_price_stops": true,
+    "learned_from_settled_output": true,
+    "recorded_outages": true,
+    "weather_arrival_proven": false,
+    "yek_list_year": 2099,
+    "plants_with_public_output": 13,
+    "total": {
+        "first_day": "2099-05-31",
+        "last_day": "2099-06-30",
+        "yekdem": {
+            "plants": 5,
+            "output_wh": 1496000000,
+            "model_error_wh": 133000000,
+            "plan_error_wh": 251000000,
+            "model_error_shares": 0.228125,
+            "plan_error_shares": 0.409375,
+            "model_closer": 4
+        },
+        "other": {
+            "plants": 5,
+            "output_wh": 620000000,
+            "model_error_wh": 93000000,
+            "plan_error_wh": 155000000,
+            "model_error_shares": 0.4,
+            "plan_error_shares": 0.6,
+            "model_closer": 4
+        }
+    },
+    "months": [
+        {
+            "month": "2099-05",
+            "first_day": "2099-05-31",
+            "last_day": "2099-05-31",
+            "yekdem": {
+                "plants": 5,
+                "output_wh": 56000000,
+                "model_error_wh": 13000000,
+                "plan_error_wh": 11000000,
+                "model_error_shares": 0.65,
+                "plan_error_shares": 0.55
+            },
+            "other": {
+                "plants": 5,
+                "output_wh": 20000000,
+                "model_error_wh": 3000000,
+                "plan_error_wh": 5000000,
+                "model_error_shares": 0.4,
+                "plan_error_shares": 0.6
+            }
+        },
+        {
+            "month": "2099-06",
+            "first_day": "2099-06-01",
+            "last_day": "2099-06-30",
+            "yekdem": {
+                "plants": 5,
+                "output_wh": 1440000000,
+                "model_error_wh": 120000000,
+                "plan_error_wh": 240000000,
+                "model_error_shares": 0.2,
+                "plan_error_shares": 0.4
+            },
+            "other": {
+                "plants": 5,
+                "output_wh": 600000000,
+                "model_error_wh": 90000000,
+                "plan_error_wh": 150000000,
+                "model_error_shares": 0.4,
+                "plan_error_shares": 0.6
+            }
+        }
+    ],
+    "plant_days": 310,
+    "daylight_hours": 435
+}

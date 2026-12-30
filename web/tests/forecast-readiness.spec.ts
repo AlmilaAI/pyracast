@@ -227,8 +227,8 @@ for (const language of ["en", "tr"] as const)
                 ],
                 [
                     "production_file",
-                    "No production data yet.",
-                    "Henüz üretim verisi yok.",
+                    "No production data yet. You can upload your production file while the plant is under review.",
+                    "Henüz üretim verisi yok. İnceleme sürerken üretim dosyanızı yükleyebilirsiniz.",
                 ],
                 [
                     "production_file_received",
@@ -321,7 +321,9 @@ for (const language of ["en", "tr"] as const)
                         mount_kind: "other",
                     },
                 ],
-                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+                tr
+                    ? "Henüz üretim verisi yok. İnceleme sürerken üretim dosyanızı yükleyebilirsiniz."
+                    : "No production data yet. You can upload your production file while the plant is under review.",
             );
             await expect(page.getByText(fileLength(tr))).toHaveCount(0);
         });
@@ -632,7 +634,9 @@ for (const language of ["en", "tr"])
         });
         await show(
             [production("production_file"), review],
-            tr ? "Henüz üretim verisi yok." : "No production data yet.",
+            tr
+                ? "Henüz üretim verisi yok. İnceleme sürerken üretim dosyanızı yükleyebilirsiniz."
+                : "No production data yet. You can upload your production file while the plant is under review.",
         );
         await page.getByRole("link", { name: upload(tr) }).click();
         await expect(
@@ -1179,5 +1183,133 @@ for (const language of ["tr", "en"] as const) {
             ),
         ).toBeVisible();
         await expect(checklist).toHaveCount(0);
+    });
+
+    test(`pending plant upload link matches first-review eligibility and hides when after_approval or unavailable (${language})`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const account = await mockApi(page);
+        await page.clock.setFixedTime(new Date("2026-12-14T12:00:00Z"));
+        account.current = accountWith({ language_preference: language });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        let role: "admin" | "viewer" = "admin";
+        let readingsUnavailable = false;
+        let reasons: Record<string, unknown>[] = [];
+        let hasConfig = false;
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        status: "pending",
+                        reminder: null,
+                        plant: {
+                            ...plant,
+                            readings_unavailable: readingsUnavailable,
+                            current_configuration: hasConfig
+                                ? plant.current_configuration
+                                : null,
+                            regime: {
+                                rows: [
+                                    {
+                                        state: "current",
+                                        licence_kind: "unlicensed",
+                                        seller: "incumbent_supplier",
+                                        feeds_consumer_at_connection_point: false,
+                                        field_sources: {},
+                                    },
+                                ],
+                            },
+                            parameters: {
+                                ...plant.parameters,
+                                measurement_basis: "ac_generation",
+                                forecast_reasons: reasons,
+                            },
+                        },
+                    },
+                ]),
+            }),
+        );
+        await page.route("**/regions/*/reminders/", (route) =>
+            route.fulfill({ json: { first_email_to: "creator" } }),
+        );
+
+        const uploadLink = page.getByRole("link", { name: upload(tr) });
+
+        // 1. First-review eligible writer: shows matching copy and upload link.
+        reasons = [production("production_file", false), review];
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz üretim verisi yok. İnceleme sürerken üretim dosyanızı yükleyebilirsiniz."
+                    : "No production data yet. You can upload your production file while the plant is under review.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(uploadLink).toBeVisible();
+
+        // 2. after_approval: true on pending plant: honest after-approval wording, NO upload link.
+        reasons = [production("production_file", true), review];
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. After approval, upload a production file on the Production screen.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(uploadLink).toHaveCount(0);
+
+        // 2b. Re-review (already approved once): NO upload link.
+        hasConfig = true;
+        reasons = [production("production_file", true), review];
+        await page.goto(forecast);
+        await expect(uploadLink).toHaveCount(0);
+
+        // 3. Already received: shows waiting for approval, NO upload link.
+        hasConfig = false;
+        reasons = [production("production_file_received", false), review];
+        await page.goto(forecast);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Üretim dosyanız alındı; santral onaylanınca kaydedilecek."
+                    : "We have your production file; it is saved once the plant is approved.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(uploadLink).toHaveCount(0);
+
+        // 4. EIC-only: NO upload link.
+        reasons = [production("market_code", false), review];
+        await page.goto(forecast);
+        await expect(uploadLink).toHaveCount(0);
+
+        // 5. Viewer: NO upload link.
+        role = "viewer";
+        reasons = [production("production_file", false), review];
+        await page.goto(forecast);
+        await expect(uploadLink).toHaveCount(0);
+
+        // 6. Readings unavailable: NO upload link.
+        role = "admin";
+        readingsUnavailable = true;
+        reasons = [production("production_file", false), review];
+        await page.goto(forecast);
+        await expect(uploadLink).toHaveCount(0);
     });
 }

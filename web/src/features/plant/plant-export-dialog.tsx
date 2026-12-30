@@ -13,8 +13,8 @@ import { displayMessage } from "@/lib/api/errors";
 import { plantDay, shiftDay } from "@/lib/format/time";
 import { exportStem } from "@/lib/identity";
 import { downloadServerWorkbook } from "@/lib/server-export";
+import { DateField } from "@/ui/date-field";
 import { useExportPlant } from "@/ui/export-plant";
-import { ControlField } from "@/ui/form";
 import { RadioGroup } from "@/ui/radio-group";
 import {
     EARLIEST_EXPORT_DATE,
@@ -154,56 +154,33 @@ export function PlantExportDialog({
                 />
                 {preset === "custom" && (
                     <div className={styles.dates}>
-                        <ControlField label={t("startDate")}>
-                            <input
-                                type="date"
-                                ref={startInput}
+                        {(["start", "end"] as const).map((key) => (
+                            <DateField
+                                key={key}
+                                id={`${id}-${key}`}
+                                label={t(
+                                    key === "start" ? "startDate" : "endDate",
+                                )}
+                                ref={key === "start" ? startInput : endInput}
                                 required
                                 min={EARLIEST_EXPORT_DATE}
                                 max={maxDate}
-                                value={custom.start}
-                                aria-invalid={
-                                    problem?.field === "start" || undefined
-                                }
-                                aria-describedby={
-                                    problem?.field === "start"
+                                value={custom[key]}
+                                invalid={problem?.field === key}
+                                describedBy={
+                                    problem?.field === key
                                         ? `${id}-error`
                                         : undefined
                                 }
                                 onChange={(event) => {
                                     setCustom({
                                         ...custom,
-                                        start: event.target.value,
+                                        [key]: event.target.value,
                                     });
                                     setProblem(undefined);
                                 }}
                             />
-                        </ControlField>
-                        <ControlField label={t("endDate")}>
-                            <input
-                                type="date"
-                                ref={endInput}
-                                required
-                                min={EARLIEST_EXPORT_DATE}
-                                max={maxDate}
-                                value={custom.end}
-                                aria-invalid={
-                                    problem?.field === "end" || undefined
-                                }
-                                aria-describedby={
-                                    problem?.field === "end"
-                                        ? `${id}-error`
-                                        : undefined
-                                }
-                                onChange={(event) => {
-                                    setCustom({
-                                        ...custom,
-                                        end: event.target.value,
-                                    });
-                                    setProblem(undefined);
-                                }}
-                            />
-                        </ControlField>
+                        ))}
                     </div>
                 )}
                 {problem && (

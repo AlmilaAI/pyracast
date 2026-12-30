@@ -26,6 +26,7 @@ import {
     useSubmissionGuard,
     type Submission,
 } from "@/lib/leave-guard";
+import { useDateEcho } from "./date-echo";
 import { useAnnounce } from "./live-region";
 import { Notice } from "./ui";
 import { useCanManageWorkspace } from "./workspace-access";
@@ -232,6 +233,7 @@ export function Field({
     warningHint,
     feedback,
     onChange,
+    ref,
     ...input
 }: {
     label: string;
@@ -268,14 +270,38 @@ export function Field({
     onPaste?: ClipboardEventHandler<HTMLInputElement>;
     ref?: Ref<HTMLInputElement>;
 }) {
+    const isDate = type === "date" || type === "datetime-local";
+    const uncontrolled = isDate && input.value === undefined;
+    const defaultText =
+        typeof input.defaultValue === "string" ? input.defaultValue : "";
+    const [raw, setRaw] = useState(defaultText);
+    const dateEcho = useDateEcho(isDate ? (input.value ?? raw) : undefined);
     const control = useControl(name, hint, feedback);
+    const dateEchoId = dateEcho ? `${control.id}-date` : undefined;
+    const bindRef = (node: HTMLInputElement | null) => {
+        if (typeof ref === "function") ref(node);
+        else if (ref) ref.current = node;
+        const form = node?.form;
+        if (!form) return;
+        const onReset = () => setRaw(defaultText);
+        form.addEventListener("reset", onReset);
+        return () => form.removeEventListener("reset", onReset);
+    };
     const inputEl = (
         <input
             {...input}
             {...control.props}
+            ref={uncontrolled ? bindRef : ref}
+            aria-describedby={describedBy(
+                control.props["aria-describedby"],
+                dateEchoId,
+            )}
             type={type}
             required={required}
-            onChange={onChange}
+            onChange={(event) => {
+                if (uncontrolled) setRaw(event.currentTarget.value);
+                onChange?.(event);
+            }}
         />
     );
     return (
@@ -288,6 +314,11 @@ export function Field({
                 </div>
             ) : (
                 inputEl
+            )}
+            {dateEcho && (
+                <span className="field-hint field-date-echo" id={dateEchoId}>
+                    {dateEcho}
+                </span>
             )}
             <Messages
                 id={control.id}

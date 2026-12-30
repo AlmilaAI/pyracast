@@ -2,6 +2,7 @@
 import { PriceSources } from "@/features/public-site/price-sources";
 import { priceMessage } from "@/lib/content/price-message";
 
+import { deviationPath } from "@/lib/deviation-metadata";
 import { decimal, percent } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
 import {
@@ -38,14 +39,7 @@ import {
     type View,
 } from "./model";
 import { Scene } from "./scene";
-import {
-    amountOf,
-    lineOf,
-    lira,
-    noticesOf,
-    paymentOf,
-    summaryOf,
-} from "./texts";
+import { amountOf, lineOf, noticesOf, paymentOf, summaryOf } from "./texts";
 import styles from "./page.module.css";
 
 export type StageProps = {
@@ -56,22 +50,6 @@ export type StageProps = {
     period: string;
     kgupPath?: string;
 };
-
-function yearComparison({ yearDelta, is2027, settlement }: View) {
-    if (!yearDelta)
-        return is2027
-            ? "2026 ile aynı tutar"
-            : "2027'de de aynı tutar (kesinleşmedi)";
-    const amount = lira(Math.abs(yearDelta));
-    if (settlement.inGroup) {
-        const change = yearDelta > 0 ? "artar" : "azalır";
-        return `${is2027 ? "" : "2027 (kesinleşmedi) · "}Grup dışında hesaplanan maliyet ${amount} ${change}. Payınızı sözleşmeniz belirler.`;
-    }
-    const difference = `${amount} daha ${yearDelta > 0 ? "fazla" : "az"} ödersiniz`;
-    return is2027
-        ? `2026'ya göre ${difference}`
-        : `2027'de ${difference} (kesinleşmedi)`;
-}
 
 export function Stage(props: StageProps) {
     const { view, act, opened } = useCase();
@@ -105,29 +83,6 @@ export function Stage(props: StageProps) {
                     selected={view.shown}
                     onSelect={(day) => act({ type: "ready", day })}
                 />
-                {view.showYears && (
-                    <div className={styles.yearRow}>
-                        <div role="group" aria-label="Mevzuat yılı">
-                            {([2026, 2027] as const).map((year) => (
-                                <button
-                                    key={year}
-                                    type="button"
-                                    aria-pressed={
-                                        (year === 2027) === view.is2027
-                                    }
-                                    onClick={() =>
-                                        act({ type: "ruleYear", year })
-                                    }
-                                >
-                                    {year}
-                                </button>
-                            ))}
-                        </div>
-                        <span data-diff={view.yearDelta ? "" : undefined}>
-                            {view.yearDelta !== null && yearComparison(view)}
-                        </span>
-                    </div>
-                )}
                 {view.hasOwn && (
                     <CaseChips
                         label="Sizin değerleriniz"
@@ -151,6 +106,7 @@ export function Stage(props: StageProps) {
             </div>
             <ResultStrip result="tutar" until="nasil-hesaplanir">
                 <span>{view.label}</span>
+                {view.unconfirmed.hour && <span>kesinleşmedi</span>}
                 {view.seller && (
                     <strong data-look="loss" className={styles.key}>
                         {amountOf(view.loss)}
@@ -160,6 +116,9 @@ export function Stage(props: StageProps) {
                     {amountOf(view.cost)}
                 </strong>
             </ResultStrip>
+            <a href={deviationPath.tr}>
+                Günlük ve aylık sapma maliyetini hesapla →
+            </a>
         </form>
     );
 }
@@ -238,6 +197,7 @@ function Ask(props: StageProps) {
                 />{" "}
                 MWh ürettiniz.
             </p>
+            <RuleDays />
             <div className={styles.bill} data-stale={view.stale} id="tutar">
                 {seller && (
                     <div data-look="loss">
@@ -245,6 +205,7 @@ function Ask(props: StageProps) {
                             {settlement.inGroup
                                 ? "Dengesizlik (grup sınırı dışı)"
                                 : "Enerji dengesizliği"}
+                            {view.other && " · eşikli"}
                         </span>
                         <output aria-label="Dengesizlik">
                             {amountOf(loss)}
@@ -264,6 +225,7 @@ function Ask(props: StageProps) {
                     </div>
                 )}
             </div>
+            <Texts />
             {notices.length > 0 && (
                 <div className={styles.note}>
                     {notices.map((notice) => (
@@ -293,6 +255,83 @@ function Ask(props: StageProps) {
                 </details>
             )}
         </div>
+    );
+}
+
+// Which day's rules price the hour; the prices stay when it changes.
+function RuleDays() {
+    const { view, act } = useCase();
+    const enabled = useClientEnabled();
+    return (
+        <div className={styles.rules}>
+            <p id="kural-gunu">Kurallar: {formatDay("tr", view.ruleDate)}</p>
+            <div role="group" aria-labelledby="kural-gunu">
+                {view.choices.map((choice) => (
+                    <button
+                        key={choice.year}
+                        type="button"
+                        disabled={!enabled}
+                        aria-pressed={choice.pressed}
+                        onClick={() =>
+                            act({ type: "rules", year: choice.year })
+                        }
+                    >
+                        <strong>{choice.year}</strong>{" "}
+                        <span>
+                            {choice.differs && "eşikli "}
+                            {amountOf(choice.amount)}
+                        </span>
+                        {choice.differs && (
+                            <>
+                                {" "}
+                                <span>
+                                    eşiksiz {amountOf(choice.otherAmount)}
+                                </span>{" "}
+                                <span>kesinleşmedi</span>
+                            </>
+                        )}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+// The plain 2027 formula has no register row of its own: [IMB27] in docs/MARKET.md.
+const plainText =
+    "https://www.resmigazete.gov.tr/eskiler/2025/01/20250121-3.htm";
+
+// Both official readings, while they disagree on this hour's money.
+function Texts() {
+    const { view } = useCase();
+    const { other, rules, loss, total, stale, settlement } = view;
+    if (!other || stale) return null;
+    const rows = [
+        { name: "Eşikli", href: rules.formula.source.url, loss, total },
+        { name: "Eşiksiz", href: plainText, ...other },
+    ];
+    return (
+        <table className={styles.texts}>
+            <caption>İki resmî metin · kesinleşmedi</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Metin</th>
+                    <th scope="col">Dengesizlik</th>
+                    {!settlement.inGroup && <th scope="col">Toplam</th>}
+                </tr>
+            </thead>
+            <tbody>
+                {rows.map((row) => (
+                    <tr key={row.name}>
+                        <th scope="row">
+                            <a href={row.href}>{row.name}</a>
+                        </th>
+                        <td>{amountOf(row.loss)}</td>
+                        {!settlement.inGroup && <td>{amountOf(row.total)}</td>}
+                    </tr>
+                ))}
+            </tbody>
+        </table>
     );
 }
 
@@ -351,9 +390,15 @@ function Settings({ days, source, period }: StageProps) {
     const { book, view, act } = useCase();
     const { plant, seller, day, priced, equal, needsDirection, read, stale } =
         view;
+    const { ruleDate } = view;
     const { kind, faults, inGroup } = plant;
-    const threshold = ruleOn(book, "kupst.manyFaults", day);
-    const highFaultRate = kupstRules(book, "licensed", true, day)?.coefficient;
+    const threshold = ruleOn(book, "kupst.manyFaults", ruleDate);
+    const highFaultRate = kupstRules(
+        book,
+        "licensed",
+        true,
+        ruleDate,
+    )?.coefficient;
     const setPlant = (patch: Partial<Plant>) =>
         act({ type: "plant", plant: { ...plant, ...patch } });
     const problemOf = (day: string) =>

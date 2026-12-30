@@ -4,11 +4,11 @@
         "/": 647000,
         "/tr": 647000,
         "/app": 678228,
-        "/app/w/[tenantId]": 736500,
+        "/app/w/[tenantId]": 759638,
         "/app/w/[tenantId]/inbox": 731543,
         "/app/w/[tenantId]/members": 705217,
         "/app/w/[tenantId]/trash": 700299,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 773500
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 791599
     },
     "onDemand": {
         "PendingPlantSummary": 7854,
@@ -39,17 +39,22 @@
         "ZeroPriceLine": 753,
         "LastMailNotice": 725,
         "OldProductionRecordNotice": 784,
-        "workbookBlob": 89732,
+        "workbookBlob": 55500,
+        "strFromU8": 24000,
+        "excelGrid": 57561,
+        "marketHours": 4300,
         "copyState": 7452,
-        "english": 108700,
-        "turkish": 115050,
+        "english": 120498,
+        "turkish": 127358,
         "CityPicker": 2635
     },
-    "otherOnDemand": 161000,
+    "otherOnDemand": 157000,
     "instruments": {
         "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
         "routes": [
             "/tr/hesapla",
+            "/tr/hesapla/sapma-maliyeti",
+            "/deviation-cost",
             "/tr/hesapla/ariza",
             "/tr/hesapla/kupst",
             "/tr/hesapla/oz-tuketim",

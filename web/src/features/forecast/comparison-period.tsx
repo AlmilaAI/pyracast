@@ -7,7 +7,8 @@ import {
     type RefObject,
     type SubmitEvent,
 } from "react";
-import { ControlField, Select } from "@/ui/form";
+import { DateField } from "@/ui/date-field";
+import { Select } from "@/ui/form";
 import { shiftDay, shiftYear } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 
@@ -255,43 +256,34 @@ export function ComparisonPeriod({
                         noValidate
                     >
                         {(["start", "end"] as const).map((field) => (
-                            <ControlField
+                            <DateField
                                 key={field}
+                                id={`${fieldsId}-${field}`}
                                 label={t(
                                     field === "start"
                                         ? "start_date"
                                         : "end_date",
                                 )}
-                            >
-                                <input
-                                    type="date"
-                                    ref={
-                                        field === "start"
-                                            ? startInput
-                                            : endInput
-                                    }
-                                    required
-                                    value={values[field]}
-                                    max={latest}
-                                    aria-invalid={
-                                        problem?.field === field || undefined
-                                    }
-                                    aria-describedby={
-                                        problem?.field === field
-                                            ? `${fieldsId}-error`
-                                            : `${fieldsId}-limit`
-                                    }
-                                    onChange={(event) =>
-                                        setDraft({
-                                            key,
-                                            period: {
-                                                ...values,
-                                                [field]: event.target.value,
-                                            },
-                                        })
-                                    }
-                                />
-                            </ControlField>
+                                ref={field === "start" ? startInput : endInput}
+                                required
+                                value={values[field]}
+                                max={latest}
+                                invalid={problem?.field === field}
+                                describedBy={
+                                    problem?.field === field
+                                        ? `${fieldsId}-error`
+                                        : `${fieldsId}-limit`
+                                }
+                                onChange={(event) =>
+                                    setDraft({
+                                        key,
+                                        period: {
+                                            ...values,
+                                            [field]: event.target.value,
+                                        },
+                                    })
+                                }
+                            />
                         ))}
                         <div className="button-group">
                             <button className="button" type="submit">

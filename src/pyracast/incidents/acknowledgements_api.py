@@ -19,6 +19,7 @@ from pyracast.incidents.acknowledgements import (
     acknowledgement_status_for,
     history_entries,
     incident_acknowledgement_history,
+    is_revision_author,
     outage_acknowledgement_summaries,
     workspace_outage_acknowledgements,
 )
@@ -43,6 +44,7 @@ class IncidentAcknowledgementOutput(serializers.Serializer[dict[str, Any]]):
     revision_acknowledged = serializers.IntegerField()
     acknowledged_at = serializers.DateTimeField()
     acknowledged_by = AcknowledgedByOutput()
+    is_revision_author = serializers.BooleanField()
     estimated_impact_mwh = serializers.FloatField(allow_null=True)
 
 
@@ -114,6 +116,7 @@ def _serialize_ack(ack: IncidentAcknowledgement) -> dict[str, Any]:
         "revision_acknowledged": ack.revision.revision,
         "acknowledged_at": ack.acknowledged_at,
         "acknowledged_by": {"name": shown_actor(ack.acknowledged_by)},
+        "is_revision_author": is_revision_author(ack),
         "estimated_impact_mwh": ack.estimated_impact_mwh,
     }
 

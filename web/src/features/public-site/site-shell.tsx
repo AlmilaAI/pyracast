@@ -1,5 +1,7 @@
+import { deviationPath } from "@/lib/deviation-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import { eu15Path } from "@/lib/eu15-metadata";
+import { kgupAccuracyPath } from "@/lib/kgup-accuracy-metadata";
 import {
     hasTurkishMethodologyGuide,
     methodologyPath,
@@ -37,21 +39,39 @@ document.addEventListener("keydown",(e)=>{if(e.key==="Escape"&&m.open)close(true
 
 const translatedPages = new Set<string>(publicPages);
 
+// Translated pages that ship outside publicPages.
+const pairedPaths = {
+    "proof-request": proofRequestPath,
+    "kgup-accuracy": kgupAccuracyPath,
+} as const;
+type PairedPage = keyof typeof pairedPaths;
+type ShellPage = PublicPage | PairedPage | "guide" | "notFound";
+
+function isPairedPage(page: ShellPage): page is PairedPage {
+    return page in pairedPaths;
+}
+
 function languageSwitch(
     language: PublicLanguage,
-    page: PublicPage | "guide" | "notFound" | "proof-request",
+    page: ShellPage,
     currentPath: string | undefined,
     languageHref: string | undefined,
     hasTrMethod: boolean,
 ): { href: string; label: string; target: PublicLanguage } {
     const target: PublicLanguage = language === "en" ? "tr" : "en";
-    if (page === "proof-request") {
+    if (isPairedPage(page)) {
         return {
-            href: `${proofRequestPath(target)}?language=${target}`,
+            href: `${pairedPaths[page](target)}?language=${target}`,
             label: target === "tr" ? "Türkçe" : "English",
             target,
         };
     }
+    if (currentPath === deviationPath[language])
+        return {
+            href: deviationPath[language] + "?language=" + target,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
     if (currentPath === methodologyPath && hasTrMethod) {
         return {
             href: `${methodologyPath}?language=tr`,
@@ -97,7 +117,7 @@ export async function SiteShell({
     children,
 }: {
     language: PublicLanguage;
-    page?: PublicPage | "guide" | "notFound" | "proof-request";
+    page?: ShellPage;
     currentPath?: string;
     languageHref?: string;
     adaptiveSurface?: boolean;
@@ -117,7 +137,7 @@ export async function SiteShell({
     const home = publicPath(language, "home");
     const activePath =
         currentPath ??
-        (page !== "guide" && page !== "notFound" && page !== "proof-request"
+        (page !== "guide" && page !== "notFound" && !isPairedPage(page)
             ? publicPath(language, page)
             : undefined);
     const currentFor = (href: string) =>

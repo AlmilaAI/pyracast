@@ -82,6 +82,13 @@
     .datePicker :global(.archive-date-nav > button) {
         display: none;
     }
+    /* The field fills the calendar button; the heading of the day names the date. */
+    .datePicker :global(.archive-date-nav .field) {
+        position: static;
+    }
+    .datePicker :global(.field-date-echo) {
+        display: none;
+    }
     .datePicker :global(.archive-date-nav input[type="date"]) {
         position: absolute;
         inset: 0;
