@@ -113,7 +113,7 @@ export function Stage(props: StageProps) {
                 </div>
                 <p className={shared.line}>{lineOf(view)}</p>
             </div>
-            <div className={styles.more}>
+            <div>
                 <OwnDay key={opened} />
                 {view.priced && !view.stale && (
                     <Share
@@ -122,14 +122,14 @@ export function Stage(props: StageProps) {
                         summary={summaryOf(view)}
                     />
                 )}
+                <a className={shared.next} href={deviationPath.tr}>
+                    Günlük ve aylık sapma maliyetini hesapla →
+                </a>
             </div>
             <ResultStrip result="tutar" until="oranlar">
                 <span>{view.label}</span>
                 <strong>{view.priced ? money(view.charge.amount) : "—"}</strong>
             </ResultStrip>
-            <a href={deviationPath.tr}>
-                Günlük ve aylık sapma maliyetini hesapla →
-            </a>
         </form>
     );
 }
@@ -265,7 +265,7 @@ function Ask(props: StageProps) {
             </p>
             {view.canOpenImbalance && view.direction && (
                 <a
-                    className={styles.heroImbalance}
+                    className={shared.next}
                     href={imbalancePath + caseFragment(imbalanceFields(view))}
                 >
                     Bu saatin dengesizliğini hesapla →
