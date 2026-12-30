@@ -176,7 +176,7 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
     let pricingCase: ImbalancePricingCase;
     let base: Decimal;
     let unit: Decimal;
-    let epiasDirection: "takes" | "pays" | "none";
+    let epiasDirection: "takes" | "pays";
 
     if (kind === "negative") {
         const highest = ptf.gt(smf) ? ptf : smf;
@@ -201,7 +201,7 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
             base = highest;
         }
         unit = base.times(new Decimal(1).plus(rules.k.value));
-        epiasDirection = billed.gt(0) ? "takes" : "none";
+        epiasDirection = "takes";
     } else {
         const lowest = ptf.lt(smf) ? ptf : smf;
         // DUY art. 110(1): strict inequality min(NPTF, SMF_P) < V triggers the low-price surplus debt.
@@ -213,12 +213,12 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
             pricingCase = "positiveLowPrice";
             base = new Decimal(rules.lowPriceBase.value);
             unit = base.times(new Decimal(1).plus(rules.l.value));
-            epiasDirection = billed.gt(0) ? "takes" : "none";
+            epiasDirection = "takes";
         } else {
             pricingCase = "positiveStandard";
             base = lowest;
             unit = base.times(new Decimal(1).minus(rules.l.value));
-            epiasDirection = billed.gt(0) ? "pays" : "none";
+            epiasDirection = "pays";
         }
     }
 
@@ -242,38 +242,21 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
     };
 }
 
+type Numbers<T> = { [K in keyof T]: T[K] extends Decimal ? number : T[K] };
+
+const inNumbers = <T extends object>(record: T) =>
+    Object.fromEntries(
+        Object.entries(record).map(([key, value]) => [
+            key,
+            value instanceof Decimal ? value.toNumber() : value,
+        ]),
+    ) as Numbers<T>;
+
 export function imbalanceOfHour(
     hour: ImbalanceHour,
     rules: ImbalanceRules,
 ): ImbalanceSettlement | Unpriced {
-    const result = imbalanceDecimals(hour, rules);
-    const quantities: Quantities = {
-        ...hour,
-        imbalanceMwh: result.imbalanceMwh.toNumber(),
-        absImbalanceMwh: result.absImbalanceMwh.toNumber(),
-        kind: result.kind,
-        marketVolumeMwh: result.marketVolumeMwh.toNumber(),
-        groupLimitMwh: result.groupLimitMwh.toNumber(),
-        inGroupMwh: result.inGroupMwh.toNumber(),
-        billedMwh: result.billedMwh.toNumber(),
-    };
-    if (result.netLoss === null) {
-        return {
-            ...quantities,
-            pricingCase: result.pricingCase,
-            netLoss: null,
-        };
-    }
-    return {
-        ...quantities,
-        pricingCase: result.pricingCase,
-        basePrice: result.basePrice.toNumber(),
-        unitPrice: result.unitPrice.toNumber(),
-        epiasDirection: result.epiasDirection,
-        epiasAmount: result.epiasAmount.toNumber(),
-        dayAheadAmount: result.dayAheadAmount.toNumber(),
-        netLoss: result.netLoss.toNumber(),
-    };
+    return { ...hour, ...inNumbers(imbalanceDecimals(hour, rules)) };
 }
 
 export const defaultImbalanceHour: ImbalanceHour = {
