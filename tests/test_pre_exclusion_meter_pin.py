@@ -1,9 +1,8 @@
 import json
 from collections.abc import Iterator
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from io import StringIO
 from typing import Any
-from uuid import uuid4
 
 import pytest
 from django.conf import LazySettings
@@ -13,10 +12,6 @@ from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasSnapshot,
     MeterEdition,
-    MeterPublication,
-    MeterReceipt,
-    MeterReceiptOutcome,
-    MeterRequest,
 )
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -43,7 +38,7 @@ from tests.support.forecast_replay import (
     without_reconcile_time_budget,
 )
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT, TRACKING_ARRAYS
-from tests.support.provisional_measurements import acquisition
+from tests.support.provisional_measurements import published_acquisition
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
@@ -65,77 +60,6 @@ def _run_replay_json(rp: ReplayPlant, day: date, records_known_at: datetime) -> 
         stdout=out,
     )
     return dict(json.loads(out.getvalue()))
-
-
-def _create_published_meter(
-    rp: ReplayPlant, day: date, acquired_at: datetime, *, value: str = "20"
-) -> EpiasSnapshot:
-    day_start, day_end = local_day_bounds(day, ZONE)
-    readings = [
-        {
-            "provider_timestamp": (day_start + idx * HOUR).isoformat(),
-            "period_start": (day_start + idx * HOUR).isoformat(),
-            "period_end": (day_start + (idx + 1) * HOUR).isoformat(),
-            "total_mwh": value,
-            "sun_mwh": value,
-        }
-        for idx in range(24)
-    ]
-    digest = uuid4().hex + uuid4().hex
-    edition = MeterEdition.objects.create(
-        provider="epias",
-        product="realtime_generation",
-        market_zone="TR",
-        provider_identifier="2",
-        normalization_contract="epias_v1",
-        period_start=day_start.astimezone(UTC),
-        period_end=day_end.astimezone(UTC),
-        wire_start_day=day,
-        wire_end_day=day,
-        edition_key=f"content:{digest}",
-        content_sha256=digest,
-        readings=readings,
-        raw_items=[],
-        expected_hours=24,
-        reported_hours=24,
-        period_complete=True,
-        day_completeness={day.isoformat(): {"complete": True, "reported_hours": 24}},
-        first_acquired_at=acquired_at,
-    )
-    req = MeterRequest.objects.create(
-        request_uuid=uuid4(),
-        provider="epias",
-        product="realtime_generation",
-        market_zone="TR",
-        provider_identifier="2",
-        normalization_contract="epias_v1",
-        period_start=day_start.astimezone(UTC),
-        period_end=day_end.astimezone(UTC),
-        wire_start_day=day,
-        wire_end_day=day,
-        endpoint="https://seffaflik.epias.com.tr/electricity-service/v1/generation/data/realtime-generation",
-        requested_at=acquired_at,
-    )
-    receipt = MeterReceipt.objects.create(
-        request=req,
-        outcome=MeterReceiptOutcome.ADMITTED,
-        acquired_at=acquired_at,
-        recorded_at=acquired_at,
-        http_status=200,
-        edition=edition,
-    )
-    pub = MeterPublication.objects.create(
-        edition=edition, receipt=receipt, available_at=acquired_at
-    )
-    return acquisition(
-        (rp.configuration, rp.connection),
-        "realtime_generation",
-        day=day,
-        values=[value] * 24,
-        collected_at=acquired_at,
-        available_at=acquired_at,
-        meter_publication=pub,
-    )
 
 
 def test_net_export_issue_without_publications_restores_cancelled_full_stop_hours(
@@ -179,7 +103,7 @@ def test_net_export_issue_with_publications_restores_cancelled_full_stop_hours(
     rp.register()
     acquired_at = LIVE_SLOT - timedelta(hours=2)
     for day in HISTORY_DAYS:
-        _create_published_meter(rp, day, acquired_at, value="20")
+        published_acquisition((rp.configuration, rp.connection), day, acquired_at, value="20")
     stop_day = HISTORY_DAYS[-1]
     start, end = local_day_bounds(stop_day, rp.system.region.timezone)
     stop = rp.outage(start, end, recorded_at=LIVE_SLOT - timedelta(hours=1))
@@ -364,7 +288,9 @@ def test_replay_keeps_recorded_withdrawal_presence(
     rp.register()
     pins: list[int] = []
     if with_snapshot:
-        snap = _create_published_meter(rp, HISTORY_DAYS[0], LIVE_SLOT - 2 * HOUR)
+        snap = published_acquisition(
+            (rp.configuration, rp.connection), HISTORY_DAYS[0], LIVE_SLOT - 2 * HOUR
+        )
         if withdrawals == "pinned":
             edition = MeterEdition.objects.get()
             notice = withdraw_meter_edition(

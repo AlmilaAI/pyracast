@@ -9,14 +9,11 @@ import shared from "../stage.module.css";
 import { useCase } from "./case";
 import { amountOf, baseOf, lira } from "./texts";
 
-// The ruler shows one side; its amount is named only where the two texts disagree on it.
+// The ruler shows one side, so the word follows that side's amount.
 function TextNote({ short, amount }: { short: boolean; amount: boolean }) {
     const { unconfirmed } = useCase().view;
     return (
-        amount &&
-        unconfirmed[short ? "short" : "long"] && (
-            <p>Eşikli metin · kesinleşmedi</p>
-        )
+        amount && unconfirmed[short ? "short" : "long"] && <p>Kesinleşmedi</p>
     );
 }
 

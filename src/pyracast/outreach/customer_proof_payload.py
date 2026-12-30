@@ -116,7 +116,6 @@ _ALLOWED_UNPRICED_REASONS: tuple[str, ...] = (
     "curtailed",
     "grid_outage",
     "missing_direction",
-    "ambiguous_ceiling",
     "price_out_of_range",
     "missing_price",
     "quarter_hour",
@@ -182,6 +181,7 @@ class CustomerCostScenarioPayload(TypedDict):
     imbalance_tl: str
     kupst_tl: str
     total_tl: str
+    imbalance_open: bool
 
 
 class CustomerProofCostsPayload(TypedDict):
@@ -195,7 +195,6 @@ class CustomerProofCostsPayload(TypedDict):
     plan: CustomerCostScenarioPayload | None
     forecast_minus_plan_tl: str | None
     any_rate_not_final: bool
-    non_final_year: int | None
     quarter_hour_unsupported: bool
     has_fixed_support: bool
     basis: str | None
@@ -549,6 +548,7 @@ def _validate_cost_scenario(
         "imbalance_tl": format_decimal(imb, TWO_DECIMALS),
         "kupst_tl": format_decimal(kupst, TWO_DECIMALS),
         "total_tl": format_decimal(total, TWO_DECIMALS),
+        "imbalance_open": _require_exact_bool(totals.imbalance_open, f"{field}.imbalance_open"),
     }
 
 
@@ -590,15 +590,6 @@ def _customer_costs_dict(
     plan_payload = _validate_cost_scenario(costs.plan, "costs.plan")
     diff_tl = _optional_finite_decimal(costs.delta_tl, "costs.delta_tl")
 
-    year: int | None = None
-    if costs.non_final_year is not None:
-        year = _require_exact_int(
-            costs.non_final_year,
-            "costs.non_final_year",
-            minimum=first_day.year,
-            maximum=last_day.year,
-        )
-
     is_partial = 0 < priced_hours < total_paired
     unpriced_reasons = _allowlisted_reasons(
         costs.unpriced_by_reason,
@@ -618,7 +609,6 @@ def _customer_costs_dict(
         "plan": plan_payload,
         "forecast_minus_plan_tl": format_optional_decimal(diff_tl, TWO_DECIMALS),
         "any_rate_not_final": any_rate_not_final,
-        "non_final_year": year,
         "quarter_hour_unsupported": quarter_hour,
         "has_fixed_support": has_fixed_support,
         "basis": COST_BASIS_TEXT if has_scenarios else None,
@@ -626,7 +616,7 @@ def _customer_costs_dict(
         "partial_note": partial_cost_note(priced_hours) if is_partial else None,
         "unavailable_note": None if has_scenarios else COST_UNAVAILABLE_NOTE,
         "fixed_support_note": FIXED_SUPPORT_COST_NOTE if has_fixed_support else None,
-        "non_final_note": non_final_rate_note(year) if any_rate_not_final else None,
+        "non_final_note": non_final_rate_note() if any_rate_not_final else None,
     }
 
 

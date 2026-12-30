@@ -39,6 +39,7 @@ from pyracast.metering.models import EpiasSourceKind
 from pyracast.plants.capacity import Row as CapacityRow
 from pyracast.plants.capacity import StorageSpec
 from pyracast.plants.error_cost_month import (
+    CostPair,
     ErrorCostDayRates,
     MarketHourPrice,
     _classify_hour,
@@ -718,14 +719,14 @@ def test_tenancy_viewer_access_and_ineligible_plants(series_reads: SeriesReads) 
 
 @pytest.mark.parametrize(
     ("forecast", "ptf", "reason"),
-    [(True, 7500, "ambiguous_ceiling"), (False, 8000, "price_out_of_range")],
+    [(True, 7500, None), (False, 8000, "price_out_of_range")],
 )
-def test_unpublished_january_keeps_price_gaps_without_any_compared_hour(
+def test_unpublished_january_prices_the_open_hour_and_keeps_the_price_gap(
     series_reads: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
     forecast: bool,
     ptf: int,
-    reason: str,
+    reason: str | None,
 ) -> None:
     from pyracast.metering.models import OfficialScheduleJob
     from tests.support.job_states import await_official_schedule_publication
@@ -752,16 +753,17 @@ def test_unpublished_january_keeps_price_gaps_without_any_compared_hour(
     assert hours
     assert all(hour["reason"] == reason for hour in hours)
     assert body["plan_mode"] == "unpublished_2027"
-    assert body["compared_hours"] == 0
-    assert body["compared_forecast"] is None
-    if forecast:
+    assert body["compared_hours"] == (len(hours) if forecast else 0)
+    assert body["compared_forecast_imbalance_open"] is forecast
+    assert body["compared_plan_imbalance_open"] is False
+    if not forecast:
+        assert body["compared_forecast"] is None
+    else:
         assert hours[0]["forecast_kupst_tl"] == "135.00"
+        assert (hours[0]["forecast_imbalance_tl"], hours[0]["imbalance_open"]) == ("611.25", True)
         response = read.client.get(read.path("error-cost/export"), {"month": "2027-01"})
         sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
-        assert any(
-            "Which ceiling applies to the shortage is unclear" in row and 135 in row
-            for row in sheet.values
-        )
+        assert any("Not final" in row and 611.25 in row for row in sheet.values)
 
 
 def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
@@ -818,7 +820,7 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     assert res_2027.status_code == 200
     body_2027 = res_2027.json()
     assert body_2027["plan_mode"] == "unpublished_2027"
-    assert body_2027["imbalance_not_final_year"] == 2027
+    assert body_2027["compared_forecast_imbalance_open"] is False
     assert body_2027["compared_plan"] is None
     assert body_2027["compared_forecast"] is not None
     assert body_2027["compared_difference"] is None
@@ -1207,9 +1209,7 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
     )
     about_2027_rows = _about_rows(wb_2027)
     about_2027 = dict(about_2027_rows)
-    assert any(
-        "2027 is not final" in str(v) for k, v in about_2027_rows if k == "Imbalance formula"
-    )
+    assert not any("not final" in f"{k} {v}".lower() for k, v in about_2027_rows)
     assert "KGÜP imbalance (TL)" not in about_2027
     assert "Forecast imbalance (TL)" in about_2027
 
@@ -1256,6 +1256,18 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
         "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
     )
+
+    # Plan-only hours without a forecast keep their own open mark.
+    plan_only_res = replace(
+        res_2027,
+        no_forecast_hours=1,
+        no_forecast_plan=CostPair(Decimal("611.25"), Decimal("75.00")),
+        no_forecast_imbalance_open=True,
+    )
+    wb_plan_only = openpyxl.load_workbook(
+        io.BytesIO(error_cost_workbook(plan_only_res)), data_only=True
+    )
+    assert _about_map(wb_plan_only)["No-forecast imbalance"] == "Not final"
 
     unpriced_model_res = replace(
         res_2027,
@@ -1522,7 +1534,7 @@ def test_manual_readings_never_claim_settlement_output_and_exact_diff_rounding(
     assert "settlement output" not in str(about["Basis"]).lower()
 
     # Exact difference rounding (80.504 vs 80.496 -> diff -0.008 -> -0.01, not -0.00 or +0.01)
-    from pyracast.plants.error_cost_month import CostPair, _diff_payload
+    from pyracast.plants.error_cost_month import _diff_payload
 
     diff = _diff_payload(
         CostPair(Decimal("80.504"), Decimal("10.00")),

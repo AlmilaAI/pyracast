@@ -1992,6 +1992,9 @@ export interface components {
                 components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_plan:
                 components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_plan_imbalance_open: boolean;
+            compared_forecast_imbalance_open: boolean;
+            no_forecast_imbalance_open: boolean;
             /** Format: date-time */
             forecast_slot_at: string | null;
             forecast_calculated_afterwards: boolean;
@@ -2376,7 +2379,9 @@ export interface components {
             compared_billing: components["schemas"]["BillingSegmentOutput"][];
             excluded_billing: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
-            imbalance_not_final_year: number | null;
+            compared_plan_imbalance_open: boolean;
+            compared_forecast_imbalance_open: boolean;
+            no_forecast_imbalance_open: boolean;
             any_rate_not_final: boolean;
             fault_surcharge_segments: components["schemas"]["FaultSurchargeSegmentOutput"][];
             rates_used: components["schemas"]["MonthRateNoteOutput"][];
@@ -2852,6 +2857,7 @@ export interface components {
             forecast_imbalance_tl: string | null;
             forecast_kupst_tl: string | null;
             provisional_production: boolean;
+            imbalance_open: boolean;
         };
         /**
          * @description * `short` - short
@@ -2867,7 +2873,6 @@ export interface components {
          *     * `grid_outage` - grid_outage
          *     * `missing_output` - missing_output
          *     * `missing_plan` - missing_plan
-         *     * `ambiguous_ceiling` - ambiguous_ceiling
          *     * `price_out_of_range` - price_out_of_range
          *     * `missing_price` - missing_price
          * @enum {string}
@@ -2879,7 +2884,6 @@ export interface components {
             | "grid_outage"
             | "missing_output"
             | "missing_plan"
-            | "ambiguous_ceiling"
             | "price_out_of_range"
             | "missing_price";
         ImportAnswersInput: {

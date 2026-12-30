@@ -17,6 +17,11 @@ from pyracast.forecast_method.levels import (
 from pyracast.forecast_method.open_blend import World
 
 
+def levels_tried() -> FloatArray:
+    grid: FloatArray = np.round(np.arange(0.30, 1.6001, GRID_STEP), 4)
+    return grid
+
+
 @dataclass(frozen=True)
 class LevelFits:
     """`fit_levels` of one weather model on any span of days. What a level loses on a day does not
@@ -29,7 +34,7 @@ class LevelFits:
 
     @classmethod
     def of(cls, world: World, power: FloatArray) -> LevelFits:
-        grid = np.round(np.arange(0.30, 1.6001, GRID_STEP), 4)
+        grid = levels_tried()
         eligible, hours, counted = _eligible_day_counts(world, power, world.meter_mwh)
         eligible &= counted[world.day_index]
         dates, sub_steps = world.day_index[eligible], power[eligible]

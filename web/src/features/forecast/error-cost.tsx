@@ -9,7 +9,7 @@ import { Notice } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import { useShownDays } from "@/features/plant/shown-days";
 import { MissingCell } from "./comparison-scores";
-import { CostEstimate, DifferenceText } from "./error-cost-estimate";
+import { CostEstimate, DifferenceText, OpenTag } from "./error-cost-estimate";
 import { ErrorCostDayView } from "./error-cost-day";
 import { ErrorCostExport } from "./error-cost-export";
 import {
@@ -125,12 +125,14 @@ function HowCalculated({
                                                 )
                                             </span>
                                         )}
-                                        {!note.is_final && (
-                                            <span className="fine">
-                                                {" "}
-                                                · {t("not_final_tag")}
-                                            </span>
-                                        )}
+                                        {!note.is_final &&
+                                            note.code !==
+                                                "imbalance.formula" && (
+                                                <span className="fine">
+                                                    {" "}
+                                                    · {t("not_final_tag")}
+                                                </span>
+                                            )}
                                         <div className="fine">
                                             <a
                                                 href={note.gazette_url}
@@ -223,6 +225,12 @@ function DayList({
                     <span />
                 </div>
                 {visibleDays.map((day) => {
+                    const planOpen =
+                        metric === "imbalance" &&
+                        day.compared_plan_imbalance_open;
+                    const forecastOpen =
+                        metric === "imbalance" &&
+                        day.compared_forecast_imbalance_open;
                     const planStr = day.compared_plan
                         ? metricValue(day.compared_plan, metric)
                         : null;
@@ -269,6 +277,7 @@ function DayList({
                                             ) : (
                                                 <MissingCell />
                                             )}
+                                            {planOpen && <OpenTag />}
                                         </span>
                                     )}
                                     <span className="error-cost-num error-cost-day-val">
@@ -276,6 +285,7 @@ function DayList({
                                             {t("forecast_short")}
                                         </span>
                                         {formatWholeTl(wholeTl(fcStr), locale)}
+                                        {forecastOpen && <OpenTag />}
                                     </span>
                                     {showPlan && (
                                         <span className="error-cost-num error-cost-day-diff">
@@ -286,6 +296,9 @@ function DayList({
                                                 />
                                             ) : (
                                                 <MissingCell />
+                                            )}
+                                            {(planOpen || forecastOpen) && (
+                                                <OpenTag />
                                             )}
                                         </span>
                                     )}
@@ -321,6 +334,10 @@ function DayList({
                                             ),
                                             locale,
                                         )}
+                                        {metric === "imbalance" &&
+                                            day.no_forecast_imbalance_open && (
+                                                <OpenTag />
+                                            )}
                                     </>
                                 )}
                             </span>

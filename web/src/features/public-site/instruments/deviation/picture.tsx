@@ -424,6 +424,7 @@ function HourFacts({
                             <dt>
                                 <i className={styles.sale} aria-hidden="true" />
                                 {t.loss}
+                                {hour.imbalanceOpen && ` · ${t.open}`}
                             </dt>
                             <dd>
                                 {f2.format(kurus(hour.cost.loss))}{" "}
@@ -549,8 +550,9 @@ export function PicturePanel({
         (acc, h) => acc + (h.cost ? Number(h.energy[2] ?? 0) : 0),
         0,
     );
+    const dayOpen = activeDay.summary.open ? `, ${t.open}` : "";
     const dayAmountText = activeDay.summary.cost
-        ? `${f0.format(activeDay.summary.cost.combined.round(0, 1).toNumber())} TL`
+        ? `${f0.format(activeDay.summary.cost.combined.round(0, 1).toNumber())} TL${dayOpen}`
         : "";
     const dayFactsText =
         activeDay.summary.priced > 0
@@ -564,7 +566,7 @@ export function PicturePanel({
             : "";
 
     const monthValueText = `${dayName(month, activeDayIndex, language)}, ${dayAmountText || (activeDay.published === 0 ? t.unpublished : tr ? "yok" : "none")}`;
-    const hourValueText = `${hourSpan(activeHour, activeHour + 1)}, ${selectedHour.cost ? `${f2.format(kurus(selectedHour.cost.combined))} TL` : selectedHour.unpublished ? t.unpublished : selectedHour.gaps.map((g) => gapLabel(g, language)).join(", ")}`;
+    const hourValueText = `${hourSpan(activeHour, activeHour + 1)}, ${selectedHour.cost ? `${f2.format(kurus(selectedHour.cost.combined))} TL${selectedHour.imbalanceOpen ? `, ${t.open}` : ""}` : selectedHour.unpublished ? t.unpublished : selectedHour.gaps.map((g) => gapLabel(g, language)).join(", ")}`;
 
     return (
         <>

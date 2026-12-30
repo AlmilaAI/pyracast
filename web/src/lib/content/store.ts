@@ -342,7 +342,7 @@ function blockToPlain(
                 );
                 if (s.netLoss === null)
                     return `${title}: ${priceIssue[s.pricingCase]}`;
-                return `${title}: ${energy(sold)} satış, ${energy(actual)} üretim, net kayıp ${money(s.netLoss)}.`;
+                return `${title}: ${energy(sold)} satış, ${energy(actual)} üretim, net kayıp ${money(s.netLoss)}${s.open ? " (kesinleşmedi)" : ""}.`;
             }
             const rules = kupstRules(
                 ruleData.rules,
