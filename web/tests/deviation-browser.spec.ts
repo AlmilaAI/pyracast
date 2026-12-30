@@ -994,3 +994,23 @@ test("both mobile menus close on Escape and backdrop click", async ({
         await expect(menu).not.toHaveAttribute("open", "");
     }
 });
+
+for (const [guide, title] of [
+    ["enerji-dengesizligi", /^Enerji dengesizliği/],
+    ["kupst-nedir", /KÜPST/],
+] as const)
+    test(`the month's calculator follows the hour's result: ${guide}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(`/tr/rehber/${guide}/`);
+        const link = page.getByRole("link", {
+            name: "Günlük ve aylık sapma maliyetini hesapla →",
+        });
+        const heading = page.getByRole("heading", { level: 1, name: title });
+        const [below, above] = await Promise.all([
+            link.boundingBox(),
+            heading.boundingBox(),
+        ]);
+        expect(below!.y).toBeGreaterThan(above!.y + above!.height);
+    });

@@ -122,14 +122,14 @@ export function Stage(props: StageProps) {
                         summary={summaryOf(view)}
                     />
                 )}
+                <a href={deviationPath.tr}>
+                    Günlük ve aylık sapma maliyetini hesapla →
+                </a>
             </div>
             <ResultStrip result="tutar" until="oranlar">
                 <span>{view.label}</span>
                 <strong>{view.priced ? money(view.charge.amount) : "—"}</strong>
             </ResultStrip>
-            <a href={deviationPath.tr}>
-                Günlük ve aylık sapma maliyetini hesapla →
-            </a>
         </form>
     );
 }
