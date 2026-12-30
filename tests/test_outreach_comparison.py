@@ -325,7 +325,7 @@ def test_a_comparison_is_stale_once_a_day_of_it_was_deleted(
         series_reads.plant, DAYS[4], DAYS[4], by=operator, now=NOW + timedelta(minutes=1)
     )
     if again:
-        monkeypatch.setattr(comparisons, "days_without_their_forecast", lambda *_span: frozenset())
+        monkeypatch.setattr(comparisons, "deleted_from_the_record", lambda *_read: [])
 
     queue.send_outreach_mail(planned.pk, LEAVES)
     planned.refresh_from_db()

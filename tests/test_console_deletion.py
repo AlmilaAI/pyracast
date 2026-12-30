@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -31,7 +32,7 @@ from pyracast.platform_admin.deletion import COUNTS, KINDS
 from pyracast.regions.models import RETENTION, Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import purge_expired, purge_now, trash_region
-from pyracast.workspace_deletion import purge_bin
+from pyracast.workspace_deletion import delete_workspace, purge_bin, purge_workspace_now
 from tests.support.api import verified_admin
 from tests.support.compared_month import DAYS, energies, planned_plant
 from tests.support.concurrency import behind_open_transaction
@@ -318,13 +319,14 @@ def test_the_record_keeps_the_score_the_plant_had_before_the_bin(
     assert kept.live_score == score
 
 
+@pytest.mark.parametrize("typed", [False, True], ids=["registered", "typed"])
 @pytest.mark.parametrize("kind", ["plant", "workspace"])
 def test_an_open_offer_ends_when_the_final_deletion_begins(
-    monkeypatch: pytest.MonkeyPatch, kind: str
+    monkeypatch: pytest.MonkeyPatch, kind: str, *, typed: bool
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5))
-    if kind == "workspace":
+    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5), typed=typed)
+    if kind == "workspace" and not typed:
         # It names none of the company's plants.
         Offer.objects.update(plant=None)
     client, operator = verified_admin()
@@ -381,6 +383,52 @@ def test_a_yes_that_waits_for_a_beginning_purge_is_refused(
     assert "was deleted for good" in said
     purge_bin(NOW)
     assert not Region.objects.filter(pk=plant.region_id).exists()
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["registered", "typed"])
+@pytest.mark.parametrize("kind", ["plant", "workspace"])
+def test_a_yes_just_before_the_purge_keeps_the_plant(
+    monkeypatch: pytest.MonkeyPatch, kind: str, *, typed: bool
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5), typed=typed)
+    by = Platform(system.admin)
+    if kind == "plant":
+        trash_region(by, system.tenant.pk, plant.region_id)
+        purge = partial(purge_now, by, plant.region_id, asked_by="Phone", seen=NOW)
+    else:
+        delete_workspace(by, system.tenant.pk)
+        purge = partial(purge_workspace_now, by, system.tenant.pk, asked_by="Phone", seen=NOW)
+
+    def begin() -> str:
+        try:
+            purge()
+        except ConflictError as refusal:
+            return " ".join(refusal.messages)
+        return "begun"
+
+    accept = partial(answer, system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date())
+    _accepted, said = behind_open_transaction(accept, begin, expect_waiter="blocks")
+    assert offer.number in said
+    assert region_of(plant).purge_started_at is None
+    offer.refresh_from_db()
+    assert offer.state == "accepted"
+
+
+def test_a_typed_offer_stays_open_while_a_plant_of_its_name_is_left(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    twin = sibling_plant(system)
+    Plant.objects.filter(pk=twin.pk).update(name=plant.name)
+    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5), typed=True)
+    by, states = Platform(system.admin), []
+    for region_id in (plant.region_id, twin.region_id):
+        trash_region(by, system.tenant.pk, region_id)
+        assert purge_now(by, region_id, asked_by="Phone", seen=NOW)
+        offer.refresh_from_db()
+        states.append(str(offer.state))
+    assert states == ["open", "closed"]
 
 
 def test_a_location_without_a_plant_goes_too(monkeypatch: pytest.MonkeyPatch) -> None:

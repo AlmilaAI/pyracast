@@ -323,10 +323,13 @@ def test_no_feed_token_slips_past_the_deletion(monkeypatch: pytest.MonkeyPatch) 
     assert not PortfolioFeedToken.objects.filter(revoked_at__isnull=True).exists()
 
 
+@pytest.mark.parametrize("typed", [False, True], ids=["registered", "typed"])
 @pytest.mark.parametrize("act", ["workspace", "plant", "final"])
-def test_a_running_offer_refuses_our_deletion(monkeypatch: pytest.MonkeyPatch, act: str) -> None:
+def test_a_running_offer_refuses_our_deletion(
+    monkeypatch: pytest.MonkeyPatch, act: str, *, typed: bool
+) -> None:
     system, plant = make_plant(monkeypatch)
-    offer = sent_offer(plant, system.admin, NOW - 40 * DAY, state=OfferState.ACCEPTED)
+    offer = sent_offer(plant, system.admin, NOW - 40 * DAY, state=OfferState.ACCEPTED, typed=typed)
     acts: dict[str, Callable[[], object]] = {
         "workspace": lambda: delete_workspace(operator_of(system), system.tenant.pk),
         "plant": lambda: trash_region(operator_of(system), system.tenant.pk, plant.region_id),
@@ -346,12 +349,13 @@ def test_a_running_offer_refuses_our_deletion(monkeypatch: pytest.MonkeyPatch, a
     assert Region.objects.get(pk=plant.region_id).purge_started_at is None
 
 
+@pytest.mark.parametrize("typed", [False, True], ids=["registered", "typed"])
 @pytest.mark.parametrize("kind", ["workspace", "plant"])
 def test_an_offer_accepted_in_the_bin_keeps_what_it_covers(
-    monkeypatch: pytest.MonkeyPatch, kind: str
+    monkeypatch: pytest.MonkeyPatch, kind: str, *, typed: bool
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    offer = sent_offer(plant, system.admin, NOW - 5 * DAY)
+    offer = sent_offer(plant, system.admin, NOW - 5 * DAY, typed=typed)
     clock = Clock(monkeypatch)
     if kind == "workspace":
         delete_workspace(operator_of(system), system.tenant.pk)

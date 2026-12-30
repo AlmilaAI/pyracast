@@ -362,6 +362,12 @@ def _locked_claimed_state(
     return locked, row
 
 
+def _lost_a_forecast(row: ForecastUpdateState) -> bool:
+    """A past forecast can be deleted while its update runs; the round then plans what is left."""
+    issues = [pk for pk, _fingerprint in row.target_issues]
+    return MethodIssue.objects.filter(pk__in=issues).count() != len(issues)
+
+
 def _write_refusal_locked(
     locked: Plant,
     row: ForecastUpdateState,
@@ -467,6 +473,7 @@ def _completion(
                 or weather_moved
                 or checked != observation
                 or row.target_issues != claimed.target_issues
+                or _lost_a_forecast(row)
             ):
                 _release_superseded(
                     row, now, available_at=now + _OBSOLETE_DEFER if unknown else now

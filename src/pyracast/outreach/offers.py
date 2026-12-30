@@ -1,7 +1,7 @@
 """What holds for every offer: its number, the plant and period it takes, and when its mails may
 leave. The worker uses these rules too, so nothing here draws a PDF."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -178,12 +178,12 @@ def _ever_approved() -> Q:
     return Q(region__approved_revision__isnull=False) | Q(Exists(approved))
 
 
-def matching_plants(offer: Offer) -> list[Plant]:
+def matching_plants(offer: Offer, *, in_the_bin: bool = False) -> list[Plant]:
+    """`in_the_bin`: also those that can still be restored."""
     if offer.plant is not None:
         return [offer.plant]
-    plants = Plant.objects.filter(active_region("region__"), _ever_approved()).select_related(
-        "region__tenant"
-    )
+    there = Q(region__purge_started_at=None) if in_the_bin else active_region("region__")
+    plants = Plant.objects.filter(there, _ever_approved()).select_related("region__tenant")
     return [
         plant
         for plant in plants
@@ -191,15 +191,16 @@ def matching_plants(offer: Offer) -> list[Plant]:
     ]
 
 
-def regions_of(offer: Offer) -> list[int]:
-    return [plant.region_id for plant in matching_plants(offer)]
+def regions_of(offer: Offer, *, in_the_bin: bool = False) -> list[int]:
+    return [plant.region_id for plant in matching_plants(offer, in_the_bin=in_the_bin)]
 
 
 def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
+    in_the_bin = region.deleted_at is not None
     return [
         offer
         for offer in offers.select_related("mail", "plant").order_by("pk")
-        if region.pk in regions_of(offer)
+        if region.pk in regions_of(offer, in_the_bin=in_the_bin)
     ]
 
 
@@ -315,10 +316,35 @@ def issue(offer: Offer, issued_on: date, seller: Seller) -> None:
     offer.save()
 
 
-def close_open_offers(offers: QuerySet[Offer]) -> None:
-    """Call it under the locks that begin a final deletion: nobody accepts what cannot be delivered
-    any more. A late yes to an expired offer would bind too."""
-    offers.filter(state__in=UNSETTLED).update(state=OfferState.CLOSED)
+def wait_for_answers(regions: Iterable[Region], company: int | None = None) -> None:
+    """Call it before a final deletion looks for a running offer: a yes that is being recorded is
+    then found, and a later one waits. An expired offer counts too, a late yes to it would bind."""
+    unsettled = Offer.objects.filter(state__in=UNSETTLED)
+    offers = {offer.pk for region in regions for offer in _offers_for(region, unsettled)}
+    concerned = Offer.objects.filter(
+        Q(pk__in=offers) | Q(mail__tenant=company, mail__tenant__isnull=False),
+        state__in=UNSETTLED,
+    )
+    list(concerned.select_for_update(of=("self",)).order_by("pk").values_list("pk"))
+
+
+def close_offers_of(region: Region) -> None:
+    """Call it before the purge mark is set. A typed offer that fits another plant stays open."""
+    unsettled = Offer.objects.filter(state__in=UNSETTLED)
+    _close(
+        offer.pk
+        for offer in _offers_for(region, unsettled)
+        if regions_of(offer, in_the_bin=True) == [region.pk]
+    )
+
+
+def close_offers_of_company(tenant_id: int) -> None:
+    _close(Offer.objects.filter(mail__tenant=tenant_id).values_list("pk", flat=True))
+
+
+def _close(offers: Iterable[int]) -> None:
+    """Nobody accepts what cannot be delivered any more."""
+    Offer.objects.filter(pk__in=list(offers), state__in=UNSETTLED).update(state=OfferState.CLOSED)
 
 
 def withdraw_unsent(mail: OutreachMail) -> None:

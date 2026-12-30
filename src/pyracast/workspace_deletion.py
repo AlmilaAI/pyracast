@@ -35,7 +35,12 @@ from pyracast.background.failures import BACK_OFF, Deferrals, isolate, run_steps
 from pyracast.deletion_record import Counted, Deleted, Deletion, record_deletion
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.outreach.models import Offer, WorkspaceCallRecord
-from pyracast.outreach.offers import accepted_offers_of_company, close_open_offers, istanbul_day
+from pyracast.outreach.offers import (
+    accepted_offers_of_company,
+    close_offers_of_company,
+    istanbul_day,
+    wait_for_answers,
+)
 from pyracast.regions.models import Region, purge_due_of
 from pyracast.trash import (
     begin_purge,
@@ -158,7 +163,7 @@ def _begin_purge(tenant: Tenant, now: datetime, *, actor: User, asked_by: str) -
     regions = _regions(tenant)
     tenant.purge_started_at = now
     tenant.save(update_fields=("purge_started_at",))
-    close_open_offers(Offer.objects.filter(mail__tenant=tenant))
+    close_offers_of_company(tenant.pk)
     record_deletion(
         actor,
         Deletion(
@@ -193,7 +198,9 @@ def purge_workspace_now(access: Platform, tenant_id: int, *, asked_by: str, seen
         )
         if tenant is None:
             return False
-        refuse_running_offer(running_company_offer(tenant_id, _regions(tenant)))
+        regions = _regions(tenant)
+        wait_for_answers(regions, tenant_id)
+        refuse_running_offer(running_company_offer(tenant_id, regions))
         _begin_purge(tenant, timezone.now(), actor=operator, asked_by=asked_by)
         return True
 
@@ -237,6 +244,7 @@ def _purge_workspace(tenant_id: int, now: datetime) -> None:
             return
         if tenant.purge_started_at is None:
             regions = _regions(tenant)
+            wait_for_answers(regions, tenant_id)
             if (offer := running_company_offer(tenant_id, regions)) is not None:
                 keep_for_offer(tenant, offer)
                 for region in _together(tenant, regions):

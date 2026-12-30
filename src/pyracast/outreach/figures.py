@@ -120,8 +120,6 @@ class Month:
     began_inside: bool = False
     # Days whose recalculated forecast knew a partial outage that was recorded later.
     later_outages: tuple[date, ...] = ()
-    # Days whose forecasts we deleted.
-    deleted: tuple[date, ...] = ()
 
     @property
     def usable(self) -> bool:
@@ -171,7 +169,7 @@ class Period:
     counted: tuple[Hour, ...]
     errors: Errors
     reason: Reason | None
-    # Of the whole record: each mail also shows the longest period.
+    # Days of the whole record whose forecasts we deleted.
     deleted: tuple[date, ...] = ()
 
     @property
@@ -271,10 +269,9 @@ class Figures:
         return self.month, self.quarter, self.longest
 
 
-def compare(months: Sequence[Month]) -> Figures:
-    """`months` follow each other and end with the last closed one. A day we deleted closes every
-    period: what is left of the record would look better than the record was."""
-    deleted = tuple(day for month in months for day in month.deleted)
+def compare(months: Sequence[Month], deleted: tuple[date, ...] = ()) -> Figures:
+    """`months` follow each other and end with the last closed one. A `deleted` day closes every
+    period."""
     end = next((i for i in range(len(months), 0, -1) if months[i - 1].usable), len(months))
     window = tuple(months[:end])
     quarter = window[-MONTHS_OF_A_QUARTER:]

@@ -650,22 +650,32 @@ def test_a_deletion_never_makes_a_comparison_better(series_reads: SeriesReads, k
     assert reason_text(month).startswith("Forecasts of 2 days were deleted, the last one of 2 Oct")
 
 
+def test_a_day_deleted_this_month_closes_the_closed_months_too(series_reads: SeriesReads) -> None:
+    read = series_reads
+    plant, day = planned_plant(read), local_day(-2)
+    plant.issue(day, energies(3))
+    remove_live(read.plant, day, day, by=read.system.admin, now=READS_NOW)
+    figures = compare_plant(read.plant, READS_NOW).figures
+    assert day > figures.month.last
+    assert [period.reason for period in figures.offered] == ["deleted"] * 3
+
+
 def test_a_model_forecast_calculated_again_can_be_compared_again(ready: Morning) -> None:
     day = QUALIFYING[0]
     estimate(ready, day)
-    span = (ready.plant.pk, day - STEP, day + STEP)
-    assert not days_without_their_forecast(*span)
+    since = ready.plant.pk, day - STEP
+    assert not days_without_their_forecast(*since)
     remove_estimates(ready.plant, day, day, by=ready.system.admin, now=ready.now)
-    assert days_without_their_forecast(*span) == {day}
-    assert not days_without_their_forecast(ready.plant.pk, day + STEP, day + STEP)
+    assert days_without_their_forecast(*since) == {day}
+    assert not days_without_their_forecast(ready.plant.pk, day + STEP)
     only_these_days(ready, day, day)
-    assert not days_without_their_forecast(*span)
+    assert not days_without_their_forecast(*since)
     deliver(ready)
     live(ready, day - STEP)
     remove_live(ready.plant, day - STEP, day - STEP, by=ready.system.admin, now=ready.now)
     only_these_days(ready, day - STEP, day - STEP)
     # A live month never takes a model forecast, so a live day stays missing for good.
-    assert days_without_their_forecast(*span) == {day - STEP}
+    assert days_without_their_forecast(*since) == {day - STEP}
 
 
 def test_deleting_the_first_live_days_turns_no_live_month_into_an_estimate(

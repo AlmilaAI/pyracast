@@ -85,10 +85,17 @@ def closed_months(today: date) -> list[date]:
     return closed
 
 
-def compared_span(now: datetime) -> tuple[date, date]:
-    """The first and the last day that a comparison read at `now` rests on."""
-    months = closed_months(now.astimezone(ZONE).date())
-    return months[0], month_after(months[-1]) - timedelta(days=1)
+def record_start(now: datetime) -> date:
+    """The first day of the twelve closed months that a figure for a firm may draw on."""
+    return closed_months(now.astimezone(ZONE).date())[0]
+
+
+def deleted_from_the_record(plant_id: int, now: datetime, first: date | None = None) -> list[date]:
+    """The days whose forecasts we deleted, also those before the record from `first` on. With one
+    of them no comparison, no offer mail and no pack shows a figure of the plant: what is left
+    would look better than the record was, and an older month would stand in for it."""
+    start = record_start(now)
+    return sorted(days_without_their_forecast(plant_id, min(start, first or start)))
 
 
 def next_to_close(today: date) -> tuple[date, date]:
@@ -104,12 +111,13 @@ class Evidence:
     months: tuple[Month, ...]
     # Real-time generation, which anyone can read; else the plant's own settlement meter.
     public: bool
+    deleted: tuple[date, ...]
 
 
 def read_evidence(plant: Plant, now: datetime) -> Evidence:
     today = now.astimezone(ZONE).date()
     months = closed_months(today)
-    first, last = compared_span(now)
+    first, last = months[0], month_after(months[-1]) - timedelta(days=1)
     with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
         # Even a superseded or deleted forecast marks the start of live months. Never backfill them.
@@ -132,9 +140,12 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
             _counted_outages(plant.pk, recalculated.values()),
             plant_capacity(plant)[1],
             first_live,
-            days_without_their_forecast(plant.pk, first, last),
         )
-        return Evidence(tuple(map(reading.month, months)), public=meter == "provisional")
+        return Evidence(
+            tuple(map(reading.month, months)),
+            public=meter == "provisional",
+            deleted=tuple(deleted_from_the_record(plant.pk, now)),
+        )
 
 
 def _covering_meter(meters: MeterHoursBySource) -> Meter:
@@ -185,7 +196,6 @@ class _Reading:
     counted_outages: Mapping[date, tuple[IncidentEvidence, ...]]
     capacity: Sequence[Row]
     first_issued: date | None
-    deleted: Collection[date] = ()
 
     def month(self, first: date) -> Month:
         days = _days(first, month_after(first) - timedelta(days=1))
@@ -206,7 +216,6 @@ class _Reading:
             later_outages=tuple(
                 day for day in days if not was_issued and self._knew_later_outage(day)
             ),
-            deleted=tuple(day for day in days if day in self.deleted),
         )
 
     def _hours(self, day: date, live: KgupDay | None) -> Iterator[Hour]:

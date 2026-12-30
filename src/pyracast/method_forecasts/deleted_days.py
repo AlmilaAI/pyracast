@@ -31,26 +31,24 @@ def deleted_days(plant_ids: Collection[int]) -> dict[int, frozenset[date]]:
     return {plant: frozenset(days[plant]) for plant in plant_ids}
 
 
-def days_without_their_forecast(plant_id: int, first: date, last: date) -> frozenset[date]:
-    """The days of a period that a deletion of ours took out of every figure: a model forecast
+def days_without_their_forecast(plant_id: int, first: date) -> frozenset[date]:
+    """The days from `first` on that a deletion of ours took out of every figure: a model forecast
     until somebody calculates its day again, a live one for good, as nothing takes its place."""
     live = RetrospectiveUnit.objects.filter(
-        request__plant=plant_id,
-        reason=RetrospectiveRefusalReason.LIVE_DELETED,
-        target_date__range=(first, last),
+        request__plant=plant_id, reason=RetrospectiveRefusalReason.LIVE_DELETED
     )
     held = deleted_days([plant_id])[plant_id].union(live.values_list("target_date", flat=True))
-    return frozenset(day for day in held if first <= day <= last)
+    return frozenset(day for day in held if day >= first)
 
 
-def deleted_since(plant_id: int, first: date, last: date, moment: datetime) -> bool:
-    """Whether a deletion took a day of this period away at `moment` or later, also where the day
+def deleted_since(plant_id: int, first: date, moment: datetime) -> bool:
+    """Whether a deletion took a day from `first` on away at `moment` or later, also where the day
     was calculated again."""
     return RetrospectiveUnit.objects.filter(
         request__plant=plant_id,
         request__created_at__gte=moment,
         reason__in=DELETIONS,
-        target_date__range=(first, last),
+        target_date__gte=first,
     ).exists()
 
 

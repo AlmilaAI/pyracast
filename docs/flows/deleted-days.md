@@ -33,9 +33,11 @@ past days, and why those days stay empty.
   forecasts never counts as recalculated (`first_deleted_live_day`), and the record keeps the
   days, absolute error and output of the deleted live forecasts (`live_score`), read under the
   plant's lock.
-- **Nothing is sent to win a firm from a record with a deleted day:** a day counts as deleted until
-  it is calculated again, a deleted live day for good (`days_without_their_forecast`). One such day
-  among the compared months closes every period of the outreach comparison (`Reason.DELETED`), as
-  each mail also shows the longest one, and closes a sales pack or customer proof of its period. A
-  comparison stored before a deletion stays unsendable (`lost_a_day`): a draft is refused, a planned
-  mail returns to draft. The firm's own Comparison screen names the missing days and goes on.
+- **No figure for a firm from a record with a deleted day:** one day since the first of the twelve
+  closed months is enough (`deleted_from_the_record`), and no older month stands in. The outreach
+  comparison then offers no period, a sales pack and a customer proof are refused, and the console
+  says why. A day counts as deleted until it is calculated again, a live day for good. A comparison
+  stored before a deletion stays unsendable (`lost_a_day`): a draft is refused, a planned mail
+  returns to draft. The firm's own Comparison screen names the missing days and goes on.
+- **An update of a forecast that is deleted meanwhile** ends its round without a failure and is
+  planned again for the days that are left.

@@ -10,9 +10,9 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.method_forecasts.deleted_days import days_without_their_forecast, deleted_since
+from pyracast.method_forecasts.deleted_days import deleted_since
 from pyracast.outreach.comparison_table import comparison_table, table_name
-from pyracast.outreach.evidence import compared_span, read_evidence
+from pyracast.outreach.evidence import deleted_from_the_record, read_evidence, record_start
 from pyracast.outreach.figures import Figures, LeftOut, Period, Reason, compare
 from pyracast.outreach.models import COMMITTED, Comparison, OutreachMail
 from pyracast.outreach.people import Addressee, Firm, NotWritten, has_company_to, not_written, team
@@ -97,7 +97,7 @@ def compare_plant(plant: Plant, now: datetime) -> Compared:
         raise DomainError(
             ErrorCode.INVALID_REQUEST, _("Reading this plant took too long. Try again."), status=503
         ) from error
-    return Compared(plant, now, compare(evidence.months), evidence.public)
+    return Compared(plant, now, compare(evidence.months, evidence.deleted), evidence.public)
 
 
 def lost_a_day(comparison: Comparison) -> bool:
@@ -105,8 +105,10 @@ def lost_a_day(comparison: Comparison) -> bool:
     that nobody can look up any more."""
     if comparison.plant_id is None:
         return False
-    span = (comparison.plant_id, *compared_span(comparison.created_at))
-    return deleted_since(*span, comparison.created_at) or bool(days_without_their_forecast(*span))
+    plant, compared_at = comparison.plant_id, comparison.created_at
+    return deleted_since(plant, record_start(compared_at), compared_at) or bool(
+        deleted_from_the_record(plant, compared_at)
+    )
 
 
 def committed_mails(plant: Plant | None, first: date, last: date) -> QuerySet[OutreachMail]:

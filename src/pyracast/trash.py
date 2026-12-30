@@ -116,10 +116,11 @@ from pyracast.orchestration.models import HealthFault
 from pyracast.outreach.models import Comparison, LastMailDay, Offer, ProofRequest
 from pyracast.outreach.offers import (
     accepted_offers_from,
-    close_open_offers,
+    close_offers_of,
     ends_at,
     istanbul_day,
     running_offer_text,
+    wait_for_answers,
 )
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
@@ -755,6 +756,7 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
             return None
         plants = _locked_plants(region)
         if region.purge_started_at is None:
+            wait_for_answers([region])
             if (offer := keeping_offer(region)) is not None:
                 keep_for_offer(region, offer)
                 return None
@@ -816,10 +818,10 @@ def begin_purge(region: Region, now: datetime, *, actor: User | None, asked_by: 
     plants = _locked_plants(region)
     # The bin stopped the meter, and a stopped meter has no readings to score against.
     before_the_bin = cast(datetime, region.deleted_at) - timedelta(microseconds=1)
+    close_offers_of(region)
     region.purge_started_at = now
     region.purge_plant_ids = [plant.pk for plant in plants]
     region.save(update_fields=("purge_started_at", "purge_plant_ids"))
-    close_open_offers(Offer.objects.filter(plant__in=plants))
     if actor is None:
         structured_logger.error("purge_without_a_recorded_deletion", region_id=region.pk)
         return
@@ -909,6 +911,8 @@ def purge_now(access: Platform, region_id: int, *, asked_by: str, seen: datetime
         region = waiting.select_related("tenant").select_for_update(of=("self",)).first()
         if region is None:
             return False
+        _locked_plants(region)
+        wait_for_answers([region])
         refuse_running_offer(running_offer(region))
         begin_purge(region, timezone.now(), actor=operator, asked_by=asked_by)
         return True
