@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { SettleWash, useSettleWash } from "../settle-wash";
-import { Chart, figures, span, type Scenario, type StoryProps } from "./chart";
+import {
+    Chart,
+    figures,
+    span,
+    roundedCost,
+    type Scenario,
+    type StoryProps,
+} from "./chart";
 
 function revealBill(bill: HTMLElement) {
     // The sticky chapters share the same top edge.
@@ -11,16 +18,6 @@ function revealBill(bill: HTMLElement) {
 }
 
 export function Bill({ day, language, href, copy }: StoryProps) {
-    const bill = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-        const target = bill.current!;
-        function followFragment() {
-            if (location.hash === "#" + target.id) revealBill(target);
-        }
-        followFragment();
-        window.addEventListener("hashchange", followFragment);
-        return () => window.removeEventListener("hashchange", followFragment);
-    }, []);
     const [scenario, choose] = useState<Scenario>("cloud");
     const [index, inspect] = useState(4);
     const { wash, trigger, clear, cancel } = useSettleWash();
@@ -31,9 +28,10 @@ export function Bill({ day, language, href, copy }: StoryProps) {
     const difference = rows.reduce((sum, row) => sum + row.change, 0);
     const loss = rows.reduce((sum, row) => sum + row.loss, 0);
     const charge = rows.reduce((sum, row) => sum + row.charge, 0);
-    const initial = day.columns.reduce(
-        (sum, c) => sum + c.costs.fault.charge,
-        0,
+    const total = roundedCost(loss, charge);
+    const initial = roundedCost(
+        day.columns.reduce((sum, c) => sum + c.costs.fault.loss, 0),
+        day.columns.reduce((sum, c) => sum + c.costs.fault.charge, 0),
     );
     const selected = day.columns[index]!;
     const cost = selected.costs[scenario];
@@ -48,7 +46,6 @@ export function Bill({ day, language, href, copy }: StoryProps) {
         <div
             id="hour-cost"
             className="day-bill"
-            ref={bill}
             onFocus={(event) => revealBill(event.currentTarget)}
         >
             <div className="day-lead">
@@ -63,16 +60,17 @@ export function Bill({ day, language, href, copy }: StoryProps) {
                     <strong>
                         {number(Math.abs(difference))} MWh{" "}
                         {difference < 0 ? copy.short : copy.extra} ·{" "}
-                        {amount(loss + charge)} TL
+                        {amount(total.sum)} TL
                     </strong>
                     <span>
-                        {copy.imbalance} {amount(loss)} TL
+                        {copy.imbalance} {amount(total.loss)} TL
                     </span>
                     <span className="solar-figure-wrap">
                         <SettleWash wash={wash} onClear={clear} />
                         KÜPST{" "}
-                        {scenario === "revised" && amount(initial) + " → "}
-                        {amount(charge)} TL
+                        {scenario === "revised" &&
+                            amount(initial.charge) + " → "}
+                        {amount(total.charge)} TL
                     </span>
                 </div>
             </div>
@@ -88,7 +86,7 @@ export function Bill({ day, language, href, copy }: StoryProps) {
                 <div className="day-reading">
                     <strong>
                         {span(selected.hour)} ·{" "}
-                        {amount(cost.loss + cost.charge)} TL
+                        {amount(roundedCost(cost.loss, cost.charge).sum)} TL
                     </strong>
                     <span>
                         PTF {number(selected.dayAheadPrice)} · SMF{" "}
@@ -121,6 +119,7 @@ export function Bill({ day, language, href, copy }: StoryProps) {
                             ) : (
                                 name
                             )}
+                            <span className="day-context"> · {copy.cases}</span>
                         </button>
                     ))}
                 </div>

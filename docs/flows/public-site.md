@@ -37,7 +37,7 @@ the language link).
    `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to `web/src/features/auth/auth.tsx`.
    `web/src/features/public-site/hour-cost.ts` requires the example
    day's [settlement rules](../MARKET.md#what-an-error-costs).
-   Round only the final sum.
+   Allocate rounded hourly and daily totals by largest remainder.
 4. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` twice daily
    to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
    matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.
@@ -69,7 +69,7 @@ the language link).
 
 ## Check
 
-- `web/tests/home-story.spec.ts` checks calculator parity and replanning.
+- `web/tests/home-story.spec.ts` checks settlements and fallbacks.
 - After updating `src/pyracast/plants/known_plants/known_plants.json`, run
   `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts`.
 - If a watcher snapshot is lost, dispatch `market-rules-watch.yml` with `dry_run` first, then

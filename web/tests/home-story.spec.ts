@@ -11,6 +11,13 @@ const cloud = [0, 0, 0, -0.5, -2, -1.5, -0.5, 0];
 const fault = [0, 0, -1, -0.96, -0.98, 0, 0, 0];
 const lira = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
 
+function parts(loss: number, charge: number) {
+    const total = Math.round(loss + charge);
+    // Check the nearest integer pair constrained to sum to the bill.
+    const imbalance = Math.round((total + loss - charge) / 2);
+    return [imbalance, total - imbalance, total].map((n) => lira.format(n));
+}
+
 async function checkBill(page: Page, changes: number[], revised = false) {
     const { rules } = readBundle().ruleData;
     const bill = page.locator("#hour-cost");
@@ -29,6 +36,17 @@ async function checkBill(page: Page, changes: number[], revised = false) {
             { ...row, planMwh, producedMwh },
             kupstRules(rules, "licensed", false, date)!,
         );
+        const [imbalance, kupst, sum] = parts(netLoss, amount);
+        await expect(
+            bill.locator(".day-column button").nth(i),
+        ).toHaveAccessibleName(
+            new RegExp(
+                `Dengesizlik ${imbalance} TL, KÜPST ${kupst} TL, ${sum} TL,`.replaceAll(
+                    ".",
+                    "\\.",
+                ),
+            ),
+        );
         loss += netLoss;
         charge += amount;
         await expect(
@@ -38,18 +56,19 @@ async function checkBill(page: Page, changes: number[], revised = false) {
     await expect(summary).toContainText(
         "· " + lira.format(charge + loss) + " TL",
     );
+    const [imbalance, kupst] = parts(loss, charge);
+    await expect(summary).toContainText("Dengesizlik " + imbalance + " TL");
     await expect(summary).toContainText(
-        "Dengesizlik " + lira.format(loss) + " TL",
-    );
-    await expect(summary).toContainText(
-        (revised ? "→ " : "KÜPST ") + lira.format(charge) + " TL",
+        (revised ? "→ " : "KÜPST ") + kupst + " TL",
     );
 }
 
 async function reachBill(page: Page) {
     await page.goto("/tr/");
     const story = page.locator("#home-story");
-    await expect(story).toBeVisible();
+    await expect(
+        story.getByRole("group", { name: "Üretim senaryosu" }),
+    ).toBeVisible();
     await story.evaluate((node) => node.scrollIntoView({ block: "end" }));
     return page.locator("#hour-cost");
 }
@@ -71,7 +90,12 @@ for (const [width, height] of [
                 width === 390 ? 2300 : 2200,
             );
             const select = async (name: string) => {
-                const button = bill.getByRole("button", { name, exact: true });
+                const button = bill.getByRole("button", {
+                    name: ["KGÜP’ü düşür", "Aynı bırak"].includes(name)
+                        ? name
+                        : name + " · Üretim senaryosu",
+                    exact: true,
+                });
                 await expect(button).toBeInViewport({ ratio: 1 });
                 if (width === 390) await button.tap();
                 else await button.click();
@@ -161,10 +185,16 @@ test("English uses the same day and gives a direct path to the finder", async ({
     await page.goto("/");
     const story = page.locator("#home-story");
     await expect(story).toContainText("10 December 2026");
+    await expect(
+        story.getByRole("group", { name: "Output scenario" }),
+    ).toBeVisible();
     await story.evaluate((el) => el.scrollIntoView({ block: "end" }));
     const bill = page.locator("#hour-cost");
     await expect(bill.locator("[aria-live]")).toContainText(
         "4.5 MWh short · 2,975 TL",
+    );
+    await expect(bill.locator("[aria-live]")).toContainText(
+        "Imbalance 2,426 TL",
     );
     await bill.getByRole("button", { name: "Station outage" }).click();
     await bill.getByRole("button", { name: "Lower KGÜP" }).click();
@@ -183,7 +213,8 @@ test.describe("stacked chapters", () => {
         page,
     }) => {
         for (const path of ["/tr/", "/"]) {
-            await page.goto(path);
+            await page.goto(path + "#hour-cost");
+            await staticBill(page);
             const story = page.locator("#home-story");
             await expect(story.getByRole("heading")).toHaveCount(4);
             await expect(story).toContainText("12:30");
@@ -217,6 +248,9 @@ test("scrolling back restores each whole heading and short or printed pages stac
     const story = page.locator("#home-story");
     const headings = story.getByRole("heading");
     await expect(headings).toHaveCount(4);
+    await expect(
+        story.getByRole("group", { name: "Üretim senaryosu" }),
+    ).toBeVisible();
     for (const [index, step] of [
         [0, 0],
         [1, 0.3],
@@ -270,8 +304,13 @@ test("the Turkish phone bill exposes its visible case names", async ({
     const bill = await reachBill(page);
     await expect(bill).toHaveCSS("opacity", "1");
     expect(await accessibilityViolations(page, "#home-story")).toEqual([]);
+    const reading = await bill.locator(".day-columns").ariaSnapshot();
+    expect(reading.split("13:00–14:00")).toHaveLength(2);
     await expect(
-        bill.getByRole("button", { name: "Arıza", exact: true }),
+        bill.getByRole("button", {
+            name: "Arıza · Üretim senaryosu",
+            exact: true,
+        }),
     ).toBeVisible();
 });
 
@@ -344,27 +383,50 @@ test("the plan highlight adds no imbalance swatch", async ({ page }) => {
     expect(await swatch).toBe("none");
 });
 
-test("the opening defers the field and resizing preserves the sun", async ({
+async function staticBill(page: Page) {
+    const bill = page.locator("#hour-cost");
+    await expect(bill.getByRole("heading")).toBeInViewport();
+    await expect(bill.getByRole("button")).toHaveCount(0);
+    const reading = await bill.locator(".day-columns").ariaSnapshot();
+    for (let h = 9; h <= 16; h++) {
+        const span = String(h).padStart(2, "0") + ":00–" + (h + 1) + ":00";
+        expect(reading.split(span)).toHaveLength(2);
+        expect(reading.split(span)[1]!.split("PTF")[0]).toMatch(
+            /MWh.*KÜPST .* TL, .* TL/,
+        );
+    }
+}
+test("failed script delivery leaves both fragments and all chapters readable", async ({
     page,
 }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/*", (route) =>
+        route.request().resourceType() === "script"
+            ? route.abort()
+            : route.continue(),
+    );
+    for (const path of ["/tr/", "/"]) {
+        await page.goto(path + "#hour-cost");
+        const sections = page.locator("#home-story").getByRole("heading");
+        const positions = await sections.evaluateAll((els) =>
+            els.map((el) => el.getBoundingClientRect().y),
+        );
+        expect(positions).toHaveLength(4);
+        expect(positions.every((y, i) => !i || y > positions[i - 1]!)).toBe(
+            true,
+        );
+        await staticBill(page);
+    }
+});
+test("the field is static and the sticky scene only starts after hydration", async ({
+    page,
+}) => {
     await page.goto("/tr/");
-    const field = page.locator(".day-ground canvas");
-    await expect(field).not.toBeInViewport();
-    await page.evaluate(() => document.fonts.ready);
-    await expect(field).not.toHaveAttribute("width", /\d+/);
-    await page.locator("#home-story").evaluate((el) => el.scrollIntoView());
-    await expect(field).toHaveAttribute("width", "1440");
-    const disk = () =>
-        page
-            .locator(".day-sun canvas")
-            .evaluate((el: HTMLCanvasElement) => el.toDataURL());
-    const original = await disk();
-    await page.setViewportSize({ width: 1366, height: 650 });
-    await expect(field).toHaveAttribute("width", "1366");
-    expect((await disk()) === original).toBe(true);
-    await page
-        .locator("#home-story")
-        .evaluate((el) => el.scrollIntoView({ block: "end" }));
-    await expect(field).not.toBeVisible();
+    const story = page.locator("#home-story");
+    await expect(story.locator(".day-stage")).toHaveCSS("position", "sticky");
+    await story.evaluate((el) => el.scrollIntoView());
+    await expect(story.locator("canvas")).toHaveCount(0);
+    await expect(story.locator(".day-ground")).toBeVisible();
+    await story.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await expect(story.locator(".day-ground")).not.toBeVisible();
 });

@@ -62,8 +62,7 @@
 .day-lead time {
     white-space: nowrap;
 }
-.day-ground,
-.day-sun {
+.day-ground {
     display: none;
 }
 .day-sky {
@@ -304,8 +303,8 @@
     position: absolute;
     right: 100%;
     top: var(--space-1-5);
-    margin-right: var(--gutter);
-    font-size: min(3vw, 1em);
+    margin-right: 1px;
+    font-size: clamp(12px, 3vw, 1em);
     font-weight: 600;
 }
 .day-story .day-column button,
@@ -357,7 +356,7 @@
     padding-inline: var(--space-4);
     font-size: inherit;
 }
-.day-choices button span + span {
+.day-choices button span + span:not(.day-context) {
     display: none;
 }
 .day-story .day-choices button[aria-pressed="true"] {
@@ -374,7 +373,7 @@
 }
 .day-ledger p {
     color: var(--green-139);
-    font-size: 0.9em;
+    font-size: max(12px, 0.9em);
 }
 .day-fault strong {
     flex-basis: 100%;
@@ -423,10 +422,10 @@
         padding-inline: var(--space-1-75);
         flex: auto;
     }
-    .day-choices button span:first-child {
+    .day-choices button span:first-child:not(.day-context) {
         display: none;
     }
-    .day-choices button span + span {
+    .day-choices button span + span:not(.day-context) {
         display: inline;
     }
     .day-ledger {
@@ -436,13 +435,25 @@
         gap: var(--space-3);
     }
 }
-@media (scripting: none), print {
+.day-context,
+.day-description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+.day-story:not([data-ready])
+    :is(.day-choices, .day-column button, .day-reading),
+.day-story[data-ready] .day-description {
+    display: none;
+}
+@media print {
     .day-choices,
     .day-column button {
         display: none;
     }
-}
-@media print {
     .day-story {
         print-color-adjust: exact;
     }
@@ -450,108 +461,93 @@
 
 @media screen and (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 40em) and (min-width: 60em),
     screen and (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 47em) and (min-width: 23em) and (max-width: 59.99em) {
-    .day-story {
+    .day-story[data-ready] {
         height: min(245svh, 2050px);
         position: relative;
-    }
-    .day-track {
-        position: absolute;
-        inset: 0;
-        height: calc(100% - 100svh);
-        pointer-events: none;
-    }
-    .day-stage {
-        position: sticky;
-        top: 0;
-        height: 100svh;
-        display: grid;
-        grid-template: 100% / 100%;
-        background: var(--sky);
-        overflow: clip;
-    }
-    .day-chapter,
-    .day-bill {
-        grid-area: 1/1;
-        opacity: 0;
-        pointer-events: none;
-    }
-    .day-chapter {
-        padding-bottom: var(--soil);
-        background: none;
-    }
-    .day-chapter .day-lead {
-        min-height: 20svh;
-    }
-    .day-chapter .day-sky {
-        height: 10svh;
-    }
-    .day-chapter .day-energy,
-    .day-bill .day-energy,
-    .day-money {
-        min-height: 0;
-    }
-    [data-scene="forecast"] [data-chapter="forecast"],
-    [data-scene="plan"] [data-chapter="plan"],
-    [data-scene="weather"] [data-chapter="weather"],
-    [data-scene="bill"] .day-bill {
-        opacity: 1;
-        pointer-events: auto;
-    }
-    .day-stage:not([data-scene="bill"]) .day-ground,
-    [data-scene="weather"] .day-sun {
-        display: block;
-        position: absolute;
-        pointer-events: none;
-    }
-    .day-ground {
-        bottom: 0;
-        height: calc(var(--soil) / 0.7);
-        mask-image: linear-gradient(transparent, var(--forest) 25%);
-        width: 100%;
-        overflow: clip;
-    }
-    .day-ground canvas {
-        width: 100%;
-        position: absolute;
-        bottom: 0;
-        height: 100%;
-    }
-    .day-sun {
-        width: var(--wide);
-        height: 10svh;
-        top: 23.5svh;
-        left: 0;
-        right: 0;
-        margin: auto;
-    }
-    .day-sun canvas {
-        height: 100%;
-        position: absolute;
-        left: 0;
-        width: auto;
-        aspect-ratio: 1;
-        transform: translateX(-50%);
-        background: radial-gradient(
-            closest-side,
-            var(--amber-220),
-            transparent
-        );
-        border-radius: 50%;
-        box-shadow: 0 0 30px 10px var(--amber-329-a20);
-    }
-    [data-chapter="weather"]:after {
-        content: "";
-        position: absolute;
-        width: 48%;
-        height: var(--soil);
-        bottom: 0;
-        left: 39%;
-        background: linear-gradient(
-            105deg,
-            transparent,
-            var(--forest) 22% 80%,
-            transparent
-        );
-        opacity: 0.46;
+        .day-track {
+            position: absolute;
+            inset: 0;
+            height: calc(100% - 100svh);
+            pointer-events: none;
+        }
+        .day-stage {
+            position: sticky;
+            top: 0;
+            height: 100svh;
+            display: grid;
+            grid-template: 100% / 100%;
+            background: var(--sky);
+            overflow: clip;
+        }
+        .day-chapter,
+        .day-bill {
+            grid-area: 1/1;
+            opacity: 0;
+            will-change: opacity;
+            pointer-events: none;
+        }
+        .day-chapter {
+            padding-bottom: var(--soil);
+            background: none;
+        }
+        .day-chapter .day-lead {
+            min-height: 20svh;
+        }
+        .day-chapter .day-sky {
+            height: 10svh;
+        }
+        .day-chapter .day-energy,
+        .day-bill .day-energy,
+        .day-money {
+            min-height: 0;
+        }
+        &[data-scene="forecast"] [data-chapter="forecast"],
+        &[data-scene="plan"] [data-chapter="plan"],
+        &[data-scene="weather"] [data-chapter="weather"],
+        &[data-scene="bill"] .day-bill {
+            opacity: 1;
+        }
+        &[data-scene="bill"] .day-bill {
+            pointer-events: auto;
+        }
+        &[data-scene="bill"] .day-ground {
+            visibility: hidden;
+        }
+        .day-ground {
+            display: block;
+            position: absolute;
+            pointer-events: none;
+            bottom: 0;
+            height: calc(var(--soil) / 0.7);
+            width: 100%;
+            background: url("/solar/story-wide.webp") center bottom / 100% 100%
+                no-repeat;
+            @media (max-width: 740px) {
+                background-image: url("/solar/story-phone.webp");
+            }
+        }
+        [data-chapter="weather"] .day-sky:before {
+            content: "";
+            position: absolute;
+            height: 100%;
+            aspect-ratio: 1;
+            left: 50%;
+            background: url("/solar/story-sun.webp") center / contain no-repeat;
+        }
+        [data-chapter="weather"]:after {
+            content: "";
+            position: absolute;
+            width: 48%;
+            height: var(--soil);
+            bottom: 0;
+            left: 39%;
+            background: linear-gradient(
+                105deg,
+                transparent,
+                var(--forest) 22% 80%,
+                transparent
+            );
+            opacity: 0.46;
+        }
     }
 }

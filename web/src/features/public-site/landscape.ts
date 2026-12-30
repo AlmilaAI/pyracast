@@ -945,44 +945,40 @@ function drawSky(
         c.globalAlpha = sunAlpha;
         c.translate(sunX, sunY);
         c.scale(1, sx / sy);
-        drawSun(c, radius);
-        c.restore();
-    }
-}
-
-export function drawSun(c: CanvasRenderingContext2D, radius: number) {
-    for (let i = 0; i < 72; i++) {
-        const a = (i * Math.PI) / 36;
-        const u = Math.cos(a);
-        const v = Math.sin(a);
-        const n = radius + (i % 6 ? 17 : 22);
-        openPoly(
-            c,
-            i % 6 ? paint.tick : paint.longTick,
-            [
-                [u * (radius + 12), v * (radius + 12)],
-                [u * n, v * n],
-            ],
-            1,
-        );
-    }
-    dot(c, 0, 0, radius + 10, paint.ring, 0.85);
-    dot(
-        c,
-        0,
-        0,
-        radius,
-        linearGrad(
+        for (let i = 0; i < 72; i++) {
+            const a = (i * Math.PI) / 36;
+            const u = Math.cos(a);
+            const v = Math.sin(a);
+            const n = radius + (i % 6 ? 17 : 22);
+            openPoly(
+                c,
+                i % 6 ? paint.tick : paint.longTick,
+                [
+                    [u * (radius + 12), v * (radius + 12)],
+                    [u * n, v * n],
+                ],
+                1,
+            );
+        }
+        dot(c, 0, 0, radius + 10, paint.ring, 0.85);
+        dot(
             c,
             0,
-            -radius,
             0,
             radius,
-            paint.discTop,
-            paint.discCentre,
-            paint.discBase,
-        ),
-    );
+            linearGrad(
+                c,
+                0,
+                -radius,
+                0,
+                radius,
+                paint.discTop,
+                paint.discCentre,
+                paint.discBase,
+            ),
+        );
+        c.restore();
+    }
 }
 
 function drawWindFarm(c: CanvasRenderingContext2D, sx: number, sy: number) {
@@ -1485,7 +1481,6 @@ export function landscape(
     canvas: HTMLCanvasElement,
     scene: LandscapeScene,
     size: LandscapeSize,
-    view: "full" | "field" = "full",
 ): boolean {
     const { width, height } = size;
     if (width <= 0 || height <= 0) return false;
@@ -1524,12 +1519,7 @@ export function landscape(
     const south = dusk ? false : scene[5];
 
     const sx = pixelW / (mobile ? 850 : 1440);
-    const sy =
-        view === "field"
-            ? pixelH / 250
-            : mobile
-              ? sx * 0.9
-              : pixelH / (dusk ? 480 : 740);
+    const sy = mobile ? sx * 0.9 : pixelH / (dusk ? 480 : 740);
     const left = mobile ? 590 : 0;
     const top = 740 - pixelH / sy;
     c.setTransform(sx, 0, 0, sy, -left * sx, -top * sy);
@@ -1544,8 +1534,7 @@ export function landscape(
     );
 
     if (dusk) drawEvening(c, geom, sx, sy);
-    else if (view === "full")
-        drawSky(c, geom, scene, mobile, width, sx, sy, top);
+    else drawSky(c, geom, scene, mobile, width, sx, sy, top);
 
     drawTerrain(c, geom, palette, dusk, sx, sy);
     const metal = solarRgba(mixRgb(pal(23), pal(24), palette._[2]));

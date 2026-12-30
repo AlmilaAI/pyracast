@@ -1,70 +1,63 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { paintField } from "./field";
 
-// Fraction of the sticky travel left at the plan, the eight hours and the bill.
-const thresholds = [0.8, 0.57, 0.52, 0.47, 0.42, 0.37, 0.32, 0.27, 0.22, 0.18];
+// Fraction of the sticky travel remaining when the next chapter starts.
+const thresholds = [0.8, 0.57, 0.18];
+const chapters = ["forecast", "plan", "weather", "bill"];
 
 export function Stage({
-    date,
+    title,
     children,
 }: {
-    date: string;
+    title: string;
     children: ReactNode;
 }) {
+    const story = useRef<HTMLElement>(null);
     const track = useRef<HTMLDivElement>(null);
-    const field = useRef<HTMLCanvasElement>(null);
-    const sun = useRef<HTMLCanvasElement>(null);
-    const stage = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        const scene = stage.current!;
-        const fieldCanvas = field.current!;
-        const sunCanvas = sun.current!;
-        let dispose: (() => void) | undefined;
-        const visible = new IntersectionObserver(([entry]) => {
-            if (!entry?.isIntersecting) return;
-            visible.disconnect();
-            dispose = paintField(fieldCanvas, sunCanvas, date);
-        });
-        visible.observe(fieldCanvas);
-        // Extend only below the viewport so the top edge measures the travel.
+        const section = story.current!;
+        if (!window.IntersectionObserver) return;
         const observer = new IntersectionObserver(
             (entries) => {
-                const entry = entries.at(-1)!;
+                const remaining = entries.at(-1)!.intersectionRatio;
                 const step = thresholds.filter(
-                    (value) => entry.intersectionRatio < value,
+                    (value) => remaining < value,
                 ).length;
-                if (step < 2) scene.dataset.scene = step ? "plan" : "forecast";
-                else if (step === thresholds.length)
-                    scene.dataset.scene = "bill";
-                else {
-                    if (scene.dataset.scene !== "weather")
-                        scene.dataset.scene = "weather";
-                    sunCanvas.parentElement!.style.transform = `translateX(${(step - 1.5) * 12.5}%)`;
-                }
+                section.dataset.scene = chapters[step];
             },
+            // Extend below the viewport so only the top edge measures travel.
             { rootMargin: "0px 0px 2200px", threshold: thresholds },
         );
         observer.observe(track.current!);
+        section.dataset.scene = "forecast";
+        section.dataset.ready = "";
+        function followFragment() {
+            if (location.hash === "#hour-cost" && track.current?.offsetHeight)
+                section.scrollIntoView({ block: "end" });
+        }
+        followFragment();
+        window.addEventListener("hashchange", followFragment);
         return () => {
+            window.removeEventListener("hashchange", followFragment);
             observer.disconnect();
-            visible.disconnect();
-            dispose?.();
+            delete section.dataset.ready;
+            delete section.dataset.scene;
         };
-    }, [date]);
+    }, []);
     return (
-        <>
+        <section
+            ref={story}
+            id="home-story"
+            className="day-story"
+            aria-label={title}
+            data-nosnippet=""
+        >
             <div ref={track} className="day-track" aria-hidden="true" />
-            <div ref={stage} className="day-stage" data-scene="forecast">
-                <div className="day-ground" aria-hidden="true">
-                    <canvas ref={field} />
-                </div>
-                <div className="day-sun" aria-hidden="true">
-                    <canvas ref={sun} width="180" height="180" />
-                </div>
+            <div className="day-stage">
+                <div className="day-ground" aria-hidden="true" />
                 {children}
             </div>
-        </>
+        </section>
     );
 }
