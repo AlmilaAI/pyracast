@@ -1,6 +1,6 @@
 ---
 title: "GES'ler için 1 Ocak 2027'de ne değişti?"
-description: "1 Ocak 2027'de güneş santralleri için değişenler: 7.500 TL fiyat tavanı, silinen teklifler, DBP arıza bildirimi, cezalar, DSG sınırı ve lisanssız takvimi."
+description: "1 Ocak 2027'de GES'ler için değişenler: gün öncesinde 7.500, dengelemede 6.000 TL fiyat tavanı, DBP arıza bildirimi, cezalar, DSG sınırı, lisanssız takvimi."
 market: TR
 language: tr
 published: "2026-12-26"
@@ -53,7 +53,7 @@ questions:
   - question: "Arıza bildiriminde yeni DBP süresi ve ceza sınırı nedir?"
     type: "DBP ve cezalar"
     anchor: "ariza-bildirimi"
-  - question: "2027'de elektrik fiyat tavanı kaç TL?"
+  - question: "2027'de gün öncesi ve dengeleme fiyat tavanı kaç TL?"
     type: "Fiyat tavanı"
     anchor: "fiyat-tavani"
   - question: "Lisanssız santrallerde 2027 takvimi ve SCADA cezası ne zaman?"
@@ -64,7 +64,7 @@ next:
   href: "/tr/rehber/enerji-dengesizligi/"
 ---
 
-1 Ocak'tan itibaren arıza veya bakımla emre amade güç değişimi DBP'de açıklanır. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Bildirim gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde yapılır; planlı bakım kesinleşince açıklanır. EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınız yoksa hemen tanımlayın. Toplayıcıdaysanız arıza bildirim akışını netleştirin. Gün öncesi fiyat tavanı 1 Ocak'tan itibaren 7.500 TL; bu günlere [önceden girilen teklifler silindi](#fiyat-tavani). Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu. Dengesizlik formülünde iki resmî metin ayrışıyor; [fark](#dengesizlik-formulu) uç fiyatlı saatlerde çıkar.
+1 Ocak'tan itibaren arıza veya bakımla emre amade güç değişimi DBP'de açıklanır. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Bildirim gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde yapılır; planlı bakım kesinleşince açıklanır. EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınız yoksa hemen tanımlayın. Toplayıcıdaysanız arıza bildirim akışını netleştirin. Fiyat tavanı 1 Ocak'tan itibaren gün öncesinde 7.500, dengelemede 6.000 TL; [önceden girilen teklifler silindi](#fiyat-tavani). Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu. Dengesizlik formülünde iki resmî metin ayrışıyor; [fark](#dengesizlik-formulu) uç fiyatlı saatlerde çıkar.
 
 | Konu | 31 Aralık 2026'ya kadar | 1 Ocak 2027'den itibaren |
 | --- | --- | --- |
@@ -98,24 +98,25 @@ Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasa
 {% source doc="transparencyRegulation" article="madde 7, 8 ve 13" /%}
 {% source doc="dbpMinimumDataDecision" article="madde 3–6 ve ek liste, sıra 1–3, 8 ve 17" /%}
 
-## 1 Ocak'tan itibaren fiyat tavanı 7.500 TL {% #fiyat-tavani %}
+## 1 Ocak'tan itibaren tavan gün öncesinde 7.500, dengelemede 6.000 TL {% #fiyat-tavani %}
 
-Gün öncesi piyasasında fiyat 31 Aralık 2026'ya kadar en çok {rule:market.priceCeiling@2026-12-31}. EPDK'nın 15201 sayılı kararıyla 1 Ocak 2027'den itibaren bu tavan MWh başına 7.500 TL. Dengeleme güç piyasasında aynı tarihten itibaren 4.500 TL yerine 6.000 TL. En düşük fiyat iki piyasada da sıfır.
+31 Aralık 2026'ya kadar iki piyasada da tavan {rule:market.priceCeiling@2026-12-31}. 1 Ocak'tan itibaren EPDK'nın 15201 sayılı kararı geçerli: gün öncesi piyasasında 7.500 TL, dengeleme güç piyasasında 6.000 TL. Taban ikisinde de sıfır.
 
-**Önceden girdiğiniz teklifleri yeniden girin.** EPİAŞ, 1 Ocak ve sonrası için girilmiş bütün gün öncesi tekliflerini sildi. Duyuru 30 Aralık tarihli. Teklif kapanışı teslimden bir gün önce saat {rule:market.dayAheadOfferClose}. Excel ile yüklüyorsanız yeni şablonu [EPİAŞ duyurusundan](https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/dgp/azami-fiyat-limitinin-gun-oncesi-piyasasi-icin-7-500-tl-mwh-ve-dengeleme-guc-piyasasi-icin-6-000-tl-mwh-olarak-belirlenmesine-iliskin-kurul-karari/) indirin ve azami fiyatı 7.500 TL yapın. Web servisi kullanıyorsanız azami fiyatı orada da güncelleyin, yoksa kayıt hata verebilir. Teklifi toplayıcınız giriyorsa yenilediğini doğrulayın.
+**Silinen tekliflerinizi yenileyin.** EPİAŞ, 1 Ocak 2027 ve sonrası için önceden girilmiş gün öncesi tekliflerini sildi. Kapanış, teslimden bir gün önce saat {rule:market.dayAheadOfferClose}. Excel ile yüklüyorsanız [EPİAŞ duyurusundaki](https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/dgp/azami-fiyat-limitinin-gun-oncesi-piyasasi-icin-7-500-tl-mwh-ve-dengeleme-guc-piyasasi-icin-6-000-tl-mwh-olarak-belirlenmesine-iliskin-kurul-karari/) yeni şablonu kullanın veya dosyanızdaki azami fiyatı 7.500 TL yapın. Web servisi kullanıyorsanız azami fiyatı orada da değiştirin, yoksa kayıt hata verebilir. Teklifleri toplayıcınız giriyorsa ondan teyit alın.
 
-**Eksik ürettiğiniz saat daha pahalıya gelebilir.** Tavan, fiyatın kendisi değildir. Fiyatlar 4.500 TL'nin altında kaldıkça hesabınız değişmez. Üstüne çıkarsa piyasa takas fiyatından (PTF) sattığınız üretimin geliri artar, eksiğin bedeli de büyür. Eksiği PTF ile sistem marjinal fiyatının (SMF) yükseğinden geri alırsınız. Sistem enerji açığındaysa üstüne {rule:imbalance.k.deficit@2027-01-01} eklenir. Böyle bir saatte 2 MWh eksiğin, satış geliriniz düşüldükten sonraki net kaybı:
+**Eksik ürettiğiniz saat daha pahalıya gelebilir.** Eksiği piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yükseğinden geri alırsınız. Üstüne sistem enerji açığındaysa {rule:imbalance.k.deficit@2027-01-01}, enerji fazlasındaysa {rule:imbalance.k.surplus@2027-01-01} eklenir. PTF'den sattığınız 2 MWh eksik kalırsa, satış geliriniz düşüldükten sonraki kaybınız:
 
-- PTF 3.000 TL, SMF 6.000 TL ise en az **6.720 TL**. Aralık 2026 tavanıyla, SMF 4.500 TL iken 4.017 TL.
-- PTF 7.500 TL, SMF 6.000 TL ise 900 TL. 2026'daki {rule:imbalance.ceilingStep@2026-12-31} tavan artışı sürerse **1.695 TL**. Aralık 2026 tavanıyla, iki fiyat da 4.500 TL iken 1.017 TL.
+- Sistem enerji açığında, PTF 3.000 TL, SMF 6.000 TL: **6.720 TL**. Aralık 2026'da SMF 4.500 TL tavandayken 4.017 TL.
+- Sistem enerji fazlasında, PTF 7.500 TL, SMF 6.000 TL: **450 TL**. Tavan fiyata 2026'daki gibi {rule:imbalance.ceilingStep@2026-12-31} eklenirse **1.222,50 TL**.
 
-**İki nokta kesinleşmedi.** Bu artışın 2027'de uygulanıp uygulanmayacağı [belli değil](#dengesizlik-formulu). Uygulanırsa hangi tavanda başlayacağı da açık değil. Dengeleme ve Uzlaştırma Yönetmeliği (DUY) tek azami fiyattan söz ediyor, 2027'de ise iki tane var. Artış 6.000 TL'de de başlarsa ilk örnekteki kayıp 7.356 TL olur.
+**Bu ek kesinleşmedi.** 2027'de uygulanıp uygulanmayacağı [belli değil](#dengesizlik-formulu). Dengeleme ve Uzlaştırma Yönetmeliği (DUY) tek bir azami fiyattan söz ediyor, iki tavandan hangisinin esas alınacağını söylemiyor. Dengeleme tavanı da sayılırsa ilk örnekteki kayıp 7.356 TL olur.
 
-Plandan sapma bedeli [KÜPST](/tr/hesapla/kupst/) de PTF ile SMF'nin yükseğinden hesaplanır, pahalı saatte o da artar.
+Bu saatlerde plandan sapma toleransı aşarsa KÜPST de PTF ile SMF'nin yükseğinden hesaplanır.
 
 {% source doc="priceLimits2027Decision" article="madde 1 (geçici madde 1/5) ve EPİAŞ'ın teklif duyurusu" /%}
 {% source doc="priceLimitsDecision" article="madde 1 (geçici madde 1/5)" /%}
-{% source doc="consolidatedDuy" article="madde 110/1–2" /%}
+{% source doc="consolidatedDuy" article="madde 70/4, 109 ve 110/1–2" /%}
+{% source rule="market.dayAheadOfferClose" /%}
 {% source rule="imbalance.k.deficit" /%}
 
 ## Dengesizlik formülünde iki metin ayrışıyor {% #dengesizlik-formulu %}
@@ -126,13 +127,13 @@ Para farkı belirli saatlerde çıkar. Eksik ürettiğiniz saatte PTF ile SMF'ni
 
 İlk örnekte bir öğle saati düşünün: sistemde fazla var, PTF ve SMF sıfır. 15 MWh sattınız, 17 MWh ürettiniz. 2026 kuralına göre 2 MWh fazla için para almaz, üstüne **212 TL** eksi tutar yazılır. Yeni metin uygulanırsa borç çıkmaz.
 
-İkincisi eksik üretim. PTF'nin 7.500 TL olduğu [tavan örneğinde](#fiyat-tavani) kaybınız 2026 kuralıyla **1.695 TL**, yeni metinle 900 TL.
+İkincisi eksik üretim: sistemde fazla var, PTF 7.500 TL, SMF 6.000 TL ve 2 MWh eksiksiniz. Kaybınız 2026 kuralıyla **1.222,50 TL**, yeni metinle 450 TL.
 
 30 Aralık 2026'ya kadar Resmî Gazete'de bu çelişkiyi gideren bir düzeltme çıkmadı. Bütçenizi 2026 kuralına göre yapın: uç fiyatlı saatlerde pahalı olan odur. Şubatta yayımlanacak ocak ayı nihai uzlaştırma bildiriminde düşük ve tavan fiyatlı saatlerin borç ve alacaklarını kontrol edin. Toplayıcıyla çalışıyorsanız dökümü ondan isteyin.
 
 Yenilenebilir Enerji Kaynakları Destekleme Mekanizması (YEKDEM) yönetmeliğinin 23/6 maddesi de bu {rule:imbalance.lowPriceThreshold@2026-12-31} değerine dayanıyor. Ucuz ve enerji fazlası olan saatlerde beklenen üretimi aşan kısmın YEKDEM desteği o maddeyle kesilebiliyor. O madde yerinde dururken dayandığı değer yeni formülde yok. Dengesizlik katsayılarını ({rule:imbalance.k.deficit} ve {rule:imbalance.k.surplus}) değiştiren bir karar yayımlanmadı.
 
-{% source doc="consolidatedDuy" article="madde 110/1–2, dipnot 22 ve madde 132/A" /%}
+{% source doc="consolidatedDuy" article="madde 110/1–2 ve 132/A" /%}
 {% source doc="amendment2025" article="madde 13 ve 20/b (Yönetmelik 110/1-2)" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}
 {% source doc="imbalanceThresholdDecision" article="karar metni" /%}
@@ -218,7 +219,7 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 ## Yapılacaklar {% #yapilacaklar %}
 
 - Piyasa katılımcısı olan lisanslı santral: EKYS'de DBP kullanıcınız yoksa hemen tanımlayın ve canlı sisteme girebildiğinizi deneyin.
-- Gün öncesi piyasasına teklif giren santral: 1 Ocak ve sonrasının tekliflerini 30 Aralık duyurusundan önce girdiyseniz yeniden girin.
+- Gün öncesi piyasasına teklif giren santral: 1 Ocak ve sonrası için [silinen tekliflerinizi](#fiyat-tavani) yenilediğinizi kontrol edin.
 - Toplayıcıdaki santral: arızayı kimin, kime, kaç dakikada haber vereceğini yazılı belirleyin.
 - DSG üyesi: aşan kısmın size nasıl yansıtıldığını sözleşmenizden kontrol edin.
 - Dağıtıma bağlı, {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.
