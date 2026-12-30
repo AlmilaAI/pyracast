@@ -1,6 +1,6 @@
 "use client";
 import type { PlantScope } from "@/lib/api";
-import { cadence, useApiQuery, type Loaded } from "@/lib/api/query";
+import { useApiQuery, type Loaded } from "@/lib/api/query";
 import { resourceState } from "@/ui/resource-state";
 import {
     comparisonForecastTotal,
@@ -53,7 +53,6 @@ export function usePastDayComparison(
     const resource = useApiQuery(PERFORMANCE, options, {
         enabled,
         poll,
-        staleTime: cadence.steady,
         cacheKey,
     });
     // A disabled query still hands out its stored answer; a chosen version must not be given it.

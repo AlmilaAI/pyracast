@@ -42,8 +42,8 @@ rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
   per-user throttles. A manual retry uses the same single request slot and 20-read budget.
   It cannot advance the beat or bypass a rate hold.
 - **Read ahead:** `web/src/features/forecast/neighbour-days.ts` reads the days beside a past day
-  one request at a time once that day has answered, and stops as the reader leaves. A past day
-  counts as fresh for a minute, so the step to it reads nothing twice.
+  one request at a time once that day has answered, and stops as the reader leaves. The step to
+  one shows it at once and reads it again behind the figures.
 - **Non-blocking readings:** forecast and outage views read meter-derived hints separately with
   a timeout; `readings_unavailable` means unknown, never absent.
 - **Write safety:** lost answers display as unconfirmed; retries with identical input reuse the

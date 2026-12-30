@@ -17,8 +17,8 @@ async function openDay(
     date: string,
     {
         failing,
-        held,
-    }: { failing?: string; held?: { read: string; until: Promise<void> } } = {},
+        held = new Map(),
+    }: { failing?: string; held?: Map<string, Promise<void>> } = {},
 ) {
     await page.clock.install({ time: new Date(`${TODAY}T12:00:00Z`) });
     await mockPublishedForecast(page, "tr");
@@ -29,7 +29,7 @@ async function openDay(
         reads.push(read);
         most = Math.max(most, ++running);
         await new Promise((resolve) => setTimeout(resolve, 20));
-        if (read === held?.read) await held.until;
+        await held.get(read);
         running--;
         return read === failing
             ? { status: 503, json: { code: "unavailable", message: "Busy" } }
@@ -67,6 +67,7 @@ async function openDay(
     await page.goto(`${plantPath}/forecast/?date=${date}`);
     return {
         reads,
+        held,
         startAgain: () => {
             reads.length = 0;
             most = 0;
@@ -93,15 +94,38 @@ test("the days beside a past day are read one request at a time and open without
         ]);
     expect(seen.reads.slice(0, 2).sort()).toEqual(own);
 
+    expect(seen.most()).toBe(2);
+
     await page.clock.fastForward(10_000);
+    const { promise: until, resolve: release } = Promise.withResolvers<void>();
+    const opened = ["forecast 2026-11-07", "performance 2026-11-07"];
+    for (const read of opened) seen.held.set(read, until);
     seen.startAgain();
     await page.getByRole("button", { name: "Önceki gün" }).click();
+    // Shown at once, and read again behind it before any other day.
     await expect(total(page)).toContainText("8,000");
-    // Only the one day that is new beside it: neither the day opened nor the one left is read again.
+    await page.waitForTimeout(1_000);
+    expect(seen.reads.toSorted()).toEqual(opened);
+    release();
+    // The day just left is still held; only the new neighbour is read.
     await expect
-        .poll(() => seen.reads)
+        .poll(() => seen.reads.slice(2))
         .toEqual(["forecast 2026-11-06", "performance 2026-11-06"]);
-    expect(seen.most()).toBe(1);
+});
+
+test("a poll of yesterday does not read the days beside it again", async ({
+    page,
+}) => {
+    const seen = await openDay(page, "2026-11-11");
+    await expect.poll(() => seen.reads).toHaveLength(5);
+    seen.startAgain();
+    // Longer than an answer that no screen shows is held.
+    await page.clock.fastForward(901_000);
+    await expect
+        .poll(() => new Set(seen.reads))
+        .toEqual(new Set(["forecast 2026-11-11", "performance 2026-11-11"]));
+    await page.waitForTimeout(1_000);
+    expect(seen.reads).not.toContain("forecast 2026-11-10");
 });
 
 test("beside yesterday today's forecast is read without a comparison", async ({
@@ -137,7 +161,9 @@ test("the first day has only a next one, and leaving ends what was still to be r
 }) => {
     const { promise: until, resolve: release } = Promise.withResolvers<void>();
     const read = "forecast 2025-11-12";
-    const seen = await openDay(page, "2025-11-11", { held: { read, until } });
+    const seen = await openDay(page, "2025-11-11", {
+        held: new Map([[read, until]]),
+    });
     await expect.poll(() => seen.reads.slice(2)).toEqual([read]);
     await page.getByRole("button", { name: "Yarın", exact: true }).click();
     await expect(page).toHaveURL(/date=2026-11-13/);

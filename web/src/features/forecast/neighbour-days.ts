@@ -1,6 +1,6 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { apiRead, readAhead, useOwner } from "@/lib/api/query";
 import { shiftDay } from "@/lib/format/time";
 import {
@@ -24,7 +24,10 @@ export function useNeighbourDays(
 ) {
     const client = useQueryClient();
     const owner = useOwner();
+    // A poll of the day shown must not read its neighbours again.
+    const beside = useRef<string>(undefined);
     const readDays = useEffectEvent(async (left: () => boolean) => {
+        if (beside.current === date) return;
         const reads = [shiftDay(date, -1), shiftDay(date, 1)]
             .filter((day) => day >= first)
             .flatMap((day) => {
@@ -56,6 +59,7 @@ export function useNeighbourDays(
         for (const read of reads) {
             if (left() || !(await readAhead(client, read))) return;
         }
+        beside.current = date;
     });
     useEffect(() => {
         if (!enabled) return;

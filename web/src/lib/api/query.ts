@@ -124,8 +124,6 @@ type Polling<T = unknown> = {
     poll?: PollCadence<T>;
     enabled?: boolean;
     pauseAutomaticRefresh?: boolean;
-    // For how long a stored answer is shown without being read again; a change still reads it again.
-    staleTime?: number;
     cacheKey?: readonly unknown[];
 };
 
@@ -253,7 +251,6 @@ function useLoaded<T>(
         poll = false,
         enabled = true,
         pauseAutomaticRefresh = false,
-        staleTime,
     }: Omit<Polling<T>, "cacheKey">,
 ): Loaded<T> {
     const client = useQueryClient();
@@ -261,7 +258,6 @@ function useLoaded<T>(
         queryKey,
         enabled,
         queryFn,
-        ...(staleTime === undefined ? {} : { staleTime }),
         ...(pauseAutomaticRefresh
             ? { refetchOnWindowFocus: false, refetchOnReconnect: false }
             : {}),

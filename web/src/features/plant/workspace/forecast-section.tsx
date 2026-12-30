@@ -90,16 +90,16 @@ export function ForecastSection({
         defaultPast,
         followsArrivals && cadence.slow,
     );
-    const query: ForecastQuery = {
-        ...read,
-        forecastId,
-        staleTime: defaultPast ? cadence.steady : undefined,
-    };
+    const query: ForecastQuery = { ...read, forecastId };
     const shown = useForecastRead(query, inRange);
     useNeighbourDays(read, {
         first: bounds.min,
         today,
-        enabled: defaultPast && !!shown.data && !!comparison?.data,
+        enabled:
+            !!shown.data &&
+            !shown.fetching &&
+            !!comparison?.data &&
+            !comparison.fetching,
     });
     const refused = shown.invalidFields.includes("forecast_id");
     const recovering =
