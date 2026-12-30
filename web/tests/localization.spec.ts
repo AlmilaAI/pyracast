@@ -644,7 +644,7 @@ test.describe("the session end notice", () => {
     }
 });
 
-test("the signed-in app footer links all four legal pages in the active language", async ({
+test("the signed-in app footer links legal pages in the active language", async ({
     page,
 }) => {
     for (const [language, links] of [
@@ -654,6 +654,7 @@ test("the signed-in app footer links all four legal pages in the active language
                 ["Terms", "/terms/"],
                 ["Privacy", "/privacy/"],
                 ["Data processing", "/data-processing/"],
+                ["Data sources", "/data-sources/"],
                 ["Contact", "/contact/"],
             ],
         ],
@@ -663,6 +664,7 @@ test("the signed-in app footer links all four legal pages in the active language
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
+                ["Veri kaynakları", "/tr/veri-kaynaklari/"],
                 ["İletişim", "/tr/iletisim/"],
             ],
         ],
@@ -675,5 +677,17 @@ test("the signed-in app footer links all four legal pages in the active language
                 footer.getByRole("link", { name, exact: true }),
             ).toHaveAttribute("href", href);
         }
+        const name = language === "en" ? "Data sources" : "Veri kaynakları";
+        const credits = page.locator("main").getByText(/© 2024-6 Google LLC/);
+        await expect(credits).toBeVisible();
+        await expect(
+            page
+                .locator("main")
+                .getByRole("link", { name: "Weather data by Open-Meteo.com" }),
+        ).toHaveAttribute("href", "https://open-meteo.com/");
+        await footer.getByRole("link", { name, exact: true }).click();
+        await expect(
+            page.getByRole("heading", { name, level: 1 }),
+        ).toBeVisible();
     }
 });

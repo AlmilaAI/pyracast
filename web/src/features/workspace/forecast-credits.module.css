@@ -1,0 +1,16 @@
+.credits {
+    margin-top: var(--space-8);
+    color: var(--muted);
+    font-size: 0.825rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.credits p {
+    margin: var(--space-1) 0;
+}
+.credits a {
+    display: inline-block;
+    margin-inline-end: var(--space-4);
+    color: inherit;
+    text-decoration: underline;
+}

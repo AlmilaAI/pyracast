@@ -49,10 +49,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
         articles,
         marketPages.guideIndex.updated,
     );
+    const updated = (
+        language: (typeof languages)[number],
+        page: Exclude<(typeof publicPages)[number], "home">,
+    ) =>
+        page === "data-sources"
+            ? "2026-12-30"
+            : legalCopy(language, page).updated;
     const homeUpdated = (language: (typeof languages)[number]) =>
         publicPages
             .filter((page) => page !== "home")
-            .map((page) => legalCopy(language, page).updated)
+            .map((page) => updated(language, page))
             .reduce(
                 (latest, value) => (value > latest ? value : latest),
                 language === "tr" ? indexUpdated : "",
@@ -62,7 +69,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
                 ? { lastModified: homeUpdated(language) }
-                : { lastModified: legalCopy(language, page).updated }),
+                : { lastModified: updated(language, page) }),
             alternates: {
                 languages: {
                     en: `${siteOrigin}${publicPath("en", page)}`,

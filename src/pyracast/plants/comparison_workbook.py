@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
+from pyracast.forecast_credits import forecast_credits
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.performance import (
@@ -459,7 +460,8 @@ def comparison_workbook(data: ComparisonResult) -> bytes:
     about_sheet = FactsSheet(
         name=_("About"),
         header=(_("Detail"), _("Value")),
-        facts=_about_facts(data, zone, units, is_quarter=is_quarter),
+        facts=_about_facts(data, zone, units, is_quarter=is_quarter)
+        + forecast_credits(historical=True).facts(),
     )
     return render(
         Workbook(

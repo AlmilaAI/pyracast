@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.template.loader import render_to_string
 from django.utils.translation import override
 
+from pyracast.forecast_credits import forecast_credits
 from pyracast.outreach.customer_proof_payload import CustomerProofPayload
 from pyracast.outreach.pack_copy import format_tr_date, format_tr_datetime
 
@@ -18,6 +19,7 @@ def render_customer_proof_html(payload: CustomerProofPayload) -> str:
         metrics = payload["metrics"]
         delta = payload["costs"]["forecast_minus_plan_tl"]
         context.update(
+            credits=forecast_credits(historical=True, language="tr"),
             cost_delta_sign="+" if delta is not None and Decimal(delta) > 0 else "",
             meter_read_at=format_tr_datetime(datetime.fromisoformat(basis["meter_last_read_at"])),
             strongest_days=[

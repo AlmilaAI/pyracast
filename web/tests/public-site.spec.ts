@@ -3,6 +3,8 @@ import path from "node:path";
 import { test, expect } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
+import credit from "../src/lib/forecast-credits.json";
+import sources from "../src/features/public-site/data-sources.json";
 import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
@@ -34,6 +36,18 @@ import enCore from "../messages/en/core.json";
 import trCore from "../messages/tr/core.json";
 
 const pages = [
+    {
+        path: "/data-sources/",
+        language: "en",
+        alternate: "/tr/veri-kaynaklari/",
+        title: "Data sources",
+    },
+    {
+        path: "/tr/veri-kaynaklari/",
+        language: "tr",
+        alternate: "/data-sources/",
+        title: "Veri kaynakları",
+    },
     {
         path: "/",
         language: "en",
@@ -140,8 +154,40 @@ for (const entry of pages) {
             await expect(page.locator("h1")).toHaveCount(1);
             await expect(page.locator("h1")).toBeVisible();
             const html = await response!.text();
-            expect(html).not.toMatch(/solcast|open[\s-]?meteo/i);
+            const catalogue =
+                entry.path === "/data-sources/" ||
+                entry.path === "/tr/veri-kaynaklari/";
+            if (catalogue) {
+                expect(html).not.toMatch(/solcast/i);
+                const table = page.getByRole("table", { name: entry.title });
+                await expect(table.getByRole("rowheader")).toHaveCount(9);
+                for (const row of sources) {
+                    const source = table.locator("#" + row.id);
+                    await expect(source.getByRole("rowheader")).toHaveText(
+                        row.name,
+                    );
+                    await expect(source).toContainText(row[entry.language]);
+                    if (row.notice)
+                        await expect(source).toContainText(row.notice);
+                    for (const [label, href] of Object.entries(row.links)) {
+                        await expect(
+                            source.getByRole("link", {
+                                name: label,
+                                exact: true,
+                            }),
+                        ).toHaveAttribute("href", href);
+                    }
+                }
+                await expect(table.locator("#google")).toContainText(
+                    credit.google,
+                );
+                await expect(table.locator("#ecmwf strong")).toHaveText(
+                    credit.ecmwf,
+                );
+                await expect(table).toContainText("MDSSFTD, LSA-207");
+            } else expect(html).not.toMatch(/solcast|open[\s-]?meteo/i);
             if (
+                !catalogue &&
                 !entry.path.endsWith("/terms/") &&
                 entry.path !== "/" &&
                 entry.path !== "/tr/"
@@ -300,6 +346,8 @@ test("public pages meet accessibility checks at mobile and desktop sizes", async
             "/terms/",
             "/data-processing/",
             "/tr/iletisim/",
+            "/data-sources/",
+            "/tr/veri-kaynaklari/",
         ]) {
             await page.goto(path);
             const results = await accessibilityViolations(page);
@@ -390,6 +438,11 @@ test("search discovery contains only public canonical pages", async ({
         {
             loc: "https://pyracast.app/tr/iletisim/",
             lastmod: legalCopy("tr", "contact").updated,
+        },
+        { loc: "https://pyracast.app/data-sources/", lastmod: "2026-12-30" },
+        {
+            loc: "https://pyracast.app/tr/veri-kaynaklari/",
+            lastmod: "2026-12-30",
         },
         ...Object.values(marketPages).map(({ path, updated }) => ({
             loc: `https://pyracast.app${path}`,
@@ -777,6 +830,7 @@ test("public footers link legal and EN discovery pages in both languages", async
                 ["Terms", "/terms/"],
                 ["Privacy", "/privacy/"],
                 ["Data processing", "/data-processing/"],
+                ["Data sources", "/data-sources/"],
                 ["Contact", "/contact/"],
             ],
         ],
@@ -788,6 +842,7 @@ test("public footers link legal and EN discovery pages in both languages", async
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
+                ["Veri kaynakları", "/tr/veri-kaynaklari/"],
                 ["İletişim", "/tr/iletisim/"],
             ],
         ],
@@ -799,6 +854,11 @@ test("public footers link legal and EN discovery pages in both languages", async
                 footer.getByRole("link", { name, exact: true }),
             ).toHaveAttribute("href", href);
         }
+        const name = home === "/" ? "Data sources" : "Veri kaynakları";
+        await footer.getByRole("link", { name, exact: true }).click();
+        await expect(
+            page.getByRole("heading", { name, level: 1 }),
+        ).toBeVisible();
     }
 });
 

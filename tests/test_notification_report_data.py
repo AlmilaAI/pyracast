@@ -258,7 +258,8 @@ def test_the_sent_workbook_lists_the_daylight_of_both_days_under_the_totals(
     assert delivered
     (message,) = mail.outbox
     book = load_workbook(BytesIO(cast(bytes, message.attachments[0][1])))
-    (sheet,) = book.worksheets
+    sheet, about = book.worksheets
+    assert about.title == "About"
     cells = [[cell.value for cell in row] for row in sheet.iter_rows()]
     heading = next(row for row, values in enumerate(cells) if values[0] == "Hourly values")
     zone = ZoneInfo(system.region.timezone)
@@ -403,7 +404,8 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
     assert len(report.days[1].quarter_intervals) == 8
 
     book = load_workbook(BytesIO(build_workbook(report)))
-    (sheet,) = book.worksheets
+    sheet, about = book.worksheets
+    assert about.title == "About"
     cells = [[cell.value for cell in row] for row in sheet.iter_rows()]
     heading = next(row for row, values in enumerate(cells) if values[0] == "15-minute values")
     quarter_data_rows = [

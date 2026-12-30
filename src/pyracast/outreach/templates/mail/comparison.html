@@ -12,3 +12,4 @@
 </table>
 <p class="mail-muted" style="font-family:Arial,Helvetica,sans-serif;margin:2px 0 18px;font-size:14px;color:#5b6b74;">{{ block.coverage }}{% if block.later_outages %}<br>{{ block.later_outages }}{% endif %}</p>
 {% endif %}{% endfor %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ comparison.source }}</p>
+{% include "notifications/credits.html" %}

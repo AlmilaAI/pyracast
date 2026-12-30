@@ -106,6 +106,11 @@ export function publicRoute(
 
 const descriptions = {
     en: {
+        "data-sources": {
+            title: "Data sources",
+            description:
+                "Weather, satellite, terrain and market data used by Pyracast, with sources and terms of use.",
+        },
         home: {
             title: "Day-ahead solar power forecasting",
             description:
@@ -133,6 +138,11 @@ const descriptions = {
         },
     },
     tr: {
+        "data-sources": {
+            title: "Veri kaynakları",
+            description:
+                "Pyracast’in kullandığı hava, uydu, arazi ve piyasa verilerinin kaynakları ve kullanım koşulları.",
+        },
         home: {
             title: "Güneş santrali (GES) üretim tahmini",
             description:

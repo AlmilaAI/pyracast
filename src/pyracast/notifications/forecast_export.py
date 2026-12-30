@@ -8,6 +8,7 @@ from django.http import Http404
 from django.utils.translation import gettext as _
 
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
+from pyracast.forecast_credits import archived_weather
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import OpenOutageItem
@@ -135,7 +136,8 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
     made_at = _made_at(outlook, update)
     stamp = f"-{made_at.astimezone(ZoneInfo(timezone_name)):%Y%m%dT%H%M}" if made_at else ""
     filename = f"{export_stem(report)}-{target_date.isoformat()}{stamp}-{_('forecast')}.xlsx"
-    return build_workbook(report), filename
+    historical = archived_weather(target_date, timezone_name, now)
+    return build_workbook(report, historical=historical), filename
 
 
 def _made_at(outlook: Mapping[str, Any], update: Mapping[str, Any]) -> datetime | None:

@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 import {
     columnUnit,
@@ -20,6 +20,7 @@ function useExportTexts(): ExportTexts {
         return unit ? t(`columns.${name}`, { unit }) : t(`columns.${name}`);
     };
     return {
+        language: useLocale() === "tr" ? "tr" : "en",
         sheet: (name) => t(`sheets.${name}`),
         column,
         fact: (name, units) => {

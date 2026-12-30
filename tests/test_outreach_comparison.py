@@ -166,8 +166,16 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
     assert row.comparison is not None
     frozen = (row.comparison.statement, bytes(row.comparison.table))
     planned = plan(operator, submission, NOW)
+    row.refresh_from_db()
 
-    hours = load_workbook(BytesIO(frozen[1]))["Saatler"]
+    book = load_workbook(BytesIO(frozen[1]))
+    hours = book["Saatler"]
+    summary = " ".join(str(value) for cells in book["Özet"].values for value in cells)
+    for part in (row.text, row.html, summary):
+        assert "https://pyracast.app/tr/veri-kaynaklari/" in part
+        assert "https://open-meteo.com/" in part
+        assert "Google WeatherNext 3" in part
+        assert "© 2024-6 Google LLC" not in part
     rows = list(hours.iter_rows(min_row=2, values_only=True))
     errors = [(Decimal(str(r[4])), Decimal(str(r[5]))) for r in rows if r[4] is not None]
     assert len(rows) == len(month.hours)
@@ -175,7 +183,7 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
     assert {(str(r[0])[:10], r[8]) for r in rows if r[8] is not None} == {("2026-10-08", 42)}
     plan_error = sum((error for error, _ in errors), Decimal()) / len(errors)
     our_error = sum((error for _, error in errors), Decimal()) / len(errors)
-    text = OutreachMail.objects.get().text
+    text = row.text
     assert f"İlk KGÜP: {shown(plan_error)}" in text
     assert f"Pyracast: {shown(our_error)}" in text
     assert "8 Ekim" in text

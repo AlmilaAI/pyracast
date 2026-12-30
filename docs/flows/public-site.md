@@ -7,6 +7,8 @@ the language link).
 
 - `web/src/features/public-site/site-shell.tsx`, `home-page.tsx`, `plant-finder.tsx` — shared
   shell, hero sun-dial and licensed plant finder.
+- `/data-sources/` and `/tr/veri-kaynaklari/` share `web/src/features/public-site/data-sources.json`.
+  Verify [credits](forecast-email.md) and reserves with `tests/test_data_sources.py`.
 - `web/src/app/not-found.tsx` — bilingual 404 shell.
 - `web/src/proxy.ts` — canonical redirects, trailing slashes, language negotiation, CSP and
   withdrawn/missing content responses.

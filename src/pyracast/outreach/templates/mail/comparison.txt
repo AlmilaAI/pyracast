@@ -11,3 +11,4 @@ Pyracast: {{ block.ours }}
 {{ block.later_outages }}{% endif %}{% endif %}
 {% endfor %}
 {{ comparison.source }}
+{% include "notifications/credits.txt" %}

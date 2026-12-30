@@ -169,6 +169,7 @@
       {% for item in proof.refusals %}{% if item.message != proof.message %}<p>{{ item.message }}</p>{% endif %}{% endfor %}
     </section>
   {% endif %}
+  {% if credits %}{% include "notifications/credits.html" %}{% endif %}
   <footer>{{ proof.period.timezone_label }} · Hazırlanma zamanı <time datetime="{{ proof.generated_at }}">{{ generated_at }}</time></footer>
 </main>
 </body>

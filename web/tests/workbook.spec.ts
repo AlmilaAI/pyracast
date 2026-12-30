@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import type { Language } from "../src/i18n/language";
+import credit from "../src/lib/forecast-credits.json";
 import { readable, type ExportFile, type Sheet } from "../src/lib/export-file";
 import {
     outagesExport,
@@ -174,7 +175,15 @@ for (const language of ["tr", "en"] as const) {
                 : ["Date", "Start", "End", "Model forecast (MWh)"],
         );
         const about = await expectSample(file, language, "retrospective", 2);
-        expect(about.at(-1)?.[0]).toBe(language === "tr" ? "Not" : "Note");
+        expect(about.slice(-7)).toEqual([
+            ["ECMWF", credit.ecmwf],
+            ["Google WeatherNext 3", credit.access],
+            ...Object.entries(credit.links),
+            language === "tr"
+                ? ["İşlenmiş veri", "https://pyracast.app/tr/veri-kaynaklari/"]
+                : ["Processed data", "https://pyracast.app/data-sources/"],
+        ]);
+        expect(about.at(-8)?.[0]).toBe(language === "tr" ? "Not" : "Note");
     });
 
     test(`the all-plants sample lists plant hours and totals in About in ${language}`, async () => {
@@ -234,7 +243,16 @@ for (const language of ["tr", "en"] as const) {
                   ],
         );
         const about = await expectSample(file, language, "all-plants", 2);
-        expect(about.map((row) => row[0])).toEqual(
+        expect(about.slice(-8)).toEqual([
+            ["ECMWF", credit.ecmwf],
+            ["Google WeatherNext 3", credit.access],
+            ["Google §4(b)", credit.google],
+            ...Object.entries(credit.links),
+            language === "tr"
+                ? ["İşlenmiş veri", "https://pyracast.app/tr/veri-kaynaklari/"]
+                : ["Processed data", "https://pyracast.app/data-sources/"],
+        ]);
+        expect(about.slice(0, -8).map((row) => row[0])).toEqual(
             language === "tr"
                 ? [
                       "Bilgi",
@@ -606,7 +624,7 @@ for (const language of ["en", "tr"] as const) {
         );
         expect(rows[1]?.slice(3)).toEqual([6, 4, 6, 4]);
         const about = await sheetRows(bytes, 2);
-        expect(about.slice(4)).toEqual(
+        expect(about.slice(4, -8)).toEqual(
             tr
                 ? [
                       ["Doğu · Şebekeye verilen enerji (MWh)", 6],

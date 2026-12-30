@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from django.contrib import admin
 from django.core import mail
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import DatabaseError, OperationalError, connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -139,6 +139,10 @@ def test_rejected_update_can_move_to_a_new_quiet_period(
     assert row.scheduled_for == DUE + 15 * MINUTE
     assert process_notification(row.pk, row.available_at)
     assert "60.00 MWh" in str(mail.outbox[-1].body)
+    message = mail.outbox[-1]
+    assert isinstance(message, EmailMultiAlternatives)
+    for part in (message.body, message.alternatives[0][0]):
+        assert str(part).count("© 2024-6 Google LLC") == 1
 
 
 def test_reopening_a_reverted_change_preserves_recipient_revocations(

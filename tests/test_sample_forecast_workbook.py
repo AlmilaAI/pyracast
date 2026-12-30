@@ -154,7 +154,7 @@ def test_static_sample_workbook_matches_forecast_workbook_and_24h_copy_fixture(
     generated_names, generated_rows = _sheet_snapshot(generated_bytes)
     static_names, static_rows = _sheet_snapshot(static_bytes)
     assert static_names == ["Tahmin"]
-    assert static_names == generated_names
+    assert generated_names == [*static_names, "Bilgi"]
     assert static_rows == generated_rows
 
     book = load_workbook(BytesIO(static_bytes))
@@ -191,3 +191,24 @@ def test_static_sample_workbook_matches_forecast_workbook_and_24h_copy_fixture(
     with ZipFile(BytesIO(static_bytes)) as zf:
         assert zf.read("xl/media/image1.png") == mark_png()
         assert "adec:decorative" in zf.read("xl/drawings/drawing1.xml").decode()
+
+
+def test_download_keeps_notice_until_the_last_interval_has_aged_one_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outlook = _build_sample_outlook(_load_sample_fixture())
+    monkeypatch.setattr(
+        "pyracast.notifications.forecast_export._needs_plant_id",
+        lambda _tenant_id, _region_id, _plant_name: False,
+    )
+    end = datetime.fromisoformat(outlook["result"]["end"])
+    for minutes in (59, 60):
+        now = end + timedelta(minutes=minutes)
+        outlook["export_meta"].update(
+            now=now, today=now.astimezone(ZoneInfo(outlook["timezone"])).date()
+        )
+        content, _ = forecast_workbook(outlook)
+        info = load_workbook(BytesIO(content)).worksheets[-1]
+        labels = [label for label, _ in info.values]
+        assert "ECMWF" in labels
+        assert ("Google §4(b)" in labels) == (minutes < 60)

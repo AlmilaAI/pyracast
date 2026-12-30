@@ -577,7 +577,7 @@ def test_page_forecast_export_matches_mail_for_zero_to_four_open_outages(
     page_rows: list[tuple[Any, ...]] = [tuple(r) for r in page_sheet.iter_rows(values_only=True)]
     mail_rows: list[tuple[Any, ...]] = [tuple(r) for r in mail_sheet.iter_rows(values_only=True)]
     if open_count == 0:
-        assert len(page_book.sheetnames) == 1
+        assert len(page_book.sheetnames) == 2
         assert all(not str(v).startswith("=") for r in page_rows for v in r if v is not None)
         assert _page(morning)["result"]["energy_mwh"] == 100.0
         assert any(100 in r for r in page_rows)
@@ -613,7 +613,7 @@ def test_page_forecast_export_matches_mail_for_zero_to_four_open_outages(
         if 1 <= open_count <= 3:
             assert 'state="veryHidden"' in page_wb_xml
             assert 'state="veryHidden"' in mail_wb_xml
-            assert len(page_book.sheetnames) == 2
+            assert len(page_book.sheetnames) == 3
             # Private outage titles never reach the workbook; dated controls use equipment labels.
             raw_book = load_workbook(BytesIO(export.content), data_only=False)
             raw_sheet = raw_book.active
@@ -633,7 +633,7 @@ def test_page_forecast_export_matches_mail_for_zero_to_four_open_outages(
             # 4th open outage falls back to fixed two columns without dropdowns or hidden sheet.
             assert 'state="veryHidden"' not in page_wb_xml
             assert 'state="veryHidden"' not in mail_wb_xml
-            assert len(page_book.sheetnames) == 1
+            assert len(page_book.sheetnames) == 2
 
 
 @pytest.mark.django_db(transaction=True)
@@ -665,7 +665,7 @@ def test_quarter_hour_page_export_and_mail_include_interactive_quarters_and_miss
     assert export.status_code == 200
     raw = load_workbook(BytesIO(export.content), data_only=False)
     cached = load_workbook(BytesIO(export.content), data_only=True)
-    assert raw.sheetnames == ["Tahmin", "Tablo"]
+    assert raw.sheetnames == ["Tahmin", "Tablo", "Bilgi"]
     raw_sheet = raw["Tahmin"]
     cached_sheet = cached["Tahmin"]
     values = [tuple(r) for r in cached_sheet.iter_rows(values_only=True)]

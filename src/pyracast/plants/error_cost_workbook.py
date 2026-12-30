@@ -8,6 +8,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from pyracast.error_cost import Direction
+from pyracast.forecast_credits import forecast_credits
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.error_cost_month import (
     BillingSegment,
@@ -517,7 +518,7 @@ def error_cost_workbook(data: MonthErrorCost) -> bytes:
     about_sheet = FactsSheet(
         name=_("About"),
         header=(_("Detail"), _("Value")),
-        facts=_about_facts(data, zone),
+        facts=_about_facts(data, zone) + forecast_credits(historical=True).facts(),
     )
     return render(
         Workbook(

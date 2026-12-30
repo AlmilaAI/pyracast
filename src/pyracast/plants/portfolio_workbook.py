@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 
+from pyracast.forecast_credits import credit_sheet
 from pyracast.plants.models import MeasurementBasis
 from pyracast.plants.portfolio_csv import portfolio_flat_rows
 from pyracast.plants.portfolio_types import (
@@ -510,11 +511,17 @@ def _build_workbook(portfolio: PortfolioDay) -> Workbook:
         f"{clean_label(portfolio.workspace_name, fallback=_('Workspace'))}"
         f" · {portfolio.delivery_date.isoformat()}"
     )
+    covered = any(
+        plant.daily_forecast_mwh is not None
+        or any(hour.forecast_mwh is not None for hour in plant.hours.values())
+        for plant in portfolio.plants
+    )
     return Workbook(
         sheets=(
             _summary_sheet(portfolio, zone),
             _matrix_sheet(portfolio, zone),
             _import_sheet(portfolio, zone),
+            *((credit_sheet(historical=portfolio.archived_weather),) if covered else ()),
         ),
         title=title,
         constant_memory=True,

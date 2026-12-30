@@ -39,7 +39,7 @@ def _book(report: ForecastReport, language: str = "en") -> Workbook:
 
 
 def _sheet(report: ForecastReport, language: str = "en") -> Worksheet:
-    (sheet,) = _book(report, language).worksheets
+    sheet = _book(report, language).worksheets[0]
     return cast(Worksheet, sheet)
 
 
@@ -122,7 +122,7 @@ def _widths(sheet: Worksheet) -> list[int]:
         ),
     ],
 )
-def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
+def test_first_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     language: str,
     name: str,
     line: str,
@@ -134,7 +134,11 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     book = _book(forecast_report(), language)
     sheet = cast(Worksheet, book.active)
     day_format = "dd mmm yyyy"
-    assert book.sheetnames == [name]
+    assert book.sheetnames == [name, "Bilgi" if language == "tr" else "About"]
+    about = book.worksheets[1]
+    assert about.sheet_state == "visible"
+    assert about["B4"].alignment.wrap_text
+    assert "© 2024-6 Google LLC" in about["B4"].value
     assert book.properties.creator == "Pyracast"
     assert book.properties.title.startswith("=unsafe ")
     assert sheet["A1"].value == "=unsafe · Delta"
@@ -501,7 +505,9 @@ def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_z
     assert sheet["C8"].value == 1234567.89
     assert sheet["C18"].value == 1234.568
     assert sheet["C18"].number_format == "#,##0.000"
-    words = _texts(_book(forecast_report(precise)))
+    book = _book(forecast_report(precise))
+    assert book["About"]["A6"].value == "Source www.ecmwf.int"
+    words = _texts(book).replace("Source www.ecmwf.int", "", 1)
     for word in ("Source", "Estimated", "Partial", "Coverage", "Updated", "Normal operation"):
         assert word not in words
 
@@ -839,7 +845,7 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
         ("tr", "Tahmin", "Saatlik değerler", "15 dakikal\u0131k değerler"),
     ):
         book = _book(report_a, language)
-        assert len(book.worksheets) == 1
+        assert len(book.worksheets) == 2
         sheet = cast(Worksheet, book.worksheets[0])
         assert sheet.title == sheet_title
         a_values = [sheet.cell(r, 1).value for r in range(1, sheet.max_row + 1)]

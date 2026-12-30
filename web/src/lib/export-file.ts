@@ -1,3 +1,4 @@
+import type { Language } from "@/i18n/language";
 import type { components } from "./schema";
 import type { Vocabulary } from "./vocabulary";
 
@@ -163,6 +164,7 @@ export type ExportFile = {
 };
 
 export type ExportTexts = {
+    language: Language;
     sheet: (sheet: ExportSheetName | "about") => string;
     column: (column: ExportColumn, units: ExportUnits) => string;
     fact: (label: ExportFactKey, units: ExportUnits) => string;
@@ -175,6 +177,7 @@ type SheetFacts = {
     name: string;
     header: readonly [label: string, value: string];
     rows: readonly SheetFact[];
+    credits?: { language: Language; historical: boolean };
 };
 
 export type Sheet = {
@@ -229,18 +232,31 @@ function formatFactLabel(
 export function readable(file: ExportFile, texts: ExportTexts): Sheet {
     const value = (cell: ExportCell): SheetCell =>
         isExportText(cell) ? texts.text(cell, file.units) : cell;
+    const rows: SheetFact[] = (file.facts ?? []).map(([label, cell]) => [
+        formatFactLabel(label, file.units, texts),
+        value(cell),
+    ]);
+    const forecast =
+        file.sheet === "model_forecast" ||
+        file.sheet === "all_plants" ||
+        file.sheet === "forecast";
     const facts: SheetFacts | undefined =
-        file.facts && file.facts.length > 0
+        rows.length || forecast
             ? {
                   name: texts.sheet("about"),
                   header: [
                       texts.column("about_item", file.units),
                       texts.column("value", file.units),
                   ],
-                  rows: file.facts.map(([label, cell]) => [
-                      formatFactLabel(label, file.units, texts),
-                      value(cell),
-                  ]),
+                  rows,
+                  ...(forecast
+                      ? {
+                            credits: {
+                                language: texts.language,
+                                historical: file.sheet === "model_forecast",
+                            },
+                        }
+                      : {}),
               }
             : undefined;
     return {

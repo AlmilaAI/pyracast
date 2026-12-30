@@ -18,6 +18,7 @@ export function fileTexts(locale: Language = "en"): ExportTexts {
             : file(`columns.${name}`);
     };
     return {
+        language: locale,
         sheet: (name) => file(`sheets.${name}`),
         column,
         fact: (name, units) => {

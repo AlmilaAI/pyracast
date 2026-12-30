@@ -9,6 +9,7 @@ from django.db import OperationalError
 from django.template import TemplateSyntaxError
 from django.template.loader import render_to_string
 
+from pyracast.background.clock import Clock
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.models import NotificationDelivery
@@ -534,6 +535,8 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     delivered = sent[0]
     assert isinstance(delivered, EmailMultiAlternatives)
     assert str(delivered.subject) == frozen["subject"]
+    assert "© 2024-6 Google LLC" in frozen["body"]
+    assert "© 2024-6 Google LLC" in frozen["html"]
     assert str(delivered.body) == frozen["body"]
     assert str(delivered.alternatives[0][0]) == frozen["html"]
     ((attachment_name, attachment_bytes, _mime),) = delivered.attachments
@@ -597,6 +600,8 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     pinned(issue(facts, TODAY, earliest_issue_at, 40), loss)
     pinned(issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50), loss)
 
+    # The workbook records preparation time to the second in its document properties.
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     # Capture the exact no-question control of this delivery by delivering with the loss resting.
     monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(minutes=5))
     record_open_loss_answer(

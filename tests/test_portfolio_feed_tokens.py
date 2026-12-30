@@ -6,6 +6,7 @@ import logging
 import threading
 from collections import OrderedDict
 from datetime import timedelta
+from io import BytesIO
 from typing import Any
 
 import pytest
@@ -14,6 +15,7 @@ from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.db import DatabaseError, IntegrityError, connection, connections
 from django.test import Client, override_settings
+from openpyxl import load_workbook
 
 from pyracast.accounts import feed_tokens
 from pyracast.accounts.audit import refusal_throttle
@@ -157,6 +159,10 @@ def test_feed_token_lifecycle_basic_and_bearer_auth_and_zero_log_leakage(
     res_bearer = Client().get(feed_xlsx, headers=_bearer_header(raw_secret))
     assert res_bearer.status_code == 200
     assert res_bearer["Cache-Control"] == "private, no-store"
+    about = load_workbook(BytesIO(res_bearer.getvalue())).worksheets[-1]
+    assert about.title in ("About", "Bilgi")
+    assert "© 2024-6 Google LLC" in str(about["B4"].value)
+    assert b"WeatherNext" not in res_basic.content
 
     # Stale generation on rotate answers 409 Conflict.
     stale_rotate = admin_client.post(

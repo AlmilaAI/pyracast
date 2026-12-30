@@ -193,6 +193,10 @@ def test_a_stale_forecast_shows_last_update_in_one_notice(
     language: str,
 ) -> None:
     message = rendered(context(payload()), language, stale=True)
+    for part in (message["body"], message["html"], workbook_text(message)):
+        assert part.count("© 2024-6 Google LLC") == 1
+        assert "https://apps.ecmwf.int/datasets/licences/general/" in part
+        assert "https://open-meteo.com/" in part
     sentence, line = {
         "en": ("The forecast could not be updated.", "Last update: 15 Nov 2026, 11:00"),
         "tr": (
@@ -218,7 +222,7 @@ def test_no_part_of_the_mail_says_how_a_figure_is_composed(source_kind: str, lan
     message = rendered(context(payload(), today=today), language)
     for text in (message["body"], message["html"], workbook_text(message)):
         for word in SOURCE_WORDS:
-            assert word not in text
+            assert word not in text.replace("Source www.ecmwf.int", "", 1)
     word = "Forecast" if language == "en" else "Tahmin"
     assert f"{word} (MWh)" in workbook_text(message)
 
@@ -423,6 +427,7 @@ def test_without_any_data_the_mail_has_no_figure_and_no_file(
     message = rendered(source, language)
     assert "attachment_base64" not in message
     assert "attachment_name" not in message
+    assert "WeatherNext" not in message["html"] + message["body"]
     assert sentence in unescape(message["html"])
     assert sentence in message["body"]
     assert f'<a href="{PLANT_URL}" ' in message["html"]
@@ -476,6 +481,10 @@ def test_an_updated_mail_says_what_the_total_was(
     source = context(payload())
     source["previous_total_mwh"] = previous
     message = rendered(source, language)
+    for part in (message["body"], message["html"], workbook_text(message)):
+        assert part.count("© 2024-6 Google LLC") == 1
+        assert "https://apps.ecmwf.int/datasets/licences/general/" in part
+        assert "https://open-meteo.com/" in part
     html = unescape(message["html"]).replace("\u00a0", " ")
     for part in (html, message["body"]):
         if line is None:
@@ -703,15 +712,27 @@ def test_a_day_without_a_forecast_or_daylight_lists_no_zeros() -> None:
     assert "attachment_base64" not in rendered(context(None))
 
 
-def test_the_only_link_opens_the_plants_forecast_for_tomorrow() -> None:
+def test_only_the_forecast_and_its_data_credits_are_linked() -> None:
     address = f"{PLANT_URL}?date=2026-11-16"
     message = rendered(context(payload()))
     html = message["html"]
-    assert html.count("href=") == 1
+    links = [
+        "https://open-meteo.com/",
+        "https://www.ecmwf.int/",
+        "https://apps.ecmwf.int/datasets/licences/general/",
+        "https://creativecommons.org/licenses/by/4.0/",
+        "https://pyracast.app/data-sources/",
+    ]
+    assert re.findall(r'href="([^"]+)"', html) == [address, *links]
     assert f'href="{address.replace("&", "&amp;")}"' in html
     assert ">Open forecast in Pyracast</a>" in html
     assert "Or copy this link" not in html
-    assert message["body"].count("http") == 1
+    assert re.findall(r"https?://\S+", message["body"]) == [
+        address,
+        links[-1],
+        *links[:-1],
+        "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf.",
+    ]
     assert f"Open forecast in Pyracast:\n{address}\n" in message["body"]
 
 

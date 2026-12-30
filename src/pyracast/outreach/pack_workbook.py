@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC
 from decimal import Decimal
 
+from pyracast.forecast_credits import forecast_credits
 from pyracast.outreach.departure import local
 from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_LABELS,
@@ -207,7 +208,11 @@ def evidence_pack_workbook(pack: EvidencePack) -> bytes:
         FactRow("Saat farkı notu", text(CUTOFF_CAVEAT)),
         *_cost_facts(pack.costs),
     ]
-    summary = FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
+    summary = FactsSheet(
+        name="Özet",
+        header=("Bilgi", "Değer"),
+        facts=tuple(facts) + forecast_credits(historical=True, language="tr").facts(),
+    )
     return render(Workbook(sheets=(summary, _hours_sheet(pack.hours)), constant_memory=True))
 
 
@@ -280,5 +285,9 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
         FactRow("Saat farkı notu", text(CUTOFF_CAVEAT)),
         *_cost_facts(pack.costs),
     ]
-    summary = FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
+    summary = FactsSheet(
+        name="Özet",
+        header=("Bilgi", "Değer"),
+        facts=tuple(facts) + forecast_credits(historical=True, language="tr").facts(),
+    )
     return render(Workbook(sheets=(summary, _hours_sheet(pack.hours)), constant_memory=True))

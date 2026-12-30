@@ -9,12 +9,12 @@ type Heading = {
     page?: PublicPage;
     languageHref?: string;
     title: string;
-    intro: ReactNode;
+    intro?: ReactNode;
     dated: ReactNode;
 };
 type ArticleSectionView = { id: string; title: string; content: ReactNode };
 
-function TitledPage({
+export function TitledPage({
     language,
     page,
     languageHref,
@@ -36,7 +36,7 @@ function TitledPage({
                 <header className={styles.legalHeader}>
                     <p className={styles.eyebrow}>Pyracast</p>
                     <h1>{title}</h1>
-                    <div className={styles.legalIntro}>{intro}</div>
+                    {intro && <div className={styles.legalIntro}>{intro}</div>}
                     <p className={styles.updated}>{dated}</p>
                 </header>
                 {children}

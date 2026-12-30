@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from django.utils import translation
 
+from pyracast.forecast_credits import forecast_credits
 from pyracast.outreach.departure import local
 from pyracast.outreach.figures import Hour, LeftOut, Origin, Period
 from pyracast.outreach.statement import coverage_text, span_name
@@ -96,7 +97,11 @@ def _summary_sheet(
         FactRow("KGÜP", text("EPİAŞ Şeffaflık Platformu, ilk sürüm")),  # noqa: RUF001 -- Turkish copy.
         FactRow("Verinin okunduğu zaman", moment(local(read_at))),
     ]
-    return FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
+    return FactsSheet(
+        name="Özet",
+        header=("Bilgi", "Değer"),
+        facts=tuple(facts) + forecast_credits(historical=True, language="tr").facts(),
+    )
 
 
 def _hours_sheet(periods: Sequence[Period]) -> TableSheet:
