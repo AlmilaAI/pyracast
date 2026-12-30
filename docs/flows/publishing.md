@@ -19,11 +19,12 @@ Operators confirm dated **Piyasa oranları** decisions by passkey. Corrections p
 - The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
   `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
   them in `content/rules/TR/rules.json`.
-- The dispatcher publishes `TR.json` per decision. Web reads this file directly.
+- The dispatcher publishes `TR.json` per decision. Web reads it directly, skipping
+  unknown rates and formulas for rollback compatibility. Malformed known rates
+  invalidate the file. Missing or damaged files hide affected outputs.
   Content checks and the watcher read `https://pyracast.app/market-rules.json`.
-  Missing or damaged files hide affected outputs.
-- Local previews need `PYRACAST_MARKET_RULES_DIR` set to the absolute path of
-  `src/pyracast/market_rules/migrations` or a local export.
+- Set `PYRACAST_MARKET_RULES_DIR` to the absolute path of
+  `src/pyracast/market_rules/migrations` or a local export for previews.
 
 ## Public price months
 
