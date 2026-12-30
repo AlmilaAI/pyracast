@@ -372,6 +372,7 @@ def test_simultaneous_confirmation_only_appends_once() -> None:
         assert sorted(pool.map(submit, [103, 104])) == [False, True]
 
 
+@pytest.mark.django_db(transaction=True)
 def test_launch_rebuilds_a_damaged_export_and_refuses_an_empty_register(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -379,7 +380,11 @@ def test_launch_rebuilds_a_damaged_export_and_refuses_an_empty_register(
     with pytest.raises(CommandError, match="PYRACAST_MARKET_RULES_DIR"):
         call_command("publish_market_rules")
     monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    old = tmp_path / "month-2024-12.json"
+    old.write_text("old")
     call_command("publish_market_rules")
+    assert not old.exists()
+    assert len(json.loads((tmp_path / "month-2025-02.json").read_text())["rows"]) == 672
     path = reverse("admin:workspace_market_rules")
     client, _ = verified_admin()
     assert client.get(path).context["published"]
