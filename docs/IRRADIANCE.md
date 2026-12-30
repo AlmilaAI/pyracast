@@ -1,6 +1,6 @@
 # Irradiance and power conventions
 
-[Forecasts](FORECAST_METHOD.md) combine model runs and plant history. The [public catalogue](flows/public-site.md) credits service inputs without exposing per-issue selection or raw weather.
+Customers see only [FORECAST_METHOD.md](FORECAST_METHOD.md), built on Open-Meteo models and weather-centre runs. This page records provider and meter data conventions.
 
 ## Where
 

@@ -281,11 +281,11 @@
         "stationsBack": "Are the stations back in service?",
         "panelsBack": "Is panel capacity back to normal?",
         "gridLimitLifted": "Has the grid limit been lifted?",
-        "dataSources": "Data sources",
         "legalLinks": "Legal and contact",
         "terms": "Terms",
         "privacy": "Privacy",
         "dataProcessing": "Data processing",
+        "dataSources": "Data sources",
         "contact": "Contact",
         "quickSwitch": "Quick jump"
     },

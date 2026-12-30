@@ -1,123 +1,142 @@
-[
-    {
-        "id": "google",
-        "name": "Google WeatherNext 3",
-        "products": ["weathernext3", "google_weathernext3_ensemble_mean"],
-        "en": "Real-time terms cover future valid times and the first hour after the valid time. CC BY 4.0 applies from one hour after the valid time.",
-        "tr": "Tahminin geçerli olduğu saate kadar ve izleyen ilk saat boyunca gerçek zamanlı veri koşulları geçerlidir. Sonrasında CC BY 4.0 uygulanır.",
-        "links": {
-            "Google WeatherNext 3": "https://developers.google.com/weathernext/guides/disclaimers",
-            "dynamical.org": "https://dynamical.org/catalog/google-weathernext3-forecast-15-day-0-1-degree-virtual/",
-            "Open-Meteo": "https://open-meteo.com/en/docs/google-weathernext3-api",
-            "Google §4(b)": "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf",
-            "Google · Acknowledgements": "https://storage.googleapis.com/weathernext-public/weathernext-3-attributions-acknowledgements.pdf"
+{
+    "updated": "2026-12-30",
+    "copy": {
+        "en": {
+            "intro": "The weather data behind our forecasts comes from ECMWF, Google, the German Weather Service (DWD), the Met Office and NOAA. Market data comes from the EPİAŞ Transparency Platform.",
+            "sources": "What we use from each source",
+            "columns": ["Source", "Data", "Credit", "Terms"],
+            "fullNotice": "Full notice",
+            "notices": "Notices from the sources",
+            "processed": "We process the weather, satellite and terrain data before use. These notices are worded as the sources ask."
+        },
+        "tr": {
+            "intro": "Tahminlerimizin dayandığı hava verileri ECMWF, Google, Alman Meteoroloji Servisi (DWD), Met Office ve NOAA’dan gelir. Piyasa verilerini EPİAŞ Şeffaflık Platformu’ndan alırız.",
+            "sources": "Hangi kaynaktan ne alıyoruz?",
+            "columns": ["Kaynak", "Veri", "Atıf", "Koşullar"],
+            "fullNotice": "Tam metin",
+            "notices": "Kaynakların kendi metinleri",
+            "processed": "Hava, uydu ve arazi verilerini işleyerek kullanırız. Aşağıdaki metinler, kaynakların istediği biçimde İngilizcedir."
         }
     },
-    {
-        "id": "ecmwf",
-        "notice": "ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.",
-        "name": "ECMWF",
-        "products": [
-            "ecmwf_ifs025",
-            "ecmwf_aifs025_single",
-            "enfo",
-            "ecmwf_ifs"
-        ],
-        "en": "IFS 0.25°, AIFS Single 0.25° and IFS cloud layers via Open-Meteo (AWS and API). IFS Ensemble via Azure, Google Cloud and AWS.",
-        "tr": "IFS 0,25°, AIFS Single 0,25° ve IFS bulut katmanları Open-Meteo üzerinden (AWS ve API), IFS Ensemble ise Azure, Google Cloud ve AWS üzerinden alınır.",
-        "links": {
-            "ECMWF Open Data": "https://www.ecmwf.int/en/forecasts/datasets/open-data",
-            "Open-Meteo": "https://open-meteo.com/en/docs/ecmwf-api"
+    "sources": [
+        {
+            "id": "ecmwf",
+            "name": "ECMWF",
+            "products": [
+                "ecmwf_ifs025",
+                "ecmwf_aifs025_single",
+                "ecmwf_ensemble",
+                "ecmwf_ifs"
+            ],
+            "en": "Weather forecasts: IFS, AIFS Single and IFS Ensemble",
+            "tr": "Hava tahminleri: IFS, AIFS Single ve IFS Ensemble",
+            "credit": "This service is based on data and products of the European Centre for Medium-Range Weather Forecasts (ECMWF). Source www.ecmwf.int",
+            "notice": "ECMWF does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.",
+            "links": {
+                "ECMWF Open Data": "https://www.ecmwf.int/en/forecasts/datasets/open-data",
+                "ECMWF terms": "https://apps.ecmwf.int/datasets/licences/general/",
+                "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/"
+            }
+        },
+        {
+            "id": "google",
+            "name": "Google",
+            "products": ["weathernext3", "google_weathernext3_ensemble_mean"],
+            "en": "Weather forecast: WeatherNext 3, via dynamical.org and Open-Meteo",
+            "tr": "Hava tahmini: WeatherNext 3, dynamical.org ve Open-Meteo üzerinden",
+            "credit": "Google WeatherNext 3, © 2024-6 Google LLC.",
+            "notice": "© 2024-6 Google LLC, whose machine learning models were used to create the experimental data made available under the following licence terms https://storage.googleapis.com/weathernext-public/terms-of-use.pdf. This data is intended for experimental modelling only and is not intended, validated, or approved for real world use.",
+            "links": {
+                "WeatherNext terms (PDF)": "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf",
+                "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/",
+                "WeatherNext acknowledgements (PDF)": "https://storage.googleapis.com/weathernext-public/weathernext-3-attributions-acknowledgements.pdf",
+                "dynamical.org": "https://dynamical.org/catalog/google-weathernext3-forecast-15-day-0-1-degree-virtual/"
+            }
+        },
+        {
+            "id": "dwd",
+            "name": "Deutscher Wetterdienst (DWD)",
+            "products": ["icon_global", "dwd_sis_europe_africa_v4"],
+            "en": "Weather forecast: ICON Global. Satellite data: solar radiation (SIS v4)",
+            "tr": "Hava tahmini: ICON Global. Uydu verisi: güneş ışınımı (SIS v4)",
+            "credit": "Source: Deutscher Wetterdienst",
+            "links": {
+                "DWD terms": "https://www.dwd.de/EN/service/legal_notice/legal_notice_node.html",
+                "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/"
+            }
+        },
+        {
+            "id": "met-office",
+            "name": "Met Office",
+            "products": ["met_office"],
+            "en": "Weather forecast: Global Deterministic 10 km",
+            "tr": "Hava tahmini: Global Deterministic 10 km",
+            "credit": "British Crown copyright 2023-2025, the Met Office, is licensed under CC BY-SA 4.0.",
+            "notice": "Met Office Global Deterministic 10km on a 2-year rolling archive was accessed on 30 December 2026 from https://registry.opendata.aws/met-office-global-deterministic.",
+            "links": {
+                "CC BY-SA 4.0": "https://creativecommons.org/licenses/by-sa/4.0/"
+            }
+        },
+        {
+            "id": "noaa",
+            "name": "NOAA / NCEP",
+            "products": ["gfs_global"],
+            "en": "Weather forecast: Global Forecast System (GFS)",
+            "tr": "Hava tahmini: Global Forecast System (GFS)",
+            "credit": "NOAA Global Forecast System (GFS)",
+            "links": {
+                "NOAA GFS terms": "https://registry.opendata.aws/noaa-gfs-bdp-pds/#license",
+                "NWS disclaimer": "https://www.weather.gov/disclaimer"
+            }
+        },
+        {
+            "id": "eumetsat",
+            "name": "EUMETSAT LSA SAF",
+            "products": ["eumetsat_lsa_saf_msg", "eumetsat_lsa_saf_iodc"],
+            "en": "Satellite data: solar radiation from Meteosat",
+            "tr": "Uydu verisi: Meteosat güneş ışınımı",
+            "credit": "Data source: EUMETSAT LSA SAF.",
+            "notice": "Data source: EUMETSAT LSA SAF, MSG Total and Diffuse DSSF, MDSSFTD, LSA-207 and MSG-IODC Total and Diffuse DSSF, MDSSFTD. https://doi.org/10.3390/rs11212532, https://doi.org/10.3390/rs11222630",
+            "links": {
+                "LSA SAF terms": "https://lsa-saf.eumetsat.int/en/data/data-access/",
+                "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/"
+            }
+        },
+        {
+            "id": "copernicus",
+            "name": "Copernicus WorldDEM™-90",
+            "products": ["copernicus_dem90"],
+            "en": "Terrain height",
+            "tr": "Arazi yüksekliği",
+            "credit": "© DLR e.V., © Airbus Defence and Space GmbH.",
+            "notice": "produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+            "links": {
+                "WorldDEM™-90 licence (PDF)": "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf#page=20"
+            }
+        },
+        {
+            "id": "open-meteo",
+            "name": "Open-Meteo",
+            "products": ["open_meteo"],
+            "en": "Delivers part of the forecast, satellite and terrain data above",
+            "tr": "Yukarıdaki tahmin, uydu ve arazi verilerinin bir bölümünü iletir",
+            "credit": "Weather data by Open-Meteo.com",
+            "links": {
+                "Open-Meteo.com": "https://open-meteo.com/",
+                "Open-Meteo licence": "https://open-meteo.com/en/licence",
+                "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/"
+            }
+        },
+        {
+            "id": "epias",
+            "name": "EPİAŞ Şeffaflık Platformu",
+            "products": ["epias"],
+            "en": "Market prices, generation plans (KGÜP) and actual generation",
+            "tr": "Piyasa fiyatları, KGÜP ve gerçekleşen üretim",
+            "credit": "EPİAŞ Şeffaflık Platformu",
+            "links": {
+                "seffaflik.epias.com.tr": "https://seffaflik.epias.com.tr/home"
+            }
         }
-    },
-    {
-        "id": "dwd",
-        "name": "Deutscher Wetterdienst (DWD)",
-        "products": ["icon_global", "dwd_sis_europe_africa_v4"],
-        "en": "ICON Global via DWD and Open-Meteo. Meteosat SIS v4 satellite irradiance for Europe and Africa via Open-Meteo.",
-        "tr": "ICON Global verileri DWD ve Open-Meteo üzerinden, Avrupa ve Afrika için Meteosat SIS v4 uydu ışınım gözlemleri Open-Meteo üzerinden alınır.",
-        "notice": "Source: Deutscher Wetterdienst",
-        "links": {
-            "DWD Open Data": "https://www.dwd.de/EN/service/legal_notice/legal_notice_node.html",
-            "GeoNutzV §3": "https://www.gesetze-im-internet.de/geonutzv/__3.html",
-            "Open-Meteo": "https://open-meteo.com/en/docs/satellite-radiation-api"
-        }
-    },
-    {
-        "id": "met-office",
-        "name": "Met Office",
-        "products": ["global-deterministic-10km"],
-        "en": "Global Deterministic 10 km via AWS or Microsoft Planetary Computer (Azure). The Azure description cites CC BY-SA 4.0, but the licence field says “proprietary”.",
-        "tr": "Global Deterministic 10 km verileri AWS veya Microsoft Planetary Computer (Azure) üzerinden alınır. Azure açıklamasında CC BY-SA 4.0, lisans alanında ise “proprietary” yazıyor.",
-        "notice": "British Crown copyright 2023-2025, the Met Office, is licensed under CC BY-SA 4.0. Met Office Global Deterministic 10km on a 2-year rolling archive was accessed on 30 December 2026 from https://registry.opendata.aws/met-office-global-deterministic.",
-        "links": {
-            "AWS": "https://registry.opendata.aws/met-office-global-deterministic/",
-            "CC BY-SA 4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
-            "Azure": "https://planetarycomputer.microsoft.com/api/stac/v1/collections/met-office-global-deterministic-near-surface"
-        }
-    },
-    {
-        "id": "noaa",
-        "name": "NOAA / NCEP",
-        "products": ["gfs_global"],
-        "en": "Global Forecast System (GFS) via Open-Meteo.",
-        "tr": "Global Forecast System (GFS) verileri Open-Meteo üzerinden alınır.",
-        "links": {
-            "NOAA GFS": "https://registry.opendata.aws/noaa-gfs-bdp-pds/#license",
-            "NWS": "https://www.weather.gov/disclaimer"
-        }
-    },
-    {
-        "id": "open-meteo",
-        "name": "Open-Meteo",
-        "products": [
-            "single-runs",
-            "previous-runs",
-            "store",
-            "satellite",
-            "ensemble"
-        ],
-        "en": "Current and historical forecasts, individual and previous runs, ensemble means, satellite observations and terrain via the API and public AWS store.",
-        "tr": "Güncel ve geçmiş hava tahminleri, tekil ve önceki tahminler, topluluk ortalamaları, uydu gözlemleri ve arazi verileri API ve herkese açık AWS deposu üzerinden alınır.",
-        "links": {
-            "Weather data by Open-Meteo.com": "https://open-meteo.com/",
-            "Open-Meteo · Licence": "https://open-meteo.com/en/licence",
-            "Open-Meteo · API": "https://open-meteo.com/en/terms"
-        }
-    },
-    {
-        "id": "copernicus",
-        "name": "Copernicus WorldDEM™-90",
-        "products": ["copernicus_dem90"],
-        "en": "GLO-90 terrain via Open-Meteo for grid selection and elevation adjustment.",
-        "tr": "Open-Meteo üzerinden alınan GLO-90 arazi verileri, grid hücresi seçimi ve yükseklik düzeltmesi için kullanılır.",
-        "notice": "produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
-        "links": {
-            "GLO-90 · Art. 6(b)": "https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf#page=20"
-        }
-    },
-    {
-        "id": "eumetsat",
-        "name": "EUMETSAT LSA SAF",
-        "products": ["eumetsat_lsa_saf_msg", "eumetsat_lsa_saf_iodc"],
-        "en": "Satellite irradiance observations via Open-Meteo help verify plant stops.",
-        "tr": "Open-Meteo üzerinden alınan uydu ışınım gözlemleri santral duruşlarını doğrulamada kullanılır.",
-        "notice": "Data source: EUMETSAT LSA SAF, MSG Total and Diffuse DSSF, MDSSFTD, LSA-207 and MSG-IODC Total and Diffuse DSSF, MDSSFTD.",
-        "links": {
-            "LSA SAF": "https://lsa-saf.eumetsat.int/en/data/data-access/",
-            "MDSSFTD": "https://lsa-saf.eumetsat.int/en/data/products/radiation/",
-            "doi:10.3390/rs11212532": "https://doi.org/10.3390/rs11212532",
-            "doi:10.3390/rs11222630": "https://doi.org/10.3390/rs11222630"
-        }
-    },
-    {
-        "id": "epias",
-        "name": "EPİAŞ Şeffaflık Platformu",
-        "products": ["transparency"],
-        "en": "Market prices, generation plans and actual generation. Credit the platform when reusing its data.",
-        "tr": "Piyasa fiyatları, üretim planları ve gerçekleşen üretim. Verileri yeniden kullanırken platformu kaynak gösterin.",
-        "links": {
-            "EPİAŞ Şeffaflık Platformu": "https://seffaflik.epias.com.tr/home"
-        }
-    }
-]
+    ]
+}

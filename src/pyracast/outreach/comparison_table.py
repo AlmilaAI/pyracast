@@ -5,7 +5,6 @@ from datetime import datetime
 
 from django.utils import translation
 
-from pyracast.forecast_credits import forecast_credits
 from pyracast.outreach.departure import local
 from pyracast.outreach.figures import Hour, LeftOut, Origin, Period
 from pyracast.outreach.pack_copy import FIRST_KGUP_PLAN_SOURCE, KGUP_METHOD
@@ -98,11 +97,7 @@ def _summary_sheet(
         FactRow("KGÜP", text(FIRST_KGUP_PLAN_SOURCE)),
         FactRow("Verinin okunduğu zaman", moment(local(read_at))),
     ]
-    return FactsSheet(
-        name="Özet",
-        header=("Bilgi", "Değer"),
-        facts=tuple(facts) + forecast_credits(historical=True, language="tr").facts(),
-    )
+    return FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
 
 
 def _hours_sheet(periods: Sequence[Period]) -> TableSheet:

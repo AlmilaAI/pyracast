@@ -7,7 +7,6 @@ from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils import translation
 
-from pyracast.forecast_credits import forecast_credits
 from pyracast.mail.address import outreach_from_email
 from pyracast.outreach import mailbox
 from pyracast.outreach.models import (
@@ -79,7 +78,6 @@ def compose(
     """The mail as it is read. Its refusal link carries no token yet, so previews, test copies
     and the stored text can refuse nothing."""
     context = {
-        "credits": forecast_credits(historical=True, language="tr"),
         "greeting": greeting_of_mail(mail),
         "subject": mail.subject,
         "message": mail.message,

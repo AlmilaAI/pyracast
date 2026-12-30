@@ -1,5 +1,6 @@
 import type { MetadataRoute } from "next";
 import { languages } from "@/i18n/language";
+import dataSources from "@/features/public-site/data-sources.json";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
 import {
@@ -22,7 +23,6 @@ import {
     timestampAlignmentUpdated,
 } from "@/lib/timestamp-alignment-metadata";
 import {
-    dataSourcesUpdated,
     guideListPath,
     marketPages,
     publicPages,
@@ -50,17 +50,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
         articles,
         marketPages.guideIndex.updated,
     );
-    const updated = (
+    const pageUpdated = (
         language: (typeof languages)[number],
         page: Exclude<(typeof publicPages)[number], "home">,
     ) =>
         page === "data-sources"
-            ? dataSourcesUpdated
+            ? dataSources.updated
             : legalCopy(language, page).updated;
     const homeUpdated = (language: (typeof languages)[number]) =>
         publicPages
             .filter((page) => page !== "home")
-            .map((page) => updated(language, page))
+            .map((page) => pageUpdated(language, page))
             .reduce(
                 (latest, value) => (value > latest ? value : latest),
                 language === "tr" ? indexUpdated : "",
@@ -70,7 +70,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
                 ? { lastModified: homeUpdated(language) }
-                : { lastModified: updated(language, page) }),
+                : { lastModified: pageUpdated(language, page) }),
             alternates: {
                 languages: {
                     en: `${siteOrigin}${publicPath("en", page)}`,

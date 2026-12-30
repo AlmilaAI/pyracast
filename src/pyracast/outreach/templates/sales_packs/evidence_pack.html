@@ -124,7 +124,6 @@
     {% for note in meter_notes %}<p>{{ note }}</p>{% endfor %}
   </section>
 
-  {% if credits %}{% include "notifications/credits.html" %}{% endif %}
   <footer>
     <span>Üretim: {{ meter_source }} · KGÜP: EPİAŞ Şeffaflık Platformu, ilk bildirim</span>
     <span>{{ timezone_label }} · Okuma: {{ generated_at }}</span>

@@ -5,7 +5,6 @@ from typing import Any
 
 from django.template.loader import render_to_string
 
-from pyracast.forecast_credits import forecast_credits
 from pyracast.outreach.departure import local
 from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_LABELS,
@@ -101,7 +100,6 @@ def _meter_notes(status: MeterStatus) -> list[str]:
 
 def render_evidence_html(pack: EvidencePack) -> str:
     context = {
-        "credits": forecast_credits(historical=True, language="tr"),
         "title": EVIDENCE_TITLE,
         "plant_name": pack.plant_name,
         "period_label": format_tr_period(pack.first_day, pack.last_day),
@@ -192,7 +190,6 @@ def render_trial_html(pack: TrialPack) -> str:
 
     has_breakeven = be.annual_energy_mwh is not None and be.breakeven_tl_per_mwh is not None
     context = {
-        "credits": forecast_credits(historical=True, language="tr"),
         "title": title,
         "plant_name": pack.plant_name,
         "period_label": format_tr_period(pack.first_day, pack.last_day),

@@ -5,8 +5,6 @@ import writeExcelFile, {
 } from "write-excel-file/universal-single-thread";
 import { workbookColours } from "@/styles/tokens";
 import type { ColumnKind, Sheet, SheetCell } from "./export-file";
-import credit from "./forecast-credits.json";
-import { publicPagePath } from "./public-paths";
 import { conformance } from "./workbook-conformance";
 
 const DAY_FORMAT = "dd mmm yyyy";
@@ -239,30 +237,12 @@ function buildSheet(
     };
 }
 
-export function workbookBlob(sheet: Sheet, now = Date.now()): Promise<Blob> {
+export function workbookBlob(sheet: Sheet): Promise<Blob> {
     const sheets = [
         buildSheet(sheet.name, sheet.columns, sheet.header, sheet.rows),
     ];
     if (sheet.facts) {
-        const { name, header, credits } = sheet.facts;
-        const rows = [...sheet.facts.rows];
-        if (credits) {
-            rows.push(
-                ["ECMWF", credit.ecmwf],
-                ["Google WeatherNext 3", credit.access],
-            );
-            const historical =
-                credits.lastIntervalEnd !== undefined &&
-                now >= credits.lastIntervalEnd + 3_600_000;
-            if (!historical) rows.push(["Google §4(b)", credit.google]);
-            for (const [label, url] of Object.entries(credit.links))
-                rows.push([label, url]);
-            rows.push([
-                credits.language === "tr" ? "İşlenmiş veri" : "Processed data",
-                "https://pyracast.app" +
-                    publicPagePath(credits.language, "data-sources"),
-            ]);
-        }
+        const { name, header, rows } = sheet.facts;
         if (name.toLocaleLowerCase("en") === sheet.name.toLocaleLowerCase("en"))
             throw new Error(`Duplicate sheet name: ${name}`);
         sheets.push(buildSheet(name, ["text", "value"], header, rows));

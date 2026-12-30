@@ -390,11 +390,6 @@ test("Turkish mobile navigation remains accessible without horizontal overflow",
     await expect(
         page.getByRole("button", { name: "Tahmin", exact: true }),
     ).toBeVisible();
-    const main = page.getByRole("main");
-    await expect(main.getByText(/© 2024-6 Google LLC/)).toBeVisible();
-    await expect(
-        main.getByRole("link", { name: "Veri kaynakları" }),
-    ).toHaveAttribute("href", "/tr/veri-kaynaklari/");
     await page.screenshot({
         path: testInfo.outputPath("turkish-plant-mobile.png"),
         fullPage: true,
@@ -649,7 +644,7 @@ test.describe("the session end notice", () => {
     }
 });
 
-test("the signed-in app footer links legal pages in the active language", async ({
+test("the signed-in app footer links every legal page in the active language", async ({
     page,
 }) => {
     for (const [language, links] of [
@@ -682,17 +677,5 @@ test("the signed-in app footer links legal pages in the active language", async 
                 footer.getByRole("link", { name, exact: true }),
             ).toHaveAttribute("href", href);
         }
-        const name = language === "en" ? "Data sources" : "Veri kaynakları";
-        const credits = page.locator("main").getByText(/© 2024-6 Google LLC/);
-        await expect(credits).toBeVisible();
-        await expect(
-            page
-                .locator("main")
-                .getByRole("link", { name: "Weather data by Open-Meteo.com" }),
-        ).toHaveAttribute("href", "https://open-meteo.com/");
-        await footer.getByRole("link", { name, exact: true }).click();
-        await expect(
-            page.getByRole("heading", { name, level: 1 }),
-        ).toBeVisible();
     }
 });

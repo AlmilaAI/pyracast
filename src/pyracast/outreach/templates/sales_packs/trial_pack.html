@@ -120,7 +120,6 @@
     {% for note in meter_notes %}<p>{{ note }}</p>{% endfor %}
   </div>
 
-  {% if credits %}{% include "notifications/credits.html" %}{% endif %}
   <footer>
     <span>Pyracast · {{ plant_name }}</span>
     <span>{{ timezone_label }} · Okuma: {{ generated_at }}</span>

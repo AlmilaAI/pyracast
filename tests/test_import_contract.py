@@ -46,7 +46,6 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "encryption",
         "environment",
         "errors",
-        "forecast_credits",
         "health",
         "json_transforms",
         "migration_history",

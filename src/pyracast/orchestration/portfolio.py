@@ -722,8 +722,6 @@ def _data_fingerprint(
 
 
 def portfolio_http_etag(portfolio: PortfolioDay, *, fmt: str, language: str | None) -> str:
-    if fmt == "xlsx":
-        fmt = "xlsx-archive" if portfolio.archived_weather else "xlsx-realtime"
     tag_input = f"{portfolio.etag}:{fmt}:{language or ''}".encode()
     return f'W/"{hashlib.sha256(tag_input).hexdigest()[:32]}"'
 

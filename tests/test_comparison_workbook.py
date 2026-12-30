@@ -39,7 +39,6 @@ from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.regions.models import Region
 from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
-from tests.support.forecast_credits import credit_rows
 from tests.support.invariants import stored_again
 from tests.support.method_issues import FACTS, enrol_capacity
 from tests.support.official_schedule import stored_snapshot
@@ -632,15 +631,8 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
             "Türkiye saati (UTC+3)" if language == "tr" else "Türkiye time (UTC+3)"
         )
         assert about["B7"].value == "08:50"
-        assert isinstance(about["B16"].value, datetime)
-        assert about["A17"].value == "ECMWF"
-        assert about["A18"].value == "Google WeatherNext 3"
-        assert "Google §4(b)" not in _about_facts(about)
-        assert about.cell(about.max_row, 2).value == (
-            "https://pyracast.app/tr/veri-kaynaklari/"
-            if language == "tr"
-            else "https://pyracast.app/data-sources/"
-        )
+        prepared_cell = about.cell(about.max_row, 2)
+        assert isinstance(prepared_cell.value, datetime)
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
         assert isinstance(daily.cell(header_row_num + 2, 2).value, datetime)
         assert hourly["A2"].is_date
@@ -1312,11 +1304,9 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
         read.path("performance/export"), query, headers={"Accept-Language": "en"}
     )
     assert viewer_xlsx.status_code == 200
-    credits = credit_rows("en", historical=True)
     viewer_book = load_workbook(BytesIO(viewer_xlsx.content))
     try:
         assert viewer_book.sheetnames == ["Days", "15 minutes", "About"]
-        assert list(viewer_book["About"].values)[-len(credits) :] == credits
     finally:
         viewer_book.close()
 
@@ -1325,12 +1315,7 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     for word in forbidden:
         assert word not in lower_json
     with ZipFile(BytesIO(viewer_xlsx.content)) as archive:
-        parts = {name: archive.read(name).decode() for name in archive.namelist()}
-    sheet = "xl/worksheets/sheet3.xml"
-    for pair in credits:
-        for value in pair:
-            parts[sheet] = parts[sheet].replace(f"<t>{value}</t>", "", 1)
-    lower_xml = "\n".join(parts.values()).lower()
+        lower_xml = b"\n".join(archive.read(name) for name in archive.namelist()).decode().lower()
     for word in forbidden:
         assert word not in lower_xml
 
@@ -1472,28 +1457,3 @@ def test_plan_only_workbook_counts_production_and_rounds_percentage_points(
         assert facts["Production in compared hours (MWh)"] == 88
     finally:
         book.close()
-
-
-def test_midnight_comparison_keeps_notice_for_the_final_hour() -> None:
-    end = datetime(2026, 6, 21, 22, tzinfo=UTC)
-    hour = ComparedInterval(
-        start=end - HOUR,
-        end=end,
-        actual_energy_mwh=Decimal(1),
-        forecast_energy_mwh=Decimal(2),
-        planned_energy_mwh=None,
-        forecast_error_mwh=Decimal(1),
-        plan_error_mwh=None,
-        lower_error=None,
-        provisional_production=False,
-        outage=False,
-        curtailed=False,
-        scored=True,
-    )
-    result = synthetic_result(
-        day=end.date(), timezone_name="Europe/Oslo", hours=(hour,), forecast_slot_at=end - 36 * HOUR
-    )
-    for minute in (59, 60):
-        data = replace(result, evaluated_at=end + timedelta(minutes=minute))
-        about = load_workbook(BytesIO(comparison_workbook(data))).worksheets[-1]
-        assert ("Google §4(b)" in _about_facts(about)) == (minute < 60)

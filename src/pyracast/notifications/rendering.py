@@ -9,7 +9,6 @@ from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 
-from pyracast.forecast_credits import forecast_credits
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind, StopQuestionKind
 from pyracast.method_forecasts.assumed_state import AssumedState
@@ -729,7 +728,6 @@ def _render_report_bodies(
     template_context = {
         **resolved_loss_prompt,
         **_zero_price_question(report, mail),
-        "credits": forecast_credits() if report.has_forecast_figures else None,
         "update_lead": report.update_lead,
         "update_details": report.update_details,
         "warnings": [

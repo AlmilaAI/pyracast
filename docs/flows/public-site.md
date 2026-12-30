@@ -7,8 +7,6 @@ the language link).
 
 - `web/src/features/public-site/site-shell.tsx`, `home-page.tsx`, `plant-finder.tsx` — shared
   shell, hero sun-dial and licensed plant finder.
-- `/data-sources/` and `/tr/veri-kaynaklari/` share `web/src/features/public-site/data-sources.json`.
-  Verify [credits](forecast-email.md) and reserves with `tests/test_data_sources.py`.
 - `web/src/app/not-found.tsx` — bilingual 404 shell.
 - `web/src/proxy.ts` — canonical redirects, trailing slashes, language negotiation, CSP and
   withdrawn/missing content responses.
@@ -54,6 +52,8 @@ the language link).
   (`cf-ipcountry`, `cf-region`, `cf-ipcity`, `cf-iplatitude`, `cf-iplongitude`, `cf-timezone`;
   an unusable city falls back to the country's default place) solely to initialize the hero
   solar scene's sky and sun path, without storing or logging visitor location.
+- **Source credits:** `web/src/features/public-site/data-sources.json` holds supplier texts
+  verbatim; mails, files and app screens carry none.
 - **Origin parity:** update the site origin in `web/src/lib/public-metadata.ts` and
   `web/src/app/layout.tsx` together.
 - **Last-good bundle:** if the content symlink is missing, broken or incompatible, the server

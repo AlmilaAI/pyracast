@@ -1,6 +1,4 @@
 import type { Language } from "@/i18n/language";
-import credit from "@/lib/forecast-credits.json";
-import { publicPagePath } from "@/lib/public-paths";
 import { proofViewerProperties } from "@/styles/tokens";
 
 type ViewerCopy = Readonly<{
@@ -151,15 +149,7 @@ function buildViewerCss(): string {
 }
 
 function buildViewerScript(language: Language, copy: ViewerCopy): string {
-    const config = safeJsonForScript({
-        language,
-        copy,
-        credits: {
-            ...credit.links,
-            "Veri kaynakları":
-                "https://pyracast.app" + publicPagePath("tr", "data-sources"),
-        },
-    });
+    const config = safeJsonForScript({ language, copy });
     return `(()=>{
 "use strict";
 const scriptEl=document.currentScript;
@@ -167,7 +157,6 @@ const pageNonce=scriptEl&&typeof scriptEl.nonce==="string"?scriptEl.nonce:"";
 const cfg=${config};
 const TOKEN_RE=/^pyr_proof_[A-Za-z0-9_-]{43}$/;
 const QUERY_CRED_KEYS=new Set(["token","key","proof_token"]);
-const creditLinks=new Map(Object.entries(cfg.credits));
 const ALLOWED_TAGS=new Set(["main","header","section","footer","div","h1","h2","h3","p","strong","span","dl","dt","dd","ul","li","table","thead","tbody","tr","th","td","time"]);
 const ALLOWED_ATTRS=new Set(["class","lang","scope","datetime"]);
 const DRAWING_TAGS=new Set(["svg","g","rect","path"]);
@@ -273,11 +262,6 @@ if(root.getAttribute("lang")!=="tr"||!root.classList.contains("proof-sheet"))ret
 const nodes=[root,...Array.from(root.querySelectorAll("*"))];
 for(const el of nodes){
 const tag=el.tagName.toLowerCase();
-if(tag==="a"){
-if(!el.closest(".credits")||el.attributes.length!==1||el.childElementCount!==0)return false;
-if(creditLinks.get(el.textContent)!==el.getAttribute("href"))return false;
-continue;
-}
 const drawing=DRAWING_TAGS.has(tag);
 if(!drawing&&!ALLOWED_TAGS.has(tag))return false;
 for(const attr of Array.from(el.attributes)){

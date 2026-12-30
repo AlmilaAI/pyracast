@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import credit from "../src/lib/forecast-credits.json";
 import { expect, test } from "./support/test";
 
 const SAMPLE_TOKEN = "pyr_proof_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg0123456789";
@@ -94,17 +93,6 @@ test("viewer runs outside AppRoot, strips token from session history, mounts non
     const mountedMain = page.locator("main.proof-sheet[lang='tr']");
     await expect(mountedMain).toBeVisible();
     await expect(mountedMain).toContainText("1,047 MWh");
-    await expect(mountedMain.locator(".credits strong")).toHaveText(
-        credit.ecmwf,
-    );
-    for (const [name, href] of Object.entries({
-        ...credit.links,
-        "Veri kaynakları": "https://pyracast.app/tr/veri-kaynaklari/",
-    })) {
-        await expect(
-            mountedMain.getByRole("link", { name, exact: true }),
-        ).toHaveAttribute("href", href);
-    }
     await expect(mountedMain.locator("svg.brand-mark")).toBeVisible();
     await expect(mountedMain).toContainText(
         "Uzun <script>x</script> Güneş Enerji Santrali A.Ş.",
@@ -222,11 +210,6 @@ test("viewer rejects query credentials, malformed fragments, untrusted HTML, and
         if (request.url().includes("leak")) loaded.push(request.url());
     });
     for (const html of [
-        PLAN_CLOSER.replace("https://open-meteo.com/", "https://example.org/"),
-        PLAN_CLOSER.replace(
-            "Weather data by Open-Meteo.com",
-            "Different label",
-        ),
         sheet(".proof-sheet{}", "<script>window.__xss=1</script><p>x</p>"),
         sheet(
             ".proof-sheet{}",

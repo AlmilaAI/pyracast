@@ -396,8 +396,6 @@ def test_on_a_retry_the_line_takes_the_place_of_an_answered_question(
         "Inverter stations 4, 17 out since 8 Nov 2026, counted as out for tomorrow. Still out?"
     )
     assert question in frozen["body"]
-    for part in (frozen["body"], frozen["html"]):
-        assert part.count("© 2024-6 Google LLC") == 1
     if answered:
         _answer(morning, loss, SLOT + MINUTE)
     retry_at = max(row.available_at, SLOT + 2 * MINUTE)
@@ -410,9 +408,6 @@ def test_on_a_retry_the_line_takes_the_place_of_an_answered_question(
     (message,) = mail.outbox
     body, html = _bodies(message)
     line = "In service: 26/28 stations, 92.86 MWp (since 8 November)"
-    for part in (body, html):
-        assert part.count("© 2024-6 Google LLC") == 1
-        assert "https://pyracast.app/data-sources/" in part
     if answered:
         assert question not in body
         assert line in body.splitlines()

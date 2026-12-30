@@ -57,7 +57,6 @@ from tests.support.change_request_boundaries import (
     review_fingerprint,
 )
 from tests.support.domain import NOW, System
-from tests.support.forecast_credits import credit_rows
 from tests.support.market_directory import hold_directory
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -1008,19 +1007,13 @@ def _workbook_strings(
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        sheets = workbook.worksheets
-        standalone = expected_sheets == 1 or portfolio
-        assert len(sheets) == expected_sheets + int(standalone)
-        credit_sheet = sheets[-1]
-        if standalone:
-            assert credit_sheet.title in ("About", "Bilgi")
-            sheets = sheets[:-1]
+        assert len(workbook.worksheets) == expected_sheets
         if expected_sheets == 1:
-            (forecast_sheet,) = sheets
+            (forecast_sheet,) = workbook.worksheets
             assert forecast_sheet.title in ("Forecast", "Tahmin")
             assert forecast_sheet.max_row > 1
         elif expected_sheets == 3 and portfolio:
-            summary, matrix, import_table = sheets
+            summary, matrix, import_table = workbook.worksheets
             assert summary.title in ("Portfolio summary", "Portföy özeti")
             assert matrix.title in (
                 "Plant matrix",
@@ -1031,7 +1024,7 @@ def _workbook_strings(
             assert matrix.max_row > 1
             assert import_table.max_row > 1
         elif expected_sheets == 3:
-            daily, hourly, about = sheets
+            daily, hourly, about = workbook.worksheets
             assert daily.title in ("Days", "Günler")
             assert hourly.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
             assert about.title in ("About", "Bilgi")
@@ -1039,7 +1032,7 @@ def _workbook_strings(
             assert hourly.max_row > 1
             assert about.max_row > 1
         else:
-            intervals, daily, outages, plant = sheets
+            intervals, daily, outages, plant = workbook.worksheets
             assert intervals.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
             assert daily.title in ("Daily", "Günlük")
             assert outages.title in ("Outages", "Kesintiler")
@@ -1052,24 +1045,9 @@ def _workbook_strings(
             for row in sheet.iter_rows()
             for cell in row
         )
-        rows = list(credit_sheet.values)
-        language = "tr" if credit_sheet.title in ("Bilgi", "Santral") else "en"
-        credited = range(0)
-        end = next((i for i, row in enumerate(rows) if not any(row)), len(rows))
-        for historical in (False, True):
-            exact = credit_rows(language, historical=historical)
-            start = end - len(exact)
-            if start > 0 and [row[:2] for row in rows[start:end]] == exact:
-                assert all(value is None for row in rows[start:end] for value in row[2:])
-                credited = range(start, end)
-                break
-        if standalone:
-            assert credited == range(1, len(rows))
         for sheet in workbook.worksheets:
             strings.add(sheet.title)
-            for index, row in enumerate(sheet.iter_rows()):
-                if sheet is credit_sheet and index in credited:
-                    continue
+            for row in sheet.iter_rows():
                 for cell in row:
                     if cell.value is not None:
                         strings.add(str(cell.value))
@@ -1100,7 +1078,7 @@ def _private_stages() -> dict[str, object]:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_customer_data_excludes_providers_outside_fixed_credits(series_reads: SeriesReads) -> None:
+def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> None:
     read = series_reads
     system = read.system
     proposer = User.objects.create_user(username="proposer")

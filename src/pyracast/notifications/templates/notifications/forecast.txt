@@ -48,6 +48,4 @@
 {% if stop_url %}
 {{ recipient_notice }}
 {% translate "Privacy notice" %}: {{ privacy_url }}
-{% translate "Stop these emails" %}: {{ stop_url }}{% endif %}{% if credits %}
-
-{% include "notifications/credits.txt" %}{% endif %}{% endautoescape %}
+{% translate "Stop these emails" %}: {{ stop_url }}{% endif %}{% endautoescape %}

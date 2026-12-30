@@ -1,5 +1,0 @@
-{{ credits.ecmwf }}
-{{ credits.processed }} · {{ credits.catalogue.0 }} {{ credits.catalogue.1 }}{% for label, url in credits.links %}
-{{ label }} {{ url }}{% endfor %}
-{{ credits.access }}{% if credits.google %}
-{{ credits.google }}{% endif %}

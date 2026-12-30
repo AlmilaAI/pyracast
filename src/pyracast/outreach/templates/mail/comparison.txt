@@ -11,4 +11,3 @@ KGÜP: {{ block.plan }}
 {{ block.later_outages }}{% endif %}{% endif %}
 {% endfor %}
 {{ comparison.source }}
-{% include "notifications/credits.txt" %}

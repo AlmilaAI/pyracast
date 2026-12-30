@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 
-from pyracast.forecast_credits import archived_weather
 from pyracast.plants.models import MeasurementBasis
 
 
@@ -94,10 +93,6 @@ class PortfolioDay:
     daylight_hours: tuple[datetime, ...]
     latest_issued_at: datetime | None
     etag: str
-
-    @property
-    def archived_weather(self) -> bool:
-        return archived_weather(self.delivery_date, self.timezone, self.prepared_at)
 
     def has_mixed_measurement_bases(self) -> bool:
         return len({plant.measurement_basis for plant in self.plants}) > 1

@@ -202,8 +202,7 @@ def test_consolidated_workbook_and_csv_integrity_outages_and_formula_safety(
         assert evaluate_own_rules(resp.content, Profile()) == {}
 
         wb = load_workbook(io.BytesIO(resp.content))
-        assert wb.sheetnames == [*expected_sheets, "Bilgi" if lang == "tr" else "About"]
-        assert "© 2024-6 Google LLC" in wb.worksheets[-1]["B4"].value
+        assert wb.sheetnames == expected_sheets
 
         # Matrix sheet: only 3 included plants (p1, p2, p3), daylight hours 09:00..11:00 only!
         matrix = list(wb.worksheets[1].iter_rows(values_only=True))

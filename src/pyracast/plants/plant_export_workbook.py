@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 
-from pyracast.forecast_credits import archived_weather, forecast_credits
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.plant_export import (
     ExportDay,
@@ -429,10 +428,6 @@ def _plant_sheet(data: PlantExportData, zone: ZoneInfo) -> FactsSheet:
             )
         )
 
-    last = max((row.date for row in data.days if row.has_forecast), default=None)
-    if last is not None:
-        historical = archived_weather(last, data.timezone, data.evaluated_at)
-        facts.extend(forecast_credits(historical=historical).facts())
     return FactsSheet(
         name=_("Plant"),
         header=(_("Detail"), _("Value")),

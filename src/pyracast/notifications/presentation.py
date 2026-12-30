@@ -134,10 +134,6 @@ class ForecastReport(MailIdentity):
         return self.days[1:] if left_out else self.days
 
     @property
-    def has_forecast_figures(self) -> bool:
-        return any(day.total is not None or day.coverage for day in self.mailed_days)
-
-    @property
     def state_in_service(self) -> AssumedState | None:
         """None for the whole plant, and on a day a full outage leaves no hour of."""
         state = self.tomorrow_assumed_state

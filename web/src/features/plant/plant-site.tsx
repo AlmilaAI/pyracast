@@ -31,11 +31,9 @@ const PlantOnboarding = dynamic(() =>
 
 export function PlantSite({
     siteId,
-    credits,
     children,
 }: {
     siteId: number;
-    credits: ReactNode;
     children: ReactNode;
 }) {
     const t = useTranslations("RegionWorkspace");
@@ -112,7 +110,6 @@ export function PlantSite({
                     approvalLanding={approvalLanding}
                 />
                 {children}
-                {section !== "settings" && credits}
             </>
         );
     return (

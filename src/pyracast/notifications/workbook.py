@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 
-from pyracast.forecast_credits import credit_sheet
 from pyracast.incidents.models import OutageEffect
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import Assumption, OpenOutageItem
@@ -391,7 +390,7 @@ def _interval_section(
     return DocumentSection(heading=heading, blocks=tuple(blocks))
 
 
-def build_workbook(report: ForecastReport, *, historical: bool = False) -> bytes:
+def build_workbook(report: ForecastReport) -> bytes:
     require_forecast_interval(report.resolution_minutes)
     ordered_days = tuple(reversed(report.mailed_days))
     figures = [figure(item) for item in ordered_days]
@@ -435,9 +434,7 @@ def build_workbook(report: ForecastReport, *, historical: bool = False) -> bytes
     )
     return render(
         Workbook(
-            sheets=(sheet, credit_sheet(historical=historical))
-            if report.has_forecast_figures
-            else (sheet,),
+            sheets=(sheet,),
             title=workbook_heading(report, " " + day_text(report.days[-1].day)),
             constant_memory=False,
             created=report.prepared_at,

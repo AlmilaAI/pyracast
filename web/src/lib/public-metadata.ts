@@ -7,7 +7,6 @@ import {
 } from "./public-paths";
 
 export { publicPages };
-export const dataSourcesUpdated = "2026-12-30";
 export const siteOrigin = "https://pyracast.app";
 export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";
@@ -107,11 +106,6 @@ export function publicRoute(
 
 const descriptions = {
     en: {
-        "data-sources": {
-            title: "Data sources",
-            description:
-                "Weather, satellite, terrain and market data used by Pyracast, with sources and terms of use.",
-        },
         home: {
             title: "Day-ahead solar power forecasting",
             description:
@@ -137,13 +131,13 @@ const descriptions = {
             description:
                 "Who operates Pyracast, where it is hosted and how to reach us for support, privacy or legal requests.",
         },
+        "data-sources": {
+            title: "Data sources",
+            description:
+                "The weather, satellite and market data behind Pyracast forecasts, with credits and terms of use.",
+        },
     },
     tr: {
-        "data-sources": {
-            title: "Veri kaynakları",
-            description:
-                "Pyracast’in kullandığı hava, uydu, arazi ve piyasa verilerinin kaynakları ve kullanım koşulları.",
-        },
         home: {
             title: "Güneş santrali (GES) üretim tahmini",
             description:
@@ -168,6 +162,11 @@ const descriptions = {
             title: "İletişim",
             description:
                 "Pyracast'i kim işletiyor, sistem nerede barındırılıyor ve destek, gizlilik ya da yasal başvurular için bize nasıl ulaşırsınız?",
+        },
+        "data-sources": {
+            title: "Veri kaynakları",
+            description:
+                "Pyracast tahminlerinin dayandığı hava, uydu ve piyasa verilerinin kaynakları, atıfları ve kullanım koşulları.",
         },
     },
 };

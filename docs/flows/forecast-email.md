@@ -11,12 +11,6 @@ at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work)
 - `src/pyracast/retention.py` — post-delivery cleanup of rendered bytes and recipient addresses.
 - Related: [zero-price-hours.md](zero-price-hours.md) (one-shot zero-price question emails).
 
-## Data credits
-
-`rendering.py` and `workbook.py` credit forecast figures, including stale updates.
-Preserve frozen retries. Match `forecast_credits.py` to `web/src/lib/forecast-credits.json`.
-See the [catalogue](public-site.md).
-
 ## Settings
 
 - Daily delivery runs at 09:00 or a later half hour; updates run until plan filing, all day or
