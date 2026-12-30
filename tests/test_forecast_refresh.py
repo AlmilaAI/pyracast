@@ -47,6 +47,7 @@ from pyracast.method_forecasts.forecast_update_runtime import _claim_state, deli
 from pyracast.method_forecasts.forecast_update_scope import recorded_meter_window_end
 from pyracast.method_forecasts.gate import target_candidates
 from pyracast.method_forecasts.inputs import prepare, recorded_call, recorded_inputs_match
+from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn, waiting_turns
 from pyracast.method_forecasts.refresh import Change, RefreshPlan, Run, Shown, newer_for_day
@@ -1481,6 +1482,44 @@ def test_refresh_retries_when_meter_readings_commit_after_calculation(
         refreshed.diagnostics["method"]["meter_days"]
         == morning.diagnostics["method"]["meter_days"] + 1
     )
+
+
+def test_a_published_round_keeps_its_time_when_another_day_of_the_job_fails(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _keep_at(cloud_run(AFTER), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    calculated, published = job.slot_at + SECOND, job.slot_at + MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: calculated)
+    compute = method_runtime._compute_refresh
+
+    def first_day_only(*args: object, **kwargs: object) -> method_runtime.RefreshResult:
+        if _day_issues(plant, TOMORROW)[-1].reference_at == job.slot_at:
+            raise method_runtime.ComputationError
+        result = compute(*args, **kwargs)  # type: ignore[arg-type]
+        monkeypatch.setattr(timezone, "now", lambda: published)
+        return result
+
+    with patch.object(method_runtime, "_compute_refresh", side_effect=first_day_only):
+        assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == SlotStatus.RETRY
+    newest = _day_issues(plant, TOMORROW)[-1]
+    assert (newest.reference_at, newest.issued_at) == (job.slot_at, published)
+
+    def standing(now: datetime) -> KgupDay:
+        return kgup_forecast_days(plant, TOMORROW, TOMORROW, now)[TOMORROW]
+
+    before = standing(published - datetime.resolution)
+    assert before.selected
+    assert before.selected.forecast_id != newest.pk
+    after = standing(published)
+    assert after.selected
+    assert after.selected.forecast_id == newest.pk
+    assert after.available_at == published
 
 
 def test_damaged_point_stays_closed_after_meter_publication(

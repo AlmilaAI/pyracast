@@ -216,7 +216,7 @@ def test_the_table_goes_once_as_the_file_that_was_frozen(series_reads: SeriesRea
         plan(operator, twice, NOW)
 
 
-def test_an_older_method_cannot_turn_a_live_month_into_an_estimate(
+def test_a_round_of_an_older_method_keeps_a_live_month_from_becoming_an_estimate(
     series_reads: SeriesReads,
 ) -> None:
     plant = planned_plant(series_reads)
@@ -227,7 +227,7 @@ def test_an_older_method_cannot_turn_a_live_month_into_an_estimate(
     month = compare_plant(series_reads.plant, NOW).figures.month
     assert month.origin == Origin.ISSUED
     assert not month.counted
-    assert all(hour.forecast is None for hour in month.hours)
+    assert {hour.day for hour in month.hours if hour.forecast is not None} == {OCTOBER}
 
 
 def test_an_issued_month_counts_the_last_forecast_of_the_day_before_filing(

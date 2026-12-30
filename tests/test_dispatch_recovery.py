@@ -23,6 +23,7 @@ def test_dispatch_reconnects_after_its_postgresql_session_is_terminated(
     for operation in (
         "dispatch_method_issues",
         "dispatch_epias",
+        "purge_workspaces",
         "purge_expired",
     ):
         monkeypatch.setattr(command, operation, MagicMock())

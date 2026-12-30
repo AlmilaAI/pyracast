@@ -48,6 +48,7 @@ from tests.support.series_reads import (
     official_day,
     official_mapping,
     plan_day_start,
+    retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.settlement_snapshots import settlement
@@ -316,7 +317,7 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         hourly_header, *hourly_rows = hourly.values
         day_column = daily_header.index("Date")
         plan_err_col = daily_header.index("KGÜP hourly error, total (MWh)")
-        forecast_err_col = daily_header.index("Pyracast hourly error, total (MWh)")
+        forecast_err_col = daily_header.index("KGÜP forecast hourly error, total (MWh)")
         compared = {
             day_cell.date()
             for row in daily_rows
@@ -326,8 +327,8 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         }
         assert compared == {local_day(-2), local_day(-1)}
         start_column = hourly_header.index("Start")
-        forecast_column = hourly_header.index("Pyracast \u2212 actual (MWh)")
-        plan_column = hourly_header.index("KGÜP \u2212 actual (MWh)")
+        forecast_column = hourly_header.index("Output \u2212 KGÜP forecast (MWh)")
+        plan_column = hourly_header.index("Output \u2212 KGÜP (MWh)")
         paired = [
             (
                 start_cell.date(),
@@ -379,7 +380,7 @@ def test_a_row_adds_up_while_averages_come_from_unrounded_values(
     assert (hour["actual_energy_mwh"], hour["forecast_energy_mwh"], hour["forecast_error_mwh"]) == (
         0.605,
         2.676,
-        2.071,
+        -2.071,
     )
     assert Decimal(str(day["forecast_error_average_mwh"])) == Decimal("2.07")
     assert answer["forecast_error_average_mwh"] == day["forecast_error_average_mwh"]
@@ -390,7 +391,7 @@ def test_a_row_adds_up_while_averages_come_from_unrounded_values(
     )
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb["Hours"]["F6"].value == 2.071
+        assert wb["Hours"]["F6"].value == -2.071
     finally:
         wb.close()
 
@@ -408,7 +409,7 @@ def test_the_closer_side_of_a_row_follows_its_shown_differences(series_reads: Se
         for hour in day["hours"]
         if hour["actual_energy_mwh"]
     ]
-    assert shown == [(0.003, -0.003, None), (0.003, -0.002, "plan")]
+    assert shown == [(-0.003, 0.003, None), (-0.003, 0.002, "plan")]
     # 0.0022 + 0.0022 against 0.0034 + 0.0024
     assert (day["forecast_error_total_mwh"], day["plan_error_total_mwh"]) == (0.0, 0.01)
 
@@ -423,13 +424,64 @@ def test_opposite_tenth_mwh_differences_count_as_equal(series_reads: SeriesReads
     answer = read.read("performance")
     [day] = answer["days"]
     [hour] = [row for row in day["hours"] if row["actual_energy_mwh"] == 0.20]
-    assert hour["forecast_error_mwh"] == 0.10
-    assert hour["plan_error_mwh"] == -0.10
+    assert hour["forecast_error_mwh"] == -0.10
+    assert hour["plan_error_mwh"] == 0.10
     assert hour["lower_error"] is None
     assert day["forecast_error_total_mwh"] == day["plan_error_total_mwh"] == 0.10
     assert day["forecast_error_average_mwh"] == day["plan_error_average_mwh"] == 0.01
     assert day["lower_error"] is None
     assert answer["lower_error"] is None
+
+
+def test_paired_period_keeps_the_other_days_own_evidence_in_excel(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    conn = meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        settlement(
+            conn,
+            configuration,
+            local_day(offset),
+            source_kind="realtime_generation",
+            identity={"id": 2, "eic": "40X000000000001R", "name": "Plant"},
+        )
+        retrospective_plan_issue(read, offset, time(8, 50), power_mw=5)
+    settlement(conn, configuration, local_day(-1), hours=range(12))
+    official_day(read, mapping, -2, energy=dict.fromkeys(range(24), 7))
+    query = _range_query(-2)
+    answer = read.read("performance", **query)
+    paired, single = answer["days"]
+    assert paired["plan_state"] == "paired"
+    assert single["plan_error_total_mwh"] is None
+    assert answer["compared_days"] == 1
+    assert answer["evidence"] == paired["evidence"]
+    assert paired["evidence"]["provisional"] == "all"
+    assert single["evidence"]["provisional"] == "some"
+    assert (
+        paired["evidence"]["calculated_afterwards_days"]
+        == single["evidence"]["calculated_afterwards_days"]
+        == 1
+    )
+    for language, yes, partial, afterwards in (
+        ("en", "Yes", "Partly provisional", "Model forecast"),
+        ("tr", "Evet", "K\u0131smen geçici üretim", "Model tahmini"),
+    ):
+        response = read.client.get(
+            read.path("performance/export"), query, headers={"Accept-Language": language}
+        )
+        assert response.status_code == 200
+        book = load_workbook(BytesIO(response.content))
+        try:
+            first, second = list(book.worksheets[0].values)[1:]
+            assert first[-2] == yes
+            assert second[-2] == partial
+            assert first[1] == second[1] == afterwards
+        finally:
+            book.close()
 
 
 @pytest.mark.parametrize(("language", "yes"), [("en", "Yes"), ("tr", "Evet")])
@@ -478,7 +530,14 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
         daily_flags = [
             row[prov_col] for row in days_rows[header_idx + 1 :] if row and row[0] is not None
         ]
-        assert daily_flags == [yes, yes, None, yes]
+        assert daily_flags == [
+            yes,
+            "Partly provisional" if language == "en" else "K\u0131smen geçici üretim",
+            None,
+            yes,
+        ]
+        assert answer["evidence"]["provisional"] == "some"
+        assert days[-1]["evidence"]["provisional"] == "none"
         hour_headers = [str(c.value or "") for c in hourly[1]]
         h_prov_col = hour_headers.index("Provisional" if language == "en" else "Geçici")
         rows = list(hourly.iter_rows(min_row=2, values_only=True))
@@ -1153,7 +1212,7 @@ def test_hourly_plant_with_quarter_production_stays_at_hours(series_reads: Serie
     assert inc_day["reason"] is None
 
 
-def test_perfect_day_total_with_large_hourly_misses_loses_to_closer_hours(
+def test_a_perfect_day_total_does_not_hide_large_hourly_misses(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -1161,53 +1220,43 @@ def test_perfect_day_total_with_large_hourly_misses_loses_to_closer_hours(
     day = local_day(-1)
     daylight = dict.fromkeys(range(7, 18), 20.0)
     read.meter(-1, 0.0, by_hour=daylight)
-    # Forecast B (older): +1 on 10:00 and 11:00 -> day total error +2, hourly L1 = 2.
-    slot_b = datetime.combine(local_day(-2), time(8, 50), zone)
-    issue_b = read.issue(
-        -1, issued_at=slot_b, power_mw=0.0, by_hour=daylight | {10: 21.0, 11: 21.0}
+    # Older, and closer hour by hour: +1 on 10:00 and 11:00 -> hourly L1 = 2.
+    slot_older = datetime.combine(local_day(-2), time(8, 50), zone)
+    read.issue(-1, issued_at=slot_older, power_mw=0.0, by_hour=daylight | {10: 21.0, 11: 21.0})
+    # The one that stood: +5 on 10:00, -5 on 11:00 -> day total error 0, hourly L1 = 10.
+    slot_standing = datetime.combine(local_day(-2), time(9, 50), zone)
+    standing = read.issue(
+        -1, issued_at=slot_standing, power_mw=0.0, by_hour=daylight | {10: 25.0, 11: 15.0}
     )
-    # Forecast A (newer): +5 on 10:00, -5 on 11:00 -> day total error 0, hourly L1 = 10.
-    slot_a = datetime.combine(local_day(-2), time(9, 50), zone)
-    read.issue(-1, issued_at=slot_a, power_mw=0.0, by_hour=daylight | {10: 25.0, 11: 15.0})
 
     [compared] = read.compare(-1, -1)
-    assert datetime.fromisoformat(compared["forecast_slot_at"]) == slot_b
-    assert compared["forecast_error_total_mwh"] == pytest.approx(2.0)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == slot_standing
+    assert compared["forecast_error_total_mwh"] == pytest.approx(10.0)
     shown = read.forecast(-1)
-    assert shown["selection"]["forecast_id"] == issue_b.pk
+    assert shown["selection"]["forecast_id"] == standing.pk
     assert day == date.fromisoformat(compared["date"])
 
 
-def test_incomplete_forecast_excluded_watt_hour_tie_and_no_fallback_across_1530(
+def test_an_incomplete_forecast_is_not_compared_and_nothing_falls_back_across_1530(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     zone = ZoneInfo(read.system.region.timezone)
     daylight = dict.fromkeys(range(7, 18), 20.0)
 
-    # (a) Incomplete forecast missing one scored daylight hour loses to complete forecast,
-    # and alone produces invalid_forecast_data instead of being selected.
+    # (a) The standing forecast lacks a compared hour: the day says so and takes no older one.
     read.meter(-1, 0.0, by_hour=daylight)
     slot_b = datetime.combine(local_day(-2), time(8, 50), zone)
     read.issue(-1, issued_at=slot_b, power_mw=0.0, by_hour=dict.fromkeys(range(7, 18), 23.0))
     slot_a = datetime.combine(local_day(-2), time(9, 50), zone)
     read.issue(-1, issued_at=slot_a, power_mw=0.0, by_hour=daylight, missing_hour_energy=10)
-    [compared_a] = read.compare(-1, -1)
-    assert datetime.fromisoformat(compared_a["forecast_slot_at"]) == slot_b
+    [incomplete] = read.compare(-1, -1)
+    assert incomplete["forecast_slot_at"] is None
+    assert incomplete["reason"] == "invalid_forecast_data"
+    assert incomplete["compared_intervals"] == 0
+    assert all(hour["forecast_energy_mwh"] is None for hour in incomplete["hours"])
 
-    read.meter(-2, 0.0, by_hour=daylight)
-    read.issue(
-        -2,
-        issued_at=datetime.combine(local_day(-3), time(9, 50), zone),
-        power_mw=0.0,
-        by_hour=daylight,
-        missing_hour_energy=10,
-    )
-    [only_incomplete] = read.compare(-2, -2)
-    assert only_incomplete["forecast_slot_at"] is None
-    assert only_incomplete["reason"] == "invalid_forecast_data"
-
-    # (b) Ties to 1 Wh (including 0.3 vs 0.5 around 0.4) break to newest.
+    # (b) Of two forecasts within 1 Wh of each other the newest stands.
     daylight_small = dict.fromkeys(range(7, 18), 0.4)
     read.meter(-3, 0.0, by_hour=daylight_small)
     slot_older = datetime.combine(local_day(-4), time(8, 50), zone)
@@ -1250,7 +1299,7 @@ def test_incomplete_forecast_excluded_watt_hour_tie_and_no_fallback_across_1530(
     for offset in (-4, -5):
         [day_out] = read.compare(offset, offset)
         assert day_out["forecast_slot_at"] is None
-        assert day_out["reason"] == "no_forecast_before_1530"
+        assert day_out["reason"] == "forecast_not_available"
         online = read.forecast(offset)
         assert online["result"] is None
         assert online["retrospective"] is None
@@ -1377,6 +1426,9 @@ def test_shown_value_tie_rule_marks_neither_side_on_equal_displayed_values(
     assert ans_biii["forecast_error_average_mwh"] == 0.0
     assert ans_biii["plan_error_average_mwh"] == 0.01
     assert ans_biii["lower_error"] == "forecast"
+    assert ans_biii["evidence"]["per_interval"]
+    assert ans_biii["evidence"]["gap_mwh"] == 0.01
+    assert ans_bii["evidence"]["gap_mwh"] == 0
 
 
 def test_licensed_plan_comparison_queries_stay_constant_between_7_and_30_days(
@@ -1521,27 +1573,11 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     delayed_slot = datetime.combine(local_day(-2), time(13, 50), MARKET_ZONE)
     delayed_issued = datetime.combine(local_day(-2), time(15, 40), MARKET_ZONE)
     read.issue(-1, slot_at=delayed_slot, issued_at=delayed_issued, power_mw=9.0)
-    at_1350 = read.read("performance", **_range_query(-1, -1), forecast_time="13:50")
-    assert at_1350["days"][0]["reason"] == "no_forecast_before_1530"
+    delayed = read.read("performance", **_range_query(-1, -1))
+    assert delayed["days"][0]["reason"] == "forecast_not_available"
     assert read.read("days")["forecast"]
 
-    # Workbook export at forecast_time >= 15:30 writes "After 15:30" for KGÜP summary rows.
-    late_slot = datetime.combine(local_day(-2), time(16, 0), MARKET_ZONE)
-    read.issue(-1, slot_at=late_slot, issued_at=late_slot, power_mw=9.0)
-    late_export = read.client.get(
-        read.path("performance/export"),
-        {**_range_query(-1, -1), "forecast_time": "16:00"},
-        headers={"Accept-Language": "en"},
-    )
-    assert late_export.status_code == 200
-    wb = load_workbook(BytesIO(late_export.content))
-    try:
-        summary_values = [wb["About"].cell(r, 2).value for r in range(1, wb["About"].max_row + 1)]
-        assert "After 15:30" in summary_values
-    finally:
-        wb.close()
-
-    # Fixed forecast_time where the picked forecast has empty intervals -> invalid_forecast_data.
+    # A forecast that stood with empty intervals -> invalid_forecast_data.
     read.meter(-2, 10.0)
     corrupt_slot = datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE)
     corrupt = read.issue(-2, slot_at=corrupt_slot, issued_at=corrupt_slot, power_mw=9.0)
@@ -1549,8 +1585,8 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     bad_payloads = deepcopy(corrupt.payloads)
     bad_payloads["60"]["intervals"] = []
     stored_again(corrupt, payloads=bad_payloads)
-    at_0950 = read.read("performance", **_range_query(-2, -2), forecast_time="09:50")
-    assert at_0950["days"][0]["reason"] == "invalid_forecast_data"
+    unreadable = read.read("performance", **_range_query(-2, -2))
+    assert unreadable["days"][0]["reason"] == "invalid_forecast_data"
 
 
 def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(

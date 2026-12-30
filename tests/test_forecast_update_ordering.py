@@ -548,7 +548,8 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
     # Record edits outside the 05:30-06:10 UTC update window so real admission opens cleanly:
     # - full stop on HISTORY_DAYS[-1] makes tomorrow (Band 0), today (Band 0), D+2 (Band 1) and
     #   superseded slot0 ahead (Band 2 training-only) due;
-    # - partial outage on day0 directly covers slot_prev ahead (Band 2 direct, older than slot0).
+    # - partial outage on day0 directly covers slot_prev ahead (Band 2 direct, older than slot0)
+    #   and day0's own round, made after first light: its later hours are judged by it.
     edit_at = advance(slot1 + timedelta(hours=3))
     hist_start, hist_end = local_day_bounds(HISTORY_DAYS[-1], ZONE)
     rp.outage(hist_start, hist_end, recorded_at=edit_at, effect="plant_stopped")
@@ -576,6 +577,9 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
     st_past_direct = ForecastUpdateState.objects.get(
         plant=rp.plant, slot_at=slot_prev, call_scope="ahead"
     )
+    st_past_daylight = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=slot0, call_scope="today"
+    )
     st_past_training = ForecastUpdateState.objects.get(
         plant=rp.plant, slot_at=slot0, call_scope="ahead"
     )
@@ -588,6 +592,12 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
         st_past_direct.priority_band,
         st_past_direct.directly_covered,
     ) == (ForecastUpdateLane.BACKGROUND, 2, True)
+    assert (
+        st_past_daylight.lane,
+        st_past_daylight.priority_band,
+        st_past_daylight.directly_covered,
+        st_past_daylight.automatic_candidate,
+    ) == (ForecastUpdateLane.BACKGROUND, 2, True, False)
     assert (
         st_past_training.lane,
         st_past_training.priority_band,
@@ -616,13 +626,18 @@ def test_real_claims_on_monotonic_clock_serve_all_three_bands_and_respect_admiss
     # Background lane (Band 2): real dispatch + real deliver_forecast_update (default admission).
     superseded = ForecastUpdateState.objects.get(plant=rp.plant, slot_at=slot1, call_scope="today")
     background_served: list[int] = []
-    for _ in range(3):
+    for _ in range(4):
         run_at = advance(run_at + timedelta(seconds=10))
         assert dispatch_background(bg_actors, now=run_at) == 1
         [sent_id] = _pop_sent_state_ids(broker, FORECAST_UPDATE.actor)
         background_served.append(sent_id)
         deliver_forecast_update(sent_id)
-    assert background_served == [st_past_direct.pk, st_past_training.pk, superseded.pk]
+    assert background_served == [
+        st_past_direct.pk,
+        st_past_daylight.pk,
+        st_past_training.pk,
+        superseded.pk,
+    ]
     assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
     assert MethodIssueVersion.objects.filter(plant=rp.plant).count() >= 5
 

@@ -1,0 +1,21 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ tenant.name }}{% endblock %}
+{% block heading %}{{ tenant.name }}{% endblock %}
+{% block backlink %}<a href="{% url 'admin:workspace_tenants' %}" class="back-link">{% translate "Workspaces" %}</a>{% endblock %}
+{% block lead %}
+  <dl class="state-strip">
+    <div><dt>{% translate "Deleted on" %}</dt><dd><time datetime="{{ tenant.deleted_at|date:'c' }}">{{ tenant.deleted_at|date:"j M Y, H:i" }}</time></dd></div>
+    <div><dt>{% translate "Can be restored until" %}</dt><dd>{% if leaving %}<span class="badge badge--pending">{% translate "Being deleted" %}</span>{% else %}<time datetime="{{ until|date:'c' }}">{{ until|date:"j M Y, H:i" }}</time>{% endif %}</dd></div>
+    <div><dt>{% translate "Members" %}</dt><dd>{{ members }}</dd></div>
+  </dl>
+  {% if not leaving %}
+    <div class="support-workspace-entry form-actions">
+      {% if restorable %}<form method="post" action="{% url 'admin:workspace_tenant_restore' tenant.pk %}">{% csrf_token %}<button type="submit" class="btn btn--primary">{% translate "Restore workspace" %}</button></form>{% endif %}
+      <a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_deletion_final' tenant.pk %}">{% translate "Delete permanently now" %}</a>
+    </div>
+  {% endif %}
+{% endblock %}
+{% block content %}
+  {% if plants %}{% include "admin/workspace/deleted_plants.html" with rows=plants acts=False %}{% endif %}
+{% endblock %}

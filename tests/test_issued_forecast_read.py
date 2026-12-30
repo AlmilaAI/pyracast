@@ -29,9 +29,9 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
 
     answer = series_reads.forecast(1, resolution)
     assert answer["issue"] == {
-        "issued_at": "2026-11-09T12:00:00Z",
+        "issued_at": "2026-11-09T09:00:00Z",
         "weather_arrived_at": None,
-        "slot_at": "2026-11-09T12:00:00Z",
+        "slot_at": "2026-11-09T09:00:00Z",
     }
     assert issue.payloads is not None
     payload = public_result(issue.payloads["60"])
@@ -179,10 +179,9 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
     assert stale["stale_reason"] == "collection_overdue"
 
 
-@pytest.mark.parametrize("mode", ["auto", "best"])
-def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mode: str) -> None:
+def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads) -> None:
     response = series_reads.client.get(
-        series_reads.path("forecast"), {"date": local_day(3).isoformat(), "selection_mode": mode}
+        series_reads.path("forecast"), {"date": local_day(3).isoformat()}
     )
     assert response.status_code == 400
     assert response.json()["code"] == "date_out_of_range"

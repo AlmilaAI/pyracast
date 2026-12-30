@@ -15,7 +15,6 @@ from pyracast.incidents.evidence import (
 )
 from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.as_issued_reads import publication_times
 from pyracast.method_forecasts.other_figure import current_outage_figure
 from pyracast.plants.comparison_figure import comparison_figure, parse_figure_intervals
 from pyracast.plants.forecast_selection import ForecastOption
@@ -28,7 +27,8 @@ from pyracast.plants.issued_forecasts import (
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import plan_submission_deadline
-from pyracast.plants.present_version import of_another_version, reserve
+from pyracast.plants.present_version import reserve
+from pyracast.plants.standing_forecast import rounds_before
 
 type Status = Literal[
     "live_on_time",
@@ -64,25 +64,18 @@ class _Round:
     late: bool = False
 
 
-def _rounds(
-    issues: Sequence[MethodIssue], shown: Mapping[int, datetime], now: datetime
-) -> dict[date, list[_Round]]:
-    eligible: defaultdict[date, list[_Round]] = defaultdict(list)
-    late: dict[date, list[_Round]] = {}
+def _rounds(issues: Sequence[MethodIssue]) -> dict[date, list[_Round]]:
+    of_day: defaultdict[date, list[MethodIssue]] = defaultdict(list)
     for issue in issues:
-        day = issue.target_date
-        published = shown.get(issue.pk)
-        if published is None:
-            continue
-        ready = max(issue.reference_at, issue.slot_at, published)
-        if ready > now:
-            continue
-        if ready < plan_submission_deadline(day):
-            eligible[day].append(_Round(issue.pk, ready))
-        elif ready.astimezone(MARKET_ZONE).date() < day:
-            late.setdefault(day, [_Round(issue.pk, ready, late=True)])
-    # Only classify a late round when the desk had no pre-filing publication.
-    return late | dict(eligible)
+        of_day[issue.target_date].append(issue)
+    rounds: dict[date, list[_Round]] = {}
+    for day, rows in of_day.items():
+        if stood := list(rounds_before(rows, plan_submission_deadline(day))):
+            rounds[day] = [_Round(row.pk, row.issued_at) for row in stood]
+        # Only classify a late round when the desk had no pre-filing publication.
+        elif late := next(rounds_before(rows, local_day_bounds(day, MARKET_ZONE.key)[0]), None):
+            rounds[day] = [_Round(late.pk, late.issued_at, late=True)]
+    return rounds
 
 
 def _standing(
@@ -238,18 +231,13 @@ def _issued_day(
 def kgup_forecast_days(
     plant: Plant, first: date, last: date, now: datetime, *, check_copies: bool = False
 ) -> dict[date, KgupDay]:
-    issues = [
-        row
-        for row in live_issue_rounds(plant.pk, first, last, known_by=now)
-        .filter(~of_another_version(), ~reserve(), reference_at__lte=now, slot_at__lte=now)
+    issues = list(
+        live_issue_rounds(plant.pk, first, last, known_by=now)
+        # What customers were told stands, by whichever method it was made.
+        .filter(~reserve())
         .only("target_date", "reference_at", "slot_at", "issued_at")
-        if row.reference_at.astimezone(MARKET_ZONE).date()
-        == row.slot_at.astimezone(MARKET_ZONE).date()
-        == row.target_date - timedelta(days=1)
-    ]
-    shown = publication_times(plant.pk, issues, require_evidence=True)
-    rounds = _rounds(issues, shown, now)
-    standing = _standing(plant.pk, rounds, now, check_copies)
+    )
+    standing = _standing(plant.pk, _rounds(issues), now, check_copies)
     recalculated = set(
         MethodIssue.objects.filter(
             plant=plant,

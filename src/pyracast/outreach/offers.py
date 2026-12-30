@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
@@ -206,6 +207,21 @@ def accepted_offers_from(region: Region, day: date) -> list[Offer]:
         state=OfferState.ACCEPTED, covered_to__gte=day
     )
     return _offers_for(region, covering)
+
+
+def accepted_offers_of_company(tenant_id: int, day: date) -> list[Offer]:
+    """As `accepted_offers_from`, also those that name none of the company's plants."""
+    covering = Offer.objects.alias(covered_to=COVERED_UNTIL).filter(
+        state=OfferState.ACCEPTED, covered_to__gte=day, mail__tenant_id=tenant_id
+    )
+    return list(covering.select_related("mail", "plant").order_by("pk"))
+
+
+def running_offer_text(offer: Offer) -> str:
+    return _(
+        "This plant has an accepted offer until %(day)s (%(number)s). If the company "
+        "leaves earlier, record its end on the offer's page first."
+    ) % {"number": offer.number, "day": date_format(offer.covered_until, "j F Y")}
 
 
 def open_offers(region: Region, today: date) -> list[Offer]:

@@ -9,7 +9,6 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
-from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from tests.support.domain import NOW
@@ -114,18 +113,20 @@ def test_hours_marked_curtailed_leave_every_error_figure(
     )
 
 
-def test_a_days_forecast_is_not_chosen_by_its_curtailed_hours(series_reads: SeriesReads) -> None:
+def test_curtailed_hours_never_change_which_forecast_stands(series_reads: SeriesReads) -> None:
     read = series_reads
     read.meter(-1, 70, by_hour=dict.fromkeys(LIMITED, 20))
-    right = _issued(read, time(9, 50), 70)
-    wrong = _issued(read, time(12, 50), 60, cloudy_noon=30)
-    _mark_curtailed(read)
+    _issued(read, time(9, 50), 70)
+    standing = _issued(read, time(12, 50), 60, cloudy_noon=30)
 
-    chosen = chosen_days(
-        read.plant, local_day(-1), local_day(-1), now=NOW, official_plan_read=OFFICIAL_PLAN_READ
-    )[local_day(-1)]
-    assert chosen.issue is not None
-    assert chosen.issue.pk == right, f"chose {chosen.issue.pk}, the wrong one is {wrong}"
+    def chosen() -> int | None:
+        day = local_day(-1)
+        issue = chosen_days(read.plant, day, day, now=NOW)[day].issue
+        return issue.pk if issue else None
+
+    assert chosen() == standing
+    _mark_curtailed(read)
+    assert chosen() == standing
 
 
 @pytest.mark.parametrize("linked", [False, True])

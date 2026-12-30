@@ -16,8 +16,8 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from pyracast.accounts.authorization import Platform, lock_platform_operator
 from pyracast.deletion_record import Counted, Deleted, Deletion, LiveScore, record_deletion
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
-from pyracast.plants.intervals import plant_forecast_interval
-from pyracast.plants.issue_choice import PlanDays, past_days
+from pyracast.plants.day_overlays import hours_of_day
+from pyracast.plants.issue_choice import judged_by
 from pyracast.plants.issued_forecasts import issue_options
 from pyracast.plants.models import (
     ForecastUpdateState,
@@ -30,8 +30,8 @@ from pyracast.plants.models import (
     Plant,
     wake_forecast_updates,
 )
-from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
+from pyracast.plants.standing_forecast import GATES
 
 from .as_issued_reads import live_score
 from .models import (
@@ -98,27 +98,20 @@ def live_span(plant: Plant, now: datetime) -> tuple[date, date] | None:
     return _span(_past(plant, MethodIssueOrigin.LIVE, now).filter(status=MethodIssueStatus.ISSUED))
 
 
-def _shown_live(
-    plant: Plant, days: Sequence[date], now: datetime, official_plan_read: OfficialPlanRead
-) -> frozenset[date]:
-    """The days whose readers are shown a live forecast once no estimate is stored."""
-    plans = PlanDays(plant, now, official_plan_read)
-    found = issue_options(
-        plant.pk,
-        days,
-        known_by=now,
-        today=plant_today(plant, now),
-        without_estimates=True,
-        include_quarter_intervals=plant_forecast_interval(plant) == 15,
-        plan_deadline=plans.deadline,
+def _shown_live(plant: Plant, days: Sequence[date], now: datetime) -> frozenset[date]:
+    """The days that readers judge by a live forecast once no estimate is stored."""
+    found = issue_options(plant.pk, days, known_by=now, today=plant_today(plant, now))
+    zone = plant.region.timezone
+    return frozenset(
+        day
+        for day in days
+        if judged_by(
+            found.rounds.get(day), GATES["plan"](day), list(hours_of_day(day, zone))
+        ).sources
     )
-    judged = past_days(plant, [day for day in days if found.day_ahead(day)], found, plans)
-    return frozenset(day for day, row in judged.items() if row.selection.forecast_id is not None)
 
 
-def estimate_deletion(
-    plant: Plant, first: date, last: date, *, now: datetime, official_plan_read: OfficialPlanRead
-) -> EstimateDeletion:
+def estimate_deletion(plant: Plant, first: date, last: date, *, now: datetime) -> EstimateDeletion:
     # Exactly the calculated estimates: a shadow row is no customer's forecast, and what was
     # issued live has an act of its own.
     rows = dict(
@@ -127,7 +120,7 @@ def estimate_deletion(
         .values_list("pk", "target_date")
     )
     days = tuple(sorted(set(rows.values())))
-    shown_live = _shown_live(plant, days, now, official_plan_read)
+    shown_live = _shown_live(plant, days, now)
     return EstimateDeletion(days, shown_live, _seen(rows, shown_live))
 
 
@@ -261,12 +254,11 @@ def delete_estimates(
     *,
     seen: str,
     now: datetime,
-    official_plan_read: OfficialPlanRead,
     forget_mails: ForgetMails,
 ) -> RetrospectiveRequest | None:
     """None, with nothing deleted, where the days are no longer what the page showed."""
     operator, plant = _lock(access, region_id)
-    found = estimate_deletion(plant, first, last, now=now, official_plan_read=official_plan_read)
+    found = estimate_deletion(plant, first, last, now=now)
     if not found.days or found.seen != seen:
         return None
     rows = _past(plant, MethodIssueOrigin.RETROSPECTIVE, now).filter(target_date__in=found.days)

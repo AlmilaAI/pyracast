@@ -105,6 +105,7 @@ def test_shutdown_finishes_active_work_and_closes_broker(
                 command.Command().handle(threads=1, queues=["default"], stop_file=root / "stop")
             else:
                 stub_actors()
+                command.purge_workspaces = MagicMock()
                 command.purge_expired = lambda now: record("ready")
                 command.warn_before_purge = MagicMock()
                 command.dispatch_notifications = MagicMock()

@@ -550,7 +550,7 @@ class PlanLinkWorld:
                 start = row.get("Start")
                 if isinstance(start, datetime) and start.time() == time(12):
                     planned = row.get("KGÜP (MWh)")
-                    actual = row.get("Actual (MWh)")
+                    actual = row["Output (MWh)"]
                     if planned is not None:
                         diff = (float(planned) - float(actual)) if actual is not None else None
                         noon[start.date()] = (float(planned), diff)

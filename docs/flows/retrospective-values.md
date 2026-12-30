@@ -53,6 +53,6 @@ stored weather and production records without calling external providers.
 - **Failure and concurrency safety:** if renewing a present-version estimate fails, the old
   result stays; after a final refusal, automatic work waits for records to change (admins may
   retry). Mid-run record changes invalidate replacement and replan.
-- **Customer visibility:** each past day shows one forecast: holding live issue, else committed
-  estimate (present morning slot, else newest calculated — never closest to production), else
-  older live issue. Estimates never trigger email.
+- **Customer visibility:** a past day with any live round is judged by
+  [that round's clock](forecast-and-comparison.md), otherwise by its committed estimate
+  (present morning slot, else newest calculated). Estimates never trigger email.

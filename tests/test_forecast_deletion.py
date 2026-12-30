@@ -37,7 +37,6 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.outreach.comparisons import compare_plant
 from pyracast.outreach.figures import Origin
-from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
     FiledPlanConfirmation,
     FiledPlanConfirmationHour,
@@ -190,9 +189,7 @@ def rows(*models: Any) -> list[list[dict[str, Any]]]:
 
 
 def estimates_seen(plant: Plant, first: date, last: date, now: datetime) -> str:
-    return estimate_deletion(
-        plant, first, last, now=now, official_plan_read=OFFICIAL_PLAN_READ
-    ).seen
+    return estimate_deletion(plant, first, last, now=now).seen
 
 
 def remove_estimates(
@@ -205,7 +202,6 @@ def remove_estimates(
         last,
         seen=estimates_seen(plant, first, last, now) if seen is None else seen,
         now=now,
-        official_plan_read=OFFICIAL_PLAN_READ,
         forget_mails=forget_forecasts,
     )
 
@@ -456,8 +452,8 @@ def test_only_a_platform_administrator_deletes_and_only_a_present_plant(ready: M
 
 @pytest.mark.parametrize(
     ("clock", "shown"),
-    [(None, False), (time(8, 40), True), (time(10, 45), False)],
-    ids=["no live round", "the morning's round", "a later round alone"],
+    [(None, False), (time(8, 40), True), (time(10, 45), True), (time(20), False)],
+    ids=["no live round", "the morning's round", "a later round", "a round after the plan closed"],
 )
 def test_the_page_counts_what_readers_see_afterwards(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, clock: time | None, shown: bool
@@ -473,7 +469,7 @@ def test_the_page_counts_what_readers_see_afterwards(
         read.issue(offset, slot_at=at, issued_at=at + timedelta(minutes=5), power_mw=10)
     read.retrospective(offset, time(8, 45), calculated_at=now - HOUR, power_mw=15)
 
-    found = estimate_deletion(read.plant, day, day, now=now, official_plan_read=OFFICIAL_PLAN_READ)
+    found = estimate_deletion(read.plant, day, day, now=now)
     assert found.days == (day,)
     remove_estimates(read.plant, day, day, by=read.system.admin, now=now)
 

@@ -7,7 +7,7 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.addresses import is_plain, plain_address
 from pyracast.accounts.authorization import platform_accounts
 from pyracast.accounts.event_mail import reachable_members
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole, active_workspace
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.notifications.recipients import Explicit, effective, resolve_schedules, workspace
 from pyracast.outreach.mailbox import own_address as own_address
@@ -474,7 +474,8 @@ def unfamiliar_domain(firm: Firm, address: str) -> bool:
 
 def find_firms(text: str) -> list[Firm]:
     workspaces_qs = (
-        Tenant.objects.filter(
+        Tenant.objects.filter(active_workspace())
+        .filter(
             Q(name__icontains=text)
             | Q(
                 pk__in=Membership.objects.filter(

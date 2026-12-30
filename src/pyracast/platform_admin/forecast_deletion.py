@@ -34,7 +34,6 @@ from pyracast.method_forecasts.forecast_deletion import (
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import Period, selection_plant
 from pyracast.notifications.issue_mail_status import forget_forecasts, named_in_open_mail
-from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import Plant
 
 from .forecast_renewal import day_ranges
@@ -255,16 +254,13 @@ def delete_estimates_page(
             *page.range,
             seen=values["seen"],
             now=now,
-            official_plan_read=OFFICIAL_PLAN_READ,
             forget_mails=forget_forecasts,
         )
 
     form = SeenForm(form_data(request))
     if isinstance(answer := page.press(form, delete), HttpResponse):
         return answer
-    found = estimate_deletion(
-        page.plant, *page.range, now=now, official_plan_read=OFFICIAL_PLAN_READ
-    )
+    found = estimate_deletion(page.plant, *page.range, now=now)
     if not found.days:
         return page.choose_again(_("There is no estimate on these days."))
     return page.respond({"form": form, **_estimate_context(found)}, answer)

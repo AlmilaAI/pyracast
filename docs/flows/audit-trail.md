@@ -33,7 +33,8 @@ support visits.
   records never store candidate lists or other workspace names. `delivery_ended.asked_by` is
   operator-only and must never appear on workspace screens.
 - **Retention and erasure:** only trash purge deletes `AuditEvent` rows; account erasure keeps
-  them pointing at the anonymised account ID.
+  them pointing at the anonymised account ID. What stays of a purged plant or workspace is its
+  [deletion record](plant-trash-and-restore.md#must-hold).
 - **Security log contract:** security events are log lines, never DB rows, carrying only
   declared details and keyed email hashes. The production sink in
   `infra/terraform/monitoring.tf` filters on application container names and the security

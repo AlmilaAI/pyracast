@@ -26,7 +26,6 @@ from pyracast.method_forecasts.status import export_inputs
 from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -363,14 +362,13 @@ def test_a_withdrawal_brings_no_deleted_estimate_back(
     held_run(RUN, fetched_at=NOW, member=Member.GFS)
     withdraw(system.admin, run.pk)
     days = (TARGET_DAY, TARGET_DAY)
-    found = estimate_deletion(plant, *days, now=WITHDRAW, official_plan_read=OFFICIAL_PLAN_READ)
+    found = estimate_deletion(plant, *days, now=WITHDRAW)
     delete_estimates(
         Platform(system.admin),
         plant.region_id,
         *days,
         seen=found.seen,
         now=WITHDRAW,
-        official_plan_read=OFFICIAL_PLAN_READ,
         forget_mails=forget_forecasts,
     )
     fresh = latest_facts(plant, WITHDRAW)

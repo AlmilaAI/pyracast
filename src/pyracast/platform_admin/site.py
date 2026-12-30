@@ -28,6 +28,7 @@ from pyracast.accounts.security import (
 from pyracast.errors import ErrorCode
 from pyracast.platform_admin import (
     access,
+    deletion,
     firm_mail,
     grid_review,
     last_mail_day,
@@ -237,6 +238,11 @@ class PlatformAdminSite(admin.AdminSite):
             ),
             ("settings/", partial(pages.settings, site=self), "workspace_settings"),
             (
+                "settings/deletions/",
+                partial(deletion.records, site=self),
+                "workspace_deletion_records",
+            ),
+            (
                 "settings/weather/",
                 partial(weather_withdrawal.observations, site=self),
                 "workspace_weather_runs",
@@ -255,6 +261,17 @@ class PlatformAdminSite(admin.AdminSite):
                 partial(last_mail_day.last_mail_day, site=self),
                 "workspace_plant_last_mail",
             ),
+            (
+                f"{PLANT}deletion/",
+                partial(deletion.plant_deletion, site=self),
+                "workspace_plant_deletion",
+            ),
+            (
+                f"{PLANT}deletion/final/",
+                partial(deletion.plant_final, site=self),
+                "workspace_plant_deletion_final",
+            ),
+            (f"{PLANT}restore/", deletion.plant_restore, "workspace_plant_restore"),
             (f"{PLANT}details/", partial(plant_details_page, site=self), "workspace_plant_details"),
             (
                 f"{PLANT}capacity/<int:entry>/layout/",
@@ -299,6 +316,17 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_tenant_new",
             ),
             (WORKSPACE, partial(tenant_views.workspace, site=self), "workspace_tenant"),
+            (
+                f"{WORKSPACE}deletion/",
+                partial(deletion.workspace_deletion, site=self),
+                "workspace_tenant_deletion",
+            ),
+            (
+                f"{WORKSPACE}deletion/final/",
+                partial(deletion.workspace_final, site=self),
+                "workspace_tenant_deletion_final",
+            ),
+            (f"{WORKSPACE}restore/", deletion.workspace_restore, "workspace_tenant_restore"),
             (
                 f"{WORKSPACE}designation/",
                 partial(tenant_views.workspace_designation, site=self),

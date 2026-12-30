@@ -61,6 +61,8 @@ class Deletion:
     first_day: date | None = None
     last_day: date | None = None
     live_score: LiveScore | None = None
+    # A deleted workspace that wanted no calls; its call record goes with it.
+    do_not_call: bool = False
 
 
 _HEAD = '{"deleted": '
@@ -120,4 +122,5 @@ def deletion_of(entry: LogEntry) -> Deletion:
         first_day=_day(kept["first_day"]),
         last_day=_day(kept["last_day"]),
         live_score=None if score is None else LiveScore(**score),
+        do_not_call=kept.get("do_not_call", False),
     )

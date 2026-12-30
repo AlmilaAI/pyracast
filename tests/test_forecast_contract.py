@@ -25,8 +25,6 @@ def test_the_comparison_schema_types_reasons_without_exposing_selection_rules() 
     reasons = schemas[day["reason"]["oneOf"][0]["$ref"].rsplit("/", 1)[1]]["enum"]
     assert set(reasons) == {
         "forecast_not_available",
-        "no_forecast_at_time",
-        "no_forecast_before_1530",
         "invalid_forecast_data",
         "incomplete_or_invalid_day",
         "production_not_in_yet",
