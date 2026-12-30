@@ -27,6 +27,7 @@ from django.db.models import (
     Min,
     Q,
     QuerySet,
+    TextField,
 )
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, ExtractHour
@@ -91,10 +92,13 @@ PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(Exact(ExtractHour("starts_at", tzinfo=UTC), 6
 SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
 
 
+# A repair can replace a map without changing the source's identifier or declared digest.
+_MAP_VERSION = RawSQL("ROW(xmin, ctid)::text", (), output_field=TextField())
+
+
 def versioned_runs() -> QuerySet[CentreRun]:
-    # A repair can replace a map without changing the source's identifier or declared digest.
     return CentreRun.objects.annotate(
-        _map_version=RawSQL("ROW(xmin, ctid)::text", ()),
+        _map_version=_MAP_VERSION,
         _tx_has_writes=RawSQL(
             "pg_current_xact_id_if_assigned() IS NOT NULL",
             (),
@@ -109,9 +113,9 @@ type RowVersions = dict[date, frozenset[tuple[int, str]]]
 def row_versions(source: Source, first: date, until: date) -> RowVersions:
     """What is stored for each day before `until`, without its layouts and values: another set for
     a day after every run that is added, replaced or removed."""
-    rows = versioned_runs().filter(source=source, day__gte=first, day__lt=until)
+    rows = CentreRun.objects.filter(source=source, day__gte=first, day__lt=until)
     held: dict[date, set[tuple[int, str]]] = {}
-    for day, number, version in rows.values_list("day", "pk", "_map_version"):
+    for day, number, version in rows.values_list("day", "pk", _MAP_VERSION):
         held.setdefault(day, set()).add((number, version))
     return {day: frozenset(versions) for day, versions in held.items()}
 
