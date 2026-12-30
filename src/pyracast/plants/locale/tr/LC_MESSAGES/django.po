@@ -297,10 +297,7 @@ msgid "Dual-axis"
 msgstr "Çift eksenli takip"
 
 msgid "Dual-axis tracker"
-msgstr "Çift eksenli takip"
-
-msgid "Dual-axis tracker is not modelled yet."
-msgstr "Çift eksenli takip henüz modellenmiyor."
+msgstr "Çift eksenli takipçi"
 
 msgid "EIC code changed"
 msgstr "EIC kodu değişti"
@@ -786,9 +783,6 @@ msgstr "Çatıda"
 msgid "On land, fixed"
 msgstr "Arazide, sabit"
 
-msgid "On land, sun-tracking"
-msgstr "Arazide, güneşi izleyen"
-
 msgid "Only an unlicensed regime row can have its grid level corrected."
 msgstr ""
 "Yalnızca lisanssız bir kayıt satırının şebeke seviyesi düzeltilebilir."
@@ -1092,7 +1086,7 @@ msgid "Short"
 msgstr "Açık"
 
 msgid "Single-axis tracker"
-msgstr "Tek eksenli takip"
+msgstr "Tek eksenli takipçi"
 
 msgid "Size"
 msgstr "Büyüklük"

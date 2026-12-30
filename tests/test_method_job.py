@@ -635,16 +635,17 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     elif failure == "unsupported_mounting":
         latest = latest_capacity(plant.pk)
         assert latest is not None
-        dual = CapacityArray(
+        unsupported = CapacityArray(
             dc_share=Decimal("1.000000"),
             placement=ArrayPlacement.GROUND,
-            mount=MountKind.DUAL_AXIS,
+            mount=MountKind.OTHER,
+            other_description="Seasonally adjusted",
             gamma_pdc=-0.0035,
             thermal_class=ThermalClass.FREESTANDING,
         )
         record_capacity(
             plant,
-            tuple(replace(row, arrays=(dual,)) for row in capacity_rows(latest)),
+            tuple(replace(row, arrays=(unsupported,)) for row in capacity_rows(latest)),
             actor=latest.actor,
             origin=CapacityOrigin.SYSTEM,
             revision=latest.revision + 1,

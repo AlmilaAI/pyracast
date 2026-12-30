@@ -48,7 +48,7 @@ from pyracast.shared_correction.version import (
 from pyracast.solar import daylight_window, forecast_cutoff
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds
-from .calculation import Calculation, recorded_calculation
+from .calculation import DUAL_AXIS, Calculation, recorded_calculation, shared_fit_applies
 from .computed_day import ComputedDay, RefusedDay
 from .gate import horizons, slot_day
 from .inputs import (
@@ -503,6 +503,15 @@ class _Issuance:
                     (day,)
                 )
             ]
+        eligible = tuple(day for day in days if shared_fit_applies(self.prepared.plant, day))
+        rows = self.rows_with_fits(eligible) if eligible else []
+        for day in days:
+            if day not in eligible:
+                self.unanswered[day] = _Unanswered(DUAL_AXIS, False)
+                rows.extend(self.last_rows(SERVED[-1], (day,)))
+        return rows
+
+    def rows_with_fits(self, days: tuple[date, ...]) -> list[MethodIssue]:
         *corrections, last = (
             calculation
             for calculation in SERVED

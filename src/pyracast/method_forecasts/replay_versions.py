@@ -4,7 +4,7 @@ from pyracast.forecast_method.contract import DayForecast
 from pyracast.shared_correction.centre_version import WithheldError
 from pyracast.shared_correction.version import BaseDiagnostics
 
-from .calculation import Calculation
+from .calculation import Calculation, shared_fit_applies
 from .computed_day import ComputedDay
 from .inputs import Prepared
 from .issue import at_the_age_of_the_readings, compute
@@ -12,6 +12,8 @@ from .issue import at_the_age_of_the_readings, compute
 
 def replay_forecast(version: str, prepared: Prepared, day: date) -> ComputedDay:
     """As the issue recorded it; beside another version's issue, as a past day is computed."""
+    if not shared_fit_applies(prepared.plant, day):
+        return _only_day(Calculation(version, corrected=False), prepared, day)
     recorded = prepared.recorded
     if recorded is not None and recorded.version == version:
         return _only_day(recorded, prepared, day)

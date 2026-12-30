@@ -81,7 +81,7 @@ export function FoundPlantAssumptions({
         setInverterError("");
     };
 
-    const lines = useTechnicalAssumptions(shownData?.arrays[0]);
+    const lines = useTechnicalAssumptions(shownData);
     const tilt = shownData?.arrays[0]?.tilt;
     const arrayLines =
         tilt == null

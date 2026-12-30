@@ -27,6 +27,7 @@ from pyracast.update_clock import MORNING_UTC
 
 from . import issue, kept_past
 from .assemble import WeatherSelection
+from .calculation import shared_fit_applies
 from .gate import horizons
 from .inputs import (
     DayCalculations,
@@ -154,6 +155,8 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
                 site, now, {}, target_days=tuple(group), meter_known_by=renewal, shared=shared
             )
             for day, members in group.items():
+                if not shared_fit_applies(prepared.plant, day):
+                    continue
                 selected = for_target(prepared, day)
                 selected.centre(day, OPEN_BLEND_V7)
                 selected_days.append((day, selected, members))

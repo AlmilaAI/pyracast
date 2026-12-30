@@ -337,7 +337,7 @@ class PlantRegistrationInput(InputSerializer):
     def to_internal_value(self, data: Any) -> dict[str, Any]:
         if (
             isinstance(data, dict)
-            and data.get("mount_card") in (MountCard.TRACKER, MountCard.OTHER)
+            and data.get("mount_card") in (MountCard.TRACKER, MountCard.DUAL_AXIS, MountCard.OTHER)
             and data.get("array_overrides")
         ):
             raise serializers.ValidationError({"array_overrides": [OVERRIDES_NOT_ALLOWED]})
@@ -574,6 +574,7 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
     timezone = serializers.CharField()
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     measurement_basis_source = serializers.ChoiceField(choices=ValueSource.choices)
+    dual_axis_max_tilt = serializers.FloatField(read_only=True, allow_null=True)
     directions = PanelDirectionOutput(many=True)
     arrays = CapacityArrayOutput(many=True)
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
@@ -596,8 +597,14 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
 def serialize_registration_preview(
     built: BuiltRegistration, *, timezone_name: str
 ) -> dict[str, Any]:
+    dual_axis_max_tilt = None
+    if any(array.mount == MountKind.DUAL_AXIS for array in built.arrays):
+        from pyracast.forecast_method.contract import DUAL_AXIS_MAX_TILT
+
+        dual_axis_max_tilt = DUAL_AXIS_MAX_TILT
     payload = {
         "timezone": timezone_name,
+        "dual_axis_max_tilt": dual_axis_max_tilt,
         "measurement_basis": built.measurement_basis,
         "measurement_basis_source": built.measurement_basis_source,
         "directions": [

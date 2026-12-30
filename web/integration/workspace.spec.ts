@@ -109,7 +109,7 @@ test("a customer manages one plant site through the real API", async ({
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
     await page.getByLabel("Plant name").fill("Browser plant");
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("radio", { name: /^Licensed/ }).check();
     await page

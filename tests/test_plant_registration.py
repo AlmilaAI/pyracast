@@ -225,7 +225,8 @@ def test_registration_is_one_atomic_transaction(monkeypatch: pytest.MonkeyPatch)
     assert _row_counts(tenant)["regime_rows"] == before_stored["regime_rows"] + 1
 
 
-def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning) -> None:
+@pytest.mark.parametrize("card", ["tracker", "dual_axis"])
+def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning, card: str) -> None:
     tenant, _, client, _, _ = _tenant_clients("tracker-parity")
     sites_url = f"/api/tenants/{tenant.pk}/sites/"
     # Register a licensed tracker with the same initial capacities & location as morning.plant.
@@ -234,6 +235,7 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
         json.dumps(
             _registration_payload(
                 name="Registered Tracker",
+                mount_card=card,
                 latitude=POINT.latitude,
                 longitude=POINT.longitude,
                 dc_capacity_mw=100.0,
@@ -309,7 +311,17 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
         (AFTER, "open-blend-v7", "issued"),
     ]
     prepared = prepare_recorded_issue(registered_issues[1])
-    assert prepared.inputs.plant.layouts_by_date == (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),)
+    if card == "tracker":
+        assert prepared.inputs.plant.layouts_by_date == (
+            DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),
+        )
+    else:
+        assert params["mounting_type"] == card
+        for issue in registered_issues:
+            assert issue.inputs["calculation"] == {"corrected": False}
+            assert "centre_runs" not in issue.inputs
+            assert issue.diagnostics["correction_withheld"] == "dual_axis"
+            assert "reserve_for" not in issue.diagnostics
 
 
 def test_registration_power_device_basis_seller_and_equipment_matrix(
@@ -724,7 +736,9 @@ def test_preview_policy_isolation_and_no_submission_throttle() -> None:
     tenant_b, _, admin_b, _, _ = _tenant_clients("preview-b")
     preview_url = f"/api/tenants/{tenant_a.pk}/sites/preview/"
     sites_url = f"/api/tenants/{tenant_a.pk}/sites/"
-    payload = _registration_payload(name="Preview Check", latitude=38.4, longitude=32.4)
+    payload = _registration_payload(
+        mount_card="dual_axis", name="Preview Check", latitude=38.4, longitude=32.4
+    )
 
     # (a) Cross-workspace user gets 403 membership_required on preview and send.
     for url in (preview_url, sites_url):
@@ -736,6 +750,27 @@ def test_preview_policy_isolation_and_no_submission_throttle() -> None:
         preview_url, json.dumps(payload), content_type="application/json"
     )
     assert viewer_preview.status_code == 200, viewer_preview.content
+    preview = viewer_preview.json()
+    assert preview["dual_axis_max_tilt"] == 60
+    (array,) = preview["arrays"]
+    assert array["mount"] == "dual_axis"
+    assert array["field_sources"] == dict.fromkeys(
+        ("placement", "thermal_class", "gamma_pdc"), "assumed"
+    )
+    assert all(
+        array[key] is None
+        for key in ("tilt", "azimuth", "axis_azimuth", "gcr", "max_angle", "backtrack")
+    )
+    for field, value in (
+        ("direction", "east"),
+        ("mount_other", "Extra"),
+        ("array_overrides", [{"position": 1, "tilt": 30}]),
+    ):
+        invalid = admin_a.post(
+            preview_url, payload | {field: value}, content_type="application/json"
+        )
+        assert invalid.status_code == 400
+        assert field in invalid.json()["fields"]
     viewer_send = viewer_a.post(sites_url, json.dumps(payload), content_type="application/json")
     assert (viewer_send.status_code, viewer_send.json()["code"]) == (
         403,

@@ -108,6 +108,10 @@ def panel_mount(array: CapacityArray) -> Mount:
             max_angle=array.max_angle,
             backtrack=array.backtrack,
         )
+    if array.mount == MountKind.DUAL_AXIS:
+        from pyracast.forecast_method.contract import DualAxisMount
+
+        return DualAxisMount()
     raise ValueError(f"Unsupported mount kind for forecast method: {array.mount}.")
 
 
@@ -175,6 +179,8 @@ def _array_geometry_incomplete(array: CapacityArray) -> bool:
         return True
     if array.mount == MountKind.FIXED:
         return array.tilt is None or array.azimuth is None
+    if array.mount == MountKind.DUAL_AXIS:
+        return False
     return (
         array.axis_azimuth is None
         or array.gcr is None
@@ -191,7 +197,7 @@ def layout_refusal(  # noqa: C901
         return MethodIssueStatus.FACTS_INCOMPLETE
     for row in rows:
         for array in row.arrays:
-            if array.mount in (MountKind.DUAL_AXIS, MountKind.OTHER):
+            if array.mount == MountKind.OTHER:
                 return MethodIssueStatus.UNSUPPORTED_MOUNTING
     for row in rows:
         for array in row.arrays:
@@ -281,7 +287,7 @@ def layout_filters() -> LayoutFilters:
         | Q(Exists(latest_rows.filter(arrays__isnull=True)))
     )
     # One subquery for all faults of a table: PostgreSQL plans each EXISTS of its own.
-    unsupported_or_undeclared = Q(mount__in=(MountKind.DUAL_AXIS, MountKind.OTHER)) | Q(
+    unsupported_or_undeclared = Q(mount=MountKind.OTHER) | Q(
         Q(azimuth__isnull=True) | Q(provenance__azimuth="assumed"), mount=MountKind.FIXED
     )
     incomplete_geometry = (
@@ -295,7 +301,7 @@ def layout_filters() -> LayoutFilters:
         | Q(mount=MountKind.SINGLE_AXIS, max_angle__isnull=True)
         | Q(mount=MountKind.SINGLE_AXIS, backtrack__isnull=True)
         | Q(mount__isnull=True)
-        | ~Q(mount__in=(MountKind.FIXED, MountKind.SINGLE_AXIS))
+        | ~Q(mount__in=(MountKind.FIXED, MountKind.SINGLE_AXIS, MountKind.DUAL_AXIS))
     )
     net_export = Q(current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT)
     ac_generation = Q(current_configuration__measurement_basis=MeasurementBasis.AC_GENERATION)
@@ -359,12 +365,10 @@ def method_serves_plant(plant: Plant) -> bool:
 def simple_assumed_mounting(rows: Sequence[Row]) -> MountingType | None:
     if not rows:
         return None
-    tracking = (assumed_array_for_mounting(MountingType.TRACKING),)
-    if all(row.arrays == tracking for row in rows):
-        return MountingType.TRACKING
-    fixed = (assumed_array_for_mounting(MountingType.FIXED),)
-    if all(row.arrays == fixed for row in rows):
-        return MountingType.FIXED
+    for mounting in MountingType:
+        expected = (assumed_array_for_mounting(mounting),)
+        if all(row.arrays == expected for row in rows):
+            return mounting
     return None
 
 

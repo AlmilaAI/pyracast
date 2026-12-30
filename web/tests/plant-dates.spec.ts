@@ -14,7 +14,7 @@ const words = {
         next: "Continue",
         roof: /On a roof/,
         groundFixed: /On land, fixed/,
-        tracker: /On land, sun-tracking/,
+        tracker: /Single-axis tracker/,
         notSure: /^Not sure$/,
         south: /^South$/,
         licensed: /^Licensed/,
@@ -35,7 +35,7 @@ const words = {
         next: "Devam et",
         roof: /Çatıda/,
         groundFixed: /Arazide, sabit/,
-        tracker: /Arazide, güneşi izleyen/,
+        tracker: /Tek eksenli takipçi/,
         notSure: /^Bilmiyorum$/,
         south: /^Güney$/,
         licensed: /^Lisanslı/,
@@ -133,9 +133,9 @@ test("mounting starts unselected and fixed panels with unknown direction show a 
 }) => {
     const form = await startRegistration(page);
     const mountRadios = page.locator('input[name="mount_card"]');
-    await expect(mountRadios).toHaveCount(4);
-    for (let i = 0; i < 4; i++) {
-        await expect(mountRadios.nth(i)).not.toBeChecked();
+    await expect(mountRadios).toHaveCount(5);
+    for (const radio of await mountRadios.all()) {
+        await expect(radio).not.toBeChecked();
     }
     await form.chooseMount("fixed_not_sure");
     await form.chooseLicensedSelf();

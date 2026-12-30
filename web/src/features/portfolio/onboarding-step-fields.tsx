@@ -22,6 +22,7 @@ const MOUNT_CARDS: readonly MountCardValue[] = [
     "roof",
     "ground_fixed",
     "tracker",
+    "dual_axis",
     "other",
 ];
 const DIRECTIONS: readonly PanelDirectionValue[] = [

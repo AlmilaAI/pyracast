@@ -221,7 +221,7 @@ test("Technical details includes location row, forecast period, registration mou
         page.getByRole("heading", { name: "Forecast period" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("radio", { name: "On the ground, tracking" }),
+        page.getByRole("radio", { name: "Single-axis tracker" }),
     ).toBeVisible();
     await expect(
         page.getByRole("radio", { name: "On the ground, fixed" }),
@@ -407,3 +407,53 @@ test("Rejected plant combines reason and instruction into one line", async ({
         "Send for approval again",
     ]);
 });
+
+for (const language of ["en", "tr"] as const)
+    for (const width of [390, 1440])
+        test(`dual-axis settings persist after reload (${language}, ${width})`, async ({
+            page,
+        }) => {
+            const tr = language === "tr";
+            await page.setViewportSize({ width, height: 844 });
+            await mockApi(page);
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionAnswer(firstAccount, null), language },
+                }),
+            );
+            let saved = plant;
+            await page.route("**/api/tenants/1/sites/", (route) =>
+                route.fulfill({ json: paged([{ ...region, plant: saved }]) }),
+            );
+            await page.route("**/plants/21/", async (route) => {
+                const body = route.request().postDataJSON();
+                expect(body.mounting_type).toBe("dual_axis");
+                saved = {
+                    ...plant,
+                    parameters_revision: 2,
+                    parameters: {
+                        ...plant.parameters,
+                        mounting_type: body.mounting_type,
+                    },
+                };
+                await route.fulfill({ json: saved });
+            });
+            await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+            const dual = page.getByRole("radio", {
+                name: tr ? "Çift eksenli takipçi" : "Dual-axis tracker",
+            });
+            await dual.check();
+            await page
+                .getByRole("button", {
+                    name: tr
+                        ? "Teknik bilgileri kaydet"
+                        : "Save technical details",
+                })
+                .click();
+            await expect.poll(() => saved.parameters_revision).toBe(2);
+            await page.reload();
+            await expect(dual).toBeChecked();
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(width);
+        });

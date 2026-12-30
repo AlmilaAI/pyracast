@@ -3438,11 +3438,13 @@ export interface components {
         /**
          * @description * `roof` - On a roof
          *     * `ground_fixed` - On land, fixed
-         *     * `tracker` - On land, sun-tracking
+         *     * `tracker` - Single-axis tracker
+         *     * `dual_axis` - Dual-axis tracker
          *     * `other` - Something else
          * @enum {string}
          */
-        MountCardEnum: "roof" | "ground_fixed" | "tracker" | "other";
+        MountCardEnum:
+            "roof" | "ground_fixed" | "tracker" | "dual_axis" | "other";
         /**
          * @description * `fixed` - Fixed
          *     * `single_axis` - Single-axis tracker
@@ -3453,10 +3455,11 @@ export interface components {
         MountKindEnum: "fixed" | "single_axis" | "dual_axis" | "other";
         /**
          * @description * `fixed` - Fixed
-         *     * `tracking` - Single-axis tracking
+         *     * `tracking` - Single-axis tracker
+         *     * `dual_axis` - Dual-axis tracker
          * @enum {string}
          */
-        MountingTypeEnum: "fixed" | "tracking";
+        MountingTypeEnum: "fixed" | "tracking" | "dual_axis";
         NeedsReviewPlantCodeProposalOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -5077,6 +5080,8 @@ export interface components {
             timezone: string;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             measurement_basis_source: components["schemas"]["ValueSourceEnum"];
+            /** Format: double */
+            readonly dual_axis_max_tilt: number | null;
             directions: components["schemas"]["PanelDirectionOutput"][];
             arrays: components["schemas"]["CapacityArrayOutput"][];
             /** Format: double */

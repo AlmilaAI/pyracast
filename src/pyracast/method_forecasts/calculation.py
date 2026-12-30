@@ -5,8 +5,22 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
+from pyracast.forecast_method.contract import FixedMount, PlantFacts, SingleAxisMount
+from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, Fit, WithheldError
 from pyracast.shared_correction.old_readings import OldReadings
+
+DUAL_AXIS = "dual_axis"
+
+
+def shared_fit_applies(plant: PlantFacts, day: date) -> bool:
+    layouts = plant.layouts_by_date
+    index = in_force_on([entry.first_day for entry in layouts], day)
+    if index < 0:
+        raise ValueError("Missing layout on target day")
+    return all(
+        isinstance(array.mount, FixedMount | SingleAxisMount) for array in layouts[index].arrays
+    )
 
 
 @dataclass(frozen=True)
