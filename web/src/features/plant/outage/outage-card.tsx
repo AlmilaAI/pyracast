@@ -157,6 +157,21 @@ function OutageEffect({ outage }: { outage: Outage }) {
     );
 }
 
+function PriceCallLine({
+    call: { lowest_price: lowest, highest_price: highest },
+}: {
+    call: NonNullable<OutageCardRow["price_call"]>;
+}) {
+    const t = useTranslations("PriceStops");
+    const format = useFormat();
+    const prices = [...new Set([lowest, highest])].map(format.recorded);
+    return (
+        <span className="fine">
+            {t("price", { prices: prices.join("\u2013") })} · {t("automatic")}
+        </span>
+    );
+}
+
 function LossRecord({
     outage,
     timezone,
@@ -221,7 +236,14 @@ export function OutageCard({
     const { timezone, controls } = form;
     const t = useTranslations("Outages");
     const receipt = useTranslations("OutageReceipt");
-    const title = useOutageTitle()(outage);
+    const format = useFormat();
+    const called = outage.price_call;
+    const name = useOutageTitle()(outage);
+    // A row of the folded price stops, which name it, is told apart by its hours.
+    const title =
+        called && outage.ends_at
+            ? format.period(outage.starts_at, outage.ends_at, timezone)
+            : name;
     const receiptTriggerRef = useRef<HTMLButtonElement>(null);
     const [receiptOpen, setReceiptOpen] = useState(false);
     const lossSlotRef = useCallback(
@@ -232,25 +254,8 @@ export function OutageCard({
     );
     const resolving = workflow?.kind === "resolve" ? workflow : null;
     const cancelling = workflow?.kind === "cancel" ? workflow : null;
-    return (
-        <article
-            className="provenance"
-            id={`outage-${outage.id}`}
-            tabIndex={-1}
-        >
-            <div className="section-heading">
-                <h3
-                    tabIndex={-1}
-                    data-outage={outage.id}
-                    data-fragment-target=""
-                >
-                    {title}
-                </h3>
-                <StatusTag group="IncidentStatus" value={outage.status} />
-            </div>
-            <OutageReceiptLine outage={outage} timezone={timezone} />
-            <OutagePeriod outage={outage} timezone={timezone} />
-            <OutageEffect outage={outage} />
+    const details = (
+        <>
             {outage.notes && <p>{outage.notes}</p>}
             <LossRecord outage={outage} timezone={timezone} />
             {outage.dbp_notice && <DbpNoticeNote outage={outage} />}
@@ -267,7 +272,7 @@ export function OutageCard({
             )}
             {(offered || outage.status !== "cancelled") && (
                 <div className="button-group">
-                    {outage.status !== "cancelled" && (
+                    {outage.status !== "cancelled" && !called && (
                         <button
                             ref={receiptTriggerRef}
                             type="button"
@@ -356,6 +361,47 @@ export function OutageCard({
                     )}
                 </details>
             )}
+        </>
+    );
+    if (called) {
+        const line = (
+            <>
+                <strong>{title}</strong> <PriceCallLine call={called} />
+            </>
+        );
+        return (
+            <article id={`outage-${outage.id}`} tabIndex={-1}>
+                {offered || cancelling || pendingLink ? (
+                    <details>
+                        <summary>{line}</summary>
+                        {details}
+                    </details>
+                ) : (
+                    <p>{line}</p>
+                )}
+            </article>
+        );
+    }
+    return (
+        <article
+            className="provenance"
+            id={`outage-${outage.id}`}
+            tabIndex={-1}
+        >
+            <div className="section-heading">
+                <h3
+                    tabIndex={-1}
+                    data-outage={outage.id}
+                    data-fragment-target=""
+                >
+                    {title}
+                </h3>
+                <StatusTag group="IncidentStatus" value={outage.status} />
+            </div>
+            <OutageReceiptLine outage={outage} timezone={timezone} />
+            <OutagePeriod outage={outage} timezone={timezone} />
+            <OutageEffect outage={outage} />
+            {details}
         </article>
     );
 }

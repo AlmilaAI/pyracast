@@ -79,7 +79,7 @@ export function formatDayOutageLines(
     for (const item of outages) {
         const subject =
             item.effect === "plant_stopped"
-                ? t("dayOutageFull")
+                ? t(item.low_price ? "dayOutageLowPrice" : "dayOutageFull")
                 : item.effect === "stations_out"
                   ? t("dayOutageStations", {
                         count: item.stations_out.length,

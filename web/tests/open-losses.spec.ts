@@ -135,7 +135,6 @@ async function site(
         stopped: false,
         fullStop: false,
         missing: false,
-        zeroPrice: false,
         today: false,
         closed: false,
         endedFromProduction: false,
@@ -227,17 +226,6 @@ async function site(
                 proposal_unavailable_reason: data.limit
                     ? "pending_request_limit"
                     : null,
-                ...(data.zeroPrice && {
-                    zero_price_hours: {
-                        periods: [
-                            {
-                                starts_at: "2026-12-15T06:00:00Z",
-                                ends_at: "2026-12-15T09:00:00Z",
-                            },
-                        ],
-                        energy_mwh: 41.2,
-                    },
-                }),
             },
         });
     });
@@ -1025,11 +1013,10 @@ test("forecast state follows the displayed figure, date and plant units", async 
     await expect(group(page)).toHaveCount(0);
 });
 
-test("ongoing loss questions, stop notice and zero-price line stand above the chart", async ({
+test("ongoing loss questions and the stop notice stand above the chart", async ({
     page,
 }) => {
     const data = await site(page);
-    data.zeroPrice = true;
     await page.route("**/plants/21/outage-candidates/", (route) =>
         route.fulfill({
             json: {
@@ -1055,9 +1042,6 @@ test("ongoing loss questions, stop notice and zero-price line stand above the ch
         }
         return found;
     };
-    const zeroPrice = page
-        .locator(".notice.warning")
-        .filter({ hasText: "The price is zero tomorrow 09:00–12:00" });
     const stop = page.getByText(/^No production since/);
 
     await page.goto(forecast);
@@ -1067,7 +1051,6 @@ test("ongoing loss questions, stop notice and zero-price line stand above the ch
         page.locator(".day-total"),
         group(page),
         stop,
-        zeroPrice,
         page.getByRole("img", { name: "Hourly production (MWh)" }),
         page.getByRole("table", { name: "Hourly values" }),
     ]);
@@ -1080,7 +1063,6 @@ test("ongoing loss questions, stop notice and zero-price line stand above the ch
         page.getByText("No forecast for this day."),
         group(page),
         stop,
-        zeroPrice,
     ]);
     expect(missing).toEqual(missing.toSorted((a, b) => a - b));
 });
