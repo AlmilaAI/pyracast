@@ -80,6 +80,8 @@ CONTENT_GUARD = "Refuse changes outside content/ or hand-committed bundle.json"
 CONTENT_REFUSAL = "::error::Pull requests to content may only change files under content/: "
 GUIDE_PATH = "content/TR/tr/guide.md"
 FOREIGN_PATH = "README.md"
+WORKFLOW_PATH = ".github/workflows/content.yml"
+DEPLOYED_WORKFLOW = "name: Content\n"
 
 
 def test_content_check_fetches_pr_ancestry_and_runs_the_guard_before_compilation() -> None:
@@ -107,6 +109,11 @@ def test_content_check_fetches_pr_ancestry_and_runs_the_guard_before_compilation
 
 @pytest.fixture
 def content_source(tmp_path: Path) -> Path:
+    git(tmp_path, "init")
+    (tmp_path / WORKFLOW_PATH).parent.mkdir(parents=True)
+    (tmp_path / WORKFLOW_PATH).write_text(DEPLOYED_WORKFLOW, encoding="utf-8")
+    git(tmp_path, "add", WORKFLOW_PATH)
+    git(tmp_path, "commit", "-m", "Deploy the validator")
     source = tmp_path / "source"
     source.mkdir()
     git(source, "init", "--initial-branch=content")
@@ -223,6 +230,65 @@ def test_content_check_limits_both_ends_of_renames(
     else:
         assert result.returncode == 1, result
         assert result.stdout == f"{CONTENT_REFUSAL}{reported_paths}\n"
+
+
+def propose_workflow(source: Path, text: str | None, *, executable: bool = False) -> str:
+    path = source / WORKFLOW_PATH
+    if text is None:
+        git(source, "switch", "content")
+        path.parent.mkdir(parents=True)
+        path.write_text("name: Older check\n", encoding="utf-8")
+        git(source, "add", WORKFLOW_PATH)
+        git(source, "commit", "-m", "Keep an older check")
+        git(source, "switch", "guide")
+        git(source, "merge", "--ff-only", "content")
+        path.unlink()
+    else:
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755 if executable else 0o644)
+    return checkout_content_merge(source)
+
+
+def test_content_check_accepts_its_own_deployed_workflow(content_source: Path) -> None:
+    (content_source / GUIDE_PATH).write_text("New guide text\n", encoding="utf-8")
+    base = propose_workflow(content_source, DEPLOYED_WORKFLOW)
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    assert result.returncode == 0, result
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "executable"),
+    [
+        pytest.param("name: Changed check\n", False, id="other-text"),
+        pytest.param(DEPLOYED_WORKFLOW, True, id="other-mode"),
+        pytest.param(None, False, id="removed"),
+    ],
+)
+def test_content_check_refuses_any_other_workflow(
+    content_source: Path, text: str | None, executable: bool
+) -> None:
+    base = propose_workflow(content_source, text, executable=executable)
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    assert result.returncode == 1, result
+    assert result.stdout == f"{CONTENT_REFUSAL}{WORKFLOW_PATH}\n"
+
+
+def test_content_check_refuses_foreign_files_beside_its_deployed_workflow(
+    content_source: Path,
+) -> None:
+    (content_source / FOREIGN_PATH).write_text("Changed repository notes\n", encoding="utf-8")
+    base = propose_workflow(content_source, DEPLOYED_WORKFLOW)
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    assert result.returncode == 1, result
+    assert result.stdout == f"{CONTENT_REFUSAL}{FOREIGN_PATH}\n"
 
 
 def test_content_check_allows_shallow_push_without_a_pr_base(content_source: Path) -> None:
