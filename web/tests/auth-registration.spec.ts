@@ -9,6 +9,8 @@ import {
     tenantRow,
 } from "./support/workspace";
 import { allauthErrorBody, errorBody } from "./support/errors";
+import enCore from "../messages/en/core.json";
+import trCore from "../messages/tr/core.json";
 
 test("signup entry opens registration with public information links", async ({
     page,
@@ -1681,4 +1683,86 @@ test("a late probe completion with pending options never unmounts or clears an a
         page.getByRole("button", { name: "Sign in with Google" }),
     ).toBeVisible();
     await expect(email).toHaveValue("operator@example.test");
+});
+
+test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px, and preserves legal text and link", async ({
+    page,
+    baseURL,
+}) => {
+    const inventedTimePattern =
+        /\b\d+\s*(?:dk|dakika|saat|gün|hafta|min|minute|minutes|hour|hours|day|days|week|weeks)\b|\b\d{1,2}:\d{2}\b/i;
+
+    for (const { lang, termsHref, expectedAcceptTerms, heading } of [
+        {
+            lang: "tr",
+            termsHref: "/tr/terms/",
+            expectedAcceptTerms: trCore.Auth.acceptTerms.replace(
+                /<\/?terms>/g,
+                "",
+            ),
+            heading: "İlk tahmine kadar adımlar",
+        },
+        {
+            lang: "en",
+            termsHref: "/terms/",
+            expectedAcceptTerms: enCore.Auth.acceptTerms.replace(
+                /<\/?terms>/g,
+                "",
+            ),
+            heading: "Before your first forecast",
+        },
+    ] as const) {
+        await page
+            .context()
+            .addCookies([
+                { name: "pyracast_language", value: lang, url: baseURL! },
+            ]);
+        await mockApi(page, { anonymous: true });
+
+        for (const viewport of [
+            { width: 390, height: 844 },
+            { width: 1440, height: 900 },
+        ]) {
+            await page.setViewportSize(viewport);
+            await page.goto("/app/?signup=1");
+            await page.evaluate(() => document.fonts.ready);
+
+            const fontFamily = await page
+                .locator(".auth-page")
+                .evaluate((el) => getComputedStyle(el).fontFamily);
+            expect(fontFamily).toMatch(/\bDM\b/);
+
+            const story = page.locator(".auth-story");
+            await expect(
+                story.getByRole("heading", { name: heading, exact: true }),
+            ).toBeVisible();
+            const steps = story.locator(".auth-steps li");
+            await expect(steps).toHaveCount(4);
+            const stepsText = await story.innerText();
+            expect(stepsText).not.toMatch(inventedTimePattern);
+
+            // Steps sit beside the form on desktop and above it at 390px without overflowing.
+            const storyBox = (await story.boundingBox())!;
+            const formBox = (await page
+                .locator(".auth-form-panel")
+                .boundingBox())!;
+            if (viewport.width === 1440) {
+                expect(storyBox.x + storyBox.width).toBeLessThanOrEqual(
+                    formBox.x + 1,
+                );
+            } else {
+                expect(storyBox.y + storyBox.height).toBeLessThanOrEqual(
+                    formBox.y + 1,
+                );
+            }
+
+            // Rendered legal line matches core.json byte for byte and keeps its Terms link.
+            const termsLink = page
+                .locator("form")
+                .locator(`a[href="${termsHref}"]`);
+            await expect(termsLink).toBeVisible();
+            const legalParagraph = termsLink.locator("xpath=ancestor::p[1]");
+            await expect(legalParagraph).toHaveText(expectedAcceptTerms);
+        }
+    }
 });

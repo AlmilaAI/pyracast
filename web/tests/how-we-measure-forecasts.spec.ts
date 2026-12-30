@@ -159,6 +159,41 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
         );
 
         await expect(page.locator("h1")).toBeVisible();
+        await expect(page.locator("h1")).toHaveText(
+            "How we measure solar forecast accuracy.",
+        );
+        await expect(page.locator("main")).not.toContainText(
+            /without hindsight|zero leakage|nothing replaces/i,
+        );
+        await expect(page.locator("header p").first()).toContainText(
+            "Published and sales accuracy figures score one forecast fixed at the declared morning cutoff",
+        );
+        await expect(page.locator("#cutoff-discipline")).toContainText(
+            "That choice happens after production is known",
+        );
+        await expect(page.locator("#live-vs-replay")).toContainText(
+            "day calculated afterwards",
+        );
+        await expect(page.locator("#live-vs-replay")).toContainText(
+            "corrected plant records can change displayed values",
+        );
+        for (const anchor of [
+            "forecast-freeze",
+            "why-accuracy-inflates",
+            "cutoff-discipline",
+            "outage-separation",
+            "live-vs-replay",
+        ]) {
+            await expect(page.locator(`#${anchor}`)).toHaveCount(1);
+        }
+        // Without the Turkish guide in the app-branch bundle, no hreflang="tr" is emitted
+        // and the language switch names its actual destination.
+        await expect(
+            page.locator('link[rel="alternate"][hreflang="tr"]'),
+        ).toHaveCount(0);
+        await expect(
+            page.locator('header a[hreflang="tr"]').first(),
+        ).toHaveText("Türkçe ana sayfa");
         await expect(page.getByTestId("synthetic-disclaimer")).toContainText(
             "Illustrative synthetic day — method demonstration, not an accuracy claim",
         );

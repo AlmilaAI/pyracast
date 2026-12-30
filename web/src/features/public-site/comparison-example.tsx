@@ -1,4 +1,9 @@
-import { methodologyPath } from "@/lib/methodology-metadata";
+import { tryRequestBundle } from "@/lib/content/request";
+import {
+    hasTurkishMethodologyGuide,
+    methodologyPath,
+    turkishMethodologyPath,
+} from "@/lib/methodology-metadata";
 import {
     ComparisonClient,
     type ScenarioView,
@@ -21,7 +26,7 @@ const MISS_IDX = atHour(MISS_HOUR);
 const OUTAGE_IDX = atHour(OUTAGE_HOUR);
 const REVISION_IDX = atHour(SCHEDULE_GATE_HOUR);
 const INTRADAY_IDX = atHour(INTRADAY_GATE_HOUR);
-const INITIAL_SLIDER_IDX = atHour(12);
+const INITIAL_SLIDER_IDX = MISS_IDX;
 
 const pad = (values: readonly number[]) => [0, ...values];
 const clear = pad(clearDay);
@@ -139,20 +144,6 @@ function buildScenarios(tr: boolean): readonly ScenarioView[] {
                     ] as const)
                   : [];
 
-        const legendRows =
-            id === 2
-                ? ([
-                      ["b", c.outageSeries[0]],
-                      ["f", c.outageSeries[1]],
-                      ["a", c.series[1]],
-                      ["s", c.series[2]],
-                  ] as const)
-                : ([
-                      ["f", c.series[0]],
-                      ["a", c.series[1]],
-                      ["s", c.series[2]],
-                  ] as const);
-
         const hours = Array.from({ length: count }, (_, h) => {
             const period = `${clock((START_HOUR + h) * 60)}–${clock((START_HOUR + 1 + h) * 60)}`;
             const rawRows: (readonly [string, string, number])[] =
@@ -252,15 +243,6 @@ function buildScenarios(tr: boolean): readonly ScenarioView[] {
                     ))}
                 </>
             ),
-            legend: (
-                <>
-                    {legendRows.map(([kind, label]) => (
-                        <span key={label} data-k={kind}>
-                            {label}
-                        </span>
-                    ))}
-                </>
-            ),
             caption: <p>{c.captions[id]}</p>,
             hours,
         };
@@ -269,6 +251,11 @@ function buildScenarios(tr: boolean): readonly ScenarioView[] {
 
 export function ComparisonExample({ tr }: { tr: boolean }) {
     const c = tr ? COPY.tr : COPY.en;
+    const methodLink = tr
+        ? hasTurkishMethodologyGuide(tryRequestBundle())
+            ? { href: turkishMethodologyPath, label: "Nasıl ölçüyoruz" }
+            : null
+        : { href: methodologyPath, label: c.link };
     return (
         <ComparisonClient
             className={styles.c}
@@ -277,7 +264,9 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
             rule={
                 <small>
                     <span>{c.rule}</span>
-                    {c.link && <a href={methodologyPath}>{c.link}</a>}
+                    {methodLink && (
+                        <a href={methodLink.href}>{methodLink.label}</a>
+                    )}
                 </small>
             }
             yAxis={

@@ -124,7 +124,6 @@ export function CalculatorHubPage() {
                 language="tr"
                 page="calculatorHub"
                 currentPath={calculatorHubPath}
-                languageHref={`${publicPath("en", "home")}?language=en`}
                 adaptiveSurface={false}
             >
                 <main

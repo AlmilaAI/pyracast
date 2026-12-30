@@ -15,7 +15,6 @@ import { ComparisonExample } from "./comparison-example";
 import { pricedDay } from "./hour-cost";
 import { PriceExample } from "./price-example";
 import { MarketDay } from "./market-day";
-import { Panorama } from "./panorama";
 import { Opening } from "./opening";
 import countries from "./countries.json";
 import provinces from "./provinces.json";
@@ -660,7 +659,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         title={copy.process}
                     />
                     <div className={styles.res}>
-                        <section>
+                        <section className={styles.req}>
                             <h2>{copy.requirements}</h2>
                             <div className={styles.needs}>
                                 {copy.plants.map(([title, text, cost]) => (
@@ -675,14 +674,13 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         </section>
                         <DecisionStrip language={language} />
                     </div>
-                    <section className={styles.vision}>
+                    <section className={styles.vision} data-home-plans="">
                         <div className={styles.wrap}>
-                            <h2>{copy.future}</h2>
-                            <p>{copy.direction}</p>
-                        </div>
-                        <div className="solar-valley">
-                            <Panorama />
-                            <ol>
+                            <div className={styles.visionHead}>
+                                <h2>{copy.future}</h2>
+                                <p>{copy.direction}</p>
+                            </div>
+                            <ol className={styles.plans}>
                                 {copy.plans.map(([name, detail]) => (
                                     <li key={name}>
                                         <strong>{name}</strong>

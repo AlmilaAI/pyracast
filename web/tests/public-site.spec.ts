@@ -327,10 +327,7 @@ test("public home pages remain usable with enlarged text and keyboard navigation
         ).toBe(true);
         await expect(page.getByRole("combobox")).toHaveCount(2);
         await expect(page.getByRole("slider").first()).toBeVisible();
-        for (const selector of [
-            "canvas[data-solar-canvas]",
-            "canvas.solar-panorama",
-        ]) {
+        for (const selector of ["canvas[data-solar-canvas]"]) {
             const canvas = page.locator(selector);
             await expect(canvas).toHaveAttribute("inert", "");
             await expect(canvas).not.toHaveAttribute("aria-hidden");
@@ -504,9 +501,11 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
     const response = await page.goto("/tr/foo/");
     expect(response?.status()).toBe(404);
     expect(response?.headers()["x-robots-tag"]).toBe("noindex, nofollow");
-    await expect(page.locator("h1")).toHaveText("Page not found");
+    await expect(page).toHaveTitle("Sayfa bulunamadı | Pyracast");
+    await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+    await expect(page.locator("h1")).toHaveText("Sayfa bulunamadı");
     await expect(
-        page.getByRole("heading", { name: "Sayfa bulunamadı", exact: true }),
+        page.getByRole("heading", { name: "Page not found", exact: true }),
     ).toBeVisible();
     await expect(page.locator('link[href*="/solar/motion.css"]')).toHaveCount(
         0,
@@ -575,7 +574,7 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
     );
     const termsLink = page
         .locator("footer nav")
-        .getByRole("link", { name: "Terms" });
+        .getByRole("link", { name: "Kullanım koşulları" });
     await expect(termsLink).toHaveCSS("justify-content", /^(flex|flow)-start$/);
     const termsTextOffset = await termsLink.evaluate((el) => {
         const range = document.createRange();
@@ -881,8 +880,8 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
     test.slow();
     await page.setViewportSize({ width: 1120, height: 800 });
     for (const [home, menuLabel, trialLabel] of [
-        ["/", "Menu", "Start free trial"],
-        ["/tr/", "Menü", "Ücretsiz deneyin"],
+        ["/", "Menu", "Create an account"],
+        ["/tr/", "Menü", "Hesap açın"],
     ] as const) {
         await page.goto(home);
         await expect(page.locator("header details")).toBeVisible();
@@ -907,10 +906,10 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
         const details = page.locator("header details[data-mobile-menu]");
         const summary = details.locator("summary");
 
-        // Collapsed mobile bar shows logo + trial CTA + menu directly without language or sign-in clutter.
+        // Collapsed mobile bar shows logo + account CTA + menu directly without language or sign-in clutter.
         const barTrial = page
             .locator("header > div > div > a")
-            .filter({ hasText: "Ücretsiz deneyin" });
+            .filter({ hasText: "Hesap açın" });
         await expect(barTrial).toBeVisible();
         expect(
             (await barTrial.boundingBox())!.height,
@@ -988,7 +987,7 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
 
         await expect(
             panel.getByRole("link", {
-                name: "Ücretsiz deneyin",
+                name: "Hesap açın",
                 exact: true,
             }),
         ).toHaveCount(0);
@@ -1126,7 +1125,7 @@ test("mobile header shows logo, trial CTA and menu directly while keeping >= 44x
         const header = page.locator("header");
         const barTrial = header
             .locator(":scope > div > div > a")
-            .filter({ hasText: "Start free trial" });
+            .filter({ hasText: "Create an account" });
         const summary = header.locator("details summary");
         await expect(barTrial).toBeVisible();
         await expect(summary).toBeVisible();

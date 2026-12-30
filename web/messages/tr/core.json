@@ -23,6 +23,13 @@
         "oneView": "Tek ekranda.",
         "intro": "Tüm santralleriniz için tahmin, üretim ve karşılaştırma.",
         "builtForEnergy": "Enerjiniz için tasarlandı.",
+        "registerSteps": {
+            "heading": "İlk tahmine kadar adımlar",
+            "step1": "Hesabınızı doğrulayın",
+            "step2": "Santralinizi ekleyin",
+            "step3": "Santral incelemesi ve onayı",
+            "step4": "Yeterli üretim verisiyle ilk tahmin açılır"
+        },
         "access": "Hesaba erişim",
         "signIn": "Giriş yap",
         "createAccount": "Hesap oluştur",

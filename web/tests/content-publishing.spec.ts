@@ -675,3 +675,262 @@ test("a content rollback cannot change a rate or hide a damaged register", async
         expect(await guide()).toContain("1.884");
     });
 });
+
+const turkishMethodGuide = `---
+title: "Güneş üretim tahminini nasıl ölçüyoruz?"
+heading: "Tahmin doğruluğunu"
+headingAccent: "nasıl ölçüyoruz?"
+description: "Yayımlanan sabah kesim puanı, otomatik Karşılaştırma seçimi ve sonradan hesaplanan günler."
+market: TR
+language: tr
+published: "2026-12-24"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources:
+  - deviationDecision
+topic:
+  id: "tahmin-dogrulugu"
+  title: "Tahmin doğruluğu ve yöntem"
+questions:
+  - question: "Güneş üretim tahminini nasıl ölçüyoruz?"
+    type: "Yöntem"
+---
+
+Yayımlanan ve satış doğruluğunda her teslim günü için sabah kesim saatinde sabitlenen tek tahmini puanlarız.
+
+## Yayımlanan puan ve Karşılaştırma {% #gecmis-gunler %}
+
+Aynı sabahtan birden fazla uygun tahmin varsa ekran toplam mutlak hatası en düşük olanı seçebilir.
+
+{% source doc="deviationDecision" article="madde 2" /%}
+`;
+
+test("English methodology and Turkish guide pair reciprocally when served and degrade cleanly when absent, withdrawn (410), or cold (503)", async ({
+    browser,
+}) => {
+    const trMethodPath = "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/";
+    const enMethodPath = "/how-we-measure-forecasts/";
+    const root = makeTempReleaseRoot({
+        "kupst-nedir": readFileSync(
+            path.join(repoContentDir, "TR/tr/kupst-nedir.md"),
+            "utf8",
+        ).replace(
+            "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
+            "",
+        ),
+        "gecmis-gunleri-nasil-hesapliyoruz": turkishMethodGuide,
+    });
+
+    await withLiveServer(root, async (origin) => {
+        // 1. Slash and legacy KÜPST 308 redirects keep query intact.
+        const slashRes = await fetch(
+            `${origin}/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz?from=test`,
+            { redirect: "manual" },
+        );
+        expect(slashRes.status).toBe(308);
+        expect(slashRes.headers.get("location")).toBe(
+            `${trMethodPath}?from=test`,
+        );
+        const legacyRes = await fetch(
+            `${origin}/tr/rehber/kupst-nedir/?from=legacy`,
+            { redirect: "manual" },
+        );
+        expect(legacyRes.status).toBe(308);
+        expect(legacyRes.headers.get("location")).toBe(
+            "/tr/hesapla/kupst/?from=legacy",
+        );
+
+        // 2. Proxy 307 redirects switch the explicit pair in both directions.
+        const enToTr = await fetch(
+            `${origin}${enMethodPath}?language=tr&from=pair`,
+            { redirect: "manual" },
+        );
+        expect(enToTr.status).toBe(307);
+        expect(enToTr.headers.get("location")).toBe(
+            `${trMethodPath}?from=pair`,
+        );
+        const trToEn = await fetch(
+            `${origin}${trMethodPath}?language=en&from=pair`,
+            { redirect: "manual" },
+        );
+        expect(trToEn.status).toBe(307);
+        expect(trToEn.headers.get("location")).toBe(
+            `${enMethodPath}?from=pair`,
+        );
+
+        // 3. Reciprocal hreflang, self-canonicals, sitemap alternates, nav/footer/comparison links,
+        // and JS-off desktop/mobile switching in both directions.
+        const sitemapXml = await (await fetch(`${origin}/sitemap.xml`)).text();
+        expect(sitemapXml).toContain(
+            `<loc>https://pyracast.app${trMethodPath}</loc>`,
+        );
+        expect(sitemapXml).toContain(
+            `href="https://pyracast.app${trMethodPath}"`,
+        );
+
+        for (const viewport of [
+            { width: 1440, height: 900 },
+            { width: 390, height: 844 },
+        ]) {
+            const context = await browser.newContext({
+                javaScriptEnabled: false,
+                viewport,
+            });
+            try {
+                const page = await context.newPage();
+                await page.goto(`${origin}/tr/`);
+                if (viewport.width === 390) {
+                    await page.locator("header details summary").click();
+                }
+                await expect(
+                    page
+                        .locator("header")
+                        .getByRole("link", {
+                            name: "Nasıl ölçüyoruz",
+                            exact: true,
+                        })
+                        .first(),
+                ).toHaveAttribute("href", trMethodPath);
+                await expect(
+                    page.locator("footer").getByRole("link", {
+                        name: "Nasıl ölçüyoruz",
+                        exact: true,
+                    }),
+                ).toHaveAttribute("href", trMethodPath);
+                await expect(
+                    page.locator("#comparison").getByRole("link", {
+                        name: "Nasıl ölçüyoruz",
+                        exact: true,
+                    }),
+                ).toHaveAttribute("href", trMethodPath);
+
+                // EN -> TR paired switch without script
+                await page.goto(`${origin}${enMethodPath}`);
+                await expect(
+                    page.locator('link[rel="canonical"]'),
+                ).toHaveAttribute(
+                    "href",
+                    `https://pyracast.app${enMethodPath}`,
+                );
+                await expect(
+                    page.locator('link[rel="alternate"][hreflang="tr"]'),
+                ).toHaveAttribute(
+                    "href",
+                    `https://pyracast.app${trMethodPath}`,
+                );
+                await expect(
+                    page.locator('link[rel="alternate"][hreflang="en"]'),
+                ).toHaveAttribute(
+                    "href",
+                    `https://pyracast.app${enMethodPath}`,
+                );
+                if (viewport.width === 390) {
+                    await page.locator("header details summary").click();
+                }
+                const toTr = page.locator('header a[hreflang="tr"]:visible');
+                await expect(toTr).toHaveText("Türkçe");
+                await expect(toTr).toHaveAttribute(
+                    "href",
+                    `${trMethodPath}?language=tr`,
+                );
+                await toTr.click();
+                await expect(page).toHaveURL(`${origin}${trMethodPath}`);
+                await expect(page.locator("html")).toHaveAttribute(
+                    "lang",
+                    "tr",
+                );
+
+                // TR -> EN paired switch without script
+                await expect(
+                    page.locator('link[rel="canonical"]'),
+                ).toHaveAttribute(
+                    "href",
+                    `https://pyracast.app${trMethodPath}`,
+                );
+                await expect(
+                    page.locator('link[rel="alternate"][hreflang="en"]'),
+                ).toHaveAttribute(
+                    "href",
+                    `https://pyracast.app${enMethodPath}`,
+                );
+                await expect(
+                    page.locator('link[rel="alternate"][hreflang="tr"]'),
+                ).toHaveAttribute(
+                    "href",
+                    `https://pyracast.app${trMethodPath}`,
+                );
+                if (viewport.width === 390) {
+                    await page.locator("header details summary").click();
+                }
+                const toEn = page.locator('header a[hreflang="en"]:visible');
+                await expect(toEn).toHaveText("English");
+                await expect(toEn).toHaveAttribute(
+                    "href",
+                    `${enMethodPath}?language=en`,
+                );
+                await toEn.click();
+                await expect(page).toHaveURL(`${origin}${enMethodPath}`);
+                await expect(page.locator("html")).toHaveAttribute(
+                    "lang",
+                    "en",
+                );
+            } finally {
+                await context.close();
+            }
+        }
+
+        // 4. Withdraw the Turkish guide -> 410 Gone, nav/footer links vanish, EN falls back to /tr/.
+        const v2 = path.join(root, "releases", "v2");
+        cpSync(path.join(root, "releases", "v1"), v2, { recursive: true });
+        unlinkSync(path.join(v2, "TR/tr/gecmis-gunleri-nasil-hesapliyoruz.md"));
+        writeFileSync(
+            path.join(v2, "withdrawn.json"),
+            JSON.stringify({ slugs: ["gecmis-gunleri-nasil-hesapliyoruz"] }),
+        );
+        expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
+        const pointer = path.join(root, "current");
+        unlinkSync(pointer);
+        symlinkSync("releases/v2", pointer);
+
+        const gone = await fetch(`${origin}${trMethodPath}`);
+        expect(gone.status).toBe(410);
+        expect(gone.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+        const trHomeAfterWithdraw = await (await fetch(`${origin}/tr/`)).text();
+        expect(trHomeAfterWithdraw).not.toContain("Nasıl ölçüyoruz");
+        expect(trHomeAfterWithdraw).not.toContain(trMethodPath);
+
+        const enMethodAfterWithdraw = await (
+            await fetch(`${origin}${enMethodPath}`)
+        ).text();
+        expect(enMethodAfterWithdraw).not.toContain(
+            `hrefLang="tr" href="https://pyracast.app${trMethodPath}"`,
+        );
+        expect(enMethodAfterWithdraw).not.toContain(trMethodPath);
+        expect(enMethodAfterWithdraw).toContain("Türkçe ana sayfa");
+
+        const fallbackRedirect = await fetch(
+            `${origin}${enMethodPath}?language=tr`,
+            { redirect: "manual" },
+        );
+        expect(fallbackRedirect.status).toBe(307);
+        expect(fallbackRedirect.headers.get("location")).toBe("/tr/");
+    });
+
+    // 5. Cold missing bundle -> 503 on guide routes, 200 on home & EN methodology with fallback.
+    const coldRoot = mkdtempSync(path.join(os.tmpdir(), "pyracast-cold-"));
+    await withLiveServer(coldRoot, async (origin) => {
+        const guide503 = await fetch(`${origin}${trMethodPath}`);
+        expect(guide503.status).toBe(503);
+        expect(guide503.headers.get("retry-after")).toBe("60");
+        expect(guide503.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+        const trHome = await fetch(`${origin}/tr/`);
+        expect(trHome.status).toBe(200);
+        expect(await trHome.text()).not.toContain("Nasıl ölçüyoruz");
+
+        const enMethod = await fetch(`${origin}${enMethodPath}`);
+        expect(enMethod.status).toBe(200);
+        expect(await enMethod.text()).toContain("Türkçe ana sayfa");
+    });
+});

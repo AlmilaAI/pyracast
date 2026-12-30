@@ -1,7 +1,15 @@
 import { MethodologyPage } from "@/features/public-site/methodology-page";
-import { methodologyMetadata } from "@/lib/methodology-metadata";
+import { tryRequestBundle } from "@/lib/content/request";
+import {
+    hasTurkishMethodologyGuide,
+    methodologyMetadata,
+} from "@/lib/methodology-metadata";
 
-export const metadata = methodologyMetadata();
+export const dynamic = "force-dynamic";
+
+export function generateMetadata() {
+    return methodologyMetadata(hasTurkishMethodologyGuide(tryRequestBundle()));
+}
 
 export default function Page() {
     return <MethodologyPage />;

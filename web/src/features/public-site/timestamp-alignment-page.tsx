@@ -50,7 +50,6 @@ export function TimestampAlignmentPage() {
                 language="en"
                 page="guide"
                 currentPath={timestampAlignmentPath}
-                languageHref={`${publicPath("tr", "home")}?language=tr`}
                 adaptiveSurface={false}
             >
                 <main
@@ -608,8 +607,8 @@ export function TimestampAlignmentPage() {
                                         </strong>{" "}
                                         Read{" "}
                                         <a href={methodologyPath}>
-                                            how we measure forecast accuracy
-                                            without hindsight
+                                            how we measure solar forecast
+                                            accuracy
                                         </a>{" "}
                                         for our cutoff and outage-separation
                                         rules,{" "}

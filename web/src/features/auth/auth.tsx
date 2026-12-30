@@ -18,6 +18,7 @@ import {
 import { ActionForm } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Notice } from "@/ui/ui";
+import "@/styles/dm-sans.css";
 import AuthFields from "./steps/auth-fields";
 import "./auth.css";
 import {
@@ -367,7 +368,12 @@ export function Auth({
     return (
         <main className="auth-page">
             <div className="auth-layout">
-                <AuthStory homeHref={page("home")} />
+                <AuthStory
+                    homeHref={page("home")}
+                    registration={
+                        mode === "register" || mode === "socialSignup"
+                    }
+                />
                 <section
                     className="auth-form-panel"
                     aria-labelledby="auth-title"

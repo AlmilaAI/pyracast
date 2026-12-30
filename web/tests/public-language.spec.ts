@@ -383,3 +383,55 @@ test("clicking mobile then desktop language links while session loads sends one 
     expect(saves).toHaveLength(1);
     await expect(page).toHaveURL("/tr/privacy/");
 });
+
+test("unpaired guides and calculators label the other-language home fallback and switch cleanly without script", async ({
+    browser,
+    baseURL,
+    request,
+}) => {
+    for (const [route, expectedLabel, targetLang, expectedDest] of [
+        ["/eu-15min/", "Türkçe ana sayfa", "tr", "/tr/"],
+        ["/solar-timestamp-alignment/", "Türkçe ana sayfa", "tr", "/tr/"],
+        ["/tr/hesapla/", "English homepage", "en", "/"],
+        ["/tr/rehber/", "English homepage", "en", "/"],
+    ] as const) {
+        const redirect = await request.get(`${route}?language=${targetLang}`, {
+            maxRedirects: 0,
+        });
+        expectLanguageRedirect(redirect, expectedDest);
+
+        for (const viewport of [
+            { width: 1440, height: 900 },
+            { width: 390, height: 844 },
+        ]) {
+            const context = await browser.newContext({
+                baseURL,
+                javaScriptEnabled: false,
+                viewport,
+            });
+            try {
+                const page = await context.newPage();
+                await page.goto(route);
+                if (viewport.width === 390) {
+                    await page.locator("header details summary").click();
+                }
+                const link = page.locator(
+                    `header a[hreflang="${targetLang}"]:visible`,
+                );
+                await expect(link).toHaveText(expectedLabel);
+                await expect(link).toHaveAttribute(
+                    "href",
+                    `${expectedDest}?language=${targetLang}`,
+                );
+                await link.click();
+                await expect(page).toHaveURL(expectedDest);
+                await expect(page.locator("html")).toHaveAttribute(
+                    "lang",
+                    targetLang,
+                );
+            } finally {
+                await context.close();
+            }
+        }
+    }
+});

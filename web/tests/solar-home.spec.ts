@@ -85,7 +85,8 @@ test("the finder carries the chosen EIC through the sign-up link", async ({
     await expect(input).toHaveValue(plant.name + " · " + plant.province);
     await expect(page.getByText(plant.province, { exact: true })).toBeVisible();
     const link = page
-        .getByRole("link", { name: "Geçmiş günlerimi göster" })
+        .locator("[data-plant-selected]")
+        .getByRole("link", { name: "Hesap açın" })
         .first();
     await expect(link).toHaveAttribute("href", signUpPath("tr", plant.eic));
     await page.route("**/app/?signup=1*", (route) =>
@@ -168,17 +169,14 @@ test("the keyboard turns the plant from daylight to night without an opening und
     await page.getByRole("button", { name: "Şimdi" }).click();
     await axis.press("ArrowRight");
     await expect(axis).toHaveValue("766");
-    await page.getByRole("button", { name: "Takipçi" }).click();
-    await expect(page.getByRole("button", { name: "Takipçi" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-    );
+    await page.getByRole("button", { name: "Takip sistemi" }).click();
+    await expect(
+        page.getByRole("button", { name: "Takip sistemi" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const comparison = page.getByRole("slider", {
         name: "Karşılaştırma saati",
     });
     await page.getByRole("button", { name: "Arızalı gün" }).click();
-    await comparison.focus();
-    await comparison.press("ArrowRight");
     await expect(
         page
             .locator("#comparison dl > div")
@@ -186,6 +184,7 @@ test("the keyboard turns the plant from daylight to night without an opening und
             .locator("dd"),
     ).toHaveText("0,0 MWh");
     await page.getByRole("button", { name: "Açık gün" }).click();
+    await comparison.focus();
     await comparison.press("ArrowRight");
     await expect(page.locator("#comparison dd").first()).toHaveText("7,0 MWh");
 });
@@ -269,7 +268,10 @@ test("night selection and a manual drag stay usable on a phone", async ({
     await input.press("ArrowUp");
     await input.press("Enter");
     await expect(
-        page.getByRole("link", { name: "Geçmiş günlerimi göster" }).first(),
+        page
+            .locator("[data-plant-selected]")
+            .getByRole("link", { name: "Hesap açın" })
+            .first(),
     ).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
     const axis = page.getByRole("slider").first();
@@ -329,7 +331,7 @@ test("the comparison follows the pointer, click and keys through misses and outa
     const range = page.getByRole("slider", { name: "Karşılaştırma saati" });
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        "Saatleri görmek için sürükleyin",
+        "13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh, İlk KGÜP 7,4 MWh",
     );
     await range.scrollIntoViewIfNeeded();
     const { x, y, width, height } = (await range.boundingBox())!;
@@ -373,7 +375,10 @@ test("the closing finder shares the choice and clears both fields on a phone", a
         plants[0]!.name + " · " + plants[0]!.province,
     );
     await expect(
-        page.getByRole("link", { name: "Geçmiş günlerimi göster" }).last(),
+        page
+            .locator("[data-plant-selected]")
+            .getByRole("link", { name: "Hesap açın" })
+            .last(),
     ).toHaveAttribute("href", signUpPath("tr", plants[0]!.eic));
     await page.getByRole("button", { name: "Temizle" }).last().click();
     await expect(fields.first()).toHaveValue("");
@@ -392,11 +397,7 @@ test("the market timeline and the plan remain readable without a script", async 
         await page.goto("/tr/");
         await expect(page.locator("#how table")).toContainText("11:00–12:00");
         await expect(page.locator("#how")).toContainText("Kesinti miydi?");
-        await expect(page.locator("canvas").last()).toHaveCSS(
-            "background-image",
-            /dusk.avif/,
-        );
-        await expect(page.locator("main ol")).toBeVisible();
+        await expect(page.locator("[data-home-plans] ol")).toBeVisible();
         await expect(
             page.getByText("İnverter ve SCADA", { exact: true }),
         ).toBeVisible();
@@ -433,8 +434,8 @@ for (const viewport of [
     { width: 390, height: 844 },
 ])
     for (const [path, open, clear] of [
-        ["/tr/", "Geçmiş günlerimi göster", "Temizle"],
-        ["/", "See my plant’s history", "Clear"],
+        ["/tr/", "Hesap açın", "Temizle"],
+        ["/", "Create an account", "Clear"],
     ] as const)
         test(`a province finds a plant and choosing it leaves the first screen still on ${path} at ${viewport.width}px`, async ({
             page,
@@ -452,7 +453,10 @@ for (const viewport of [
                 konyaPlants.length,
             );
             await page.getByRole("option").first().click();
-            const link = page.getByRole("link", { name: open }).first();
+            const link = page
+                .locator("[data-plant-selected]")
+                .getByRole("link", { name: open })
+                .first();
             await expect(link).toBeVisible();
             expect((await opening.boundingBox())!.height).toBe(before);
             const card = (await link.locator("..").boundingBox())!;
@@ -771,11 +775,7 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
     expect(activeAnims).toBe(0);
 
     // Mobile buttons and menu toggle meet 44x44px target size.
-    for (const name of [
-        "Now",
-        "Fixed",
-        "Horizontal tracker, 17% more a year",
-    ]) {
+    for (const name of ["Now", "Fixed", "Tracker, 17% more a year"]) {
         const box = (await page
             .getByRole("button", { name, exact: true })
             .boundingBox())!;
@@ -800,12 +800,12 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
     await expect(
         menuDetails
             .locator("nav")
-            .getByRole("link", { name: "Start free trial" }),
+            .getByRole("link", { name: "Create an account" }),
     ).toHaveCount(0);
     await expect(
         page
             .locator("header > div > div > a")
-            .filter({ hasText: "Start free trial" }),
+            .filter({ hasText: "Create an account" }),
     ).toBeVisible();
     await menuSummary.click();
     await expect(menuDetails).not.toHaveAttribute("open", "");
@@ -1177,7 +1177,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     );
     let expectedStripCount = 2;
     let nightStripWashBg = "";
-    for (const buttonPattern of [/^Sabit/, /takipçi/i] as const) {
+    for (const buttonPattern of [/^Sabit/, /takip sistemi/i] as const) {
         const label = String(buttonPattern);
         await strip.getByRole("button", { name: buttonPattern }).click();
         expectedStripCount += 1;
@@ -1375,14 +1375,14 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
     for (const [path, mobileButtons, desktopButtons, sunsetPattern] of [
         [
             "/",
-            ["Fixed", "Horizontal tracker, 17% more a year"],
-            ["Fixed, 30° south", "Horizontal tracker, 17% more a year"],
+            ["Fixed", "Tracker, 17% more a year"],
+            ["Fixed, 30° south", "Tracker, 17% more a year"],
             /Sunset\s+\d{2}:\d{2}/,
         ],
         [
             "/tr/",
-            ["Sabit", "Yatay takipçi, yılda %17 fazla"],
-            ["Sabit, 30° güney", "Yatay takipçi, yılda %17 fazla"],
+            ["Sabit", "Takip sistemi, yılda %17 fazla"],
+            ["Sabit, 30° güney", "Takip sistemi, yılda %17 fazla"],
             /Gün batımı\s+\d{2}:\d{2}/,
         ],
     ] as const) {
@@ -1603,7 +1603,7 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
         "",
     );
     let max360Bottom = 0;
-    for (const label of ["Sabit", "Yatay takipçi, yılda %17 fazla"] as const) {
+    for (const label of ["Sabit", "Takip sistemi, yılda %17 fazla"] as const) {
         const metrics = await page
             .getByRole("button", { name: label, exact: true })
             .evaluate((el) => {
@@ -1758,11 +1758,11 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     const strip = page.locator("[data-solar-strip]");
     const cityBtn = strip.getByRole("button", { name: "Şanlıurfa" });
     await expect(cityBtn).toBeVisible();
-    const tracker = strip.getByRole("button", { name: "Yatay takipçi" });
+    const tracker = strip.getByRole("button", { name: "Takip sistemi" });
     await expect(tracker).toHaveAttribute("aria-pressed", "true");
     await expect(
         strip.locator("[data-solar-mount] button").first(),
-    ).toHaveAccessibleName("Yatay takipçi, yılda %18 fazla");
+    ).toHaveAccessibleName("Takip sistemi, yılda %18 fazla");
     await expect(tracker.locator("[data-lead]")).toHaveText("yılda +%18");
     await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
     await expect(strip.locator("[data-active-curve='tracker']")).toHaveCount(1);
@@ -1781,7 +1781,8 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     await finder.fill(plant.eic);
     await page.getByRole("option").first().click();
     const signupLink = page
-        .getByRole("link", { name: "Geçmiş günlerimi göster" })
+        .locator("[data-plant-selected]")
+        .getByRole("link", { name: "Hesap açın" })
         .first();
     await expect(signupLink).toHaveAttribute(
         "href",
@@ -1825,7 +1826,7 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     const diffuse = await strip.locator(".figure").innerText();
     expect(diffuse).toMatch(/^0\.[1-9]\d MWh$/);
     await expect(strip.getByText("00:00–01:00")).toBeVisible();
-    await strip.getByRole("button", { name: "Horizontal tracker" }).click();
+    await strip.getByRole("button", { name: "Tracker" }).click();
     await expect(strip.locator(".figure")).not.toHaveText(diffuse);
 });
 
@@ -2210,7 +2211,7 @@ test("16:55 keeps tracker hourly output ahead of fixed without an explanation li
     await expect(strip.getByRole("slider")).toHaveValue("1015");
     await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
     const figure = strip.locator(".figure");
-    await strip.getByRole("button", { name: "Yatay takipçi" }).click();
+    await strip.getByRole("button", { name: "Takip sistemi" }).click();
     const tracking = await figure.innerText();
     await strip.getByRole("button", { name: /Sabit/ }).click();
     const fixed = await figure.innerText();
@@ -2485,18 +2486,12 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
     for (const [path, expectedName, leadText, clearSky, fixedName] of [
         [
             "/tr/",
-            "Yatay takipçi, yılda %16 fazla",
+            "Takip sistemi, yılda %16 fazla",
             "yılda +%16",
             "açık hava",
             /^Sabit/,
         ],
-        [
-            "/",
-            "Horizontal tracker, 16% more a year",
-            "+16% a year",
-            "clear sky",
-            /^Fixed/,
-        ],
+        ["/", "Tracker, 16% more a year", "+16% a year", "clear sky", /^Fixed/],
     ] as const) {
         await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
         for (const [width, height] of [
@@ -2786,4 +2781,114 @@ test("1240px evening preview keeps all four timeline labels separated with share
         "1240px shared mount baseline",
     ).toBeLessThanOrEqual(0.5);
     expect(metrics.figLines, "1240px single-line MWh").toBe(1);
+});
+
+test("home page keeps bar/legend color parity, requirements heading gap, compact plans, and signed-out account CTAs", async ({
+    page,
+}) => {
+    for (const [path, lang, ctaLabel] of [
+        ["/tr/", "tr", "Hesap açın"],
+        ["/", "en", "Create an account"],
+    ] as const) {
+        for (const viewport of [
+            { width: 1440, height: 900 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(viewport);
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await page.goto(path);
+            await page.evaluate(() => document.fonts.ready);
+
+            // Header account CTA without a selected plant opens sign-up cleanly.
+            const headerCta = page
+                .locator("header")
+                .getByRole("link", { name: ctaLabel, exact: true });
+            await expect(headerCta).toHaveAttribute("href", signUpPath(lang));
+
+            // KGÜP card bar and legend colors match by series (.shown and .other).
+            const colors = await page.evaluate(() => {
+                const legendShown = document.querySelector(
+                    ".solar-fragment .chart-legend .shown",
+                );
+                const barShown = document.querySelector(
+                    ".solar-fragment .chart-column > .shown",
+                );
+                const legendOther = document.querySelector(
+                    ".solar-fragment .chart-legend .other",
+                );
+                const barOther = document.querySelector(
+                    ".solar-fragment .chart-column > .other",
+                );
+                return {
+                    legendShown: legendShown
+                        ? getComputedStyle(legendShown).backgroundColor
+                        : null,
+                    barShown: barShown
+                        ? getComputedStyle(barShown).backgroundColor
+                        : null,
+                    legendOther: legendOther
+                        ? getComputedStyle(legendOther).backgroundColor
+                        : null,
+                    barOther: barOther
+                        ? getComputedStyle(barOther).backgroundColor
+                        : null,
+                };
+            });
+            expect(colors.legendShown).toBeTruthy();
+            expect(colors.legendShown).toBe(colors.barShown);
+            expect(colors.legendOther).toBeTruthy();
+            expect(colors.legendOther).toBe(colors.barOther);
+            expect(colors.legendShown).not.toBe(colors.legendOther);
+
+            // Requirements heading clears ruled cards even when wrapped.
+            const reqGap = await page.evaluate(() => {
+                const firstCard = document.querySelector(
+                    "section h2 ~ div article",
+                );
+                const heading = firstCard
+                    ?.closest("section")
+                    ?.querySelector("h2");
+                if (!firstCard || !heading) return -1;
+                return (
+                    firstCard.getBoundingClientRect().top -
+                    heading.getBoundingClientRect().bottom
+                );
+            });
+            expect(
+                reqGap,
+                `${path} @${viewport.width} requirements heading gap`,
+            ).toBeGreaterThanOrEqual(16);
+
+            // Plans section is compact (well under half the 702-767px panorama baseline)
+            // and mentions "planlıyoruz" at most once in Turkish.
+            const plansSection = page.locator("[data-home-plans]");
+            await plansSection.scrollIntoViewIfNeeded();
+            const plansBox = (await plansSection.boundingBox())!;
+            expect(
+                plansBox.height,
+                `${path} @${viewport.width} plans height`,
+            ).toBeLessThanOrEqual(
+                viewport.width === 1440 ? 351 : lang === "tr" ? 383 : 371,
+            );
+            await expect(plansSection.locator("li")).toHaveCount(4);
+            if (lang === "tr") {
+                const plansText = await plansSection.innerText();
+                expect(
+                    (plansText.match(/planlıyoruz/gi) ?? []).length,
+                ).toBeLessThanOrEqual(1);
+            }
+
+            // Zero scroll-height jump when scrolling down (no oversized content-visibility reserve).
+            const heightBefore = await page.evaluate(
+                () => document.documentElement.scrollHeight,
+            );
+            await page.evaluate(() =>
+                window.scrollTo(0, document.documentElement.scrollHeight),
+            );
+            const heightAfter = await page.evaluate(
+                () => document.documentElement.scrollHeight,
+            );
+            expect(Math.abs(heightBefore - heightAfter)).toBeLessThanOrEqual(2);
+        }
+    }
 });

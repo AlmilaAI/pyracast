@@ -12,6 +12,10 @@ import { articleLocalData, withFigures } from "@/lib/content/figures";
 import { requestBundle } from "@/lib/content/request";
 import { plantDay } from "@/lib/format/time";
 import type { RuleData } from "@/lib/market-rules";
+import {
+    methodologyPath,
+    turkishMethodologyPath,
+} from "@/lib/methodology-metadata";
 import { guideFeedPath, previewImage, siteName } from "@/lib/public-metadata";
 
 function articleMetadata(
@@ -20,6 +24,7 @@ function articleMetadata(
     day: string,
 ): Metadata {
     const { language, path, published, updated, cover } = article.meta;
+    const isTurkishMethod = path === turkishMethodologyPath;
     const localData = articleLocalData(article.meta);
     const title = withFigures(article.meta.title, ruleData, day, localData);
     const description = withFigures(
@@ -37,6 +42,13 @@ function articleMetadata(
         description,
         alternates: {
             canonical: path,
+            ...(isTurkishMethod && {
+                languages: {
+                    tr: turkishMethodologyPath,
+                    en: methodologyPath,
+                    "x-default": methodologyPath,
+                },
+            }),
             types: { "application/atom+xml": guideFeedPath },
         },
         robots: { index: true, follow: true },
@@ -49,6 +61,7 @@ function articleMetadata(
             publishedTime: published,
             modifiedTime: updated,
             locale: "tr_TR",
+            ...(isTurkishMethod && { alternateLocale: "en_US" }),
             images: [{ ...image, ...imageSize }],
         },
         twitter: {
