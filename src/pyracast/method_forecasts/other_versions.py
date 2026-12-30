@@ -8,9 +8,12 @@ from django.utils import timezone
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.present_version import of_another_version
 
+from .deleted_days import deleted_days
+
 
 def other_version_days(plant_ids: Collection[int]) -> dict[int, frozenset[date]]:
-    """The past days of each plant with a calculation of another version, shown or not."""
+    """The past days of each plant with a calculation of another version, shown or not. A day
+    whose forecasts were deleted waits for nobody."""
     zones = dict(Plant.objects.filter(pk__in=plant_ids).values_list("pk", "region__timezone"))
     now = timezone.now()
     today = {plant: now.astimezone(ZoneInfo(zone)).date() for plant, zone in zones.items()}
@@ -24,4 +27,5 @@ def other_version_days(plant_ids: Collection[int]) -> dict[int, frozenset[date]]
     for plant, day in others:
         if day < today[plant]:
             days[plant].add(day)
-    return {plant: frozenset(days[plant]) for plant in zones}
+    deleted = deleted_days([*days])
+    return {plant: frozenset(days[plant] - deleted.get(plant, frozenset())) for plant in zones}

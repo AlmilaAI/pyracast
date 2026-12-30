@@ -163,7 +163,12 @@ class RetrospectiveRefusalReason(models.TextChoices):
     DELIVERY_PROTECTED = "delivery_protected", "Used by a forecast email"
     SUPERSEDED_INPUTS = "superseded_inputs", "Plant records changed"
     INVALID_EVIDENCE = "invalid_evidence", "Stored outage records invalid"
+    DELETED = "deleted", "Estimate deleted"
+    LIVE_DELETED = "live_deleted", "Live forecast deleted"
 
+
+# Written by a platform administrator who deleted the day's forecasts, never by a calculation.
+DELETIONS = (RetrospectiveRefusalReason.DELETED, RetrospectiveRefusalReason.LIVE_DELETED)
 
 REFUSALS = tuple(
     choice for choice in MethodIssueStatus.choices if choice[0] != MethodIssueStatus.ISSUED

@@ -20,6 +20,7 @@ from pyracast.method_forecasts.as_issued_reads import (
     span_truth,
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
+from pyracast.method_forecasts.deleted_days import first_deleted_live_day
 from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.outreach.departure import ZONE
 from pyracast.outreach.figures import (
@@ -102,13 +103,15 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
     first, last = months[0], month_after(months[-1]) - timedelta(days=1)
     with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
-        # Even a superseded method marks the start of live months. Never backfill them.
-        first_live = (
+        # Even a superseded or deleted forecast marks the start of live months. Never backfill them.
+        live = (
             live_issue_rounds(plant.pk, date.min, last, known_by=now)
             .order_by("target_date")
             .values_list("target_date", flat=True)
             .first()
         )
+        starts = (live, first_deleted_live_day(plant.pk, last))
+        first_live = min((day for day in starts if day is not None), default=None)
         issued = kgup_forecast_days(plant, first, last, now)
         recalculated = recalculated_issues(plant.pk, first, last, today, known_by=now)
         meter = _covering_meter(truth.meters)
