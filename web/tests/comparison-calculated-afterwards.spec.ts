@@ -7,6 +7,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
+import { comparisonEvidence } from "./support/workspace";
 
 const first = "2026-11-09";
 const second = "2026-11-10";
@@ -16,16 +17,18 @@ const words = {
         mark: "Calculated afterwards",
         time: "Forecast time:",
         days: "3 days · 3 hours",
-        until: "calculated afterwards up to 10 Nov 2026",
-        provisional: "production provisional since 11 Nov 2026",
+        two: "2 days calculated afterwards",
+        one: "1 day calculated afterwards",
+        provisional: "Partly provisional output",
         back: "Back to days",
     },
     tr: {
         mark: "Sonradan hesaplandı",
         time: "Tahmin saati:",
         days: "3 gün · 3 saat",
-        until: "10 Kasım 2026 tarihine kadar sonradan hesaplandı",
-        provisional: "11 Kasım 2026 tarihinden beri üretim geçici",
+        two: "2 günün tahmini sonradan hesaplandı",
+        one: "1 günün tahmini sonradan hesaplandı",
+        provisional: "Kısmen geçici üretim",
         back: "Günlere dön",
     },
 } as const;
@@ -37,11 +40,16 @@ function comparedDays(calculatedAfterwards: readonly string[]) {
         start_date: first,
         end_date: methodDate,
         requested_days: 3,
+        evidence: comparisonEvidence("some", calculatedAfterwards.length),
         compared_days: 3,
         compared_intervals: 3,
         days: [first, second, methodDate].map((date) => ({
             ...base.days[1]!,
             date,
+            evidence: comparisonEvidence(
+                date === methodDate ? "all" : "none",
+                calculatedAfterwards.includes(date) ? 1 : 0,
+            ),
             forecast_slot_at: "2026-11-08T05:40:00Z",
             forecast_calculated_afterwards: calculatedAfterwards.includes(date),
             provisional_production:
@@ -65,13 +73,13 @@ for (const language of ["en", "tr"] as const) {
         {
             name: "the days up to one",
             days: [first, second],
-            line: [copy.until],
-            rows: 0,
+            line: [copy.two],
+            rows: 2,
         },
         {
             name: "a day between live ones",
             days: [second],
-            line: [],
+            line: [copy.one],
             rows: 1,
         },
     ]) {

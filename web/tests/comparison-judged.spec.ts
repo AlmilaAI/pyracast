@@ -6,6 +6,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
+import { comparisonEvidence } from "./support/workspace";
 
 const estimated = "2026-12-01";
 const live = "2026-12-02";
@@ -65,6 +66,10 @@ function record(query: URLSearchParams) {
     ].filter(({ date }) => date >= (query.get("start_date") ?? updated));
     return {
         ...hourlyComparison(),
+        evidence: comparisonEvidence(
+            "none",
+            days[0]!.date === estimated ? 1 : 0,
+        ),
         first_forecast_date: estimated,
         first_daily_forecast_date: live,
         start_date: days[0]!.date,
@@ -91,7 +96,7 @@ for (const { language, copy } of [
             daily: "Daily forecasts since 2 Dec",
             whole: "Whole record",
             wholeCoverage:
-                "Common hours · 3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
+                "Common hours · 3 days · 15 of 18 hours · 1 day calculated afterwards",
             dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
             plan: "KGÜP (production plan)",
             slot: "Forecast time: 2 Dec 2026, 08:40",
@@ -107,7 +112,7 @@ for (const { language, copy } of [
             daily: "Günlük tahmin (2 Ara ve sonrası)",
             whole: "Tüm kayıt",
             wholeCoverage:
-                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
+                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 günün tahmini sonradan hesaplandı",
             dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
             plan: "KGÜP",
             slot: "Tahmin saati: 2 Aralık 2026, 08:40",

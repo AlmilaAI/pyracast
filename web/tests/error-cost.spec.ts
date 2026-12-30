@@ -307,6 +307,19 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
     );
     expect(overflowMonth).toBe(false);
 
+    await page.setViewportSize({ width: 1280, height: 844 });
+    const lines = await page
+        .locator(".error-cost-excluded-list li")
+        .first()
+        .locator(":scope > *")
+        .evaluateAll((nodes) =>
+            nodes.map((node) => node.getBoundingClientRect().toJSON()),
+        );
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < lines.length; i++)
+        expect(lines[i].top).toBeGreaterThanOrEqual(lines[i - 1].bottom);
+    await page.setViewportSize({ width: 390, height: 844 });
+
     // Switch metric to KÜPST and open a day
     await page.getByRole("button", { name: "KÜPST" }).click();
     await expect(page.getByText("130 TL daha az")).toBeVisible();
@@ -1022,7 +1035,7 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
                     seller: "other",
                     seller_other: null,
                     from_day: "2026-06-21",
-                    to_day: "2026-06-30",
+                    to_day: "2026-06-21",
                 },
             ],
         }),
@@ -1071,6 +1084,13 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
 
     await page.getByRole("button", { name: "Previous month" }).click();
     await expect(page.getByText(/June 10/)).toBeVisible();
+
+    await expect(page.locator(".error-cost-card")).toContainText(
+        "June 21: your counterparty",
+    );
+    await expect(page.locator(".error-cost-card")).not.toContainText(
+        "June 21–June 21",
+    );
 
     // Also exercise Next month button
     await page.getByRole("button", { name: "Next month" }).click();

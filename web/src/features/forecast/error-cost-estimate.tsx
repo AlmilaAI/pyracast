@@ -117,13 +117,13 @@ function ScopeNote({
             segment.seller === "other"
                 ? segment.seller_other || t("seller_other")
                 : t(`seller_${segment.seller}`);
-        return parties.length === 1
-            ? seller
-            : t("billed_span", {
-                  from: formatDayShort(segment.from_day, locale),
-                  to: formatDayShort(segment.to_day, locale),
-                  seller,
-              });
+        if (parties.length === 1) return seller;
+        const firstDay = formatDayShort(segment.from_day, locale);
+        const span =
+            segment.from_day === segment.to_day
+                ? firstDay
+                : `${firstDay}–${formatDayShort(segment.to_day, locale)}`;
+        return t("billed_span", { span, seller });
     });
     return (
         <>

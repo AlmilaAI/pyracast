@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { accessibilityViolations } from "./support/accessibility";
 import {
     answer,
+    comparisonEvidence,
     firstAccount,
     missingPerformanceDay,
     mockApi,
@@ -901,6 +902,7 @@ test("available forecast days and inline reasons appear in one table without day
                 compared_intervals: 8,
                 plan_state: "none",
                 all_provisional: true,
+                evidence: comparisonEvidence("all"),
                 forecast_error_total_mwh: 16,
                 forecast_error_average_mwh: 2,
                 plan_error_total_mwh: null,
@@ -921,6 +923,7 @@ test("available forecast days and inline reasons appear in one table without day
                         reason: null,
                         forecast_slot_at: "2026-11-09T06:00:00Z",
                         provisional_production: "all",
+                        evidence: comparisonEvidence("all"),
                         plan_state: "none",
                         compared_intervals: 1,
                         forecast_error_total_mwh: 2,
@@ -1157,7 +1160,10 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
     await page.goto(
         `${plantPath}/production/?view=comparison&start=2025-12-31&end=2026-09-30`,
     );
-    const disclosure = page.getByRole("button", { name: /Dönem ve tahmin/ });
+    const disclosure = page.getByRole("button", {
+        name: /Tarih aralığı · 31 Ara 2025/,
+    });
+    await expect(disclosure).not.toContainText("Otomatik");
     await disclosure.click();
     const range = page.getByRole("combobox", {
         name: "Tarih aralığı",
@@ -1348,12 +1354,16 @@ test("a provisional day before final ones is marked beside its date", async ({
                 plan_error_total_mwh: null,
                 plan_error_average_mwh: null,
                 lower_error: null,
+                evidence: comparisonEvidence("some"),
                 days: ["2026-11-09", "2026-11-10"].map(
                     (d, index): PerformanceDay => ({
                         date: d,
                         reason: null,
                         forecast_slot_at: "2026-11-08T06:00:00Z",
-                        provisional_production: index === 0 ? "some" : "none",
+                        provisional_production: index === 0 ? "all" : "none",
+                        evidence: comparisonEvidence(
+                            index === 0 ? "all" : "none",
+                        ),
                         plan_state: "none",
                         compared_intervals: 1,
                         forecast_error_total_mwh: 1,
@@ -1395,7 +1405,7 @@ test("a provisional day before final ones is marked beside its date", async ({
         comparison.locator(".comparison-list-table").getByRole("rowheader"),
     ).toHaveText(["10 Nov", "9 Nov Provisional"]);
     await expect(comparison.locator(".comparison-coverage")).toHaveText(
-        "2 days · 2 hours",
+        "2 days · 2 hours · Partly provisional output",
     );
 });
 

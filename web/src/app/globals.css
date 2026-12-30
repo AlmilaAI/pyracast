@@ -1377,7 +1377,6 @@ button.capacity-row:hover {
     padding: var(--space-1) var(--space-2);
 }
 .button.comparison-jump {
-    min-height: 36px;
     flex: 1 1 16rem;
     flex-wrap: wrap;
     font-variant-numeric: tabular-nums;
@@ -1457,8 +1456,16 @@ button.capacity-row:hover {
     .comparison-hours-section > .table-scroll {
         margin-top: 0;
     }
-    .comparison-hours thead th {
+    .subnav:has(+ fieldset .comparison-period) {
+        margin-bottom: var(--space-2);
+    }
+    .comparison-filters .button {
+        min-height: 40px;
+        padding-block: var(--space-0-5);
+    }
+    .comparison-results .comparison-hours :is(th, td) {
         padding-block: var(--space-1);
+        vertical-align: top;
     }
     .panel:has(> .comparison-period) {
         padding: var(--space-2);
@@ -3661,10 +3668,8 @@ details details {
     gap: var(--space-2);
 }
 .error-cost-excluded-list li {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: var(--space-1) var(--space-3);
+    display: grid;
+    gap: var(--space-1);
     font-size: 14px;
 }
 .error-cost-metric-bar {

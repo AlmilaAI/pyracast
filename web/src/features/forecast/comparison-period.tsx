@@ -137,15 +137,17 @@ export function ComparisonPeriod({
         matches.find(({ label }) => label === preferred) ?? matches[0]
     )?.label;
     const active = period ? matchingPreset : "latest_compared_day";
-    const customLabel =
-        period && matchingPreset === undefined
+    const rangeLabel =
+        period && period.start !== period.end
             ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
                   day: "numeric",
                   month: "short",
                   year: "numeric",
                   timeZone: "UTC",
               }).formatRange(new Date(period.start), new Date(period.end))
-            : undefined;
+            : format.day(period?.start ?? defaultDay);
+    const customLabel =
+        period && matchingPreset === undefined ? rangeLabel : undefined;
     const key = period
         ? `${period.start}/${period.end}`
         : "latest_compared_day";
@@ -242,19 +244,13 @@ export function ComparisonPeriod({
                     onClick={() => setExpanded(!expanded)}
                 >
                     <span>
-                        <span className="sr-only">{t("filters")} · </span>
-                        {period && period.start !== period.end
-                            ? new Intl.DateTimeFormat(locale, {
-                                  day: "numeric",
-                                  month: "short",
-                                  year: "numeric",
-                                  timeZone: "UTC",
-                              }).formatRange(
-                                  new Date(period.start),
-                                  new Date(period.end),
-                              )
-                            : format.day(period?.start ?? defaultDay)}{" "}
-                        · {time ?? source("automatic")}
+                        <span className="sr-only">
+                            {t(timeControl ? "filters" : "period")} ·{" "}
+                        </span>
+                        {rangeLabel}
+                        {timeControl
+                            ? ` · ${time ?? source("automatic")}`
+                            : null}
                     </span>
                     <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
                 </button>

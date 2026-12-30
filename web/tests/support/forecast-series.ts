@@ -2,6 +2,7 @@ import type { components } from "../../src/lib/schema";
 import type { Page } from "@playwright/test";
 import {
     answer,
+    comparisonEvidence,
     mockApi,
     paged,
     region,
@@ -321,6 +322,7 @@ export function hourlyComparison(): HourlyAnswer {
         days: [
             {
                 date: "2026-11-09",
+                evidence: comparisonEvidence(),
                 reason: "forecast_not_available",
                 forecast_slot_at: null,
                 provisional_production: "none",
@@ -340,6 +342,7 @@ export function hourlyComparison(): HourlyAnswer {
                 reason: null,
                 forecast_slot_at: "2026-11-09T06:00:00Z",
                 provisional_production: "none",
+                evidence: comparisonEvidence(),
                 plan_state: "none",
                 compared_intervals: 3,
                 forecast_error_total_mwh: 10.5,
@@ -360,6 +363,7 @@ export function hourlyComparison(): HourlyAnswer {
                 reason: null,
                 forecast_slot_at: forecastIssue.slot_at,
                 provisional_production: "some",
+                evidence: comparisonEvidence("some"),
                 plan_state: "none",
                 compared_intervals: 9,
                 forecast_error_total_mwh: 31.5,
@@ -402,10 +406,10 @@ export async function mockHourlyComparison(
         const query = new URL(route.request().url()).searchParams;
         requests.push(query);
         return route.fulfill({
-            json: {
+            json: answer("PerformanceOutput", {
                 ...respond(query),
                 forecast_time: query.get("forecast_time"),
-            },
+            }),
         });
     });
     return requests;

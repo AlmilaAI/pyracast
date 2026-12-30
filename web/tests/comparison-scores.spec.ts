@@ -210,6 +210,7 @@ for (const language of ["en", "tr"] as const) {
                     end_date: methodDate,
                     requested_days: 7,
                     compared_days: 6,
+                    evidence: day11.evidence,
                     compared_intervals: 12,
                     plan_state: "paired" as const,
                     all_provisional: false,
@@ -245,8 +246,8 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "Ortak saatler · 7 günden 6 gün · 12 saat · 11 Kasım 2026 tarihinden beri üretim geçici"
-                : "Common hours · 6 of 7 days · 12 hours · production provisional since 11 Nov 2026",
+                ? "Ortak saatler · 7 günden 6 gün · 12 saat · Kısmen geçici üretim"
+                : "Common hours · 6 of 7 days · 12 hours · Partly provisional output",
         );
         await expect(
             page.locator(".comparison-list-table tbody"),
@@ -378,7 +379,7 @@ for (const language of ["en", "tr"] as const) {
                     gap_mwh: 3,
                     per_interval: false,
                     provisional: "none" as const,
-                    calculated_afterwards_days: 0,
+                    calculated_afterwards_days: 1,
                 },
                 plan_error_total_mwh: 6,
                 plan_error_average_mwh: 2,
@@ -414,7 +415,7 @@ for (const language of ["en", "tr"] as const) {
                     gap_mwh: 3,
                     per_interval: false,
                     provisional: "none" as const,
-                    calculated_afterwards_days: 0,
+                    calculated_afterwards_days: 1,
                 },
                 plan_error_total_mwh: 6,
                 plan_error_average_mwh: 2,

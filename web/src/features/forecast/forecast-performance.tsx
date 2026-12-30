@@ -25,11 +25,8 @@ import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
 import {
-    calculatedAfterwardsRange,
     planIsComparedForecast,
-    provisionalRange,
     type ComparisonDayData,
-    type MarkedRange,
     type Performance,
 } from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
@@ -368,38 +365,16 @@ function ComparisonResults({
         selectedDay != null &&
         days.some((day) => day.date === selectedDay && day.hours.length > 0);
     const copiedDays = days.filter(planIsComparedForecast).length;
-    const provisional = provisionalRange(days);
-    const calculatedAfterwards = calculatedAfterwardsRange(days);
-    const markEachDay = (range: MarkedRange) =>
-        data.compared_days === 0 ||
-        range.kind === "scattered" ||
-        (data.evidence != null &&
-            (range.kind === "since" || range.kind === "until"));
+    const { provisional, calculated_afterwards_days: afterwards } =
+        data.evidence;
     const coverageText = [
         coverage(data, data.comparison_interval_minutes),
-        data.evidence?.calculated_afterwards_days
-            ? data.evidence.calculated_afterwards_days === data.compared_days
+        afterwards > 0 &&
+            (afterwards === data.compared_days
                 ? t("calculated_afterwards")
-                : t("calculated_days", {
-                      count: data.evidence.calculated_afterwards_days,
-                  })
-            : !data.evidence &&
-              calculatedAfterwards.kind === "all" &&
-              t("calculated_afterwards"),
-        !data.evidence &&
-            calculatedAfterwards.kind === "until" &&
-            t("calculated_afterwards_until", {
-                date: format.day(calculatedAfterwards.date),
-            }),
-        data.evidence?.provisional === "some" && t("partly_provisional"),
-        (data.evidence
-            ? data.evidence.provisional === "all"
-            : provisional.kind === "all") && t("provisional_production"),
-        !data.evidence &&
-            provisional.kind === "since" &&
-            t("provisional_production_since", {
-                date: format.day(provisional.date),
-            }),
+                : t("calculated_days", { count: afterwards })),
+        provisional === "some" && t("partly_provisional"),
+        provisional === "all" && t("provisional_production"),
     ]
         .filter(Boolean)
         .join(" · ");
@@ -437,8 +412,6 @@ function ComparisonResults({
             <DailyComparison
                 scope={scope}
                 data={data}
-                markProvisional={markEachDay(provisional)}
-                markCalculatedAfterwards={markEachDay(calculatedAfterwards)}
                 caption={dates}
                 selectedDay={selectedDay}
                 onChooseDay={onChooseDay}

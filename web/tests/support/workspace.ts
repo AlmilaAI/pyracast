@@ -89,10 +89,39 @@ const DISPLAY_UNIT_SCHEMAS = new Set<keyof Schemas>([
     "PlantDaysOutput",
 ]);
 
+export function comparisonEvidence(
+    provisional: Schemas["PerformanceDay"]["evidence"]["provisional"] = "none",
+    calculated_afterwards_days = 0,
+): Schemas["PerformanceDay"]["evidence"] {
+    return {
+        provisional,
+        calculated_afterwards_days,
+        gap_mwh: null,
+        per_interval: false,
+    };
+}
+
 export const answer = <K extends keyof Schemas>(
     schema: K,
     value: Mock<Schemas[K]>,
 ): Mock<Schemas[K]> => {
+    if (
+        schema === "PerformanceOutput" &&
+        value &&
+        typeof value === "object" &&
+        "days" in value &&
+        Array.isArray(value.days)
+    ) {
+        return {
+            display_units: defaultDisplayUnits,
+            evidence: comparisonEvidence(),
+            ...value,
+            days: value.days.map((day) => ({
+                evidence: comparisonEvidence(),
+                ...day,
+            })),
+        };
+    }
     if (
         DISPLAY_UNIT_SCHEMAS.has(schema) &&
         value &&
@@ -114,12 +143,7 @@ export function missingPerformanceDay(
     return {
         date,
         reason,
-        evidence: {
-            provisional: "none",
-            calculated_afterwards_days: 0,
-            gap_mwh: null,
-            per_interval: false,
-        },
+        evidence: comparisonEvidence(),
         worst_forecast: null,
         worst_plan: null,
         forecast_slot_at: null,

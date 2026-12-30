@@ -75,10 +75,7 @@ export function ComparisonDay({
         intervalMinutes === 15 ? "compared_quarters" : "compared_hours",
         { compared: scored, total: day.hours.length },
     );
-    const provisional =
-        scored && day.evidence
-            ? day.evidence.provisional
-            : day.provisional_production;
+    const { provisional } = day.evidence;
     const title = (
         <h3
             ref={heading}

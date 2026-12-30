@@ -45,7 +45,7 @@ export function ErrorCard({
         source;
     const locale = useLocale();
     const evidence = source.evidence;
-    const gap = evidence?.gap_mwh;
+    const gap = evidence.gap_mwh;
     const paired =
         source.plan_state === "paired" &&
         source.compared_intervals > 0 &&

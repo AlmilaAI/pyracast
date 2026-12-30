@@ -43,8 +43,6 @@ function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
 export function DailyComparison({
     scope,
     data,
-    markProvisional,
-    markCalculatedAfterwards,
     caption,
     selectedDay,
     onChooseDay,
@@ -52,8 +50,6 @@ export function DailyComparison({
 }: {
     scope: PlantScope;
     data: Performance;
-    markProvisional: boolean;
-    markCalculatedAfterwards: boolean;
     caption: string;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -78,6 +74,9 @@ export function DailyComparison({
     );
     const showPlan = data.plan_state !== "none";
     const days = data.days.toReversed();
+    const allAfterwards =
+        data.compared_days > 0 &&
+        data.evidence.calculated_afterwards_days === data.compared_days;
     const openableDays = days.filter((day) => day.hours.length > 0);
     const explicitSelected = selectedDay
         ? openableDays.find((day) => day.date === selectedDay)
@@ -233,17 +232,19 @@ export function DailyComparison({
                                 const openable = day.hours.length > 0;
                                 const active =
                                     openable && day.date === activeDate;
-                                const provisional =
-                                    markProvisional &&
-                                    day.provisional_production !== "none";
                                 const dateCell = (
                                     <>
                                         <ComparisonDate
                                             date={day.date}
                                             includeYear={includeYear}
-                                            provisional={provisional}
+                                            provisional={
+                                                data.evidence.provisional ===
+                                                "all"
+                                                    ? "none"
+                                                    : day.evidence.provisional
+                                            }
                                             calculatedAfterwards={
-                                                markCalculatedAfterwards &&
+                                                !allAfterwards &&
                                                 day.forecast_calculated_afterwards
                                             }
                                             provisionalForecast={

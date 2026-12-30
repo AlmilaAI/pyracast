@@ -13,6 +13,7 @@ import {
 import { expect, test } from "./support/test";
 import {
     answer,
+    comparisonEvidence,
     defaultDisplayUnits,
     firstAccount,
     mockApi,
@@ -65,6 +66,7 @@ function quarterDay(
     return {
         date,
         reason: null,
+        evidence: comparisonEvidence(),
         forecast_slot_at: forecastIssue.slot_at,
         provisional_production: "none" as const,
         plan_state: "none" as const,

@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
-    calculatedAfterwardsRange,
     comparedQuarterHours,
     comparisonForecastTotal,
-    provisionalRange,
     type ComparisonDayData,
 } from "../src/features/forecast/comparison-figures";
 import { comparisonHour } from "./support/forecast-series";
@@ -13,20 +11,6 @@ const base: ComparisonDayData = {
     ...missingPerformanceDay("2026-11-11"),
     reason: null,
 };
-
-const produced = (
-    date: string,
-    provisional: ComparisonDayData["provisional_production"],
-): ComparisonDayData => ({
-    ...base,
-    date,
-    provisional_production: provisional,
-    hours: [comparisonHour(date, 11, 12, 10)],
-});
-const waiting = (date: string): ComparisonDayData => ({
-    ...missingPerformanceDay(date, "production_not_in_yet"),
-    hours: [comparisonHour(date, 11, 12, null)],
-});
 
 function quarters(from: string, count: number): ComparisonDayData["hours"] {
     const start = Date.parse(from);
@@ -38,79 +22,6 @@ function quarters(from: string, count: number): ComparisonDayData["hours"] {
         end: at(index + 1),
     }));
 }
-
-test("provisional production is said once from its first day to the last day with production", () => {
-    expect(
-        provisionalRange([
-            produced("2026-11-08", "none"),
-            produced("2026-11-09", "some"),
-            produced("2026-11-10", "all"),
-            waiting("2026-11-11"),
-        ]),
-    ).toEqual({ kind: "since", date: "2026-11-09" });
-});
-
-test("provisional production in the middle, on every day or nowhere names no first day", () => {
-    const [first, second, third] = ["2026-11-08", "2026-11-09", "2026-11-10"];
-    expect(
-        provisionalRange([
-            produced(first, "none"),
-            produced(second, "all"),
-            produced(third, "none"),
-        ]),
-    ).toEqual({ kind: "scattered" });
-    expect(
-        provisionalRange([
-            waiting(first),
-            produced(second, "all"),
-            produced(third, "all"),
-        ]),
-    ).toEqual({ kind: "all" });
-    expect(
-        provisionalRange([produced(first, "none"), waiting(second)]),
-    ).toEqual({ kind: "none" });
-});
-
-test("days calculated afterwards are said once up to the last of them", () => {
-    const forecast = (
-        date: string,
-        calculatedAfterwards: boolean,
-    ): ComparisonDayData => ({
-        ...base,
-        date,
-        forecast_slot_at: `${date}T05:40:00Z`,
-        forecast_calculated_afterwards: calculatedAfterwards,
-    });
-    const [first, second, third] = ["2026-11-08", "2026-11-09", "2026-11-10"];
-    const withoutForecast = missingPerformanceDay(
-        "2026-11-11",
-        "forecast_not_available",
-    );
-    expect(
-        calculatedAfterwardsRange([
-            forecast(first, true),
-            forecast(second, true),
-            forecast(third, false),
-        ]),
-    ).toEqual({ kind: "until", date: second });
-    expect(
-        calculatedAfterwardsRange([
-            forecast(first, true),
-            forecast(second, true),
-            withoutForecast,
-        ]),
-    ).toEqual({ kind: "all" });
-    expect(
-        calculatedAfterwardsRange([
-            forecast(first, true),
-            forecast(second, false),
-            forecast(third, true),
-        ]),
-    ).toEqual({ kind: "scattered" });
-    expect(
-        calculatedAfterwardsRange([forecast(first, false), withoutForecast]),
-    ).toEqual({ kind: "none" });
-});
 
 test("an hour adds up its daylight quarters and keeps a missing one and a stopped one apart", () => {
     const hours = quarters("2026-11-11T07:45:00+03:00", 9);

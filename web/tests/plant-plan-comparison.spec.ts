@@ -7,7 +7,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
-import { missingPerformanceDay } from "./support/workspace";
+import { comparisonEvidence, missingPerformanceDay } from "./support/workspace";
 import type { Page } from "@playwright/test";
 
 const comparison = `${plantPath}/production/?view=comparison`;
@@ -275,6 +275,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: d,
             provisional_production: "none" as const,
+            evidence: { ...comparisonEvidence(), gap_mwh: 333.33 },
             compared_intervals: 12,
             forecast_error_total_mwh: index === 1 ? 1456.78 : 1234.56,
             forecast_error_average_mwh: index === 1 ? 121.4 : 102.88,
@@ -507,6 +508,7 @@ for (const language of ["en", "tr"] as const) {
             compared_intervals: 5,
             plan_state: "paired" as const,
             all_provisional: true,
+            evidence: scoredPlanDay.evidence,
             forecast_error_total_mwh: 7.0,
             forecast_error_average_mwh: 1.4,
             forecast_error_share: 0.13,
@@ -613,6 +615,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date,
             provisional_production: "none" as const,
+            evidence: comparisonEvidence(),
             compared_intervals: 4,
             forecast_error_share: 0.155,
             plan_error_share: 0.154,
@@ -648,6 +651,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: previousDate,
             provisional_production: "none" as const,
+            evidence: { ...comparisonEvidence(), gap_mwh: 4 },
             compared_intervals: 4,
             forecast_error_total_mwh: 4.0,
             forecast_error_average_mwh: 1.0,
@@ -775,6 +779,7 @@ test("visibility refresh updates error figures and lower-error highlight cleanly
         const winner = refreshed ? ("plan" as const) : ("forecast" as const);
         const day = {
             ...scoredPlanDay,
+            evidence: { ...comparisonEvidence(), gap_mwh: 2 },
             compared_intervals: 1,
             forecast_error_total_mwh: fcTotal,
             forecast_error_average_mwh: fcTotal,
@@ -907,6 +912,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: last,
             provisional_production: "none" as const,
+            evidence: { ...comparisonEvidence(), gap_mwh: 2 },
             forecast_slot_at: "2025-12-31T06:50:00Z",
             compared_intervals: 2,
             score_intervals: 2,
@@ -1048,7 +1054,22 @@ for (const language of ["en", "tr"] as const) {
                 window.scrollTo({ top: 0, behavior: "instant" }),
             );
             expect(await page.evaluate(() => window.scrollY)).toBe(0);
-            expect((await first.boundingBox())!.y).toBeLessThan(844);
+            const bottoms = await first.locator("th, td").evaluateAll((cells) =>
+                cells.map((cell) => {
+                    const walker = document.createTreeWalker(
+                        cell,
+                        NodeFilter.SHOW_TEXT,
+                    );
+                    let node = walker.nextNode();
+                    while (node && !node.textContent?.trim())
+                        node = walker.nextNode();
+                    if (!node) throw new Error("Missing first row text");
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return range.getBoundingClientRect().bottom;
+                }),
+            );
+            expect(Math.max(...bottoms)).toBeLessThanOrEqual(844);
         };
         await page.goto(`${comparison}&start=${date}&end=${date}`);
         await firstRow(".comparison-hours");
@@ -1073,7 +1094,36 @@ for (const language of ["en", "tr"] as const) {
         await checkWidths(page, [320, 390]);
         await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
         await firstRow(".comparison-list-table");
+        await expect(page.locator(".comparison-disclosure")).toContainText(
+            tr ? "2–3 Ara 2026" : /2\s*–\s*3 Dec 2026/,
+        );
         await page.locator(".comparison-date-button").first().click();
         await firstRow(".comparison-hours");
     });
 }
+
+test("daily labels use the provisional share of scored hours", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...hourlyComparison(),
+        ...scoredPlanDay,
+        start_date: "2026-12-01",
+        end_date: date,
+        requested_days: 3,
+        compared_days: 3,
+        evidence: { ...scoredPlanDay.evidence, provisional: "some" },
+        days: (["none", "some", "all"] as const).map((provisional, i) => ({
+            ...scoredPlanDay,
+            date: "2026-12-0" + (i + 1),
+            provisional_production: i === 2 ? "all" : "some",
+            evidence: { ...scoredPlanDay.evidence, provisional },
+        })),
+    }));
+    await page.goto(comparison + "&start=2026-12-01&end=" + date);
+    const headers = page.locator(".comparison-list-table tbody th");
+    await expect(headers).toHaveCount(3);
+    await expect(headers.last()).not.toContainText(/provisional/i);
+    await expect(headers.nth(1)).toContainText("Partly provisional output");
+    await expect(headers.first()).toContainText("Provisional");
+});
