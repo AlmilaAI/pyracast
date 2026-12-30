@@ -15,7 +15,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import PlantIncident, PriceStopSetting
 from pyracast.incidents.operations import PastPriceStops, settle_past_price_calls
 from pyracast.incidents.price_calls import PriceCall
-from pyracast.plants.issued_forecasts import days_shown_live
+from pyracast.plants.issued_forecasts import days_with_live_rounds
 from pyracast.plants.models import (
     MethodIssue,
     Plant,
@@ -145,7 +145,9 @@ def _plants(scope: Scope, now: datetime, plant_id: int | None = None) -> dict[in
 
 def _was_market_paid(rows: tuple[RegimeRow, ...], through: date) -> bool:
     changes = {row.first_day for row in rows} | {
-        row.scheme_ends_on + DAY for row in rows if row.scheme_ends_on is not None
+        row.scheme_ends_on + DAY
+        for row in rows
+        if row.scheme_ends_on is not None and row.scheme_ends_on < date.max
     }
     return any(paid_market_price(rows, day) is True for day in changes if day <= through)
 
@@ -176,7 +178,7 @@ def _settle(plant_id: int, scope: Scope, facts: _Facts) -> None:
 
 def _as_calls(plant: Plant, past: PastStops, now: datetime) -> PastPriceStops:
     # What was shown live was told without them or carries its own.
-    live = days_shown_live(plant.pk, past.told.keys(), now)
+    live = days_with_live_rounds(plant.pk, past.told.keys(), now)
 
     def until(day: date) -> datetime | None:
         ends = paid_until(past.terms, day)
@@ -187,7 +189,7 @@ def _as_calls(plant: Plant, past: PastStops, now: datetime) -> PastPriceStops:
         for day, known in past.told.items()
         if day not in live and (call := price_call(known)) is not None
     ]
-    return PastPriceStops(told, list(_seen(past, told)), until)
+    return PastPriceStops(told, list(_seen(past, told)), live, until)
 
 
 def _seen(past: PastStops, told: list[tuple[PriceCall, datetime]]) -> Iterator[PriceCall]:

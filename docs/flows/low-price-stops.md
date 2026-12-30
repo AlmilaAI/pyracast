@@ -16,22 +16,22 @@ system enters tomorrow's stop as a planned outage once the final prices are out.
 
 ## How it works
 
-1. From complete final prices for tomorrow until midnight, each eligible plant is decided in a
-   read snapshot: hours at or below its limit with the sun above ten degrees. The limit
-   is learned from hours that stood, at most 2 % of `rated_power_mw`.
+1. From complete final prices for tomorrow until midnight, each eligible plant is decided: hours
+   at or below its limit with the sun above ten degrees. The limit is learned from hours that
+   stood, at most 2 % of `rated_power_mw`.
 2. If the facts moved by the time the plant is locked, the next cycle decides anew.
    `settle_price_calls` keeps one planned `price` record for each run of hours and
-   revises, cancels or adds records when price, pay, limit or switch changes. Decided plants are
-   remembered in the process only.
-3. The records reach figures, mails, workbooks and scores like a person's planned stop. Rounds
-   are never recalculated for them: the zeros are laid over at read time, so the plan-hour figure
-   holds only records made before the plan deadline.
+   revises, cancels or adds records when price, pay, limit or switch changes.
+3. The records reach figures, mails, workbooks and scores like a person's planned stop. No round
+   is recalculated for them, the next one learns from them: the zeros are laid over at read time,
+   so the plan-hour figure holds only records made before the plan deadline.
 4. The Forecast shows `price_awaited` while the prices of tomorrow may still zero hours.
 5. **Past days** (`price_stop_past.py`; `PYRACAST_PRICE_STOP_PAST` empty, `measured` or `all`):
    each night, and before the first forecast of a plant, days without a live round get the stops
    the rule would have told (planned records, `stated_at` the afternoon before) unless their
    prices came after the plan deadline. Hours that stood at such prices untold get ended records
-   that only the learning sees. Days with changed records turn stale and are calculated again.
+   for the learning alone (`ONLY_SEEN`), which no firm sees. Estimates of such days are
+   calculated again.
 
 ## Must hold
 
@@ -41,13 +41,13 @@ system enters tomorrow's stop as a planned outage once the final prices are out.
   (`automatic=False`); hours a person planned, changed or removed are left alone. A person's plan
   takes its hours from the system's record.
 - **Origin:** `created_by` is null and `IncidentRevision.snapshot["price_call"]` holds rule
-  version, limit, pay and prices. `IncidentEvidence.called` marks these records, so any figure can
-  be calculated without them; `IncidentRevision.created_at` tells since when.
+  version, limit, pay and prices. `IncidentEvidence.called` marks these records;
+  `IncidentRevision.created_at` tells since when.
 - **Wrong stops stay:** a passed day shows and scores the called hours as they were told, also
   where the plant ran. Only the learning reads such hours.
-- **Hidden only while called:** the learning skips the hours in which the plant stood, as for any
-  full stop. With the switch off or the pay unknown (`read_by_learning`), and for days from
-  `price_call.until` on, when fixed pay begins, it reads them again: hidden stops without zeros
-  make a forecast worse than no rule.
+- **Hidden only while called:** hidden stops without zeros make a forecast worse than no rule, so
+  the learning skips the hours in which the plant stood only while the plant is called. It
+  reads them with the switch off or the pay unknown (`read_by_learning`), and for days from
+  `price_call.until` on, when fixed pay begins.
 - **No questions:** these records need no receipt, ask nothing while they run and explain a
   proven stop around them unless one of its hours cost more than 500 TL/MWh.

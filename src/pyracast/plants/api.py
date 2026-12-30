@@ -31,7 +31,7 @@ from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.epias import TIMEZONE
-from pyracast.incidents.models import IncidentStatus, PlantIncident
+from pyracast.incidents.models import ONLY_SEEN, IncidentStatus, PlantIncident
 from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
@@ -624,7 +624,7 @@ def _export_outages(
     now: datetime,
 ) -> tuple[ExportOutage, ...]:
     rows = PlantIncident.objects.filter(plant_id=plant_id).exclude(
-        automatic=True, cancelled_at__isnull=False
+        ONLY_SEEN | Q(automatic=True, cancelled_at__isnull=False)
     )
     if start_utc is not None and end_utc is not None:
         rows = rows.filter(starts_at__lt=end_utc).filter(

@@ -34,9 +34,9 @@ def test_stored_query_omits_stages_and_preserves_input_pins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     queries = _capture_stored_sql(monkeypatch)
-    assert len(queries) == 4
+    assert len(queries) == 5
 
-    estimates_sql = queries[2]
+    estimates_sql = queries[3]
     assert '"stages"' not in estimates_sql
     assert '"inputs" ? meter_known_by' in estimates_sql
     assert '"inputs" ->' in estimates_sql

@@ -1,11 +1,15 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from io import BytesIO
+from runpy import run_path
 from typing import Any
 
 import pytest
 from django.conf import LazySettings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils import timezone
+from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import BACK_OFF, Deferrals
@@ -13,21 +17,36 @@ from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident
 from pyracast.method_forecasts import price_stop_past, price_stop_runtime
+from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
+from pyracast.method_forecasts.inputs import Prepared, prepare
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.method_forecasts.price_stops import past_price_stops
+from pyracast.method_forecasts.retrospective_runtime import past_weather_site
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.incident_forecasts import known_outages
 from pyracast.plants.incident_policy import excludes_meter_hours
-from pyracast.plants.models import Plant, RegimeOrigin
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    Plant,
+    PlantMethodFacts,
+    RegimeOrigin,
+)
+from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.plants.regime import RegimeRow, record_regime
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import approve_location_change, request_location_change
 from pyracast.regions.review import set_review_status
+from pyracast.trash import plant_records
 from tests.support.domain import System
 from tests.support.meter_periods import Meter, attach
+from tests.support.method_issues import capacity_of
 from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
+from tests.support.retrospective import held_issue
+from tests.support.workspace_screens import client_for
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("market")]
 
@@ -51,10 +70,16 @@ def night(clock: Clock, moment: datetime = NIGHT) -> None:
     enter_past_price_stops(moment)
 
 
-def week(clock: Clock, *, runs: bool = False, at: datetime = NIGHT) -> tuple[System, Plant]:
-    """The plant stood at 100 TL/MWh and below on three days and ran at 100.01. On the fourth it
-    stood for three hours, or ran in one of them."""
-    system, plant = site("plant")
+def week(
+    clock: Clock,
+    *,
+    label: str = "plant",
+    fourth: Sequence[str] = ("0", "0", "0"),
+    at: datetime = NIGHT,
+) -> tuple[System, Plant]:
+    """The plant stood at 100 TL/MWh and below on three days and ran at 100.01. Of the fourth
+    day the output of its three cheap hours is given."""
+    system, plant = site(label)
     clock(at)
     upload(
         system,
@@ -65,10 +90,7 @@ def week(clock: Clock, *, runs: bool = False, at: datetime = NIGHT) -> tuple[Sys
             for day in range(3)
             for hour, output in ((11, "0"), (12, "0"), (13, "4"))
         ]
-        + [
-            meter(3, output, hour)
-            for hour, output in ((11, "0"), (12, "5" if runs else "0"), (13, "0"))
-        ],
+        + [meter(3, output, hour) for hour, output in enumerate(fourth, start=11)],
     )
     return system, plant
 
@@ -113,11 +135,67 @@ def record(system: System, plant: Plant, day: int, first: int, last: int) -> Pla
     return row
 
 
+def history_of_the_week(system: System, plant: Plant) -> PlantMethodFacts:
+    return PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=0,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        history_from=MONDAY.date(),
+        recorded_at=MONDAY,
+        actor=system.admin,
+        reason="History of the week",
+    )
+
+
+def slot_for(day: int) -> datetime:
+    return MONDAY + (day - 1) * DAY + timedelta(hours=8, minutes=40)
+
+
+def read_for(facts: PlantMethodFacts, day: int, *, past: bool = False) -> Prepared:
+    """What a forecast made in the morning before a day of the week reads, now or then."""
+    plant, now = facts.plant, timezone.now()
+    assert plant.current_configuration is not None
+    basis = plant.current_configuration.measurement_basis
+    site = past_weather_site(plant, facts, capacity_of(plant), slot_for(day), Mode.PAID, basis)
+    target = (MONDAY + day * DAY).date()
+    known_by = now if past else None
+    return prepare(site, now, {}, meter_known_by=known_by, target_days=(target,))
+
+
+def live(
+    facts: PlantMethodFacts,
+    day: int,
+    prepared: Prepared | None = None,
+    *,
+    at: datetime | None = None,
+) -> MethodIssue:
+    """A forecast of a day of the week that was issued then, in its morning unless told."""
+    slot = at or slot_for(day)
+    return held_issue(
+        facts,
+        day=(MONDAY + day * DAY).date(),
+        slot=slot,
+        origin=MethodIssueOrigin.LIVE,
+        inputs=(prepared or read_for(facts, day)).manifest,
+        issued_at=slot + timedelta(minutes=5),
+        cutoff_at=MONDAY + day * DAY + 7 * HOUR,
+        version=PRESENT_VERSION,
+    )
+
+
+def standing(prepared: Prepared) -> list[tuple[int, int]]:
+    """The day and hour of each reading without output that teaches the forecast."""
+    hours = [(hour.start - MONDAY) // HOUR for hour in prepared.meter if not hour.energy_mwh]
+    return [divmod(hour, 24) for hour in hours]
+
+
 WEEK = {(1, SEEN): (11, 13), (2, SEEN): (11, 13), (3, TOLD): (11, 14)}
 
 
 def test_past_days_hold_what_the_rule_would_have_told_and_what_it_only_saw(clock: Clock) -> None:
-    _, plant = week(clock, runs=True)
+    _, plant = week(clock, fourth=("0", "5", "0"))
     week_prices()
     night(clock)
     assert stops(plant) == WEEK
@@ -147,15 +225,67 @@ def test_prices_published_after_the_deadline_would_have_told_nothing(
     assert stops(plant) == {(1, SEEN): (11, 13), (2, SEEN): (11, 13), (3, told): (11, 14)}
 
 
-def test_a_day_shown_live_keeps_what_was_told(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, plant = week(clock)
+@pytest.mark.parametrize("hours_later", [0, 4, 30])
+def test_a_day_with_a_live_forecast_keeps_what_was_told(clock: Clock, hours_later: int) -> None:
+    system, plant = week(clock)
     week_prices()
-    fourth = (MONDAY + 3 * DAY).date()
-    monkeypatch.setattr(price_stop_past, "days_shown_live", lambda *_: frozenset({fourth}))
+    live(history_of_the_week(system, plant), 3, at=slot_for(3) + hours_later * HOUR)
     night(clock)
     assert stops(plant) == {(1, SEEN): (11, 13), (2, SEEN): (11, 13), (3, SEEN): (11, 14)}
+
+
+def test_what_a_persons_plan_left_of_a_stop_told_live_stays_told(clock: Clock) -> None:
+    before, day = MONDAY + 3 * DAY + 15 * HOUR, MONDAY + 4 * DAY
+    system, plant = week(clock, at=before)
+    week_prices(MONDAY, seen=MONDAY)
+    cheap = range(11, 16)
+    prices(4, before, 1, **{str(hour): "0" if hour in cheap else "500" for hour in range(24)})
+    enter_price_stops(before)
+    live(history_of_the_week(system, plant), 4)
+    clock(day + timedelta(hours=11, minutes=30))
+    record(system, plant, 4, 12, 13)
+    record(system, plant, 4, 14, 15)
+    left = PlantIncident.objects.filter(automatic=True, cancelled_at__isnull=True)
+    told = set(left.values_list("pk", "starts_at"))
+    assert {start for _, start in told} == {day + hour * HOUR for hour in (11, 13, 15)}
+    entered = IncidentRevision.objects.filter(incident__in=left, revision=1)
+    assert {datetime.fromisoformat(row.snapshot["stated_at"]) for row in entered} == {before}
+    night(clock)
+    assert set(left.filter(starts_at__gte=day).values_list("pk", "starts_at")) == told
+
+
+def test_the_systems_past_stops_update_no_forecast_that_was_issued(clock: Clock) -> None:
+    at = MONDAY + 4 * DAY + 9 * HOUR
+    system, plant = week(clock, at=at)
+    week_prices()
+    facts = history_of_the_week(system, plant)
+    past, ahead = live(facts, 5), live(facts, 6)
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    night(clock)
+    assert stops(plant) == WEEK
+    plant.refresh_from_db()
+    assert plant.forecast_updates_dirty_since is None
+    assert plant.forecast_incident_revision_id is None
+    assert not assess_plant_calls(plant, NIGHT).due
+
+    record(system, plant, 1, 13, 14)
+    plant.refresh_from_db()
+    due = assess_plant_calls(plant, NIGHT + HOUR).due
+    assert {pk for call in due for pk in call.issue_ids} == {past.pk, ahead.pk}
+
+
+def test_a_firm_reads_only_the_stops_that_were_told(clock: Clock) -> None:
+    system, plant = week(clock)
+    week_prices()
+    night(clock)
+    assert stops(plant) == WEEK
+    client = client_for(system.member)
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}"
+    page = client.get(f"{path}/outages/").json()
+    assert (page["count"], [row["planned"] for row in page["results"]]) == (1, [True])
+    export = client.get(f"{path}/export/")
+    assert load_workbook(BytesIO(export.getvalue()))["Outages"].max_row == 2
+    assert plant_records(plant).outages == 1
 
 
 def test_what_a_person_recorded_or_removed_is_left_alone(clock: Clock) -> None:
@@ -203,8 +333,10 @@ def test_a_forecast_under_fixed_pay_learns_from_the_stops_again(clock: Clock) ->
     assert stops(plant) == WEEK
     rows = select_incidents(plant.pk, MONDAY, NIGHT, NIGHT + HOUR, learning=True)
     assert {row.learnt_from for row in rows} == {fixed}
-    assert [excludes_meter_hours(row, fixed - DAY) for row in rows] == [True] * 3
-    assert [excludes_meter_hours(row, fixed) for row in rows] == [False] * 3
+    facts = history_of_the_week(system, plant)
+    stood = [(day, hour) for day in range(3) for hour in (11, 12)]
+    assert standing(read_for(facts, 4, past=True)) == stood[:2]
+    assert standing(read_for(facts, 5, past=True)) == [*stood, (3, 11), (3, 12), (3, 13)]
 
 
 @pytest.mark.parametrize(("scope", "entered"), [("", 0), ("measured", 0), ("all", 3)])
@@ -286,3 +418,26 @@ def test_nothing_is_written_where_the_plant_changed_or_waits_for_its_configurati
     night(clock, NIGHT + HOUR)
     assert plant.pk in price_stop_past._settled
     assert not PlantIncident.objects.exists()
+
+
+def test_a_price_agreed_without_an_end_holds_up_no_plant(clock: Clock) -> None:
+    system, plant = week(clock)
+    week_prices()
+    row = RegimeRow(1, date(2026, 10, 1), "licensed", "self", scheme="other")
+    record_regime(
+        plant,
+        [replace(row, scheme_ends_on=date.max)],
+        actor=system.member,
+        revision=2,
+        recorded_at=NIGHT,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    _, other = week(clock, label="other")
+    night(clock)
+    assert (stops(plant), stops(other)) == ({}, WEEK)
+
+
+def test_an_unknown_scope_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYRACAST_PRICE_STOP_PAST", "some")
+    with pytest.raises(ImproperlyConfigured, match="PYRACAST_PRICE_STOP_PAST"):
+        run_path("src/pyracast/settings.py")

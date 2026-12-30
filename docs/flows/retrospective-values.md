@@ -18,10 +18,10 @@ stored weather and production records without calling external providers.
 1. **Issued live:** no calculation deletes, detaches or replaces a live issue, whatever its
    version, slot or status, reserves included: it cannot be made again (later record edits append
    `MethodIssueVersion`, [forecast-issuance.md](forecast-issuance.md)). A day needs no estimate
-   only where readers show its live issue (`days_shown_live`); an estimate shown beside a live
-   issue is renewed like any other. A slot stores one row a day, so a live issue that cannot be
-   shown at the estimate's own slot (`day_ahead_slot`) leaves a day without an estimate empty,
-   with its reason.
+   only where readers show its live issue from the morning before or, else, one that stood at the
+   plan deadline (`days_shown_live`); an estimate shown beside a live issue is renewed. A slot
+   stores one row a day, so a live issue that cannot be shown at the estimate's own slot
+   (`day_ahead_slot`) leaves a day without an estimate empty, with its reason.
 2. **Missing and stale work:** automatic planning queues missing days newest-first after
    stale-edit renewals once [weather history](weather-centres.md) completes, no production file
    is saving, no market reading older than the meter lag is owed (`covered_by_settlement`

@@ -27,7 +27,6 @@ from pyracast.incidents.capacity_timeline import (
     capacity_timeline,
 )
 from pyracast.incidents.evidence import (
-    PRICE_CALL,
     IncidentEvidence,
     false_zeros,
     incident_evidence,
@@ -90,7 +89,6 @@ _FORECAST_SNAPSHOT_FIELDS = (
     "stations_out",
     "available_dc_mw",
     "grid_limit_mw",
-    "read_by_learning",
 )
 
 type EffectiveValue = tuple[object, ...]
@@ -285,6 +283,11 @@ def _clipped(
     return merge_time_spans([(start, end) for start, end in clipped if start < end])
 
 
+def _starts_update(row: IncidentEvidence) -> bool:
+    """The system's own stops for the price never do: the next round learns from them."""
+    return excludes_meter_hours(row) and not row.called
+
+
 def _clipped_stops(
     incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime, *, planned: bool
 ) -> tuple[Span, ...]:
@@ -292,7 +295,7 @@ def _clipped_stops(
         (
             (row.starts_at, row.ends_at)
             for row in incidents
-            if row.planned == planned and excludes_meter_hours(row, end_at)
+            if row.planned == planned and _starts_update(row)
         ),
         start_at,
         end_at,
@@ -702,8 +705,7 @@ def power_in_service(
 def _snapshot_forecast_fields(snapshot: object) -> tuple[object, ...] | None:
     if not isinstance(snapshot, dict):
         return None
-    until = (snapshot.get(PRICE_CALL) or {}).get("until")
-    return (*(snapshot.get(field) for field in _FORECAST_SNAPSHOT_FIELDS), until)
+    return tuple(snapshot.get(field) for field in _FORECAST_SNAPSHOT_FIELDS)
 
 
 def _evidence_forecast_fields(row: IncidentEvidence) -> tuple[object, ...]:
@@ -715,8 +717,6 @@ def _evidence_forecast_fields(row: IncidentEvidence) -> tuple[object, ...]:
         row.stations_out,
         row.available_dc_mw,
         row.grid_limit_mw,
-        row.read_by_learning,
-        None if row.learnt_from is None else row.learnt_from.astimezone(UTC),
     )
 
 
@@ -729,9 +729,7 @@ def _incident_relevant_to_call(
 ) -> bool:
     if row.effect in PARTIAL_EFFECTS and _overlaps(row, call_history_start, call_target_end):
         return True
-    return excludes_meter_hours(row, exclusions_end) and _overlaps(
-        row, call_history_start, exclusions_end
-    )
+    return _starts_update(row) and _overlaps(row, call_history_start, exclusions_end)
 
 
 def _incident_introducing_time(
