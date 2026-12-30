@@ -2,10 +2,10 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
-from typing import Any
+from typing import Any, Required, TypedDict
 
 import numpy as np
 
@@ -18,9 +18,11 @@ from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import (
     Place,
+    RowVersions,
     RunValues,
     place_in_run,
     refresh_point_target,
+    row_versions,
     runs_by_day,
     stamp_versioned_run,
     versioned_runs,
@@ -164,9 +166,12 @@ class _ChosenReading(SourceReading):
 
     @cached_property
     def by_day(self) -> Mapping[date, Any]:
-        by_day: dict[date, Light] = {}
+        earlier = self.runs.earlier if isinstance(self.runs, _ReadingRuns) else None
+        by_day: dict[date, Light] = {} if earlier is None else earlier.light()
         missing = []
         for run in self.runs:
+            if earlier is not None and run.day < earlier.day:
+                continue
             with decoding("centre_run", run.pk):
                 light = kept_light.get(run, place_in_run(run, self._point))
             if light is None:
@@ -200,6 +205,10 @@ def _has_warm_target_refresh(runs: Iterable[CentreRun]) -> bool:
 class _ReadingRuns(list[CentreRun]):
     """Run list of a chosen reading; a pending target refresh belongs only to its own day."""
 
+    def __init__(self, runs: Iterable[CentreRun], earlier: RunsBefore | None = None) -> None:
+        super().__init__(runs)
+        self.earlier = earlier
+
     def __eq__(self, other: object) -> bool:
         if isinstance(other, _ReadingRuns) and (
             _has_warm_target_refresh(self) or _has_warm_target_refresh(other)
@@ -209,6 +218,66 @@ class _ReadingRuns(list[CentreRun]):
 
     def __ne__(self, other: object) -> bool:
         return not self == other
+
+
+class HistoryRuns:
+    """The runs of a source for the past of many days, each chosen and unpacked once for as long as
+    the store holds the same for its day."""
+
+    def __init__(
+        self, source: Source, site: Site, first: date, until: date, known_at: datetime
+    ) -> None:
+        self.asked = (site, first, known_at)
+        self.until = until
+        self._source = source
+        self._stored: RowVersions = {}
+        self._runs: dict[date, CentreRun] = {}
+        self._unpacked: set[date] = set()
+        self._light: dict[date, Light] = {}
+
+    def follow_store(self) -> None:
+        """A run may be published before the request was made and stored between two days."""
+        _, first, _ = self.asked
+        stored = row_versions(self._source, first, self.until)
+        days = stored.keys() | self._stored.keys()
+        if changed := {day for day in days if stored.get(day) != self._stored.get(day)}:
+            self._choose(changed)
+        self._stored = stored
+
+    def _choose(self, days: set[date]) -> None:
+        site, _, known_at = self.asked
+        # The last day is chosen by the rule of a target.
+        after = max(days) + timedelta(days=1)
+        place = Point(site.latitude, site.longitude)
+        held = runs_by_day(self._source, min(days), after, known_at, place=place)
+        for day in days:
+            self._light.pop(day, None)
+            self._runs.pop(day, None)
+        self._unpacked -= days
+        self._runs |= {day: held[day] for day in days & held.keys()}
+
+    def runs_before(self, day: date) -> list[CentreRun]:
+        return [self._runs[held] for held in sorted(self._runs) if held < day]
+
+    def light_before(self, day: date) -> dict[date, Light]:
+        missing = [run for run in self.runs_before(day) if run.day not in self._unpacked]
+        if missing:
+            self._light.update(_ChosenReading(missing, self.asked[0]).by_day)
+            self._unpacked.update(run.day for run in missing)
+        return {held: light for held, light in self._light.items() if held < day}
+
+
+@dataclass(frozen=True)
+class RunsBefore:
+    history: HistoryRuns
+    day: date
+
+    @property
+    def runs(self) -> list[CentreRun]:
+        return self.history.runs_before(self.day)
+
+    def light(self) -> dict[date, Light]:
+        return self.history.light_before(self.day)
 
 
 def _replace_day_run(runs: list[CentreRun], day: date, replacement: CentreRun | None) -> None:
@@ -246,6 +315,14 @@ def _attach_warm_target_refresh(
     target_run.__dict__["_warm_target_refresh"] = refresh
 
 
+class SourceOptions(TypedDict, total=False):
+    known_at: Required[datetime]
+    recorded: RecordedRuns | None
+    include_bid: bool
+    include_today: bool
+    missing: set[date] | None
+
+
 def read_source(
     source: Source,
     site: Site,
@@ -257,12 +334,14 @@ def read_source(
     include_bid: bool = False,
     include_today: bool = False,
     missing: set[date] | None = None,
+    earlier: RunsBefore | None = None,
 ) -> SourceReading:
     """The newest runs that had come by `known_at` for the days from `first` until `day`; those
-    that an issue recorded where its version reads the source."""
+    that an issue recorded where its version reads the source. The days in `earlier` are not
+    chosen again."""
     if recorded is not None and source in recorded.sources:
         return SourceReading(recorded.of(source), site)
-    since = day if source == Source.CLOUD_LAYERS else first
+    since = day if source == Source.CLOUD_LAYERS or earlier is not None else first
     place = Point(site.latitude, site.longitude)
     shared = recorded is None
     held = runs_by_day(
@@ -278,7 +357,8 @@ def read_source(
     )
     if not shared:
         return SourceReading(list(held.values()), site)
-    runs = _ReadingRuns(held.values())
+    before = [] if earlier is None else earlier.runs
+    runs = _ReadingRuns((*before, *held.values()), earlier)
     target_run = held.get(day)
     if (
         target_run is not None
