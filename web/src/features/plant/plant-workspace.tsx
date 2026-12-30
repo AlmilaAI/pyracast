@@ -98,6 +98,14 @@ function PlantConnectionNotice() {
     );
 }
 
+function isApprovalLocation(tenantId: number, regionId: number) {
+    return (
+        window.location.pathname ===
+            routes.plant(tenantId, regionId, "forecast") &&
+        new URLSearchParams(window.location.search).get("from") === "approval"
+    );
+}
+
 function ApprovalLanding({
     scope,
     forecastInterval,
@@ -126,10 +134,18 @@ function ApprovalLanding({
     useEffect(() => {
         if (settled.current || resource.loading) return;
         settled.current = true;
+        if (!isApprovalLocation(scope.tenant_id, scope.region_id)) return;
         if (resource.data && resource.data.compared_intervals > 0)
             onComparison();
         else onForecast();
-    }, [resource.loading, resource.data, onComparison, onForecast]);
+    }, [
+        resource.loading,
+        resource.data,
+        scope.tenant_id,
+        scope.region_id,
+        onComparison,
+        onForecast,
+    ]);
     return <PlantSectionLoading />;
 }
 
@@ -223,7 +239,12 @@ export function PlantWorkspace({
     const resolvingApproval =
         tab === "forecast" && approvalLanding && status === "approved";
     useEffect(() => {
-        if (tab === "forecast" && approvalLanding && status !== "approved")
+        if (
+            tab === "forecast" &&
+            approvalLanding &&
+            status !== "approved" &&
+            isApprovalLocation(tenantId, regionId)
+        )
             replaceAddress(
                 routes.plant(tenantId, regionId, "forecast", address),
             );

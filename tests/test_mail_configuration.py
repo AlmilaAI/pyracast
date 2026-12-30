@@ -303,6 +303,8 @@ def test_test_mail_needs_a_valid_address() -> None:
         ("<info@pyracast.app>", "Pyracast <info@pyracast.app>"),
         ("Pyracast <info@pyracast.app>", "Pyracast <info@pyracast.app>"),
         ("Other Name <info@pyracast.app>", "Pyracast <info@pyracast.app>"),
+        ('"ops..desk"@example.com', 'Pyracast <"ops..desk"@example.com>'),
+        ("G. Yılmaz <ops@example.com>", "Pyracast <ops@example.com>"),  # noqa: RUF001 -- Turkish name.
     ],
 )
 def test_operational_from_email_sets_pyracast_display_name_once(
@@ -315,25 +317,23 @@ def test_operational_from_email_sets_pyracast_display_name_once(
 
 
 @pytest.mark.parametrize(
-    ("malformed", "rejected_by_deploy_check"),
+    "malformed",
     [
-        ("", True),
-        ("invalid", True),
-        ("info@pyracast.app\r\nBcc: other@example.com", True),
-        ("info@pyracast.app\nBcc: other@example.com", True),
-        ("a@example.com, b@example.com", False),
-        ("group: a@example.com;", False),
-        ("Pyracast <invalid>", True),
-        ("<>", True),
-        ("@example.com", True),
-        ('""@example.com', False),
+        "",
+        "invalid",
+        "info@pyracast.app\r\nBcc: other@example.com",
+        "info@pyracast.app\nBcc: other@example.com",
+        "info@pyracast.app\u00a0",
+        "a@example.com, b@example.com",
+        "Pyracast <invalid>",
+        "<>",
+        "@example.com",
     ],
 )
 def test_malformed_from_email_remains_rejected(
-    monkeypatch: pytest.MonkeyPatch, malformed: str, rejected_by_deploy_check: bool
+    monkeypatch: pytest.MonkeyPatch, malformed: str
 ) -> None:
     loaded = configuration(monkeypatch, PYRACAST_FROM_EMAIL=malformed)
 
     assert loaded["DEFAULT_FROM_EMAIL"] == malformed
-    if rejected_by_deploy_check:
-        assert deploy_errors(loaded["MAILERS"], loaded["DEFAULT_FROM_EMAIL"]) == ["accounts.E001"]
+    assert deploy_errors(loaded["MAILERS"], loaded["DEFAULT_FROM_EMAIL"]) == ["accounts.E001"]

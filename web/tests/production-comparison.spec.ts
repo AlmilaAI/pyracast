@@ -1779,3 +1779,53 @@ test("approval landing survives sign-in and opens Comparison", async ({
     expect(new URL(page.url()).searchParams.get("view")).toBe("comparison");
     expect(new URL(page.url()).searchParams.has("from")).toBe(false);
 });
+
+test("approval landing does not override navigation to Settings while performance is pending", async ({
+    page,
+}) => {
+    let releasePerformance!: () => void;
+    const performanceBlocked = new Promise<void>(
+        (resolve) => (releasePerformance = resolve),
+    );
+    let performanceStarted!: () => void;
+    const performanceRequested = new Promise<void>(
+        (resolve) => (performanceStarted = resolve),
+    );
+    let holdChunks = false;
+    const heldChunks: Array<() => void> = [];
+    await mockApi(page);
+    await page.route("**/performance/**", async (route) => {
+        performanceStarted();
+        await performanceBlocked;
+        return route.fulfill({
+            json: answer("PerformanceOutput", comparisonWithPlan(1)),
+        });
+    });
+    await page.route("**/_next/static/chunks/**", async (route) => {
+        if (holdChunks) {
+            await new Promise<void>((resolve) => heldChunks.push(resolve));
+        }
+        return route.continue();
+    });
+
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await performanceRequested;
+    holdChunks = true;
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect
+        .poll(() => new URL(page.url()).pathname)
+        .toBe(`${plantPath}/settings/`);
+
+    const performanceDone = page.waitForResponse("**/performance/**");
+    releasePerformance();
+    await performanceDone;
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/settings/`);
+
+    holdChunks = false;
+    for (const release of heldChunks.splice(0)) release();
+    await expect(
+        page.getByRole("button", { name: "Settings", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/settings/`);
+    expect(new URL(page.url()).searchParams.has("view")).toBe(false);
+});
