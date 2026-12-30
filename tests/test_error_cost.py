@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
+from django.utils import translation
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -1280,7 +1281,45 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
     )
     wb_after = openpyxl.load_workbook(io.BytesIO(error_cost_workbook(after_res)), data_only=True)
     about_after = _about_map(wb_after)
-    assert "calculated afterwards" in str(about_after["Forecast note"])
+    assert "Model forecast." in str(about_after["Forecast note"])
+    assert "What would our model have forecast that day?" in str(about_after["Forecast note"])
+
+    mixed_res = replace(res_2027, compared_days=20, calculated_afterwards_days=12)
+    wb_mixed_en = openpyxl.load_workbook(io.BytesIO(error_cost_workbook(mixed_res)), data_only=True)
+    assert (
+        str(_about_map(wb_mixed_en)["Forecast note"])
+        == "Model forecast on 12 days, live forecast on the rest. "
+        "What would our model have forecast that day? "
+        "Calculated with the previous day's weather forecasts."
+    )
+    with translation.override("tr"):
+        wb_mixed_tr = openpyxl.load_workbook(
+            io.BytesIO(error_cost_workbook(mixed_res)), data_only=True
+        )
+    about_mixed_tr: dict[str, Any] = {
+        str(row[0]): row[1] for row in wb_mixed_tr["Bilgi"].iter_rows(min_row=2, values_only=True)
+    }
+    assert (
+        str(about_mixed_tr["Tahmin notu"]) == "12 günde model tahmini, kalanında canlı tahmin. "  # noqa: RUF001 -- Turkish copy.
+        "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
+        "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+    )
+
+    unpriced_model_res = replace(
+        res_2027,
+        compared_hours=0,
+        compared_days=0,
+        calculated_afterwards_days=0,
+        days=tuple(replace(d, forecast_calculated_afterwards=True) for d in res_2027.days),
+    )
+    wb_unpriced = openpyxl.load_workbook(
+        io.BytesIO(error_cost_workbook(unpriced_model_res)), data_only=True
+    )
+    assert (
+        str(_about_map(wb_unpriced)["Model forecast"])
+        == "What would our model have forecast that day? "
+        "Calculated with the previous day's weather forecasts."
+    )
 
     # 2028-01 export (quarter-hour unsupported)
     monkeypatch.setattr(error_cost_month, "plant_today", lambda _plant, _now: date(2028, 1, 3))

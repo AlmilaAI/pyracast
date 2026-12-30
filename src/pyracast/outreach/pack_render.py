@@ -284,6 +284,7 @@ def render_trial_html(pack: TrialPack) -> str:
             live_late_days=pack.provenance.live_late_days,
             recalculated_days=pack.provenance.recalculated_days,
             missing_days=pack.provenance.missing_forecast_days,
+            include_recalculated_count=False,
         ),
         "meter_notes": _meter_notes(pack.provenance.meter_status),
     }

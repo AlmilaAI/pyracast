@@ -7,7 +7,11 @@ from django.utils import translation
 
 from pyracast.outreach.departure import local
 from pyracast.outreach.figures import Hour, LeftOut, Origin, Period
-from pyracast.outreach.pack_copy import FIRST_KGUP_PLAN_SOURCE, KGUP_METHOD
+from pyracast.outreach.pack_copy import (
+    FIRST_KGUP_PLAN_SOURCE,
+    KGUP_METHOD,
+    MODEL_FORECAST_METHOD,
+)
 from pyracast.outreach.statement import coverage_text, forecast_label, span_name
 from pyracast.plants.report_identity import slug_part
 from pyracast.xlsx import (
@@ -81,6 +85,8 @@ def _summary_sheet(
         ]
     if any(period.origin == Origin.ISSUED for period in periods):
         facts.append(FactRow("Yöntem", text(KGUP_METHOD)))
+    if any(period.origin == Origin.RECALCULATED for period in periods):
+        facts.append(FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)))
     facts += [
         FactRow(
             "Hata",

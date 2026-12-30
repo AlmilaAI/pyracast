@@ -2708,9 +2708,6 @@ msgstr ""
 msgid "Forecasts by the earlier method"
 msgstr "Önceki yöntemle yapılan tahminler"
 
-msgid "Forecasts calculated afterwards"
-msgstr "Tahminler sonradan hesaplandı"
-
 msgid "Forecasts end only on the day the company was told."
 msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
 
@@ -3195,8 +3192,8 @@ msgid "KGÜP (production plan) %(plan)s, KGÜP forecast %(ours)s MWh"
 msgstr "KGÜP %(plan)s, KGÜP tahmini %(ours)s MWh"
 
 #, python-format
-msgid "KGÜP (production plan) %(plan)s, recalculated forecast %(ours)s MWh"
-msgstr "KGÜP %(plan)s, sonradan hesaplanan tahmin %(ours)s MWh"
+msgid "KGÜP (production plan) %(plan)s, model forecast %(ours)s MWh"
+msgstr "KGÜP %(plan)s, model tahmini %(ours)s MWh"
 
 #, python-format
 msgid "KGÜP (production plan) is missing on %(gap)s of %(days)s days."
@@ -3655,6 +3652,9 @@ msgstr "Model"
 
 msgid "Model domains"
 msgstr "Model alanları"
+
+msgid "Model forecasts"
+msgstr "Model tahmini"
 
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
@@ -7404,6 +7404,9 @@ msgstr "Kaldırılacak girilen değer yok."
 msgid "Thermal class"
 msgstr "Isıl sınıf"
 
+msgid "These are model forecasts; the email says so."
+msgstr "Bunlar model tahmini, e-posta bunu söyler."
+
 msgid "These companies get their comparison"
 msgstr "Bu firmalara gidecek"
 
@@ -7412,9 +7415,6 @@ msgstr "Bu günler kendiliğinden yeniden denenmez."
 
 msgid "These forecasts reach nobody of the firm."
 msgstr "Bu tahminler firmadan kimseye ulaşmıyor."
-
-msgid "These forecasts were recalculated later; the email says so."
-msgstr "Bu tahminler sonradan hesaplandı, e-posta bunu söyler."
 
 msgid "These get no email"
 msgstr "Bunlara gitmeyecek"

@@ -65,7 +65,7 @@
         <tbody>
           <tr><th scope="row">Tahmin beklenen gün</th><td class="num">{{ expected_days }}</td></tr>
           <tr><th scope="row">KGÜP tahmini / geç / eksik</th><td class="num">{{ on_time_days }} / {{ late_days }} / {{ missed_days }}</td></tr>
-          <tr><th scope="row">Sonradan hesaplanan tahmin</th><td class="num">{{ recalculated_days }} gün</td></tr>
+          <tr><th scope="row">Model tahmini</th><td class="num">{{ recalculated_days }} gün</td></tr>
           <tr><th scope="row">Bildirilen duruş süresi</th><td class="num">{{ declared_stop_hours }} saat</td></tr>
           {% if has_paired_hours %}
           <tr><th scope="row">Karşılaştırılan süre</th><td class="num">{{ paired_days }} gün · {{ paired_hours }} / {{ expected_hours }} saat (%{{ coverage_percent }})</td></tr>

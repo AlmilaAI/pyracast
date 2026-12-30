@@ -113,7 +113,7 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     assert "Geçen ay: yüzde 25 daha az" in body
     assert "Ekim 2026" in body
     assert 'value="0" checked' in body
-    assert "sonradan hesaplandı" in body  # noqa: RUF001 -- Turkish copy.
+    assert "Bunlar model tahmini, e-posta bunu söyler." in body
 
     chosen = answers(shown)
     for _press in range(2):
