@@ -1531,6 +1531,7 @@ test("sign-in screen holds zero CLS when options arrive after session and preloa
 }) => {
     const appHtml = await (await request.get("/app/")).text();
     expect(appHtml).not.toContain("/solar/motion.css");
+    expect(appHtml).not.toContain("/solar/dm.woff2");
     const homeHtml = await (await request.get("/")).text();
     expect(homeHtml).toContain("/solar/motion.css");
 
@@ -1765,4 +1766,18 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
             await expect(legalParagraph).toHaveText(expectedAcceptTerms);
         }
     }
+});
+
+test("signed-in app workspace does not preload or download DM Sans", async ({
+    page,
+}) => {
+    const fontRequests: string[] = [];
+    page.on("request", (req) => {
+        if (req.url().includes("/solar/dm.woff2")) fontRequests.push(req.url());
+    });
+    await mockApi(page, { anonymous: false });
+    await page.goto("/app/");
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => document.fonts.ready);
+    expect(fontRequests).toEqual([]);
 });

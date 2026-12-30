@@ -20,7 +20,12 @@ import { test, expect } from "./support/test";
 import type { ContentBundle } from "../src/lib/content/blocks";
 import { MISSING_RULE_NOTICE } from "../src/lib/content/figures";
 import { writeContentBundle } from "../content-tools/package";
-import { defaultContentRoot } from "../src/lib/content/store";
+import {
+    contentVersionHeader,
+    defaultContentRoot,
+    readBundle,
+    readBundleVersion,
+} from "../src/lib/content/store";
 import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
 import { coverageRun } from "./support/server";
 import { gzipBytes } from "../testing/bundle-budget";
@@ -831,7 +836,7 @@ test("English methodology and Turkish guide pair reciprocally when served and de
                 await expect(toTr).toHaveText("Türkçe");
                 await expect(toTr).toHaveAttribute(
                     "href",
-                    `${trMethodPath}?language=tr`,
+                    `${enMethodPath}?language=tr`,
                 );
                 await toTr.click();
                 await expect(page).toHaveURL(`${origin}${trMethodPath}`);
@@ -879,6 +884,21 @@ test("English methodology and Turkish guide pair reciprocally when served and de
             }
         }
 
+        // Open a tab on EN methodology while v1 is still live, before withdrawing v2.
+        const staleWithdrawCtx = await browser.newContext({
+            javaScriptEnabled: false,
+            viewport: { width: 1440, height: 900 },
+        });
+        const staleWithdrawPage = await staleWithdrawCtx.newPage();
+        await staleWithdrawPage.goto(`${origin}${enMethodPath}`);
+        const staleWithdrawLink = staleWithdrawPage.locator(
+            'header a[hreflang="tr"]:visible',
+        );
+        await expect(staleWithdrawLink).toHaveAttribute(
+            "href",
+            `${enMethodPath}?language=tr`,
+        );
+
         // 4. Withdraw the Turkish guide -> 410 Gone, nav/footer links vanish, EN falls back to /tr/.
         const v2 = path.join(root, "releases", "v2");
         cpSync(path.join(root, "releases", "v1"), v2, { recursive: true });
@@ -892,9 +912,31 @@ test("English methodology and Turkish guide pair reciprocally when served and de
         unlinkSync(pointer);
         symlinkSync("releases/v2", pointer);
 
+        // Stale already-open EN tab clicks its language link after withdrawal -> lands on /tr/ with cookie.
+        try {
+            await staleWithdrawLink.click();
+            await expect(staleWithdrawPage).toHaveURL(`${origin}/tr/`);
+            await expect(staleWithdrawPage.locator("html")).toHaveAttribute(
+                "lang",
+                "tr",
+            );
+            const cookies = await staleWithdrawCtx.cookies(origin);
+            expect(
+                cookies.find((c) => c.name === "pyracast_language")?.value,
+            ).toBe("tr");
+        } finally {
+            await staleWithdrawCtx.close();
+        }
+
         const gone = await fetch(`${origin}${trMethodPath}`);
         expect(gone.status).toBe(410);
         expect(gone.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+        // Spoofed internal version header cannot bypass proxy withdrawal check.
+        const spoofedGone = await fetch(`${origin}${trMethodPath}`, {
+            headers: { [contentVersionHeader]: "v1" },
+        });
+        expect(spoofedGone.status).toBe(410);
 
         const trHomeAfterWithdraw = await (await fetch(`${origin}/tr/`)).text();
         expect(trHomeAfterWithdraw).not.toContain("Nasıl ölçüyoruz");
@@ -915,6 +957,46 @@ test("English methodology and Turkish guide pair reciprocally when served and de
         );
         expect(fallbackRedirect.status).toBe(307);
         expect(fallbackRedirect.headers.get("location")).toBe("/tr/");
+
+        // 4b. Drop the Turkish guide without withdrawal -> stale open tab still falls back to /tr/ with cookie,
+        // direct request returns full SSR Turkish 404 (not empty __next_error__), even with spoofed version header.
+        unlinkSync(pointer);
+        symlinkSync("releases/v1", pointer);
+        const staleDropCtx = await browser.newContext({
+            javaScriptEnabled: false,
+            viewport: { width: 1440, height: 900 },
+        });
+        const staleDropPage = await staleDropCtx.newPage();
+        await staleDropPage.goto(`${origin}${enMethodPath}`);
+        const staleDropLink = staleDropPage.locator(
+            'header a[hreflang="tr"]:visible',
+        );
+
+        const v3 = path.join(root, "releases", "v3");
+        cpSync(path.join(root, "releases", "v1"), v3, { recursive: true });
+        unlinkSync(path.join(v3, "TR/tr/gecmis-gunleri-nasil-hesapliyoruz.md"));
+        expect(writeContentBundle(v3, checkDay).issues).toEqual([]);
+        unlinkSync(pointer);
+        symlinkSync("releases/v3", pointer);
+
+        try {
+            await staleDropLink.click();
+            await expect(staleDropPage).toHaveURL(`${origin}/tr/`);
+            const cookies = await staleDropCtx.cookies(origin);
+            expect(
+                cookies.find((c) => c.name === "pyracast_language")?.value,
+            ).toBe("tr");
+        } finally {
+            await staleDropCtx.close();
+        }
+
+        const droppedRes = await fetch(`${origin}${trMethodPath}`, {
+            headers: { [contentVersionHeader]: "v1" },
+        });
+        expect(droppedRes.status).toBe(404);
+        const droppedHtml = await droppedRes.text();
+        expect(droppedHtml).toContain("Sayfa bulunamadı");
+        expect(droppedHtml).not.toContain('id="__next_error__"');
     });
 
     // 5. Cold missing bundle -> 503 on guide routes, 200 on home & EN methodology with fallback.
@@ -933,4 +1015,57 @@ test("English methodology and Turkish guide pair reciprocally when served and de
         expect(enMethod.status).toBe(200);
         expect(await enMethod.text()).toContain("Türkçe ana sayfa");
     });
+});
+
+test("readBundleVersion keeps an in-flight release snapshot across a current symlink swap and rejects path traversal", () => {
+    const trMethodPath = "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/";
+    const root = makeTempReleaseRoot({
+        "kupst-nedir": readFileSync(
+            path.join(repoContentDir, "TR/tr/kupst-nedir.md"),
+            "utf8",
+        ).replace(
+            "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
+            "",
+        ),
+        "gecmis-gunleri-nasil-hesapliyoruz": turkishMethodGuide,
+    });
+    const before = readBundle(root);
+    expect(before.version).toBe("v1");
+    expect(before.articles.some((a) => a.meta.path === trMethodPath)).toBe(
+        true,
+    );
+
+    const v2 = path.join(root, "releases", "v2");
+    cpSync(path.join(root, "releases", "v1"), v2, { recursive: true });
+    unlinkSync(path.join(v2, "TR/tr/gecmis-gunleri-nasil-hesapliyoruz.md"));
+    expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
+    const pointer = path.join(root, "current");
+    unlinkSync(pointer);
+    symlinkSync("releases/v2", pointer);
+
+    const current = readBundle(root);
+    expect(current.version).toBe("v2");
+    expect(current.articles.some((a) => a.meta.path === trMethodPath)).toBe(
+        false,
+    );
+
+    // Pinned v1 snapshot still resolves the guide across the symlink swap.
+    const pinnedOnDisk = readBundleVersion("v1", root);
+    expect(pinnedOnDisk.version).toBe("v1");
+    expect(
+        pinnedOnDisk.articles.some((a) => a.meta.path === trMethodPath),
+    ).toBe(true);
+
+    // Even if releases/v1 is pruned immediately, the in-memory recent cache keeps it alive.
+    rmSync(path.join(root, "releases", "v1"), { recursive: true, force: true });
+    const pinnedInMemory = readBundleVersion("v1", root);
+    expect(pinnedInMemory.version).toBe("v1");
+    expect(
+        pinnedInMemory.articles.some((a) => a.meta.path === trMethodPath),
+    ).toBe(true);
+
+    // Invalid or traversal version values fall back safely to the live current bundle.
+    for (const bad of ["../v1", "..", ".", "v1/../../etc", ""]) {
+        expect(readBundleVersion(bad, root).version).toBe("v2");
+    }
 });

@@ -269,22 +269,21 @@ export function MethodologyPage() {
                                         <strong>
                                             Automatic Comparison in the app:
                                         </strong>{" "}
-                                        When multiple eligible forecasts from
-                                        the same morning qualify (made before
-                                        delivery-day first daylight, and
-                                        strictly before D-1 15:30 when paired
-                                        with an official Turkish schedule),
-                                        automatic Comparison can choose the one
-                                        with the smallest absolute error against
-                                        measured output on common scored
-                                        intervals. That choice happens after
-                                        production is known. For example, in our
-                                        home-page 13:00 demo, 6.9 MWh forecast
-                                        against 2.1 MWh output misses by 4.8
-                                        MWh; the screen ranks candidates on the
-                                        sum across scored intervals, while
-                                        reports score the morning forecast
-                                        chosen before delivery.
+                                        When multiple eligible live forecasts
+                                        qualify (made before delivery-day first
+                                        daylight, and strictly before D-1 15:30
+                                        when paired with an official Turkish
+                                        schedule), automatic Comparison can
+                                        choose the one with the smallest
+                                        absolute error against measured output
+                                        on common scored intervals. That choice
+                                        happens after production is known. For
+                                        example, in our home-page 13:00 demo,
+                                        6.9 MWh forecast against 2.1 MWh output
+                                        misses by 4.8 MWh; the screen ranks
+                                        candidates on the sum across scored
+                                        intervals, while reports score the
+                                        single forecast fixed before delivery.
                                     </li>
                                     <li>
                                         <strong>

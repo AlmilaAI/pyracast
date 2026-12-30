@@ -2799,6 +2799,13 @@ test("home page keeps bar/legend color parity, requirements heading gap, compact
             await page.goto(path);
             await page.evaluate(() => document.fonts.ready);
 
+            // Capture initial scrollHeight at scrollY === 0 before any scroll reveals off-screen sections.
+            const initial = await page.evaluate(() => ({
+                scrollY: window.scrollY,
+                height: document.documentElement.scrollHeight,
+            }));
+            expect(initial.scrollY).toBe(0);
+
             // Header account CTA without a selected plant opens sign-up cleanly.
             const headerCta = page
                 .locator("header")
@@ -2878,17 +2885,32 @@ test("home page keeps bar/legend color parity, requirements heading gap, compact
                 ).toBeLessThanOrEqual(1);
             }
 
-            // Zero scroll-height jump when scrolling down (no oversized content-visibility reserve).
-            const heightBefore = await page.evaluate(
-                () => document.documentElement.scrollHeight,
-            );
-            await page.evaluate(() =>
-                window.scrollTo(0, document.documentElement.scrollHeight),
-            );
+            // Scroll all the way down to settle every section and confirm scrollHeight stays within 10% (and <=2px) of pre-scroll height.
+            await page.evaluate(async () => {
+                const step = Math.max(
+                    200,
+                    Math.floor(window.innerHeight * 0.7),
+                );
+                for (
+                    let y = 0;
+                    y <= document.documentElement.scrollHeight;
+                    y += step
+                ) {
+                    window.scrollTo(0, y);
+                    await new Promise((r) => requestAnimationFrame(r));
+                }
+                window.scrollTo(0, document.documentElement.scrollHeight);
+                await new Promise((r) => requestAnimationFrame(r));
+            });
             const heightAfter = await page.evaluate(
                 () => document.documentElement.scrollHeight,
             );
-            expect(Math.abs(heightBefore - heightAfter)).toBeLessThanOrEqual(2);
+            const heightDelta = Math.abs(initial.height - heightAfter);
+            expect(
+                heightDelta,
+                `${path} @${viewport.width} pre-scroll ${initial.height} vs settled ${heightAfter}`,
+            ).toBeLessThanOrEqual(heightAfter * 0.1);
+            expect(heightDelta).toBeLessThanOrEqual(2);
         }
     }
 });

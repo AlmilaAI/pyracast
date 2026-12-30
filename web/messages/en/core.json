@@ -28,7 +28,7 @@
             "step1": "Confirm your account",
             "step2": "Add your plant",
             "step3": "Plant review and approval",
-            "step4": "First forecast opens with enough production data"
+            "step4": "Upload production data or link a market code; the first forecast opens once production and weather data are ready"
         },
         "access": "Account access",
         "signIn": "Sign in",

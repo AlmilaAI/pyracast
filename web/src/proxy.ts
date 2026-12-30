@@ -13,7 +13,7 @@ import {
     negotiatedLanguage,
     notFoundLocaleHeader,
 } from "@/i18n/request-language";
-import { tryReadBundle } from "@/lib/content/store";
+import { contentVersionHeader, tryReadBundle } from "@/lib/content/store";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
@@ -244,6 +244,8 @@ export function proxy(request: NextRequest) {
         route ? route.language : appPath ? language : turkishPath ? "tr" : "en",
     );
     headers.set(notFoundLocaleHeader, turkishPath ? "tr" : "en");
+    headers.delete(contentVersionHeader);
+    if (bundle) headers.set(contentVersionHeader, bundle.version);
     headers.set("Content-Security-Policy", policy);
     headers.set("x-nonce", nonce);
     // Missing content-backed paths match dynamic [slug] routes whose in-render notFound()

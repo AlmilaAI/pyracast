@@ -202,7 +202,7 @@ function buildFeaturedCards(
         cards.push({
             stem: "tahmin-dogruluk-kapak",
             eyebrow: "Tahmin doğruluğu",
-            title: "Tahmin doğruluğu dürüstçe nasıl ölçülür?",
+            title: "Tahmin doğruluğu nasıl ölçülür?",
             summary:
                 "Gün ışığı hatası, kesim saati ve duruşları ayırarak tahmin sağlayıcılarını kıyaslayın.",
             href: accuracy.meta.path,

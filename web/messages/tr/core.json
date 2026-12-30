@@ -28,7 +28,7 @@
             "step1": "Hesabınızı doğrulayın",
             "step2": "Santralinizi ekleyin",
             "step3": "Santral incelemesi ve onayı",
-            "step4": "Yeterli üretim verisiyle ilk tahmin açılır"
+            "step4": "Üretim verisi yükleyin veya piyasa kodunu bağlayın; üretim ve hava verileri hazır olunca ilk tahmin açılır"
         },
         "access": "Hesaba erişim",
         "signIn": "Giriş yap",

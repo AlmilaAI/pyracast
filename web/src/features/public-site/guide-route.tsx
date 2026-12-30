@@ -9,7 +9,7 @@ import { notFound } from "next/navigation";
 import { GuidePage } from "./guide-page";
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
-import { requestBundle } from "@/lib/content/request";
+import { requestPinnedBundle } from "@/lib/content/request";
 import { plantDay } from "@/lib/format/time";
 import type { RuleData } from "@/lib/market-rules";
 import {
@@ -73,8 +73,8 @@ function articleMetadata(
     };
 }
 
-function guideAt(path: string) {
-    const bundle = requestBundle();
+async function guideAt(path: string) {
+    const bundle = await requestPinnedBundle();
     const article = bundle.articles.find(
         (candidate) => candidate.meta.path === path,
     );
@@ -85,8 +85,8 @@ function guideAt(path: string) {
     };
 }
 
-export function guideMetadata(path: string): Metadata {
-    const { article, ruleData, day } = guideAt(path);
+export async function guideMetadata(path: string): Promise<Metadata> {
+    const { article, ruleData, day } = await guideAt(path);
     return article ? articleMetadata(article, ruleData, day) : {};
 }
 
@@ -96,7 +96,7 @@ export type InstrumentProps = {
     ruleData: RuleData;
 };
 
-export function GuideRoute({
+export async function GuideRoute({
     path,
     instrument: Instrument,
     frame: Frame,
@@ -109,7 +109,7 @@ export function GuideRoute({
     // Further pieces of the instrument by the section they open.
     parts?: Readonly<Record<string, ComponentType<InstrumentProps>>>;
 }) {
-    const { article, ruleData, day } = guideAt(path);
+    const { article, ruleData, day } = await guideAt(path);
     if (!article) notFound();
     const { rules } = ruleData;
     const sampleDay = Frame

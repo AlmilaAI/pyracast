@@ -46,7 +46,7 @@ function languageSwitch(
     const target: PublicLanguage = language === "en" ? "tr" : "en";
     if (currentPath === methodologyPath && hasTrMethod) {
         return {
-            href: `${turkishMethodologyPath}?language=tr`,
+            href: `${methodologyPath}?language=tr`,
             label: "Türkçe",
             target,
         };

@@ -22,13 +22,6 @@ export default async function AppLayout({
     await connection();
     return (
         <NextIntlClientProvider messages={null}>
-            <link
-                rel="preload"
-                href="/solar/dm.woff2"
-                as="font"
-                type="font/woff2"
-                crossOrigin="anonymous"
-            />
             <title>{appName}</title>
             <WorkerRegistration />
             <Suspense>
