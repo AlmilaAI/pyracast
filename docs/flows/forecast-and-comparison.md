@@ -1,62 +1,62 @@
 # Forecast and Comparison
 
-Selecting which forecast issue a day displays, projecting live outage scenarios, comparing
-forecasts against meter readings and first KGÜP plans, and exporting portfolio workbooks.
-
-## Where
-
-- `src/pyracast/plants/` — `issued_forecasts.py`, `issue_choice.py` (`past_days`),
-  `method_outlook.py`, `plan_source.py`, `intervals.py`; `performance.py`
-  (`production_comparison`), `comparison_figure.py`, `comparison_workbook.py`,
-  `plan_comparison.py`, `portfolio_workbook.py`.
-- `src/pyracast/method_forecasts/other_figure.py`, `market_clock.py` — alternative outage
-  scenarios and market-clock delta attribution.
-- `src/pyracast/metering/official_schedules.py` — official KGÜP plan reads.
-
 ## Which issue a day shows
 
-1. **Today and future:** use `live_selection` (paid live issues known at read time on the
-   current measurement basis and location, including intraday refreshes). Default resolution
-   follows `Plant.forecast_interval_minutes` (`intervals.py`), falling back from 15 to 60.
-   While [delivery is off](forecast-email.md#settings), the last visible day is the later of
-   first day off and yesterday. Under the minimum production-day floor in `method_outlook.py`,
-   forecasts label provisional everywhere.
-2. **Past days (`issue_choice.py`):** select morning candidates from D−1 until first daylight
-   covering every scored interval; only when no full-coverage candidate qualifies are intervals
-   awaiting any candidate's outage update dropped across all candidates and retried (other gaps
-   disqualify). Pick lowest absolute error (newest wins ties). Past Turkish plan days
-   (`plan_source.py`) compare hourly: live issues require **both** original slot and live issue
-   before D−1 15:30, while retrospective estimates check the slot alone (else
-   `no_forecast_before_1530`). Without a [holding forecast](retrospective-values.md), show
-   labelled estimates, else older live issues.
-3. **Overlays and scenarios:** read the latest coherent committed refresh, applying current
-   full stops, replaying compatible capacity losses (withholding uncertain intervals), and
-   zeroing daylight quarters under zero export limits. `other_figure.py` provides at most one
-   alternative ("If the outage ends", "If the outage goes on", or "Without an outage").
-   `market_clock.py` (`/forecast/market-clock/`) attributes daylight deltas between D−1 09:00
-   and latest live forecasts strictly from persisted weather, outage and export-limit metadata
-   beside market gates.
+See `src/pyracast/plants/`.
+
+1. **Live** — `live_selection` in `issued_forecasts.py` uses known paid issues for the
+   current basis and location, including intraday refreshes. `intervals.py` follows
+   `Plant.forecast_interval_minutes`, falling back from 15 to 60. When
+   [delivery stops](forecast-email.md#settings), visibility ends on the later of yesterday
+   and the first day off. Below the production-day minimum in `method_outlook.py`, label
+   forecasts provisional everywhere.
+2. **Past** — `past_days` in `issue_choice.py` considers morning issues from D−1 until
+   first daylight covering all scored intervals. If none qualify, exclude intervals
+   awaiting any candidate's outage update across all candidates and retry. Other gaps
+   disqualify. Minimize absolute error, newest wins ties. Turkish plan days compare
+   hourly. Both slot and live issue must precede D−1 15:30, estimates need only the slot
+   (`no_forecast_before_1530`). Without a [holding forecast](retrospective-values.md),
+   prefer labelled estimates over older live issues.
+3. **Outages** — apply full stops and replay compatible losses on the latest coherent
+   committed refresh. Withhold uncertain intervals. Zero export limits zero daylight
+   quarters. `src/pyracast/method_forecasts/other_figure.py` offers at most one alternative.
+
+## Today and tomorrow
+
+`src/pyracast/notifications/forecast_reference.py` selects one same-day, same-basis
+reference. From the [plan deadline](../MARKET.md#clock), filing plants prefer an active
+confirmation, then the published first KGÜP (`src/pyracast/metering/official_schedules.py`,
+collected from delivery day). Otherwise try [frozen reports](forecast-email.md#must-hold)
+from successful deliveries in reverse send order, including updates and today's column.
+Skip damaged reports and references with no comparable daylight or nonzero hour.
+Fall back to the D−1 morning version available by 09:00 Istanbul time or the first
+late morning issue. Exclude intraday rounds. Show the actual ready time and replay
+outages known then. Omit provisional comparisons.
+
+`web/src/features/forecast/forecast-changes.tsx` subtracts displayed hourly values.
+Count every nonzero difference and show the largest signed move. Market lots affect
+highlighting only. Group quarters hourly from plant-local midnight.
+Keep positive plans outside daylight. Mark omitted daylight hours missing.
+Never fill gaps from another source or infer equality from partial coverage.
+Filing plants see [standard deadlines](../MARKET.md#clock) even without a forecast.
+PYS alone announces a bid extension.
+On delivery day, show the next visible hour’s latest cutoff.
+Advance `as_of` from request start. Polls cannot reopen deadlines.
 
 ## Must hold
 
-- **Single source of comparison truth:** screens and workbooks share full-precision
-  `production_comparison` (`performance.py`) and [portfolio exports](production-values.md).
-  Stopped hours score at zero forecast; curtailed readings remove the whole hour;
-  [false zeros](full-stops.md) appear as missing; [planned stops](outage-management.md) yield
-  to valid production.
-- Members confirm first KGÜP through `filed-plan/` and can still read or retract it after
-  eligibility changes. Support has read access only. Correcting the filing time requires the
-  current revision. `filed_plan.py` preserves hourly MWh, meter identity and actor. Reconciliation
-  retries missed publication after commit. Historical reads apply withdrawals first.
-  Declarations and batch imports stay separate from official comparisons. See
-  `tests/test_filed_plan_confirmation.py`.
-- **KGÜP pairing (`plan_comparison.py`):** with an official first-KGÜP link and matching basis
-  and code, pre-filing slots pair on common daylight hours (`plan_state="paired"`), setting
-  `lower_error` on displayed rounded values and `plan_matches_forecast` when pre-filing
-  forecasts match rounded plan hours across at least the minimum count of positive plan hours.
-  Late slots score without KGÜP (`plan_state="late"`); unlinked plants show average error and
-  `forecast_error_share` (`plan_state="none"`). `day_ahead_accuracy` scores hourly misses at
-  prior-day decision gates and marks recalculations missing.
-- **Safe degradation:** damaged stored rows are logged, omitted from discovery and return 400
-  `calculation_out_of_range` on decode. Trials never write, mail or recalculate. Copy and
-  Excel exports wait during active updates unless late or unreachable.
+- Screens and [workbooks](production-values.md) share full-precision `production_comparison`
+  in `performance.py`. Stopped hours score at zero forecast. Exclude curtailed hours.
+  [False zeros](full-stops.md) are missing. Production overrides [planned stops](outage-management.md).
+- Members retain read and withdrawal access after eligibility changes. Support only reads.
+  `filed_plan.py` preserves MWh, meter and actor. Time corrections require current revision.
+  Retry missed publication reconciliation after commit. Apply historical withdrawals first.
+  Keep declarations and imports separate from official scoring.
+- [Comparison scores](comparison-scores.md) holds the hours, shares and closeness rules.
+- Log damaged rows, omit from discovery and return 400 on decode. Trials never write, mail
+  or recalculate. Copy and Excel wait during updates unless late or unreachable.
+
+## Check
+
+Run `tests/test_forecast_reference.py`, `tests/test_filed_plan_confirmation.py` and
+`web/tests/app-interact.spec.ts` for selection, withdrawal, quarters and midnight rollover.

@@ -12,8 +12,10 @@ import {
     forecastFileUpdated,
 } from "@/lib/forecast-file-metadata";
 import {
+    hasTurkishMethodologyGuide,
     methodologyPath,
     methodologyUpdated,
+    turkishMethodologyPath,
 } from "@/lib/methodology-metadata";
 import {
     timestampAlignmentPath,
@@ -30,7 +32,19 @@ import {
 export const dynamic = "force-dynamic";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-    const articles = tryReadBundle()?.articles ?? [];
+    const bundle = tryReadBundle();
+    const articles = bundle?.articles ?? [];
+    const methodAlternates = hasTurkishMethodologyGuide(bundle)
+        ? {
+              alternates: {
+                  languages: {
+                      en: `${siteOrigin}${methodologyPath}`,
+                      tr: `${siteOrigin}${turkishMethodologyPath}`,
+                      "x-default": `${siteOrigin}${methodologyPath}`,
+                  },
+              },
+          }
+        : {};
     const indexUpdated = latestGuideUpdate(
         articles,
         marketPages.guideIndex.updated,
@@ -75,6 +89,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     const guides = articles.map(({ meta }) => ({
         url: `${siteOrigin}${meta.path}`,
         lastModified: meta.updated,
+        ...(meta.path === turkishMethodologyPath ? methodAlternates : {}),
     }));
     const english = [
         {
@@ -84,6 +99,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         {
             url: `${siteOrigin}${methodologyPath}`,
             lastModified: methodologyUpdated,
+            ...methodAlternates,
         },
         {
             url: `${siteOrigin}${timestampAlignmentPath}`,

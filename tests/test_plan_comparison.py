@@ -317,6 +317,8 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
         "forecast_error_total_mwh",
         "forecast_error_average_mwh",
         "forecast_error_share",
+        "plan_error_share",
+        "score_intervals",
         "plan_error_total_mwh",
         "plan_error_average_mwh",
         "lower_error",
@@ -356,6 +358,10 @@ def test_automatic_kgup_pairs_pre_1530_forecasts_and_excludes_after_1530(
     assert parse_datetime(paired_days[-1]["forecast_slot_at"]) == afternoon_m2
     assert late_only_day["plan_state"] == "missing"
     assert late_only_day["forecast_slot_at"] is None
+    assert late_only_day["forecast_error_share"] is None
+    assert late_only_day["plan_error_share"] == 0.955
+    assert late_only_day["score_intervals"] == 11
+    assert not any(hour["scored"] for hour in late_only_day["hours"])
     assert late_only_day["reason"] == "no_forecast_before_1530"
     assert answer["plan_state"] == "paired"
     assert answer["compared_days"] == 4
@@ -395,6 +401,8 @@ def test_automatic_kgup_keeps_daylight_rows_and_respects_fixed_forecast_times(
 
     at_late = read.read("performance", forecast_time="16:00")
     assert at_late["plan_state"] == "late"
+    assert at_late["plan_error_share"] is None
+    assert at_late["forecast_error_share"] == 0.222
     assert at_late["days"][0]["plan_state"] == "late"
     assert all(h["planned_energy_mwh"] is None for h in at_late["days"][0]["hours"])
 
@@ -426,6 +434,8 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
     assert answer["days"][0]["plan_state"] == expected_plan_state
     assert answer["days"][0]["plan_error_total_mwh"] is None
     assert answer["days"][0]["compared_intervals"] > 0
+    assert answer["forecast_error_share"] == 0.375
+    assert answer["plan_error_share"] is None
 
     response = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
     assert response.status_code == 200
@@ -434,6 +444,15 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
         assert wb.sheetnames == ["Days", "Hours", "About"]
         headers = [str(cell.value or "") for cell in wb["Hours"][1]]
         assert ("KGÜP (MWh)" in headers) is expect_kgup_column
+        labels, row = wb["Days"].values
+        assert row[labels.index("Pyracast Error / production (%)")] == 37.5
+        plan_share = "KGÜP Error / production (%)"
+        facts = {str(label): value for label, value in wb["About"].values}
+        assert (plan_share in labels) is expect_kgup_column
+        assert (f"First {plan_share}" in facts) is expect_kgup_column
+        if expect_kgup_column:
+            assert row[labels.index(plan_share)] is None
+            assert facts[f"First {plan_share}"] is None
     finally:
         wb.close()
 
@@ -779,10 +798,14 @@ def test_plan_matching_compared_forecast_at_plan_decimals_suppresses_highlights(
         "performance", start_date=local_day(-1).isoformat(), end_date=local_day(-1).isoformat()
     )
     assert answer["plan_state"] == "paired"
-    assert answer["forecast_error_share"] is None
+    assert answer["forecast_error_share"] is not None
+    assert answer["plan_error_share"] is not None
     assert answer["lower_error"] is None
     [day] = answer["days"]
-    assert day["forecast_error_share"] is None
+    assert day["forecast_error_share"] == answer["forecast_error_share"]
+    assert day["plan_error_share"] == answer["plan_error_share"]
+    if forecast_by_hour[10] == 10.4:
+        assert (day["forecast_error_share"], day["plan_error_share"]) == (0.35, 0.36)
     assert day["plan_matches_forecast"] == {"kind": "compared", "forecast_time": None}
     assert day["lower_error"] is None
     assert all(hour["lower_error"] is None for hour in day["hours"])
@@ -928,7 +951,8 @@ def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_
     )
     day_no_plan, day_paired = answer["days"]
     assert answer["plan_state"] == "paired"
-    assert answer["forecast_error_share"] is None
+    assert answer["forecast_error_share"] == 0.067
+    assert answer["plan_error_share"] == 0.267
     assert day_no_plan["plan_state"] == "none"
     assert day_no_plan["plan_matches_forecast"] is None
     assert day_no_plan["forecast_error_share"] == pytest.approx(0.2)

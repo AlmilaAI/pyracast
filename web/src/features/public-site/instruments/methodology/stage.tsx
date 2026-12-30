@@ -445,8 +445,8 @@ export function MethodologyStage() {
                         <p>
                             Scrub from D-1 published weather runs through market
                             gate closure and across delivery day D. Watch the
-                            forecast lock permanently at cutoff while metered
-                            generation unfolds hour by hour.
+                            cutoff forecast lock while metered generation
+                            unfolds hour by hour.
                         </p>
                     </div>
                     <p

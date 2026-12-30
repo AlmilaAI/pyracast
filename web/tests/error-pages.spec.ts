@@ -430,3 +430,92 @@ test("an unmatched app address leads back to the app without choosing a language
     ).toBeVisible();
     expect(languages).toEqual([]);
 });
+
+test("Turkish 404 paths render Turkish-first real 404s without script even under an English preference, and reject spoofed scope headers", async ({
+    browser,
+    baseURL,
+    request,
+}) => {
+    for (const missingPath of [
+        "/tr/olmayan-sayfa/",
+        "/tr/rehber/olmayan-rehber/",
+    ]) {
+        const raw = await request.get(missingPath, {
+            headers: {
+                "Accept-Language": "en-US,en;q=0.9",
+                Cookie: "pyracast_language=en",
+            },
+            maxRedirects: 0,
+        });
+        expect(raw.status(), missingPath).toBe(404);
+        expect(raw.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+        const html = await raw.text();
+        expect(html).toContain('<html lang="tr"');
+        expect(html).toContain("<title>Sayfa bulunamadı | Pyracast</title>");
+        expect(html).not.toContain("/solar/motion.css");
+
+        const context = await browser.newContext({
+            baseURL,
+            javaScriptEnabled: false,
+            locale: "en-US",
+        });
+        await context.addCookies([
+            { name: "pyracast_language", value: "en", url: baseURL! },
+        ]);
+        try {
+            const page = await context.newPage();
+            const response = await page.goto(missingPath);
+            expect(response?.status()).toBe(404);
+            await expect(page).toHaveTitle("Sayfa bulunamadı | Pyracast");
+            await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+            await expect(page.locator('main header[lang="tr"] h1')).toHaveText(
+                "Sayfa bulunamadı",
+            );
+            await expect(page.locator('main section[lang="en"] h2')).toHaveText(
+                "Page not found",
+            );
+            const trLinks = page.locator('main header[lang="tr"] a');
+            await expect(trLinks).toHaveText([
+                "Ana sayfaya git",
+                "Hesaplayıcılar",
+                "Rehberler",
+            ]);
+            await expect(trLinks.nth(0)).toHaveAttribute("href", "/tr/");
+            await expect(trLinks.nth(1)).toHaveAttribute(
+                "href",
+                "/tr/hesapla/",
+            );
+            await expect(trLinks.nth(2)).toHaveAttribute("href", "/tr/rehber/");
+            await expect(
+                page
+                    .getByRole("banner")
+                    .getByRole("link", { name: "Hesaplayıcılar", exact: true }),
+            ).toBeVisible();
+            await trLinks.nth(0).click();
+            await expect(page).toHaveURL("/tr/");
+            await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+        } finally {
+            await context.close();
+        }
+    }
+
+    // Spoofing the internal header on an English 404 cannot flip it to Turkish-first.
+    const spoofed = await request.get("/typo/", {
+        headers: {
+            "Accept-Language": "en-US,en;q=0.9",
+            "x-pyracast-not-found-locale": "tr",
+        },
+        maxRedirects: 0,
+    });
+    expect(spoofed.status()).toBe(404);
+    const spoofedHtml = await spoofed.text();
+    expect(spoofedHtml).toContain("<title>Page not found | Pyracast</title>");
+    expect(spoofedHtml).toContain("<h1>Page not found</h1>");
+
+    // Valid Turkish homepage still serves 200.
+    const validTr = await request.get("/tr/", {
+        headers: { Cookie: "pyracast_language=en" },
+        maxRedirects: 0,
+    });
+    expect(validTr.status()).toBe(200);
+});

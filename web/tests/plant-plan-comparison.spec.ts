@@ -31,6 +31,8 @@ const scoredPlanDay = {
     compared_intervals: 5,
     forecast_error_total_mwh: 7.0,
     forecast_error_average_mwh: 1.4,
+    forecast_error_share: 0.13,
+    plan_error_share: 0.236,
     plan_error_total_mwh: 12.77,
     plan_error_average_mwh: 2.55,
     lower_error: "forecast" as const,
@@ -70,9 +72,7 @@ async function checkWidths(
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
     const errorTitle = tr ? "Saatlik hata (MWh)" : "Hourly error (MWh)";
-    const daysTitle = tr
-        ? "Ortalama saatlik hata (MWh)"
-        : "Average hourly error (MWh)";
+    const daysTitle = tr ? "Hata / üretim" : "Error / production";
     const hoursTitle = tr ? "Saatler (MWh)" : "Hours (MWh)";
     const smallNumbersNote = tr
         ? "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın."
@@ -91,6 +91,8 @@ for (const language of ["en", "tr"] as const) {
             provisional_production: "none" as const,
             forecast_error_total_mwh: 9.0,
             forecast_error_average_mwh: 1.8,
+            forecast_error_share: 0.167,
+            plan_error_share: 0.111,
             plan_error_total_mwh: 6.0,
             plan_error_average_mwh: 1.2,
             lower_error: "plan" as const,
@@ -116,6 +118,8 @@ for (const language of ["en", "tr"] as const) {
                 all_provisional: false,
                 forecast_error_total_mwh: 16.0,
                 forecast_error_average_mwh: 1.6,
+                forecast_error_share: 0.148,
+                plan_error_share: 0.174,
                 plan_error_total_mwh: 18.77,
                 plan_error_average_mwh: 1.88,
                 lower_error: "forecast" as const,
@@ -131,7 +135,7 @@ for (const language of ["en", "tr"] as const) {
             requests.every((q) => !q.has("plan_mode") && !q.has("plan_source")),
         ).toBe(true);
 
-        // Range error card: empty corner cell, Total/Average columns, Pyracast highlighted.
+        // Range error card: empty corner cell, Total and share columns, Pyracast highlighted.
         const rangeCard = page.locator(
             ".comparison-range-overview .comparison-error-card",
         );
@@ -142,7 +146,7 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(rangeCard.locator("thead td")).toHaveText([""]);
         await expect(rangeCard.locator("thead th")).toHaveText(
-            tr ? ["Toplam", "Ortalama"] : ["Total", "Average"],
+            tr ? ["Toplam", daysTitle] : ["Total", daysTitle],
         );
         await expect(rangeCard.locator("tbody tr").nth(0)).toHaveClass(
             /comparison-lower-error/,
@@ -152,22 +156,22 @@ for (const language of ["en", "tr"] as const) {
         ).toContainText(lowerError);
         await expect(
             rangeCard.locator("tbody tr").nth(0).locator("td"),
-        ).toHaveText(tr ? ["16,00", "1,60"] : ["16.00", "1.60"]);
+        ).toHaveText(tr ? ["16,00", "%14,8"] : ["16.00", "14.8%"]);
         await expect(rangeCard.locator("tbody tr").nth(1)).not.toHaveClass(
             /comparison-lower-error/,
         );
         await expect(
             rangeCard.locator("tbody tr").nth(1).locator("td"),
-        ).toHaveText(tr ? ["18,77", "1,88"] : ["18.77", "1.88"]);
+        ).toHaveText(tr ? ["18,77", "%17,4"] : ["18.77", "17.4%"]);
 
         // Range coverage line.
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "2 gün · 10 saat · 3 Aralık 2026 tarihinden beri üretim geçici"
-                : "2 days · 10 hours · production provisional since 3 Dec 2026",
+                ? "Ortak saatler · 2 gün · 10 saat · 3 Aralık 2026 tarihinden beri üretim geçici"
+                : "Common hours · 2 days · 10 hours · production provisional since 3 Dec 2026",
         );
 
-        // Days table: the averages of the card; day 1 bolds Pyracast, day 2 bolds KGÜP; desktop omits phone nav controls.
+        // Days table: the shares of the card; day 1 bolds Pyracast, day 2 bolds KGÜP; desktop omits phone nav controls.
         await expect(
             page.getByRole("heading", { name: daysTitle, exact: true }),
         ).toBeVisible();
@@ -184,13 +188,13 @@ for (const language of ["en", "tr"] as const) {
         const listRows = list.locator("tbody tr");
         await expect(
             listRows.nth(0).locator("td").nth(0).locator("strong"),
-        ).toContainText(tr ? "1,40" : "1.40");
+        ).toContainText(tr ? "%13,0" : "13.0%");
         await expect(
             listRows.nth(0).locator("td").nth(1).locator("strong"),
         ).toHaveCount(0);
         await expect(
             listRows.nth(1).locator("td").nth(1).locator("strong"),
-        ).toContainText(tr ? "1,20" : "1.20");
+        ).toContainText(tr ? "%11,1" : "11.1%");
         await expect(
             listRows.nth(1).locator("td").nth(0).locator("strong"),
         ).toHaveCount(0);
@@ -389,6 +393,8 @@ for (const language of ["en", "tr"] as const) {
                         compared_intervals: tied ? 1 : 2,
                         forecast_error_total_mwh: tied ? 10.004 : 0.009,
                         forecast_error_average_mwh: tied ? 10.004 : 0.0045,
+                        forecast_error_share: tied ? 1 : 0.001,
+                        plan_error_share: tied ? 1 : 0.001,
                         plan_error_total_mwh: tied ? 9.996 : 0.011,
                         plan_error_average_mwh: tied ? 9.996 : 0.0055,
                         lower_error: tied ? null : ("forecast" as const),
@@ -409,10 +415,10 @@ for (const language of ["en", "tr"] as const) {
             const card = page.locator(".comparison-error-card");
             await expect(
                 card.locator("tbody tr").nth(0).locator("td"),
-            ).toHaveText(tr ? ["10,00", "10,00"] : ["10.00", "10.00"]);
+            ).toHaveText(tr ? ["10,00", "%100,0"] : ["10.00", "100.0%"]);
             await expect(
                 card.locator("tbody tr").nth(1).locator("td"),
-            ).toHaveText(tr ? ["10,00", "10,00"] : ["10.00", "10.00"]);
+            ).toHaveText(tr ? ["10,00", "%100,0"] : ["10.00", "100.0%"]);
             await expect(page.locator(".comparison-lower-error")).toHaveCount(
                 0,
             );
@@ -427,22 +433,16 @@ for (const language of ["en", "tr"] as const) {
             expect(await accessibilityViolations(page)).toEqual([]);
         }
 
-        // Two-column tie-breaker: totals both display 0.01, averages display 0.00 vs 0.01 -> forecast marked.
+        // The displayed totals and shares tie even though the average broke the tie.
         tieMode = "average-break";
         await page.reload();
         const card = page.locator(".comparison-error-card");
-        await expect(card.locator("tbody tr").nth(0)).toHaveClass(
-            /comparison-lower-error/,
+        await expect(card.locator("tbody tr td")).toHaveText(
+            tr
+                ? ["0,01", "%0,1", "0,01", "%0,1"]
+                : ["0.01", "0.1%", "0.01", "0.1%"],
         );
-        await expect(card.locator("tbody tr").nth(0).locator("td")).toHaveText(
-            tr ? ["0,01", "0,00"] : ["0.01", "0.00"],
-        );
-        await expect(card.locator("tbody tr").nth(1).locator("td")).toHaveText(
-            tr ? ["0,01", "0,01"] : ["0.01", "0.01"],
-        );
-        await expect(
-            card.locator("tbody tr").nth(0).locator("th .sr-only"),
-        ).toContainText(lowerError);
+        await expect(card.locator(".comparison-lower-error")).toHaveCount(0);
     });
 
     test(`missing KGÜP day shows dashes without hiding its forecast error and all-provisional marks coverage once in ${language}`, async ({
@@ -452,6 +452,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: previousDate,
             plan_state: "missing" as const,
+            plan_error_share: null,
             plan_error_total_mwh: null,
             plan_error_average_mwh: null,
             lower_error: null,
@@ -473,6 +474,8 @@ for (const language of ["en", "tr"] as const) {
             all_provisional: true,
             forecast_error_total_mwh: 7.0,
             forecast_error_average_mwh: 1.4,
+            forecast_error_share: 0.13,
+            plan_error_share: 0.236,
             plan_error_total_mwh: 12.77,
             plan_error_average_mwh: 2.55,
             lower_error: "forecast" as const,
@@ -485,8 +488,8 @@ for (const language of ["en", "tr"] as const) {
         // Coverage line includes partial days + Provisional suffix, and list omits redundant row tags.
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "2 günden 1 gün · 5 saat · Geçici üretim"
-                : "1 of 2 days · 5 hours · Provisional production",
+                ? "Ortak saatler · 2 günden 1 gün · 5 saat · Geçici üretim"
+                : "Common hours · 1 of 2 days · 5 hours · Provisional production",
         );
         await expect(
             page
@@ -499,7 +502,7 @@ for (const language of ["en", "tr"] as const) {
             .locator(".comparison-list-table tbody tr")
             .nth(1);
         await expect(missingRow.locator("td").nth(0)).toHaveText(
-            tr ? "1,40" : "1.40",
+            tr ? "%13,0" : "13.0%",
         );
         await expect(missingRow.locator("td").nth(1)).toContainText("—");
         await missingRow.getByRole("button").click();
@@ -520,6 +523,9 @@ for (const language of ["en", "tr"] as const) {
     }) => {
         const noBefore1530 = {
             ...missingPerformanceDay(date, "no_forecast_before_1530"),
+            score_intervals: 1,
+            plan_error_share: 0.227,
+            plan_error_total_mwh: 2.27,
             plan_state: "missing" as const,
             hours: [
                 comparisonHour(date, 12, null, 10.0, {
@@ -552,7 +558,10 @@ for (const language of ["en", "tr"] as const) {
                 { exact: true },
             ),
         ).toBeVisible();
-        await expect(page.locator(".comparison-error-card")).toHaveCount(0);
+        const errors = page.locator(".comparison-error-card tbody td");
+        await expect(errors).toHaveText(
+            tr ? [/—/, /—/, "2,27", "%22,7"] : [/—/, /—/, "2.27", "22.7%"],
+        );
         const cells = page
             .locator(".comparison-hours tbody tr")
             .first()
@@ -562,7 +571,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(cells.nth(2)).toHaveText(tr ? "12,270" : "12.270");
     });
 
-    test(`plan matching compared or other forecast shows note, shared day card row, and day-list badge in ${language}`, async ({
+    test(`plan matches retain both scores and a day-list badge in ${language}`, async ({
         page,
     }) => {
         const sameComparedDay = {
@@ -570,6 +579,8 @@ for (const language of ["en", "tr"] as const) {
             date,
             provisional_production: "none" as const,
             compared_intervals: 4,
+            forecast_error_share: 0.155,
+            plan_error_share: 0.154,
             forecast_error_total_mwh: 8.04,
             forecast_error_average_mwh: 2.01,
             plan_error_total_mwh: 8.0,
@@ -642,7 +653,8 @@ for (const language of ["en", "tr"] as const) {
             all_provisional: false,
             forecast_error_total_mwh: 12.04,
             forecast_error_average_mwh: 1.51,
-            forecast_error_share: null,
+            forecast_error_share: 0.116,
+            plan_error_share: 0.154,
             plan_error_total_mwh: 16.0,
             plan_error_average_mwh: 2.0,
             lower_error: "forecast" as const,
@@ -652,34 +664,48 @@ for (const language of ["en", "tr"] as const) {
         await page.setViewportSize({ width: 1280, height: 844 });
         await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
 
-        // Range card stays standard two-row card with no percentage and no added count.
         const rangeCard = page.locator(
             ".comparison-range-overview .comparison-error-card",
         );
         await expect(rangeCard.locator("tbody tr")).toHaveCount(2);
-        await expect(
-            page.locator(".comparison-range-overview"),
-        ).not.toContainText("%");
+        await expect(rangeCard.locator("tbody tr td:last-child")).toHaveText(
+            tr ? ["%11,6", "%15,4"] : ["11.6%", "15.4%"],
+        );
+        await expect(page.locator(".comparison-range-overview")).toContainText(
+            tr
+                ? "KGÜP hassasiyetine yuvarlanan Pyracast tahmini 2 günün 1 gününde planla eşleşiyor."
+                : "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP on 1 of 2 days.",
+        );
 
-        // Both days carry muted Same/Aynı under their dates in the day list.
-        const sameWord = tr ? "Aynı" : "Same";
+        const matchLabel = tr
+            ? "KGÜP hassasiyetine yuvarlanınca eşleşiyor"
+            : "Match after rounding to KGÜP precision";
         const listRows = page.locator(".comparison-list-table tbody tr");
-        await expect(listRows.nth(0).locator("th .fine")).toHaveText(sameWord);
-        await expect(listRows.nth(1).locator("th .fine")).toHaveText(sameWord);
-        // Compared-match day has no bold highlight in list, day card or hourly table.
+        await expect(listRows.nth(0).locator("th .fine")).toHaveText(
+            matchLabel,
+        );
+        await expect(listRows.nth(1).locator("th .fine")).toHaveText(
+            matchLabel,
+        );
+        await expect(listRows.nth(0).locator("td")).toHaveText(
+            tr ? ["%15,5", "%15,4"] : ["15.5%", "15.4%"],
+        );
         await expect(listRows.nth(0).locator("strong")).toHaveCount(0);
         const dayCard = page.locator(".comparison-day .comparison-error-card");
-        await expect(dayCard.locator("tbody tr")).toHaveCount(1);
-        await expect(dayCard.locator("tbody tr th")).toHaveText(
-            tr ? "Pyracast ve ilk KGÜP" : "Pyracast and first KGÜP",
+        await expect(dayCard.locator("tbody tr th")).toHaveText([
+            "Pyracast",
+            tr ? "İlk KGÜP" : "First KGÜP",
+        ]);
+        await expect(dayCard.locator("tbody tr td:last-child")).toHaveText(
+            tr ? ["%15,5", "%15,4"] : ["15.5%", "15.4%"],
         );
         await expect(
             page.locator(".comparison-day .comparison-lower-error"),
         ).toHaveCount(0);
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP, karşılaştırılan 4 saatin tümünde Pyracast tahminiyle aynı."
-                : "The plan is the same as the Pyracast forecast in all 4 compared hours.",
+                ? "KGÜP hassasiyetine yuvarlanan Pyracast tahmini karşılaştırılan 4 saatin tamamında planla eşleşiyor."
+                : "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP in all 4 compared hours.",
         );
         await expect(page.locator(".comparison-hours strong")).toHaveCount(0);
 
@@ -691,8 +717,8 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP, karşılaştırılan 4 saatin tümünde 09:50 tahminimizle aynı."
-                : "The plan is the same as our 09:50 forecast in all 4 compared hours.",
+                ? "KGÜP hassasiyetine yuvarlanan 09:50 tahminimiz karşılaştırılan 4 saatin tamamında planla eşleşiyor."
+                : "Rounded to the precision of the filed plan, our 09:50 forecast matches KGÜP in all 4 compared hours.",
         );
         await expect(
             page
@@ -770,14 +796,14 @@ test("visibility refresh updates error figures and lower-error highlight cleanly
     ).toHaveText("5.00");
 });
 
-test("the days table marks the smaller shown average and neither when both show equal", async ({
+test("the days table marks the lower error share and neither when both show equal", async ({
     page,
 }) => {
     const day = (on: string, forecast: number, plan: number) => ({
         ...scoredPlanDay,
         date: on,
-        forecast_error_average_mwh: forecast,
-        plan_error_average_mwh: plan,
+        forecast_error_share: forecast,
+        plan_error_share: plan,
         lower_error: "plan" as const,
         hours: [comparisonHour(on, 10, 18.0, 15.0, { planned: 19.0 })],
     });
@@ -788,17 +814,17 @@ test("the days table marks the smaller shown average and neither when both show 
         requested_days: 2,
         compared_days: 2,
         plan_state: "paired" as const,
-        days: [day(previousDate, 1.404, 1.394), day(date, 1.404, 1.396)],
+        days: [day(previousDate, 0.14, 0.139), day(date, 0.14, 0.14)],
     }));
     await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
     const rows = page.locator(".comparison-list-table tbody tr");
-    await expect(rows.nth(0).locator("td")).toHaveText(["1.40", "1.40"]);
+    await expect(rows.nth(0).locator("td")).toHaveText(["14.0%", "14.0%"]);
     await expect(rows.nth(0).locator("strong")).toHaveCount(0);
     await expect(rows.nth(1).locator("td")).toHaveText([
-        "1.40",
-        "1.39 lower error",
+        "14.0%",
+        "13.9% lower error",
     ]);
     await expect(rows.nth(1).locator("strong")).toHaveCount(1);
 });
@@ -835,3 +861,126 @@ test("each step between days counts while the last one is still being shown", as
     await expect(shownDay).toHaveAttribute("datetime", date);
     await expect(page).toHaveURL(new RegExp(`day=${date}`));
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`partial calendar months keep their own paired and plan-only coverage in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const first = "2025-12-31";
+        const last = "2026-01-01";
+        const paired = {
+            ...scoredPlanDay,
+            date: last,
+            provisional_production: "none" as const,
+            forecast_slot_at: "2025-12-31T06:50:00Z",
+            compared_intervals: 2,
+            score_intervals: 2,
+            forecast_error_total_mwh: 4,
+            plan_error_total_mwh: 2,
+            forecast_error_share: 0.4,
+            plan_error_share: 0.2,
+            lower_error: "plan" as const,
+            hours: [
+                comparisonHour(last, 10, 4, 2, { planned: 1 }),
+                comparisonHour(last, 11, 6, 8, { planned: 9 }),
+            ],
+        };
+        const plan = {
+            ...missingPerformanceDay(first, "forecast_not_available"),
+            plan_state: "missing" as const,
+            score_intervals: 1,
+            plan_error_total_mwh: 1,
+            plan_error_share: 0.125,
+            hours: [
+                comparisonHour(first, 11, null, 8, {
+                    planned: 9,
+                    scored: false,
+                }),
+            ],
+        };
+        const shared = {
+            forecast_error_share: 0.4,
+            plan_error_share: 0.2,
+            plan_state: "paired" as const,
+            lower_error: "plan" as const,
+            compared_intervals: 2,
+            compared_days: 1,
+        };
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            ...shared,
+            start_date: first,
+            end_date: last,
+            requested_days: 2,
+            daylight_intervals: 3,
+            forecast_error_total_mwh: 4,
+            plan_error_total_mwh: 2,
+            months: [
+                {
+                    start_date: first,
+                    end_date: first,
+                    requested_days: 1,
+                    compared_days: 1,
+                    daylight_intervals: 1,
+                    compared_intervals: 1,
+                    forecast_error_share: null,
+                    plan_error_share: 0.125,
+                    plan_state: "missing",
+                    lower_error: null,
+                },
+                {
+                    ...shared,
+                    start_date: last,
+                    end_date: last,
+                    requested_days: 1,
+                    daylight_intervals: 2,
+                },
+            ],
+            days: [plan, paired],
+        }));
+        for (const width of [390, 1440]) {
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(`${comparison}&start=${first}&end=${last}`);
+            const months = page.locator(".comparison-months tbody tr");
+            await expect(months.first().getByRole("rowheader")).toContainText(
+                "2025",
+            );
+            await expect(months.first().getByRole("cell")).toHaveText([
+                /—/,
+                tr ? "%12,5" : "12.5%",
+            ]);
+            await expect(months.last().getByRole("rowheader")).toContainText(
+                "2026",
+            );
+            await expect(months.last().locator(".fine")).toHaveText(
+                tr
+                    ? "Ortak saatler · 1 gün · 2 saat"
+                    : "Common hours · 1 day · 2 hours",
+            );
+            await expect(months.last().locator("strong")).toContainText(
+                tr ? "%20,0" : "20.0%",
+            );
+            await expect(
+                page.locator(
+                    ".comparison-range-overview .comparison-error-card tbody td:last-child",
+                ),
+            ).toHaveText(tr ? ["%40,0", "%20,0"] : ["40.0%", "20.0%"]);
+            const list = page.locator(".comparison-list-table tbody tr");
+            await expect(list.last().getByRole("cell")).toHaveText([
+                /—/,
+                tr ? "%12,5" : "12.5%",
+            ]);
+            await checkWidths(page, [width]);
+            await list.last().getByRole("button").click();
+            const detail = page.locator(
+                ".comparison-day .comparison-error-card",
+            );
+            await expect(detail.locator("tbody td:last-child")).toHaveText([
+                /—/,
+                tr ? "%12,5" : "12.5%",
+            ]);
+            await checkWidths(page, [width]);
+        }
+    });
+}

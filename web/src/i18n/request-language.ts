@@ -4,6 +4,7 @@ import { isLanguage, type Language } from "./language";
 export const defaultLanguage: Language = "en";
 export const languageCookie = "pyracast_language";
 export const languageHeader = "x-pyracast-language";
+export const notFoundLocaleHeader = "x-pyracast-not-found-locale";
 // Counts characters of the header as received, which Fetch gives as one character per octet.
 const longestAcceptLanguage = 8192;
 const ows = " \t";

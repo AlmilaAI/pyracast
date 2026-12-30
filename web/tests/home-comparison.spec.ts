@@ -81,7 +81,7 @@ async function assertMarkersClearCurvesAndCard(page: Page) {
     expect(overlaps).toEqual([]);
 }
 
-test("cloudy default opens unselected with 10 MW label, 15-hour step curves, MWh axis, and visible focused handle", async ({
+test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh axis, and visible focused handle", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -102,7 +102,13 @@ test("cloudy default opens unselected with 10 MW label, 15-hour step curves, MWh
         section.getByRole("button", { name: "Bulutlu gün", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    await expect(section.locator("dl")).toHaveCount(0);
+    await expect(section.locator("section > div > strong")).toHaveText(
+        "13:00–14:00",
+    );
+    await expect(readingRow(page, "Tahmin")).toHaveText("6,9 MWh");
+    await expect(readingRow(page, "Gerçek üretim")).toHaveText("2,1 MWh");
+    await expect(readingRow(page, "İlk KGÜP")).toHaveText("7,4 MWh");
+    await expect(section.locator("figure u")).toHaveCount(1);
     await expect(
         section.locator("figure > p", {
             hasText: "Saatleri görmek için sürükleyin",
@@ -166,9 +172,10 @@ test("cloudy default opens unselected with 10 MW label, 15-hour step curves, MWh
 
     const slider = section.getByRole("slider", { name: "Karşılaştırma saati" });
     await expect(slider).toHaveCSS("opacity", "1");
+    await expect(slider).toHaveValue("8");
     await expect(slider).toHaveAttribute(
         "aria-valuetext",
-        "Saatleri görmek için sürükleyin",
+        "13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh, İlk KGÜP 7,4 MWh",
     );
     const sliderRect = (await slider.boundingBox())!;
     expect(sliderRect.height).toBeGreaterThanOrEqual(44);
@@ -176,6 +183,8 @@ test("cloudy default opens unselected with 10 MW label, 15-hour step curves, MWh
     // Keyboard focus must preserve native slider appearance (not appearance: none)
     // and selected hour band must paint behind SVG curves.
     await slider.focus();
+    await slider.press("ArrowLeft");
+    await expect(slider).toHaveValue("7");
     await slider.press("ArrowRight");
     await expect(slider).toHaveValue("8");
     const focusCheck = await slider.evaluate((el) => ({
@@ -255,9 +264,6 @@ test("outage tab proves 14:10 entry market rules and draws non-overlapping befor
     await expect(
         section.getByText("Girişten önceki tahmin", { exact: true }),
     ).toBeVisible();
-    await expect(
-        section.getByText("Girişten sonraki tahmin", { exact: true }),
-    ).toBeVisible();
     for (const marker of [
         "Arıza 13:00",
         "Giriş 14:10",
@@ -295,8 +301,6 @@ test("outage tab proves 14:10 entry market rules and draws non-overlapping befor
     await assertMarkersClearCurvesAndCard(page);
 
     const slider = section.getByRole("slider", { name: "Karşılaştırma saati" });
-    await slider.focus();
-    await slider.press("ArrowRight");
     await expect(slider).toHaveValue("8");
     await expect(section.locator("section > div > strong")).toHaveText(
         "13:00–14:00",
@@ -310,6 +314,7 @@ test("outage tab proves 14:10 entry market rules and draws non-overlapping befor
         section.locator("dl dt", { hasText: "Girişten sonraki tahmin" }),
     ).toHaveCount(0);
 
+    await slider.focus();
     await slider.press("ArrowRight");
     await expect(slider).toHaveValue("9");
     await expect(section.locator("section > div > strong")).toHaveText(
@@ -441,7 +446,7 @@ test("English comparison renders cutoff rule, methodology link, genuine pointer 
     ).toBe(countBefore);
 });
 
-test("scripting disabled hides interactive tabs, slider, and drag hint while keeping chart and legend visible", async ({
+test("scripting disabled hides interactive tabs, slider, and drag hint while keeping chart and 13:00 hourly readings visible", async ({
     browser,
 }) => {
     const context = await browser.newContext({
@@ -462,9 +467,13 @@ test("scripting disabled hides interactive tabs, slider, and drag hint while kee
                 exact: true,
             }),
         ).toBeHidden();
-        await expect(
-            section.getByText("Gerçek üretim", { exact: true }),
-        ).toBeVisible();
+        await expect(section.locator("figure u")).toBeVisible();
+        await expect(section.locator("section > div > strong")).toHaveText(
+            "13:00–14:00",
+        );
+        await expect(readingRow(page, "Tahmin")).toHaveText("6,9 MWh");
+        await expect(readingRow(page, "Gerçek üretim")).toHaveText("2,1 MWh");
+        await expect(readingRow(page, "İlk KGÜP")).toHaveText("7,4 MWh");
     } finally {
         await context.close();
     }

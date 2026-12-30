@@ -23,9 +23,9 @@ export const plantFinderCopy: Readonly<
         notListed: "Listede yok mu? Hesap açın",
         approvedNote:
             "Santraliniz onaylanınca geçmiş günler için tahminimizi, gerçek üretiminizi ve varsa ilk KGÜP’ünüzü saat saat karşılaştırabilirsiniz.",
-        showHistory: "Geçmiş günlerimi göster",
+        showHistory: "Hesap açın",
         trialNote: "Ücretsiz deneme, taahhüt yok.",
-        startTrial: "Ücretsiz deneyin",
+        startTrial: "Hesap açın",
     },
     en: {
         label: "Find your plant in Türkiye",
@@ -35,8 +35,8 @@ export const plantFinderCopy: Readonly<
         notListed: "Not listed? Create an account",
         approvedNote:
             "Once your plant is approved, compare forecasts, actual output and your first filed schedule, where available, hour by hour.",
-        showHistory: "See my plant’s history",
+        showHistory: "Create an account",
         trialNote: "Free trial, no commitment.",
-        startTrial: "Start free trial",
+        startTrial: "Create an account",
     },
 };

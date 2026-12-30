@@ -475,6 +475,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim (MWh)",
                 "Pyracast saatlik hata, toplam (MWh)",
                 "KGÜP saatlik hata, toplam (MWh)",
+                "Pyracast Hata / üretim (%)",
+                "KGÜP Hata / üretim (%)",
                 "Geçici",
                 "Durum",
             )
@@ -499,6 +501,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "KGÜP hourly error, total (MWh)",
+                "Pyracast Error / production (%)",
+                "KGÜP Error / production (%)",
                 "Provisional",
                 "Status",
             )
@@ -531,6 +535,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
             meter_hour_mwh,
             1,
             2,
+            100,
+            200,
             None,
             None,
         )
@@ -1251,7 +1257,12 @@ def test_a_quarter_hour_plant_copies_its_plan_from_the_hours_of_the_forecast(
     assert answer["forecast_error_total_mwh"] < answer["plan_error_total_mwh"]
     assert answer["lower_error"] is None
     copied = summary()
-    assert "Pyracast and first KGÜP hourly error, total (MWh)" in copied
+    assert copied["Pyracast Error / production (%)"] == pytest.approx(
+        answer["forecast_error_share"] * 100
+    )
+    assert copied["First KGÜP Error / production (%)"] == pytest.approx(
+        answer["plan_error_share"] * 100
+    )
     assert copied["Not counted"] == "1 hour (missing data 1)"
 
 
@@ -1400,7 +1411,7 @@ def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_p
         base,
         end_date=day2,
         requested_days=2,
-        compared_days=2,
+        counted_days=(day1_row, day2_row),
         daylight_intervals=2,
         compared_intervals=2,
         plan_state="paired",
@@ -1413,7 +1424,37 @@ def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_p
     try:
         facts = _about_facts(partial_wb["About"])
         assert facts["KGÜP"] == (
-            "The first version filed for the day; the same as the Pyracast forecast on 1 of 2 days"
+            "The first version filed for the day. "
+            "Rounded to the precision of the filed plan, "
+            "the Pyracast forecast matches KGÜP on 1 of 2 days."
         )
     finally:
         partial_wb.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_plan_only_workbook_counts_production_and_rounds_percentage_points(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 8)
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("6.996")))
+    response = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
+    assert response.status_code == 200
+    book = load_workbook(BytesIO(response.content))
+    try:
+        daily, hourly, about = book.worksheets
+        header, labels, [row] = _days_table(daily)
+        assert row[2:6] == (11, 88, None, 11.044)
+        assert row[labels.index("Pyracast Error / production (%)")] is None
+        plan = labels.index("KGÜP Error / production (%)")
+        assert row[plan] == 12.6
+        assert daily.cell(header + 1, plan + 1).number_format == "#,##0.0"
+        _, *hours = hourly.values
+        assert [hour[4:8] for hour in hours] == [(None, None, 6.996, -1.004)] * 11
+        facts = _about_facts(about)
+        assert facts["First KGÜP Error / production (%)"] == 12.6
+        assert facts["Production in compared hours (MWh)"] == 88
+    finally:
+        book.close()

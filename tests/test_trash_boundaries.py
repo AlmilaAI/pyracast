@@ -13,6 +13,7 @@ from pyracast.notifications.scheduler import enqueue_due as enqueue_reminders
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.management.commands import dispatch as dispatch_command
 from pyracast.plants.history import plant_outlook
+from pyracast.plants.models import Plant
 from pyracast.plants.operations import configuration_is_current
 from pyracast.regions.models import Region
 from pyracast.retention import Retention
@@ -45,6 +46,14 @@ def test_trashed_location_blocks_domain_and_restores_access(
         )
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert configuration_is_current(configuration)
+    with pytest.raises(Plant.DoesNotExist):
+        plant_outlook(
+            Member(system.member),
+            system.tenant.pk,
+            system.region.pk,
+            -1,
+            target_date=date(2026, 11, 10),
+        )
 
 
 def test_purged_queue_identifiers_are_ignored() -> None:

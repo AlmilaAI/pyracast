@@ -486,14 +486,7 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                                         data-name=""
                                         aria-hidden={gain > 0 || undefined}
                                     >
-                                        <span data-wide="">
-                                            {tr
-                                                ? "Yatay takipçi"
-                                                : "Horizontal tracker"}
-                                        </span>
-                                        <span data-narrow="">
-                                            {tr ? "Takipçi" : "Tracker"}
-                                        </span>
+                                        {tr ? "Takip sistemi" : "Tracker"}
                                     </span>
                                     {gain > 0 && (
                                         <>
@@ -507,8 +500,8 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                                             </span>
                                             <span className={styles.sr}>
                                                 {tr
-                                                    ? `Yatay takipçi, yılda %${gain} fazla`
-                                                    : `Horizontal tracker, ${gain}% more a year`}
+                                                    ? `Takip sistemi, yılda %${gain} fazla`
+                                                    : `Tracker, ${gain}% more a year`}
                                             </span>
                                         </>
                                     )}

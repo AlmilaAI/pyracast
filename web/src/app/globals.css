@@ -1245,8 +1245,17 @@ button.capacity-row:hover {
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
-.comparison-error-summary {
-    font-variant-numeric: tabular-nums;
+.comparison-months caption {
+    text-align: left;
+    font-weight: 600;
+}
+.comparison-months tbody th {
+    width: 50%;
+}
+.comparison-results
+    :is(.comparison-list-table, .comparison-months, .comparison-error-card)
+    td:not(.fine) {
+    white-space: nowrap;
 }
 .comparison-lower-error {
     background: var(--teal-65);
@@ -1301,17 +1310,9 @@ button.capacity-row:hover {
 .comparison-results .comparison-error-card :is(th, td) {
     padding-inline: var(--space-2);
 }
-.comparison-hours td,
-.comparison-error-card td {
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-}
 .comparison-results .comparison-hours .forecast-quarter-row > th {
     padding-left: var(--space-5);
     font-weight: 400;
-}
-.comparison-list-table td {
-    font-variant-numeric: tabular-nums;
 }
 .comparison-hour-difference {
     display: block;
@@ -1923,6 +1924,59 @@ details details {
 }
 :is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > td {
     font-weight: 600;
+}
+.forecast-changes {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+}
+.forecast-changes strong {
+    color: var(--teal-824);
+    font-weight: 600;
+}
+.table-scroll:has(> .forecast-interval-table.has-changes),
+.forecast-interval-table.has-changes {
+    max-width: 740px;
+}
+.forecast-interval-table.has-changes :is(th, td):first-child {
+    width: 24%;
+}
+.forecast-interval-table.has-changes
+    .forecast-hour-row:not([data-changed])
+    :is(td, .forecast-hour-toggle) {
+    font-weight: 400;
+}
+.forecast-interval-table tbody tr[data-changed] {
+    background: var(--teal-65);
+}
+.forecast-interval-table tr[data-changed] > * {
+    font-weight: 600;
+}
+.forecast-interval-table tr[data-closed] > * {
+    color: var(--muted);
+}
+@media (width < 640px) {
+    .forecast-interval-table.has-changes :is(th, td) {
+        padding-inline: var(--space-1);
+        font-size: 13px;
+    }
+    .forecast-interval-table.has-changes .interval-end,
+    .forecast-interval-table.has-changes.has-scenario .reference-value {
+        display: none;
+    }
+    .forecast-interval-table.has-changes :is(th, td):first-child {
+        width: 20%;
+    }
+    .forecast-interval-table.has-changes thead th {
+        font-size: 12px;
+    }
 }
 .forecast-hour-toggle {
     display: inline-flex;

@@ -8,11 +8,11 @@
     "updated": "Son güncelleme",
     "contents": "Bu sayfada",
     "back": "Ana sayfaya dön",
-    "trial": "Ücretsiz deneyin",
+    "trial": "Hesap açın",
     "how": "Nasıl çalışır",
     "title": "Güneş santralinizin yarınki üretimi,",
     "accent": "saat saat.",
-    "intro": "Gün öncesi teklifinizi ve KGÜP’ünüzü hazırlarken yarının üretimini saatlik veya 15 dakikalık görürsünüz.",
+    "intro": "Teklif ve KGÜP için saatlik veya 15 dakikalık tahmin.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
     "basis": "Geçmiş günlerin tahminini, bir gün önceki hava tahminiyle sonradan hesaplarız. Tutmayan günler de listede kalır.",
     "process": "Tekliften üretim sonrasına",
@@ -51,21 +51,12 @@
     ],
     "future": "Hedefimiz otonom işletme.",
     "plans": [
-        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini planlıyoruz."],
-        [
-            "İnverter ve SCADA",
-            "Arıza tespiti, alarm ve kesintilerde otomatik müdahale planlıyoruz."
-        ],
-        [
-            "Piyasa",
-            "Gün içi ticarette önce karar desteği, ardından otomatik alım satım planlıyoruz."
-        ],
-        [
-            "Raporlama",
-            "Üretim ve ticaret raporlarını tek yerde sunmayı planlıyoruz."
-        ]
+        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini."],
+        ["İnverter ve SCADA", "Arıza tespiti, alarm ve otomatik müdahale."],
+        ["Piyasa", "Gün içi karar desteği, ardından otomatik alım satım."],
+        ["Raporlama", "Üretim ve ticaret raporları tek yerde."]
     ],
-    "direction": "Bugün üretimi tahmin ediyoruz.",
+    "direction": "Bugün üretimi tahmin ediyoruz; sırada bu dört alanı planlıyoruz.",
     "offer": "Deneme ücretsiz ve taahhütsüz. Ücretli hizmet, yazılı teklifimizi kabul ederseniz teklifteki tarihte başlar.",
     "proofRequestLink": "Kendi santraliniz için özel karşılaştırma isteyin"
 }

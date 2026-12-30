@@ -338,6 +338,14 @@ function dayBoundsMs(
     return localDayBoundsMs(day.date, day.timezone, sampleMs);
 }
 
+function missingSlot(start: number, duration: number): Interval {
+    return {
+        start: new Date(start).toISOString(),
+        end: new Date(start + duration).toISOString(),
+        quality_flags: ["missing_source_interval"],
+    };
+}
+
 function fillQuarterHourSlots(
     bucketRows: readonly Interval[],
     hourStartMs: number,
@@ -355,16 +363,7 @@ function fillQuarterHourSlots(
         slot + QUARTER_MS <= hourEndMs;
         slot += QUARTER_MS
     ) {
-        const existing = byStart.get(slot);
-        if (existing) {
-            filled.push(existing);
-        } else {
-            filled.push({
-                start: new Date(slot).toISOString(),
-                end: new Date(slot + QUARTER_MS).toISOString(),
-                quality_flags: ["missing_source_interval"],
-            });
-        }
+        filled.push(byStart.get(slot) ?? missingSlot(slot, QUARTER_MS));
     }
     return filled;
 }
@@ -378,6 +377,7 @@ export function quarterHourGroups(
         end?: unknown;
     },
     unstopped: Interval[] = rows,
+    referenceHours?: ReadonlySet<number>,
 ): QuarterHourGroup[] {
     if (rows.length === 0) return [];
     const [dayStartMs, dayEndMs] = dayBoundsMs(rows, day);
@@ -429,10 +429,13 @@ export function quarterHourGroups(
         };
     });
     const lit = byBounds(unstopped);
-    const positive = dataIntervalRange(groups, (group) =>
-        group.rows.some((row) =>
-            hasPositiveForecast(lit.get(intervalInstantKey(row))),
-        ),
+    const positive = dataIntervalRange(
+        groups,
+        (group) =>
+            referenceHours?.has(Date.parse(group.start)) ||
+            group.rows.some((row) =>
+                hasPositiveForecast(lit.get(intervalInstantKey(row))),
+            ),
     );
     return positive.length
         ? positive
@@ -460,11 +463,26 @@ export function daylightIntervals<T extends { start: string; end: string }>(
 export function chartIntervals(
     rows: Interval[],
     unstopped: Interval[] = rows,
+    referenceHours?: ReadonlySet<number>,
 ): Interval[] {
+    if (referenceHours?.size) {
+        const missing = new Set(referenceHours);
+        for (const row of rows) missing.delete(Date.parse(row.start));
+        if (missing.size) {
+            const gaps = [...missing].map((start) =>
+                missingSlot(start, 3_600_000),
+            );
+            rows = [...rows, ...gaps].sort(
+                (a, b) => Date.parse(a.start) - Date.parse(b.start),
+            );
+        }
+    }
     const lit = byBounds(unstopped);
     const positive = dataIntervalRange(
         rows,
-        (row) => (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
+        (row) =>
+            referenceHours?.has(Date.parse(row.start)) ||
+            (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
     );
     return positive.length
         ? positive

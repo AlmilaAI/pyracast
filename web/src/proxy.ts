@@ -11,12 +11,17 @@ import {
     languageCookieOptions,
     languageHeader,
     negotiatedLanguage,
+    notFoundLocaleHeader,
 } from "@/i18n/request-language";
-import { tryReadBundle } from "@/lib/content/store";
+import { contentVersionHeader, tryReadBundle } from "@/lib/content/store";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
-import { methodologyPath } from "@/lib/methodology-metadata";
+import {
+    hasTurkishMethodologyGuide,
+    methodologyPath,
+    turkishMethodologyPath,
+} from "@/lib/methodology-metadata";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
@@ -76,6 +81,10 @@ function isContentBackedPath(pathname: string): boolean {
     );
 }
 
+function isTurkishPath(pathname: string): boolean {
+    return pathname.split("/")[1] === "tr";
+}
+
 function resolvePublicPath(
     pathname: string,
     bundle: ReturnType<typeof tryReadBundle>,
@@ -115,11 +124,21 @@ function resolvePublicPath(
                 choice === "tr" ? withSlash : publicPath(choice, "home"),
         };
     }
-    if (
-        withSlash === eu15Path ||
-        withSlash === methodologyPath ||
-        withSlash === timestampAlignmentPath
-    ) {
+    if (withSlash === methodologyPath) {
+        const hasTrGuide = hasTurkishMethodologyGuide(bundle);
+        return {
+            language: "en",
+            canonical: withSlash,
+            isHome: false,
+            targetFor: (choice) =>
+                choice === "en"
+                    ? withSlash
+                    : hasTrGuide
+                      ? turkishMethodologyPath
+                      : publicPath(choice, "home"),
+        };
+    }
+    if (withSlash === eu15Path || withSlash === timestampAlignmentPath) {
         return {
             language: "en",
             canonical: withSlash,
@@ -139,7 +158,9 @@ function resolvePublicPath(
         targetFor: (choice) =>
             choice === article.meta.language
                 ? article.meta.path
-                : publicPath(choice, "home"),
+                : article.meta.path === turkishMethodologyPath
+                  ? methodologyPath
+                  : publicPath(choice, "home"),
     };
 }
 
@@ -276,11 +297,26 @@ export function proxy(request: NextRequest) {
             route.targetFor(explicitLanguage),
             requested.search,
         );
+    const turkishPath = isTurkishPath(pathname);
+    const appPath = pathname === "/app" || pathname.startsWith("/app/");
     const headers = new Headers(request.headers);
-    headers.set(languageHeader, route?.language ?? language);
+    headers.set(
+        languageHeader,
+        route ? route.language : appPath ? language : turkishPath ? "tr" : "en",
+    );
+    headers.set(notFoundLocaleHeader, turkishPath ? "tr" : "en");
+    headers.delete(contentVersionHeader);
+    if (bundle) headers.set(contentVersionHeader, bundle.version);
     headers.set("Content-Security-Policy", policy);
     headers.set("x-nonce", nonce);
-    const response = NextResponse.next({ request: { headers } });
+    // Missing content-backed paths match dynamic [slug] routes whose in-render notFound()
+    // falls back to client hydration; rewriting to an unmatched Turkish path renders full SSR 404 HTML.
+    const response =
+        !route && isContentBackedPath(pathname)
+            ? NextResponse.rewrite(new URL("/tr/__not-found__", request.url), {
+                  request: { headers },
+              })
+            : NextResponse.next({ request: { headers } });
     response.headers.set("Content-Security-Policy", policy);
     return setPrivacyHeaders(response, {
         noStore: true,

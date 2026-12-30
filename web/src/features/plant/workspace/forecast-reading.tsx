@@ -42,6 +42,7 @@ export function PlantForecast({
                             )}
                             <ForecastPanel
                                 forecast={forecast}
+                                sentAt={resource.sentAt ?? resource.updatedAt}
                                 retrying={Boolean(resource.retryAfter)}
                                 refreshing={resource.refreshing}
                                 readFailed={Boolean(resource.error)}

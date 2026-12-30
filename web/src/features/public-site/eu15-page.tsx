@@ -47,7 +47,6 @@ export function Eu15Page() {
                 language="en"
                 page="guide"
                 currentPath={eu15Path}
-                languageHref={`${publicPath("tr", "home")}?language=tr`}
                 adaptiveSurface={false}
             >
                 <main
@@ -367,8 +366,7 @@ export function Eu15Page() {
                                     weather fields and remain residual balancing
                                     risk. See{" "}
                                     <a href={methodologyPath}>
-                                        how we measure forecast accuracy without
-                                        hindsight
+                                        how we measure solar forecast accuracy
                                     </a>{" "}
                                     for our cutoff and outage-separation rules.
                                 </p>

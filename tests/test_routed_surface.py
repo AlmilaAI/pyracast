@@ -87,7 +87,6 @@ API_ROUTES = sorted(
         (PLANT + "filed-plan/retract/", ("POST",)),
         (PLANT + "forecast/", ("GET",)),
         (PLANT + "forecast/export/", ("GET",)),
-        (PLANT + "forecast/market-clock/", ("GET",)),
         (PLANT + "forecast/return-hours/", ("GET",)),
         (PLANT + "panel-care/", ("GET", "PUT")),
         (PLANT + "forecast-interval/", ("PUT",)),

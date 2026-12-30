@@ -8,11 +8,11 @@
     "updated": "Last updated",
     "contents": "On this page",
     "back": "Back to home",
-    "trial": "Start free trial",
+    "trial": "Create an account",
     "how": "How it works",
     "title": "Your solar plant’s output tomorrow,",
     "accent": "hour by hour.",
-    "intro": "Use hourly or 15-minute forecasts for your day-ahead bid and schedule.",
+    "intro": "Hourly or 15-minute forecasts for your bid and schedule.",
     "comparison": "Check our forecast against your plant’s history.",
     "basis": "We reconstruct past forecasts using the weather forecast issued the day before. You can see the days we got wrong, too.",
     "process": "From bid to review in Türkiye",
@@ -48,18 +48,15 @@
     ],
     "future": "Our goal is autonomous operation.",
     "plans": [
-        ["Wind", "We plan generation forecasts for wind farms."],
+        ["Wind", "Generation forecasts for wind farms."],
         [
             "Inverters and SCADA",
-            "We plan fault detection, alerts and automatic responses to outages."
+            "Fault detection, alerts and automatic outage response."
         ],
-        [
-            "Trading",
-            "We plan decision support for intraday trading, then automated trading."
-        ],
-        ["Reporting", "We plan production and trading reports in one place."]
+        ["Trading", "Intraday decision support, then automated trading."],
+        ["Reporting", "Production and trading reports in one place."]
     ],
-    "direction": "Today we forecast generation.",
+    "direction": "Today we forecast generation; next we plan four areas.",
     "offer": "The trial is free, with no commitment. If you accept our written offer, paid service starts on the date it specifies.",
     "proofRequestLink": "Request a private comparison for your own plant"
 }

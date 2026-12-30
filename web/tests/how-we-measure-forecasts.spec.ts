@@ -159,6 +159,41 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
         );
 
         await expect(page.locator("h1")).toBeVisible();
+        await expect(page.locator("h1")).toHaveText(
+            "How we measure solar forecast accuracy.",
+        );
+        await expect(page.locator("main")).not.toContainText(
+            /without hindsight|zero leakage|nothing replaces/i,
+        );
+        await expect(page.locator("header p").first()).toContainText(
+            "Published and sales accuracy figures score one forecast fixed at the declared morning cutoff",
+        );
+        await expect(page.locator("#cutoff-discipline")).toContainText(
+            "That choice happens after production is known",
+        );
+        await expect(page.locator("#live-vs-replay")).toContainText(
+            "day calculated afterwards",
+        );
+        await expect(page.locator("#live-vs-replay")).toContainText(
+            "corrected plant records can change displayed values",
+        );
+        for (const anchor of [
+            "forecast-freeze",
+            "why-accuracy-inflates",
+            "cutoff-discipline",
+            "outage-separation",
+            "live-vs-replay",
+        ]) {
+            await expect(page.locator(`#${anchor}`)).toHaveCount(1);
+        }
+        // Without the Turkish guide in the app-branch bundle, no hreflang="tr" is emitted
+        // and the language switch names its actual destination.
+        await expect(
+            page.locator('link[rel="alternate"][hreflang="tr"]'),
+        ).toHaveCount(0);
+        await expect(
+            page.locator('header a[hreflang="tr"]').first(),
+        ).toHaveText("Türkçe ana sayfa");
         await expect(page.getByTestId("synthetic-disclaimer")).toContainText(
             "Illustrative synthetic day — method demonstration, not an accuracy claim",
         );
@@ -538,4 +573,32 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(cspViolations).toEqual([]);
+});
+
+test("how-we-measure-forecasts keeps one morning-cutoff rule for published and sales scores while keeping 12:30 and 15:30 under market gates", async ({
+    page,
+}) => {
+    await page.goto(methodologyPath);
+    const intro = await page.locator("main header p").first().innerText();
+    expect(intro).toContain("declared morning cutoff");
+
+    const section = page.locator("#cutoff-discipline");
+    const gatesIntro = await section.locator("p").first().innerText();
+    expect(gatesIntro).toContain("D-1 12:30");
+    expect(gatesIntro).toContain("D-1 15:30");
+
+    const publishedBullet = await section
+        .locator("li", { hasText: "Published and sales accuracy:" })
+        .innerText();
+    expect(publishedBullet).toContain("declared morning cutoff");
+    expect(publishedBullet).toContain("D-1 09:00 morning mail");
+    expect(publishedBullet).not.toContain("12:30");
+    expect(publishedBullet).not.toContain("15:30");
+
+    const comparisonBullet = await section
+        .locator("li", { hasText: "Automatic Comparison in the app:" })
+        .innerText();
+    expect(comparisonBullet).toContain("D-1 15:30");
+    expect(comparisonBullet).toContain("after production is known");
+    expect(comparisonBullet).toContain("morning cutoff");
 });

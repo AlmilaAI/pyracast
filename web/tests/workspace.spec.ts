@@ -846,6 +846,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 all_provisional: false,
                 forecast_error_total_mwh: 1.5,
                 forecast_error_average_mwh: 1.5,
+                forecast_error_share: 0.15,
                 plan_error_total_mwh: null,
                 plan_error_average_mwh: null,
                 lower_error: null,
@@ -860,6 +861,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                         compared_intervals: 1,
                         forecast_error_total_mwh: 1.5,
                         forecast_error_average_mwh: 1.5,
+                        forecast_error_share: 0.15,
                         plan_error_total_mwh: null,
                         plan_error_average_mwh: null,
                         lower_error: null,
@@ -896,7 +898,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
                 hasText: "Hourly error",
             })
             .first(),
-    ).toContainText(/Hourly error.*1\.50\sMWh/s);
+    ).toContainText(/Hourly error \(MWh\).*1\.50.*15\.0%/s);
     await expect(
         page
             .locator("section")
@@ -927,7 +929,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "Average hourly error (MWh)",
+            name: "Error / production",
             exact: true,
         }),
     ).toBeVisible();

@@ -212,17 +212,17 @@ def aggregate_decimal_intervals(
     values: Mapping[tuple[datetime, datetime], Decimal | None],
     source_minutes: int,
     target_minutes: int,
+    *,
+    day_start: datetime | None = None,
 ) -> dict[tuple[datetime, datetime], Decimal | None]:
     if source_minutes == target_minutes:
         return dict(values)
     step = timedelta(minutes=target_minutes)
+    # Use elapsed time from local midnight, which need not fall on a UTC hour.
+    origin = day_start.astimezone(UTC) if day_start else datetime(1970, 1, 1, tzinfo=UTC)
     buckets: dict[tuple[datetime, datetime], list[_DecimalForecastStep]] = {}
     for (start, end), energy in values.items():
-        bucket_start = start.replace(
-            minute=(start.minute // target_minutes) * target_minutes,
-            second=0,
-            microsecond=0,
-        )
+        bucket_start = origin + ((start - origin) // step) * step
         bucket_end = bucket_start + step
         buckets.setdefault((bucket_start, bucket_end), []).append(
             _DecimalForecastStep(start, end, energy)

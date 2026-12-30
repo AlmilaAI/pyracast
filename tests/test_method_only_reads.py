@@ -15,6 +15,8 @@ FORECAST_KEYS = {
     "workspace_name",
     "region_id",
     "plant_name",
+    "reference",
+    "plan_deadlines",
     "forecast_basis",
     "assumed_state",
     "provisional_record_days",
@@ -161,6 +163,9 @@ def test_forecast_projects_the_public_figure_and_outage(
     assert outlook["result"] is not None
     assert datetime.fromisoformat(outlook["issue"]["issued_at"]) == issue.issued_at
     assert set(outlook) == FORECAST_KEYS
+    if offset < 0:
+        assert outlook["reference"] is None
+        assert outlook["plan_deadlines"] is None
     assert outlook["tenant_id"] == series_reads.system.tenant.pk
     assert outlook["workspace_name"] == series_reads.system.tenant.name
     assert outlook["region_id"] == series_reads.plant.region_id

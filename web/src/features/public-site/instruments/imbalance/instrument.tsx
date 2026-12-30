@@ -117,9 +117,11 @@ export function ImbalanceFrame({
     );
 }
 
-export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
+export default async function Instrument({
+    ruleData: { rules },
+}: InstrumentProps) {
     const { title, url } = source;
-    const guide = requestBundle().articles.find(
+    const guide = (await requestBundle()).articles.find(
         ({ meta }) => meta.path === kgupPath,
     );
     return (

@@ -14,6 +14,7 @@ import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
+import { useForecastChanges } from "./forecast-changes";
 import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
@@ -158,21 +159,34 @@ function activeTrialSummary(trialData: ReturnHourTrialData | null) {
     };
 }
 
-function resolvePanelRows({
-    issued,
-    figure,
-    forecast,
-    displayForecast,
-    isQuarter,
-}: {
-    issued: boolean;
-    figure: NonNullable<ReturnType<typeof forecastResult>>;
-    forecast: Forecast;
-    displayForecast: Forecast;
-    isQuarter: boolean;
-}) {
+function resolvePanelRows(
+    day: ReturnType<typeof shownDay>,
+    forecast: Forecast,
+) {
+    if (day.kind === "none") return null;
+    const figure = day.kind === "issued" ? day.result : day.value;
+    const isQuarter = figure.resolution_minutes === 15;
     const intervals: Interval[] = figure.intervals ?? [];
-    const allRows = issued ? forecastIntervals(displayForecast) : intervals;
+    const allRows =
+        day.kind === "issued" ? forecastIntervals(forecast) : intervals;
+    const prior = forecast.reference?.hours ?? [];
+    const gaps = prior
+        .filter((row) => row.delta_mwh == null)
+        .map((row) => ({
+            start: row.start,
+            end: new Date(Date.parse(row.start) + 3600000).toISOString(),
+        }));
+    if (forecast.reference)
+        gaps.push(...allRows.filter((row) => row.energy_mwh == null));
+    const daylightGaps = daylightIntervals(gaps, figure.daylight);
+    const referenceHours = new Set(
+        daylightGaps.map((row) => Date.parse(row.start)),
+    );
+    // A positive filing outside daylight may reveal an hour shift.
+    for (const row of prior) {
+        if ((row.energy_mwh ?? 0) > 0)
+            referenceHours.add(Date.parse(row.start));
+    }
     const hourGroups = isQuarter
         ? quarterHourGroups(
               allRows,
@@ -183,18 +197,27 @@ function resolvePanelRows({
                   end: figure.end,
               },
               intervals,
+              referenceHours,
           )
         : undefined;
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
-        : chartIntervals(allRows, intervals);
-    return { allRows, hourGroups, rows };
+        : chartIntervals(allRows, intervals, referenceHours);
+    return {
+        day,
+        figure,
+        isQuarter,
+        allRows,
+        hourGroups,
+        rows,
+        hasDaylightGap: daylightGaps.length > 0,
+    };
 }
 
 function ForecastPanelContent({
-    day,
-    figure,
+    day: shown,
     forecast,
+    sentAt,
     retrying,
     refreshing,
     readFailed,
@@ -208,9 +231,9 @@ function ForecastPanelContent({
     onRetireTrial,
     onTrialSnapshot,
 }: {
-    day: Exclude<ReturnType<typeof shownDay>, { kind: "none" }>;
-    figure: NonNullable<ReturnType<typeof forecastResult>>;
+    day: ReturnType<typeof shownDay>;
     forecast: Forecast;
+    sentAt: number;
     retrying: boolean;
     refreshing: boolean;
     readFailed: boolean;
@@ -226,17 +249,30 @@ function ForecastPanelContent({
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
-    const isQuarter = figure.resolution_minutes === 15;
     const trialData = trialRetired ? null : (activeTrial?.data ?? null);
     const displayForecast = applyTrialForecast(forecast, trialData);
-    const issued = day.kind === "issued";
-    const { allRows, hourGroups, rows } = resolvePanelRows({
-        issued,
-        figure,
+    const panel = resolvePanelRows(shown, displayForecast);
+    const changes = useForecastChanges(
         forecast,
-        displayForecast,
-        isQuarter,
-    });
+        sentAt,
+        panel?.hourGroups ?? panel?.rows ?? [],
+        panel?.hasDaylightGap ?? false,
+        onRefresh,
+    );
+    if (!panel) {
+        return (
+            <>
+                {changes.line}
+                <ForecastMissing
+                    forecast={forecast}
+                    afterTotal={afterTotal}
+                    pastDay={pastDay}
+                />
+            </>
+        );
+    }
+    const { day, figure, isQuarter, allRows, hourGroups, rows } = panel;
+    const issued = day.kind === "issued";
     const other = issued ? (displayForecast.other_figure ?? null) : null;
     const otherName = trialData
         ? t("trial")
@@ -249,6 +285,7 @@ function ForecastPanelContent({
 
     return (
         <>
+            {issued && changes.line}
             {day.kind === "issued" ? (
                 <ForecastSummary
                     forecast={displayForecast}
@@ -303,6 +340,7 @@ function ForecastPanelContent({
             <PastDayHours state={pastDay}>
                 {rows.length > 0 && (
                     <ForecastIntervals
+                        changes={changes.table}
                         rows={rows}
                         hourGroups={hourGroups}
                         resetKey={resetKey}
@@ -318,6 +356,7 @@ function ForecastPanelContent({
 
 export function ForecastPanel({
     forecast,
+    sentAt,
     retrying = false,
     refreshing = false,
     readFailed = false,
@@ -327,6 +366,7 @@ export function ForecastPanel({
     onRefresh,
 }: {
     forecast: Forecast;
+    sentAt: number;
     retrying?: boolean;
     refreshing?: boolean;
     readFailed?: boolean;
@@ -338,12 +378,6 @@ export function ForecastPanel({
     const plant = useExportPlant();
     const day = shownDay(forecast);
     const pastDay = resolvePastDayComparison(comparison, forecast.date);
-    const figure =
-        day.kind === "none"
-            ? null
-            : day.kind === "issued"
-              ? day.result
-              : day.value;
     const { allowed: trialAllowed, scopeKey: trialScopeKey } = trialScopeFor(
         day,
         forecast,
@@ -367,21 +401,11 @@ export function ForecastPanel({
             ? trialSnapshot
             : null;
 
-    if (day.kind === "none" || !figure) {
-        return (
-            <ForecastMissing
-                forecast={forecast}
-                afterTotal={afterTotal}
-                pastDay={pastDay}
-            />
-        );
-    }
-
     return (
         <ForecastPanelContent
             day={day}
-            figure={figure}
             forecast={forecast}
+            sentAt={sentAt}
             retrying={retrying}
             refreshing={refreshing}
             readFailed={readFailed}

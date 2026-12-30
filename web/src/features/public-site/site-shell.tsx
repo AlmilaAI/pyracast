@@ -1,11 +1,18 @@
+import { tryRequestBundle } from "@/lib/content/request";
 import { eu15Path } from "@/lib/eu15-metadata";
-import { methodologyPath } from "@/lib/methodology-metadata";
+import {
+    hasTurkishMethodologyGuide,
+    methodologyPath,
+    turkishMethodologyPath,
+} from "@/lib/methodology-metadata";
 import {
     calculatorHubPath,
     guideListPath,
+    publicPages,
     publicPath,
     type PublicPage,
 } from "@/lib/public-metadata";
+import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { routes } from "@/lib/routes";
 import { signUpPath } from "@/lib/sign-up-path";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
@@ -13,6 +20,7 @@ import { Brand } from "@/ui/brand";
 import { ContactEmail } from "@/ui/contact-email";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
+import "@/styles/dm-sans.css";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { LanguageLink } from "./language-link";
 import styles from "./public-site.module.css";
@@ -27,6 +35,56 @@ document.addEventListener("pointerdown",(e)=>{if(e.target instanceof Node&&!m.co
 document.addEventListener("keydown",(e)=>{if(e.key==="Escape"&&m.open)close(true);});
 })();`;
 
+const translatedPages = new Set<string>(publicPages);
+
+function languageSwitch(
+    language: PublicLanguage,
+    page: PublicPage | "guide" | "notFound" | "proof-request",
+    currentPath: string | undefined,
+    languageHref: string | undefined,
+    hasTrMethod: boolean,
+): { href: string; label: string; target: PublicLanguage } {
+    const target: PublicLanguage = language === "en" ? "tr" : "en";
+    if (page === "proof-request") {
+        return {
+            href:
+                languageHref ??
+                `${proofRequestPath(target)}?language=${target}`,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
+    }
+    if (currentPath === methodologyPath && hasTrMethod) {
+        return {
+            href: `${methodologyPath}?language=tr`,
+            label: "Türkçe",
+            target,
+        };
+    }
+    if (currentPath === turkishMethodologyPath) {
+        return {
+            href: `${methodologyPath}?language=en`,
+            label: "English",
+            target,
+        };
+    }
+    if (translatedPages.has(page)) {
+        return {
+            href:
+                languageHref ??
+                `${publicPath(target, page as PublicPage)}?language=${target}`,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
+    }
+    return {
+        href:
+            languageHref ?? `${publicPath(target, "home")}?language=${target}`,
+        label: target === "tr" ? "Türkçe ana sayfa" : "English homepage",
+        target,
+    };
+}
+
 export async function SiteShell({
     language,
     page = "home",
@@ -37,7 +95,7 @@ export async function SiteShell({
     children,
 }: {
     language: PublicLanguage;
-    page?: PublicPage | "guide" | "proof-request";
+    page?: PublicPage | "guide" | "notFound" | "proof-request";
     currentPath?: string;
     languageHref?: string;
     adaptiveSurface?: boolean;
@@ -47,13 +105,17 @@ export async function SiteShell({
     const nonce = includeMotion
         ? ((await headers()).get("x-nonce") ?? undefined)
         : undefined;
+    const hasTrMethod = hasTurkishMethodologyGuide(await tryRequestBundle());
     const copy = homeCopy[language];
-    const other = language === "en" ? "tr" : "en";
-    const otherLabel = other === "tr" ? "Türkçe" : "English";
+    const {
+        href: switchHref,
+        label: otherLabel,
+        target: other,
+    } = languageSwitch(language, page, currentPath, languageHref, hasTrMethod);
     const home = publicPath(language, "home");
     const activePath =
         currentPath ??
-        (page !== "guide" && page !== "proof-request"
+        (page !== "guide" && page !== "notFound" && page !== "proof-request"
             ? publicPath(language, page)
             : undefined);
     const currentFor = (href: string) =>
@@ -68,15 +130,20 @@ export async function SiteShell({
     const signInHref = routes.signIn(language);
     const trialHref = signUpPath(language);
     const navLabel = language === "tr" ? "Ana menü" : "Primary";
-    const switchHref =
-        languageHref ??
-        `${publicPath(other, page === "guide" || page === "proof-request" ? "home" : page)}?language=${other}`;
 
     const links = (
         <>
             <a href={home + "#how"}>{copy.how}</a>
             {language === "tr" ? (
                 <>
+                    {hasTrMethod && (
+                        <a
+                            href={turkishMethodologyPath}
+                            aria-current={currentFor(turkishMethodologyPath)}
+                        >
+                            Nasıl ölçüyoruz
+                        </a>
+                    )}
                     <a
                         href={calculatorHubPath}
                         aria-current={calculatorCurrent}
@@ -228,6 +295,16 @@ export async function SiteShell({
                     <nav aria-label={language === "en" ? "Footer" : "Alt menü"}>
                         {language === "tr" ? (
                             <>
+                                {hasTrMethod && (
+                                    <a
+                                        href={turkishMethodologyPath}
+                                        aria-current={currentFor(
+                                            turkishMethodologyPath,
+                                        )}
+                                    >
+                                        Nasıl ölçüyoruz
+                                    </a>
+                                )}
                                 <a
                                     href={calculatorHubPath}
                                     aria-current={currentFor(calculatorHubPath)}

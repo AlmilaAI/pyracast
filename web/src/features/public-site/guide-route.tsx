@@ -12,6 +12,10 @@ import { articleLocalData, withFigures } from "@/lib/content/figures";
 import { requestBundle } from "@/lib/content/request";
 import { plantDay } from "@/lib/format/time";
 import type { RuleData } from "@/lib/market-rules";
+import {
+    methodologyPath,
+    turkishMethodologyPath,
+} from "@/lib/methodology-metadata";
 import { guideFeedPath, previewImage, siteName } from "@/lib/public-metadata";
 
 function articleMetadata(
@@ -20,6 +24,7 @@ function articleMetadata(
     day: string,
 ): Metadata {
     const { language, path, published, updated, cover } = article.meta;
+    const isTurkishMethod = path === turkishMethodologyPath;
     const localData = articleLocalData(article.meta);
     const title = withFigures(article.meta.title, ruleData, day, localData);
     const description = withFigures(
@@ -37,6 +42,13 @@ function articleMetadata(
         description,
         alternates: {
             canonical: path,
+            ...(isTurkishMethod && {
+                languages: {
+                    tr: turkishMethodologyPath,
+                    en: methodologyPath,
+                    "x-default": methodologyPath,
+                },
+            }),
             types: { "application/atom+xml": guideFeedPath },
         },
         robots: { index: true, follow: true },
@@ -49,6 +61,7 @@ function articleMetadata(
             publishedTime: published,
             modifiedTime: updated,
             locale: "tr_TR",
+            ...(isTurkishMethod && { alternateLocale: "en_US" }),
             images: [{ ...image, ...imageSize }],
         },
         twitter: {
@@ -60,8 +73,8 @@ function articleMetadata(
     };
 }
 
-function guideAt(path: string) {
-    const bundle = requestBundle();
+async function guideAt(path: string) {
+    const bundle = await requestBundle();
     const article = bundle.articles.find(
         (candidate) => candidate.meta.path === path,
     );
@@ -72,8 +85,8 @@ function guideAt(path: string) {
     };
 }
 
-export function guideMetadata(path: string): Metadata {
-    const { article, ruleData, day } = guideAt(path);
+export async function guideMetadata(path: string): Promise<Metadata> {
+    const { article, ruleData, day } = await guideAt(path);
     return article ? articleMetadata(article, ruleData, day) : {};
 }
 
@@ -83,7 +96,7 @@ export type InstrumentProps = {
     ruleData: RuleData;
 };
 
-export function GuideRoute({
+export async function GuideRoute({
     path,
     instrument: Instrument,
     frame: Frame,
@@ -96,7 +109,7 @@ export function GuideRoute({
     // Further pieces of the instrument by the section they open.
     parts?: Readonly<Record<string, ComponentType<InstrumentProps>>>;
 }) {
-    const { article, ruleData, day } = guideAt(path);
+    const { article, ruleData, day } = await guideAt(path);
     if (!article) notFound();
     const { rules } = ruleData;
     const sampleDay = Frame

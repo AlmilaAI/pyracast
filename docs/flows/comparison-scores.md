@@ -1,0 +1,25 @@
+# Comparison scores
+
+[Forecast and Comparison](forecast-and-comparison.md) says which issue a day shows. These
+rules turn its hours into figures. Screens and [workbooks](production-values.md) share them.
+
+## Must hold
+
+- **Comparison** uses compatible first KGÜP (official link, basis and code) on common
+  pre-filing daylight hours after exclusions, including pending updates. Without joint hours,
+  score forecast with meter first, otherwise KGÜP with meter. Late selections withhold KGÜP.
+  Plan-only hours count in `score_intervals` but never mark a forecast hour `scored`.
+  Keep displayed-energy closeness and positive-hour copy detection in `plan_comparison.py`.
+- **Error / production** divides summed absolute interval errors by measured MWh on the same
+  intervals. Each local calendar month and the whole selection independently count paired
+  days if any, otherwise forecast days if any, otherwise plan days. Sum exact daily values
+  including hidden shares. Hide ratios at or below half the summary step or the accumulated
+  standing band (0.5% of dated physical MW × interval hours, excluding confirmed zero-output
+  stops). Use the earliest capacity before history, only the display floor without history.
+  Round shares half up to 0.1 percentage point for API and Excel.
+- `day_ahead_accuracy` scores hourly misses at prior-day gates and marks recalculations missing.
+
+## Check
+
+Run `tests/test_comparison_scores.py`, `tests/test_plan_comparison.py` and
+`web/tests/comparison-scores.spec.ts`.

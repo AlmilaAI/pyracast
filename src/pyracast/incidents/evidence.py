@@ -372,16 +372,22 @@ def select_incidents(
     """The newest revision of each outage recorded by `known_at` that overlaps [start, end);
     cancelled outages are dropped."""
     _require_aware_range(start, end, known_at)
+    return tuple(
+        _evidence(revision)
+        for revision in relevant_revisions(plant_id, start, known_at)
+        if _active_within(revision, start, end)
+    )
+
+
+def relevant_revisions(
+    plant_id: int, start: datetime, known_at: datetime
+) -> QuerySet[IncidentRevision]:
     # A damaged, retired snapshot cannot affect this range. Only its own revision
     # can prove that, never a later correction or cancellation.
     retired = Q(revision=F("incident__revision")) & (
         Q(incident__cancelled_at__isnull=False) | Q(incident__ends_at__lte=start)
     )
-    return tuple(
-        _evidence(revision)
-        for revision in _newest_revisions(plant_id, known_at).exclude(retired)
-        if _active_within(revision, start, end)
-    )
+    return _newest_revisions(plant_id, known_at).exclude(retired)
 
 
 def _require_aware_range(start: datetime, end: datetime, *instants: datetime) -> None:
