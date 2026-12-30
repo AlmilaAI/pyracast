@@ -1408,7 +1408,28 @@ class ReturnHoursEnvelopeOutput(serializers.Serializer[dict[str, Any]]):
     trial = ReturnHourTrialOutput(allow_null=True)
 
 
+class ReferenceHourOutput(serializers.Serializer[dict[str, Any]]):
+    start = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField(allow_null=True)
+    delta_mwh = serializers.FloatField(allow_null=True)
+
+
+class ForecastReferenceOutput(serializers.Serializer[dict[str, Any]]):
+    kind = serializers.ChoiceField(choices=("morning", "sent", "confirmed", "published"))
+    at = serializers.DateTimeField()
+    hours = ReferenceHourOutput(many=True)
+
+
+class PlanDeadlinesOutput(serializers.Serializer[dict[str, Any]]):
+    sale = serializers.DateTimeField()
+    plan = serializers.DateTimeField()
+    day_start = serializers.DateTimeField()
+    revision_minutes = serializers.IntegerField()
+
+
 class PlantForecastOutput(SelectedForecastEnvelope):
+    reference = ForecastReferenceOutput(allow_null=True, default=None)
+    plan_deadlines = PlanDeadlinesOutput(allow_null=True, default=None)
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()

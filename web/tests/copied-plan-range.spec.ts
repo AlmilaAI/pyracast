@@ -63,18 +63,16 @@ for (const { language, plan, allDays, someDays } of [
     {
         language: "en",
         plan: "First KGÜP",
-        allDays:
-            "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP on 3 of 3 days.",
-        someDays:
-            "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP on 2 of 3 days.",
+        allDays: "KGÜP matches the rounded Pyracast forecast on 3 of 3 days.",
+        someDays: "KGÜP matches the rounded Pyracast forecast on 2 of 3 days.",
     },
     {
         language: "tr",
         plan: "İlk KGÜP",
         allDays:
-            "KGÜP hassasiyetine yuvarlanan Pyracast tahmini 3 günün 3 gününde planla eşleşiyor.",
+            "KGÜP, 3 günün 3 gününde yuvarlanmış Pyracast tahminiyle aynı.",
         someDays:
-            "KGÜP hassasiyetine yuvarlanan Pyracast tahmini 3 günün 2 gününde planla eşleşiyor.",
+            "KGÜP, 3 günün 2 gününde yuvarlanmış Pyracast tahminiyle aynı.",
     },
 ] as const)
     for (const width of [390, 1280])

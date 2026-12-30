@@ -344,7 +344,6 @@
   "tests/test_maintenance_notice.py": 0.486,
   "tests/test_mark_all_read.py": 0.807,
   "tests/test_market_account_throttle.py": 27.105,
-  "tests/test_market_clock.py": 11.026,
   "tests/test_market_directory.py": 401.343,
   "tests/test_market_dispatch_queries.py": 29.435,
   "tests/test_market_needed_readings.py": 4.558,

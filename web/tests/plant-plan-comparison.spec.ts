@@ -673,18 +673,17 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(page.locator(".comparison-range-overview")).toContainText(
             tr
-                ? "KGÜP hassasiyetine yuvarlanan Pyracast tahmini 2 günün 1 gününde planla eşleşiyor."
-                : "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP on 1 of 2 days.",
+                ? "KGÜP, 2 günün 1 gününde yuvarlanmış Pyracast tahminiyle aynı."
+                : "KGÜP matches the rounded Pyracast forecast on 1 of 2 days.",
         );
 
-        const matchLabel = tr
-            ? "KGÜP hassasiyetine yuvarlanınca eşleşiyor"
-            : "Match after rounding to KGÜP precision";
+        const matchLabel = tr ? "Yuvarlanınca aynı" : "Same when rounded";
         const listRows = page.locator(".comparison-list-table tbody tr");
         await expect(listRows.nth(0).locator("th .fine")).toHaveText(
             matchLabel,
         );
-        await expect(listRows.nth(1).locator("th .fine")).toHaveText(
+        // The other day's plan equals a forecast of another time, not the one in its row.
+        await expect(listRows.nth(1).locator("th")).not.toContainText(
             matchLabel,
         );
         await expect(listRows.nth(0).locator("td")).toHaveText(
@@ -704,8 +703,8 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP hassasiyetine yuvarlanan Pyracast tahmini karşılaştırılan 4 saatin tamamında planla eşleşiyor."
-                : "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP in all 4 compared hours.",
+                ? "KGÜP, karşılaştırılan 4 saatin tümünde yuvarlanmış Pyracast tahminiyle aynı."
+                : "KGÜP matches the rounded Pyracast forecast in all 4 compared hours.",
         );
         await expect(page.locator(".comparison-hours strong")).toHaveCount(0);
 
@@ -717,8 +716,8 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP hassasiyetine yuvarlanan 09:50 tahminimiz karşılaştırılan 4 saatin tamamında planla eşleşiyor."
-                : "Rounded to the precision of the filed plan, our 09:50 forecast matches KGÜP in all 4 compared hours.",
+                ? "KGÜP, karşılaştırılan 4 saatin tümünde yuvarlanmış 09:50 tahminimizle aynı."
+                : "KGÜP matches our rounded 09:50 forecast in all 4 compared hours.",
         );
         await expect(
             page

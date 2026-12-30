@@ -14,7 +14,11 @@ import {
     ComparisonUpdate,
     useComparisonReason,
 } from "./comparison-day";
-import { type ComparisonDayData, type Performance } from "./comparison-figures";
+import {
+    planIsComparedForecast,
+    type ComparisonDayData,
+    type Performance,
+} from "./comparison-figures";
 import { ShareCells } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
@@ -246,10 +250,9 @@ export function DailyComparison({
                                                 day.provisional_record_days !=
                                                 null
                                             }
-                                            sameAsForecast={
-                                                day.plan_matches_forecast !=
-                                                null
-                                            }
+                                            sameAsForecast={planIsComparedForecast(
+                                                day,
+                                            )}
                                             comparedPart={comparedPart(day)}
                                         />
                                         <ComparisonUpdate day={day} />
