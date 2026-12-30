@@ -90,7 +90,11 @@ export type ExampleEntry =
     | Record<string, FigureScalar>;
 
 // Typed subsets required by each calculator; guides may use any rule id in rules.json.
+const balancingCeiling = "market.balancingPriceCeiling";
 export const kupstCalculatorRuleIds = [
+    "market.priceFloor",
+    "market.priceCeiling",
+    balancingCeiling,
     "kupst.priceFloor",
     "kupst.tolerance.licensed",
     "kupst.tolerance.storage",
@@ -120,6 +124,7 @@ export const imbalanceRequiredRuleIds = [
 ] as const;
 
 export const imbalanceOptionalRuleIds = [
+    balancingCeiling,
     "imbalance.lowPriceThreshold",
     "imbalance.lowPriceBase",
     "imbalance.ceilingStep",
@@ -202,4 +207,53 @@ export function ruleOnOrAfter(
         ruleOn(rules, id, day) ??
         rules[id]?.find(({ validFrom }) => validFrom > day)
     );
+}
+
+export type PriceLimits = {
+    priceFloor: MarketRule;
+    priceCeiling: MarketRule;
+    balancingPriceCeiling: MarketRule;
+};
+
+export function priceLimits(
+    book: MarketRuleBook,
+    day: string,
+): PriceLimits | undefined {
+    const priceFloor = ruleOn(book, "market.priceFloor", day);
+    const priceCeiling = ruleOn(book, "market.priceCeiling", day);
+    if (!priceFloor || !priceCeiling) return;
+    const balancingPriceCeiling =
+        ruleOn(book, balancingCeiling, day) ?? priceCeiling;
+    if (!(
+        priceFloor.value >= 0 &&
+        priceFloor.value <
+            Math.min(priceCeiling.value, balancingPriceCeiling.value)
+    ))
+        return;
+    return { priceFloor, priceCeiling, balancingPriceCeiling };
+}
+
+export function invalidPrices(
+    {
+        dayAheadPrice: ptf,
+        systemMarginalPrice: smf,
+    }: { dayAheadPrice: number; systemMarginalPrice: number },
+    limits: PriceLimits,
+    balanced = false,
+) {
+    const low = limits.priceFloor.value;
+    const fields: ("dayAheadPrice" | "systemMarginalPrice")[] = [];
+    if (!(ptf >= low && ptf <= limits.priceCeiling.value))
+        fields.push("dayAheadPrice");
+    // DUY 109(1)(c) derives SMF from PTF only in a confirmed balanced system.
+    if (
+        !(smf >= low && smf <= limits.balancingPriceCeiling.value) &&
+        !(balanced && smf === ptf && !fields.length)
+    )
+        fields.push("systemMarginalPrice");
+    return fields;
+}
+
+export function invalidPrice(...args: Parameters<typeof invalidPrices>) {
+    return invalidPrices(...args)[0];
 }

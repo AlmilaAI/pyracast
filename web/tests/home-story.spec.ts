@@ -28,10 +28,11 @@ async function checkBill(page: Page, changes: number[], revised = false) {
         const soldMwh = sales[i]!;
         const producedMwh = Number((soldMwh + changes[i]!).toFixed(2));
         const planMwh = revised && row.hour > 11 ? producedMwh : soldMwh;
-        const { netLoss } = imbalanceOfHour(
+        const { netLoss: priced } = imbalanceOfHour(
             { ...row, soldMwh, producedMwh, inGroup: false },
             imbalanceRules(rules, row.direction, date)!,
         );
+        const netLoss = priced!;
         const { amount } = kupstOfHour(
             { ...row, planMwh, producedMwh },
             kupstRules(rules, "licensed", false, date)!,

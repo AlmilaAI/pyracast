@@ -87,12 +87,14 @@ def record(entry: Entry, expected: int) -> bool:
 
 def valid_prices(entries: list[Entry]) -> bool:
     lines = timeline(entries)
-    lo, hi = "market.priceFloor", "market.priceCeiling"
-    for code in (lo, hi):
-        for entry in lines.get(code, []):
-            rates = on_day(lines, entry.decision.first_day)
-            low = rates[lo].values[lo] if lo in rates else None
-            high = rates[hi].values[hi] if hi in rates else None
+    floor = "market.priceFloor"
+    ceilings = ("market.priceCeiling", "market.balancingPriceCeiling")
+    days = {row.decision.first_day for code in (floor, *ceilings) for row in lines.get(code, [])}
+    for day in days:
+        rates = on_day(lines, day)
+        low = rates[floor].values[floor] if floor in rates else None
+        for code in ceilings:
+            high = rates[code].values[code] if code in rates else None
             if isinstance(low, Decimal) and isinstance(high, Decimal) and low >= high:
                 return False
     return True

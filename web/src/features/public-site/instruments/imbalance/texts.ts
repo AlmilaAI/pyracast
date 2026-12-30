@@ -9,6 +9,7 @@ import { formatDay } from "@/lib/format/time";
 import type { ImbalancePricingCase } from "@/lib/imbalance";
 import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
+import { priceIssue } from "@/lib/content/price-message";
 import type { View } from "./model";
 
 export const lira = (value: number) =>
@@ -21,16 +22,20 @@ const plantName = ({ plant }: View) => plants.kinds[plant.kind].name;
 export function noticesOf(view: View) {
     const { seller, deviation, rules, needsDirection, priced, problems } = view;
     const hiddenProblem =
-        priced &&
-        (problems.dayAheadPrice ||
-            problems.systemMarginalPrice ||
-            (seller && problems.planMwh));
+        problems.dayAheadPrice ||
+        problems.systemMarginalPrice ||
+        (seller && problems.planMwh);
     return [
+        seller &&
+            priced &&
+            view.settlement.netLoss === null &&
+            priceIssue[view.settlement.pricingCase],
         hiddenProblem && "“Değiştir” bölümündeki hatalı değeri düzeltin.",
         seller &&
             needsDirection &&
             "PTF ve SMF eşit. “Değiştir” bölümünde sistem yönünü seçin.",
         !priced &&
+            !hiddenProblem &&
             !needsDirection &&
             "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin.",
         !deviation && "Bu gün için sapma bedeli oranı eksik.",
@@ -38,7 +43,9 @@ export function noticesOf(view: View) {
             Object.values(rules).some((rate) => rate.isFinal === false) &&
             "Dengesizlik hesabı kesinleşmedi.",
         deviation &&
-            Object.values(deviation).some((rate) => rate.isFinal === false) &&
+            Object.values({ ...deviation, ...deviation.limits }).some(
+                (rate) => "isFinal" in rate && rate.isFinal === false,
+            ) &&
             "Sapma bedeli kesinleşmedi.",
     ].filter((notice) => typeof notice === "string");
 }
@@ -48,7 +55,7 @@ export function lineOf({ seller, priced, unit, needsDirection }: View) {
         return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır. Çekişi üretimden düşmeyin.";
     if (needsDirection) return null;
     if (!priced) return "Fiyatlar girilince iki yönün bedeli burada görünür.";
-    return `${energy(1)} eksik ${lira(unit.short)}, ${energy(1)} fazla ${lira(unit.long)}`;
+    return `${energy(1)} eksik ${amountOf(unit.short)}, ${energy(1)} fazla ${amountOf(unit.long)}`;
 }
 
 const bases: Record<ImbalancePricingCase, string> = {
@@ -68,6 +75,7 @@ export function baseOf(pricingCase: ImbalancePricingCase, dayAhead: boolean) {
 }
 
 export function paymentOf({ settlement: s }: View) {
+    if (s.netLoss === null) return priceIssue[s.pricingCase];
     if (s.kind === "balanced")
         return "Satışla üretim eşit; bildirimde dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
     if (!s.billedMwh)
@@ -100,6 +108,9 @@ export function summaryOf(view: View) {
             ? [
                   `Grup sınırı ${percent(view.rules.groupLimit.value)}, sınır dışında ${energy(settlement.billedMwh)}`,
               ]
+            : []),
+        ...(seller && settlement.netLoss === null
+            ? [priceIssue[settlement.pricingCase]]
             : []),
         ...(seller ? [`Dengesizlik ${amountOf(loss)}`] : []),
         `KÜPST ${amountOf(cost)}`,
