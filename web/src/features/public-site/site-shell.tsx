@@ -12,6 +12,7 @@ import {
     publicPath,
     type PublicPage,
 } from "@/lib/public-metadata";
+import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { routes } from "@/lib/routes";
 import { signUpPath } from "@/lib/sign-up-path";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
@@ -38,12 +39,19 @@ const translatedPages = new Set<string>(publicPages);
 
 function languageSwitch(
     language: PublicLanguage,
-    page: PublicPage | "guide" | "notFound",
+    page: PublicPage | "guide" | "notFound" | "proof-request",
     currentPath: string | undefined,
     languageHref: string | undefined,
     hasTrMethod: boolean,
 ): { href: string; label: string; target: PublicLanguage } {
     const target: PublicLanguage = language === "en" ? "tr" : "en";
+    if (page === "proof-request") {
+        return {
+            href: `${proofRequestPath(target)}?language=${target}`,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
+    }
     if (currentPath === methodologyPath && hasTrMethod) {
         return {
             href: `${methodologyPath}?language=tr`,
@@ -92,7 +100,7 @@ export async function SiteShell({
     children,
 }: {
     language: PublicLanguage;
-    page?: PublicPage | "guide" | "notFound";
+    page?: PublicPage | "guide" | "notFound" | "proof-request";
     currentPath?: string;
     languageHref?: string;
     adaptiveSurface?: boolean;
@@ -112,7 +120,7 @@ export async function SiteShell({
     const home = publicPath(language, "home");
     const activePath =
         currentPath ??
-        (page !== "guide" && page !== "notFound"
+        (page !== "guide" && page !== "notFound" && page !== "proof-request"
             ? publicPath(language, page)
             : undefined);
     const currentFor = (href: string) =>

@@ -57,5 +57,6 @@
         ["Raporlama", "Üretim ve ticaret raporları tek yerde."]
     ],
     "direction": "Bugün üretimi tahmin ediyoruz; sırada bu dört alanı planlıyoruz.",
-    "offer": "Deneme ücretsiz ve taahhütsüz. Ücretli hizmet, yazılı teklifimizi kabul ederseniz teklifteki tarihte başlar."
+    "offer": "Deneme ücretsiz ve taahhütsüz. Ücretli hizmet, yazılı teklifimizi kabul ederseniz teklifteki tarihte başlar.",
+    "proofRequestLink": "Kendi santraliniz için özel karşılaştırma isteyin"
 }

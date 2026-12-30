@@ -50,11 +50,23 @@ def submit(*, ip: str = "127.0.0.1", **changes: object) -> Any:
     return Client().post(SUBMIT, FORM | changes, content_type="application/json", REMOTE_ADDR=ip)
 
 
+EXPECTED_RECEIPT = {
+    "tr": (
+        "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. "  # noqa: RUF001 -- Turkish copy.
+        "Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz."  # noqa: RUF001 -- Turkish copy.
+    ),
+    "en": (
+        "We first check your authority for the plant and its settled data. "
+        "If a comparison is prepared, we send its link to your work email."
+    ),
+}
+
+
 @database
 def test_an_older_notice_is_kept_as_seen() -> None:
     response = submit(capacity_mw="0.050", language="tr")
     assert response.status_code == 202
-    assert response.json()["message"].startswith("Talebiniz alındı.")  # noqa: RUF001 -- Turkish copy.
+    assert response.json() == {"status": "received", "message": EXPECTED_RECEIPT["tr"]}
     row = ProofRequest.objects.get()
     assert row.requested_eic == CODES[0]
     assert row.requested_plant_name == "Mavi Kemer GES"
@@ -63,9 +75,39 @@ def test_an_older_notice_is_kept_as_seen() -> None:
     assert row.requester_email == "desk@firm.example"
     assert row.kvkk_notice_version == "2026-12-30"
     assert row.kvkk_acknowledged_at == row.submitted_at == NOW
-    assert submit(plant_eic="", province="Antalya", capacity_mw=5000).status_code == 202
-    assert submit(plant_eic="", province="Antalya", plant_name="MAVİ KEMER GES").status_code == 202
+    english = submit(plant_eic="", province="Antalya", capacity_mw=5000, language="en")
+    assert english.status_code == 202
+    assert english.json() == {"status": "received", "message": EXPECTED_RECEIPT["en"]}
+    duplicate = submit(plant_eic="", province="Antalya", plant_name="MAVİ KEMER GES", language="en")
+    assert duplicate.status_code == 202
+    assert duplicate.json() == {"status": "received", "message": EXPECTED_RECEIPT["en"]}
     assert ProofRequest.objects.count() == 2
+
+
+@database
+def test_accept_language_localizes_anonymous_errors_while_signed_in_csrf_stays_enforced() -> None:
+    bad = FORM | {"kvkk_acknowledged": False}
+    tr_error = Client().post(
+        SUBMIT, bad, content_type="application/json", HTTP_ACCEPT_LANGUAGE="tr"
+    )
+    en_error = Client().post(
+        SUBMIT,
+        bad,
+        content_type="application/json",
+        HTTP_ACCEPT_LANGUAGE="en",
+        HTTP_CF_IPCOUNTRY="TR",
+    )
+    assert tr_error.status_code == en_error.status_code == 400
+    assert (
+        tr_error.json()["fields"]["kvkk_acknowledged"]
+        != en_error.json()["fields"]["kvkk_acknowledged"]
+    )
+    signed_in, _admin = verified_admin()
+    csrf_client = Client(enforce_csrf_checks=True)
+    csrf_client.cookies = signed_in.cookies
+    refused = csrf_client.post(SUBMIT, FORM, content_type="application/json")
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "csrf_failed"
 
 
 class Meters(FixtureClient):
@@ -106,8 +148,7 @@ def test_every_submission_has_the_same_public_answer_and_table_set(
         assert response["X-Robots-Tag"] == "noindex, nofollow"
         answers.append((response.content, dict(response.headers)))
     assert all(answer == answers[0] for answer in answers)
-    assert set(response.json()) == {"status", "message"}
-    assert response.json()["status"] == "received"
+    assert response.json() == {"status": "received", "message": EXPECTED_RECEIPT["en"]}
     assert ProofRequest.objects.count() == len(CODES)
     assert [line["event"] for line in events()] == [
         *(["proof_request_submitted"] * len(CODES)),

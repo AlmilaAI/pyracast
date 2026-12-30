@@ -1,5 +1,6 @@
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { formatDay } from "@/lib/format/time";
+import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { ContactEmail, ContactText } from "@/ui/contact-email";
 import { ArticlePage } from "./article-page";
 import type { LegalContent, LegalTable } from "./legal-copy";
@@ -162,9 +163,19 @@ export function LegalPage({
                 content: <LegalText {...section} />,
             }))}
             closing={
-                <p>
-                    {copy.contact}: <ContactEmail />
-                </p>
+                <>
+                    {kind === "contact" && (
+                        <p className={styles.proofRequest}>
+                            <a href={proofRequestPath(language)}>
+                                {copy.proofRequestLink}{" "}
+                                <span aria-hidden="true">→</span>
+                            </a>
+                        </p>
+                    )}
+                    <p>
+                        {copy.contact}: <ContactEmail />
+                    </p>
+                </>
             }
         />
     );
