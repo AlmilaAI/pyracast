@@ -13,7 +13,7 @@ import { displayMessage } from "@/lib/api/errors";
 import { plantDay, shiftDay } from "@/lib/format/time";
 import { exportStem } from "@/lib/identity";
 import { downloadServerWorkbook } from "@/lib/server-export";
-import { useDateEcho } from "@/ui/date-echo";
+import { DateField } from "@/ui/date-field";
 import { useExportPlant } from "@/ui/export-plant";
 import { RadioGroup } from "@/ui/radio-group";
 import {
@@ -123,23 +123,6 @@ export function PlantExportDialog({
         ["custom", t("custom")],
     ];
 
-    const startEcho = useDateEcho(custom.start);
-    const endEcho = useDateEcho(custom.end);
-    const startDescribedBy =
-        [
-            problem?.field === "start" ? `${id}-error` : "",
-            startEcho ? `${id}-start-date` : "",
-        ]
-            .filter(Boolean)
-            .join(" ") || undefined;
-    const endDescribedBy =
-        [
-            problem?.field === "end" ? `${id}-error` : "",
-            endEcho ? `${id}-end-date` : "",
-        ]
-            .filter(Boolean)
-            .join(" ") || undefined;
-
     return (
         <dialog
             ref={dialog}
@@ -171,70 +154,33 @@ export function PlantExportDialog({
                 />
                 {preset === "custom" && (
                     <div className={styles.dates}>
-                        <div className="field">
-                            <label htmlFor={`${id}-start`}>
-                                {t("startDate")}
-                            </label>
-                            <input
-                                id={`${id}-start`}
-                                type="date"
-                                ref={startInput}
+                        {(["start", "end"] as const).map((key) => (
+                            <DateField
+                                key={key}
+                                id={`${id}-${key}`}
+                                label={t(
+                                    key === "start" ? "startDate" : "endDate",
+                                )}
+                                ref={key === "start" ? startInput : endInput}
                                 required
                                 min={EARLIEST_EXPORT_DATE}
                                 max={maxDate}
-                                value={custom.start}
-                                aria-invalid={
-                                    problem?.field === "start" || undefined
+                                value={custom[key]}
+                                invalid={problem?.field === key}
+                                describedBy={
+                                    problem?.field === key
+                                        ? `${id}-error`
+                                        : undefined
                                 }
-                                aria-describedby={startDescribedBy}
                                 onChange={(event) => {
                                     setCustom({
                                         ...custom,
-                                        start: event.target.value,
+                                        [key]: event.target.value,
                                     });
                                     setProblem(undefined);
                                 }}
                             />
-                            {startEcho && (
-                                <span
-                                    className="field-hint field-date-echo"
-                                    id={`${id}-start-date`}
-                                >
-                                    {startEcho}
-                                </span>
-                            )}
-                        </div>
-                        <div className="field">
-                            <label htmlFor={`${id}-end`}>{t("endDate")}</label>
-                            <input
-                                id={`${id}-end`}
-                                type="date"
-                                ref={endInput}
-                                required
-                                min={EARLIEST_EXPORT_DATE}
-                                max={maxDate}
-                                value={custom.end}
-                                aria-invalid={
-                                    problem?.field === "end" || undefined
-                                }
-                                aria-describedby={endDescribedBy}
-                                onChange={(event) => {
-                                    setCustom({
-                                        ...custom,
-                                        end: event.target.value,
-                                    });
-                                    setProblem(undefined);
-                                }}
-                            />
-                            {endEcho && (
-                                <span
-                                    className="field-hint field-date-echo"
-                                    id={`${id}-end-date`}
-                                >
-                                    {endEcho}
-                                </span>
-                            )}
-                        </div>
+                        ))}
                     </div>
                 )}
                 {problem && (

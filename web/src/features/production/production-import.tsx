@@ -89,6 +89,7 @@ function timeShift(
 ) {
     return {
         minutes: Math.abs(offset_minutes ?? 0),
+        offset: formatSignedOffset(offset_minutes ?? 0, format),
         periods:
             offset_periods
                 ?.map(
@@ -260,15 +261,11 @@ function EdgeReadings({
     const t = useTranslations("ProductionImport");
     const hasExample = Boolean(example?.raw && example.start && example.end);
     const reading = example?.value
-        ? unit
-            ? `${example.value} ${unit}`
-            : example.value
-        : undefined;
+        ? ` (${unit ? `${example.value} ${unit}` : example.value})`
+        : "";
     const question =
         hasExample && example?.raw
-            ? reading
-                ? t("edge_example_question", { raw: example.raw, reading })
-                : t("edge_example_stamp_question", { raw: example.raw })
+            ? t("edge_example_question", { raw: example.raw, reading })
             : t("edge");
     const betterEdge: TimestampEdge | null = mismatch
         ? savedEdge === "start"
@@ -277,11 +274,19 @@ function EdgeReadings({
         : null;
     return (
         <div
-            className="import-panel import-edge-readings"
+            className="import-panel"
             data-testid="timestamp-edge-readings"
+            style={{ background: "var(--white)" }}
         >
-            <p className="import-edge-question">{question}</p>
-            <div className="import-edge-options">
+            <strong>{question}</strong>
+            <div
+                style={{
+                    display: "grid",
+                    gap: "var(--space-2)",
+                    gridTemplateColumns:
+                        "repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr))",
+                }}
+            >
                 {(["start", "end"] as const).map((key) => {
                     const selected = savedEdge === key;
                     const recommended = betterEdge === key;
@@ -294,27 +299,40 @@ function EdgeReadings({
                     const body = (
                         <>
                             {range && (
-                                <strong className="import-edge-range">
+                                <strong style={{ overflowWrap: "anywhere" }}>
                                     {range}
                                 </strong>
                             )}
-                            <span className="import-edge-meaning">
-                                {t(key)}
-                            </span>
+                            <span className="fine">{t(key)}</span>
                             {note && (
-                                <span
-                                    className={`import-edge-state${recommended ? " is-recommended" : ""}`}
+                                <b
+                                    style={{
+                                        fontSize: 12,
+                                        color: `var(${recommended ? "--amber-755" : "--forest"})`,
+                                    }}
                                 >
                                     {note}
-                                </span>
+                                </b>
                             )}
                         </>
                     );
+                    const boxStyle = {
+                        display: "grid",
+                        gap: "var(--space-0-5)",
+                        minHeight: 44,
+                        padding: "var(--space-2)",
+                        border: `1px solid var(${selected ? "--forest" : recommended ? "--amber-684" : "--line"})`,
+                        borderRadius: 10,
+                        background: `var(${selected ? "--teal-65" : "--surface"})`,
+                        textAlign: "left" as const,
+                        opacity: write && disabled ? 0.6 : undefined,
+                        cursor: write && !disabled ? "pointer" : "default",
+                    };
                     return write ? (
                         <button
                             key={key}
                             type="button"
-                            className={`import-edge-option${selected ? " is-selected" : ""}${recommended ? " is-recommended" : ""}`}
+                            style={boxStyle}
                             aria-pressed={selected}
                             disabled={disabled}
                             onClick={() => !selected && onSwitch(key)}
@@ -324,7 +342,7 @@ function EdgeReadings({
                     ) : (
                         <div
                             key={key}
-                            className={`import-edge-option is-readonly${selected ? " is-selected" : ""}${recommended ? " is-recommended" : ""}`}
+                            style={boxStyle}
                             data-selected={selected || undefined}
                         >
                             {body}
@@ -467,20 +485,31 @@ function ReviewImport({
                     </strong>
                 </div>
             ))}
-            {warnings.map((key) => (
-                <p className="notice" key={key}>
-                    {t(key, timeShift(review, format))}
-                </p>
-            ))}
-            {hasServerOffset && (
-                <p className="fine" data-testid="import-daylight-offset">
-                    {t("daylight_offset", {
-                        offset: formatSignedOffset(
-                            review.offset_minutes!,
-                            format,
+            {warnings
+                .filter(
+                    (key) =>
+                        !(
+                            showResolvedEdgeReadings &&
+                            savedEdge &&
+                            key === "timestamp_edge_sun_mismatch"
                         ),
-                        periods: timeShift(review, format).periods,
-                    })}
+                )
+                .map((key) => (
+                    <p
+                        className="notice"
+                        key={key}
+                        data-testid={
+                            key === "sun_offset_warning" && hasServerOffset
+                                ? "import-daylight-offset"
+                                : undefined
+                        }
+                    >
+                        {t(key, timeShift(review, format))}
+                    </p>
+                ))}
+            {hasServerOffset && !warnings.includes("sun_offset_warning") && (
+                <p className="fine" data-testid="import-daylight-offset">
+                    {t("daylight_offset", timeShift(review, format))}
                 </p>
             )}
             {showResolvedEdgeReadings && savedEdge && (

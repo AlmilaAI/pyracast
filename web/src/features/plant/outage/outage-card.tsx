@@ -60,13 +60,12 @@ function OutageReceiptLine({
                     summary.isRevisionAuthor ? "true" : undefined
                 }
             >
-                {receipt(
-                    summary.isRevisionAuthor ? "cardSeenByAuthor" : "cardSeen",
-                    {
-                        name: summary.name,
-                        time: format.time(summary.acknowledgedAt, timezone),
-                    },
-                )}
+                {receipt("cardSeen", {
+                    name: summary.isRevisionAuthor
+                        ? `${summary.name} (${receipt("revisionAuthor")})`
+                        : summary.name,
+                    time: format.time(summary.acknowledgedAt, timezone),
+                })}
             </p>
         );
     }

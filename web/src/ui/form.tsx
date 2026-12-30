@@ -272,48 +272,34 @@ export function Field({
 }) {
     const isDate = type === "date" || type === "datetime-local";
     const uncontrolled = isDate && input.value === undefined;
-    const [uncontrolledValue, setUncontrolledValue] = useState<string>(() =>
-        typeof input.defaultValue === "string" ? input.defaultValue : "",
-    );
-    const inputRef = useRef<HTMLInputElement | null>(null);
-    useEffect(() => {
-        if (!uncontrolled) return;
-        const form = inputRef.current?.form;
-        if (!form) return;
-        const onReset = () => {
-            queueMicrotask(() => {
-                if (inputRef.current)
-                    setUncontrolledValue(inputRef.current.value);
-            });
-        };
-        form.addEventListener("reset", onReset);
-        return () => form.removeEventListener("reset", onReset);
-    }, [uncontrolled]);
-    const dateEcho = useDateEcho(
-        isDate ? (input.value ?? uncontrolledValue) : undefined,
-    );
+    const defaultText =
+        typeof input.defaultValue === "string" ? input.defaultValue : "";
+    const [raw, setRaw] = useState(defaultText);
+    const dateEcho = useDateEcho(isDate ? (input.value ?? raw) : undefined);
     const control = useControl(name, hint, feedback);
     const dateEchoId = dateEcho ? `${control.id}-date` : undefined;
-    const ariaDescribedBy = describedBy(
-        control.props["aria-describedby"],
-        dateEchoId,
-    );
-    const assignRef = (node: HTMLInputElement | null) => {
-        inputRef.current = node;
+    const bindRef = (node: HTMLInputElement | null) => {
         if (typeof ref === "function") ref(node);
         else if (ref) ref.current = node;
+        const form = node?.form;
+        if (!form) return;
+        const onReset = () => setRaw(defaultText);
+        form.addEventListener("reset", onReset);
+        return () => form.removeEventListener("reset", onReset);
     };
     const inputEl = (
         <input
             {...input}
             {...control.props}
-            ref={assignRef}
-            aria-describedby={ariaDescribedBy}
+            ref={uncontrolled ? bindRef : ref}
+            aria-describedby={describedBy(
+                control.props["aria-describedby"],
+                dateEchoId,
+            )}
             type={type}
             required={required}
             onChange={(event) => {
-                if (uncontrolled)
-                    setUncontrolledValue(event.currentTarget.value);
+                if (uncontrolled) setRaw(event.currentTarget.value);
                 onChange?.(event);
             }}
         />

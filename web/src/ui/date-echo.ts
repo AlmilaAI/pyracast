@@ -7,21 +7,14 @@ export function validIsoCalendarDay(
     value: string | number | null | undefined,
 ): string | null {
     if (typeof value !== "string") return null;
-    const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(value);
+    const match = /^(\d{4}-\d{2}-\d{2})(?:$|T)/.exec(value);
     if (!match) return null;
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    const utc = new Date(Date.UTC(year, month - 1, day));
-    if (
-        utc.getUTCFullYear() !== year ||
-        utc.getUTCMonth() !== month - 1 ||
-        utc.getUTCDate() !== day
-    ) {
-        return null;
-    }
-    return `${match[1]}-${match[2]}-${match[3]}`;
+    const day = match[1]!;
+    const utc = new Date(`${day}T00:00:00Z`);
+    return Number.isFinite(utc.getTime()) &&
+        utc.toISOString().slice(0, 10) === day
+        ? day
+        : null;
 }
 
 export function useDateEcho(

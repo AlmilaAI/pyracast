@@ -238,8 +238,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 review.getByText(
                     tr
-                        ? "Üretim saatleri yerel gün ışığından 45 dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin."
-                        : "Production times are shifted by 45 minutes from local daylight. Check the times before confirming.",
+                        ? "Üretim saatleri yerel gün ışığından +45 dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin."
+                        : "Production times are shifted by +45 minutes from local daylight. Check the times before confirming.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -250,7 +250,12 @@ for (const language of ["en", "tr"] as const) {
                         : "Daylight hours fit the other time choice better. Check your selection before confirming.",
                     { exact: true },
                 ),
-            ).toBeVisible();
+            ).toHaveCount(0);
+            await expect(
+                review.getByTestId("timestamp-edge-readings"),
+            ).toContainText(
+                tr ? "Gün ışığına daha yakın" : "Closer to daylight",
+            );
             await expect(
                 review.getByText("Europe/Istanbul", { exact: true }),
             ).toHaveCount(0);
@@ -1551,6 +1556,58 @@ for (const lang of ["tr", "en"] as const) {
             tr ? "Gün ışığına daha yakın" : "Closer to daylight",
         );
 
+        // Single offset/warning block above the choices (no duplicate mismatch banner or repeated offset line).
+        await expect(page.getByTestId("import-daylight-offset")).toHaveCount(1);
+        await expect(page.getByTestId("import-daylight-offset")).toContainText(
+            "+45",
+        );
+        await expect(
+            page.locator("#production-import .import-review > .notice"),
+        ).toHaveCount(1);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin."
+                    : "Daylight hours fit the other time choice better. Check your selection before confirming.",
+                { exact: true },
+            ),
+        ).toHaveCount(0);
+        await expect(
+            page.locator("#production-import .import-sample").first(),
+        ).toContainText("12:00–12:15");
+
+        // At 390 px in both TR and EN, the two interval choices sit side by side on one row with non-overlapping bounds.
+        const startBox390 = await startBtn.boundingBox();
+        const endBox390 = await endBtn.boundingBox();
+        expect(startBox390).not.toBeNull();
+        expect(endBox390).not.toBeNull();
+        expect(Math.abs(startBox390!.y - endBox390!.y)).toBeLessThanOrEqual(1);
+        expect(startBox390!.x + startBox390!.width).toBeLessThanOrEqual(
+            endBox390!.x,
+        );
+        expect(endBox390!.x + endBox390!.width).toBeLessThanOrEqual(390);
+
+        // At 200% enlarged text, choices still reflow cleanly without overlap or horizontal overflow.
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "200%";
+        });
+        const startBoxZoom = await startBtn.boundingBox();
+        const endBoxZoom = await endBtn.boundingBox();
+        expect(startBoxZoom).not.toBeNull();
+        expect(endBoxZoom).not.toBeNull();
+        const zoomNoOverlap =
+            startBoxZoom!.x + startBoxZoom!.width <= endBoxZoom!.x ||
+            startBoxZoom!.y + startBoxZoom!.height <= endBoxZoom!.y;
+        expect(zoomNoOverlap).toBe(true);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth - window.innerWidth,
+            ),
+        ).toBeLessThanOrEqual(0);
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "";
+        });
+
         // One tap on the other range posts only timestamp_edge + review_version; double-tap sends only once.
         answerGate = new Promise<void>((resolve) => {
             releaseAnswers = resolve;
@@ -1564,15 +1621,30 @@ for (const lang of ["tr", "en"] as const) {
         ]);
         releaseAnswers();
 
-        // After server reply: refreshed selection, counts, and remaining +30 min offset below warning threshold; no auto-confirm.
+        // After server reply: refreshed selection, matching sample interval, unbroken counts, and remaining +30 min offset; no auto-confirm.
         await expect(
             page.getByTestId("timestamp-edge-readings").getByRole("button", {
                 name: /11:45–12:00/,
             }),
         ).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 });
+        const refreshedSample = page
+            .locator("#production-import .import-sample")
+            .first();
+        await expect(refreshedSample).toContainText("11:45–12:00");
+        await expect(refreshedSample).not.toContainText("12:00–12:15");
         await expect(page.getByTestId("import-daylight-offset")).toContainText(
             "+30",
         );
+        const postSwitchRects = await page
+            .locator(".import-counts dd")
+            .evaluateAll((nodes) =>
+                nodes.map((node) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return range.getClientRects().length;
+                }),
+            );
+        for (const rects of postSwitchRects) expect(rects).toBe(1);
         expect(postedConfirms).toEqual([]);
 
         // 409 stale review disables confirm on the old version until a fresh version arrives.

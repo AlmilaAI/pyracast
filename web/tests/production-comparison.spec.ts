@@ -978,7 +978,7 @@ test("available forecast days and inline reasons appear in one table without day
         .selectOption("custom_range");
     await expect(
         comparison.getByLabel("Start date"),
-    ).toHaveAccessibleDescription("Up to one year.");
+    ).toHaveAccessibleDescription("12 October 2026 Up to one year.");
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(320);
@@ -1005,8 +1005,12 @@ test("the two dates and the button sit on one line with the range's limit under 
     const start = comparison.getByLabel("Start date");
     const end = comparison.getByLabel("End date");
     const limit = comparison.getByText("Up to one year.", { exact: true });
-    await expect(start).toHaveAccessibleDescription("Up to one year.");
-    await expect(end).toHaveAccessibleDescription("Up to one year.");
+    await expect(start).toHaveAccessibleDescription(
+        "1 January 2026 Up to one year.",
+    );
+    await expect(end).toHaveAccessibleDescription(
+        "1 January 2026 Up to one year.",
+    );
     await expect(limit).toHaveCount(1);
 
     const box = async (element: Locator) => (await element.boundingBox())!;

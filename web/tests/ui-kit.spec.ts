@@ -267,7 +267,7 @@ test("a failed form keeps the general message and names each field error by its 
     await expect(email).toBeFocused();
     await expect(email).toHaveAttribute("aria-invalid", "true");
     await expect(email).toHaveAccessibleDescription(
-        "Enter a valid email address.",
+        "Enter a valid email address. Members see all plants in this workspace and submit output and outage changes for admin approval. For forecast emails only, add them under the relevant plant's Settings → Forecast email.",
     );
     await scan(page, ".form-errors");
 });
