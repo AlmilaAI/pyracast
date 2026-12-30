@@ -53,7 +53,7 @@ class PriceLimits:
         )
 
 
-type PriceProblem = Literal["price_out_of_range", "ambiguous_ceiling"]
+type PriceProblem = Literal["price_out_of_range"]
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,8 @@ class ImbalanceTerms:
     surplus_discount: Decimal
     steps: PriceSteps | None
     limits: PriceLimits
+    provisional: bool = False
+    """The register has not confirmed the formula for the day."""
 
 
 @dataclass(frozen=True)
@@ -71,12 +73,9 @@ class DeviationTerms:
     price_floor: Decimal
 
 
-def shortage_price(prices: HourPrices, terms: ImbalanceTerms) -> Decimal | PriceProblem:
+def shortage_price(prices: HourPrices, terms: ImbalanceTerms) -> Decimal:
     base, steps = prices.higher, terms.steps
-    limits = terms.limits
-    if steps and base in (limits.day_ahead, limits.balancing):
-        if limits.day_ahead != limits.balancing:
-            return "ambiguous_ceiling"
+    if steps and base == terms.limits.day_ahead:
         base *= steps.ceiling_factor
     elif steps:
         base = max(base, steps.low_threshold)
@@ -95,7 +94,24 @@ def imbalance_amount(
     if not terms.limits.accepts(prices):
         return "price_out_of_range"
     price = shortage_price(prices, terms) if quantity < 0 else surplus_price(prices, terms)
-    return quantity * price if isinstance(price, Decimal) else price
+    return quantity * price
+
+
+def imbalance_open(quantity: Decimal, prices: HourPrices, terms: ImbalanceTerms) -> bool:
+    """Whether the official texts leave open what this imbalance costs."""
+    steps, limits = terms.steps, terms.limits
+    if not terms.provisional or not quantity or not limits.accepts(prices):
+        return False
+    if steps is None:
+        return True
+    if quantity > 0:
+        return prices.lower < steps.low_threshold
+    # The last case: which of the two ceilings the step means is not said.
+    return (
+        prices.higher < steps.low_threshold
+        or prices.day_ahead == limits.day_ahead
+        or prices.day_ahead <= prices.balancing == limits.balancing
+    )
 
 
 def imbalance_cost(

@@ -12,6 +12,11 @@ import {
     type ErrorCostDay,
 } from "./error-cost-format";
 
+export function OpenTag() {
+    const t = useTranslations("ErrorCost");
+    return <small className="error-cost-open">{t("not_final_tag")}</small>;
+}
+
 export function DifferenceText({
     difference,
     locale,
@@ -46,8 +51,12 @@ function CostFigures({
     difference,
     locale,
     showPlan,
+    planOpen,
+    forecastOpen,
 }: {
     title: string;
+    planOpen?: boolean;
+    forecastOpen?: boolean;
     plan: string | null;
     forecast: string;
     difference?: string | null;
@@ -64,6 +73,7 @@ function CostFigures({
                         <dt>{t("plan_short")}</dt>
                         <dd className="error-cost-num">
                             {formatWholeTl(wholeTl(plan), locale)}
+                            {planOpen && <OpenTag />}
                         </dd>
                     </div>
                 )}
@@ -71,6 +81,7 @@ function CostFigures({
                     <dt>{t("forecast_short")}</dt>
                     <dd className="error-cost-num">
                         {formatWholeTl(wholeTl(forecast), locale)}
+                        {forecastOpen && <OpenTag />}
                     </dd>
                 </div>
                 {showPlan && plan != null && (
@@ -81,6 +92,7 @@ function CostFigures({
                                 difference={difference}
                                 locale={locale}
                             />
+                            {(planOpen || forecastOpen) && <OpenTag />}
                         </dd>
                     </div>
                 )}
@@ -93,12 +105,10 @@ function ScopeNote({
     basis,
     segments,
     showPlan,
-    year,
 }: {
     basis: ErrorCostData["production_basis"];
     segments: BillingSegment[];
     showPlan: boolean;
-    year: number | null;
 }) {
     const locale = useLocale();
     const t = useTranslations("ErrorCost");
@@ -140,9 +150,6 @@ function ScopeNote({
                 {segments.some((s) => s.seller === "self") && t("billed_self")}{" "}
                 {segments.some((s) => s.seller !== "self") && t("billed_other")}
             </p>
-            {year != null && (
-                <Notice>{t("imbalance_not_final", { year })}</Notice>
-            )}
         </>
     );
 }
@@ -152,7 +159,6 @@ const NOT_CALCULATED_ORDER = [
     "missing_plan",
     "missing_price",
     "price_out_of_range",
-    "ambiguous_ceiling",
     "curtailed",
     "grid_outage",
     "rate_missing",
@@ -162,13 +168,11 @@ const NOT_CALCULATED_ORDER = [
 function ExcludedHoursSection({
     loaded,
     billing,
-    year,
     locale,
     showPlan,
 }: {
     loaded: ErrorCostData | ErrorCostDay;
     billing: BillingSegment[];
-    year: number | null;
     locale: string;
     showPlan: boolean;
 }) {
@@ -206,10 +210,12 @@ function ExcludedHoursSection({
                                     basis={loaded.excluded_basis}
                                     segments={billing}
                                     showPlan
-                                    year={year}
                                 />
                                 <span className="error-cost-num">
                                     {formatPair(plan)}
+                                    {loaded.no_forecast_imbalance_open && (
+                                        <OpenTag />
+                                    )}
                                 </span>
                             </>
                         )}
@@ -282,7 +288,6 @@ export function CostEstimate({
                         basis={loaded.compared_basis}
                         segments={sellers ?? data.compared_billing}
                         showPlan={showPlan}
-                        year={data.imbalance_not_final_year}
                     />
                     <div className="error-cost-cards">
                         <CostFigures
@@ -294,6 +299,10 @@ export function CostEstimate({
                             }
                             locale={locale}
                             showPlan={showPlan}
+                            planOpen={loaded.compared_plan_imbalance_open}
+                            forecastOpen={
+                                loaded.compared_forecast_imbalance_open
+                            }
                         />
                         <CostFigures
                             title={t("kupst_title")}
@@ -323,7 +332,6 @@ export function CostEstimate({
             <ExcludedHoursSection
                 loaded={loaded}
                 billing={sellers ?? data.excluded_billing}
-                year={data.imbalance_not_final_year}
                 locale={locale}
                 showPlan={showPlan}
             />

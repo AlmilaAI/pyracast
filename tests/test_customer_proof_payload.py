@@ -422,7 +422,6 @@ def _settled_january_2027_pack(
             plan=plan_cost,
             delta_tl=delta_tl,
             any_rate_not_final=True,
-            non_final_year=2027,
             quarter_hour_unsupported=False,
             has_fixed_support=True,
         ),
@@ -499,11 +498,20 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
             {"code": "missing_price", "label": "Piyasa fiyatı yok", "count": 2},
             {"code": "quarter_hour", "label": "15 dakikalık uzlaştırma dönemi", "count": 1},
         ],
-        "forecast": {"imbalance_tl": "61200.00", "kupst_tl": "8100.00", "total_tl": "69300.00"},
-        "plan": {"imbalance_tl": "79500.00", "kupst_tl": "11200.00", "total_tl": "90700.00"},
+        "forecast": {
+            "imbalance_tl": "61200.00",
+            "kupst_tl": "8100.00",
+            "total_tl": "69300.00",
+            "imbalance_open": False,
+        },
+        "plan": {
+            "imbalance_tl": "79500.00",
+            "kupst_tl": "11200.00",
+            "total_tl": "90700.00",
+            "imbalance_open": False,
+        },
         "forecast_minus_plan_tl": "-21400.00",
         "any_rate_not_final": True,
-        "non_final_year": 2027,
         "quarter_hour_unsupported": False,
         "has_fixed_support": True,
         "basis": COST_BASIS_TEXT,
@@ -511,7 +519,7 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
         "partial_note": partial_cost_note(priced_count),
         "unavailable_note": None,
         "fixed_support_note": FIXED_SUPPORT_COST_NOTE,
-        "non_final_note": non_final_rate_note(2027),
+        "non_final_note": non_final_rate_note(),
     }
     assert payload["costs"]["title"] == "Santraliniz tek başına uzlaştırılsaydı"
     assert payload["settlement"]["review_on"] == "2027-02-16"
@@ -532,7 +540,7 @@ def test_ready_customer_pack_payload_projects_strict_allowlist_and_single_copy_t
         SOLO_SETTLEMENT_COST_TITLE,
         COST_BASIS_TEXT,
         ERROR_COST_CAVEAT,
-        non_final_rate_note(2027),
+        non_final_rate_note(),
     ):
         assert all_strings.count(unique_copy) == 1
 
@@ -569,7 +577,6 @@ def test_final_confirmed_with_valid_read_and_unavailable_costs_omit_cost_caveat(
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
             quarter_hour_unsupported=True,
             has_fixed_support=False,
         ),
@@ -966,7 +973,6 @@ def test_defense_in_depth_shortfalls_and_holiday_calendar_unknown_on_evidence_pa
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
         ),
         strongest_days=(),
         worst_days=(),
@@ -1007,7 +1013,6 @@ def test_defense_in_depth_shortfalls_and_holiday_calendar_unknown_on_evidence_pa
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
         ),
         strongest_days=(),
         worst_days=(),
@@ -1043,7 +1048,6 @@ def test_defense_in_depth_shortfalls_and_holiday_calendar_unknown_on_evidence_pa
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
         ),
         strongest_days=(),
         worst_days=(),
@@ -1078,7 +1082,6 @@ def test_defense_in_depth_shortfalls_and_holiday_calendar_unknown_on_evidence_pa
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
         ),
         strongest_days=(),
         worst_days=(),
@@ -1315,22 +1318,6 @@ def test_corrupt_types_subclasses_non_finite_decimals_and_forged_summaries_raise
             {},
             "iff priced_hours > 0",
         ),
-        (
-            replace(
-                settled,
-                costs=replace(settled.costs, non_final_year=987651),
-            ),
-            {},
-            "is out of bounds",
-        ),
-        (
-            replace(
-                settled,
-                costs=replace(settled.costs, non_final_year=cast(int, True)),
-            ),
-            {},
-            "must be an exact int",
-        ),
     ]
     for target, kwargs, expected_match in bad_calls:
         with pytest.raises(ValueError, match=expected_match):
@@ -1393,13 +1380,12 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
             plan=None,
             delta_tl=None,
             any_rate_not_final=True,
-            non_final_year=None,
         ),
     )
     admin_ev_no_cost = evidence_pack_payload(no_read_pack)
     assert admin_ev_no_cost["provenance"]["meter_last_read_at"] is None
     assert admin_ev_no_cost["costs"]["forecast"] is None
-    assert admin_ev_no_cost["costs"]["non_final_note"] == non_final_rate_note(None)
+    assert admin_ev_no_cost["costs"]["non_final_note"] == non_final_rate_note()
     assert COST_UNAVAILABLE_NOTE in html_lib.unescape(render_evidence_html(no_read_pack))
     assert FORECAST_NOTE in html_lib.unescape(render_evidence_html(pack))
     full_cost_pack = replace(
@@ -1548,8 +1534,7 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
     )
     assert vat_note(True) == "KDV dahil"
     assert vat_note(False) == "KDV hariç"
-    assert "2027" in non_final_rate_note(2027)
-    assert "Hesapta kullandığımız" in non_final_rate_note(None)
+    assert "Hesapta kullandığımız" in non_final_rate_note()
     assert breakeven_sentence(Decimal("48000"), False, Decimal("18000"), Decimal("2.67"))
     assert "31" in seasonality_warning(31)
     assert settlement_review_sentence(date(2027, 2, 16))

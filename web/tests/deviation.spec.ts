@@ -464,12 +464,12 @@ test("the monthly calculation prices the shared hours to the last digit and name
         loss?: string;
         kupst?: string;
         reason?: keyof typeof refusals;
+        open?: boolean;
     };
     const refusals = {
         rate_missing: ["rules"],
         quarter_hour: ["quarter"],
         price_out_of_range: ["ptfRange", "smfRange"],
-        ambiguous_ceiling: ["ambiguousCeiling"],
     };
     const { cases } = JSON.parse(
         readFileSync("../tests/fixtures/settlement_cases.json", "utf8"),
@@ -495,6 +495,7 @@ test("the monthly calculation prices the shared hours to the last digit and name
         expect(hour.day, item.id).toBe(item.day);
         expect(hour.cost?.loss.toFixed(), item.id).toBe(item.loss);
         expect(hour.hourlyKupst?.toFixed(), item.id).toBe(item.kupst);
+        expect(result.summary.open, item.id).toBe(item.open ?? false);
         expect(result.summary.priced, item.id).toBe(item.reason ? 0 : 1);
         if (!item.reason) expect(hour.gaps, item.id).toEqual([]);
         else {
@@ -611,7 +612,7 @@ test("rule status follows the applicable direction, plant, tier and settlement i
     ]);
 });
 
-test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly KÜPST on ambiguous ceiling", () => {
+test("distinct 2027 ceilings enforce separate limits, and a month holding an open hour says so", () => {
     const stepped2027 = {
         ...book,
         "imbalance.formula": [
@@ -620,6 +621,7 @@ test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly
                 validFrom: "2025-01-01",
                 validUntil: undefined,
                 formula: "stepped" as const,
+                isFinal: false,
             },
         ] as const,
         "imbalance.lowPriceThreshold": [
@@ -640,7 +642,7 @@ test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly
         rules: stepped2027,
         rows: Array<PriceRow>(744).fill(["4000", "4000", "deficit"]),
     };
-    m.rows[0] = ["7500", "6000", "deficit"]; // ambiguous ceiling under stepped rules
+    m.rows[0] = ["7500", "6000", "deficit"]; // steps at the day-ahead limit: open
     m.rows[1] = ["6500", "6500", "balanced"]; // DUY 109(1)(c): balanced SMF=PTF above 6000 allowed
     m.rows[2] = ["6500", "6500", "deficit"]; // non-balanced SMF > 6000 out of range
     m.rows[3] = ["6500", "6500", null]; // missing direction stays a gap + SMF out of range
@@ -653,8 +655,9 @@ test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly
         [4, ["8", "8", "7"]],
     ]);
     const result = calculate(m, assumedPlant, values);
-    expect(result.hours[0]!.gaps).toEqual(["ambiguousCeiling"]);
-    expect(result.hours[0]!.cost).toBeNull();
+    expect(result.hours[0]!.gaps).toEqual([]);
+    // 7500 x 1.05 x 1.06 - 7500, one MWh short.
+    expect(result.hours[0]!.cost?.loss.toNumber()).toBe(847.5);
     expect(result.hours[0]!.hourlyKupst?.toNumber()).toBeCloseTo(135, 6);
     expect(result.hours[1]!.gaps).toEqual([]);
     expect(result.hours[1]!.cost).not.toBeNull();
@@ -662,25 +665,39 @@ test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly
     expect(result.hours[2]!.hourlyKupst).toBeNull();
     expect(result.hours[3]!.gaps).toEqual(["smfRange", "direction"]);
     expect(result.hours[4]!.gaps).toEqual(["ptfRange"]);
-    expect(result.summary.priced).toBe(1);
-    expect(result.highest).toHaveLength(1);
-    expect(result.highest[0]!.index).toBe(1);
-    const sheet = costSheet(result, "en");
-    expect(sheet.rows[0]!.slice(5)).toEqual([
-        null,
-        { kind: "number", value: 135, decimals: 2 },
-        null,
-        "Ceiling price rule unresolved",
+    expect(result.summary.priced).toBe(2);
+    expect(result.highest.map((hour) => hour.index)).toEqual([0, 1]);
+    // One sum of an open hour and a closed one carries the word.
+    expect(result.hours.slice(0, 2).map((h) => h.imbalanceOpen)).toEqual([
+        true,
+        false,
     ]);
-    // When every hour is unpriced, summary.cost is null (no total shown).
-    const allAmbiguous = calculate(
+    expect(result.summary.cost?.loss.toNumber()).toBe(
+        847.5 + result.hours[1]!.cost!.loss.toNumber(),
+    );
+    expect(result.summary.open).toBe(true);
+    expect(result.days[1]!.summary.open).toBe(false);
+    expect(labels("en").status(result)).toBe(
+        "The month's imbalance amount is not final",
+    );
+    const sheet = costSheet(result, "en");
+    expect(sheet.facts?.rows).toContainEqual([
+        "2027-01 · Subtotal · Deviation from sale (TL) · not final",
         {
-            ...m,
-            rows: Array<PriceRow>(744).fill(["7500", "6000", "deficit"]),
+            kind: "number",
+            value: kurus(result.summary.cost!.loss),
+            decimals: 2,
         },
+    ]);
+    expect(sheet.header.slice(-2)).toEqual(["Missing", "Imbalance status"]);
+    expect(sheet.rows[0]!.slice(-2)).toEqual(["", "not final"]);
+    expect(sheet.rows[1]!.slice(-2)).toEqual(["", null]);
+    const closed = calculate(
+        { ...m, rows: Array<PriceRow>(744).fill(["4000", "4000", "deficit"]) },
         assumedPlant,
         new Map([[0, ["8", "8", "7"]]]),
     );
-    expect(allAmbiguous.summary.priced).toBe(0);
-    expect(allAmbiguous.summary.cost).toBeNull();
+    expect(closed.summary.open).toBe(false);
+    expect(costSheet(closed, "en").header.at(-1)).toBe("Missing");
+    expect(labels("en").status(closed)).toBe("");
 });
