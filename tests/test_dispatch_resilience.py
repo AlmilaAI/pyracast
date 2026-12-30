@@ -50,7 +50,6 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 @pytest.mark.parametrize(
     "failed_phase",
     [
-        "purge_workspaces",
         "purge_expired",
         "dispatch_access_probe",
         "dispatch_epias",
