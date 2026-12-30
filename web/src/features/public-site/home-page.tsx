@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { blindTrialPaths } from "@/lib/blind-trial-metadata";
+import { trialPaths } from "@/lib/trial-metadata";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import { kupstPath } from "@/lib/content/paths";
@@ -658,8 +658,8 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                 {copy.proofRequestLink}{" "}
                                 <span aria-hidden="true">→</span>
                             </a>
-                            <a href={blindTrialPaths[language]}>
-                                {copy.blindTrialLink}{" "}
+                            <a href={trialPaths[language]}>
+                                {copy.trialLink}{" "}
                                 <span aria-hidden="true">→</span>
                             </a>
                         </p>

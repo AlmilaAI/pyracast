@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { languages } from "@/i18n/language";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
-import { blindTrialPaths, blindTrialUpdated } from "@/lib/blind-trial-metadata";
+import { trialPaths, trialUpdated } from "@/lib/trial-metadata";
 import {
     clippingLabPath,
     clippingLabUpdated,
@@ -73,14 +73,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
             },
         })),
     );
-    const blindTrial = languages.map((language) => ({
-        url: `${siteOrigin}${blindTrialPaths[language]}`,
-        lastModified: blindTrialUpdated,
+    const trial = languages.map((language) => ({
+        url: `${siteOrigin}${trialPaths[language]}`,
+        lastModified: trialUpdated,
         alternates: {
             languages: {
-                en: `${siteOrigin}${blindTrialPaths.en}`,
-                tr: `${siteOrigin}${blindTrialPaths.tr}`,
-                "x-default": `${siteOrigin}${blindTrialPaths.en}`,
+                en: `${siteOrigin}${trialPaths.en}`,
+                tr: `${siteOrigin}${trialPaths.tr}`,
+                "x-default": `${siteOrigin}${trialPaths.en}`,
             },
         },
     }));
@@ -118,5 +118,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
             lastModified: timestampAlignmentUpdated,
         },
     ];
-    return [...translated, ...blindTrial, ...market, ...english, ...guides];
+    return [...translated, ...trial, ...market, ...english, ...guides];
 }

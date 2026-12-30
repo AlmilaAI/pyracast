@@ -7,10 +7,7 @@ import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
 import { signUpPath } from "../src/lib/chosen-plant";
-import {
-    blindTrialPaths,
-    blindTrialUpdated,
-} from "../src/lib/blind-trial-metadata";
+import { trialPaths, trialUpdated } from "../src/lib/trial-metadata";
 import {
     clippingLabPath,
     clippingLabUpdated,
@@ -396,12 +393,12 @@ test("search discovery contains only public canonical pages", async ({
             lastmod: legalCopy("tr", "contact").updated,
         },
         {
-            loc: `https://pyracast.app${blindTrialPaths.en}`,
-            lastmod: blindTrialUpdated,
+            loc: `https://pyracast.app${trialPaths.en}`,
+            lastmod: trialUpdated,
         },
         {
-            loc: `https://pyracast.app${blindTrialPaths.tr}`,
-            lastmod: blindTrialUpdated,
+            loc: `https://pyracast.app${trialPaths.tr}`,
+            lastmod: trialUpdated,
         },
         ...Object.values(marketPages).map(({ path, updated }) => ({
             loc: `https://pyracast.app${path}`,

@@ -9,10 +9,7 @@ import {
 import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import { formatDay, plantDay } from "../src/lib/format/time";
 import { languages } from "../src/i18n/language";
-import {
-    blindTrialPaths,
-    blindTrialSamples,
-} from "../src/lib/blind-trial-metadata";
+import { trialPaths, trialSamples } from "../src/lib/trial-metadata";
 import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
 import { forecastFilePath } from "../src/lib/forecast-file-metadata";
@@ -438,7 +435,7 @@ test("every link between public pages has a target", async ({ page }) => {
             publicPages.map((name) => publicPath(language, name)),
         ),
         ...languages.map((language) => proofRequestPath(language)),
-        ...languages.map((language) => blindTrialPaths[language]),
+        ...languages.map((language) => trialPaths[language]),
         eu15Path,
         methodologyPath,
         timestampAlignmentPath,
@@ -473,8 +470,8 @@ test("every link between public pages has a target", async ({ page }) => {
             pathname.startsWith("/app/") ||
             pathname.endsWith("/feed.xml") ||
             pathname === "/samples/pyracast-ornek-tahmin.xlsx" ||
-            pathname === blindTrialSamples.en ||
-            pathname === blindTrialSamples.tr ||
+            pathname === trialSamples.en ||
+            pathname === trialSamples.tr ||
             pathname === "/.well-known/security.txt"
         )
             continue;

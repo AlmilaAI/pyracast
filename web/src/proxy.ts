@@ -14,7 +14,7 @@ import {
     notFoundLocaleHeader,
 } from "@/i18n/request-language";
 import { contentVersionHeader, tryReadBundle } from "@/lib/content/store";
-import { blindTrialPaths } from "@/lib/blind-trial-metadata";
+import { trialPaths } from "@/lib/trial-metadata";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
@@ -108,14 +108,13 @@ function resolvePublicPath(
     }
 
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
-    if (withSlash === blindTrialPaths.en || withSlash === blindTrialPaths.tr) {
-        const language: Language =
-            withSlash === blindTrialPaths.tr ? "tr" : "en";
+    if (withSlash === trialPaths.en || withSlash === trialPaths.tr) {
+        const language: Language = withSlash === trialPaths.tr ? "tr" : "en";
         return {
             language,
-            canonical: blindTrialPaths[language],
+            canonical: trialPaths[language],
             isHome: false,
-            targetFor: (choice) => blindTrialPaths[choice],
+            targetFor: (choice) => trialPaths[choice],
         };
     }
     if (
