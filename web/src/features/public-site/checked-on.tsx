@@ -38,7 +38,7 @@ export function QuarantineBanner({
             {notices.map((notice) => (
                 <p key={`${notice.since}|${notice.gazetteUrl}`}>
                     <strong>{quarantineMessage(notice.since)}</strong>{" "}
-                    <a href={notice.gazetteUrl}>Resmî Gazete</a>
+                    <a href={notice.gazetteUrl}>Resmî kaynak</a>
                 </p>
             ))}
         </div>

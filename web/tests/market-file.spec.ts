@@ -44,7 +44,9 @@ test("a rate of a newer release leaves the known rates in place", () => {
     };
     const rates = marketRates(file(decision("2026-01-01", known), newer));
 
-    expect(Object.keys(rates).sort()).toEqual(Object.keys(known).sort());
+    expect(Object.keys(rates).sort()).toEqual(
+        [...Object.keys(known), "market.balancingPriceCeiling"].sort(),
+    );
     expect(ruleOn(rates, "market.priceCeiling", "2026-12-31")?.value).toBe(
         4500,
     );

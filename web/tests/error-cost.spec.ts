@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import type { components } from "../src/lib/schema";
 import {
     formatWholeTl,
@@ -241,10 +242,7 @@ test("whole-TL half-up rounding, diffs, negative gains, and month routes", () =>
     ).toEqual({ view: "error-cost", month: "2026-11", day: "2026-11-30" });
 });
 
-test("month and day views render cleanly at 390 px and 1280 px in Turkish and English", async ({
-    page,
-}) => {
-    const data = baseErrorCost();
+async function serveMonth(page: Page, data: ErrorCostOutput) {
     const plantRow = licensedPlant();
     const account = await mockApi(page);
     await page.route("**/api/session/", (route) =>
@@ -258,7 +256,13 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
     await page.route("**/error-cost/*", (route) =>
         route.fulfill({ json: data }),
     );
+}
 
+test("month and day views render cleanly at 390 px and 1280 px in Turkish and English", async ({
+    page,
+}) => {
+    const data = baseErrorCost();
+    await serveMonth(page, data);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(errorCostUrl);
     await expect(page.getByText("99.860 TL")).toBeVisible();
@@ -1033,4 +1037,82 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
     // Also exercise Next month button
     await page.getByRole("button", { name: "Next month" }).click();
     await expect(page.getByText(/depends on your contract/i)).toBeVisible();
+});
+
+test("a January gap retains the published prices and both hourly deviation charges", async ({
+    page,
+}) => {
+    const day = "2027-01-01";
+    const price = {
+        direction: "surplus" as const,
+        ptf: "7500.00",
+        smf: "6000.00",
+        forecast_energy_mwh: 8,
+        plan_kupst_tl: "75.00",
+    };
+    const hours = [
+        makeHour(12, {
+            ...price,
+            group: "not_calculated",
+            reason: "ambiguous_ceiling",
+            plan_imbalance_tl: null,
+            forecast_imbalance_tl: null,
+            forecast_kupst_tl: "135.00",
+        }),
+        makeHour(13, {
+            ...price,
+            actual_energy_mwh: 11,
+            plan_imbalance_tl: "1860.00",
+            forecast_imbalance_tl: "5580.00",
+            forecast_kupst_tl: "885.00",
+        }),
+    ].map((hour) => ({
+        ...hour,
+        start: hour.start.replace("2026-11-30", day),
+        end: hour.end.replace("2026-11-30", day),
+    }));
+    const totals = {
+        compared_hours: 1,
+        not_calculated_hours: 1,
+        not_calculated_by_reason: { ambiguous_ceiling: 1 },
+        compared_plan: { imbalance_tl: "1860.00", kupst_tl: "75.00" },
+        compared_forecast: { imbalance_tl: "5580.00", kupst_tl: "885.00" },
+        compared_difference: { imbalance_tl: "3720.00", kupst_tl: "810.00" },
+    };
+    const data = baseErrorCost({
+        ...totals,
+        month: "2027-01",
+        start_date: day,
+        end_date: day,
+        month_end: "2027-01-31",
+        compared_days: 1,
+        is_partial_month: true,
+        days: [makeDay(day, { ...totals, hours })],
+    });
+    await serveMonth(page, data);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(errorCostUrl.replace("2026-11", "2027-01"));
+    await page
+        .getByRole("button", { name: /1 Ocak/ })
+        .first()
+        .click();
+    const reason = "Açığa hangi tavanın uygulanacağı belirsiz";
+    const card = page.locator("details").filter({ hasText: reason }).last();
+    await card.locator("summary").click();
+    for (const text of ["7.500,00", "6.000,00", "75", "135"])
+        await expect(card).toContainText(text);
+    await expect(page.locator(".error-cost-mobile-hours")).toContainText(
+        "1.860",
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(390);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const row = page.getByRole("row").filter({ hasText: reason });
+    await expect(row).toBeVisible();
+    for (const text of ["7.500,00", "6.000,00", "75", "135"])
+        await expect(row).toContainText(text);
+    await expect(page.locator(".error-cost-desktop-hours")).toContainText(
+        "1.860",
+    );
 });
