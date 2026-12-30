@@ -232,6 +232,58 @@ test("Forecast counts opposite changes once per hour and compares above expanded
     ).toBe(0);
 });
 
+test("Forecast keeps the two day-ahead deadlines while no forecast is ready", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en", clockMode: "install" });
+    const day = comparisonDay("morning", false);
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({
+            json: {
+                ...day,
+                freshness: "missing",
+                issue: null,
+                result: null,
+                reference: null,
+            },
+        }),
+    );
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    const missing = page.getByText("No forecast for this day.");
+    await expect(missing).toBeVisible();
+    const line = page.locator(".forecast-changes");
+    await expect(line).toHaveText(
+        "Day-ahead bids close on the market at 12:30",
+    );
+    await page.clock.fastForward("02:10:00");
+    await expect(line).toHaveText(
+        "Production plan (KGÜP) market deadline: 15:30",
+    );
+    await page.clock.fastForward("03:00:00");
+    await expect(line).toHaveCount(0);
+    await page.clock.fastForward("08:31:00");
+    await expect(missing).toBeVisible();
+    await expect(line).toHaveCount(0);
+});
+
+test("Forecast names the standard KGÜP cutoff for the next visible hour in Turkish", async ({
+    page,
+}) => {
+    await setupWorkspace(page);
+    const day = comparisonDay("confirmed", true, false, "2027-01-05");
+    day.plan_deadlines.sale = "2027-01-04T09:30:00Z";
+    day.plan_deadlines.plan = "2027-01-04T12:30:00Z";
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: day }),
+    );
+    await page.goto(`${plantPath}/forecast/?date=${day.date}`);
+    await expect(
+        page.getByText(
+            "11:00 için standart KGÜP revizyon süresi 10:30’da biter",
+        ),
+    ).toBeVisible();
+});
+
 test("Forecast keeps a single live deadline through the two closings and midnight", async ({
     page,
 }) => {
@@ -254,11 +306,11 @@ test("Forecast keeps a single live deadline through the two closings and midnigh
     await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
     await page.clock.fastForward("08:31:00");
     await expect(
-        page.getByText(/KGÜP for the 09:00 hour can be revised until 08:30/),
+        page.getByText(/Standard KGÜP revision cutoff for 09:00 is 08:30/),
     ).toBeVisible();
     await page.clock.fastForward("08:30:00");
     await expect(
-        page.getByText(/KGÜP for the 10:00 hour can be revised until 09:30/),
+        page.getByText(/Standard KGÜP revision cutoff for 10:00 is 09:30/),
     ).toBeVisible();
 });
 
@@ -309,7 +361,7 @@ test("Forecast closes a revision hour while a slow response is in flight", async
         page.getByText(/Against the first production plan/),
     ).toBeVisible();
     expect(await page.locator(".forecast-changes").innerText()).toMatch(
-        /KGÜP for the 12:00 hour can be revised until 11:30/,
+        /Standard KGÜP revision cutoff for 12:00 is 11:30/,
     );
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(
@@ -347,14 +399,14 @@ test("Forecast advances the revision cutoff from server time despite a slow devi
     );
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
-        page.getByText(/KGÜP for the 12:00 hour can be revised until 11:30/),
+        page.getByText(/Standard KGÜP revision cutoff for 12:00 is 11:30/),
     ).toBeVisible();
     const table = page.getByRole("table", { name: "Hourly values" });
     const closed = table.getByRole("row").filter({ hasText: "11:00–12:00" });
     await expect(closed).toHaveAttribute("data-closed", "true");
     await page.clock.fastForward("01:00:00");
     await expect(
-        page.getByText(/KGÜP for the 13:00 hour can be revised until 12:30/),
+        page.getByText(/Standard KGÜP revision cutoff for 13:00 is 12:30/),
     ).toBeVisible();
     await expect(
         table.getByRole("row").filter({ hasText: "12:00–13:00" }),

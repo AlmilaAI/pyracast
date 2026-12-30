@@ -125,10 +125,22 @@ def test_sent_stop_is_not_replaced_by_its_cancellation(morning: Morning) -> None
     assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
 
 
+@pytest.mark.parametrize("now", [SLOT, CLOSE - HOUR])
+def test_filing_deadlines_do_not_wait_for_the_forecast(morning: Morning, now: datetime) -> None:
+    data = page(morning, now)
+    assert data["result"] is None
+    assert data["reference"] is None
+    gates = data["plan_deadlines"]
+    assert gates is not None
+    assert datetime.fromisoformat(gates["sale"]) == SLOT + 3 * HOUR + 30 * MINUTE
+    assert datetime.fromisoformat(gates["plan"]) == CLOSE
+
+
 def test_non_filing_plant_and_provisional(
     morning: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     small = mail_plant(monkeypatch, small=True, label="small")
+    assert page(small, READY)["plan_deadlines"] is None
     small.publish(READY, power=0.04)
     assert page(small, CLOSE)["plan_deadlines"] is None
     assert reference(small, CLOSE, "morning", READY)[9] == 0.04

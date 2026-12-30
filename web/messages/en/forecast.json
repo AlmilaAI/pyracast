@@ -533,6 +533,6 @@
         "planSame": "Same as the first production plan (KGÜP)",
         "sale": "Day-ahead bids close on the market at {time}",
         "filing": "Production plan (KGÜP) market deadline: {time}",
-        "revision": "KGÜP for the {hour} hour can be revised until {time}"
+        "revision": "Standard KGÜP revision cutoff for {hour} is {time}"
     }
 }

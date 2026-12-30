@@ -159,21 +159,16 @@ function activeTrialSummary(trialData: ReturnHourTrialData | null) {
     };
 }
 
-function resolvePanelRows({
-    issued,
-    figure,
-    forecast,
-    displayForecast,
-    isQuarter,
-}: {
-    issued: boolean;
-    figure: NonNullable<ReturnType<typeof forecastResult>>;
-    forecast: Forecast;
-    displayForecast: Forecast;
-    isQuarter: boolean;
-}) {
+function resolvePanelRows(
+    day: ReturnType<typeof shownDay>,
+    forecast: Forecast,
+) {
+    if (day.kind === "none") return null;
+    const figure = day.kind === "issued" ? day.result : day.value;
+    const isQuarter = figure.resolution_minutes === 15;
     const intervals: Interval[] = figure.intervals ?? [];
-    const allRows = issued ? forecastIntervals(displayForecast) : intervals;
+    const allRows =
+        day.kind === "issued" ? forecastIntervals(forecast) : intervals;
     const prior = forecast.reference?.hours ?? [];
     const gaps = prior
         .filter((row) => row.delta_mwh == null)
@@ -209,6 +204,9 @@ function resolvePanelRows({
         ? hourGroups.flatMap((group) => group.rows)
         : chartIntervals(allRows, intervals, referenceHours);
     return {
+        day,
+        figure,
+        isQuarter,
         allRows,
         hourGroups,
         rows,
@@ -217,8 +215,7 @@ function resolvePanelRows({
 }
 
 function ForecastPanelContent({
-    day,
-    figure,
+    day: shown,
     forecast,
     sentAt,
     retrying,
@@ -234,8 +231,7 @@ function ForecastPanelContent({
     onRetireTrial,
     onTrialSnapshot,
 }: {
-    day: Exclude<ReturnType<typeof shownDay>, { kind: "none" }>;
-    figure: NonNullable<ReturnType<typeof forecastResult>>;
+    day: ReturnType<typeof shownDay>;
     forecast: Forecast;
     sentAt: number;
     retrying: boolean;
@@ -253,24 +249,30 @@ function ForecastPanelContent({
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
-    const isQuarter = figure.resolution_minutes === 15;
     const trialData = trialRetired ? null : (activeTrial?.data ?? null);
     const displayForecast = applyTrialForecast(forecast, trialData);
-    const issued = day.kind === "issued";
-    const { allRows, hourGroups, rows, hasDaylightGap } = resolvePanelRows({
-        issued,
-        figure,
-        forecast,
-        displayForecast,
-        isQuarter,
-    });
+    const panel = resolvePanelRows(shown, displayForecast);
     const changes = useForecastChanges(
         forecast,
         sentAt,
-        hourGroups ?? rows,
-        hasDaylightGap,
+        panel?.hourGroups ?? panel?.rows ?? [],
+        panel?.hasDaylightGap ?? false,
         onRefresh,
     );
+    if (!panel) {
+        return (
+            <>
+                {changes.line}
+                <ForecastMissing
+                    forecast={forecast}
+                    afterTotal={afterTotal}
+                    pastDay={pastDay}
+                />
+            </>
+        );
+    }
+    const { day, figure, isQuarter, allRows, hourGroups, rows } = panel;
+    const issued = day.kind === "issued";
     const other = issued ? (displayForecast.other_figure ?? null) : null;
     const otherName = trialData
         ? t("trial")
@@ -376,12 +378,6 @@ export function ForecastPanel({
     const plant = useExportPlant();
     const day = shownDay(forecast);
     const pastDay = resolvePastDayComparison(comparison, forecast.date);
-    const figure =
-        day.kind === "none"
-            ? null
-            : day.kind === "issued"
-              ? day.result
-              : day.value;
     const { allowed: trialAllowed, scopeKey: trialScopeKey } = trialScopeFor(
         day,
         forecast,
@@ -405,20 +401,9 @@ export function ForecastPanel({
             ? trialSnapshot
             : null;
 
-    if (day.kind === "none" || !figure) {
-        return (
-            <ForecastMissing
-                forecast={forecast}
-                afterTotal={afterTotal}
-                pastDay={pastDay}
-            />
-        );
-    }
-
     return (
         <ForecastPanelContent
             day={day}
-            figure={figure}
             forecast={forecast}
             sentAt={sentAt}
             retrying={retrying}

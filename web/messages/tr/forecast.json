@@ -533,6 +533,6 @@
         "planSame": "İlk üretim planıyla (KGÜP) aynı",
         "sale": "Gün öncesi piyasası teklif kapanışı: {time}",
         "filing": "Piyasaya KGÜP bildirimi: {time}’a kadar",
-        "revision": "{hour} saatinin KGÜP’ü {time}’a kadar değiştirilebilir"
+        "revision": "{hour} için standart KGÜP revizyon süresi {time}’da biter"
     }
 }

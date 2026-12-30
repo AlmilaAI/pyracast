@@ -246,14 +246,15 @@ def plant_outlook(
             acted, outlook["figure_stamp"] = _display_figure(
                 chosen, outlook, requested, expected_stamp
             )
-            if comparison and acted and compare and chosen.selection:
+            if comparison and compare and (target_date > today or acted):
+                options = chosen.selection.options if chosen.selection else ()
                 outlook.update(
                     comparison(
                         plant,
                         target_date,
                         now,
                         acted if outlook.get("provisional_record_days") is None else None,
-                        [option.forecast_id for option in chosen.selection.options],
+                        [option.forecast_id for option in options],
                         chosen.morning,
                     )
                 )
