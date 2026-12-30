@@ -189,29 +189,21 @@ export async function BlindTrialPage({
                             <h2>{t.sec1Title}</h2>
                             <ul>
                                 <li>
-                                    <strong>{t.s1PointLead}</strong>{" "}
-                                    {t.s1PointBody}
-                                </li>
-                                <li>
-                                    <strong>{t.s1HistLead}</strong>{" "}
-                                    {t.s1HistBody}
+                                    <strong>{t.s1SetupLead}</strong>{" "}
+                                    {t.s1SetupBody}
                                     <a href={readinessHref}>{readinessLabel}</a>
                                     .
                                 </li>
                                 <li>
-                                    <strong>{t.s1SunLead}</strong>{" "}
-                                    {t.s1SunBefore}
+                                    <strong>{t.s1RulesLead}</strong>{" "}
+                                    {t.s1RulesBefore}
                                     <a
                                         href={USNO_SUN_URL}
                                         rel="noopener noreferrer"
                                     >
-                                        {t.s1SunLink}
+                                        {t.s1RulesLink}
                                     </a>
-                                    {t.s1SunAfter}
-                                </li>
-                                <li>
-                                    <strong>{t.s1OutageLead}</strong>{" "}
-                                    {t.s1OutageBody}
+                                    {t.s1RulesAfter}
                                     <a href={outageHref}>{outageLabel}</a>
                                     {" · "}
                                     <a
@@ -261,10 +253,6 @@ export async function BlindTrialPage({
                                     <strong>{t.s2ArchiveLead}</strong>{" "}
                                     {t.s2ArchiveBody}
                                 </li>
-                                <li>
-                                    <strong>{t.s2BoundaryLead}</strong>{" "}
-                                    {t.s2BoundaryBody}
-                                </li>
                             </ul>
                         </section>
 
@@ -275,12 +263,8 @@ export async function BlindTrialPage({
                             <h2>{t.sec3Title}</h2>
                             <ul>
                                 <li>
-                                    <strong>{t.s3DeliveryLead}</strong>{" "}
-                                    {t.s3DeliveryBody}
-                                </li>
-                                <li>
-                                    <strong>{t.s3MetricsLead}</strong>{" "}
-                                    {t.s3MetricsBody}
+                                    <strong>{t.s3CoverageLead}</strong>{" "}
+                                    {t.s3CoverageBody}
                                 </li>
                                 <li>
                                     <strong>{t.s3WorstLead}</strong>{" "}

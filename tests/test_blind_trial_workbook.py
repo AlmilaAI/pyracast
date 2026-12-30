@@ -31,7 +31,10 @@ _SHEET_NAMES: dict[Language, tuple[str, str, str]] = {
     "tr": ("Özet", "Günler", "Saatler"),
 }
 _YES: dict[Language, str] = {"en": "Yes", "tr": "Evet"}
-_EXCLUSION: dict[Language, str] = {"en": "Grid curtailment", "tr": "Şebeke kısıtı"}
+_EXCLUSION: dict[Language, str] = {
+    "en": "Restricted meter (quarter/hour)",
+    "tr": "Kısıtlı sayaç (çeyrek/saat)",
+}
 
 
 def _strip_formula_caches_and_force_recalc(xlsx_path: Path) -> None:
@@ -205,10 +208,10 @@ def test_blank_templates_keep_inputs_empty_and_use_nonnumeric_placeholders() -> 
             assert d_val[f"B{r}"].value == MISSING_DISPLAY
         assert h_val.max_row == HOUR_CAPACITY + 1
         for r in (2, 100, HOUR_CAPACITY + 1):
-            for col in ("A", "B", "C", "D", "E", "F"):
+            for col in ("A", "B", "C", "D", "E", "F", "G"):
                 assert h_val[f"{col}{r}"].value is None
-            assert h_val[f"G{r}"].value == MISSING_DISPLAY
-            assert str(h_frm[f"J{r}"].value).startswith("=IF(")
+            assert h_val[f"H{r}"].value == MISSING_DISPLAY
+            assert str(h_frm[f"K{r}"].value).startswith("=IF(")
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -403,14 +406,15 @@ def test_edge_cases_and_boundary_guards_in_libreoffice(tmp_path: Path) -> None:
     d_ws["F8"] = datetime.combine(d7 - timedelta(days=1), time(11, 0))
     d_ws["H8"] = datetime.combine(d7 - timedelta(days=1), time(9, 0))
     d_ws["J8"] = datetime.combine(d7 - timedelta(days=1), time(11, 5))
-    add_hour(d7, 8, 3.0, 3.0, 0.0, reason="Meter fault")
-    add_hour(d7, 9, 3.0, 3.0, 0.0, reason="Meter fault")
+    add_hour(d7, 8, 3.0, 3.0, 0.0, reason="Faulty / invalid meter")
+    add_hour(d7, 9, 3.0, 3.0, 0.0, reason="Faulty / invalid meter")
 
-    # Day 8: Receipt time known (09:00) without missing flag and 0 Pyracast hours -> Missing.
+    # Day 8: Receipt time known (09:00) with explicit Missing confirmation -> Missing.
     d8 = start + timedelta(days=7)
     d_ws["C9"], d_ws["D9"] = time(8, 0), time(9, 0)
     d_ws["F9"] = datetime.combine(d8 - timedelta(days=1), time(11, 0))
     d_ws["H9"] = datetime.combine(d8 - timedelta(days=1), time(9, 0))
+    d_ws["I9"] = "Yes"
     add_hour(d8, 8, 3.0, None, 3.0)
 
     edge_path = tmp_path / "edge_cases.xlsx"
@@ -472,8 +476,8 @@ def test_edge_cases_and_boundary_guards_in_libreoffice(tmp_path: Path) -> None:
     assert zrs["C20"].value == MISSING_DISPLAY
 
     # No-pair trial (all excluded): both MAE and % stay "—".
-    zh["F2"] = "Unplanned outage"
-    zh["F3"] = "Unplanned outage"
+    zh["F2"] = "Pre-agreed exclusion"
+    zh["F3"] = "Pre-agreed exclusion"
     nopair_path = tmp_path / "no_pair.xlsx"
     wb_zero.save(nopair_path)
     nopair_out = _recalc_in_libreoffice(nopair_path, tmp_path)
@@ -570,11 +574,12 @@ def test_review_regressions_in_libreoffice(language: Language, tmp_path: Path) -
     d_ws["J6"] = datetime.combine(d5 - timedelta(days=1), time(11, 5))
     put_hour(d5, time(8, 0))
 
-    # Day 6 (Finding 3c): mail at cutoff (12:30) with no usable Pyracast figures -> Missing.
+    # Day 6 (Finding 3c): mail at cutoff (12:30) confirmed missing (no usable figures) -> Missing.
     d6 = start + timedelta(days=5)
     d_ws["C7"], d_ws["D7"] = time(8, 0), time(8, 0)
     d_ws["F7"] = datetime.combine(d6 - timedelta(days=1), time(11, 0))
     d_ws["H7"] = datetime.combine(d6 - timedelta(days=1), time(12, 30))
+    d_ws["I7"] = _YES[language]
     d_ws["J7"] = datetime.combine(d6 - timedelta(days=1), time(12, 35))
     put_hour(d6, time(8, 0), 2.0, None, 2.0)
 
@@ -724,3 +729,223 @@ def test_review_regressions_in_libreoffice(language: Language, tmp_path: Path) -
     # Finding 1 negative & Finding 2 extra: Day 9 wrong-date timestamp & Day 10 text -> Invalid.
     assert rd["N10"].value == tokens["day_invalid"]
     assert rd["N11"].value == tokens["day_invalid"]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_round1_review_regressions_in_libreoffice(language: Language, tmp_path: Path) -> None:
+    s_name, d_name, h_name = _SHEET_NAMES[language]
+    wb = load_workbook(_sample_path(language))
+    s_ws = cast(Worksheet, wb[s_name])
+    d_ws = cast(Worksheet, wb[d_name])
+    h_ws = cast(Worksheet, wb[h_name])
+    start = date(2026, 11, 1)
+    s_ws["B5"] = start
+    s_ws["B6"] = time(12, 30)
+
+    is_en = language == "en"
+    status_outage = "Recorded outage (eligible)" if is_en else "Kayıtlı duruş (puanlanır)"
+    status_restricted = (
+        "Restricted meter (quarter/hour)" if is_en else "Kısıtlı sayaç (çeyrek/saat)"
+    )
+
+    h_row = 2
+
+    def put_row(
+        day: date,
+        hour: int,
+        buyer: float | str | None = None,
+        pyracast: float | str | None = None,
+        meter: float | str | None = None,
+        status: str | None = None,
+        note: str | None = None,
+    ) -> None:
+        nonlocal h_row
+        h_ws[f"A{h_row}"] = day
+        h_ws[f"B{h_row}"] = time(hour, 0)
+        if buyer is not None:
+            h_ws[f"C{h_row}"] = buyer
+        if pyracast is not None:
+            h_ws[f"D{h_row}"] = pyracast
+        if meter is not None:
+            h_ws[f"E{h_row}"] = meter
+        if status is not None:
+            h_ws[f"F{h_row}"] = status
+        if note is not None:
+            h_ws[f"G{h_row}"] = note
+        h_row += 1
+
+    # Day 1 (Finding 2): recorded outage with valid readings (5, 2, 4 MWh) + contextual note
+    # MUST stay paired & scored; hour 9 with restricted meter MUST be excluded symmetrically;
+    # hour 10 with unsupported pasted status ("Fog") MUST be flagged Unsupported status;
+    # hour 11 with native spreadsheet error #N/A in meter MUST stay local (Invalid value).
+    d1 = start
+    d_ws["C2"], d_ws["D2"] = time(8, 0), time(11, 0)
+    d_ws["F2"] = datetime.combine(d1 - timedelta(days=1), time(11, 0))
+    d_ws["H2"] = datetime.combine(d1 - timedelta(days=1), time(9, 0))
+    d_ws["J2"] = datetime.combine(d1 - timedelta(days=1), time(11, 5))
+    put_row(d1, 8, 5.0, 2.0, 4.0, status=status_outage, note="Unplanned outage")
+    put_row(d1, 9, 5.0, 2.0, 4.0, status=status_restricted, note="Quarter 2 restricted")
+    put_row(d1, 10, 5.0, 2.0, 4.0, status="Fog")
+    put_row(d1, 11, 5.0, 2.0, "=NA()")
+
+    # Day 2 (Finding 1): native spreadsheet error #N/A in receipt (Days!H3) stays local -> Invalid,
+    # while Day 1's delivery, coverage, and scores survive without any #N/A in Summary!
+    d2 = start + timedelta(days=1)
+    d_ws["C3"], d_ws["D3"] = time(8, 0), time(8, 0)
+    d_ws["F3"] = datetime.combine(d2 - timedelta(days=1), time(11, 0))
+    d_ws["H3"] = "=NA()"
+    d_ws["J3"] = datetime.combine(d2 - timedelta(days=1), time(11, 5))
+    put_row(d2, 8, 4.0, 4.0, 4.0)
+
+    # Day 3 (Finding 3a): receipt recorded, buyer & meter entered, Pyracast NOT pasted yet and
+    # missing flag blank -> Pyracast stays Pending (NOT confirmed Missing!).
+    d3 = start + timedelta(days=2)
+    d_ws["C4"], d_ws["D4"] = time(8, 0), time(8, 0)
+    d_ws["F4"] = datetime.combine(d3 - timedelta(days=1), time(11, 0))
+    d_ws["H4"] = datetime.combine(d3 - timedelta(days=1), time(9, 0))
+    d_ws["J4"] = datetime.combine(d3 - timedelta(days=1), time(11, 5))
+    put_row(d3, 8, 4.0, None, 4.0)
+
+    # Day 4 (Finding 3b): usable original attachment received across midnight at 00:15 on D -> Late!
+    d4 = start + timedelta(days=3)
+    d_ws["C5"], d_ws["D5"] = time(8, 0), time(8, 0)
+    d_ws["F5"] = datetime.combine(d4 - timedelta(days=1), time(11, 0))
+    d_ws["H5"] = datetime.combine(d4, time(0, 15))
+    d_ws["J5"] = datetime.combine(d4, time(0, 20))
+    put_row(d4, 8, 4.0, 4.0, 4.0)
+
+    # Day 5 (Finding 3b negative): unrelated post-D date (D+1 00:15) -> Invalid, NOT Late!
+    d5 = start + timedelta(days=4)
+    d_ws["C6"], d_ws["D6"] = time(8, 0), time(8, 0)
+    d_ws["F6"] = datetime.combine(d5 - timedelta(days=1), time(11, 0))
+    d_ws["H6"] = datetime.combine(d5 + timedelta(days=1), time(0, 15))
+    d_ws["J6"] = datetime.combine(d5 + timedelta(days=1), time(0, 20))
+    put_row(d5, 8, 4.0, 4.0, 4.0)
+
+    # Day 6 (Finding 1 extra): native #N/A in daylight bound (Days!C7), blinding view (Days!J7),
+    # and Hours status (Hours!F) stay local without poisoning Summary!
+    d6 = start + timedelta(days=5)
+    d_ws["C7"], d_ws["D7"] = "=NA()", time(8, 0)
+    d_ws["F7"] = datetime.combine(d6 - timedelta(days=1), time(11, 0))
+    d_ws["H7"] = datetime.combine(d6 - timedelta(days=1), time(9, 0))
+    d_ws["J7"] = "=NA()"
+    put_row(d1, 12, 5.0, 2.0, 4.0, status="=NA()")  # outside daylight on Day 1
+    d7 = start + timedelta(days=6)
+    d_ws["C8"], d_ws["D8"] = time(8, 0), time(8, 0)
+    d_ws["F8"] = datetime.combine(d7 - timedelta(days=1), time(11, 0))
+    d_ws["H8"] = datetime.combine(d7 - timedelta(days=1), time(9, 0))
+    d_ws["J8"] = datetime.combine(d7 - timedelta(days=1), time(11, 5))
+    put_row(d7, 8, 5.0, 2.0, 4.0, status="=NA()")
+
+    # Stage 1: before pasting Day 3 Pyracast hours & before confirming absence.
+    stage1_path = tmp_path / f"round1_stage1_{language}.xlsx"
+    wb.save(stage1_path)
+    out1 = load_workbook(_recalc_in_libreoffice(stage1_path, tmp_path), data_only=True)
+    rs1, rd1, rh1 = (
+        cast(Worksheet, out1[s_name]),
+        cast(Worksheet, out1[d_name]),
+        cast(Worksheet, out1[h_name]),
+    )
+    # Summary must have zero spreadsheet errors anywhere; Days & Hours formula columns must too.
+    for row in rs1.iter_rows(values_only=True):
+        for val in row:
+            assert not (isinstance(val, str) and val.startswith("#")), f"Summary error: {val!r}"
+    for r in range(2, 32):
+        for col in (
+            "A",
+            "B",
+            "E",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "Y",
+            "Z",
+            "AA",
+            "AB",
+        ):
+            val = rd1[f"{col}{r}"].value
+            assert not (isinstance(val, str) and val.startswith("#")), f"Days!{col}{r}: {val!r}"
+    for r in range(2, 15):
+        for col in ("H", "I", "J", "K", "L"):
+            val = rh1[f"{col}{r}"].value
+            assert not (isinstance(val, str) and val.startswith("#")), f"Hours!{col}{r}: {val!r}"
+
+    # Day 1: ONLY hour 8 (recorded outage 5, 2, 4) scores -> meter=4, |err|=1 vs 2.
+    assert rs1["B15"].value == 1
+    assert rs1["B16"].value == 1
+    assert float(cast(Any, rs1["B17"].value)) == pytest.approx(4.0, abs=1e-9)
+    assert float(cast(Any, rs1["B18"].value)) == pytest.approx(1.0, abs=1e-9)
+    assert float(cast(Any, rs1["C18"].value)) == pytest.approx(2.0, abs=1e-9)
+    assert rh1["J2"].value == ("Scored" if is_en else "Puanlandı")
+    assert rh1["I3"].value == ("Excluded" if is_en else "Dışlandı")
+    assert rh1["I4"].value == ("Unsupported status" if is_en else "Desteklenmeyen durum")
+    assert rh1["I5"].value == ("Invalid value" if is_en else "Geçersiz değer")
+    assert rh1["I11"].value == ("Unsupported status" if is_en else "Desteklenmeyen durum")
+
+    # Day 2 (#N/A receipt) & Day 6 (#N/A daylight/view): local Invalid/Unverified, Summary clean.
+    assert rd1["L3"].value == ("Invalid" if is_en else "Geçersiz")
+    assert rd1["N3"].value == ("Invalid record" if is_en else "Geçersiz kayıt")
+    assert rd1["E7"].value == ("Invalid" if is_en else "Geçersiz")
+    assert rd1["M7"].value == ("Unverified" if is_en else "Doğrulanmadı")
+    assert rd1["N7"].value == ("Invalid record" if is_en else "Geçersiz kayıt")
+
+    # Day 3 (before paste): Pyracast stays Pending, 0 confirmed missing!
+    assert rd1["L4"].value == ("Pending" if is_en else "Bekliyor")
+    assert rd1["N4"].value == ("Pending" if is_en else "Bekliyor")
+    assert rs1["C25"].value == 0
+
+    # Day 4 (00:15 on D): Pyracast Late! Day 5 (D+1): Invalid!
+    assert rd1["L5"].value == ("Late" if is_en else "Geç")
+    assert rd1["N5"].value == ("Late forecast" if is_en else "Geç tahmin")
+    assert rs1["C24"].value == 1
+    assert rd1["L6"].value == ("Invalid" if is_en else "Geçersiz")
+
+    # Stage 2: paste Day 3 Pyracast forecast (4.5 MWh) -> Day 3 becomes On time & Scored!
+    h_ws["D7"] = 4.5
+    stage2_path = tmp_path / f"round1_stage2_{language}.xlsx"
+    wb.save(stage2_path)
+    out2 = load_workbook(_recalc_in_libreoffice(stage2_path, tmp_path), data_only=True)
+    rs2, rd2 = cast(Worksheet, out2[s_name]), cast(Worksheet, out2[d_name])
+    assert rd2["L4"].value == ("On time" if is_en else "Zamanında")
+    assert rd2["N4"].value == ("Scored" if is_en else "Puanlandı")
+    assert rs2["B15"].value == 2
+    assert rs2["C25"].value == 0
+
+    # Stage 3: confirm Day 3 Pyracast missing explicitly (Yes/Evet, blank hours) -> Missing!
+    h_ws["D7"] = None
+    d_ws["I4"] = _YES[language]
+    stage3_path = tmp_path / f"round1_stage3_{language}.xlsx"
+    wb.save(stage3_path)
+    out3 = load_workbook(_recalc_in_libreoffice(stage3_path, tmp_path), data_only=True)
+    rs3, rd3 = cast(Worksheet, out3[s_name]), cast(Worksheet, out3[d_name])
+    assert rd3["L4"].value == ("Missing" if is_en else "Eksik")
+    assert rd3["N4"].value == ("Missing forecast" if is_en else "Eksik tahmin")
+    assert rs3["C25"].value == 1
+
+    # Stage 4: native #N/A pasted into Summary!B6 (cutoff) stays local -> all Days stay Pending!
+    s_ws["B6"] = "=NA()"
+    stage4_path = tmp_path / f"round1_stage4_{language}.xlsx"
+    wb.save(stage4_path)
+    out4 = load_workbook(_recalc_in_libreoffice(stage4_path, tmp_path), data_only=True)
+    rs4, rd4 = cast(Worksheet, out4[s_name]), cast(Worksheet, out4[d_name])
+    for r in range(1, rs4.max_row + 1):
+        for c in range(1, rs4.max_column + 1):
+            if (r, c) == (6, 2):
+                continue
+            val = rs4.cell(r, c).value
+            assert not (isinstance(val, str) and val.startswith("#")), f"Summary R{r}C{c}: {val!r}"
+    assert rs4["B27"].value == TRIAL_DAYS
+    assert rs4["C27"].value == TRIAL_DAYS
+    assert rs4["B33"].value == TRIAL_DAYS
+    assert rd4["K2"].value == ("Pending" if is_en else "Bekliyor")

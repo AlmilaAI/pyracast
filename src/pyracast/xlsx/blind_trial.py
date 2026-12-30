@@ -80,11 +80,13 @@ class _Copy:
     outside_trial: str
     duplicate: str
     outside_daylight: str
+    unsupported_status: str
     invalid_val: str
     day_dropped: str
     # Dropdown choices
     meter_points: tuple[str, ...]
-    exclusion_reasons: tuple[str, ...]
+    excluded_statuses: tuple[str, str, str]
+    eligible_statuses: tuple[str, str]
     # Validation prompts
     date_prompt_title: str
     date_prompt: str
@@ -92,10 +94,14 @@ class _Copy:
     clock_prompt: str
     moment_prompt_title: str
     moment_prompt: str
+    missing_prompt_title: str
+    missing_prompt: str
     hour_prompt_title: str
     hour_prompt: str
     energy_prompt_title: str
     energy_prompt: str
+    status_prompt_title: str
+    status_prompt: str
     # Summary labels
     sec_setup: str
     col_guide: str
@@ -224,28 +230,44 @@ _COPY: dict[Language, _Copy] = {
         outside_trial="Date outside trial",
         duplicate="Duplicate hour",
         outside_daylight="Outside daylight",
+        unsupported_status="Unsupported status",
         invalid_val="Invalid value",
         day_dropped="Day dropped",
         meter_points=("Grid export (UEVM / settlement)", "Inverter AC (verified meter)"),
-        exclusion_reasons=(
-            "Grid curtailment",
-            "Unplanned outage",
-            "Uncommunicated outage",
-            "Post-cutoff price stop",
-            "Meter fault",
+        excluded_statuses=(
+            "Restricted meter (quarter/hour)",
+            "Faulty / invalid meter",
+            "Pre-agreed exclusion",
+        ),
+        eligible_statuses=(
+            "Recorded outage (eligible)",
+            "Recorded grid limit (eligible)",
         ),
         date_prompt_title="Full date",
         date_prompt="Enter a full calendar date (dd mmm yyyy).",
         clock_prompt_title="Clock time (UTC+3)",
         clock_prompt="Enter your chosen ordinary D-1 gate clock (HH:MM, Türkiye time).",
         moment_prompt_title="Full timestamp (UTC+3)",
-        moment_prompt="Enter full date and time (dd mmm yyyy hh:mm). Time-only pastes fail.",
+        moment_prompt=(
+            "Enter full date and time (dd mmm yyyy hh:mm). "
+            "D-1 at/after cutoff or across midnight on D counts as Late."
+        ),
+        missing_prompt_title="Confirm missing",
+        missing_prompt=(
+            "Select Yes only to confirm no forecast arrived or mail had no usable figures for D. "
+            "Leave blank while entering hours."
+        ),
         hour_prompt_title="Hour start (HH:00)",
         hour_prompt=(
             "Enter whole hour start in Türkiye time (08:00 or matching delivery-date timestamp)."
         ),
         energy_prompt_title="Energy (MWh)",
         energy_prompt="Nonnegative MWh. Leave missing values blank; divide kWh by 1,000.",
+        status_prompt_title="Meter / hour status",
+        status_prompt=(
+            "Blank or Recorded outage/grid limit stays scored. "
+            "Meter restriction/fault excludes both sides. Log context in Event / reason note."
+        ),
         sec_setup="1. Trial setup (enter once before Day 1)",
         col_guide="Rule / paste guide",
         setup_start="Trial start date (Day 1 delivery)",
@@ -257,7 +279,11 @@ _COPY: dict[Language, _Copy] = {
         setup_source="Verified meter source",
         setup_source_note="Settled UEVM injection or verified export series for the agreed point.",
         setup_outage="Pre-agreed outage & exclusion rule",
-        setup_outage_note="Apply equally to both sides; log reasons on Hours even when excluded.",
+        setup_outage_note=(
+            "Recorded outages/limits stay eligible with valid meter (incl. 0); "
+            "flag restricted/faulty meters in Meter / hour status; "
+            "log context in Event / reason note."
+        ),
         setup_sun="Independent sunrise/sunset source",
         setup_sun_note="Agree before opening forecasts; never derive daylight from actual > 0.",
         setup_unit="Energy unit (fixed)",
@@ -289,13 +315,19 @@ _COPY: dict[Language, _Copy] = {
         del_on_time="On-time days (of 30)",
         del_on_time_note="Dated D-1, strictly before cutoff, with >= 1 usable daylight hour.",
         del_late="Late days (of 30)",
-        del_late_note="Dated D-1 at or after cutoff (equal-to-cutoff counts as late).",
+        del_late_note=(
+            "Usable forecast received at/after D-1 cutoff (including across midnight on D)."
+        ),
         del_missing="Confirmed missing days (of 30)",
-        del_missing_note="Marked missing or regular mail had no usable figures for D.",
+        del_missing_note=(
+            "Confirmed via Yes when no forecast arrived or mail had no usable figures for D."
+        ),
         del_invalid="Invalid record days (of 30)",
-        del_invalid_note="Time-only paste, wrong date, invalid flag, or missing daylight bounds.",
+        del_invalid_note=(
+            "Time-only, pre-D-1/post-D date, pasted #N/A/error, bad flag, or invalid hour data."
+        ),
         del_pending="Pending days (of 30)",
-        del_pending_note="Not yet entered; kept separate from confirmed misses.",
+        del_pending_note="Unfinished entry (hours not pasted yet); distinct from confirmed misses.",
         unusable_missing="Unusable days: missing forecast",
         unusable_missing_note="Dropped from both scores.",
         unusable_late="Unusable days: late forecast",
@@ -317,7 +349,9 @@ _COPY: dict[Language, _Copy] = {
         cov_paired="Paired scored hours",
         cov_paired_note="Common daylight hours scored for both sides.",
         cov_excluded="Excluded daylight hours (eligible days)",
-        cov_excluded_note="Daylight hours excluded by logged operational reason.",
+        cov_excluded_note=(
+            "Daylight hours excluded by restricted/faulty meter or pre-agreed exclusion."
+        ),
         cov_missing_buyer="Missing buyer forecast hours (eligible days)",
         cov_missing_buyer_note="Blank, invalid, duplicate, or unentered daylight hours.",
         cov_missing_pyracast="Missing Pyracast forecast hours (eligible days)",
@@ -327,7 +361,9 @@ _COPY: dict[Language, _Copy] = {
         cov_duplicates="Duplicate hour rows (Hours sheet)",
         cov_duplicates_note="Both copies are flagged and excluded from both scores.",
         cov_other_invalid="Other invalid or out-of-daylight rows",
-        cov_other_invalid_note="Wrong date, night hours, text, or negative energy.",
+        cov_other_invalid_note=(
+            "Wrong date, night hours, unsupported status, text, errors, or negative energy."
+        ),
         sec_worst_buyer="5. Worst 3 scored days — Buyer (unrounded daily MAE, earlier date first)",
         sec_worst_pyracast=(
             "6. Worst 3 scored days — Pyracast (unrounded daily MAE, earlier date first)"
@@ -377,7 +413,8 @@ _COPY: dict[Language, _Copy] = {
             "Buyer forecast (MWh)",
             "Pyracast forecast (MWh)",
             "Meter actual (MWh)",
-            "Exclusion reason",
+            "Meter / hour status",
+            "Event / reason note",
             "Slot key",
             "Row check",
             "Scoring status",
@@ -417,28 +454,44 @@ _COPY: dict[Language, _Copy] = {
         outside_trial="Deneme dışı tarih",
         duplicate="Yinelenen saat",
         outside_daylight="Gün ışığı dışı",
+        unsupported_status="Desteklenmeyen durum",
         invalid_val="Geçersiz değer",
         day_dropped="Gün puan dışı",
         meter_points=("Şebeke verişi (UEVM / uzlaştırma)", "İnverter AC (doğrulanmış sayaç)"),
-        exclusion_reasons=(
-            "Şebeke kısıtı",
-            "Plansız duruş",
-            "Bildirilmemiş duruş",
-            "Kesim sonrası fiyat duruşu",
-            "Sayaç arızası",
+        excluded_statuses=(
+            "Kısıtlı sayaç (çeyrek/saat)",
+            "Arızalı / geçersiz sayaç",
+            "Önceden kararlaştırılan dışlama",
+        ),
+        eligible_statuses=(
+            "Kayıtlı duruş (puanlanır)",
+            "Kayıtlı şebeke sınırı (puanlanır)",
         ),
         date_prompt_title="Tam tarih",
         date_prompt="Tam takvim tarihi girin (dd mmm yyyy).",
         clock_prompt_title="Kesim saati (UTC+3)",
         clock_prompt="Seçtiğiniz olağan D-1 kapı saatini girin (SS:DD, Türkiye saati).",
         moment_prompt_title="Tam tarih ve saat (UTC+3)",
-        moment_prompt="Tarih ve saati birlikte girin (dd mmm yyyy hh:mm). Yalnız saat geçersizdir.",
+        moment_prompt=(
+            "Tarih ve saati birlikte girin (dd mmm yyyy hh:mm). "
+            "D-1 kesim anı/sonrası veya D günü gece yarısı sonrası Geç sayılır."
+        ),
+        missing_prompt_title="Eksik onayı",
+        missing_prompt=(
+            "Yalnız tahmin ulaşmadığında veya e-postada D için kullanılabilir sayı olmadığında "
+            "Evet seçin. Saatleri girerken boş bırakın."
+        ),
         hour_prompt_title="Saat başlangıcı (HH:00)",
         hour_prompt=(
             "Türkiye saatiyle tam saat başlangıcı girin (08:00 veya teslim günlü saat damgası)."
         ),
         energy_prompt_title="Enerji (MWh)",
         energy_prompt="Negatif olmayan MWh girin. Eksik saati boş bırakın; kWh'yi 1.000'e bölün.",
+        status_prompt_title="Sayaç / saat durumu",
+        status_prompt=(
+            "Boş veya Kayıtlı duruş/şebeke sınırı puanlanır. "
+            "Sayaç kısıtı/arızası saati iki taraftan çıkarır. Bağlamı Olay / neden notu'na yazın."
+        ),
         sec_setup="1. Deneme kurulumu (1. günden önce bir kez girin)",
         col_guide="Kural / yapıştırma notu",
         setup_start="Deneme başlangıç tarihi (1. teslim günü)",
@@ -453,7 +506,8 @@ _COPY: dict[Language, _Copy] = {
         setup_source_note="Kesinleşmiş UEVM verişi veya seçilen noktanın doğrulanmış veriş serisi.",
         setup_outage="Önceden kararlaştırılan duruş ve dışlama kuralı",
         setup_outage_note=(
-            "İki tarafa eşit uygulayın; dışlanan saatlerde de nedeni Saatler'e yazın."
+            "Kayıtlı duruş/sınır geçerli sayaçla (0 dahil) puanlanır; kısıtlı/arızalı sayacı "
+            "Sayaç / saat durumu'nda seçin; bağlamı Olay / neden notu'na yazın."
         ),
         setup_sun="Bağımsız gün doğumu/batımı kaynağı",
         setup_sun_note="Tahminleri açmadan önce belirleyin; üretim > 0 ile gün ışığı seçmeyin.",
@@ -490,13 +544,21 @@ _COPY: dict[Language, _Copy] = {
         del_on_time="Zamanında gün (30 üzerinden)",
         del_on_time_note="D-1 tarihli, kesimden önce ve en az 1 kullanılabilir gün ışığı saati.",
         del_late="Geç gün (30 üzerinden)",
-        del_late_note="D-1 kesim anı veya sonrası (kesime eşit zaman geç sayılır).",
+        del_late_note=(
+            "D-1 kesim anı/sonrası veya D günü gece yarısı sonrası gelen kullanılabilir tahmin."
+        ),
         del_missing="Doğrulanmış eksik gün (30 üzerinden)",
-        del_missing_note="Eksik işaretli veya olağan e-postada D için kullanılabilir sayı yok.",
+        del_missing_note=(
+            "Tahmin ulaşmadığında veya e-postada D için sayı olmadığında Evet ile onaylanır."
+        ),
         del_invalid="Geçersiz kayıt günü (30 üzerinden)",
-        del_invalid_note="Yalnız saat, yanlış tarih, geçersiz işaret veya eksik gün ışığı sınırı.",
+        del_invalid_note=(
+            "Yalnız saat, D-1 öncesi/D sonrası tarih, yapıştırılan #YOK/hata veya geçersiz veri."
+        ),
         del_pending="Bekleyen gün (30 üzerinden)",
-        del_pending_note="Henüz girilmedi; doğrulanmış eksik günlerden ayrı tutulur.",
+        del_pending_note=(
+            "Tamamlanmamış giriş (saatler henüz girilmedi); doğrulanmış eksikten ayrı tutulur."
+        ),
         unusable_missing="Puan dışı gün: eksik tahmin",
         unusable_missing_note="İki tarafın puanından da düşülür.",
         unusable_late="Puan dışı gün: geç tahmin",
@@ -522,7 +584,9 @@ _COPY: dict[Language, _Copy] = {
         cov_paired="Eşleşen puanlı saat",
         cov_paired_note="İki taraf için de puanlanan ortak gün ışığı saatleri.",
         cov_excluded="Dışlanan gün ışığı saati (uygun günler)",
-        cov_excluded_note="Kaydedilmiş işletme nedeniyle dışlanan gün ışığı saatleri.",
+        cov_excluded_note=(
+            "Kısıtlı/arızalı sayaç veya önceden kararlaştırılan dışlama ile çıkarılan saatler."
+        ),
         cov_missing_buyer="Eksik alıcı tahmin saati (uygun günler)",
         cov_missing_buyer_note="Boş, geçersiz, yinelenen veya hiç girilmemiş gün ışığı saatleri.",
         cov_missing_pyracast="Eksik Pyracast tahmin saati (uygun günler)",
@@ -532,7 +596,9 @@ _COPY: dict[Language, _Copy] = {
         cov_duplicates="Yinelenen saat satırı (Saatler)",
         cov_duplicates_note="Yinelenen satırların tümü işaretlenir ve iki puandan da çıkarılır.",
         cov_other_invalid="Diğer geçersiz veya gün ışığı dışı satır",
-        cov_other_invalid_note="Yanlış tarih, gece saatleri, metin veya negatif enerji.",
+        cov_other_invalid_note=(
+            "Yanlış tarih, gece saatleri, desteklenmeyen durum, metin, hata veya negatif enerji."
+        ),
         sec_worst_buyer=(
             "5. En kötü 3 puanlanan gün — Alıcı (yuvarlanmamış günlük MAE, erken tarih önce)"
         ),
@@ -585,7 +651,8 @@ _COPY: dict[Language, _Copy] = {
             "Alıcı tahmini (MWh)",
             "Pyracast tahmini (MWh)",
             "Sayaç gerçek (MWh)",
-            "Dışlama nedeni",
+            "Sayaç / saat durumu",
+            "Olay / neden notu",
             "Saat anahtarı",
             "Satır kontrolü",
             "Puanlama durumu",
@@ -964,17 +1031,18 @@ def _write_summary_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         (
             42,
             copy.cov_duplicates,
-            f'=COUNTIF({h}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW},"{copy.duplicate}")',
+            f'=COUNTIF({h}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW},"{copy.duplicate}")',
             copy.cov_duplicates_note,
         ),
         (
             43,
             copy.cov_other_invalid,
             (
-                f'=COUNTIF({h}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW},"{copy.bad_date_hour}")'
-                f'+COUNTIF({h}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW},"{copy.outside_trial}")'
-                f'+COUNTIF({h}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW},"{copy.outside_daylight}")'
-                f'+COUNTIF({h}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW},"{copy.invalid_val}")'
+                f'=COUNTIF({h}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW},"{copy.bad_date_hour}")'
+                f'+COUNTIF({h}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW},"{copy.outside_trial}")'
+                f'+COUNTIF({h}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW},"{copy.outside_daylight}")'
+                f'+COUNTIF({h}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW},"{copy.unsupported_status}")'
+                f'+COUNTIF({h}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW},"{copy.invalid_val}")'
             ),
             copy.cov_other_invalid_note,
         ),
@@ -1075,24 +1143,31 @@ def _write_worst_table(
             ws.write_formula(r, col_idx, formula, fmt, MISSING_DISPLAY)
 
 
+def _setup_guard(s_ref: str, row_num: int, pending: str, body: str) -> str:
+    return (
+        f'IF(NOT(AND(ISNUMBER(B{row_num}),ISNUMBER({s_ref}!$B$6))),"{pending}",'
+        f'IF(OR({s_ref}!$B$6<=0,{s_ref}!$B$6>=1),"{pending}",{body}))'
+    )
+
+
 def _usable_side_hours_expr(h_ref: str, row_num: int, val_col: str, copy: _Copy) -> str:
     a_rng = f"{h_ref}!$A${HOURS_FIRST_ROW}:$A${HOURS_LAST_ROW}"
-    h_rng = f"{h_ref}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW}"
+    check_rng = f"{h_ref}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW}"
     v_rng = f"{h_ref}!${val_col}${HOURS_FIRST_ROW}:${val_col}${HOURS_LAST_ROW}"
     statuses = (copy.ready, copy.incomplete, copy.excluded, copy.invalid_val)
     return "+".join(
-        f'COUNTIFS({a_rng},B{row_num},{h_rng},"{status}",{v_rng},">=0")' for status in statuses
+        f'COUNTIFS({a_rng},B{row_num},{check_rng},"{status}",{v_rng},">=0")' for status in statuses
     )
 
 
 def _valid_nonexcluded_hours_expr(h_ref: str, row_num: int, val_col: str, copy: _Copy) -> str:
     a_rng = f"{h_ref}!$A${HOURS_FIRST_ROW}:$A${HOURS_LAST_ROW}"
-    h_rng = f"{h_ref}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW}"
+    check_rng = f"{h_ref}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW}"
     v_rng = f"{h_ref}!${val_col}${HOURS_FIRST_ROW}:${val_col}${HOURS_LAST_ROW}"
     return (
-        f'COUNTIFS({a_rng},B{row_num},{h_rng},"{copy.ready}")'
-        f'+COUNTIFS({a_rng},B{row_num},{h_rng},"{copy.incomplete}",{v_rng},">=0")'
-        f'+COUNTIFS({a_rng},B{row_num},{h_rng},"{copy.invalid_val}",{v_rng},">=0")'
+        f'COUNTIFS({a_rng},B{row_num},{check_rng},"{copy.ready}")'
+        f'+COUNTIFS({a_rng},B{row_num},{check_rng},"{copy.incomplete}",{v_rng},">=0")'
+        f'+COUNTIFS({a_rng},B{row_num},{check_rng},"{copy.invalid_val}",{v_rng},">=0")'
     )
 
 
@@ -1104,38 +1179,31 @@ def _delivery_formula(
     ts_col: str,
     miss_col: str,
     val_col: str,
-    other_col: str,
     copy: _Copy,
 ) -> str:
-    setup_ok = f"AND(ISNUMBER(B{row_num}),ISNUMBER({s_ref}!$B$6),{s_ref}!$B$6>0,{s_ref}!$B$6<1)"
     a_rng = f"{h_ref}!$A${HOURS_FIRST_ROW}:$A${HOURS_LAST_ROW}"
     v_rng = f"{h_ref}!${val_col}${HOURS_FIRST_ROW}:${val_col}${HOURS_LAST_ROW}"
-    o_rng = f"{h_ref}!${other_col}${HOURS_FIRST_ROW}:${other_col}${HOURS_LAST_ROW}"
-    m_rng = f"{h_ref}!$E${HOURS_FIRST_ROW}:$E${HOURS_LAST_ROW}"
     usable = _usable_side_hours_expr(h_ref, row_num, val_col, copy)
     side_entered = f'COUNTIFS({a_rng},B{row_num},{v_rng},"<>")'
-    other_entered = (
-        f'COUNTIFS({a_rng},B{row_num},{o_rng},"<>")+COUNTIFS({a_rng},B{row_num},{m_rng},"<>")'
-    )
     ts = f"{ts_col}{row_num}"
     miss = f"{miss_col}{row_num}"
     # Floor to whole minute with 0.06 ms epsilon so float drift stays on exact minute
     # boundaries while sub-second timestamps like 12:29:59.700 never round up to 12:30.
     ts_min = f"INT({ts}*1440+0.000001)"
     cutoff_min = f"(B{row_num}-1)*1440+INT({s_ref}!$B$6*1440+0.000001)"
-    return (
-        f'=IF(NOT({setup_ok}),"{copy.pending}",'
+    body = (
+        f'IF(OR(ISERROR({miss}),ISERROR({ts})),"{copy.invalid}",'
         f'IF(TRIM({miss})="{copy.yes}","{copy.missing}",'
         f'IF(TRIM({miss})<>"","{copy.invalid}",'
         f'IF({ts}="",IF({side_entered}>0,"{copy.invalid}","{copy.pending}"),'
         f'IF(NOT(ISNUMBER({ts})),"{copy.invalid}",'
         f'IF({ts}<1,"{copy.invalid}",'
-        f'IF(INT({ts_min}/1440)<>B{row_num}-1,"{copy.invalid}",'
+        f'IF(OR(INT({ts_min}/1440)<B{row_num}-1,INT({ts_min}/1440)>B{row_num}),"{copy.invalid}",'
         f'IF(NOT(ISNUMBER(E{row_num})),"{copy.invalid}",'
         f'IF({usable}>=1,IF({ts_min}>={cutoff_min},"{copy.late}","{copy.on_time}"),'
-        f'IF({side_entered}>0,"{copy.invalid}",'
-        f'IF({other_entered}>0,"{copy.missing}","{copy.pending}")))))))))))'
+        f'IF({side_entered}>0,"{copy.invalid}","{copy.pending}"))))))))))'
     )
+    return f"={_setup_guard(s_ref, row_num, copy.pending, body)}"
 
 
 def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
@@ -1143,8 +1211,8 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
     s_ref = _sheet_ref(copy.summary_sheet)
     h_ref = _sheet_ref(copy.hours_sheet)
     a_rng = f"{h_ref}!$A${HOURS_FIRST_ROW}:$A${HOURS_LAST_ROW}"
-    h_rng = f"{h_ref}!$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW}"
-    i_rng = f"{h_ref}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW}"
+    check_rng = f"{h_ref}!$I${HOURS_FIRST_ROW}:$I${HOURS_LAST_ROW}"
+    score_rng = f"{h_ref}!$J${HOURS_FIRST_ROW}:$J${HOURS_LAST_ROW}"
 
     tracker = WidthTracker(len(copy.days_headers))
     numeric_cols = {0, 4, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27}
@@ -1158,7 +1226,6 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
     for day_idx in range(TRIAL_DAYS):
         r = day_idx + 1
         n = r + 1
-        setup_ok = f"AND(ISNUMBER(B{n}),ISNUMBER({s_ref}!$B$6),{s_ref}!$B$6>0,{s_ref}!$B$6<1)"
         ws.write_number(r, 0, day_idx + 1, fmts.calc_int)
         ws.write_formula(
             r,
@@ -1177,14 +1244,15 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             r,
             4,
             (
-                f'=IF(AND(C{n}="",D{n}=""),"{MISSING_DISPLAY}",'
+                f'=IF(OR(ISERROR(C{n}),ISERROR(D{n})),"{copy.invalid}",'
+                f'IF(AND(C{n}="",D{n}=""),"{MISSING_DISPLAY}",'
                 f"IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n})),"
                 f"IF(AND(C{n}>=0,D{n}>=0,"
                 f"ABS(C{n}*24-ROUND(C{n}*24,0))<0.001,ABS(D{n}*24-ROUND(D{n}*24,0))<0.001,"
                 f"OR(C{n}<1,AND(ISNUMBER(B{n}),INT(ROUND(C{n}*24,0)/24)=B{n})),"
                 f"OR(D{n}<1,AND(ISNUMBER(B{n}),INT(ROUND(D{n}*24,0)/24)=B{n})),"
                 f"MOD(ROUND(D{n}*24,0),24)>=MOD(ROUND(C{n}*24,0),24)),"
-                f'MOD(ROUND(D{n}*24,0),24)-MOD(ROUND(C{n}*24,0),24)+1,"{copy.invalid}"),"{copy.invalid}"))'
+                f'MOD(ROUND(D{n}*24,0),24)-MOD(ROUND(C{n}*24,0),24)+1,"{copy.invalid}"),"{copy.invalid}")))'
             ),
             fmts.calc_int,
             MISSING_DISPLAY,
@@ -1204,7 +1272,6 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
                 ts_col="F",
                 miss_col="G",
                 val_col="C",
-                other_col="D",
                 copy=copy,
             ),
             fmts.calc_text,
@@ -1220,40 +1287,40 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
                 ts_col="H",
                 miss_col="I",
                 val_col="D",
-                other_col="C",
                 copy=copy,
             ),
             fmts.calc_text,
             copy.pending,
         )
+        blinding_body = (
+            f'IF(OR(ISERROR(F{n}),ISERROR(J{n})),"{copy.unverified}",'
+            f'IF(AND(K{n}="{copy.pending}",L{n}="{copy.pending}",F{n}="",J{n}=""),"{copy.pending}",'
+            f'IF(OR(F{n}="",J{n}="",NOT(ISNUMBER(F{n})),NOT(ISNUMBER(J{n}))),"{copy.unverified}",'
+            f'IF(OR(F{n}<1,J{n}<1),"{copy.unverified}",'
+            f"IF(INT(F{n}*1440+0.000001)<INT(J{n}*1440+0.000001),"
+            f'"{copy.blind}","{copy.not_blind}")))))'
+        )
         ws.write_formula(
             r,
             12,
-            (
-                f'=IF(OR(NOT({setup_ok}),AND(K{n}="{copy.pending}",L{n}="{copy.pending}",F{n}="",J{n}="")),'
-                f'"{copy.pending}",'
-                f'IF(OR(F{n}="",J{n}="",NOT(ISNUMBER(F{n})),NOT(ISNUMBER(J{n}))),"{copy.unverified}",'
-                f'IF(OR(F{n}<1,J{n}<1),"{copy.unverified}",'
-                f"IF(INT(F{n}*1440+0.000001)<INT(J{n}*1440+0.000001),"
-                f'"{copy.blind}","{copy.not_blind}"))))'
-            ),
+            f"={_setup_guard(s_ref, n, copy.pending, blinding_body)}",
             fmts.calc_text,
             copy.pending,
+        )
+        day_status_body = (
+            f'IF(AND(COUNTA(C{n}:J{n})=0,COUNTIF({a_rng},B{n})=0),"{copy.pending}",'
+            f'IF(OR(K{n}="{copy.invalid}",L{n}="{copy.invalid}",E{n}="{copy.invalid}"),"{copy.day_invalid}",'
+            f'IF(OR(K{n}="{copy.missing}",L{n}="{copy.missing}"),"{copy.day_missing}",'
+            f'IF(OR(K{n}="{copy.late}",L{n}="{copy.late}"),"{copy.day_late}",'
+            f'IF(OR(K{n}="{copy.pending}",L{n}="{copy.pending}"),"{copy.pending}",'
+            f'IF(NOT(ISNUMBER(E{n})),"{copy.day_invalid}",'
+            f'IF(M{n}<>"{copy.blind}","{copy.day_blinding}",'
+            f'IF(COUNTIFS({a_rng},B{n},{check_rng},"{copy.ready}")=0,"{copy.day_no_pairs}","{copy.scored}"))))))))'
         )
         ws.write_formula(
             r,
             13,
-            (
-                f"=IF(OR(NOT({setup_ok}),AND(COUNTA(C{n}:J{n})=0,COUNTIF({a_rng},B{n})=0)),"
-                f'"{copy.pending}",'
-                f'IF(OR(K{n}="{copy.invalid}",L{n}="{copy.invalid}",E{n}="{copy.invalid}"),"{copy.day_invalid}",'
-                f'IF(OR(K{n}="{copy.missing}",L{n}="{copy.missing}"),"{copy.day_missing}",'
-                f'IF(OR(K{n}="{copy.late}",L{n}="{copy.late}"),"{copy.day_late}",'
-                f'IF(OR(K{n}="{copy.pending}",L{n}="{copy.pending}"),"{copy.pending}",'
-                f'IF(NOT(ISNUMBER(E{n})),"{copy.day_invalid}",'
-                f'IF(M{n}<>"{copy.blind}","{copy.day_blinding}",'
-                f'IF(COUNTIFS({a_rng},B{n},{h_rng},"{copy.ready}")=0,"{copy.day_no_pairs}","{copy.scored}"))))))))'
-            ),
+            f"={_setup_guard(s_ref, n, copy.pending, day_status_body)}",
             fmts.calc_text,
             copy.pending,
         )
@@ -1262,7 +1329,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             14,
             (
                 f'=IF(OR(N{n}="{copy.scored}",N{n}="{copy.day_no_pairs}"),'
-                f'COUNTIFS({a_rng},B{n},{i_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
+                f'COUNTIFS({a_rng},B{n},{score_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_int,
             MISSING_DISPLAY,
@@ -1272,7 +1339,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             15,
             (
                 f'=IF(AND(ISNUMBER(B{n}),N{n}<>"{copy.pending}"),'
-                f'COUNTIFS({a_rng},B{n},{h_rng},"{copy.excluded}"),"{MISSING_DISPLAY}")'
+                f'COUNTIFS({a_rng},B{n},{check_rng},"{copy.excluded}"),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_int,
             MISSING_DISPLAY,
@@ -1294,7 +1361,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             19,
             (
                 f"=IF(AND(ISNUMBER(O{n}),O{n}>0),"
-                f'SUMIFS({h_ref}!$E${HOURS_FIRST_ROW}:$E${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
+                f'SUMIFS({h_ref}!$E${HOURS_FIRST_ROW}:$E${HOURS_LAST_ROW},{a_rng},B{n},{score_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
@@ -1304,7 +1371,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             20,
             (
                 f"=IF(AND(ISNUMBER(O{n}),O{n}>0),"
-                f'ROUND(SUMIFS({h_ref}!$J${HOURS_FIRST_ROW}:$J${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),6),"{MISSING_DISPLAY}")'
+                f'ROUND(SUMIFS({h_ref}!$K${HOURS_FIRST_ROW}:$K${HOURS_LAST_ROW},{a_rng},B{n},{score_rng},"{copy.scored}"),6),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
@@ -1314,7 +1381,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             21,
             (
                 f"=IF(AND(ISNUMBER(O{n}),O{n}>0),"
-                f'ROUND(SUMIFS({h_ref}!$K${HOURS_FIRST_ROW}:$K${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),6),"{MISSING_DISPLAY}")'
+                f'ROUND(SUMIFS({h_ref}!$L${HOURS_FIRST_ROW}:$L${HOURS_LAST_ROW},{a_rng},B{n},{score_rng},"{copy.scored}"),6),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
@@ -1408,7 +1475,13 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             col,
             TRIAL_DAYS,
             col,
-            {"validate": "list", "source": [copy.yes], "error_type": "stop"},
+            {
+                "validate": "list",
+                "source": [copy.yes],
+                "input_title": copy.missing_prompt_title,
+                "input_message": copy.missing_prompt,
+                "error_type": "stop",
+            },
         )
 
     # Ensure wide enough columns for dates, timestamps, and localized statuses.
@@ -1441,10 +1514,10 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
     d_rng = f"{d_ref}!$D${DAYS_FIRST_ROW}:$D${DAYS_LAST_ROW}"
     e_rng = f"{d_ref}!$E${DAYS_FIRST_ROW}:$E${DAYS_LAST_ROW}"
     n_rng = f"{d_ref}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW}"
-    g_rng = f"$G${HOURS_FIRST_ROW}:$G${HOURS_LAST_ROW}"
+    slot_rng = f"$H${HOURS_FIRST_ROW}:$H${HOURS_LAST_ROW}"
 
     tracker = WidthTracker(len(copy.hours_headers))
-    numeric_cols = {2, 3, 4, 6, 9, 10}
+    numeric_cols = {2, 3, 4, 7, 10, 11}
     for col, heading in enumerate(copy.hours_headers):
         align = "right" if col in numeric_cols else "left"
         ws.write_string(0, col, heading, fmts.styles.header(align=align))
@@ -1461,9 +1534,10 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         ws.write_blank(r, 3, None, fmts.input_mwh)
         ws.write_blank(r, 4, None, fmts.input_mwh)
         ws.write_blank(r, 5, None, fmts.input_text)
+        ws.write_blank(r, 6, None, fmts.input_text)
         ws.write_formula(
             r,
-            6,
+            7,
             (
                 f"=IF(AND(ISNUMBER(A{n}),ISNUMBER(B{n})),"
                 f"IF(AND(A{n}>=1,ABS(A{n}-ROUND(A{n},0))<0.0001,B{n}>=0,"
@@ -1475,8 +1549,16 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             MISSING_DISPLAY,
         )
         out_of_daylight = (
-            f"OR(MOD(G{n},24)<MOD(ROUND(INDEX({c_rng},{day_match})*24,0),24),"
-            f"MOD(G{n},24)>MOD(ROUND(INDEX({d_rng},{day_match})*24,0),24))"
+            f"OR(MOD(H{n},24)<MOD(ROUND(INDEX({c_rng},{day_match})*24,0),24),"
+            f"MOD(H{n},24)>MOD(ROUND(INDEX({d_rng},{day_match})*24,0),24))"
+        )
+        status_excluded = (
+            "OR(" + ",".join(f'TRIM(F{n})="{item}"' for item in copy.excluded_statuses) + ")"
+        )
+        status_allowed = (
+            f'OR(TRIM(F{n})="",'
+            + ",".join(f'TRIM(F{n})="{item}"' for item in copy.eligible_statuses)
+            + ")"
         )
         bad_energy = (
             f'OR(AND(C{n}<>"",OR(NOT(ISNUMBER(C{n})),C{n}<0)),'
@@ -1485,28 +1567,20 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         )
         ws.write_formula(
             r,
-            7,
-            (
-                f'=IF(COUNTA(A{n}:F{n})=0,"{MISSING_DISPLAY}",'
-                f'IF(NOT(ISNUMBER(G{n})),"{copy.bad_date_hour}",'
-                f'IF(NOT(ISNUMBER({day_match})),"{copy.outside_trial}",'
-                f'IF(COUNTIF({g_rng},G{n})>1,"{copy.duplicate}",'
-                f'IF(NOT(ISNUMBER(INDEX({e_rng},{day_match}))),"{copy.outside_daylight}",'
-                f'IF({out_of_daylight},"{copy.outside_daylight}",'
-                f'IF(TRIM(F{n})<>"","{copy.excluded}",'
-                f'IF({bad_energy},"{copy.invalid_val}",'
-                f'IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n}),ISNUMBER(E{n})),"{copy.ready}","{copy.incomplete}")))))))))'
-            ),
-            fmts.calc_text,
-            MISSING_DISPLAY,
-        )
-        ws.write_formula(
-            r,
             8,
             (
-                f'=IF(H{n}="{MISSING_DISPLAY}","{MISSING_DISPLAY}",'
-                f'IF(H{n}="{copy.ready}",'
-                f'IF(INDEX({n_rng},{day_match})="{copy.scored}","{copy.scored}","{copy.day_dropped}"),H{n}))'
+                f'=IF(COUNTA(A{n}:G{n})=0,"{MISSING_DISPLAY}",'
+                f'IF(NOT(ISNUMBER(H{n})),"{copy.bad_date_hour}",'
+                f'IF(NOT(ISNUMBER({day_match})),"{copy.outside_trial}",'
+                f'IF(COUNTIF({slot_rng},H{n})>1,"{copy.duplicate}",'
+                f'IF(NOT(ISNUMBER(INDEX({e_rng},{day_match}))),"{copy.outside_daylight}",'
+                f'IF({out_of_daylight},"{copy.outside_daylight}",'
+                f'IF(ISERROR(F{n}),"{copy.unsupported_status}",'
+                f'IF({status_excluded},"{copy.excluded}",'
+                f'IF(NOT({status_allowed}),"{copy.unsupported_status}",'
+                f'IF(OR(ISERROR(C{n}),ISERROR(D{n}),ISERROR(E{n})),"{copy.invalid_val}",'
+                f'IF({bad_energy},"{copy.invalid_val}",'
+                f'IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n}),ISNUMBER(E{n})),"{copy.ready}","{copy.incomplete}"))))))))))))'
             ),
             fmts.calc_text,
             MISSING_DISPLAY,
@@ -1515,7 +1589,18 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             r,
             9,
             (
-                f'=IF(I{n}="{copy.scored}",'
+                f'=IF(I{n}="{MISSING_DISPLAY}","{MISSING_DISPLAY}",'
+                f'IF(I{n}="{copy.ready}",'
+                f'IF(INDEX({n_rng},{day_match})="{copy.scored}","{copy.scored}","{copy.day_dropped}"),I{n}))'
+            ),
+            fmts.calc_text,
+            MISSING_DISPLAY,
+        )
+        ws.write_formula(
+            r,
+            10,
+            (
+                f'=IF(J{n}="{copy.scored}",'
                 f'ABS(ROUND(C{n}*1000000,0)-ROUND(E{n}*1000000,0))/1000000,"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
@@ -1523,9 +1608,9 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         )
         ws.write_formula(
             r,
-            10,
+            11,
             (
-                f'=IF(I{n}="{copy.scored}",'
+                f'=IF(J{n}="{copy.scored}",'
                 f'ABS(ROUND(D{n}*1000000,0)-ROUND(E{n}*1000000,0))/1000000,"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
@@ -1585,12 +1670,14 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         5,
         {
             "validate": "list",
-            "source": list(copy.exclusion_reasons),
-            "error_type": "information",
+            "source": list(copy.excluded_statuses + copy.eligible_statuses),
+            "input_title": copy.status_prompt_title,
+            "input_message": copy.status_prompt,
+            "error_type": "stop",
         },
     )
 
-    for col, min_w in ((0, 15.0), (5, 24.0), (6, 14.0), (7, 20.0), (8, 18.0)):
+    for col, min_w in ((0, 15.0), (5, 28.0), (6, 26.0), (7, 14.0), (8, 22.0), (9, 18.0)):
         tracker.note_width(col, min_w)
     widths = tracker.xlsxwriter_widths()
     for col, width in enumerate(widths):
