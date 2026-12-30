@@ -32,10 +32,12 @@ the language link).
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`
    through the `current` symlink in `PYRACAST_CONTENT_DIR` and combine at runtime with
    [console rates](publishing.md#market-rates). Unknown paths send `X-Robots-Tag: noindex, nofollow`.
-3. The front page loads `web/src/features/public-site/licensed-plants.json` on focus (public
-   name, EIC and province only). Selecting a plant shares one choice across finders; its
-   sign-up link saves EIC and name via `web/src/lib/chosen-plant.ts` and `?plant=<eic>`
-   (persisted by `web/src/features/auth/auth.tsx`).
+3. Home finders share selection and load `web/src/features/public-site/licensed-plants.json`
+   (public name, EIC, province) on focus. Sign-up passes EIC and name through
+   `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to `web/src/features/auth/auth.tsx`.
+   `web/src/features/public-site/hour-cost.ts` requires the example
+   day's [settlement rules](../MARKET.md#what-an-error-costs).
+   Round only the final sum.
 4. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` twice daily
    to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
    matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.
@@ -67,6 +69,7 @@ the language link).
 
 ## Check
 
+- `web/tests/home-story.spec.ts` checks calculator parity and replanning.
 - After updating `src/pyracast/plants/known_plants/known_plants.json`, run
   `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts`.
 - If a watcher snapshot is lost, dispatch `market-rules-watch.yml` with `dry_run` first, then

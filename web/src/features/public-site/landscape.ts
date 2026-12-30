@@ -1485,6 +1485,7 @@ export function landscape(
     canvas: HTMLCanvasElement,
     scene: LandscapeScene,
     size: LandscapeSize,
+    view: "full" | "field" = "full",
 ): boolean {
     const { width, height } = size;
     if (width <= 0 || height <= 0) return false;
@@ -1523,7 +1524,12 @@ export function landscape(
     const south = dusk ? false : scene[5];
 
     const sx = pixelW / (mobile ? 850 : 1440);
-    const sy = mobile ? sx * 0.9 : pixelH / (dusk ? 480 : 740);
+    const sy =
+        view === "field"
+            ? pixelH / 250
+            : mobile
+              ? sx * 0.9
+              : pixelH / (dusk ? 480 : 740);
     const left = mobile ? 590 : 0;
     const top = 740 - pixelH / sy;
     c.setTransform(sx, 0, 0, sy, -left * sx, -top * sy);
@@ -1538,7 +1544,8 @@ export function landscape(
     );
 
     if (dusk) drawEvening(c, geom, sx, sy);
-    else drawSky(c, geom, scene, mobile, width, sx, sy, top);
+    else if (view === "full")
+        drawSky(c, geom, scene, mobile, width, sx, sy, top);
 
     drawTerrain(c, geom, palette, dusk, sx, sy);
     const metal = solarRgba(mixRgb(pal(23), pal(24), palette._[2]));
