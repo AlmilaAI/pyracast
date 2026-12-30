@@ -5,8 +5,9 @@ import type { Forecast, PlantScope } from "@/lib/api";
 import { LossQuestions } from "../loss-questions";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
-import { routes, type PlantAddress } from "@/lib/routes";
+import type { PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
+import { DayNav } from "@/ui/day-nav";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
 import { DayChoice } from "@/features/forecast/day-choice";
 import {
@@ -19,8 +20,6 @@ import type { Performance } from "@/features/forecast/comparison-figures";
 import { usePastDayComparison } from "@/features/forecast/past-day-comparison";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { AppLink } from "@/ui/app-link";
-import { DayNav } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
@@ -44,6 +43,7 @@ export function ForecastSection({
     show,
     replaceCurrent,
     onChanged,
+    onOpenExport,
     navigationPending,
 }: {
     scope: PlantScope;
@@ -57,21 +57,19 @@ export function ForecastSection({
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
     onChanged: () => Promise<unknown>;
+    onOpenExport?: () => void;
     navigationPending: boolean;
 }) {
     const t = useTranslations("PlantWorkspace");
-    const choice = useTranslations("DataSource");
     const format = useFormat();
     const today = plantDay(timezone);
     const bounds = dateBounds(today);
     const inRange = clampDate(date, bounds) === date;
     const isPast = date < today;
-    const chosen = isPast ? forecast : undefined;
+    const forecastId = isPast ? forecast : undefined;
     // Yesterday's meter still arrives, and the forecast shown beside it follows.
     const followsArrivals = date >= plantDay(timezone, -1);
-    const forecastId = typeof chosen === "number" ? chosen : undefined;
-    const best = chosen === "best";
-    const viewKey = `${date}|${chosen ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
+    const viewKey = `${date}|${forecastId ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
     const { poll, resetWait } = useForecastUpdatePoll(viewKey, followsArrivals);
     const read: ForecastQuery = {
         scope,
@@ -83,26 +81,24 @@ export function ForecastSection({
         resetWait();
         return onChanged();
     };
-    const automaticPast = isPast && inRange && chosen === undefined;
+    const defaultPast = isPast && inRange && forecastId === undefined;
     const comparison = usePastDayComparison(
         scope,
         date,
         forecastInterval,
-        automaticPast,
+        defaultPast,
         followsArrivals && cadence.slow,
     );
-    const query: ForecastQuery = { ...read, forecastId, best };
+    const query: ForecastQuery = { ...read, forecastId };
     const shown = useForecastRead(query, inRange);
-    const refused = shown.invalidFields.some(
-        (field) => field === "forecast_id" || field === "selection_mode",
-    );
+    const refused = shown.invalidFields.includes("forecast_id");
     const recovering =
-        chosen !== undefined && !refused && !!shown.error && !shown.data;
-    const automatic = useForecastRead(
+        forecastId !== undefined && !refused && !!shown.error && !shown.data;
+    const fallback = useForecastRead(
         { ...read, poll: false },
         inRange && recovering,
     );
-    const answer = shown.data ?? automatic.data;
+    const answer = shown.data ?? fallback.data;
     const options = answer?.selection?.options;
     const offered = shown.data?.selection?.options.find(
         (option) => option.forecast_id === forecastId,
@@ -131,20 +127,20 @@ export function ForecastSection({
         shown.data !== undefined &&
         (!offered || confirmed?.at !== optionTime(offered));
     const forgetChoice =
-        chosen !== undefined &&
+        forecastId !== undefined &&
         (refused ||
             timeChanged ||
             ((shown.data !== undefined ||
-                (recovering && automatic.data !== undefined)) &&
+                (recovering && fallback.data !== undefined)) &&
                 (options?.length ?? 0) < 2));
-    const chooseAutomatic = useEffectEvent(() => {
+    const chooseDefault = useEffectEvent(() => {
         if (replaceCurrent({ forecast: undefined }) && (refused || timeChanged))
-            automatic.discard();
+            fallback.discard();
     });
     useEffect(() => {
-        if (!navigationPending && (forgetChoice || forecast !== chosen))
-            chooseAutomatic();
-    }, [date, forecast, chosen, forgetChoice, navigationPending]);
+        if (!navigationPending && (forgetChoice || forecast !== forecastId))
+            chooseDefault();
+    }, [date, forecast, forecastId, forgetChoice, navigationPending]);
     const [lastOptions, setLastOptions] = useState({ date, options });
     if (
         answer &&
@@ -157,16 +153,12 @@ export function ForecastSection({
         ((!answer || timeChanged) && lastOptions.date === date
             ? lastOptions.options
             : options) ?? [];
-    const choices = [
-        { value: "best", label: choice("best") },
-        ...times.map((option) => ({
-            value: String(option.forecast_id),
-            label: format.updateTime(optionTime(option), timezone, today),
-        })),
-    ];
+    const choices = times.map((option) => ({
+        value: String(option.forecast_id),
+        label: format.updateTime(optionTime(option), timezone, today),
+    }));
     function chooseTime(value: string) {
-        const next =
-            value === "best" ? value : value ? Number(value) : undefined;
+        const next = value ? Number(value) : undefined;
         const option = times.find((time) => time.forecast_id === next);
         setSelected({
             confirmed,
@@ -181,28 +173,39 @@ export function ForecastSection({
     function selectDay(next: string) {
         // Choosing the day again would drop a chosen forecast time.
         if (next === baseDay) return;
-        show({
-            date: next,
-            forecast: next < today && best ? "best" : undefined,
-        });
+        show({ date: next, forecast: undefined });
     }
     return (
         <>
-            <div className="forecast-controls">
+            <div className={`forecast-controls ${styles.dayRow}`}>
                 <DayChoice date={date} today={today} onSelect={selectDay} />
-                <DayNav
-                    date={date}
-                    stepFrom={baseDay}
-                    first={bounds.min}
-                    last={bounds.max}
-                    onSelect={selectDay}
-                />
+                <div className={styles.datePicker}>
+                    <svg
+                        className={styles.mobileCalIcon}
+                        width="18"
+                        height="18"
+                        viewBox="0 0 18 18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                    >
+                        <rect x="2.5" y="3.5" width="13" height="12" rx="2" />
+                        <path d="M2.5 7.5h13M6 1.8v3M12 1.8v3" />
+                    </svg>
+                    <DayNav
+                        date={date}
+                        stepFrom={baseDay}
+                        first={bounds.min}
+                        last={bounds.max}
+                        onSelect={selectDay}
+                    />
+                </div>
                 {isPast && times.length >= 2 && (
                     <ForecastTimeControl
                         choices={choices}
-                        value={
-                            chosen === undefined ? undefined : String(chosen)
-                        }
+                        value={forecastId?.toString()}
                         onChoose={chooseTime}
                     />
                 )}
@@ -215,43 +218,23 @@ export function ForecastSection({
                     })}
                 </Notice>
             ) : (
-                <>
-                    {isPast && (
-                        <div className={styles.comparisonLink}>
-                            <AppLink
-                                className="button secondary"
-                                href={routes.plant(
-                                    scope.tenant_id,
-                                    scope.region_id,
-                                    "production",
-                                    {
-                                        view: "comparison",
-                                        start: date,
-                                        end: date,
-                                    },
-                                )}
-                            >
-                                {t("openComparison")}
-                            </AppLink>
-                        </div>
-                    )}
-                    <ForecastWithLosses
-                        ask={date >= today}
-                        scope={scope}
-                        timezone={timezone}
-                        productionFromFiles={productionFromFiles}
-                        onChanged={handleChanged}
-                        comparison={comparison}
-                        key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
-                        resource={
-                            refused && navigationPending
-                                ? { ...shown, data: undefined }
-                                : forgetChoice
-                                  ? undefined
-                                  : shown
-                        }
-                    />
-                </>
+                <ForecastWithLosses
+                    ask={date >= today}
+                    scope={scope}
+                    timezone={timezone}
+                    productionFromFiles={productionFromFiles}
+                    onChanged={handleChanged}
+                    onOpenExport={onOpenExport}
+                    comparison={comparison}
+                    key={`${date}-${forecastId}-${configurationId}-${forecastInterval}`}
+                    resource={
+                        refused && navigationPending
+                            ? { ...shown, data: undefined }
+                            : forgetChoice
+                              ? undefined
+                              : shown
+                    }
+                />
             )}
         </>
     );
@@ -263,6 +246,7 @@ function ForecastWithLosses({
     timezone,
     productionFromFiles,
     onChanged,
+    onOpenExport,
     resource,
     comparison,
 }: {
@@ -271,6 +255,7 @@ function ForecastWithLosses({
     timezone: string;
     productionFromFiles: boolean;
     onChanged: () => Promise<unknown>;
+    onOpenExport?: () => void;
     resource?: Loaded<Forecast>;
     comparison?: Loaded<Performance>;
 }) {
@@ -285,6 +270,7 @@ function ForecastWithLosses({
             resource={resource}
             comparison={comparison}
             productionFromFiles={productionFromFiles}
+            onOpenExport={onOpenExport}
             afterTotal={
                 ask && (
                     <>

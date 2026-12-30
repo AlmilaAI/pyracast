@@ -1,33 +1,51 @@
 "use client";
-import { useTranslations, useLocale } from "next-intl";
+import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { lazy, Suspense, useState, useId, type ReactNode } from "react";
+import { lazy, Suspense, useId, useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { contactEmail } from "@/lib/public-metadata";
+import { routes } from "@/lib/routes";
+import { AppLink } from "@/ui/app-link";
 import { ContactText } from "@/ui/contact-email";
 import { useExportPlant } from "@/ui/export-plant";
-import type { Performance } from "./comparison-figures";
+import { useMediaQuery } from "@/ui/media-query";
+import { PlantUnits } from "@/ui/plant-units";
 import { SkeletonRows } from "@/ui/skeleton";
-import type { ForecastInterval as Interval } from "./forecast-intervals";
-import { useForecastChanges } from "./forecast-changes";
-import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
-import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
-import { RetrospectiveSummary } from "./panel/retrospective-summary";
-import "./panel/return-hour-trial.module.css";
+import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import type { Performance } from "./comparison-figures";
+import { useComparisonReason } from "./comparison-reason";
+import type { PastDayComparison } from "./past-day-comparison";
+import { useDeadlines } from "./panel/day-clock";
+import { ForecastActions, useForecastRenewal } from "./panel/forecast-actions";
+import styles from "./panel/forecast-day-view.module.css";
 import {
-    useReturnHourTrial,
-    type ReturnHourTrialData,
-} from "./panel/use-return-hour-trial";
-import { planColumn, type PlanColumn } from "./day-forecast";
+    DayFigures,
+    ForecastHeading,
+    NoTotalNotice,
+} from "./panel/forecast-summary";
+import { RetrospectiveExport } from "./panel/retrospective-export";
+import "./panel/return-hour-trial.module.css";
+import type { ReturnHourTrialData } from "./panel/use-return-hour-trial";
+import { useShownDay } from "./panel/use-shown-day";
 
 const ForecastIntervals = lazy(() =>
     import("./forecast-intervals").then(
         (module) => ({ default: module.ForecastIntervals }),
         sectionUnavailable,
     ),
+);
+
+const DayNotes = dynamic(
+    () =>
+        import("./panel/day-notes").then(
+            (module) => module.DayNotes,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
 );
 
 const ForecastWait = dynamic(
@@ -47,59 +65,6 @@ const ReturnHourTrialSection = dynamic(
         ),
     { loading: () => null },
 );
-import {
-    chartIntervals,
-    daylightIntervals,
-    forecastIntervals,
-    forecastResult,
-    OTHER_FIGURE,
-    quarterHourGroups,
-    shownDay,
-} from "./panel/model";
-
-function ForecastMissing({
-    forecast,
-    afterTotal,
-    pastDay,
-}: {
-    forecast: Forecast;
-    afterTotal?: ReactNode;
-    pastDay: ReturnType<typeof resolvePastDayComparison>;
-}) {
-    const t = useTranslations("Forecast");
-    const freshness = useTranslations("Enums.Freshness");
-    const format = useFormat();
-    return (
-        <>
-            <ForecastHeading date={forecast.date}>
-                {forecast.forecasts_off_since ? (
-                    <p>
-                        <ContactText
-                            text={t("offSince", {
-                                day: format.weekdayDay(
-                                    forecast.forecasts_off_since,
-                                    forecast.date,
-                                ),
-                                contact: contactEmail,
-                            })}
-                        />
-                    </p>
-                ) : forecast.forecast_reasons.length ? (
-                    <ForecastWait reasons={forecast.forecast_reasons} />
-                ) : (
-                    <>
-                        <p>{freshness("missing")}</p>
-                        {forecast.readings_unavailable && (
-                            <p className="fine">{t("waitUnavailable")}</p>
-                        )}
-                    </>
-                )}
-            </ForecastHeading>
-            {afterTotal}
-            <PastDayHours state={pastDay} />
-        </>
-    );
-}
 
 function trialChoiceSummary(trial: ReturnHourTrialData): string {
     const labelOf = new Map(trial.choices.map((c) => [c.value, c.label]));
@@ -110,247 +75,98 @@ function trialChoiceSummary(trial: ReturnHourTrialData): string {
         .join(", ");
 }
 
-function intervalTimeBounds(
-    isQuarter: boolean,
-    figure: { start?: string | null; end?: string | null },
-    allRows: Interval[],
-    rows: Interval[],
-    hourGroups?: ReturnType<typeof quarterHourGroups>,
-): Array<readonly [string, string]> {
-    return [
-        ...(typeof figure.start === "string" && typeof figure.end === "string"
-            ? ([[figure.start, figure.end]] as const)
-            : []),
-        ...(isQuarter ? allRows : rows).map(
-            (row) => [row.start, row.end] as const,
-        ),
-        ...(hourGroups ?? []).map((group) => [group.start, group.end] as const),
-    ];
-}
-
-function applyTrialForecast(
-    forecast: Forecast,
-    trialData: ReturnHourTrialData | null,
-): Forecast {
-    if (!trialData) return forecast;
-    return {
-        ...forecast,
-        other_figure: {
-            assumption: "outage_over",
-            result: trialData.result,
-        },
-    };
-}
-
-function resolvePanelRows(
-    day: ReturnType<typeof shownDay>,
-    forecast: Forecast,
-    plan: PlanColumn,
-    trial: boolean,
-) {
-    if (day.kind === "none") return null;
-    const figure = day.kind === "issued" ? day.result : day.value;
-    const isQuarter = figure.resolution_minutes === 15;
-    const intervals: Interval[] = figure.intervals ?? [];
-    const allRows =
-        day.kind === "issued"
-            ? forecastIntervals(forecast).map((row) => ({ ...row }))
-            : intervals;
-    const missing = new Set(
-        plan.kind === "missing"
-            ? plan.slots.map((slot) => Date.parse(slot.start))
-            : [],
-    );
-    const prior = forecast.reference?.hours ?? [];
-    const gaps = prior
-        .filter((row) => row.delta_mwh == null)
-        .map((row) => ({
-            start: row.start,
-            end: new Date(Date.parse(row.start) + 3600000).toISOString(),
-        }));
-    if (forecast.reference)
-        gaps.push(...allRows.filter((row) => row.energy_mwh == null));
-    const daylightGaps = daylightIntervals(gaps, figure.daylight);
-    const referenceHours = new Set(
-        daylightGaps.map((row) => Date.parse(row.start)),
-    );
-    for (const start of missing) referenceHours.add(start);
-    // A positive filing outside daylight may reveal an hour shift.
-    for (const row of prior) {
-        if ((row.energy_mwh ?? 0) > 0)
-            referenceHours.add(Date.parse(row.start));
-    }
-    const hourGroups = isQuarter
-        ? quarterHourGroups(
-              allRows,
-              {
-                  date: forecast.date,
-                  timezone: forecast.timezone,
-                  ...(day.kind === "issued"
-                      ? {}
-                      : { start: figure.start, end: figure.end }),
-              },
-              intervals,
-              referenceHours,
-          )
-        : undefined;
-    const rows = hourGroups
-        ? hourGroups.flatMap((group) => group.rows)
-        : chartIntervals(allRows, intervals, referenceHours);
-    for (const row of hourGroups ?? rows) {
-        if (!missing.has(Date.parse(row.start))) continue;
-        if (trial) row.other_energy_mwh = null;
-        else row.energy_mwh = null;
-    }
-    return {
-        missing,
-        day,
-        figure,
-        isQuarter,
-        allRows,
-        hourGroups,
-        rows,
-        hasDaylightGap: daylightGaps.length > 0 || (!trial && missing.size > 0),
-    };
-}
-
-function ForecastPanelContent({
-    day: shown,
-    forecast,
-    sentAt,
-    retrying,
-    refreshing,
-    readFailed,
-    productionFromFiles,
-    afterTotal,
-    pastDay,
-    onRefresh,
-}: {
-    day: ReturnType<typeof shownDay>;
-    forecast: Forecast;
-    sentAt: number;
-    retrying: boolean;
-    refreshing: boolean;
-    readFailed: boolean;
-    productionFromFiles: boolean;
-    afterTotal?: ReactNode;
-    pastDay: ReturnType<typeof resolvePastDayComparison>;
-    onRefresh?: () => void;
-}) {
+function WhyMissing({ forecast }: { forecast: Forecast }) {
     const t = useTranslations("Forecast");
+    const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
-    const plant = useExportPlant();
-    const locale = useLocale();
-    const trial = useReturnHourTrial({
-        forecast,
-        issued: shown.kind === "issued",
-        resolutionMinutes: forecast.result?.resolution_minutes === 15 ? 15 : 60,
-        onRefresh,
-    });
-    const [table, setTable] = useState<HTMLTableElement | null>(null);
-    const loadingId = useId();
-    const trialData = trial.data;
-    const plan: PlanColumn =
-        shown.kind === "issued"
-            ? planColumn(
-                  forecast,
-                  plant.displayUnits,
-                  locale,
-                  trialData ?? undefined,
-              )
-            : { kind: "unavailable" };
-    const displayForecast = applyTrialForecast(forecast, trialData);
-    const panel = resolvePanelRows(shown, displayForecast, plan, !!trialData);
-    const changes = useForecastChanges(
-        forecast,
-        sentAt,
-        panel?.hourGroups ?? panel?.rows ?? [],
-        panel?.hasDaylightGap ?? false,
-        onRefresh,
-    );
-    if (!panel) {
+    if (forecast.forecasts_off_since)
         return (
-            <>
-                {changes.line}
-                <ForecastMissing
-                    forecast={forecast}
-                    afterTotal={afterTotal}
-                    pastDay={pastDay}
+            <p>
+                <ContactText
+                    text={t("offSince", {
+                        day: format.weekdayDay(
+                            forecast.forecasts_off_since,
+                            forecast.date,
+                        ),
+                        contact: contactEmail,
+                    })}
                 />
-            </>
+            </p>
         );
-    }
-    const { day, figure, isQuarter, allRows, hourGroups, rows } = panel;
-    const issued = day.kind === "issued";
-    const other = issued ? (displayForecast.other_figure ?? null) : null;
-    const otherName = trialData
-        ? t("trial")
-        : other && t(OTHER_FIGURE[other.assumption]);
-    const time = format.intervals(
-        forecast.timezone,
-        intervalTimeBounds(isQuarter, figure, allRows, rows, hourGroups),
-    );
-    const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
-
+    if (forecast.forecast_reasons.length)
+        return <ForecastWait reasons={forecast.forecast_reasons} />;
     return (
         <>
-            {issued && changes.line}
-            {day.kind === "issued" ? (
-                <ForecastSummary
-                    forecast={displayForecast}
-                    retrying={retrying}
-                    refreshing={refreshing}
-                    readFailed={readFailed}
-                    productionFromFiles={productionFromFiles}
-                    result={forecastResult(displayForecast) ?? day.result}
-                    otherName={otherName}
-                    plan={plan}
-                    trial={trialData ? trialChoiceSummary(trialData) : null}
-                    trialState={trial}
-                    loadingId={loadingId}
-                    formatTime={time}
-                    canJump={!!table}
-                    pastDay={pastDay}
-                    onRefresh={onRefresh}
-                />
-            ) : (
-                <RetrospectiveSummary
-                    forecast={forecast}
-                    value={day.value}
-                    rows={daylightIntervals(
-                        day.value.intervals ?? [],
-                        day.value.daylight,
-                    )}
-                    productionFromFiles={productionFromFiles}
-                    pastDay={pastDay}
-                />
-            )}
-            {trial.allowed && (
-                <ReturnHourTrialSection {...trial} loadingId={loadingId} />
-            )}
-            {afterTotal}
-            {rows.length > 0 ? (
-                <Suspense fallback={<SkeletonRows variant="forecast-row" />}>
-                    <ForecastIntervals
-                        tableRef={setTable}
-                        missingHours={panel.missing}
-                        trial={!!trialData}
-                        changes={changes.table}
-                        rows={rows}
-                        hourGroups={hourGroups}
-                        resetKey={resetKey}
-                        otherName={otherName}
-                        label={t("hourly_values")}
-                        formatTime={time}
-                        pastDay={pastDay}
-                        outlined={day.kind === "retrospective"}
-                        timezone={forecast.timezone}
-                    />
-                </Suspense>
-            ) : (
-                <PastDayHours state={pastDay} />
+            <p>{freshness("missing")}</p>
+            {forecast.readings_unavailable && (
+                <p className="fine">{t("waitUnavailable")}</p>
             )}
         </>
+    );
+}
+
+function PastDayNotes({ pastDay }: { pastDay: PastDayComparison }) {
+    const reasonText = useComparisonReason();
+    if (pastDay.kind === "failed")
+        return <ReadFailed resource={pastDay.resource} />;
+    if (pastDay.kind !== "hours" && pastDay.kind !== "no_hours") return null;
+    const reason = reasonText(pastDay.reason);
+    return (
+        <>
+            {pastDay.kind === "hours" && (
+                <RefreshFailed resource={pastDay.resource} />
+            )}
+            {reason && <Notice>{reason}</Notice>}
+        </>
+    );
+}
+
+function PanelFooter({
+    date,
+    isPast,
+    onOpenExport,
+}: {
+    date: string;
+    isPast: boolean;
+    onOpenExport?: () => void;
+}) {
+    const t = useTranslations("Forecast");
+    const tw = useTranslations("PlantWorkspace");
+    const { tenantId, regionId } = useExportPlant();
+    const { manage, propose } = useWorkspaceCapabilities();
+    return (
+        <div className={styles.footerLinks}>
+            {isPast ? (
+                <AppLink
+                    className={styles.textLink}
+                    href={routes.plant(tenantId, regionId, "production", {
+                        view: "comparison",
+                        start: date,
+                        end: date,
+                    })}
+                >
+                    {tw("openComparison")}
+                </AppLink>
+            ) : (
+                (manage || propose) && (
+                    <AppLink
+                        className={styles.textLink}
+                        href={routes.plant(tenantId, regionId, "outages")}
+                    >
+                        {t("addPlannedOutage")}
+                    </AppLink>
+                )
+            )}
+            {onOpenExport && (
+                <button
+                    type="button"
+                    className={`${styles.textLink} ${styles.mobileExportTrigger}`}
+                    onClick={onOpenExport}
+                >
+                    {tw("exportData")}
+                </button>
+            )}
+        </div>
     );
 }
 
@@ -364,6 +180,7 @@ export function ForecastPanel({
     afterTotal,
     comparison,
     onRefresh,
+    onOpenExport,
 }: {
     forecast: Forecast;
     sentAt: number;
@@ -374,21 +191,132 @@ export function ForecastPanel({
     afterTotal?: ReactNode;
     comparison?: Loaded<Performance>;
     onRefresh?: () => void;
+    onOpenExport?: () => void;
 }) {
-    const day = shownDay(forecast);
-    const pastDay = resolvePastDayComparison(comparison, forecast.date);
-    return (
-        <ForecastPanelContent
-            day={day}
+    const performance = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const plant = useExportPlant();
+    const isNarrow = useMediaQuery("(max-width: 900px)");
+    const loadingId = useId();
+    const [table, setTable] = useState<HTMLTableElement | null>(null);
+
+    const { date, timezone } = forecast;
+    const {
+        shown,
+        displayed,
+        resolution,
+        trial,
+        pastDay,
+        units,
+        moment,
+        plan,
+        view,
+        names,
+    } = useShownDay({ forecast, sentAt, comparison, onRefresh });
+    const issued = shown.kind === "issued";
+    const isLoading = pastDay.kind === "loading";
+    const isPast = moment.phase === "past";
+    const renewal = useForecastRenewal(forecast, isPast, {
+        retrying,
+        refreshing,
+        readFailed,
+    });
+    const hours = view?.hours ?? [];
+    const deadlines = useDeadlines(moment, hours, timezone);
+    const time = format.intervals(
+        timezone,
+        [
+            ...(plan.kind === "missing" ? plan.slots : []),
+            ...hours,
+            ...hours.flatMap((hour) => hour.quarters ?? []),
+        ].map(({ start, end }) => [start, end] as const),
+    );
+    const formatWhen = (at: string) =>
+        format.updateTime(at, plant.timezone, moment.today);
+    const mustFile = moment.phase === "coming" && moment.filing && !moment.due;
+    const actionsBelow = isNarrow && issued && !mustFile;
+    const actions = issued ? (
+        <ForecastActions
             forecast={forecast}
-            sentAt={sentAt}
-            retrying={retrying}
+            moment={moment}
+            renewal={renewal}
+            plan={plan}
+            choice={trial.data && trialChoiceSummary(trial.data)}
+            trial={trial}
+            resolution={resolution}
+            loadingId={loadingId}
+            formatTime={time}
+            formatWhen={formatWhen}
+            canJump={table !== null}
             refreshing={refreshing}
-            readFailed={readFailed}
-            productionFromFiles={productionFromFiles}
-            afterTotal={afterTotal}
-            pastDay={pastDay}
             onRefresh={onRefresh}
         />
+    ) : (
+        shown.kind === "retrospective" && (
+            <RetrospectiveExport date={date} value={shown.value} />
+        )
+    );
+
+    return (
+        <PlantUnits value={units}>
+            <ForecastHeading
+                date={date}
+                today={moment.today}
+                deadlines={deadlines}
+                actions={!actionsBelow && actions}
+            >
+                {!view && !isLoading && <WhyMissing forecast={forecast} />}
+            </ForecastHeading>
+            {view && names && (
+                <DayFigures
+                    view={view}
+                    names={names}
+                    formatWhen={formatWhen}
+                    timezone={timezone}
+                    renewal={renewal}
+                    priceAwaited={forecast.price_awaited}
+                />
+            )}
+            {shown.kind !== "none" && (
+                <DayNotes
+                    shown={shown}
+                    forecast={displayed}
+                    moment={moment}
+                    renewal={renewal}
+                    productionFromFiles={productionFromFiles}
+                    formatWhen={formatWhen}
+                />
+            )}
+            {view?.total === null && (
+                <NoTotalNotice noDaylight={view.noDaylight} />
+            )}
+            <PastDayNotes pastDay={pastDay} />
+            {trial.allowed && (
+                <ReturnHourTrialSection {...trial} loadingId={loadingId} />
+            )}
+            {afterTotal}
+            {isLoading && (
+                <p role="status">{performance("loading_performance")}</p>
+            )}
+            {view && names && hours.length > 0 && (
+                <Suspense fallback={<SkeletonRows variant="forecast-row" />}>
+                    <ForecastIntervals
+                        view={view}
+                        names={names}
+                        time={time}
+                        timezone={timezone}
+                        tableRef={setTable}
+                    />
+                </Suspense>
+            )}
+            {actionsBelow && (
+                <div className={styles.actionsBelow}>{actions}</div>
+            )}
+            <PanelFooter
+                date={date}
+                isPast={isPast}
+                onOpenExport={onOpenExport}
+            />
+        </PlantUnits>
     );
 }

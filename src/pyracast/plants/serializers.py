@@ -1,6 +1,5 @@
 from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields
-from datetime import time
 from math import isfinite
 from typing import Any, cast
 
@@ -22,7 +21,7 @@ from pyracast.api.serializers import (
     SingleQueryValue,
 )
 from pyracast.change_requests.models import ProductionChangeAction
-from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecast_method.contract import DUAL_AXIS_MAX_TILT
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.metering.code_state import is_operator_hold
@@ -64,7 +63,7 @@ from pyracast.plants.display_units import (
     UNIT_SCALES,
     plant_display_units,
 )
-from pyracast.plants.forecast_selection import REQUESTED_MODES, SELECTION_RULES
+from pyracast.plants.forecast_selection import SELECTION_RULES
 from pyracast.plants.forecasting import SCENARIO_STATUSES
 from pyracast.plants.intervals import (
     FORECAST_INTERVAL_MINUTES,
@@ -98,7 +97,9 @@ from pyracast.plants.parameters import (
     without_negative_zero,
 )
 from pyracast.plants.plan_comparison import (
+    BESIDE,
     COMPARISON_SIDES,
+    FORECAST_NAMES,
     PLAN_COMPARISON_STATES,
     PLAN_MATCH_KINDS,
 )
@@ -122,6 +123,7 @@ from pyracast.plants.registration_rules import (
     SiteEquipmentChoice,
     ZeroExportDevice,
 )
+from pyracast.plants.standing_forecast import MARKET_CHOICES
 
 type Allowlist = Mapping[str, "Allowlist | None"]
 
@@ -898,28 +900,24 @@ class ProductionQuery(InputSerializer):
 FORECAST_TIME_PATTERN = rf"^{CLOCK_PATTERN.pattern}(?![\s\S])"
 
 
-class ForecastTimeField(SingleQueryValue, serializers.RegexField):
-    pass
-
-
 class PlantExportQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
 
 
+class MarketChoiceField(SingleQueryValue, serializers.ChoiceField):
+    pass
+
+
 class PerformanceQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
-    forecast_time = ForecastTimeField(
-        FORECAST_TIME_PATTERN,
-        required=False,
-        trim_whitespace=False,
-        error_messages={"invalid": UNKNOWN_FORECAST_TIME, "blank": UNKNOWN_FORECAST_TIME},
+    gate = MarketChoiceField(
+        choices=MARKET_CHOICES,
+        default="plan",
+        help_text="The market decision whose forecast is compared. One that these days do not"
+        " offer is answered with `plan`.",
     )
-
-    @staticmethod
-    def validate_forecast_time(value: str) -> time:
-        return time.fromisoformat(value)
 
 
 class IssueOutput(serializers.Serializer[Any]):
@@ -979,8 +977,24 @@ class PlanForecastMatchOutput(serializers.Serializer[dict[str, Any]]):
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
 
 
+class ScoreEvidenceOutput(serializers.Serializer[Any]):
+    provisional = serializers.ChoiceField(choices=("none", "some", "all"))
+    calculated_afterwards_days = serializers.IntegerField()
+    gap_mwh = serializers.FloatField(allow_null=True)
+    per_interval = serializers.BooleanField()
+
+
+class WorstIntervalOutput(serializers.Serializer[Any]):
+    start = serializers.DateTimeField()
+    ties = serializers.IntegerField()
+
+
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
+    evidence = ScoreEvidenceOutput()
+    worst_forecast = WorstIntervalOutput(allow_null=True)
+    worst_plan = WorstIntervalOutput(allow_null=True)
     date = serializers.DateField()
+    forecast_name = serializers.ChoiceField(choices=FORECAST_NAMES)
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     forecast_updated_at = serializers.DateTimeField(allow_null=True)
@@ -1010,6 +1024,7 @@ class PerformanceMonth(serializers.Serializer[dict[str, Any]]):
     compared_days = serializers.IntegerField()
     daylight_intervals = serializers.IntegerField()
     compared_intervals = serializers.IntegerField()
+    forecast_name = serializers.ChoiceField(choices=FORECAST_NAMES)
     plan_state = serializers.ChoiceField(choices=PLAN_COMPARISON_STATES)
     forecast_error_share = serializers.FloatField(allow_null=True)
     plan_error_share = serializers.FloatField(allow_null=True)
@@ -1017,6 +1032,7 @@ class PerformanceMonth(serializers.Serializer[dict[str, Any]]):
 
 
 class PerformanceOutput(PerformanceMonth):
+    evidence = ScoreEvidenceOutput()
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()
@@ -1026,8 +1042,18 @@ class PerformanceOutput(PerformanceMonth):
     first_forecast_date = serializers.DateField(allow_null=True)
     first_daily_forecast_date = serializers.DateField(allow_null=True)
     evaluated_at = serializers.DateTimeField()
-    forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
-    forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
+    gate = serializers.ChoiceField(
+        choices=MARKET_CHOICES,
+        allow_null=True,
+        help_text="The choice that is answered, null where there is none to make.",
+    )
+    gates = serializers.ListField(child=serializers.ChoiceField(choices=MARKET_CHOICES))
+    beside = serializers.ChoiceField(
+        choices=BESIDE,
+        allow_null=True,
+        help_text="What every plan field and `lower_error: plan` hold: the filed plan, or our own"
+        " forecast that stood when the plan was due.",
+    )
     comparison_interval_minutes = serializers.ChoiceField(choices=FORECAST_INTERVAL_MINUTES)
     all_provisional = serializers.BooleanField()
     forecast_error_total_mwh = serializers.FloatField(allow_null=True)
@@ -1134,12 +1160,6 @@ class PlantForecastQuery(InputSerializer):
         choices=[(minutes, str(minutes)) for minutes in FORECAST_INTERVAL_MINUTES],
         required=False,
     )
-    selection_mode = SingleChoice(choices=REQUESTED_MODES, required=False)
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        if "forecast_id" in attrs and "selection_mode" in attrs:
-            raise serializers.ValidationError({"selection_mode": [UNEXPECTED]})
-        return attrs
 
 
 class PlantForecastExportQuery(PlantForecastQuery):
@@ -1416,7 +1436,7 @@ class ReferenceHourOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class ForecastReferenceOutput(serializers.Serializer[dict[str, Any]]):
-    kind = serializers.ChoiceField(choices=("morning", "sent", "confirmed", "published"))
+    kind = serializers.ChoiceField(choices=("kgup_forecast", "confirmed", "published"))
     at = serializers.DateTimeField()
     hours = ReferenceHourOutput(many=True)
 
@@ -1424,13 +1444,25 @@ class ForecastReferenceOutput(serializers.Serializer[dict[str, Any]]):
 class PlanDeadlinesOutput(serializers.Serializer[dict[str, Any]]):
     sale = serializers.DateTimeField()
     plan = serializers.DateTimeField()
+    intraday_open = serializers.DateTimeField()
     day_start = serializers.DateTimeField()
     revision_minutes = serializers.IntegerField()
+    intraday_minutes = serializers.IntegerField()
+
+
+class ActualHourOutput(serializers.Serializer[dict[str, Any]]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField()
+    provisional = serializers.BooleanField()
 
 
 class PlantForecastOutput(SelectedForecastEnvelope):
+    kgup_eligible = serializers.BooleanField(default=False)
+    inverter_capacity_mw = serializers.FloatField(allow_null=True, default=None)
     reference = ForecastReferenceOutput(allow_null=True, default=None)
     plan_deadlines = PlanDeadlinesOutput(allow_null=True, default=None)
+    actual_hours = ActualHourOutput(many=True, default=list)
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()
@@ -1465,7 +1497,10 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     )
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
-    as_of = serializers.DateTimeField()
+    as_of = serializers.DateTimeField(
+        help_text="How far the forecast itself reaches: on a past day its cutoff, not the present."
+    )
+    answered_at = serializers.DateTimeField(help_text="When the server gave this answer.")
     configuration_id = serializers.IntegerField(allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
     result = PlantForecastResultField(allow_null=True)
@@ -1648,6 +1683,8 @@ class HourErrorCostOutput(serializers.Serializer[Any]):
 
 
 class DayErrorCostOutput(serializers.Serializer[Any]):
+    compared_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
+    excluded_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     date = serializers.DateField()
     compared_hours = serializers.IntegerField()
     outage_hours = serializers.IntegerField()
@@ -1665,6 +1702,8 @@ class DayErrorCostOutput(serializers.Serializer[Any]):
 
 
 class ErrorCostOutput(serializers.Serializer[Any]):
+    compared_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
+    excluded_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()
@@ -1693,6 +1732,8 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     not_calculated_hours = serializers.IntegerField()
     not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
     billing_segments = BillingSegmentOutput(many=True)
+    compared_billing = BillingSegmentOutput(many=True)
+    excluded_billing = BillingSegmentOutput(many=True)
     has_fixed_support = serializers.BooleanField()
     imbalance_not_final_year = serializers.IntegerField(allow_null=True)
     any_rate_not_final = serializers.BooleanField()

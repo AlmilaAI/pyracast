@@ -6,7 +6,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import models
-from django.db.models.fields.json import KeyTextTransform
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
 from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import CapacityInService, capacity_timeline
@@ -262,7 +262,12 @@ def incident_forecast_impact(  # noqa: C901
     issues = list(
         eligible_live_issues(plant, today=today)
         .select_related("facts")
-        .annotate(meter_known_by_raw=KeyTextTransform("meter_known_by", "inputs"))
+        .annotate(
+            meter_known_by_raw=KeyTextTransform("meter_known_by", "inputs"),
+            read_through_raw=KeyTextTransform(
+                "read_through", KeyTransform("calculation", "inputs")
+            ),
+        )
         .only(
             "id",
             "plant_id",
@@ -332,9 +337,10 @@ def incident_forecast_impact(  # noqa: C901
         rep = call_issues[0]
         call_days = tuple(sorted({r.target_date for r in call_issues}))
         key = call_key_for_issue(rep, zone)
-        inputs_map: dict[str, object] = (
-            {"meter_known_by": rep.meter_known_by_raw} if rep.meter_known_by_raw is not None else {}
-        )
+        inputs_map: dict[str, object] = {
+            "meter_known_by": rep.meter_known_by_raw,
+            "calculation": {"read_through": rep.read_through_raw},
+        }
         # A forecast read no reading of the hours after its reference time.
         effective_meter_end = min(
             rep.reference_at,

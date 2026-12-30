@@ -1,0 +1,356 @@
+/* The Forecast screen of one day: its heading, buttons, totals and links. */
+
+.top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0 var(--space-4);
+}
+
+.headingBlock {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.dayTitle {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    line-height: 1.25;
+    color: var(--ink);
+}
+
+.deadlines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    width: fit-content;
+    margin: var(--space-1-5) 0 var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--line);
+}
+
+.due {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-75);
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.dueIcon,
+.sameBadge svg {
+    flex: none;
+    color: var(--teal-753);
+}
+
+.due b {
+    font-weight: 650;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+
+/* What a button answers stands under the buttons and never widens them. */
+.actions > :not(button) {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 0;
+    contain: inline-size;
+}
+
+.actions > :empty {
+    margin-top: calc(-1 * var(--space-2));
+}
+
+.actionNotes {
+    flex: 1 0 100%;
+}
+
+.actionNotes > :first-child {
+    margin-top: var(--space-2-5);
+}
+
+.actionNotes > p {
+    margin-bottom: 0;
+}
+
+.actionsBelow {
+    margin-top: var(--space-3-5);
+}
+
+.figs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    column-gap: var(--space-10-4);
+    row-gap: var(--space-2);
+    margin: var(--space-5) 0 var(--space-2);
+}
+
+.figGroup.figGroup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0-5);
+}
+
+.figLabel {
+    font-size: 14px;
+    color: var(--ink);
+    line-height: 1.4;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+}
+
+.figLabel small {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.bigTotal.bigTotal {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: baseline;
+    font-size: 38px;
+    font-weight: 650;
+    letter-spacing: -0.04em;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--ink);
+}
+
+.bigTotal.bigTotal strong {
+    font: inherit;
+    letter-spacing: inherit;
+}
+
+.bigTotal small {
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: var(--muted);
+}
+
+.cmpValues {
+    display: flex;
+    gap: var(--space-4-5);
+    align-items: baseline;
+    font-size: 22px;
+    letter-spacing: -0.025em;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.cmpDelta {
+    font-weight: 650;
+}
+
+.cmpValues small {
+    font-size: 13px;
+    color: var(--muted);
+    letter-spacing: 0;
+    margin-right: var(--space-1-5);
+    font-weight: 400;
+}
+
+.sameBadge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-75);
+    padding-bottom: var(--space-1-5);
+    font-size: 15px;
+    color: var(--ink);
+}
+
+.mark.mark {
+    flex: none;
+    display: inline-block;
+    width: 14px;
+    height: 11px;
+    border-radius: 2px;
+    background: var(--green-545);
+}
+
+.mark.mark[data-mark="output"] {
+    background: var(--teal-753);
+}
+
+.mark.mark[data-mark="other"] {
+    background: var(--amber);
+}
+
+.mark.mark:is([data-mark="solid"], [data-mark="dashed"]) {
+    height: 0;
+    border-radius: 0;
+    border-top: 2.5px solid var(--forest);
+    background: none;
+}
+
+.mark.mark[data-mark="dashed"] {
+    border-top-style: dashed;
+}
+
+.largestJump {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    margin: var(--space-2) 0 var(--space-1-5);
+    padding: var(--space-2) var(--space-3);
+    min-height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    text-align: left;
+}
+
+.largestJump:hover {
+    border-color: var(--green-286);
+    background: var(--teal-65);
+}
+
+.largestJump:focus-visible {
+    outline: 3px solid var(--amber-684);
+    outline-offset: 2px;
+}
+
+.largestJumpDelta {
+    font-weight: 650;
+    color: var(--teal-824);
+    white-space: nowrap;
+}
+
+.tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-1-5) 0 var(--space-1);
+}
+
+.tags:empty {
+    display: none;
+}
+
+.footerLinks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-5-5);
+    margin-top: var(--space-3-5);
+}
+
+.textLink {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--teal-753);
+    font-size: 13px;
+    font-weight: 550;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
+.mobileExportTrigger {
+    display: none;
+}
+
+@media (max-width: 900px) {
+    .top {
+        display: block;
+    }
+    .dayTitle {
+        font-size: 19px;
+    }
+    .deadlines {
+        width: auto;
+    }
+    .top > .actions {
+        margin: var(--space-3-5) 0 var(--space-2-5);
+    }
+    .actions > button {
+        flex: 1 1 auto;
+    }
+    .figs {
+        display: block;
+        margin: var(--space-3-5) 0 var(--space-1);
+    }
+    .figPrimary.figPrimary {
+        display: block;
+    }
+    .bigTotal {
+        font-size: 34px;
+    }
+    .figCompare {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: var(--space-1) var(--space-2-5);
+        border-top: 1px solid var(--line);
+        margin-top: var(--space-2-5);
+        padding-top: var(--space-2);
+    }
+    .figCompare .figLabel {
+        white-space: normal;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+    .figCompare .cmpValues {
+        margin-left: auto;
+    }
+    .figCompare + .figCompare {
+        border-top: 0;
+        margin-top: 0;
+        padding-top: var(--space-0-5);
+    }
+    .cmpValues {
+        font-size: 15.5px;
+        letter-spacing: 0;
+        gap: var(--space-3);
+    }
+    .sameBadge {
+        padding-top: var(--space-2);
+        font-size: 14px;
+    }
+    .largestJump {
+        width: 100%;
+    }
+    .footerLinks {
+        margin-top: var(--space-2);
+    }
+}
+
+@media (max-width: 640px) {
+    .mobileExportTrigger {
+        display: inline-flex;
+    }
+}
+
+@media (max-width: 360px) {
+    .cmpValues {
+        gap: var(--space-2);
+    }
+}

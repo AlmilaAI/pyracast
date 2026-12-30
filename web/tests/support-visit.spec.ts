@@ -534,9 +534,7 @@ const parityScreens: ParityScreen[] = [
     {
         name: "Forecast",
         path: `${site}forecast/?date=2026-11-11`,
-        ready: (language) =>
-            (language === "en" ? enForecast : trForecast).Forecast
-                .electrical_generation,
+        ready: (language) => (language === "tr" ? /11 Kasım/ : /11 November/),
     },
     {
         name: "Comparison",
@@ -599,7 +597,11 @@ async function openScreen(
 ) {
     await page.goto(screen.path);
     await expect(
-        page.locator("main").getByText(screen.ready(language)).first(),
+        page
+            .locator("main")
+            .getByText(screen.ready(language))
+            .filter({ visible: true })
+            .first(),
     ).toBeVisible();
     if (screen.name === "Technical details") {
         const { panelCare } = (language === "en" ? enWorkspace : trWorkspace)

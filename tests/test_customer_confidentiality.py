@@ -145,6 +145,16 @@ CUSTOMER_FIELDS = {
     "plan_kupst_tl",
     "plan_mode",
     "production_basis",
+    "compared_basis",
+    "excluded_basis",
+    "compared_billing",
+    "excluded_billing",
+    "evidence",
+    "per_interval",
+    "gap_mwh",
+    "worst_forecast",
+    "worst_plan",
+    "ties",
     "ptf",
     "quarter_hour_unsupported",
     "rates_missing_all",
@@ -254,6 +264,7 @@ CUSTOMER_FIELDS = {
     "support_changed_at",
     "terms_to_accept",
     "actual_energy_mwh",
+    "actual_hours",
     "actual_mwh",
     "acknowledged_at",
     "acknowledged_by",
@@ -287,6 +298,9 @@ CUSTOMER_FIELDS = {
     "misses_open_hours",
     "delta_mwh",
     "at",
+    "intraday_minutes",
+    "intraday_open",
+    "kgup_eligible",
     "plan",
     "plan_deadlines",
     "reference",
@@ -297,6 +311,7 @@ CUSTOMER_FIELDS = {
     "applied_revision_id",
     "arrays",
     "array_overrides",
+    "answered_at",
     "as_of",
     "assumed_state",
     "attention",
@@ -312,6 +327,7 @@ CUSTOMER_FIELDS = {
     "baseline_energy_mwh",
     "baseline_source_kind",
     "before",
+    "beside",
     "bifacial",
     "bifaciality",
     "calculated_afterwards",
@@ -463,8 +479,10 @@ CUSTOMER_FIELDS = {
     "forecast_id",
     "forecast_slot_at",
     "forecast_status",
+    "forecast_name",
     "forecast_time",
-    "forecast_times",
+    "gate",
+    "gates",
     "forecast_update",
     "refresh_state",
     "forecast_updated_at",
@@ -637,7 +655,6 @@ CUSTOMER_FIELDS = {
     "scope",
     "scored",
     "selection",
-    "selection_mode",
     "seller",
     "seller_other",
     "send_time",
@@ -1255,6 +1272,13 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
             content = catalog.read_text(encoding="utf-8")
             surface = f"web/messages/{language}/{catalog.name}"
             data = json.loads(content)
+            # Forecast explicitly shows "EPİAŞ" beside the published KGÜP
+            # (never on confirmed plans or APIs).
+            if catalog.name == "forecast.json" and isinstance(data.get("Forecast"), dict):
+                forecast_section = dict(data["Forecast"])
+                if forecast_section.get("publishedSource") == "EPİAŞ":
+                    forecast_section.pop("publishedSource")
+                data = {**data, "Forecast": forecast_section}
             if disclosures := _confidentiality_hits(
                 content, set(_keys(data)), set(_json_strings(data)), surface
             ):

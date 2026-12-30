@@ -122,14 +122,18 @@ def forecast_from_base(
 
 
 def own_misses(
-    record: BaseRecord, day: int, from_noon: FloatArray, past_mw: FloatArray
+    record: BaseRecord,
+    day: int,
+    from_noon: FloatArray,
+    past_mw: FloatArray,
+    lag: int = METER_LAG_DAYS,
 ) -> tuple[FloatArray, FloatArray]:
     """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day."""
     world = record.world
     miss = np.minimum(world.meter_mwh / world.cap_mw, _MOST_METER_SHARE)
     miss = np.where(world.daylight, miss - past_mw / world.cap_mw, np.nan)
     part = part_of_day(from_noon)
-    last = day - METER_LAG_DAYS
+    last = day - lag
 
     def over(days: int) -> FloatArray:
         held = (world.day_index > last - days) & (world.day_index <= last)

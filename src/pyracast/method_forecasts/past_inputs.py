@@ -254,8 +254,10 @@ class _DayWindow:
     latest: datetime
 
 
-def _day_window(site: WeatherSite, day: date, tomorrow: date) -> _DayWindow:
-    last = day - timedelta(days=METER_LAG_DAYS)
+def _day_window(
+    site: WeatherSite, day: date, tomorrow: date, read_through: date | None
+) -> _DayWindow:
+    last = read_through or day - timedelta(days=METER_LAG_DAYS)
     _, end = local_day_bounds(last, site.plant.timezone)
     latest = max(t for m in Member for t in history_candidates(m, site.slot, last, tomorrow))
     return _DayWindow(day, last, end, last + timedelta(days=1), latest)
@@ -266,13 +268,14 @@ def _parameters(
     days: tuple[date, ...],
     known: datetime,
     cutoff: datetime,
+    read_through: date | None = None,
 ) -> dict[str, int | str | Decimal | date | datetime | list[date] | list[datetime]]:
     tomorrow = horizons(site.slot, site.plant.timezone)[0]
     first = site.facts.history_from
     start, _ = local_day_bounds(first, site.plant.timezone)
     newest = tomorrow - timedelta(days=1)
     _, newest_end = local_day_bounds(newest, site.plant.timezone)
-    windows = [_day_window(site, day, tomorrow) for day in days]
+    windows = [_day_window(site, day, tomorrow, read_through) for day in days]
     return {
         "plant": site.facts.plant_id,
         "mode": site.mode.value,
@@ -313,12 +316,15 @@ def fingerprints(
     days: Sequence[date],
     known: datetime,
     cutoff: datetime,
+    *,
+    read_through: date | None = None,
 ) -> dict[date, Fingerprint]:
+    """`read_through` is the newest day that teaches them, where it is not the ordinary one."""
     unique = tuple(dict.fromkeys(days))
     if not unique:
         return {}
     with connection.cursor() as cursor:
-        cursor.execute(QUESTION, _parameters(site, unique, known, cutoff))
+        cursor.execute(QUESTION, _parameters(site, unique, known, cutoff, read_through))
         rows = cursor.fetchall()
     shared: list[tuple[int, int, Decimal, Decimal]] = []
     by_day: dict[date, list[tuple[int, int, Decimal, Decimal]]] = {day: [] for day in unique}
@@ -337,6 +343,9 @@ class PastInputs:
     day: date
     known: datetime
     cutoff: datetime
+    read_through: date | None = None
 
     def fingerprint(self) -> Fingerprint:
-        return fingerprints(self.site, (self.day,), self.known, self.cutoff)[self.day]
+        return fingerprints(
+            self.site, (self.day,), self.known, self.cutoff, read_through=self.read_through
+        )[self.day]

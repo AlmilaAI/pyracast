@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
+import { CostEstimate } from "./error-cost-estimate";
 import { MissingCell } from "./comparison-scores";
 import {
     formatDayWithYear,
@@ -190,8 +191,7 @@ function HourCard({
 
 export function ErrorCostDayView({
     day,
-    basis,
-    planMode,
+    data,
     timezone,
     showPlan,
     previousDay,
@@ -200,8 +200,7 @@ export function ErrorCostDayView({
     onClose,
 }: {
     day: ErrorCostDay;
-    basis: ErrorCostData["production_basis"];
-    planMode: ErrorCostData["plan_mode"];
+    data: ErrorCostData;
     timezone: string;
     showPlan: boolean;
     previousDay?: string;
@@ -269,63 +268,7 @@ export function ErrorCostDayView({
                         </button>
                     </div>
                 </div>
-                <p className="fine">
-                    {day.compared_hours > 0
-                        ? t("day_compared_count", { count: day.compared_hours })
-                        : t("day_no_compared")}
-                    {day.forecast_calculated_afterwards &&
-                        ` · ${t("day_calculated_afterwards")}`}
-                </p>
-                <p className="fine">
-                    {day.provisional_production
-                        ? t("basis_provisional")
-                        : basis === "settled"
-                          ? t("basis_settled")
-                          : t("basis_estimated")}{" "}
-                    {planMode === "unpublished_2027"
-                        ? t("plan_unpublished_2027")
-                        : planMode === "paired" && t("basis_first_plan")}{" "}
-                    {t("past_outages")}{" "}
-                    {day.outage_hours > 0 &&
-                        t("outage_count", { count: day.outage_hours })}
-                </p>
-                <dl className="error-cost-rows">
-                    {(
-                        [
-                            [t("by_plan"), showPlan ? day.compared_plan : null],
-                            [t("by_forecast"), day.compared_forecast],
-                            [
-                                t("col_diff"),
-                                showPlan ? day.compared_difference : null,
-                            ],
-                            [
-                                t("plan_only", {
-                                    count: day.no_forecast_hours,
-                                }),
-                                showPlan ? day.no_forecast_plan : null,
-                            ],
-                        ] as const
-                    ).map(
-                        ([label, pair]) =>
-                            pair && (
-                                <div className="error-cost-row" key={label}>
-                                    <dt>{label}</dt>
-                                    <dd className="error-cost-num">
-                                        {t("excluded_amounts", {
-                                            imbalance: formatWholeTl(
-                                                wholeTl(pair.imbalance_tl),
-                                                locale,
-                                            ),
-                                            kupst: formatWholeTl(
-                                                wholeTl(pair.kupst_tl),
-                                                locale,
-                                            ),
-                                        })}
-                                    </dd>
-                                </div>
-                            ),
-                    )}
-                </dl>
+                <CostEstimate data={data} day={day} />
             </header>
 
             {day.hours.length === 0 ? (

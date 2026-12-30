@@ -948,8 +948,9 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
     assert read.forecast(1) == forecast_before
     set_clock(monkeypatch, after_at)
     forecast_after = read.forecast(1)
-    assert {k: v for k, v in forecast_after.items() if k != "as_of"} == {
-        k: v for k, v in forecast_before.items() if k != "as_of"
+    moments = {"as_of", "answered_at"}
+    assert {k: v for k, v in forecast_after.items() if k not in moments} == {
+        k: v for k, v in forecast_before.items() if k not in moments
     }
 
 

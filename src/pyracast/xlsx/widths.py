@@ -44,7 +44,8 @@ def shown_length(cell: CellValue) -> int:
     if isinstance(cell, TextCell):
         return _max_part_len(sanitize_text(cell.value))
     if isinstance(cell, (NumberCell, LookupCell)):
-        return len(f"{cell.value:,.{cell.decimals}f}")
+        sign = isinstance(cell, NumberCell) and cell.signed and cell.value > 0
+        return len(f"{cell.value:,.{cell.decimals}f}") + int(sign)
     if isinstance(cell, DayCell):
         return len(cell.value.isoformat()) if cell.value.year < EXCEL_EPOCH_YEAR else _DAY_SHOWN
     if isinstance(cell, TimeCell):

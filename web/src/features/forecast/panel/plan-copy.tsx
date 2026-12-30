@@ -26,6 +26,7 @@ export function PlanCopy({
     choice,
     date,
     description,
+    primary = false,
 }: {
     plan: PlanColumn;
     held: boolean;
@@ -33,6 +34,7 @@ export function PlanCopy({
     choice: string | null;
     date: string;
     description?: string;
+    primary?: boolean;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
@@ -61,7 +63,7 @@ export function PlanCopy({
         <>
             <button
                 type="button"
-                className="button secondary"
+                className={`button ${primary ? "primary" : "secondary"}`}
                 disabled={busy || held || plan.kind !== "ready"}
                 aria-describedby={description}
                 onClick={() => void copy()}
