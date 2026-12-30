@@ -61,7 +61,8 @@ await test("Istanbul delivery midnight switches both price limits", () => {
         dayAheadPrice: 7500,
         systemMarginalPrice: 6000,
     };
-    assert.equal(imbalanceOfHour(hour, after).pricingCase, "ambiguous_ceiling");
+    // 7500 x 1.05 x 1.06 - 7500, one MWh short.
+    assert.equal(imbalanceOfHour(hour, after).netLoss, 847.5);
     assert.equal(
         imbalanceOfHour({ ...hour, dayAheadPrice: 6500 }, after).netLoss,
         390,
@@ -138,7 +139,7 @@ await test("a known price must come from a checked, well-formed market file", ()
     );
 });
 
-await test("only a billed stepped shortage at exact AFL equality is unresolved", () => {
+await test("a shortage steps at the day-ahead limit and says where it is open", () => {
     const book = marketRates(snapshot(prices));
     const stepped = imbalanceRules(book, "deficit", day)!;
     const plain = {
@@ -154,29 +155,25 @@ await test("only a billed stepped shortage at exact AFL equality is unresolved",
         dayAheadPrice: 7500,
         systemMarginalPrice: 6000,
     };
-    for (const [dayAheadPrice, systemMarginalPrice] of [
-        [7500, 6000],
-        [7500, 5900],
-        [5900, 6000],
-        [6000, 5900],
-        [6000, 6000],
+    for (const [dayAheadPrice, systemMarginalPrice, loss, open] of [
+        [7500, 6000, 847.5, true],
+        [7500, 5900, 847.5, true],
+        [5900, 6000, 460, true],
+        [6000, 5900, 360, false],
+        [6000, 6000, 360, true],
     ] as const) {
         const sample = { ...hour, dayAheadPrice, systemMarginalPrice };
-        assert.equal(
-            imbalanceOfHour(sample, stepped).pricingCase,
-            "ambiguous_ceiling",
-        );
-        assert.equal(
-            imbalanceOfHour({ ...sample, producedMwh: 8 }, stepped).netLoss,
-            0,
-        );
-        assert.equal(
-            imbalanceOfHour(
-                { ...sample, producedMwh: 7.9, inGroup: true },
-                stepped,
-            ).netLoss,
-            0,
-        );
+        const short = imbalanceOfHour(sample, stepped);
+        assert.ok(short.netLoss !== null);
+        assert.deepEqual([short.netLoss, short.open], [loss, open]);
+        for (const unbilled of [
+            { ...sample, producedMwh: 8 },
+            { ...sample, producedMwh: 7.9, inGroup: true },
+        ]) {
+            const settled = imbalanceOfHour(unbilled, stepped);
+            assert.ok(settled.netLoss !== null);
+            assert.deepEqual([settled.netLoss, settled.open], [0, false]);
+        }
         assert.notEqual(
             imbalanceOfHour({ ...sample, producedMwh: 9 }, stepped).netLoss,
             null,

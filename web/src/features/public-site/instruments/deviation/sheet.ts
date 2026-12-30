@@ -84,6 +84,7 @@ export function costSheet(result: Result, language: Language): Sheet {
             "number",
             "number",
             "text",
+            ...(result.summary.open ? ["text" as const] : []),
         ],
         header: [
             tr ? "Tarih" : "Date",
@@ -91,6 +92,7 @@ export function costSheet(result: Result, language: Language): Sheet {
             ...[t.sold, t.plan, t.output].map((name) => name + " (MWh)"),
             ...[t.loss, t.kupst, t.combined].map((name) => name + " (TL)"),
             t.gaps,
+            ...(result.summary.open ? [t.openColumn] : []),
         ],
         rows: result.days.flatMap(({ hours }) =>
             hours.map(
@@ -137,11 +139,10 @@ export function costSheet(result: Result, language: Language): Sheet {
                         : null,
                     unpublished
                         ? t.unpublished
-                        : imbalanceOpen
-                          ? t.open
-                          : gaps
-                                .map((key) => gapLabel(key, language))
-                                .join(", "),
+                        : gaps.map((key) => gapLabel(key, language)).join(", "),
+                    ...(result.summary.open
+                        ? [imbalanceOpen ? t.open : null]
+                        : []),
                 ],
             ),
         ),

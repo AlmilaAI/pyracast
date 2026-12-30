@@ -709,7 +709,7 @@ for (const language of ["en", "tr"] as const)
         ).toEqual(["2027-01", "2027-01-01"]);
         expect(facts.flat()).toContain(
             language === "tr"
-                ? "Dengesizlik hesabı kesinleşmedi"
-                : "Imbalance calculation not final",
+                ? "Hesaplama kuralları kesin"
+                : "Calculation rules final",
         );
     });

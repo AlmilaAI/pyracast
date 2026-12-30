@@ -82,6 +82,9 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+.error-cost-open {
+    display: block;
+}
 .error-cost-diff {
     font-weight: 650;
 }

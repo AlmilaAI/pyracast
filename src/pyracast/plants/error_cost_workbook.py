@@ -177,7 +177,11 @@ def _open_cell(is_open: bool) -> CellValue:
 
 
 def _has_open(data: MonthErrorCost) -> bool:
-    return data.compared_imbalance_open or data.no_forecast_imbalance_open
+    return (
+        data.compared_plan_imbalance_open
+        or data.compared_forecast_imbalance_open
+        or data.no_forecast_imbalance_open
+    )
 
 
 def _day_columns(*, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
@@ -267,7 +271,13 @@ def _day_rows(
             _forecast_time(row, zone),
             text(_("Yes") if row.provisional_production else None),
             *(
-                (_open_cell(row.compared_imbalance_open or row.no_forecast_imbalance_open),)
+                (
+                    _open_cell(
+                        row.compared_plan_imbalance_open
+                        or row.compared_forecast_imbalance_open
+                        or row.no_forecast_imbalance_open
+                    ),
+                )
                 if _has_open(data)
                 else ()
             ),
@@ -370,7 +380,7 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
         rows.append(FactRow(_("Forecast note"), text(f"{summary} {explanation}")))
     forecast = cast(CostPair, data.compared_forecast)
     plan = data.compared_plan if show_plan else None
-    if data.compared_imbalance_open:
+    if data.compared_plan_imbalance_open or data.compared_forecast_imbalance_open:
         rows.append(FactRow(_("Imbalance"), _open_cell(True)))
     if plan is not None:
         rows.append(FactRow(_("Plan imbalance (TL)"), _tl(plan.imbalance_tl)))

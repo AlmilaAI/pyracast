@@ -14,6 +14,11 @@ import {
     type ErrorCostHour,
 } from "./error-cost-format";
 
+export function OpenTag() {
+    const t = useTranslations("ErrorCost");
+    return <small className="error-cost-open">{t("not_final_tag")}</small>;
+}
+
 function MoneyCell({
     value,
     locale,
@@ -298,17 +303,18 @@ export function ErrorCostDayView({
                             [
                                 t("by_plan"),
                                 showPlan ? day.compared_plan : null,
-                                day.compared_imbalance_open,
+                                day.compared_plan_imbalance_open,
                             ],
                             [
                                 t("by_forecast"),
                                 day.compared_forecast,
-                                day.compared_imbalance_open,
+                                day.compared_forecast_imbalance_open,
                             ],
                             [
                                 t("col_diff"),
                                 showPlan ? day.compared_difference : null,
-                                day.compared_imbalance_open,
+                                day.compared_plan_imbalance_open ||
+                                    day.compared_forecast_imbalance_open,
                             ],
                             [
                                 t("plan_only", {
@@ -323,20 +329,18 @@ export function ErrorCostDayView({
                             pair && (
                                 <div className="error-cost-row" key={label}>
                                     <dt>{label}</dt>
-                                    <dd>
-                                        <span className="error-cost-num">
-                                            {t("excluded_amounts", {
-                                                imbalance: formatWholeTl(
-                                                    wholeTl(pair.imbalance_tl),
-                                                    locale,
-                                                ),
-                                                kupst: formatWholeTl(
-                                                    wholeTl(pair.kupst_tl),
-                                                    locale,
-                                                ),
-                                            })}
-                                        </span>
-                                        {open && ` · ${t("not_final_tag")}`}
+                                    <dd className="error-cost-num">
+                                        {t("excluded_amounts", {
+                                            imbalance: formatWholeTl(
+                                                wholeTl(pair.imbalance_tl),
+                                                locale,
+                                            ),
+                                            kupst: formatWholeTl(
+                                                wholeTl(pair.kupst_tl),
+                                                locale,
+                                            ),
+                                        })}
+                                        {open && <OpenTag />}
                                     </dd>
                                 </div>
                             ),

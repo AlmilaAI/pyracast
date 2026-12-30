@@ -1959,7 +1959,8 @@ export interface components {
                 components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_plan:
                 components["schemas"]["ErrorCostPairOutput"] | null;
-            compared_imbalance_open: boolean;
+            compared_plan_imbalance_open: boolean;
+            compared_forecast_imbalance_open: boolean;
             no_forecast_imbalance_open: boolean;
             /** Format: date-time */
             forecast_slot_at: string | null;
@@ -2340,7 +2341,8 @@ export interface components {
             };
             billing_segments: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
-            compared_imbalance_open: boolean;
+            compared_plan_imbalance_open: boolean;
+            compared_forecast_imbalance_open: boolean;
             no_forecast_imbalance_open: boolean;
             any_rate_not_final: boolean;
             fault_surcharge_segments: components["schemas"]["FaultSurchargeSegmentOutput"][];

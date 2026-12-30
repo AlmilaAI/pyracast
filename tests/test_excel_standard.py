@@ -197,7 +197,8 @@ def _build_server_error_cost() -> bytes:
         not_calculated_by_reason={},
         billing_segments=(BillingSegment("self", None, date(2026, 11, 1), date(2026, 11, 30)),),
         has_fixed_support=True,
-        compared_imbalance_open=False,
+        compared_plan_imbalance_open=False,
+        compared_forecast_imbalance_open=False,
         no_forecast_imbalance_open=False,
         any_rate_not_final=False,
         fault_surcharge_segments=(

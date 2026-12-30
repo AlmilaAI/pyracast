@@ -171,7 +171,12 @@ class HourErrorCost:
     forecast_kupst_tl: Decimal | None
     provisional_production: bool
     settled_production: bool = False
-    imbalance_open: bool = False
+    plan_imbalance_open: bool = False
+    forecast_imbalance_open: bool = False
+
+    @property
+    def imbalance_open(self) -> bool:
+        return self.plan_imbalance_open or self.forecast_imbalance_open
     """The official texts leave an imbalance amount of the hour open."""
 
 
@@ -191,7 +196,8 @@ class DayErrorCost:
     provisional_production: bool
     hours: tuple[HourErrorCost, ...]
     all_settled_production: bool = False
-    compared_imbalance_open: bool = False
+    compared_plan_imbalance_open: bool = False
+    compared_forecast_imbalance_open: bool = False
     no_forecast_imbalance_open: bool = False
 
 
@@ -257,7 +263,8 @@ class MonthErrorCost:
     not_calculated_by_reason: Mapping[NotCalculatedReason, int]
     billing_segments: tuple[BillingSegment, ...]
     has_fixed_support: bool
-    compared_imbalance_open: bool
+    compared_plan_imbalance_open: bool
+    compared_forecast_imbalance_open: bool
     no_forecast_imbalance_open: bool
     any_rate_not_final: bool
     fault_surcharge_segments: tuple[FaultSurchargeSegment, ...]
@@ -491,11 +498,11 @@ def _classify_hour(
         forecast_kupst_tl=forecast_kupst,
         provisional_production=interval.provisional_production,
         settled_production=interval.settled_production,
-        imbalance_open=any(
-            imbalance_open(actual - expected, prices, imb_terms)
-            for expected, amount in ((plan, plan_imb), (forecast, forecast_imb))
-            if expected is not None and amount is not None
-        ),
+        plan_imbalance_open=plan is not None
+        and plan_imb is not None
+        and imbalance_open(actual - plan, prices, imb_terms),
+        forecast_imbalance_open=forecast is not None
+        and imbalance_open(actual - forecast, prices, imb_terms),
     )
 
 
@@ -538,7 +545,7 @@ def _build_day(
         )
 
     hours: list[HourErrorCost] = []
-    compared_open = no_forecast_open = False
+    plan_open = forecast_open = no_forecast_open = False
     reason_counts: Counter[NotCalculatedReason] = Counter()
     compared_hours = outage_hours = no_forecast_hours = not_calculated_hours = 0
     cmp_plan_imb = cmp_plan_kupst = ZERO
@@ -568,12 +575,13 @@ def _build_day(
             if row.plan_imbalance_tl is not None and row.plan_kupst_tl is not None:
                 nofc_plan_imb += row.plan_imbalance_tl
                 nofc_plan_kupst += row.plan_kupst_tl
-                no_forecast_open |= row.imbalance_open
+                no_forecast_open |= row.plan_imbalance_open
                 has_provisional |= row.provisional_production
                 all_settled &= row.settled_production
         else:
             compared_hours += 1
-            compared_open |= row.imbalance_open
+            plan_open |= row.plan_imbalance_open
+            forecast_open |= row.forecast_imbalance_open
             if row.plan_imbalance_tl is not None and row.plan_kupst_tl is not None:
                 cmp_plan_imb += row.plan_imbalance_tl
                 cmp_plan_kupst += row.plan_kupst_tl
@@ -609,7 +617,8 @@ def _build_day(
         provisional_production=has_provisional,
         hours=tuple(hours),
         all_settled_production=all_settled,
-        compared_imbalance_open=compared_open,
+        compared_plan_imbalance_open=plan_open,
+        compared_forecast_imbalance_open=forecast_open,
         no_forecast_imbalance_open=no_forecast_open and not standalone_2027,
     )
 
@@ -870,7 +879,10 @@ def month_error_cost(
         not_calculated_by_reason=not_calculated_by_reason,
         billing_segments=_billing_segments(regime_rows, span_days),
         has_fixed_support=_has_fixed_support(regime_rows, span_days),
-        compared_imbalance_open=any(day.compared_imbalance_open for day in built_days),
+        compared_plan_imbalance_open=any(day.compared_plan_imbalance_open for day in built_days),
+        compared_forecast_imbalance_open=any(
+            day.compared_forecast_imbalance_open for day in built_days
+        ),
         no_forecast_imbalance_open=any(day.no_forecast_imbalance_open for day in built_days),
         any_rate_not_final=any_rate_not_final,
         fault_surcharge_segments=_fault_surcharge_segments(rates_by_day, span_days),
@@ -950,7 +962,8 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
             for segment in result.billing_segments
         ],
         "has_fixed_support": result.has_fixed_support,
-        "compared_imbalance_open": result.compared_imbalance_open,
+        "compared_plan_imbalance_open": result.compared_plan_imbalance_open,
+        "compared_forecast_imbalance_open": result.compared_forecast_imbalance_open,
         "no_forecast_imbalance_open": result.no_forecast_imbalance_open,
         "any_rate_not_final": result.any_rate_not_final,
         "fault_surcharge_segments": [
@@ -992,7 +1005,8 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
                     day_row.compared_plan, day_row.compared_forecast, whole_tl
                 ),
                 "no_forecast_plan": _pair_payload(day_row.no_forecast_plan, whole_tl),
-                "compared_imbalance_open": day_row.compared_imbalance_open,
+                "compared_plan_imbalance_open": day_row.compared_plan_imbalance_open,
+                "compared_forecast_imbalance_open": day_row.compared_forecast_imbalance_open,
                 "no_forecast_imbalance_open": day_row.no_forecast_imbalance_open,
                 "forecast_slot_at": day_row.forecast_slot_at,
                 "forecast_calculated_afterwards": day_row.forecast_calculated_afterwards,

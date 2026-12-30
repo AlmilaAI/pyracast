@@ -9,7 +9,7 @@ import { Notice } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import { useShownDays } from "@/features/plant/shown-days";
 import { MissingCell } from "./comparison-scores";
-import { ErrorCostDayView } from "./error-cost-day";
+import { ErrorCostDayView, OpenTag } from "./error-cost-day";
 import { ErrorCostExport } from "./error-cost-export";
 import {
     dayNumber,
@@ -61,10 +61,12 @@ function CostSummaryCard({
     difference,
     locale,
     showPlan,
-    open,
+    planOpen,
+    forecastOpen,
 }: {
     title: string;
-    open?: boolean;
+    planOpen?: boolean;
+    forecastOpen?: boolean;
     plan: string | null;
     forecast: string;
     difference?: string | null;
@@ -75,13 +77,13 @@ function CostSummaryCard({
     return (
         <section className="comparison-score error-cost-card">
             <h3>{title}</h3>
-            {open && <p className="fine">{t("not_final_tag")}</p>}
             <dl className="error-cost-rows">
                 {showPlan && plan != null && (
                     <div className="error-cost-row">
                         <dt>{t("by_plan")}</dt>
                         <dd className="error-cost-num">
                             {formatWholeTl(wholeTl(plan), locale)}
+                            {planOpen && <OpenTag />}
                         </dd>
                     </div>
                 )}
@@ -89,6 +91,7 @@ function CostSummaryCard({
                     <dt>{t("by_forecast")}</dt>
                     <dd className="error-cost-num">
                         {formatWholeTl(wholeTl(forecast), locale)}
+                        {forecastOpen && <OpenTag />}
                     </dd>
                 </div>
                 {showPlan && plan != null && (
@@ -99,6 +102,7 @@ function CostSummaryCard({
                                 difference={difference}
                                 locale={locale}
                             />
+                            {(planOpen || forecastOpen) && <OpenTag />}
                         </dd>
                     </div>
                 )}
@@ -357,6 +361,12 @@ function DayList({
                     <span />
                 </div>
                 {visibleDays.map((day) => {
+                    const planOpen =
+                        metric === "imbalance" &&
+                        day.compared_plan_imbalance_open;
+                    const forecastOpen =
+                        metric === "imbalance" &&
+                        day.compared_forecast_imbalance_open;
                     const planStr = day.compared_plan
                         ? metricValue(day.compared_plan, metric)
                         : null;
@@ -387,13 +397,6 @@ function DayList({
                                         · {t("group_outage")}
                                     </small>
                                 )}
-                                {metric === "imbalance" &&
-                                    day.compared_imbalance_open && (
-                                        <small className="fine">
-                                            {" "}
-                                            · {t("not_final_tag")}
-                                        </small>
-                                    )}
                             </span>
                             {hasComparison ? (
                                 <>
@@ -410,6 +413,7 @@ function DayList({
                                             ) : (
                                                 <MissingCell />
                                             )}
+                                            {planOpen && <OpenTag />}
                                         </span>
                                     )}
                                     <span className="error-cost-num error-cost-day-val">
@@ -417,6 +421,7 @@ function DayList({
                                             {t("col_forecast")}
                                         </span>
                                         {formatWholeTl(wholeTl(fcStr), locale)}
+                                        {forecastOpen && <OpenTag />}
                                     </span>
                                     {showPlan && (
                                         <span className="error-cost-num error-cost-day-diff">
@@ -427,6 +432,9 @@ function DayList({
                                                 />
                                             ) : (
                                                 <MissingCell />
+                                            )}
+                                            {(planOpen || forecastOpen) && (
+                                                <OpenTag />
                                             )}
                                         </span>
                                     )}
@@ -463,8 +471,9 @@ function DayList({
                                             locale,
                                         )}
                                         {metric === "imbalance" &&
-                                            day.no_forecast_imbalance_open &&
-                                            ` · ${t("not_final_tag")}`}
+                                            day.no_forecast_imbalance_open && (
+                                                <OpenTag />
+                                            )}
                                     </>
                                 )}
                             </span>
@@ -521,8 +530,9 @@ function ExcludedHoursSection({
                         {showPlan && loaded.no_forecast_plan && (
                             <span className="error-cost-num">
                                 {formatPair(loaded.no_forecast_plan)}
-                                {loaded.no_forecast_imbalance_open &&
-                                    ` · ${t("not_final_tag")}`}
+                                {loaded.no_forecast_imbalance_open && (
+                                    <OpenTag />
+                                )}
                             </span>
                         )}
                     </li>
@@ -627,7 +637,10 @@ function ErrorCostMonthBody({
                             }
                             locale={locale}
                             showPlan={showPlan}
-                            open={loaded.compared_imbalance_open}
+                            planOpen={loaded.compared_plan_imbalance_open}
+                            forecastOpen={
+                                loaded.compared_forecast_imbalance_open
+                            }
                         />
                         <CostSummaryCard
                             title={t("kupst_title")}

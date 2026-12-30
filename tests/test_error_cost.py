@@ -753,7 +753,8 @@ def test_unpublished_january_prices_the_open_hour_and_keeps_the_price_gap(
     assert all(hour["reason"] == reason for hour in hours)
     assert body["plan_mode"] == "unpublished_2027"
     assert body["compared_hours"] == (len(hours) if forecast else 0)
-    assert body["compared_imbalance_open"] is forecast
+    assert body["compared_forecast_imbalance_open"] is forecast
+    assert body["compared_plan_imbalance_open"] is False
     if not forecast:
         assert body["compared_forecast"] is None
     else:
@@ -807,7 +808,7 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     assert res_2027.status_code == 200
     body_2027 = res_2027.json()
     assert body_2027["plan_mode"] == "unpublished_2027"
-    assert body_2027["compared_imbalance_open"] is False
+    assert body_2027["compared_forecast_imbalance_open"] is False
     assert body_2027["compared_plan"] is None
     assert body_2027["compared_forecast"] is not None
     assert body_2027["compared_difference"] is None

@@ -158,6 +158,7 @@ export function labels(language: Language) {
                   ? `En çok ${threshold - 1}`
                   : `${threshold - 1} or fewer`,
         open: tr ? "kesinleşmedi" : "not final",
+        openColumn: tr ? "Dengesizlik durumu" : "Imbalance status",
         loss: tr ? "Satıştan sapma" : "Deviation from sale",
         kupst: tr ? "Plandan sapma" : "Deviation from plan",
         combined: tr ? "Toplam" : "Total",

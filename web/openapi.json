@@ -12168,7 +12168,10 @@
                         ],
                         "nullable": true
                     },
-                    "compared_imbalance_open": {
+                    "compared_plan_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "compared_forecast_imbalance_open": {
                         "type": "boolean"
                     },
                     "no_forecast_imbalance_open": {
@@ -12195,9 +12198,10 @@
                 "required": [
                     "compared_difference",
                     "compared_forecast",
+                    "compared_forecast_imbalance_open",
                     "compared_hours",
-                    "compared_imbalance_open",
                     "compared_plan",
+                    "compared_plan_imbalance_open",
                     "date",
                     "forecast_calculated_afterwards",
                     "forecast_slot_at",
@@ -12746,7 +12750,10 @@
                     "has_fixed_support": {
                         "type": "boolean"
                     },
-                    "compared_imbalance_open": {
+                    "compared_plan_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "compared_forecast_imbalance_open": {
                         "type": "boolean"
                     },
                     "no_forecast_imbalance_open": {
@@ -12781,9 +12788,10 @@
                     "compared_days",
                     "compared_difference",
                     "compared_forecast",
+                    "compared_forecast_imbalance_open",
                     "compared_hours",
-                    "compared_imbalance_open",
                     "compared_plan",
+                    "compared_plan_imbalance_open",
                     "days",
                     "display_units",
                     "end_date",

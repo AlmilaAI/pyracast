@@ -689,13 +689,15 @@ test("distinct 2027 ceilings enforce separate limits, and a month holding an ope
             decimals: 2,
         },
     ]);
-    expect(sheet.rows[0]!.at(-1)).toBe("not final");
-    expect(sheet.rows[1]!.at(-1)).toBe("");
+    expect(sheet.header.slice(-2)).toEqual(["Missing", "Imbalance status"]);
+    expect(sheet.rows[0]!.slice(-2)).toEqual(["", "not final"]);
+    expect(sheet.rows[1]!.slice(-2)).toEqual(["", null]);
     const closed = calculate(
         { ...m, rows: Array<PriceRow>(744).fill(["4000", "4000", "deficit"]) },
         assumedPlant,
         new Map([[0, ["8", "8", "7"]]]),
     );
     expect(closed.summary.open).toBe(false);
+    expect(costSheet(closed, "en").header.at(-1)).toBe("Missing");
     expect(labels("en").status(closed)).toBe("Calculation rules final");
 });

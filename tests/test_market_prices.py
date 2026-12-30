@@ -1906,7 +1906,9 @@ def test_january_delivery_revisions_reach_the_cost_screen_and_numeric_sheet(
     assert rows[14]["reason"] == "price_out_of_range"
     assert rows[14]["ptf"] == "7500.01"
     assert body["compared_hours"] == len(hours) - 1
-    assert body["compared_imbalance_open"] is True
+    # A day total says it is open only for the side that holds an open hour.
+    opened = (body["compared_plan_imbalance_open"], body["compared_forecast_imbalance_open"])
+    assert opened == (True, False)
     limits = {row["code"]: row["decision_title"] for row in body["rates_used"]}
     assert limits["market.priceCeiling"].startswith("15201 ")
     assert limits["market.balancingPriceCeiling"] == limits["market.priceCeiling"]
