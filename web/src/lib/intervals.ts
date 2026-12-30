@@ -135,7 +135,11 @@ export function sumCompleteHour<T>(
         expectedDurationMs?: number;
     },
 ): { total: number | null; complete: boolean } {
-    const ordered = [...rows].sort((a, b) => startOf(a) - startOf(b));
+    const ordered =
+        rows.length > 1 &&
+        rows.some((row, i) => i > 0 && startOf(row) < startOf(rows[i - 1]!))
+            ? [...rows].sort((a, b) => startOf(a) - startOf(b))
+            : rows;
     let cursor = hourStartMs;
     const values: number[] = [];
     for (const row of ordered) {

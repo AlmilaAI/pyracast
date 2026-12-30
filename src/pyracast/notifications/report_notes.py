@@ -173,11 +173,12 @@ def unchecked_outages_line(report: ForecastReport) -> str:
 def stale_notice(report: ForecastReport) -> tuple[str, str]:
     if not report.stale:
         return "", ""
-    slot_at = next(
-        (day.slot_at for day in reversed(report.days) if day.slot_at is not None),
-        None,
+    slot_at = report.days[-1].slot_at
+    headline = (
+        _("Tomorrow\u2019s forecast could not be updated.")
+        if report.days[0].slot_at is not None and report.days[0].slot_at != slot_at
+        else _("The forecast could not be updated.")
     )
-    headline = _("The forecast could not be updated.")
     if slot_at is None:
         return headline, ""
     local = slot_at.astimezone(ZoneInfo(report.timezone))

@@ -614,6 +614,9 @@ def _write_document_sheet(
             wb, sheet, row_idx, name, spec.controls, widths, styles, used_names
         )
 
+    def write_note(row: int, text: str) -> None:
+        _write_doc_row(sheet, row, [(TextCell(text), full)], widths, styles, bg=DOC_NOTE_BG)
+
     for section in spec.sections:
         row_idx += 1
         _write_doc_row(
@@ -625,12 +628,15 @@ def _write_document_sheet(
             style=styles.doc_heading(),
         )
         row_idx += 1
+        if section.leading_note:
+            write_note(row_idx, section.leading_note)
+            row_idx += 1
         for block_idx, block in enumerate(section.blocks):
             row_idx = _write_document_block(
                 sheet, row_idx, block, block_idx, widths, styles, lookup=lookup
             )
         for note in section.notes:
-            _write_doc_row(sheet, row_idx, [(TextCell(note), full)], widths, styles, bg=DOC_NOTE_BG)
+            write_note(row_idx, note)
             row_idx += 1
 
     sheet.hide_gridlines(2)

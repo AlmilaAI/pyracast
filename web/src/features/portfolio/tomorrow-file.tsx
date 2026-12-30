@@ -1,83 +1,109 @@
-import { useLocale, useTranslations } from "next-intl";
-import { dayTotal } from "@/features/forecast/day-forecast";
-import type { Site, Tenant } from "@/lib/api";
-import { plantDay } from "@/lib/format/time";
+import { useTranslations } from "next-intl";
+import { Fragment, useRef } from "react";
+import type { Tenant } from "@/lib/api";
 import { ExportDownload } from "@/ui/export-download";
-import type { TomorrowReads } from "./tomorrow";
-import type { RunningSite } from "./tomorrow-sheet";
-import {
-    hasPreviousForecast,
-    isRecomputing,
-    tomorrowReadState,
-} from "./tomorrow-state";
-
-// A suspended plant still produces, so its column stays and says that no forecast covers it.
-const isRunning = (site: Site): site is RunningSite =>
-    site.plant !== null &&
-    (site.status === "approved" || site.status === "suspended");
+import { totalLimits, type TomorrowSnapshot } from "./tomorrow-state";
 
 export function TomorrowFile({
     tenant,
-    sites,
     tomorrow,
-    stalled,
+    reveal,
 }: {
     tenant: Pick<Tenant, "id" | "name">;
-    sites: readonly Site[];
-    tomorrow: TomorrowReads;
-    stalled: boolean;
+    tomorrow: TomorrowSnapshot;
+    reveal: (id: number) => void;
 }) {
     const t = useTranslations("Dashboard");
+    const lastJump = useRef<number | null>(null);
     const forecast = useTranslations("Forecast");
     const file = useTranslations("ExportFile.files");
-    const locale = useLocale();
-    const [first, ...others] = sites.filter(isRunning);
-    const reads = [...tomorrow.values()];
-    const waiting = reads.some(
-        (read) => tomorrowReadState(read, stalled) === "waiting",
-    );
-    const recomputing = reads.some((read) => isRecomputing(read, stalled));
-    const anyForecast = reads.some(
-        ({ data }) => data && dayTotal(data).kind !== "none",
-    );
-    if (!first || !others.length || (!waiting && !anyForecast)) return null;
-    const previous = reads.filter((read) =>
-        hasPreviousForecast(read, stalled),
+    const { plants, waiting, recomputing } = tomorrow;
+    if (plants.length < 2) return null;
+    const included = plants.filter(
+        ({ kind }) => kind === "total" || kind === "incomplete",
     ).length;
-    // Taken with the figures: a press just after midnight still saves the day the list shows.
-    const date = plantDay(first.timezone, 1);
+    const parts: { text: string; ids?: number[] }[] = [];
+    if (!waiting)
+        parts.push({
+            text: t("tomorrowScope", { included, total: plants.length }),
+        });
+    else if (plants.some(({ read }) => read?.retrying))
+        parts.push({ text: t("tomorrowReading") });
+    for (const reason of [
+        "previous",
+        "incomplete",
+        "none",
+        "unreadable",
+    ] as const) {
+        const ids = plants
+            .filter((item) =>
+                reason === "previous" ? item.previous : item.kind === reason,
+            )
+            .map(({ site }) => site.id);
+        if (ids.length)
+            parts.push({
+                text: t(`tomorrowExceptions.${reason}`, { count: ids.length }),
+                ids,
+            });
+    }
+    if (!waiting && included)
+        for (const limit of totalLimits(plants)) parts.push({ text: t(limit) });
+    const labels = {
+        notice: parts.map((part) => part.text).join(" · "),
+        file: file("all_plants"),
+        previous: t("tomorrowPrevious"),
+        provisional: t("tomorrowProvisional"),
+        incomplete: t("fileIncomplete"),
+        none: t("fileNone"),
+        unreadable: t("fileUnreadable"),
+    };
     return (
         <div className="portfolio-file">
-            <div className="button-group">
-                <ExportDownload
-                    label={t("tomorrowAllPlants")}
-                    pending={waiting}
-                    build={async () => {
-                        const { tomorrowSheet } =
-                            await import("./tomorrow-sheet");
-                        return tomorrowSheet(
-                            tenant,
-                            [first, ...others],
-                            tomorrow,
-                            {
-                                date,
-                                locale,
-                                file: file("all_plants"),
-                                provisional: t("tomorrowProvisional"),
-                                previous: t("tomorrowPrevious"),
-                                stalled,
-                            },
-                        );
-                    }}
-                />
-            </div>
+            {parts.length > 0 && (
+                <p className="fine">
+                    {parts.map(({ text, ids }, i) => (
+                        <Fragment key={text}>
+                            {i > 0 && " · "}
+                            {ids ? (
+                                <button
+                                    type="button"
+                                    className="tomorrow-jump"
+                                    onClick={() => {
+                                        const last = lastJump.current;
+                                        const index =
+                                            last === null
+                                                ? -1
+                                                : ids.indexOf(last);
+                                        const id =
+                                            ids[(index + 1) % ids.length]!;
+                                        lastJump.current = id;
+                                        reveal(id);
+                                    }}
+                                >
+                                    {text}
+                                </button>
+                            ) : (
+                                text
+                            )}
+                        </Fragment>
+                    ))}
+                </p>
+            )}
+            {(waiting || included > 0) && (
+                <div className="button-group">
+                    <ExportDownload
+                        label={t("tomorrowAllPlants")}
+                        pending={waiting}
+                        build={async () => {
+                            const { tomorrowSheet } =
+                                await import("./tomorrow-sheet");
+                            return tomorrowSheet(tenant, tomorrow, labels);
+                        }}
+                    />
+                </div>
+            )}
             {recomputing && (
                 <p className="fine">{forecast("downloadWaitsForUpdate")}</p>
-            )}
-            {!waiting && previous > 0 && (
-                <p className="fine">
-                    {t("tomorrowFileHasPrevious", { count: previous })}
-                </p>
             )}
         </div>
     );

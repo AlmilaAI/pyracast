@@ -39,13 +39,15 @@ rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
 - **Polling and rate budgets:** polls run only in a visible tab and no faster than data can
   change. The plant list reads tomorrow sequentially (`reads-in-turn.ts`) under each plant's
   own key, retrying only failed, updating or stale items to respect server concurrency and
-  per-user throttles.
+  per-user throttles. A manual retry uses the same single request slot and 20-read budget.
+  It cannot advance the beat or bypass a rate hold.
 - **Non-blocking readings:** forecast and outage views read meter-derived hints separately with
   a timeout; `readings_unavailable` means unknown, never absent.
 - **Write safety:** lost answers display as unconfirmed; retries with identical input reuse the
   idempotency key. Keep `opening.ts` small (it ships on every page). Lint enforces design
   tokens, downward imports and `leave-guard.ts`; format all dates/numbers via
   `web/src/lib/format`.
-- **Client tomorrow-sheet honesty:** leave any hour's sum blank when one plant lacks a figure,
-  span the same first/last hours as [forecast-email.md](forecast-email.md), and wait for
-  superseded figures or label both the column and total "previous forecast".
+- **Client tomorrow-sheet honesty:** take one snapshot before list filters. Wait for active
+  updates and mark previous figures on rows, columns and affected sums. Sum each known
+  measurement basis separately only for shared complete hours or identical complete days.
+  An unknown basis prevents all sums. See [Excel files](../EXCEL.md).

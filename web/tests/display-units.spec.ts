@@ -340,17 +340,16 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
-        const normalMaxHeight = await page.evaluate(() => {
-            const bars = Array.from(
-                document.querySelectorAll<HTMLElement>(".chart-column > div"),
-            );
-            return Math.max(
-                ...bars.map((bar) =>
-                    Number.parseFloat(bar.style.height || "0"),
+        const bars = page.locator(".chart-column > div");
+        const peakHeight = () =>
+            bars.evaluateAll((nodes) =>
+                Math.max(
+                    ...nodes.map((node) =>
+                        Number.parseFloat((node as HTMLElement).style.height),
+                    ),
                 ),
             );
-        });
-        expect(normalMaxHeight).toBeCloseTo(81.2, 1);
+        await expect.poll(peakHeight).toBeCloseTo(81.2, 1);
         await expect(page.locator(".chart-values > span")).toHaveText([
             "30",
             "20",
@@ -362,17 +361,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(tr ? "68,4\u00a0kWh" : "68.4\u00a0kWh"),
         ).toBeVisible();
-        const scenarioMaxHeight = await page.evaluate(() => {
-            const bars = Array.from(
-                document.querySelectorAll<HTMLElement>(".chart-column > div"),
-            );
-            return Math.max(
-                ...bars.map((bar) =>
-                    Number.parseFloat(bar.style.height || "0"),
-                ),
-            );
-        });
-        expect(scenarioMaxHeight).toBeCloseTo(81.2, 1);
+        await expect.poll(peakHeight).toBeCloseTo(81.2, 1);
     });
 }
 
