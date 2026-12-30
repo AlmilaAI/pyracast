@@ -10,20 +10,17 @@ from django.utils import translation
 from django.utils.formats import date_format, number_format
 
 from pyracast.outreach.figures import Origin, Period, Verdict
-from pyracast.outreach.pack_copy import KGUP_METHOD
+from pyracast.outreach.pack_copy import KGUP_METHOD, MODEL_FORECAST_METHOD
 
 _ORIGINS = {
     Origin.ISSUED: KGUP_METHOD,
-    Origin.RECALCULATED: (
-        "Tahminler bir gün önceki hava tahmini ve santralin bugünkü kayıtlarıyla "  # noqa: RUF001
-        "sonradan hesaplandı."  # noqa: RUF001
-    ),
+    Origin.RECALCULATED: MODEL_FORECAST_METHOD,
 }
 _PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan (ilk bildirim)."  # noqa: RUF001
 
 
 def forecast_label(origin: Origin) -> str:
-    return "KGÜP tahmini" if origin == Origin.ISSUED else "Sonradan hesaplanan tahmin"
+    return "KGÜP tahmini" if origin == Origin.ISSUED else "Model tahmini"
 
 
 class Block(TypedDict):

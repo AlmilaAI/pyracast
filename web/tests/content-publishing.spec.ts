@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
-import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFile } from "node:child_process";
 import {
     cpSync,
-    existsSync,
     mkdirSync,
     mkdtempSync,
     readdirSync,
@@ -23,105 +21,17 @@ import { MISSING_RULE_NOTICE } from "../src/lib/content/figures";
 import { writeContentBundle } from "../content-tools/package";
 import {
     contentVersionHeader,
-    defaultContentRoot,
     readBundle,
     readBundleVersion,
 } from "../src/lib/content/store";
-import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
-import { coverageRun } from "./support/server";
+import {
+    checkDay,
+    makeTempReleaseRoot,
+    turkishMethodArticles,
+    withLiveServer,
+} from "./support/live-server";
 import { gzipBytes } from "../testing/bundle-budget";
 import budget from "../bundle-budget.json";
-
-const repoContentDir = defaultContentRoot();
-const checkDay = "2026-12-27";
-
-function makeTempReleaseRoot(articles?: Record<string, string>): string {
-    const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-content-"));
-    const v1 = path.join(root, "releases", "v1");
-    cpSync(repoContentDir, v1, { recursive: true });
-    if (articles) {
-        const guides = path.join(v1, "TR", "tr");
-        rmSync(guides, { recursive: true });
-        mkdirSync(guides, { recursive: true });
-        for (const [slug, markdown] of Object.entries(articles)) {
-            writeFileSync(path.join(guides, slug + ".md"), markdown);
-        }
-    }
-    expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
-    symlinkSync("releases/v1", path.join(root, "current"));
-    return root;
-}
-
-async function withLiveServer(
-    root: string,
-    fn: (origin: string) => Promise<void>,
-) {
-    const snapshots = coverageRun() ? path.join(root, "coverage") : undefined;
-    const child = spawn(
-        process.execPath,
-        [
-            "node_modules/next/dist/bin/next",
-            "start",
-            "--hostname",
-            "127.0.0.1",
-            "--port",
-            "0",
-        ],
-        {
-            env: {
-                ...process.env,
-                PYRACAST_CONTENT_DIR: root,
-                PYRACAST_MARKET_RULES_DIR: existsSync(path.join(root, "rates"))
-                    ? path.join(root, "rates")
-                    : process.env.PYRACAST_MARKET_RULES_DIR,
-                NODE_ENV: "production",
-                ...(snapshots ? { NODE_V8_COVERAGE: snapshots } : {}),
-            },
-            stdio: ["ignore", "pipe", "pipe"],
-        },
-    );
-    let output = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-    });
-    const exited = once(child, "close");
-    let origin: string | undefined;
-    try {
-        await expect
-            .poll(
-                async () => {
-                    if (child.exitCode !== null) throw new Error(output);
-                    origin = output.match(
-                        /Local:\s+(http:\/\/127\.0\.0\.1:\d+)/,
-                    )?.[1];
-                    if (!origin) return false;
-                    try {
-                        return (await fetch(origin + "/identity/microsoft.svg"))
-                            .ok;
-                    } catch {
-                        return false;
-                    }
-                },
-                { timeout: 15_000 },
-            )
-            .toBe(true);
-        await fn(origin!);
-    } finally {
-        try {
-            child.kill("SIGTERM");
-            await exited;
-            if (snapshots && child.pid && origin)
-                await ingestServerSnapshot(
-                    runSnapshot(snapshots, { pid: child.pid, threadId: 0 }),
-                );
-        } finally {
-            rmSync(root, { recursive: true, force: true });
-        }
-    }
-}
 
 const secondGuide = `---
 title: "Dengesizlik & plan notu"
@@ -682,50 +592,12 @@ test("a content rollback cannot change a rate or hide a damaged register", async
     });
 });
 
-const turkishMethodGuide = `---
-title: "Güneş üretim tahminini nasıl ölçüyoruz?"
-heading: "Tahmin doğruluğunu"
-headingAccent: "nasıl ölçüyoruz?"
-description: "Yayımlanan sabah kesim puanı, otomatik Karşılaştırma seçimi ve sonradan hesaplanan günler."
-market: TR
-language: tr
-published: "2026-12-24"
-updated: "2026-12-26"
-checked: "2026-12-26"
-sources:
-  - deviationDecision
-topic:
-  id: "tahmin-dogrulugu"
-  title: "Tahmin doğruluğu ve yöntem"
-questions:
-  - question: "Güneş üretim tahminini nasıl ölçüyoruz?"
-    type: "Yöntem"
----
-
-Yayımlanan ve satış doğruluğunda her teslim günü için sabah kesim saatinde sabitlenen tek tahmini puanlarız.
-
-## Yayımlanan puan ve Karşılaştırma {% #gecmis-gunler %}
-
-Aynı sabahtan birden fazla uygun tahmin varsa ekran toplam mutlak hatası en düşük olanı seçebilir.
-
-{% source doc="deviationDecision" article="madde 2" /%}
-`;
-
 test("English methodology and Turkish guide pair reciprocally when served and degrade cleanly when absent, withdrawn (410), or cold (503)", async ({
     browser,
 }) => {
     const trMethodPath = "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/";
     const enMethodPath = "/how-we-measure-forecasts/";
-    const root = makeTempReleaseRoot({
-        "kupst-nedir": readFileSync(
-            path.join(repoContentDir, "TR/tr/kupst-nedir.md"),
-            "utf8",
-        ).replace(
-            "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
-            "",
-        ),
-        "gecmis-gunleri-nasil-hesapliyoruz": turkishMethodGuide,
-    });
+    const root = makeTempReleaseRoot(turkishMethodArticles());
 
     await withLiveServer(root, async (origin) => {
         // 1. Slash and legacy KÜPST 308 redirects keep query intact.
@@ -1020,16 +892,7 @@ test("English methodology and Turkish guide pair reciprocally when served and de
 
 test("readBundleVersion keeps an in-flight release snapshot across a current symlink swap and rejects path traversal", () => {
     const trMethodPath = "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/";
-    const root = makeTempReleaseRoot({
-        "kupst-nedir": readFileSync(
-            path.join(repoContentDir, "TR/tr/kupst-nedir.md"),
-            "utf8",
-        ).replace(
-            "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
-            "",
-        ),
-        "gecmis-gunleri-nasil-hesapliyoruz": turkishMethodGuide,
-    });
+    const root = makeTempReleaseRoot(turkishMethodArticles());
     const before = readBundle(root);
     expect(before.version).toBe("v1");
     expect(before.articles.some((a) => a.meta.path === trMethodPath)).toBe(
@@ -1073,16 +936,7 @@ test("readBundleVersion keeps an in-flight release snapshot across a current sym
 
 test("atomic current pointer swap keeps guide body and SiteShell navigation on the same release snapshot", async () => {
     const trMethodPath = "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/";
-    const root = makeTempReleaseRoot({
-        "kupst-nedir": readFileSync(
-            path.join(repoContentDir, "TR/tr/kupst-nedir.md"),
-            "utf8",
-        ).replace(
-            "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
-            "",
-        ),
-        "gecmis-gunleri-nasil-hesapliyoruz": turkishMethodGuide,
-    });
+    const root = makeTempReleaseRoot(turkishMethodArticles());
     const v2 = path.join(root, "releases", "v2");
     cpSync(path.join(root, "releases", "v1"), v2, { recursive: true });
     unlinkSync(path.join(v2, "TR/tr/gecmis-gunleri-nasil-hesapliyoruz.md"));
@@ -1124,7 +978,7 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
         // Straddle atomic v1 -> v2 (withdrawn) swaps across live requests.
         let saw200 = 0;
         let saw410 = 0;
-        for (let round = 0; round < 5; round++) {
+        for (let round = 0; round <= 5; round++) {
             atomicPoint("releases/v1", round * 2);
             const batch: Promise<{ status: number; body: string }>[] = [];
             for (let i = 0; i < 6; i++) {
@@ -1135,8 +989,9 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
                     })),
                 );
             }
-            // Yield briefly so in-flight requests enter proxy.ts under v1 before current flips to v2.
-            await new Promise((r) => setTimeout(r, 2 + round * 2));
+            // Keep every timed race and add one round with a confirmed response before the swap.
+            if (round === 5) await Promise.race(batch);
+            else await new Promise((r) => setTimeout(r, 2 + round * 2));
             atomicPoint("releases/v2", round * 2 + 1);
             for (let i = 0; i < 4; i++) {
                 batch.push(
@@ -1163,7 +1018,7 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
         // Straddle atomic v1 -> v3 (dropped without withdrawal) swaps across live requests.
         let sawDrop200 = 0;
         let sawDrop404 = 0;
-        for (let round = 0; round < 3; round++) {
+        for (let round = 0; round <= 3; round++) {
             atomicPoint("releases/v1", 100 + round * 2);
             const batch: Promise<{ status: number; body: string }>[] = [];
             for (let i = 0; i < 6; i++) {
@@ -1174,7 +1029,8 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
                     })),
                 );
             }
-            await new Promise((r) => setTimeout(r, 2 + round * 2));
+            if (round === 3) await Promise.race(batch);
+            else await new Promise((r) => setTimeout(r, 2 + round * 2));
             atomicPoint("releases/v3", 100 + round * 2 + 1);
             for (let i = 0; i < 4; i++) {
                 batch.push(
@@ -1199,5 +1055,88 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
         }
         expect(sawDrop200).toBeGreaterThan(0);
         expect(sawDrop404).toBeGreaterThan(0);
+    });
+});
+
+test("market months stay readable across atomic updates but never borrow another check", async () => {
+    const root = makeTempReleaseRoot();
+    const rates = path.join(root, "rates");
+    mkdirSync(rates);
+    cpSync(
+        path.join(process.env.PYRACAST_MARKET_RULES_DIR!, "TR.json"),
+        path.join(rates, "TR.json"),
+    );
+    const month = "2026-11";
+    const file = path.join(rates, "month-" + month + ".json");
+    const check = path.join(rates, "month-" + month + ".check");
+    const hash = (text: string) =>
+        createHash("sha256").update(text).digest("hex");
+    const write = (checked: string, price: string, length = 720) => {
+        const payload = {
+            version: 1,
+            month,
+            settled: false,
+            rows: Array(length).fill([price, "1000", "balanced"]),
+            checked,
+        };
+        const raw = JSON.stringify({
+            ...payload,
+            checksum: hash(JSON.stringify(payload)),
+        });
+        writeFileSync(file + ".next", raw);
+        renameSync(file + ".next", file);
+        return hash(raw);
+    };
+    await withLiveServer(root, async (origin) => {
+        const url = origin + "/market-month/" + month + "/";
+        const get = () => fetch(url);
+        expect((await fetch(url + "?day=1")).status).toBe(404);
+        expect((await fetch(origin + "/market-month/2024-12/")).status).toBe(
+            404,
+        );
+        const missing = await get();
+        expect(missing.status).toBe(503);
+        const served = Date.parse(missing.headers.get("date")!);
+        const now = new Date(served).toISOString();
+        const stale = new Date(served - 16 * 60000).toISOString();
+        const digest = write(stale, "0");
+        expect((await get()).status).toBe(503);
+        writeFileSync(check, JSON.stringify({ digest, checked: now }));
+        const first = await get();
+        expect(first.headers.get("cache-control")).toContain("no-store");
+        expect((await first.json()).rows[0]).toEqual(["0", "1000", "balanced"]);
+        write(stale, "1");
+        expect((await get()).status).toBe(503);
+        write(now, "1");
+        expect((await (await get()).json()).rows[0]).toEqual([
+            "1",
+            "1000",
+            "balanced",
+        ]);
+        unlinkSync(check);
+        expect((await get()).status).toBe(200);
+        write(now, "1", 719);
+        expect((await get()).status).toBe(503);
+        write(now, "1");
+        writeFileSync(file, readFileSync(file, "utf8").replace('"1"', '"2"'));
+        expect((await get()).status).toBe(503);
+
+        // First-HTML SSR renders the labelled example and sliders within the HTML gzip budget
+        write(now, "1000");
+        for (const [route, heading, example] of [
+            ["/tr/hesapla/sapma-maliyeti/", "Bir ayın sapması", "Örnek toplam"],
+            ["/deviation-cost/", "A month of deviations", "Example total"],
+        ] as const) {
+            const page = await fetch(origin + route);
+            expect(page.status).toBe(200);
+            const html = await page.text();
+            expect(html).toContain(heading);
+            expect(html).toContain(example);
+            expect(html).toContain('type="range"');
+            expect(html).not.toContain("Dönem");
+            expect(gzipBytes(Buffer.from(html))).toBeLessThanOrEqual(
+                budget.instruments.htmlGzip,
+            );
+        }
     });
 });

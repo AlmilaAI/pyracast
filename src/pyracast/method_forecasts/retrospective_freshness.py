@@ -23,6 +23,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants import present_version
 from pyracast.plants.capacity import history_start
+from pyracast.plants.issued_forecasts import days_shown_live
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -33,11 +34,10 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
-from pyracast.plants.present_version import holding, reserve
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 from .assemble import canonical_json
-from .gate import slot_day
+from .gate import horizons, slot_day
 from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 from .part_out import WHOLE_PLANT
@@ -51,7 +51,10 @@ class Slot:
 
 class SlotState(StrEnum):
     ABSENT = "absent"
+    # Readers show what was issued live for the day.
     HELD_LIVE = "held_live"
+    # A live forecast that readers cannot show keeps the slot, and a slot stores one row a day.
+    TAKEN = "taken"
     CURRENT = "current"
     STALE = "stale"
     OTHER_VERSION = "other_version"
@@ -69,14 +72,21 @@ class SlotAssessment:
     # When a person last corrected production or the meter point, whatever else is stale.
     corrected_at: datetime | None = None
     source_version: str = ""
-    # The day has only a reserve, which goes once the day is over.
-    reserve: bool = False
-    # Rows of another version stand on the day, shown or not.
+    # Calculations of another version stand on the day, shown or not.
     has_other_rows: bool = False
+    # Why the live forecast of a taken slot cannot be shown.
+    refusal: str = ""
 
     @property
     def stands(self) -> bool:
         return self.state in (SlotState.HELD_LIVE, SlotState.CURRENT)
+
+    @property
+    def ending(self) -> tuple[UnitOutcome, str] | None:
+        """How the slot ends where nothing is calculated for it."""
+        if self.state == SlotState.TAKEN:
+            return UnitOutcome.NOT_COMPUTED, self.refusal
+        return (UnitOutcome.ALREADY_THERE, "") if self.stands else None
 
     @property
     def by_an_earlier_method(self) -> bool:
@@ -85,8 +95,13 @@ class SlotAssessment:
         )
 
     @property
-    def saved(self) -> bool:
-        return self.stands and not self.has_other_rows
+    def settled(self) -> bool:
+        return self.ending is not None and not self.has_other_rows
+
+    @property
+    def only_to_clear(self) -> bool:
+        """Nothing is calculated, but the day must not end with these rows left."""
+        return self.ending is not None and self.has_other_rows
 
 
 def _instant(value: object) -> datetime | None:
@@ -113,8 +128,6 @@ class _Stored:
     false_zeros: Any
     measurement_basis: str
     version: str
-    reserve: bool
-    calculated: bool
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -146,19 +159,36 @@ class _Stored:
 
 @dataclass(frozen=True, slots=True)
 class _Days:
-    held: frozenset[date]
-    # What a new forecast of the slot would replace: its estimate, else what the day still shows of
-    # another version or as a reserve.
+    # Where a forecast of each slot asked for is or would be stored.
+    places: tuple[Slot, ...]
+    shown_live: frozenset[date]
+    # The slots that a live forecast keeps, and its status.
+    taken: dict[Slot, str]
+    # What a new forecast of the place would replace: its estimate, else one of another version.
     sources: dict[Slot, _Stored]
     with_other_rows: frozenset[date]
 
+    def without_source(self, slot: Slot) -> SlotAssessment:
+        if slot.target_date in self.shown_live:
+            return SlotAssessment(slot, SlotState.HELD_LIVE)
+        if (status := self.taken.get(slot)) is None:
+            return SlotAssessment(slot, SlotState.ABSENT)
+        # One that was issued is not shown because the plant's records moved on.
+        issued = status == MethodIssueStatus.ISSUED
+        refusal = RetrospectiveRefusalReason.SUPERSEDED_INPUTS if issued else status
+        return SlotAssessment(slot, SlotState.TAKEN, refusal=refusal)
 
-def _stored_rows(
-    visible: QuerySet[MethodIssue], held: Collection[date]
-) -> QuerySet[MethodIssue, tuple[Any, ...]]:
+
+def _taken(rows: QuerySet[MethodIssue], slots: Sequence[Slot]) -> dict[Slot, str]:
+    live = rows.filter(
+        origin=MethodIssueOrigin.LIVE, slot_at__in={slot.slot_at for slot in slots}
+    ).values_list("target_date", "slot_at", "status")
+    return {Slot(day, at): status for day, at, status in live}
+
+
+def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, ...]]:
     return (
-        visible.filter(status=MethodIssueStatus.ISSUED)
-        .exclude(target_date__in=held)
+        rows.filter(origin=MethodIssueOrigin.RETROSPECTIVE)
         .annotate(
             pinned=Q(inputs__has_any_keys=["incident_revision_ids", "facts_sha256"]),
             as_of=KeyTransform("as_of", "inputs"),
@@ -166,10 +196,9 @@ def _stored_rows(
             meter_cutoff=KeyTransform("meter_known_by", "inputs"),
             incidents=KeyTransform("incident_revision_ids", "inputs"),
             zeros=KeyTransform("false_zeros", "inputs"),
-            stands_in=reserve(),
-            calculated=Q(origin=MethodIssueOrigin.RETROSPECTIVE),
         )
-        .order_by("calculated", "slot_at", "pk")
+        # The last of a day is the one readers show, unless one has the present morning's slot.
+        .order_by("issued_at", "slot_at", "pk")
         .values_list(
             "target_date",
             "slot_at",
@@ -185,33 +214,39 @@ def _stored_rows(
             "zeros",
             "configuration__measurement_basis",
             "version",
-            "stands_in",
-            "calculated",
         )
     )
 
 
-def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
-    rows = MethodIssue.objects.filter(
-        plant=plant, target_date__in={slot.target_date for slot in slots}
-    )
-    visible = rows.customer_visible()
-    held = frozenset(holding(visible).values_list("target_date", flat=True))
+def _stored(plant: Plant, slots: Sequence[Slot], now: datetime) -> _Days:
+    days = {slot.target_date for slot in slots}
+    rows = MethodIssue.objects.filter(plant=plant, target_date__in=days)
+    shown_live = days_shown_live(plant.pk, days, now)
+    taken = _taken(rows, slots)
     estimates: dict[Slot, _Stored] = {}
-    renewable: dict[date, _Stored] = {}
-    for day, at, *pins in _stored_rows(visible, held):
-        row = _Stored(*pins)
-        if row.calculated:
-            estimates[Slot(day, at)] = row
-        if row.reserve or row.version != present_version.PRESENT_VERSION:
-            renewable[day] = row
+    outdated: dict[date, _Stored] = {}
+    newest: dict[date, Slot] = {}
+    for day, at, *pins in _estimates(rows.filter(target_date__in=days - shown_live)):
+        row = estimates[Slot(day, at)] = _Stored(*pins)
+        # One from two mornings before cannot be made again at its own slot.
+        if horizons(at, plant.region.timezone)[0] == day:
+            newest[day] = Slot(day, at)
+        if row.version != present_version.PRESENT_VERSION:
+            outdated[day] = row
+    # Beside a live forecast that keeps the slot, an estimate of the day is renewed where it is.
+    places = tuple(newest.get(slot.target_date, slot) if slot in taken else slot for slot in slots)
     sources = {
         slot: source
-        for slot in slots
-        if (source := estimates.get(slot) or renewable.get(slot.target_date)) is not None
+        for slot in places
+        if slot not in taken
+        and (source := estimates.get(slot) or outdated.get(slot.target_date)) is not None
     }
-    others = rows.filter(present_version.of_another_version()).values_list("target_date", flat=True)
-    return _Days(held, sources, frozenset(others))
+    others = (
+        rows.replaceable()
+        .filter(present_version.of_another_version())
+        .values_list("target_date", flat=True)
+    )
+    return _Days(places, shown_live, taken, sources, frozenset(others))
 
 
 def _partial_loss_days(
@@ -307,27 +342,21 @@ def classify_slots(
     slots: Sequence[Slot],
     now: datetime,
 ) -> tuple[SlotAssessment, ...]:
-    days = _stored(plant, slots)
+    days = _stored(plant, slots, now)
     assessed = _classify_sources(plant, facts, capacity, days.sources, now) if days.sources else {}
     return tuple(
         replace(
-            assessed.get(
-                slot,
-                SlotAssessment(
-                    slot,
-                    SlotState.HELD_LIVE if slot.target_date in days.held else SlotState.ABSENT,
-                ),
-            ),
+            assessed.get(slot) or days.without_source(slot),
             has_other_rows=slot.target_date in days.with_other_rows,
         )
-        for slot in slots
+        for slot in days.places
     )
 
 
 def _source_state(row: _Stored, *, up_to_date: bool) -> SlotState:
-    if row.calculated and not up_to_date:
+    if not up_to_date:
         return SlotState.STALE
-    if row.reserve or row.version != present_version.PRESENT_VERSION:
+    if row.version != present_version.PRESENT_VERSION:
         return SlotState.OTHER_VERSION
     return SlotState.CURRENT
 
@@ -366,14 +395,9 @@ def _classify_sources(
     corrections = _corrections(plant, stored, start, now)
     bounds = {day: local_day_bounds(day, zone) for day in {slot.target_date for slot in stored}}
     partial_days = _partial_loss_days(intervals, bounds)
-    # Read `stages ? 'whole_plant'` only for calculated issues whose target day hits a partial loss.
+    # Read `stages ? 'whole_plant'` only for estimates whose target day hits a partial loss.
     whole_plant_ids = _whole_plant_issue_ids(
-        plant.pk,
-        {
-            row.pk
-            for slot, row in stored.items()
-            if row.calculated and slot.target_date in partial_days
-        },
+        plant.pk, {row.pk for slot, row in stored.items() if slot.target_date in partial_days}
     )
     results = {}
     for slot, row in stored.items():
@@ -415,7 +439,6 @@ def _classify_sources(
             current,
             corrected_at,
             source_version=row.version,
-            reserve=row.reserve,
         )
     return results
 
@@ -430,9 +453,10 @@ def replacement_stop(
     unit: RetrospectiveUnit,
     assessment: SlotAssessment | None,
 ) -> tuple[UnitOutcome, str] | None:
-    if assessment is not None:
-        if assessment.stands:
-            return UnitOutcome.ALREADY_THERE, ""
+    # A live forecast that took the slot since moves the day's work to the slot of its estimate.
+    if assessment is not None and assessment.slot == Slot(unit.target_date, unit.slot_at):
+        if assessment.ending is not None:
+            return assessment.ending
         if (
             assessment.state == SlotState.INVALID_EVIDENCE
             and assessment.source_issue_id == unit.replaces_issue_id

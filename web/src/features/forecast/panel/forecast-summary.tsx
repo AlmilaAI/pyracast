@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useId, useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -18,7 +18,9 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { PastDayComparison } from "../past-day-comparison";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
-import { needsLongerFile, planColumn } from "../day-forecast";
+import type { useReturnHourTrial } from "./use-return-hour-trial";
+import { PlanCopy, PlanBlock } from "./plan-copy";
+import { needsLongerFile, type PlanColumn } from "../day-forecast";
 import "./day-outages.module.css";
 import { DayFigureNotice, DayTotals } from "./day-total";
 
@@ -69,44 +71,39 @@ function ForecastExport({
     forecast,
     result,
     disabled,
-    onRefresh,
+    figureKey,
     onConflict,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     disabled: boolean;
-    onRefresh?: () => void;
-    onConflict?: () => void;
+    figureKey: string;
+    onConflict: () => boolean;
 }) {
     const t = useTranslations("Forecast");
     const dl = useTranslations("ExportDownload");
     const locale = useLocale();
     const plant = useExportPlant();
-    const scopeKey = `${forecast.plant_id ?? plant.id}|${forecast.date}`;
-    const stampKey = `${scopeKey}|${forecast.figure_stamp ?? ""}`;
     const [status, setStatus] = useState<{
-        scopeKey: string;
-        stampKey: string;
-        kind: "idle" | "preparing" | "changed" | "failed";
-    }>({ scopeKey, stampKey, kind: "idle" });
+        figureKey: string;
+        stamp: Forecast["figure_stamp"];
+        kind: "preparing" | "changed" | "failed";
+    } | null>(null);
     const state =
-        status.scopeKey !== scopeKey ||
-        (status.kind !== "changed" && status.stampKey !== stampKey)
-            ? "idle"
-            : status.kind;
-    const currentKey = useRef(stampKey);
-    useEffect(() => {
-        currentKey.current = stampKey;
-    }, [stampKey]);
-    const runningKey = useRef<string | null>(null);
+        status?.kind === "changed"
+            ? forecast.figure_stamp && forecast.figure_stamp !== status.stamp
+                ? "changed"
+                : null
+            : status?.figureKey === figureKey
+              ? status.kind
+              : null;
+    const running = useRef<string | null>(null);
 
     async function download() {
-        if (disabled || runningKey.current === stampKey) return;
-        const requestKey = stampKey;
-        const mark = (kind: "idle" | "preparing" | "changed" | "failed") =>
-            setStatus({ scopeKey, stampKey: requestKey, kind });
-        runningKey.current = requestKey;
-        mark("preparing");
+        if (disabled || running.current === figureKey) return;
+        const request = { figureKey, stamp: forecast.figure_stamp };
+        running.current = figureKey;
+        setStatus({ ...request, kind: "preparing" });
         try {
             const url = apiUrl(forecastExportPath, {
                 path: {
@@ -126,18 +123,18 @@ function ForecastExport({
                 shownUpdateTime(forecast) ?? shownForecastTime(forecast),
             );
             await downloadServerWorkbook(url, locale, fallback);
-            if (currentKey.current === requestKey) mark("idle");
+            if (running.current === figureKey) setStatus(null);
         } catch (error) {
-            if (currentKey.current !== requestKey) return;
+            if (running.current !== figureKey) return;
             if (error instanceof ApiError && error.status === 409) {
-                mark("changed");
-                onConflict?.();
-                onRefresh?.();
+                setStatus(
+                    onConflict() ? { ...request, kind: "changed" } : null,
+                );
             } else {
-                mark("failed");
+                setStatus({ ...request, kind: "failed" });
             }
         } finally {
-            if (runningKey.current === requestKey) runningKey.current = null;
+            if (running.current === figureKey) running.current = null;
         }
     }
 
@@ -151,7 +148,7 @@ function ForecastExport({
             >
                 {dl("download")}
             </button>
-            {(state === "failed" || state === "changed") && (
+            {!disabled && (state === "failed" || state === "changed") && (
                 <p role="alert">{dl(state)}</p>
             )}
         </>
@@ -193,11 +190,6 @@ export function ForecastHeading({
     );
 }
 
-type ActiveTrialSummary = {
-    planText: string | null;
-    choiceSummary: string;
-};
-
 export function ForecastSummary({
     forecast,
     retrying = false,
@@ -206,11 +198,14 @@ export function ForecastSummary({
     productionFromFiles = false,
     result,
     otherName,
-    trial = null,
-    trialPending = false,
+    plan,
+    trial,
+    trialState,
+    loadingId,
+    formatTime,
+    canJump,
     pastDay,
     onRefresh,
-    onTrialConflict,
 }: {
     forecast: Forecast;
     retrying?: boolean;
@@ -219,11 +214,14 @@ export function ForecastSummary({
     productionFromFiles?: boolean;
     result: ForecastResult;
     otherName: string | null;
-    trial?: ActiveTrialSummary | null;
-    trialPending?: boolean;
+    plan: PlanColumn;
+    trial: string | null;
+    trialState: ReturnType<typeof useReturnHourTrial>;
+    loadingId: string;
+    formatTime: (value: string) => string;
+    canJump: boolean;
     pastDay?: PastDayComparison;
     onRefresh?: () => void;
-    onTrialConflict?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
@@ -242,19 +240,7 @@ export function ForecastSummary({
     const isPast = forecast.date < today;
     const showCopyPlan =
         forecast.date > today && plant.displayUnits.regime !== "unlicensed";
-    const plan = showCopyPlan
-        ? trial
-            ? trial.planText
-            : planColumn(forecast, plant.displayUnits, locale)
-        : null;
-    const copyKey = `${forecast.plant_id}|${forecast.date}|${forecast.figure_stamp ?? ""}|${locale}|${trial ? `trial:${trial.choiceSummary}` : "forecast"}|${plan ?? ""}`;
-    const [copyFeedback, setCopyFeedback] = useState<{
-        key: string;
-        kind: "copied" | "missing" | "failed";
-        at: number;
-    } | null>(null);
-    const feedback = copyFeedback?.key === copyKey ? copyFeedback : null;
-
+    const reasonId = useId();
     const offline = useOffline();
     const {
         version,
@@ -294,22 +280,31 @@ export function ForecastSummary({
     }
     const previousWhen = previousAt ? formatWhen(previousAt) : null;
 
-    async function copyPlan() {
-        if (exportsWaiting || trialPending) return;
-        const mark = (kind: "copied" | "missing" | "failed") =>
-            setCopyFeedback((p) => ({
-                key: copyKey,
-                kind,
-                at: (p?.at ?? 0) + 1,
-            }));
-        if (plan === null) return mark("missing");
-        try {
-            await navigator.clipboard.writeText(plan);
-            mark("copied");
-        } catch {
-            mark("failed");
-        }
-    }
+    const {
+        figureKey,
+        rejected,
+        retired,
+        failed: trialUnavailable,
+        pending: trialPending,
+    } = trialState;
+    const choices = trialState.open ? trialState.choices : null;
+    const column: PlanColumn =
+        trialUnavailable || trialPending ? { kind: "unavailable" } : plan;
+    const copyKey = JSON.stringify([
+        figureKey,
+        rejected,
+        forecast.issue?.slot_at,
+        forecast.freshness,
+        forecast.forecast_update?.state,
+        locale,
+        choices,
+        trial,
+        trialPending,
+        trialUnavailable,
+        retired,
+        exportsWaiting,
+        column,
+    ]);
     const { totals, labelled, notice } = summaryTotals({
         figure,
         label: t(otherName ? "forecast" : "estimated_energy"),
@@ -325,71 +320,16 @@ export function ForecastSummary({
     );
     return (
         <>
-            <ForecastHeading
-                date={forecast.date}
-                actions={
-                    <div className="button-group">
-                        {showCopyPlan && (
-                            <button
-                                key={copyKey}
-                                type="button"
-                                className="button secondary"
-                                disabled={exportsWaiting || trialPending}
-                                onClick={() => void copyPlan()}
-                            >
-                                {t(
-                                    trial || trialPending
-                                        ? "copyTrialPlan"
-                                        : "copyPlan",
-                                )}
-                            </button>
-                        )}
-                        <ForecastExport
-                            forecast={forecast}
-                            result={result}
-                            disabled={exportsWaiting}
-                            onRefresh={onRefresh}
-                            onConflict={onTrialConflict}
-                        />
-                    </div>
-                }
-            />
-            {feedback &&
-                (feedback.kind === "copied" ? (
-                    <Notice>
-                        {trial
-                            ? t("trialPlanCopied", {
-                                  day: format.day(forecast.date),
-                                  choice: trial.choiceSummary,
-                              })
-                            : t("planCopied", {
-                                  day: format.day(forecast.date),
-                              })}
-                    </Notice>
-                ) : (
-                    <Notice key={feedback.at} error focus>
-                        {t(
-                            feedback.kind === "missing"
-                                ? "copyPlanMissing"
-                                : "copyPlanFailed",
-                        )}
-                    </Notice>
-                ))}
-            <DayTotals totals={totals} labelled={labelled}>
-                {dataLine && <span className="fine">{dataLine}</span>}
-                {time.kind === "updated" && (
-                    <Tag tone="success">
-                        {t("updatedAt", { when: formatWhen(time.at) })}
-                    </Tag>
-                )}
-                {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
-                {!version.updating && refreshState === "calculating" && (
-                    <Tag tone="neutral">{t("refreshCalculating")}</Tag>
-                )}
-                {refreshState === "failed" && (
-                    <span className="fine">{t("refreshFailed")}</span>
-                )}
-            </DayTotals>
+            {forecast.freshness === "stale" && (
+                <Notice warning>{freshness("stale")}</Notice>
+            )}
+            {time.kind === "warning" && (
+                <Notice warning>
+                    {t(time.retrying ? "updateRetrying" : "updateFailed", {
+                        when: formatWhen(time.at),
+                    })}
+                </Notice>
+            )}
             {awaitingRefresh || (waitingForUpdate && !late) ? (
                 <Notice>
                     {t(
@@ -429,6 +369,83 @@ export function ForecastSummary({
                     </Notice>
                 )
             )}
+            <ForecastHeading
+                date={forecast.date}
+                actions={
+                    <div className="button-group">
+                        {showCopyPlan && (
+                            <PlanCopy
+                                key={copyKey}
+                                plan={column}
+                                held={
+                                    rejected || exportsWaiting || trialPending
+                                }
+                                trial={choices !== null}
+                                choice={trial}
+                                date={forecast.date}
+                                description={
+                                    trialPending
+                                        ? loadingId
+                                        : !rejected && column.kind === "ready"
+                                          ? undefined
+                                          : reasonId
+                                }
+                            />
+                        )}
+                        <ForecastExport
+                            forecast={forecast}
+                            result={result}
+                            key={trialState.selectionKey}
+                            figureKey={figureKey}
+                            disabled={rejected || exportsWaiting}
+                            onConflict={trialState.rejectFigure}
+                        />
+                    </div>
+                }
+            />
+            {retired && (
+                <p
+                    id={rejected ? reasonId : undefined}
+                    className="fine"
+                    role="alert"
+                >
+                    {t(rejected ? "figureChanged" : "trialUnavailable")}{" "}
+                    {rejected && showCopyPlan && t("priorPlan")}{" "}
+                    {onRefresh && (
+                        <button
+                            type="button"
+                            className="text-button"
+                            disabled={refreshing}
+                            onClick={onRefresh}
+                        >
+                            {t("trialRefresh")}
+                        </button>
+                    )}
+                </p>
+            )}
+            {showCopyPlan && !rejected && !trialPending && (
+                <PlanBlock
+                    id={reasonId}
+                    plan={column}
+                    time={formatTime}
+                    canJump={canJump}
+                />
+            )}
+            <DayTotals totals={totals} labelled={labelled}>
+                {dataLine && <span className="fine">{dataLine}</span>}
+                {time.kind === "updated" && (
+                    <Tag tone="success">
+                        {t("updatedAt", { when: formatWhen(time.at) })}
+                    </Tag>
+                )}
+                {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {!version.updating && refreshState === "calculating" && (
+                    <Tag tone="neutral">{t("refreshCalculating")}</Tag>
+                )}
+                {refreshState === "failed" && (
+                    <span className="fine">{t("refreshFailed")}</span>
+                )}
+            </DayTotals>
             {dayOutages.length > 0 && (
                 <DayOutages
                     outages={dayOutages}
@@ -448,9 +465,6 @@ export function ForecastSummary({
                 <p className="fine">
                     {t("stationsBack", { count: state.stations_back })}
                 </p>
-            )}
-            {forecast.freshness === "stale" && (
-                <Notice warning>{freshness("stale")}</Notice>
             )}
             {forecast.readings_unavailable ? (
                 <Notice>{t("readingsUnavailable")}</Notice>
@@ -481,13 +495,6 @@ export function ForecastSummary({
                 comingDay={forecast.date === plantDay(plant.timezone, 1)}
                 needsLongerFile={needsLongerFile(forecast)}
             />
-            {time.kind === "warning" && (
-                <Notice warning>
-                    {t(time.retrying ? "updateRetrying" : "updateFailed", {
-                        when: formatWhen(time.at),
-                    })}
-                </Notice>
-            )}
             {(unknown || scenario?.status === "unknown_impact") && (
                 <Notice>
                     {t("unknownImpact")}

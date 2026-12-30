@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { trialPaths } from "@/lib/trial-metadata";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import { kupstPath } from "@/lib/content/paths";
@@ -13,8 +14,7 @@ import { plantFinderCopy } from "./plant-finder-copy";
 import { operatorDetails } from "./legal-copy";
 import { SiteShell } from "./site-shell";
 import { ComparisonExample } from "./comparison-example";
-import { pricedDay } from "./hour-cost";
-import { PriceExample } from "./price-example";
+import { HomeStory } from "./home-story/home-story";
 import { MarketDay } from "./market-day";
 import { Opening } from "./opening";
 import countries from "./countries.json";
@@ -576,19 +576,6 @@ async function DecisionStrip({ language }: { language: PublicLanguage }) {
     );
 }
 
-async function HourCost() {
-    const bundle = await tryRequestBundle();
-    const day = pricedDay(bundle?.ruleData.rules ?? {});
-    const hasGuide = bundle?.articles.some(
-        ({ meta }) => meta.path === kupstPath,
-    );
-    return (
-        day && (
-            <PriceExample day={day} href={hasGuide ? kupstPath : undefined} />
-        )
-    );
-}
-
 export async function HomePage({ language }: { language: PublicLanguage }) {
     const copy = homeCopy[language];
     const tr = language === "tr";
@@ -646,6 +633,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         )
                     }
                 >
+                    <HomeStory language={language} />
                     <section id="comparison" className={styles.proof}>
                         <div className={styles.pHead}>
                             <h2>{copy.comparison}</h2>
@@ -657,9 +645,12 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                 {copy.proofRequestLink}{" "}
                                 <span aria-hidden="true">→</span>
                             </a>
+                            <a href={trialPaths[language]}>
+                                {copy.trialLink}{" "}
+                                <span aria-hidden="true">→</span>
+                            </a>
                         </p>
                     </section>
-                    {tr && <HourCost />}
                     <MarketDay
                         tr={tr}
                         steps={copy.steps}
@@ -676,6 +667,21 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                         <p>{text}</p>
                                     </article>
                                 ))}
+                            </div>
+                            <div className={styles.deliveryBlock}>
+                                <h3>{copy.deliveryTitle}</h3>
+                                <table className={styles.deliveryTable}>
+                                    <tbody>
+                                        {copy.delivery.map(
+                                            ([label, detail]) => (
+                                                <tr key={label}>
+                                                    <th scope="row">{label}</th>
+                                                    <td>{detail}</td>
+                                                </tr>
+                                            ),
+                                        )}
+                                    </tbody>
+                                </table>
                             </div>
                             <p className={styles.offer}>{copy.offer}</p>
                             <p className={styles.portfolioContact}>

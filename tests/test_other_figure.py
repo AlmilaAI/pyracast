@@ -2084,7 +2084,12 @@ def test_station_out_at_night_keeps_the_forecast_and_tomorrows_mail(
     morning.sent()
     message = mail.outbox[0]
     assert "100.00 MWh" in message.body
-    assert attached_sheet(message)["C7"].value == 100
+    sheet = attached_sheet(message)
+    assert sheet["A6"].value == (
+        "The forecast could not be updated. Last update: 10 Nov 2026, 08:00"
+    )
+    assert sheet["C7"].value == "Forecast (MWh)"
+    assert sheet["C8"].value == 100
 
 
 @pytest.mark.django_db(transaction=True)

@@ -90,10 +90,14 @@ export async function OutageRipplePage() {
                             zorunlu kaybı TEİAŞ&apos;a da bildirin.
                         </li>
                         <li>
-                            <strong>Lisanssız santral:</strong> İlk on yılda
-                            satışı görevli tedarik şirketi yapar; arızayı ona
-                            bildirin. İletime bağlıysanız yarının üretim planını
-                            (KGÜP) ve kullanılabilir gücünü (EAK) siz
+                            <strong>Lisanssız santral:</strong> Dağıtıma
+                            bağlıysanız ilk on yılda satışı görevli tedarik
+                            şirketi yapar ve KGÜP/EAK&apos;yi toplu bildirir;
+                            arızayı ona iletin. On yıl sonrası uygun tesisler
+                            toplayıcıyla çalışabilir (OSB mülkiyetindeki
+                            lisanssız tesisler hariç). İletime bağlıysanız
+                            zorunlu kaybı TEİAŞ&apos;a bildirir, üretim planını
+                            (KGÜP) ve kullanılabilir gücü (EAK) de siz
                             verirsiniz.
                         </li>
                         <li>

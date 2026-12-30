@@ -1,7 +1,10 @@
 import type { MetadataRoute } from "next";
+import { deviationPath, deviationLanguages } from "@/lib/deviation-metadata";
 import { languages } from "@/i18n/language";
+import dataSources from "@/features/public-site/data-sources.json";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
+import { trialPaths, trialUpdated } from "@/lib/trial-metadata";
 import {
     clippingLabPath,
     clippingLabUpdated,
@@ -11,6 +14,11 @@ import {
     forecastFilePath,
     forecastFileUpdated,
 } from "@/lib/forecast-file-metadata";
+import { kgupAccuracyFile } from "@/lib/kgup-accuracy-file";
+import {
+    kgupAccuracyAlternates,
+    kgupAccuracyPath,
+} from "@/lib/kgup-accuracy-metadata";
 import {
     hasTurkishMethodologyGuide,
     methodologyPath,
@@ -49,10 +57,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
         articles,
         marketPages.guideIndex.updated,
     );
+    const pageUpdated = (
+        language: (typeof languages)[number],
+        page: Exclude<(typeof publicPages)[number], "home">,
+    ) =>
+        page === "data-sources"
+            ? dataSources.updated
+            : legalCopy(language, page).updated;
     const homeUpdated = (language: (typeof languages)[number]) =>
         publicPages
             .filter((page) => page !== "home")
-            .map((page) => legalCopy(language, page).updated)
+            .map((page) => pageUpdated(language, page))
             .reduce(
                 (latest, value) => (value > latest ? value : latest),
                 language === "tr" ? indexUpdated : "",
@@ -62,7 +77,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
                 ? { lastModified: homeUpdated(language) }
-                : { lastModified: legalCopy(language, page).updated }),
+                : { lastModified: pageUpdated(language, page) }),
             alternates: {
                 languages: {
                     en: `${siteOrigin}${publicPath("en", page)}`,
@@ -72,7 +87,22 @@ export default function sitemap(): MetadataRoute.Sitemap {
             },
         })),
     );
+    const trial = languages.map((language) => ({
+        url: `${siteOrigin}${trialPaths[language]}`,
+        lastModified: trialUpdated,
+        alternates: {
+            languages: {
+                en: `${siteOrigin}${trialPaths.en}`,
+                tr: `${siteOrigin}${trialPaths.tr}`,
+                "x-default": `${siteOrigin}${trialPaths.en}`,
+            },
+        },
+    }));
     const market = [
+        ...languages.map((language) => ({
+            url: siteOrigin + deviationPath[language],
+            alternates: { languages: deviationLanguages },
+        })),
         ...Object.values(marketPages).map(({ path, updated }) => ({
             url: `${siteOrigin}${path}`,
             lastModified: path === guideListPath ? indexUpdated : updated,
@@ -106,5 +136,29 @@ export default function sitemap(): MetadataRoute.Sitemap {
             lastModified: timestampAlignmentUpdated,
         },
     ];
-    return [...translated, ...market, ...english, ...guides];
+    const accuracyDate = kgupAccuracyFile?.calculated_on;
+    const accuracy = accuracyDate
+        ? languages.map((language) => ({
+              url: `${siteOrigin}${kgupAccuracyPath(language)}`,
+              lastModified: accuracyDate,
+              alternates: {
+                  languages: Object.fromEntries(
+                      Object.entries(kgupAccuracyAlternates).map(
+                          ([language, path]) => [
+                              language,
+                              `${siteOrigin}${path}`,
+                          ],
+                      ),
+                  ),
+              },
+          }))
+        : [];
+    return [
+        ...translated,
+        ...trial,
+        ...market,
+        ...english,
+        ...accuracy,
+        ...guides,
+    ];
 }

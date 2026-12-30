@@ -59,6 +59,65 @@ test("signup entry opens registration with public information links", async ({
     ).toBeVisible();
 });
 
+test("signup steps distinguish a licensed code from an unlicensed file and omit school from Microsoft hint", async ({
+    page,
+}) => {
+    for (const viewport of [
+        { width: 390, height: 844 },
+        { width: 1440, height: 900 },
+    ]) {
+        await page.setViewportSize(viewport);
+        for (const [lang, expectedStep, forbidden, expectedHint] of [
+            [
+                "tr",
+                /Lisanslı santralde EIC kodunu bağlayın, lisanssızda saatlik üretim dosyanızı yükleyin; bunu inceleme sürerken de yapabilirsiniz/,
+                /okul/i,
+                "Outlook, Microsoft 365 veya iş hesabınızı kullanın.",
+            ],
+            [
+                "en",
+                /Link the EIC code of a licensed plant, or upload the hourly production file of an unlicensed one; you can also do this while the review is running/,
+                /school/i,
+                "Use your Outlook, Microsoft 365 or work account.",
+            ],
+        ] as const) {
+            await mockApi(page, { anonymous: true });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { authenticated: false, language: lang },
+                }),
+            );
+            await page.route("**/api/auth/browser/v1/config", (route) =>
+                route.fulfill({
+                    json: {
+                        status: 200,
+                        data: {
+                            socialaccount: {
+                                providers: [
+                                    { id: "google" },
+                                    { id: "microsoft" },
+                                ],
+                            },
+                        },
+                    },
+                }),
+            );
+            await page.goto(`/app/?signup=1&language=${lang}`);
+            await expect(page.locator("main")).toContainText(expectedStep);
+            await expect(page.locator("main")).toContainText(expectedHint);
+            await expect(page.locator("main")).not.toContainText(forbidden);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+                `${lang} signup overflow at ${viewport.width}px`,
+            ).toBe(true);
+        }
+    }
+});
+
 for (const [flow, title] of [
     ["verify_email", "Verify your email"],
     ["mfa_authenticate", "Two-step verification"],
@@ -1740,6 +1799,11 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
 
             const steps = story.locator(".auth-steps li");
             await expect(steps).toHaveCount(4);
+            await expect(steps.nth(2)).toHaveText(
+                lang === "tr"
+                    ? "Santral incelemesi ve onayı"
+                    : "Plant review and approval",
+            );
             const stepsText = await story.innerText();
             expect(stepsText).not.toMatch(inventedTimePattern);
 

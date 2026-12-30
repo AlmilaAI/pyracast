@@ -1,3 +1,4 @@
+import { deviationPath } from "@/lib/deviation-metadata";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import { tryRequestBundle } from "@/lib/content/request";
@@ -40,6 +41,7 @@ const selfConsumptionPath = marketPages.selfConsumptionCalculator.path;
 const hubToolItems = [
     { name: "KÜPST", path: kupstPath },
     { name: "Dengesizlik", path: imbalancePath },
+    { name: "Sapma maliyeti", path: deviationPath.tr },
     { name: "KGÜP saatleri", path: kgupPath },
     { name: "Arıza", path: outagePath },
     { name: "Öz tüketim", path: selfConsumptionPath },
@@ -233,6 +235,25 @@ export async function CalculatorHubPage() {
                                                 data-testid="hub-kupst-amount"
                                             >
                                                 {cost.kupstText}
+                                            </span>
+                                            <span
+                                                className={
+                                                    styles.costLinkAction
+                                                }
+                                            >
+                                                Hesapla →
+                                            </span>
+                                        </a>
+                                        <a
+                                            href={deviationPath.tr}
+                                            className={styles.costLink}
+                                            data-testid="hub-tool-deviation"
+                                        >
+                                            <span aria-hidden="true">Σ</span>
+                                            <span
+                                                className={styles.costLinkName}
+                                            >
+                                                Günlük ve aylık sapma maliyeti
                                             </span>
                                             <span
                                                 className={

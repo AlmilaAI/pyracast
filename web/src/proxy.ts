@@ -1,3 +1,4 @@
+import { deviationPath } from "@/lib/deviation-metadata";
 import {
     instrumentSlugs,
     kupstPath,
@@ -14,9 +15,15 @@ import {
     notFoundLocaleHeader,
 } from "@/i18n/request-language";
 import { contentVersionHeader, tryReadBundle } from "@/lib/content/store";
+import { trialPaths } from "@/lib/trial-metadata";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
+import {
+    isKgupAccuracyPath,
+    kgupAccuracyOpen,
+    kgupAccuracyPath,
+} from "@/lib/kgup-accuracy-metadata";
 import {
     hasTurkishMethodologyGuide,
     methodologyPath,
@@ -107,6 +114,15 @@ function resolvePublicPath(
     }
 
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
+    if (withSlash === trialPaths.en || withSlash === trialPaths.tr) {
+        const language: Language = withSlash === trialPaths.tr ? "tr" : "en";
+        return {
+            language,
+            canonical: trialPaths[language],
+            isHome: false,
+            targetFor: (choice) => trialPaths[choice],
+        };
+    }
     if (
         withSlash === proofRequestPath("en") ||
         withSlash === proofRequestPath("tr")
@@ -120,6 +136,22 @@ function resolvePublicPath(
             noindex: true,
             noReferrer: true,
             targetFor: (choice) => proofRequestPath(choice),
+        };
+    }
+    if (withSlash === deviationPath.tr || withSlash === deviationPath.en) {
+        return {
+            language: withSlash === deviationPath.tr ? "tr" : "en",
+            canonical: withSlash,
+            isHome: false,
+            targetFor: (choice) => deviationPath[choice],
+        };
+    }
+    if (isKgupAccuracyPath(withSlash) && kgupAccuracyOpen()) {
+        return {
+            language: isTurkishPath(withSlash) ? "tr" : "en",
+            canonical: withSlash,
+            isHome: false,
+            targetFor: kgupAccuracyPath,
         };
     }
     if (withSlash === clippingLabPath || withSlash === forecastFilePath) {
@@ -325,13 +357,18 @@ export function proxy(request: NextRequest) {
     if (bundle) headers.set(contentVersionHeader, bundle.version);
     headers.set("Content-Security-Policy", policy);
     headers.set("x-nonce", nonce);
-    // Missing content-backed paths match dynamic [slug] routes whose in-render notFound()
-    // falls back to client hydration; rewriting to an unmatched Turkish path renders full SSR 404 HTML.
+    // Missing content-backed paths and the closed accuracy page match routes whose in-render notFound()
+    // falls back to client hydration; rewriting to an unmatched path renders full SSR 404 HTML.
     const response =
-        !route && isContentBackedPath(pathname)
-            ? NextResponse.rewrite(new URL("/tr/__not-found__", request.url), {
-                  request: { headers },
-              })
+        !route &&
+        (isContentBackedPath(pathname) || isKgupAccuracyPath(withSlash))
+            ? NextResponse.rewrite(
+                  new URL(
+                      turkishPath ? "/tr/__not-found__" : "/__not-found__",
+                      request.url,
+                  ),
+                  { request: { headers } },
+              )
             : NextResponse.next({ request: { headers } });
     response.headers.set("Content-Security-Policy", policy);
     return setPrivacyHeaders(response, {

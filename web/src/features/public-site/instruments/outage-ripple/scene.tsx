@@ -46,6 +46,7 @@ export function OutageScene({
 }) {
     const {
         day,
+        seller,
         hours,
         affectedHours,
         startMin,
@@ -55,6 +56,7 @@ export function OutageScene({
         endMin,
         hasTomorrowSun,
     } = evaluation;
+    const supplierMode = seller === "supplier";
     const firstHour = hours[0]!.hour;
     const lastHour = hours.at(-1)!.hour;
     const axisStartMin = firstHour * 60;
@@ -199,7 +201,9 @@ export function OutageScene({
                             <li
                                 key={item.hour}
                                 data-affected={item.affected}
-                                data-state={item.state}
+                                data-state={
+                                    supplierMode ? "affected" : item.state
+                                }
                                 style={vars({
                                     "--tall": Math.round(
                                         100 *
@@ -211,12 +215,13 @@ export function OutageScene({
                                                         ),
                                                     )),
                                     ),
-                                    "--shut":
-                                        item.state === "sale_and_plan"
-                                            ? 0
-                                            : item.state === "plan_only"
-                                              ? 50
-                                              : 100,
+                                    "--shut": supplierMode
+                                        ? 0
+                                        : item.state === "sale_and_plan"
+                                          ? 0
+                                          : item.state === "plan_only"
+                                            ? 50
+                                            : 100,
                                 })}
                             >
                                 <span className={styles.bar}>
@@ -237,7 +242,7 @@ export function OutageScene({
                     </ol>
                 </div>
 
-                {affectedHours.length > 0 && (
+                {!supplierMode && affectedHours.length > 0 && (
                     <div className={styles.deadlineRows} aria-hidden="true">
                         <div className={styles.deadlineGroup}>
                             <span className={styles.deadlineLabel}>
@@ -276,13 +281,22 @@ export function OutageScene({
             </div>
 
             <p className={styles.key} aria-hidden="true">
-                <span>Satış ve plan açık</span>
-                <span data-look="plan">Yalnız plan</span>
-                <span data-look="shut">Kapandı</span>
-                <span data-look="band">Arıza aralığı</span>
+                {supplierMode ? (
+                    <>
+                        <span>Etkilenen saat</span>
+                        <span data-look="band">Arıza aralığı</span>
+                    </>
+                ) : (
+                    <>
+                        <span>Satış ve plan açık</span>
+                        <span data-look="plan">Yalnız plan</span>
+                        <span data-look="shut">Kapandı</span>
+                        <span data-look="band">Arıza aralığı</span>
+                    </>
+                )}
             </p>
 
-            {affectedHours.length > 0 && (
+            {!supplierMode && affectedHours.length > 0 && (
                 <ul className={styles.compactList} aria-hidden="true">
                     {affectedHours.map((item) => (
                         <li key={item.hour} data-state={item.state}>
@@ -294,48 +308,79 @@ export function OutageScene({
             )}
 
             <div className={styles.srOnly}>
-                <table>
-                    <caption>
-                        Etkilenen güneşli saatler ve son düzeltme zamanları
-                    </caption>
-                    <thead>
-                        <tr>
-                            <th scope="col">Saat</th>
-                            <th scope="col">Satış (GİP) son</th>
-                            <th scope="col">Plan (KGÜP) son</th>
-                            <th scope="col">Durum</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {affectedHours.length === 0 ? (
+                {supplierMode ? (
+                    <table>
+                        <caption>Arıza aralığındaki gündüz saatleri</caption>
+                        <thead>
                             <tr>
-                                <th scope="row">—</th>
-                                <td>—</td>
-                                <td>—</td>
-                                <td>
-                                    {hasTomorrowSun
-                                        ? "Bugün güneşli saat kalmadı; yarın için yukarıdaki satıra bakın."
-                                        : "Bu saatlerde güneş yok; satış ve plan değişmez."}
-                                </td>
+                                <th scope="col">Saat</th>
+                                <th scope="col">Durum</th>
                             </tr>
-                        ) : (
-                            affectedHours.map((item) => (
-                                <tr key={item.hour}>
-                                    <th scope="row">{item.span}</th>
-                                    <td>{clock(item.saleLimitMin)}</td>
-                                    <td>{clock(item.planLimitMin)}</td>
+                        </thead>
+                        <tbody>
+                            {affectedHours.length === 0 ? (
+                                <tr>
+                                    <th scope="row">—</th>
                                     <td>
-                                        {item.state === "sale_and_plan"
-                                            ? "Satış ve plan açık"
-                                            : item.state === "plan_only"
-                                              ? "Yalnız plan açık"
-                                              : "Kapandı"}
+                                        {hasTomorrowSun
+                                            ? "Bugün gündüz saati kalmadı; arıza yarına sarkıyor."
+                                            : "Bu saatlerde güneş yok."}
                                     </td>
                                 </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
+                            ) : (
+                                affectedHours.map((item) => (
+                                    <tr key={item.hour}>
+                                        <th scope="row">{item.span}</th>
+                                        <td>Arıza aralığında</td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                ) : (
+                    <table>
+                        <caption>
+                            Etkilenen güneşli saatler ve son düzeltme zamanları
+                        </caption>
+                        <thead>
+                            <tr>
+                                <th scope="col">Saat</th>
+                                <th scope="col">Satış (GİP) son</th>
+                                <th scope="col">Plan (KGÜP) son</th>
+                                <th scope="col">Durum</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {affectedHours.length === 0 ? (
+                                <tr>
+                                    <th scope="row">—</th>
+                                    <td>—</td>
+                                    <td>—</td>
+                                    <td>
+                                        {hasTomorrowSun
+                                            ? "Bugün güneşli saat kalmadı; yarın için yukarıdaki satıra bakın."
+                                            : "Bu saatlerde güneş yok; satış ve plan değişmez."}
+                                    </td>
+                                </tr>
+                            ) : (
+                                affectedHours.map((item) => (
+                                    <tr key={item.hour}>
+                                        <th scope="row">{item.span}</th>
+                                        <td>{clock(item.saleLimitMin)}</td>
+                                        <td>{clock(item.planLimitMin)}</td>
+                                        <td>
+                                            {item.state === "sale_and_plan"
+                                                ? "Satış ve plan açık"
+                                                : item.state === "plan_only"
+                                                  ? "Yalnız plan açık"
+                                                  : "Kapandı"}
+                                        </td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                )}
             </div>
         </div>
     );

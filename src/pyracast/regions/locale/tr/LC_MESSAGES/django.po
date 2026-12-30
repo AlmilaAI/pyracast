@@ -112,6 +112,12 @@ msgstr[0] "%(count)s gün boş: %(reasons)s."
 msgstr[1] "%(count)s gün boş: %(reasons)s."
 
 #, python-format
+msgid "%(count)s day stays empty: its live forecast cannot be used"
+msgid_plural "%(count)s days stay empty: their live forecasts cannot be used"
+msgstr[0] "%(count)s gün boş kalır: canlı tahmini kullanılamıyor"
+msgstr[1] "%(count)s gün boş kalır: canlı tahminleri kullanılamıyor"
+
+#, python-format
 msgid "%(count)s day was calculated by the present method."
 msgid_plural "%(count)s days were calculated by the present method."
 msgstr[0] "%(count)s gün bugünkü yöntemle hesaplandı."
@@ -2519,6 +2525,10 @@ msgstr "İlk gün"
 msgid "First day moved"
 msgstr "İlk gün değişikliği"
 
+#, python-format
+msgid "First day without an error cost: %(day)s"
+msgstr "Hata maliyeti hesaplanamayan ilk gün: %(day)s"
+
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
 
@@ -2707,9 +2717,6 @@ msgstr ""
 
 msgid "Forecasts by the earlier method"
 msgstr "Önceki yöntemle yapılan tahminler"
-
-msgid "Forecasts calculated afterwards"
-msgstr "Tahminler sonradan hesaplandı"
 
 msgid "Forecasts end only on the day the company was told."
 msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
@@ -3195,8 +3202,8 @@ msgid "KGÜP (production plan) %(plan)s, KGÜP forecast %(ours)s MWh"
 msgstr "KGÜP %(plan)s, KGÜP tahmini %(ours)s MWh"
 
 #, python-format
-msgid "KGÜP (production plan) %(plan)s, recalculated forecast %(ours)s MWh"
-msgstr "KGÜP %(plan)s, sonradan hesaplanan tahmin %(ours)s MWh"
+msgid "KGÜP (production plan) %(plan)s, model forecast %(ours)s MWh"
+msgstr "KGÜP %(plan)s, model tahmini %(ours)s MWh"
 
 #, python-format
 msgid "KGÜP (production plan) is missing on %(gap)s of %(days)s days."
@@ -3656,6 +3663,9 @@ msgstr "Model"
 msgid "Model domains"
 msgstr "Model alanları"
 
+msgid "Model forecasts"
+msgstr "Model tahmini"
+
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
 
@@ -3833,6 +3843,9 @@ msgstr "Bugün gidecek müşteri e-postası yok."
 msgid "No data"
 msgstr "Veri yok"
 
+msgid "No day is left to renew."
+msgstr "Yenilenecek gün kalmadı."
+
 msgid "No day is waiting to be tried again."
 msgstr "Yeniden denenecek gün yok."
 
@@ -3855,9 +3868,6 @@ msgstr ""
 
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
-
-msgid "No forecast of an earlier method is left."
-msgstr "Eski yöntemden tahmin kalmadı."
 
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
@@ -3914,6 +3924,9 @@ msgstr ""
 msgid "No observations found."
 msgstr "Gözlem bulunamadı."
 
+msgid "No one has marked this seen yet"
+msgstr "Henüz kimse ‘Gördüm’ demedi"
+
 msgid "No open market collection incidents."
 msgstr "Açık piyasa toplama sorunu yok."
 
@@ -3952,8 +3965,8 @@ msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 msgid "No plant can be compared yet."
 msgstr "Henüz karşılaştırılabilecek santral yok."
 
-msgid "No plant has a forecast of an earlier method."
-msgstr "Hiçbir santralde eski yöntemden tahmin yok."
+msgid "No plant has a day to renew."
+msgstr "Yenilenecek günü olan santral yok."
 
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."
@@ -4220,9 +4233,6 @@ msgstr "Henüz okunmadı"
 
 msgid "Not scheduled"
 msgstr "Planlanmadı"
-
-msgid "Not seen yet"
-msgstr "Henüz görülmedi"
 
 msgid "Not sent"
 msgstr "Gönderilmedi"
@@ -7404,6 +7414,9 @@ msgstr "Kaldırılacak girilen değer yok."
 msgid "Thermal class"
 msgstr "Isıl sınıf"
 
+msgid "These are model forecasts; the email says so."
+msgstr "Bunlar model tahmini, e-posta bunu söyler."
+
 msgid "These companies get their comparison"
 msgstr "Bu firmalara gidecek"
 
@@ -7412,9 +7425,6 @@ msgstr "Bu günler kendiliğinden yeniden denenmez."
 
 msgid "These forecasts reach nobody of the firm."
 msgstr "Bu tahminler firmadan kimseye ulaşmıyor."
-
-msgid "These forecasts were recalculated later; the email says so."
-msgstr "Bu tahminler sonradan hesaplandı, e-posta bunu söyler."
 
 msgid "These get no email"
 msgstr "Bunlara gitmeyecek"
@@ -7582,6 +7592,9 @@ msgstr ""
 
 msgid "This incident is already resolved."
 msgstr "Bu sorun zaten çözüldü."
+
+msgid "This is intended."
+msgstr "Bunu bilerek yapıyorum."
 
 msgid "This is one of our own addresses."
 msgstr "Bu adres bizim."
