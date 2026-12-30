@@ -91,3 +91,14 @@ def test_public_refresh_refuses_damaged_facts(tmp_path: Path) -> None:
     path.write_text(header + row.replace("unknown", "EIC:2027.1.1"))
     with pytest.raises(ValueError, match="final list"):
         public_units(path)
+
+
+def test_estimated_window_does_not_confirm_workspace_market() -> None:
+    from pyracast.method_forecasts.price_stop_inputs import payments
+    from pyracast.plants.regime import RegimeRow
+
+    first = date(2026, 1, 1)
+    spells = match_support(3121, "40W000005005081Q")
+    row = RegimeRow(1, first, "licensed", "self", scheme="market")
+    assert payments([row], spells, first)[0].pay == Pay.UNKNOWN
+    assert payments([], spells, first)[0].pay == Pay.MISSING

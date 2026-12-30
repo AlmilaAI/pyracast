@@ -121,7 +121,11 @@ class History:
             self._cheap.append(sample)
 
     def through(self, day: date, since: date) -> Evidence:
-        if day < self._through or since < self._since:
+        if (
+            day < self._through
+            or since < self._since
+            or (since != self._since and since <= self._through)
+        ):
             raise ValueError("History must advance in delivery order")
         if since != self._since:
             self._first = self._latest = None
@@ -169,15 +173,6 @@ def decide(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> D
         return Decision(None, "off")
     if pay not in (Pay.MARKET, Pay.UNKNOWN):
         return Decision(None, pay.value)
-    if evidence.last_output is None:
-        return Decision(None, "no own output in spell")
-    if pay == Pay.UNKNOWN or isinstance(mode, Auto):
-        if pay == Pay.UNKNOWN and evidence.cheap_count < 15:
-            return Decision(None, "fewer than 15 cheap hours")
-        if len(evidence.stop_dates) < 2:
-            return Decision(None, "fewer than two stop dates")
-        if 10 * evidence.cheap_stops < 9 * evidence.cheap_count:
-            return Decision(None, "below 90% stopped")
     if isinstance(mode, Limit):
         value = mode.tl_per_mwh
         if (
@@ -188,7 +183,17 @@ def decide(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> D
             or value != round(value, 2)
         ):
             return Decision(None, "invalid firm limit")
-        return Decision(value, "firm limit")
+    if evidence.last_output is None:
+        return Decision(None, "no own output in spell")
+    if pay == Pay.UNKNOWN or isinstance(mode, Auto):
+        if pay == Pay.UNKNOWN and evidence.cheap_count < 15:
+            return Decision(None, "fewer than 15 cheap hours")
+        if len(evidence.stop_dates) < 2:
+            return Decision(None, "fewer than two stop dates")
+        if 10 * evidence.cheap_stops < 9 * evidence.cheap_count:
+            return Decision(None, "below 90% stopped")
+    if isinstance(mode, Limit):
+        return Decision(mode.tl_per_mwh, "firm limit")
     if not isinstance(mode, Auto):
         raise ValueError("Unknown price mode")
     if evidence.winner is None:
@@ -230,11 +235,13 @@ def adjust(
     ac_mw: float,
     mode: Mode,
     decision: Decision,
+    *,
+    daylight: bool = False,
 ) -> tuple[Figure, Change | None]:
     if (
         decision.limit is None
         or price > decision.limit
-        or not sun > (10 if isinstance(mode, Auto) else 0)
+        or not (sun > 10 if isinstance(mode, Auto) else daylight)
         or not isfinite(ac_mw)
         or ac_mw <= 0
     ):

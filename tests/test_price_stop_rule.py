@@ -75,7 +75,7 @@ def test_unknown_gate_and_override() -> None:
     assert decide(full, Pay.UNKNOWN, Limit(Decimal(4500)), BOUNDS).limit == 4500
     assert decide(full, Pay.MARKET, Off(), BOUNDS).limit is None
     assert decide(full, Pay.PROTECTED, Limit(Decimal(0)), BOUNDS).limit is None
-    reset = history.through(MONDAY + 7 * DAY, MONDAY + 6 * DAY)
+    reset = history.through(MONDAY + 7 * DAY, MONDAY + 7 * DAY)
     assert decide(reset, Pay.MARKET, Limit(Decimal(0)), BOUNDS).limit is None
 
 
@@ -141,7 +141,7 @@ def test_sun_price_output_and_dearer_run_boundaries() -> None:
     mode = Limit(Decimal(800))
     manual = decide(evidence, Pay.MARKET, mode, BOUNDS)
     parts = (Interval(0, flags=("outage",)), Interval(0.01), Interval(0.02), Interval(0.03))
-    cut, change = adjust(parts, 12, Decimal(800), 1, 10, mode, manual)
+    cut, change = adjust(parts, 12, Decimal(800), 1, 10, mode, manual, daylight=True)
     assert change
     assert change.before_mwh == 0.06
     assert cut[0] == parts[0]
@@ -180,3 +180,10 @@ def test_first_positive_and_waiting_period_belong_to_current_pay_spell() -> None
     assert first.first_output == MONDAY
     assert first.cheap_count == 0
     assert batch.through(MONDAY + 3 * DAY, MONDAY).cheap_stops == 2
+
+
+def test_cannot_restart_inside_consumed_history() -> None:
+    history = History([read(0, 0, 1)])
+    history.through(MONDAY, date.min)
+    with pytest.raises(ValueError, match="delivery order"):
+        history.through(MONDAY + DAY, MONDAY)
