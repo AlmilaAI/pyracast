@@ -3,12 +3,14 @@
 import time
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Lock
 
+from django.db import transaction
 from django.utils import timezone
 
 from pyracast.background.deadlines import TIME_LIMIT
+from pyracast.background.draining import DRAINING
 
 from .background_candidates import other_work_comes_first
 from .models import RequestStatus, RetrospectiveUnit, UnitStatus
@@ -61,15 +63,23 @@ def _following(scope: UnitScope) -> UnitScope | None:
     unit_id = due.values_list("pk", flat=True).first()
     if unit_id is None:
         return None
-    waiting = RetrospectiveUnit.objects.filter(pk=unit_id).exclude(status=UnitStatus.DONE)
-    return replace(scope, unit_id=unit_id) if waiting.update(dispatched_at=now) else None
+    following = replace(scope, unit_id=unit_id)
+    return following if _mark_dispatched(following, now) else None
 
 
-def _give_back(scope: UnitScope) -> None:
-    waiting = RetrospectiveUnit.objects.filter(
-        pk=scope.unit_id, status__in=(UnitStatus.PENDING, UnitStatus.RETRY)
-    )
-    waiting.update(dispatched_at=None)
+def _mark_dispatched(scope: UnitScope, at: datetime | None) -> bool:
+    """False where the day is taken or somebody else holds its row: the day in hand is not yet
+    stored and waits for nobody."""
+    with transaction.atomic():
+        waiting = RetrospectiveUnit.objects.select_for_update(skip_locked=True).filter(
+            pk=scope.unit_id, status__in=(UnitStatus.PENDING, UnitStatus.RETRY)
+        )
+        found = waiting.first()
+        if found is None:
+            return False
+        found.dispatched_at = at
+        found.save(update_fields=("dispatched_at",))
+        return True
 
 
 def _is_closed(scope: UnitScope) -> bool:
@@ -93,7 +103,7 @@ class _Turn:
 
     def goes_on(self, scope: UnitScope) -> bool:
         now = self._monotonic()
-        if now - self._entered >= LAST_START.total_seconds():
+        if DRAINING.is_set() or now - self._entered >= LAST_START.total_seconds():
             return False
         if now - self._looked < LOOK_FOR_OTHER_WORK.total_seconds():
             return True
@@ -136,4 +146,4 @@ def deliver_past_days(
             _interrupted.keep(last, work)
     finally:
         if reserved is not None:
-            _give_back(reserved)
+            _mark_dispatched(reserved, None)

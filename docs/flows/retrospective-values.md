@@ -44,24 +44,19 @@ stored weather and production records without calling external providers.
    (`forget_forecasts`). If anything else names it, the day is given up after its tries. If a
    live issue took a unit's slot since, the day is planned again; no day ends as saved or
    refused with rows of older versions left (`only_to_clear`).
-5. **One pass a request (`past_days_pass.py`):** a job goes on from day to day, newest first,
-   for up to `LAST_START`. Every day is claimed, checked and committed by itself, so a stop loses
-   the day in hand alone. Before each day the claim gives way to live work; now and then the pass
-   also looks for a file, a forecast update or a customer who comes first. What it computed stays
-   in the worker for the request's next job.
-6. **What the days share (`pass_work.py`, `alike_hours.py`):** all days of a request know what was
-   known when it was made, so readings, weather and centre runs of the history are read once. An
-   hourly result is taken over only as far as the arrays it rests on hold the same bits as last
-   time; the days from the first other bit on are computed again. The day's own centre runs follow
-   the rule of a target and are chosen for each day.
+5. **One pass a request (`past_days_pass.py`):** a job goes from day to day, newest first, for up
+   to `LAST_START`. Each day is claimed and committed by itself, so a crash loses the day in hand
+   alone and a release waits for no other. Each claim gives way to live work; now and then the
+   pass looks for a file, a forecast update or a customer who comes first.
+6. **What the days share (`pass_work.py`, `alike_hours.py`):** all days of a request know the same
+   records, so its history is read once. An hourly result is taken over up to the first day
+   whose arrays hold another bit. The day's own centre runs are chosen for each day.
 
 ## Must hold
 
-- **A pass changes no figure:** a day stores the figures, inputs and digests that it would store
-  alone. New inputs of an hourly calculation belong in its `Read`; a case that cutting the newest
-  day's readings does not cover is read afresh (`_Meter.until`).
-- **Two requests never share**, and a pass holds one record of the plant, however many days it
-  computes.
+- **A pass changes no figure**, input or digest. A new input of an hourly calculation belongs in
+  its `Read`; readings that cannot simply be cut shorter are read afresh (`_Meter.until`).
+- **Two requests never share**, and a pass holds one record of the plant, whatever its days.
 - **No work during morning rest:** no unit starts during `past_days_rest` (`update_clock.py`);
   running units may finish. Units share the [background slot](background-processing.md) and
   yield to live work without spending an attempt.

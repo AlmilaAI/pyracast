@@ -21,6 +21,7 @@ from dramatiq.brokers.stub import StubBroker
 from dramatiq.middleware.time_limit import TimeLimitExceeded
 
 from pyracast.background import broker as broker_module
+from pyracast.background.draining import DRAINING
 from pyracast.background.failures import (
     queue_depth,
     queue_full,
@@ -111,10 +112,14 @@ def test_the_worker_drains_for_ten_minutes(monkeypatch: pytest.MonkeyPatch) -> N
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "Worker", MagicMock(return_value=worker))
     monkeypatch.setattr(ShutdownRequest, "wait", MagicMock(return_value=True))
+    told: list[bool] = []
+    worker.stop.side_effect = lambda **_: told.append(DRAINING.is_set())
 
     call_command("worker")
 
     worker.stop.assert_called_once_with(timeout=600_000)
+    assert told == [True]
+    assert not DRAINING.is_set()
     broker.emit_after.assert_called_once_with("process_boot")
 
 

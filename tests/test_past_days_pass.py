@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from threading import Event
 
 import pytest
 from django.conf import LazySettings
@@ -25,7 +26,7 @@ from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit, unit_scope
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
-from tests.support.concurrency import committed_elsewhere
+from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
 from tests.support.domain import System
 from tests.support.method_issues import (
     accept_any_record,
@@ -194,6 +195,33 @@ def test_a_pass_ends_in_time_and_leaves_the_rest_to_the_dispatcher(
 
     assert states(request) == [("done", "computed")] * 2 + [("pending", "")]
     assert request.units.get(status="pending").dispatched_at is None
+
+
+def test_a_worker_told_to_stop_ends_after_the_day_in_hand(
+    monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    request = asked.days(3)
+    draining = Event()
+    monkeypatch.setattr(past_days_pass, "DRAINING", draining)
+    fake_version(monkeypatch, before_return=draining.set)
+
+    deliver_past_days(newest(request))
+
+    assert states(request) == [("done", "computed"), ("pending", ""), ("pending", "")]
+    assert not request.units.filter(dispatched_at__isnull=False).exists()
+
+
+def test_a_next_day_held_by_somebody_else_does_not_keep_the_day_in_hand_waiting(
+    monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    request = asked.days(2)
+    second = request.units.get(target_date=DAY - ONE_DAY)
+    fake_version(monkeypatch)
+
+    with row_locked_elsewhere(RetrospectiveUnit, second.pk):
+        deliver_past_days(newest(request))
+
+    assert states(request) == [("done", "computed"), ("pending", "")]
 
 
 def upload(system: System, plant: Plant) -> None:
