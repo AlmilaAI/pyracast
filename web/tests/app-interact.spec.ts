@@ -252,26 +252,19 @@ test("Forecast keeps the two day-ahead deadlines while no forecast is ready", as
     const missing = page.getByText("No forecast for this day.");
     await expect(missing).toBeVisible();
     const line = page.locator(".forecast-changes");
-    await expect(line).toHaveText(
-        "Day-ahead bids normally close at 12:30. Check the PYS announcement for bid extensions.",
-    );
+    await expect(line).toHaveText("Day-ahead bids, standard close: 12:30");
     await page.clock.fastForward("02:10:00");
-    const filing = "Production plan (KGÜP) market deadline: 15:30";
     await expect(line).toHaveText(
-        filing + ". Check the PYS announcement for bid extensions.",
+        "Production plan (KGÜP) market deadline: 15:30",
     );
-    await page.clock.fastForward("01:44:00");
-    await expect(line).toContainText("PYS");
-    await page.clock.fastForward("00:01:00");
-    await expect(line).toHaveText(filing);
-    await page.clock.fastForward("01:15:00");
+    await page.clock.fastForward("03:00:00");
     await expect(line).toHaveCount(0);
     await page.clock.fastForward("08:31:00");
     await expect(missing).toBeVisible();
     await expect(line).toHaveCount(0);
 });
 
-test("Forecast keeps the KGÜP time alongside the PYS notice in Turkish", async ({
+test("Forecast names the two day-ahead deadlines in Turkish", async ({
     page,
 }) => {
     await setupWorkspace(page, { clockMode: "install" });
@@ -281,34 +274,11 @@ test("Forecast keeps the KGÜP time alongside the PYS notice in Turkish", async 
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     const deadline = page.locator(".forecast-changes span");
-    await expect(deadline).toContainText(
-        "Gün öncesi teklifleri için standart kapanış 12:30",
+    await expect(deadline).toHaveText(
+        "Gün öncesi teklifleri, standart kapanış: 12:30",
     );
     await page.clock.fastForward("02:50:00");
-    await expect(deadline).toHaveText(
-        "Piyasaya KGÜP bildirimi: 15:30’a kadar. GÖP teklif süresi için PYS duyurusuna bakın.",
-    );
-    await page.clock.fastForward("01:05:00");
     await expect(deadline).toHaveText("Piyasaya KGÜP bildirimi: 15:30’a kadar");
-});
-
-test("Forecast uses the bid date for the first possible PYS extension", async ({
-    page,
-}) => {
-    await setupWorkspace(page, { language: "en" });
-    const day = comparisonDay("morning", false, false, "2027-01-01");
-    day.as_of = "2026-12-31T10:10:00Z";
-    await page.clock.setFixedTime(new Date(day.as_of));
-    day.plan_deadlines.sale = "2026-12-31T09:30:00Z";
-    day.plan_deadlines.plan = "2026-12-31T12:30:00Z";
-    day.plan_deadlines.day_start = "2026-12-31T21:00:00Z";
-    await page.route("**/plants/21/forecast/?**", (route) =>
-        route.fulfill({ json: day }),
-    );
-    await page.goto(`${plantPath}/forecast/?date=${day.date}`);
-    await expect(page.locator(".forecast-changes span")).toHaveText(
-        "Production plan (KGÜP) market deadline: 15:30",
-    );
 });
 
 test("Forecast names the latest KGÜP update for the next visible hour in Turkish", async ({

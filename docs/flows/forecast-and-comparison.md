@@ -39,7 +39,7 @@ highlighting only. Group quarters hourly from plant-local midnight.
 Keep positive plans outside daylight. Mark omitted daylight hours missing.
 Never fill gaps from another source or infer equality from partial coverage.
 Filing plants see [standard deadlines](../MARKET.md#clock) even without a forecast.
-Direct traders to PYS while bids may be extended. KGÜP stays due at 15:30.
+A bid extension is announced only in PYS and moves no deadline here.
 On delivery day, show the next visible hour’s latest cutoff.
 Advance `as_of` from request start. Polls cannot reopen deadlines.
 
