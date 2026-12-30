@@ -113,11 +113,12 @@ def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workboo
     assert "Yar\u0131n · 11 Kas\u0131m 2026 \u00c7ar\u015famba: 150,00 MWh" in message.body
     sheet = attached_sheet(message)
     assert sheet.title == "Tahmin"
-    assert sheet["A7"].value == datetime(2026, 11, 11)
-    assert sheet["A7"].number_format == "dd mmm yyyy"
-    assert sheet["C7"].value == 150
-    assert sheet["A8"].value == datetime(2026, 11, 10)
-    assert isinstance(sheet["C8"].value, float)
+    assert str(sheet["A6"].value).startswith("Tahmin güncellenemedi.")
+    assert sheet["A8"].value == datetime(2026, 11, 11)
+    assert sheet["A8"].number_format == "dd mmm yyyy"
+    assert sheet["C8"].value == 150
+    assert sheet["A9"].value == datetime(2026, 11, 10)
+    assert isinstance(sheet["C9"].value, float)
 
 
 def test_delivery_language_is_database_constrained() -> None:
