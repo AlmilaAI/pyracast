@@ -125,6 +125,8 @@ export function missingPerformanceDay(
         forecast_error_total_mwh: null,
         forecast_error_average_mwh: null,
         forecast_error_share: null,
+        plan_error_share: null,
+        score_intervals: 0,
         plan_error_total_mwh: null,
         plan_error_average_mwh: null,
         lower_error: null,

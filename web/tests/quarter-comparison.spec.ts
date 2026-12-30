@@ -174,15 +174,18 @@ for (const language of ["en", "tr"] as const) {
             const card = page.locator(".comparison-score");
             await expect(
                 card.getByRole("heading", {
-                    name: tr ? "15 dakikalık hata" : "15-minute error",
+                    name: tr
+                        ? "15 dakikalık hata (kWh)"
+                        : "15-minute error (kWh)",
                     exact: true,
                 }),
             ).toBeVisible();
-            await expect(card.locator(".comparison-error-summary")).toHaveText(
-                tr
-                    ? "Ortalama 1 kWh · üretime göre %10,0"
-                    : "Average 1 kWh · 10.0% of production",
-            );
+            await expect(
+                card
+                    .locator(".comparison-error-card tbody tr")
+                    .first()
+                    .locator("td"),
+            ).toHaveText(tr ? ["4", "%10,0"] : ["4", "10.0%"]);
             await expect(
                 page.getByRole("heading", {
                     name: tr ? "Saatler (kWh)" : "Hours (kWh)",
@@ -211,14 +214,10 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
         await expect(
             page.locator(".comparison-list-table thead th"),
-        ).toHaveText(tr ? ["Tarih", "Hata"] : ["Date", "Error"]);
+        ).toHaveText(tr ? ["Tarih", "Pyracast"] : ["Date", "Pyracast"]);
         await expect(
             page.locator(".comparison-list").getByRole("heading"),
-        ).toHaveText(
-            tr
-                ? "Ortalama 15 dakikalık hata (kWh)"
-                : "Average 15-minute error (kWh)",
-        );
+        ).toHaveText(tr ? "Hata / üretim" : "Error / production");
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr ? "2 gün · 8 çeyrek saat" : "2 days · 8 quarter hours",
         );
@@ -509,7 +508,9 @@ for (const direction of [
 
         await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
         const initialHeading =
-            direction.from === 15 ? "15-minute error" : "Hourly error";
+            direction.from === 15
+                ? "15-minute error (MWh)"
+                : "Hourly error (MWh)";
         await expect(page.locator(".comparison-score > h3")).toHaveText(
             initialHeading,
         );
@@ -571,7 +572,9 @@ for (const direction of [
             .getByRole("button", { name: "Try again", exact: true })
             .click();
         const nextHeading =
-            direction.to === 15 ? "15-minute error" : "Hourly error";
+            direction.to === 15
+                ? "15-minute error (MWh)"
+                : "Hourly error (MWh)";
         await expect(page.locator(".comparison-score > h3")).toHaveText(
             nextHeading,
         );
@@ -659,14 +662,14 @@ test("open comparison refreshes via /sites/ poll in both switch directions while
 
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
     await expect(page.locator(".comparison-score > h3")).toHaveText(
-        "Hourly error",
+        "Hourly error (MWh)",
     );
     expect(reads).toHaveLength(1);
 
     currentInterval = 15;
     await page.clock.fastForward(125_000);
     await expect(page.locator(".comparison-score > h3")).toHaveText(
-        "15-minute error",
+        "15-minute error (MWh)",
     );
     expect(reads).toHaveLength(2);
     expect(reads.every((q) => q.get("resolution_minutes") === null)).toBe(true);
@@ -674,7 +677,7 @@ test("open comparison refreshes via /sites/ poll in both switch directions while
     // Legitimate hourly fallback on a 15-minute plant renders the hourly error without fallback prose.
     await page.goto(`${comparison}&start=2026-11-09&end=2026-11-09`);
     await expect(page.locator(".comparison-score > h3")).toHaveText(
-        "Hourly error",
+        "Hourly error (MWh)",
     );
     await expect(
         page.getByText(/Compared hourly, because this day/),
@@ -682,12 +685,12 @@ test("open comparison refreshes via /sites/ poll in both switch directions while
 
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
     await expect(page.locator(".comparison-score > h3")).toHaveText(
-        "15-minute error",
+        "15-minute error (MWh)",
     );
     currentInterval = 60;
     await page.clock.fastForward(125_000);
     await expect(page.locator(".comparison-score > h3")).toHaveText(
-        "Hourly error",
+        "Hourly error (MWh)",
     );
     expect(reads.every((q) => q.get("resolution_minutes") === null)).toBe(true);
 });

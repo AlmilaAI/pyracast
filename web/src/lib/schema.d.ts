@@ -3951,6 +3951,8 @@ export interface components {
             /** Format: double */
             forecast_error_share: number | null;
             /** Format: double */
+            plan_error_share: number | null;
+            /** Format: double */
             plan_error_total_mwh: number | null;
             /** Format: double */
             plan_error_average_mwh: number | null;
@@ -3962,6 +3964,7 @@ export interface components {
                 | null;
             plan_matches_forecast:
                 components["schemas"]["PlanForecastMatchOutput"] | null;
+            score_intervals: number;
             hours: components["schemas"]["PerformanceHour"][];
         };
         /**
@@ -4012,17 +4015,53 @@ export interface components {
             curtailed: boolean;
             scored: boolean;
         };
+        PerformanceMonth: {
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date: string;
+            requested_days: number;
+            compared_days: number;
+            daylight_intervals: number;
+            compared_intervals: number;
+            plan_state: components["schemas"]["PlanComparisonStateEnum"];
+            /** Format: double */
+            forecast_error_share: number | null;
+            /** Format: double */
+            plan_error_share: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+        };
         PerformanceOutput: {
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date: string;
+            requested_days: number;
+            compared_days: number;
+            daylight_intervals: number;
+            compared_intervals: number;
+            plan_state: components["schemas"]["PlanComparisonStateEnum"];
+            /** Format: double */
+            forecast_error_share: number | null;
+            /** Format: double */
+            plan_error_share: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             tenant_id: number;
             workspace_name: string;
             region_id: number;
             plant_id: number;
             configuration_id: number | null;
             timezone: string;
-            /** Format: date */
-            start_date: string;
-            /** Format: date */
-            end_date: string;
             /** Format: date */
             first_forecast_date: string | null;
             /** Format: date */
@@ -4032,29 +4071,17 @@ export interface components {
             forecast_times: string[];
             forecast_time: string | null;
             comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
-            requested_days: number;
-            compared_days: number;
-            daylight_intervals: number;
-            compared_intervals: number;
-            plan_state: components["schemas"]["PlanComparisonStateEnum"];
             all_provisional: boolean;
             /** Format: double */
             forecast_error_total_mwh: number | null;
             /** Format: double */
             forecast_error_average_mwh: number | null;
             /** Format: double */
-            forecast_error_share: number | null;
-            /** Format: double */
             plan_error_total_mwh: number | null;
             /** Format: double */
             plan_error_average_mwh: number | null;
-            lower_error:
-                | (
-                      | components["schemas"]["ComparisonSideEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
+            months: components["schemas"]["PerformanceMonth"][];
             days: components["schemas"]["PerformanceDay"][];
         };
         PeriodInput: {

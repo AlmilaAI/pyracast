@@ -33,7 +33,7 @@ import {
     type Performance,
 } from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
-import { ErrorCard } from "./comparison-scores";
+import { ErrorCard, ComparisonMonths, useCoverage } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
 import { ForecastTimeControl } from "./forecast-time";
 
@@ -318,6 +318,7 @@ function ComparisonResults({
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const reason = useComparisonReason();
+    const coverage = useCoverage();
     const { days, timezone } = data;
     const single = days.length === 1 ? days[0] : undefined;
 
@@ -343,9 +344,7 @@ function ComparisonResults({
     const noProduction = (day: ComparisonDayData) =>
         day.reason === "incomplete_or_invalid_day" ||
         day.reason === "production_not_in_yet";
-    const allUncompared =
-        firstDay?.reason != null &&
-        days.every((day) => day.compared_intervals === 0);
+    const allUncompared = firstDay?.reason != null && data.compared_days === 0;
     const soleReason = allUncompared
         ? days.every((day) => day.reason === firstDay.reason)
             ? reason(firstDay.reason)
@@ -367,36 +366,13 @@ function ComparisonResults({
     const dayOpen =
         selectedDay != null &&
         days.some((day) => day.date === selectedDay && day.hours.length > 0);
-    const coverageKind =
-        data.compared_days < data.requested_days ? "partial" : "all";
-    const intervals =
-        data.compared_intervals < data.daylight_intervals ? "partial" : "all";
-    const baseCoverage =
-        data.comparison_interval_minutes === 15
-            ? t("coverage_quarters", {
-                  coverage: coverageKind,
-                  intervals,
-                  daylight: data.daylight_intervals,
-                  days: data.compared_days,
-                  requested: data.requested_days,
-                  count: data.compared_intervals,
-              })
-            : t("coverage_hours", {
-                  coverage: coverageKind,
-                  intervals,
-                  daylight: data.daylight_intervals,
-                  days: data.compared_days,
-                  requested: data.requested_days,
-                  hours: data.compared_intervals,
-              });
     const copiedDays = days.filter(planIsComparedForecast).length;
-    const everyPlanCopied = copiedDays > 0 && copiedDays === data.compared_days;
     const provisional = provisionalRange(days);
     const calculatedAfterwards = calculatedAfterwardsRange(days);
     const markEachDay = (range: MarkedRange) =>
         data.compared_days === 0 || range.kind === "scattered";
     const coverageText = [
-        baseCoverage,
+        coverage(data, data.comparison_interval_minutes),
         calculatedAfterwards.kind === "all" && t("calculated_afterwards"),
         calculatedAfterwards.kind === "until" &&
             t("calculated_afterwards_until", {
@@ -427,9 +403,8 @@ function ComparisonResults({
                             headingLevel="h3"
                             intervalMinutes={data.comparison_interval_minutes}
                             source={data}
-                            sameAsCompared={everyPlanCopied}
                         />
-                        {copiedDays > 0 && !everyPlanCopied && (
+                        {copiedDays > 0 && (
                             <p className="fine">
                                 {t("plan_same_on_days", {
                                     copied: copiedDays,
@@ -440,6 +415,7 @@ function ComparisonResults({
                         <p className="fine comparison-coverage">
                             {coverageText}
                         </p>
+                        <ComparisonMonths data={data} />
                     </>
                 )}
             </div>
