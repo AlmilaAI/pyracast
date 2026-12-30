@@ -78,7 +78,7 @@ function totalMarks(plants: readonly PlantHours[]) {
  */
 export function plantsForecastExport(
     workspace: Pick<PlantRef, "tenantId" | "workspaceName" | "timezone">,
-    date: string,
+    deliveryDates: string | readonly string[],
     plants: readonly PlantHours[],
     file: string,
 ): ExportFile {
@@ -152,9 +152,15 @@ export function plantsForecastExport(
             ? { plant: item.name, basis: item.measurementBasis }
             : { plant: item.name };
 
+    const dates =
+        typeof deliveryDates === "string" ? [deliveryDates] : deliveryDates;
+    const date = dates[0]!;
     const facts: ExportFact[] = [
         ["workspace", workspace.workspaceName],
-        ["date", { kind: "day", day: date }],
+        [
+            "date",
+            dates.length > 1 ? dates.join(" / ") : { kind: "day", day: date },
+        ],
         ["time_zone", timeZoneCell(workspace.timezone, { date })],
     ];
     for (const item of entries) {
@@ -194,7 +200,7 @@ export function plantsForecastExport(
     }
 
     return table<Row>(
-        exportFilename(workspaceStem(workspace), date, file),
+        exportFilename(workspaceStem(workspace), ...dates, file),
         "all_plants",
         [
             ...dayTimeColumns<Row>(

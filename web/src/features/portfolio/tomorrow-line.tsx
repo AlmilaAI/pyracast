@@ -107,6 +107,7 @@ export function TomorrowLine({
     const t = useTranslations("Dashboard");
     const common = useTranslations("Common");
     const format = useFormat();
+    if (read.fetching && total.kind === "none") return t("tomorrowReading");
     if (!read.data || (read.error && total.kind === "none"))
         return t(read.error ? "tomorrowUnreadable" : "tomorrowReading");
     return (

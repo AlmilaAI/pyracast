@@ -283,7 +283,7 @@
         },
         "noPortfolioTotal": "No portfolio total",
         "separateTotals": "Separate totals by measurement basis",
-        "missingDaily": "Daily totals missing",
+        "missingDaily": "Daily total missing",
         "missingHourly": "Some hourly sums missing",
         "noHourly": "No hourly sums",
         "fileIncomplete": "incomplete",

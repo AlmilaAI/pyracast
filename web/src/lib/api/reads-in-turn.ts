@@ -16,6 +16,7 @@ export type TurnRead<T> = Pick<
     "data" | "error" | "denied" | "retryAfter" | "updatedAt"
 > & {
     outdated: boolean;
+    fetching: boolean;
     retry?: () => void;
     retryHeld?: boolean;
 };
@@ -43,7 +44,7 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     const owner = useOwner();
     const offline = useOffline();
     const inFlight = useRef(false);
-    const [manual, setManual] = useState({ beat, count: 0 });
+    const [manual, setManual] = useState({ beat, count: 0, pending: false });
     const extra = manual.beat === beat ? manual.count : 0;
     const client = useQueryClient();
     const queries = requests.map(({ options, cacheKey }) => ({
@@ -54,6 +55,7 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     const reads = results.map((result, index) => ({
         ...shownAnswer<Answer<P, "get">>(result),
         updatedAt: result.dataUpdatedAt,
+        fetching: result.fetchStatus === "fetching",
         outdated: !!client.getQueryState(queries[index]!.queryKey)
             ?.isInvalidated,
     }));
@@ -73,6 +75,7 @@ export function useReadsInTurn<P extends PathFor<"get">>(
         );
     };
     const held =
+        manual.pending ||
         results.some(({ fetchStatus }) => fetchStatus !== "idle") ||
         answeredAt.filter((at) => at >= beat).length + extra >=
             MOST_IN_A_BEAT ||
@@ -90,8 +93,7 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     const next = results[turn];
     const key = next && hashKey(queries[turn]!.queryKey);
     const read = useEffectEvent(() => {
-        if (next && !inFlight.current)
-            void next.refetch({ cancelRefetch: false });
+        if (next) void next.refetch({ cancelRefetch: false });
     });
     useEffect(() => {
         if (key) read();
@@ -106,10 +108,14 @@ export function useReadsInTurn<P extends PathFor<"get">>(
                 if (retryHeld || inFlight.current || !navigator.onLine) return;
                 inFlight.current = true;
                 // Re-reading the same key does not increase the number of distinct answers.
-                setManual({ beat, count: extra + 1 });
+                setManual({ beat, count: extra + 1, pending: true });
                 void results[index]!.refetch({ cancelRefetch: false }).finally(
                     () => {
                         inFlight.current = false;
+                        setManual((current) => ({
+                            ...current,
+                            pending: false,
+                        }));
                     },
                 );
             },

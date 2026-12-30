@@ -390,23 +390,21 @@ export function Portfolio() {
                             )}
                         </div>
                     )}
-                    {tomorrow.plants.length >= 2 && (
-                        <TomorrowFile
-                            tenant={tenant}
-                            tomorrow={tomorrow}
-                            reveal={(id) => {
-                                setSearch("");
-                                setStatus("all");
-                                requestAnimationFrame(() => {
-                                    const row = document.getElementById(
-                                        `tomorrow-${id}`,
-                                    );
-                                    row?.focus();
-                                    row?.scrollIntoView({ block: "center" });
-                                });
-                            }}
-                        />
-                    )}
+                    <TomorrowFile
+                        tenant={tenant}
+                        tomorrow={tomorrow}
+                        reveal={(id) => {
+                            setSearch("");
+                            setStatus("all");
+                            requestAnimationFrame(() => {
+                                const row = document.getElementById(
+                                    `tomorrow-${id}`,
+                                );
+                                row?.focus();
+                                row?.scrollIntoView({ block: "center" });
+                            });
+                        }}
+                    />
                     <p className="fine" role="status">
                         {narrowed &&
                             t("shownOf", {

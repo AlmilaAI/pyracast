@@ -179,11 +179,12 @@ export function PlantList({
                                     </span>
                                 </>
                             )}
-                            {item?.previous && (
-                                <span className="plant-row-marks">
-                                    {t("tomorrowPrevious")}
-                                </span>
-                            )}
+                            {item?.previous &&
+                                read?.data?.freshness !== "stale" && (
+                                    <span className="plant-row-marks">
+                                        {t("tomorrowPrevious")}
+                                    </span>
+                                )}
                             {item?.kind === "none" && !read && (
                                 <span className="plant-row-marks">
                                     {t("tomorrowNone")}

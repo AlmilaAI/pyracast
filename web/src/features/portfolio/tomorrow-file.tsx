@@ -18,6 +18,7 @@ export function TomorrowFile({
     const forecast = useTranslations("Forecast");
     const file = useTranslations("ExportFile.files");
     const { plants, waiting, recomputing } = tomorrow;
+    if (plants.length < 2) return null;
     const included = plants.filter(
         ({ kind }) => kind === "total" || kind === "incomplete",
     ).length;

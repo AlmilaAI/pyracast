@@ -149,11 +149,17 @@ export function totalLimits(plants: TomorrowPlant[]) {
     const { groups, mixed, unknown } = forecastGroups(plants);
     if (unknown) return ["noPortfolioTotal"] as const;
     const sun = new Set<number>();
-    const covered = plants.map(({ read, period, kind }) =>
-        read?.data && (kind === "total" || kind === "incomplete")
-            ? forecastCoverage(read.data, period, sun)
-            : null,
-    );
+    const covered = plants.map(({ read, period, kind }) => {
+        if (!read?.data || (kind !== "total" && kind !== "incomplete"))
+            return null;
+        const complete = new Map<number, number | null>();
+        for (const hour of forecastCoverage(read.data, period)) {
+            if (hour.sunlit) sun.add(hour.start);
+            if (hour.energy_mwh != null)
+                complete.set(hour.start, hour.without_outage_mwh);
+        }
+        return complete;
+    });
     const listed = listedForecastHours(
         [...sun],
         (at) => at,
@@ -174,7 +180,7 @@ export function totalLimits(plants: TomorrowPlant[]) {
         | "missingHourly"
         | "noHourly"
     )[] = [];
-    if (mixed) limits.push("separateTotals");
+
     const daily = groups.filter((group) => group.daily).length;
     let supported = 0;
     for (const { entries } of groups)
@@ -182,7 +188,8 @@ export function totalLimits(plants: TomorrowPlant[]) {
             if (entries.every(({ index }) => covered[index]?.has(start)))
                 supported++;
         }
-    if (!daily && !supported) return [...limits, "noPortfolioTotal" as const];
+    if (!daily && !supported) return ["noPortfolioTotal"] as const;
+    if (mixed) limits.push("separateTotals");
     if (daily < groups.length) limits.push("missingDaily");
     if (supported < listed.length * groups.length)
         limits.push(supported ? "missingHourly" : "noHourly");
@@ -219,7 +226,7 @@ export function tomorrowSnapshot(
             total,
             period: periods.get(key)!,
             kind:
-                state === "waiting"
+                state === "waiting" || (!included && read?.fetching)
                     ? "waiting"
                     : !included && read?.error
                       ? "unreadable"

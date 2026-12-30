@@ -19,7 +19,13 @@ export function tomorrowSheet(
     },
 ) {
     const { locale, plants } = snapshot;
-    const { date, timezone } = plants[0]!;
+    const contributors = plants.filter(
+        ({ kind }) => kind === "total" || kind === "incomplete",
+    );
+    const zones = new Set(contributors.map((item) => item.timezone));
+    const dates = [...new Set(contributors.map((item) => item.date))].sort();
+    const timezone = zones.size === 1 ? contributors[0]!.timezone : "UTC";
+
     const byName = new Intl.Collator(locale, { numeric: true });
     const names = plants.map(({ site }) => cleanLabel(siteName(site)));
     const counts = new Map<string, number>();
@@ -40,7 +46,8 @@ export function tomorrowSheet(
                 label,
                 name: [
                     label,
-                    periods.size > 1 && `${item.date} ${item.timezone}`,
+                    (periods.size > 1 || zones.size > 1) &&
+                        `${item.date} ${item.timezone}`,
                     provisional && labels.provisional,
                     previous && labels.previous,
                     kind !== "total" && kind !== "waiting" && labels[kind],
@@ -62,7 +69,7 @@ export function tomorrowSheet(
     return {
         ...plantsForecastExport(
             { tenantId: tenant.id, workspaceName: tenant.name, timezone },
-            date,
+            dates,
             columns,
             labels.file,
         ),

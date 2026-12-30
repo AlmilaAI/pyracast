@@ -59,61 +59,20 @@ function sunlit(
     );
 }
 
-// Find complete slots and pre-outage zeros without expanding or sorting intervals.
-export function forecastCoverage(
-    forecast: Forecast,
-    [start, end]: readonly [number, number],
-    sun: Set<number>,
-) {
-    const complete = new Map<number, number>();
-    if (!forecast.result) return complete;
-    const step = (forecast.result.resolution_minutes ?? 60) * 60_000;
-    const slots = new Map<number, number>();
-    const invalid = new Set<number>();
-    const original = forecast.result.intervals ?? [];
-    const rows = forecastIntervals(forecast);
-    for (const [index, row] of rows.entries()) {
-        const at = Date.parse(row.start);
-        const hour = start + Math.floor((at - start) / HOUR_MS) * HOUR_MS;
-        if (
-            slots.has(at) ||
-            (at - start) % step !== 0 ||
-            Date.parse(row.end) - at !== step ||
-            !Number.isFinite(row.energy_mwh)
-        )
-            invalid.add(hour);
-        slots.set(at, original[index]?.energy_mwh ?? NaN);
-    }
-    for (let at = start; at < end; at += HOUR_MS) {
-        const until = Math.min(at + HOUR_MS, end);
-        let before = 0;
-        let any = invalid.has(at);
-        let full = !any && (step === 900_000 || step === HOUR_MS);
-        if (step === 900_000 || step === HOUR_MS)
-            for (let t = at; t < until; t += step) {
-                const original = slots.get(t);
-                if (original === undefined) full = false;
-                else {
-                    any = true;
-                    before += original;
-                }
-            }
-        if (sunlit(forecast, at, until, any)) sun.add(at);
-        if (full) complete.set(at, before);
-    }
-    return complete;
-}
-
-type Interval = ReturnType<typeof forecastIntervals>[number];
+type Sample = {
+    start: number;
+    end: number;
+    energy_mwh: number | null | undefined;
+};
 
 function fillNight(
-    rows: Interval[],
+    rows: Sample[],
     start: number,
     end: number,
     step: number,
-): Interval[] {
+): Sample[] {
     if (step !== 900_000 && step !== HOUR_MS) return rows;
-    const present = new Set(rows.map((row) => Date.parse(row.start)));
+    const present = new Set(rows.map((row) => row.start));
     const filled = rows.map((row) => ({
         ...row,
         energy_mwh: row.energy_mwh ?? 0,
@@ -121,30 +80,39 @@ function fillNight(
     for (let at = start; at < end; at += step) {
         if (present.has(at)) continue;
         filled.push({
-            start: new Date(at).toISOString(),
-            end: new Date(at + step).toISOString(),
+            start: at,
+            end: at + step,
             energy_mwh: 0,
         });
     }
     return filled;
 }
 
-/** The day by the hour, recorded outages included, also for a plant forecast by the quarter-hour. */
-export function forecastHours(
+function hourlyValues(
     forecast: Forecast,
     includeEmptyHours = false,
     options: { bounds?: readonly [number, number]; fillNight?: boolean } = {},
-): HourEnergy[] {
+) {
     const { result } = forecast;
     if (!result) return [];
-    const rows = forecastIntervals(forecast);
-    type Row = (typeof rows)[number];
-    const unstopped = new Map(
-        (result.intervals ?? []).map((row) => [row.start, row.energy_mwh]),
+    const rows = forecastIntervals(forecast).map(
+        ({ start, end, energy_mwh }) => ({
+            start: Date.parse(start),
+            end: Date.parse(end),
+            energy_mwh,
+        }),
     );
+    const unstopped = forecast.outage_scenario
+        ? new Map(
+              (result.intervals ?? []).map((row) => [
+                  Date.parse(row.start),
+                  row.energy_mwh,
+              ]),
+          )
+        : null;
 
     const step = (result.resolution_minutes ?? 60) * 60_000;
-    const startOf = (row: Row) => Date.parse(row.start);
+    const startOf = (row: Sample) => row.start;
     const [dayStartMs, dayEndMs] =
         options.bounds ?? localDayBoundsMs(forecast.date, forecast.timezone);
     return groupByElapsedHour(rows, {
@@ -163,10 +131,10 @@ export function forecastHours(
             options.fillNight && !lit
                 ? fillNight(hour.rows, hour.startMs, hour.endMs, step)
                 : hour.rows;
-        const total = (valueOf: (row: Row) => number | null | undefined) =>
+        const total = (valueOf: (row: Sample) => number | null | undefined) =>
             sumCompleteHour(samples, hour.startMs, hour.endMs, {
                 startOf,
-                endOf: (row) => Date.parse(row.end),
+                endOf: (row) => row.end,
                 expectedDurationMs: step,
                 valueOf: (row) => {
                     const energy = valueOf(row);
@@ -177,14 +145,52 @@ export function forecastHours(
                 },
                 sum: (values) => values.reduce((all, value) => all + value, 0),
             }).total;
+        const energy = total((row) => row.energy_mwh);
         return {
-            start: new Date(hour.startMs).toISOString(),
-            end: new Date(hour.endMs).toISOString(),
-            energy_mwh: total((row) => row.energy_mwh),
-            without_outage_mwh: total((row) => unstopped.get(row.start)),
+            start: hour.startMs,
+            end: hour.endMs,
+            energy_mwh: energy,
+            without_outage_mwh: unstopped
+                ? total((row) => unstopped.get(row.start))
+                : energy,
             sunlit: lit,
         };
     });
+}
+
+// Query answers are immutable. A replacement answer invalidates only that plant's coverage.
+const coverage = new WeakMap<Forecast, ReturnType<typeof hourlyValues>>();
+
+export function forecastCoverage(
+    forecast: Forecast,
+    bounds: readonly [number, number],
+) {
+    let values = coverage.get(forecast);
+    if (
+        !values ||
+        values[0]?.start !== bounds[0] ||
+        values.at(-1)?.end !== bounds[1]
+    ) {
+        values = hourlyValues(forecast, true, { bounds });
+        coverage.set(forecast, values);
+    }
+    return values;
+}
+
+export function forecastHours(
+    forecast: Forecast,
+    includeEmptyHours = false,
+    options: { bounds?: readonly [number, number]; fillNight?: boolean } = {},
+): HourEnergy[] {
+    const values =
+        includeEmptyHours && options.bounds && !options.fillNight
+            ? forecastCoverage(forecast, options.bounds)
+            : hourlyValues(forecast, includeEmptyHours, options);
+    return values.map((hour) => ({
+        ...hour,
+        start: new Date(hour.start).toISOString(),
+        end: new Date(hour.end).toISOString(),
+    }));
 }
 
 export function forecastGapId(start: string) {
