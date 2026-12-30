@@ -246,15 +246,9 @@ def _plan_text(data: ComparisonResult) -> str:
     if not data.copied_plan_days:
         return first_version
     if data.compared_days == 1:
-        copied = _(
-            "Rounded to the precision of the filed plan, "
-            "the Pyracast forecast matches KGÜP on the only day compared."
-        )
+        copied = _("KGÜP matches the rounded Pyracast forecast on the only day compared.")
     else:
-        copied = _(
-            "Rounded to the precision of the filed plan, "
-            "the Pyracast forecast matches KGÜP on %(copied)d of %(days)d days."
-        ) % {
+        copied = _("KGÜP matches the rounded Pyracast forecast on %(copied)d of %(days)d days.") % {
             "copied": data.copied_plan_days,
             "days": data.compared_days,
         }
@@ -359,7 +353,7 @@ def _day_rows(
                             if day_row.forecast_update_state and day_row.compared_intervals
                             else None,
                             _("Outage") if any(h.outage for h in day_row.hours) else None,
-                            _("Match after rounding to KGÜP precision")
+                            _("Same when rounded")
                             if day_row.plan_is_compared_forecast
                             else _reason_label(day_row.reason),
                         ),
