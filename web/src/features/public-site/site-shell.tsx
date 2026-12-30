@@ -58,6 +58,13 @@ function languageSwitch(
             target,
         };
     }
+    if (languageHref) {
+        return {
+            href: languageHref,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
+    }
     if (translatedPages.has(page)) {
         return {
             href:

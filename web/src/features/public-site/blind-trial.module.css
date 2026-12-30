@@ -1,0 +1,105 @@
+.downloadCard {
+    max-width: 48rem;
+    margin-bottom: var(--space-10);
+    padding: var(--space-5) var(--space-6);
+    border: 1px solid var(--rule);
+    border-left: 4px solid var(--amber);
+    border-radius: 4px;
+    background: var(--olive-100);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.downloadCard h2 {
+    margin: 0;
+    font-size: 1rem;
+    letter-spacing: 0;
+    color: var(--ink);
+}
+
+.downloadCard p {
+    margin: 0;
+    color: var(--ink);
+    line-height: 1.55;
+}
+
+.downloadActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-5);
+    margin-top: var(--space-1);
+}
+
+.downloadButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 var(--space-5);
+    border-radius: 4px;
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 600;
+    text-decoration: none;
+    line-height: 1.2;
+}
+
+.downloadButton:hover,
+.downloadButton:focus-visible {
+    opacity: 0.92;
+}
+
+.downloadMeta {
+    font-size: 0.9rem;
+    color: var(--muted);
+}
+
+.gateList {
+    margin: var(--space-4) 0 0;
+    border-top: 1px solid var(--rule);
+}
+
+.gateList > div {
+    display: grid;
+    grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+    gap: var(--space-1) var(--space-6);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--rule);
+}
+
+.gateList dt {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.gateList dd {
+    margin: 0;
+    color: var(--ink);
+    line-height: 1.55;
+}
+
+.gateNote {
+    margin-top: var(--space-3);
+    font-size: 0.92rem;
+    color: var(--muted);
+}
+
+.linksRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
+    margin-top: var(--space-4);
+}
+
+@media (max-width: 640px) {
+    .downloadCard {
+        padding: var(--space-4) var(--space-4);
+    }
+
+    .gateList > div {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-1);
+    }
+}
