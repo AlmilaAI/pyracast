@@ -45,12 +45,6 @@ class InternalLink(TextCell):
     row: int
     column: int
 
-    def __post_init__(self) -> None:
-        if self.sheet != sanitize_sheet_name(self.sheet, set()):
-            raise ValueError("Expected a generated worksheet name")
-        if not (0 <= self.row < 1048576 and 0 <= self.column < 16384):
-            raise ValueError("Destination outside the worksheet")
-
 
 @dataclass(frozen=True, slots=True)
 class NumberCell:
