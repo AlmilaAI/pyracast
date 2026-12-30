@@ -2,7 +2,7 @@
 title: "Güneş üretim tahminini nasıl ölçüyoruz?"
 heading: "Tahmin doğruluğunu"
 headingAccent: "nasıl ölçüyoruz?"
-description: "Yayımlanan sabah kesim puanı, otomatik Karşılaştırma seçimi, sonradan hesaplanan günler, duruş ayrımı ve canlı kör deneme kuralları."
+description: "Güneş tahmininin hatasını nasıl ölçüyoruz? Sabah saatinde sabitlenen tahmin, gündüz saatleri, duruşlar, sonradan hesaplanan günler ve kör deneme."
 market: TR
 language: tr
 published: "2026-12-29"
@@ -62,7 +62,7 @@ examples:
     unit: ratio
 ---
 
-Yayımlanan ve satış doğruluk ölçülerinde her teslim günü için tek bir tahmini puanlarız. Bu tahmin, ilan edilen sabah kesim saatinde sabitlenir; gerçek üretim o anda bilinmez. Yalnız gün ışığı saatlerini sayarız. Kayıtlı duruşları ve kısıtlı saatleri hava hatasından ayırır, sonradan hesaplanan günleri açıkça işaretleriz.
+Güneş tahminini yalnız gündüz saatlerinde ölçeriz. Geceyi de katarsanız hata olduğundan küçük görünür. Yayımladığımız doğruluk puanında her teslim günü için tek bir tahmin vardır. Onu ilan ettiğimiz sabah saatinde, gerçek üretim daha bilinmezken sabitleriz.
 
 Örnek bir 10 MW (AC) santral günde 10 saat üretsin, 14 saat sıfır versin. Tahmin o gün toplam 12 MWh şaşsın. Yalnız 10 gündüz saatinde hata saatte 1,2 MWh eder. Aynı sapmayı 24 saate bölüp 10 MW güce oranlarsanız {example:dilutedNmae} görünür. Piyasadaki {example:vendorClaim} iddiaları gece saatleri, geç gelen hava verisi veya çıkarılan zor günlerle şişirilebilir.
 
@@ -70,7 +70,7 @@ Yayımlanan ve satış doğruluk ölçülerinde her teslim günü için tek bir 
 
 Tek bir yüzde gördüğünüzde önce neyin neye bölündüğünü sorun. Hatayı küçük gösteren üç alışkanlık vardır:
 
-- **Geceyi hesaba katmak:** Karanlıkta tahmin de üretim de sıfırdır. Yukarıdaki 12 MWh sapma, 24 saate yayılınca kurulu güce göre {example:dilutedNmae} görünür. Yalnız 10 gün ışığı saatinde oran {example:daylightCapNmae}, 50 MWh üretimde hata payı {example:daylightProdShare} çıkar.
+- **Geceyi hesaba katmak:** Karanlıkta tahmin de üretim de sıfırdır. Yukarıdaki 12 MWh sapma, 24 saate yayılınca kurulu güce göre {example:dilutedNmae} görünür. Yalnız 10 gün ışığı saatinde bu oran {example:daylightCapNmae} olur. Santral o gün 50 MWh ürettiyse üretime göre hata {example:daylightProdShare} çıkar.
 - **Sonradan gelen havayı kullanmak:** Bir gün önceki tahmin yerine teslim gününün güncel havası puanlanırsa teklif anındaki belirsizlik görünmez.
 - **Zor günleri atmak:** Ani bulut, sis ve kar günleri çıkarılınca ortalama iyileşir. Oysa dengesizlik ve [KÜPST](/tr/hesapla/kupst/) riski o saatlerde büyür.
 
@@ -86,7 +86,7 @@ Tek bir yüzde gördüğünüzde önce neyin neye bölündüğünü sorun. Hatay
 | **Kurulu güce göre gün ışığı nMAE** | Gün ışığı MAE / kapasite (MW, AC veya bağlantı sınırı) | Farklı büyüklükteki santralleri aynı ölçekte kıyaslarsınız. |
 | **Üretime göre hata payı** | ∑ \|tahmin − gerçekleşen\| / ∑ gerçekleşen | Sapmanın toplam üretime oranını görürsünüz. |
 
-Üretim azken aynı MWh sapma, üretime göre daha büyük yüzde verir. Kapasite paydasında AC inverter gücü, bağlantı sınırı veya DC panel gücü ayrımını sorun.
+Üretim azken aynı MWh sapma, üretime göre daha büyük yüzde verir. Kapasiteye göre verilen yüzdede de paydayı sorun: AC inverter gücü mü, bağlantı sınırı mı, DC panel gücü mü?
 
 Bağlı KGÜP yoksa Pyracast ortalama hatayı (MAE) ve hata payını birlikte gösterir. Uygun 15 dakikalık santrallerde çeyrek saat başına da hesaplar. Puanlanan üretim sıfırsa hata payı göstermez.
 
@@ -96,7 +96,7 @@ Bağlı KGÜP yoksa Pyracast ortalama hatayı (MAE) ve hata payını birlikte g�
 
 ## Örnek iki gün: açık gün ve ani bulut günü {% #ornek-gun %}
 
-Aşağıda sentetik bir 10 MW (AC) santralin 07:00–17:00 gün ışığı aralığındaki iki günü yer alır.
+Aşağıda sentetik bir 10 MW (AC) santralin iki günü var: biri açık, biri ani bulutlu. İkisinde de gün ışığı 07:00–17:00 arasındadır.
 
 {% image src="ornek-gun-tahmin-anatomisi.svg" alt="Sentetik 10 MW AC güneş santralinde açık gün ve ani bulut günü karşılaştırması. Açık günde 10 puanlanan saatte MAE 0,24 MWh/saat ve hata payı {example:clearDayShare}; ani bulutlu günde 8 puanlanan saatte MAE 1,50 MWh/saat ve hata payı {example:cloudyProdShare}, 14:00-16:00 kısıt işaretli duruş aralığı puandan ayrı." caption="Sentetik 10 MW (AC) santral. Gece saatleri puana girmez; 14:00–16:00 kısıt işaretli saatler puandan ayrıdır." /%}
 
@@ -109,11 +109,11 @@ B gününe 14 gece saatini katarsanız 22 saatlik MAE 0,55 MWh/saat ({example:cl
 
 Üç durumu ayrı tutarız:
 
-- **Yayımlanan ve satış doğruluğu:** Her teslim günü için tek bir canlı tahmini puanlarız. Tahmin, ilan edilen sabah kesim saatinde (örneğin 09:00 sabah postası) sabitlenir. Gerçek üretim o anda bilinmez; sonradan hesaplanan günler bu puanlara katılmaz.
-- **Otomatik Karşılaştırma ekranı:** Aynı gün için birden fazla uygun canlı tahmin varsa ekran aralarından seçim yapabilir. Ortak puanlanan aralıklarda gerçek üretime göre toplam mutlak hatası en düşük olanı gösterir. Bu seçim üretim belli olduktan sonra yapılır. Örneğin ana sayfadaki 13:00 örneğinde 6,9 MWh tahmin ve 2,1 MWh üretim 4,8 MWh sapar. Bu bir saatlik hatadır; ekran toplam hataya göre sıralayabilir, raporlar ise sabah kesim saatinde sabitlenen tek tahmini puanlar.
-- **Sonradan hesaplanan günler:** Güncel yöntemde teslim günü ilk ışıktan önce çıkan uygun canlı tahmin yoksa günü sonradan hesaplarız. Santrali yeni bağladığınızda eski günler böyledir. Arşivlenen hava verisi özgün tahmin saatiyle sınırlıdır. Santral, kapasite, duruş veya sayaç kayıtları düzeltilirse ekrandaki değerler değişebilir. Üretime en yakın kaydı hiçbir zaman seçmeyiz. Güncel sabah saatini, yoksa en son hesaplananı gösterir ve günün sonradan hesaplandığını belirtiriz.
+- **Yayımladığımız doğruluk puanı:** Her teslim günü için tek bir canlı tahmini puanlarız: ilan ettiğimiz sabah saatinde, örneğin 09:00'da elde olanı. Gerçek üretim o anda bilinmez. Sonradan hesaplanan günler bu puana girmez.
+- **Karşılaştırma ekranı:** Bir gün için birden fazla uygun canlı tahmin varsa ekran, puanlanan saatlerde toplam mutlak hatası en düşük olanı gösterir. Bu seçim üretim belli olduktan sonra yapılır. Belirli bir saatte elinizde hangi tahminin olduğunu görmek için o saati seçin.
+- **Sonradan hesaplanan günler:** Teslim gününün ilk ışığından önce çıkmış uygun bir canlı tahmin yoksa günü sonradan hesaplarız. Santrali yeni bağladığınızda eski günler böyledir. Hava verisi, o günün özgün tahmin saatine kadar yayımlananlarla sınırlıdır. Üretime en yakın kaydı hiçbir zaman seçmeyiz: güncel sabah saatinin kaydını, o yoksa en son hesaplananı gösteririz. Ekranda günün sonradan hesaplandığını görürsünüz.
 
-Güncel yöntemdeki uygun canlı tahmin varsa günü sonradan hesaplamayla değiştirmeyiz. Yine de sonradan girilen duruş, kapasite veya sayaç düzeltmeleri ekrandaki değerleri güncelleyebilir. Teklif anındaki tahmini birebir sınamak için kapı saatinde sakladığınız dosyayı kullanın.
+Uygun bir canlı tahmin varsa günü yeniden hesaplayıp onun yerine koymayız. Yine de sonradan girilen duruş, kapasite veya sayaç düzeltmeleri ekrandaki değerleri değiştirebilir. Teklif anındaki tahmini birebir sınamak için kapı saatinde sakladığınız dosyayı kullanın.
 
 ## Hesaba hangi saatler ve veriler girer? {% #saatler-ve-veriler %}
 
