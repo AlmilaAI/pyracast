@@ -316,14 +316,19 @@ function moved(state: State, action: Action): State {
         case "ruleYear": {
             const to2027 = action.year === 2027;
             const day = to2027 ? "2027-01-01" : state.day2026;
-            return moment.day === day
-                ? state
+            if (moment.day === day) return state;
+            // The hour may have changed meanwhile: read its own published prices.
+            return !to2027 && state.known2026
+                ? {
+                      ...state,
+                      moment: momentOf(day, moment.hour, state.known2026, true),
+                  }
                 : {
                       ...state,
                       moment: {
                           ...moment,
                           day,
-                          known: to2027 ? null : state.known2026,
+                          known: null,
                           mine: true,
                       },
                   };

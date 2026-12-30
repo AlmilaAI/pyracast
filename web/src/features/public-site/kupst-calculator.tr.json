@@ -31,11 +31,11 @@
     "oneHour": "Tek saat",
     "wholeDay": "Tüm gün",
     "fields": {
-        "planMwh": "Plan (beklenen üretim, MWh)",
-        "netMwh": "Net üretim (MWh)",
-        "producedMwh": "Üretim (MWh)",
-        "dayAheadPrice": "PTF (TL/MWh)",
-        "systemMarginalPrice": "SMF (TL/MWh)"
+        "planMwh": "Planladığınız üretim (MWh)",
+        "netMwh": "Gerçekleşen net üretim (MWh)",
+        "producedMwh": "Gerçekleşen üretim (MWh)",
+        "dayAheadPrice": "Gün öncesi fiyatı (PTF, TL/MWh)",
+        "systemMarginalPrice": "Sistem fiyatı (SMF, TL/MWh)"
     },
     "planHint": "Güncel KGÜP'e (Kesinleşmiş gün öncesi üretim/tüketim programı) yük alma talimatı (YAL) eklenip yük atma talimatı (YAT) çıkarılarak bulunur. Santraliniz katılıyorsa sekonder frekans (SRDM) ve sınırlı frekans hassasiyet modu (SFHM) miktarlarını da ekleyin.",
     "paste": "Saatlik veriler",

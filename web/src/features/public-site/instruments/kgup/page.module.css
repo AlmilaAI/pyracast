@@ -1,7 +1,7 @@
 .stage {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
+    gap: var(--space-3);
     min-width: 0;
 }
 .clock {
@@ -234,6 +234,11 @@
 .key [data-look="shut"]::before {
     background: var(--white);
 }
+.key [data-look="now"]::before {
+    width: 3px;
+    border: 0;
+    background: var(--forest);
+}
 .controls {
     display: flex;
     flex-wrap: wrap;
@@ -393,12 +398,18 @@
     list-style: none;
 }
 .doors .axis li {
+    --offset: calc(var(--down) * 1px);
     position: absolute;
     inset: 0 0 auto;
     margin: 0;
     padding-block: var(--space-0-5);
     line-height: 1.4;
-    transform: translateY(calc(var(--down) * 1px));
+    transform: translateY(var(--offset));
+}
+.axis [data-side="sale"] li:last-child {
+    position: relative;
+    margin-top: var(--offset);
+    transform: none;
 }
 .axis li::before {
     content: "";

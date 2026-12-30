@@ -1,306 +1,246 @@
 "use client";
 
+import { useId, useMemo, useState, type CSSProperties } from "react";
+import { guidePath } from "@/lib/content/paths";
 import {
-    useCallback,
-    useMemo,
-    useState,
-    useSyncExternalStore,
-    type CSSProperties,
-    type ReactNode,
-} from "react";
+    NumberField,
+    useClientEnabled,
+} from "@/features/public-site/calculator-parts";
+import { formatInputNumber } from "@/features/public-site/number-input";
 import { DragRange } from "../drag-range";
 import { linearScale } from "../drawing";
+import { InlineNumber } from "../inline-number";
 import kit from "../instrument.module.css";
+import { Ridge } from "../ridge";
+import shared from "../stage.module.css";
 import {
-    BASELOAD_MAX,
-    BASELOAD_MIN,
-    BASELOAD_STEP,
+    BASE_SOLAR_PEAK_KW,
     DEFAULT_STATE,
-    DURATION_OPTIONS,
-    LOAD_MAX,
-    LOAD_MIN,
-    LOAD_STEP,
-    WORKED_EXAMPLE_STATE,
     clampState,
+    equalStartsHeadline,
     evaluateSelfConsumption,
     formatHour,
     formatKwTr,
     formatKwhTr,
-    formatTiedStartsTr,
+    formatNumberTr,
     formatWindow,
+    parseDurationHours,
+    parseLoadKw,
+    parseSiteKw,
     type HourEnergyBalance,
     type SelfConsumptionEvaluation,
     type SelfConsumptionInput,
 } from "./model";
 import styles from "./page.module.css";
 
-const noopSubscribe = () => () => {};
-function useClientEnabled(): boolean {
-    return useSyncExternalStore(
-        noopSubscribe,
-        () => true,
-        () => false,
-    );
-}
-
-const SVG_W = 440;
-const SVG_H = 220;
-const PAD_L = 48;
-const PAD_R = 16;
-const PAD_T = 34;
-const PAD_B = 30;
+const unlicensed2027Path = `${guidePath("ges-2027-degisiklikleri")}#lisanssiz-santraller`;
+const SVG_W = 560;
+const SVG_H = 276;
+const PAD_L = 46;
+const PAD_R = 14;
+const PAD_T = 26;
+const PAD_B = 34;
+const PLOT_W = SVG_W - PAD_L - PAD_R;
 const PLOT_H = SVG_H - PAD_T - PAD_B;
 const HOUR_TICKS = [0, 6, 12, 18, 24] as const;
+const BEST_PILL_W = 94;
+const BEST_PILL_H = 22;
+const DRAG_TAG_HALF_W = 46;
 
 const xScale = linearScale([0, 24], [PAD_L, SVG_W - PAD_R]);
 const roundCoord = (value: number) => Math.round(value * 10) / 10;
 
-function percentPosition(value: number, min: number, max: number): number {
-    if (max <= min) return 0;
-    return Math.min(
-        100,
-        Math.max(0, Number((((value - min) / (max - min)) * 100).toFixed(2))),
-    );
+const NICE_MULTIPLIERS = [2, 5, 1, 2.5, 4, 3] as const;
+
+function niceYMax(maxKw: number): { yMax: number; ticks: readonly number[] } {
+    const target = Math.max(10, maxKw);
+    const exp = Math.floor(Math.log10(target));
+    let best: {
+        yMax: number;
+        step: number;
+        count: number;
+        rank: number;
+    } | null = null;
+
+    for (let e = exp - 1; e <= exp; e++) {
+        const mag = 10 ** e;
+        for (let rank = 0; rank < NICE_MULTIPLIERS.length; rank++) {
+            const step = NICE_MULTIPLIERS[rank]! * mag;
+            const count = Math.ceil(target / step - 1e-9);
+            if (count < 3 || count > 5) continue;
+            const yMax = Math.round(count * step * 100) / 100;
+            if (
+                !best ||
+                yMax < best.yMax - 1e-9 ||
+                (Math.abs(yMax - best.yMax) <= 1e-9 && rank < best.rank)
+            ) {
+                best = { yMax, step, count, rank };
+            }
+        }
+    }
+
+    const chosen = best ?? {
+        yMax: Math.ceil(target / 100) * 100,
+        step: (Math.ceil(target / 100) * 100) / 4,
+        count: 4,
+        rank: 0,
+    };
+    const ticks: number[] = [];
+    for (let i = 0; i <= chosen.count; i++) {
+        ticks.push(Math.round(i * chosen.step * 100) / 100);
+    }
+    return { yMax: chosen.yMax, ticks };
 }
 
 function buildStepPath(
-    values: readonly (number | null)[],
+    values: readonly number[],
     yScale: (kw: number) => number,
 ): string {
-    const parts: string[] = [];
-    let drawing = false;
-    for (let h = 0; h < 24; h++) {
-        const kw = values[h];
-        if (kw === null || kw === undefined) {
-            drawing = false;
-            continue;
-        }
-        const x1 = roundCoord(xScale(h));
-        const x2 = roundCoord(xScale(h + 1));
-        const y = roundCoord(yScale(kw));
-        if (!drawing) {
-            parts.push(`M${x1},${y} H${x2}`);
-            drawing = true;
-        } else {
-            parts.push(`V${y} H${x2}`);
-        }
-    }
-    return parts.join(" ");
+    return values
+        .map((kw, hour) => {
+            const start = hour === 0 ? `M${roundCoord(xScale(0))},` : "V";
+            return `${start}${roundCoord(yScale(kw))} H${roundCoord(xScale(hour + 1))}`;
+        })
+        .join(" ");
 }
 
-function buildSolarAreaPath(
-    values: readonly (number | null)[],
-    yScale: (kw: number) => number,
-    baseY: number,
-): string {
-    const segments: string[] = [];
-    let startIdx: number | null = null;
-
-    const flush = (endIdx: number) => {
-        if (startIdx === null) return;
-        const firstX = roundCoord(xScale(startIdx));
-        const lastX = roundCoord(xScale(endIdx));
-        const cmds: string[] = [`M${firstX},${baseY}`];
-        for (let h = startIdx; h < endIdx; h++) {
-            const x1 = roundCoord(xScale(h));
-            const x2 = roundCoord(xScale(h + 1));
-            const y = roundCoord(yScale(values[h]!));
-            cmds.push(`L${x1},${y} H${x2}`);
-        }
-        cmds.push(`L${lastX},${baseY} Z`);
-        segments.push(cmds.join(" "));
-        startIdx = null;
-    };
-
-    for (let h = 0; h < 24; h++) {
-        const kw = values[h];
-        if (kw === null || kw === undefined) {
-            flush(h);
-        } else if (startIdx === null) {
-            startIdx = h;
-        }
-    }
-    flush(24);
-    return segments.join(" ");
-}
-
-function yAxisTicksFor(yMax: number): readonly number[] {
-    if (yMax <= 600) return [0, 200, 400, 600];
-    if (yMax <= 800) return [0, 200, 400, 600, 800];
-    return [0, 250, 500, 750, 1000];
-}
-
-function ControlSlider({
-    id,
-    label,
-    labelContent,
-    displayValue,
-    hint,
-    min,
-    max,
-    step,
-    stepUnit,
-    value,
-    valueText,
-    disabled,
-    onChange,
-}: {
-    id: string;
-    label: string;
-    labelContent?: ReactNode;
-    displayValue: string;
-    hint?: string;
-    min: number;
-    max: number;
-    step: number;
-    stepUnit: string;
-    value: number;
-    valueText: string;
-    disabled: boolean;
-    onChange: (next: number) => void;
-}) {
-    const at = percentPosition(value, min, max);
-    return (
-        <div className={styles.fieldGroup}>
-            <div className={styles.fieldHeader}>
-                <label htmlFor={id}>{labelContent ?? label}</label>
-                <span className={styles.fieldValue}>{displayValue}</span>
-            </div>
-            <div className={styles.sliderRow}>
-                <button
-                    type="button"
-                    className={styles.stepBtn}
-                    aria-label={`${label}: ${step} ${stepUnit} azalt`}
-                    disabled={disabled || value <= min}
-                    onClick={() => onChange(Math.max(min, value - step))}
-                >
-                    −
-                </button>
-                <div
-                    className={styles.railWrap}
-                    style={{ "--at": at } as CSSProperties}
-                >
-                    <span className={styles.railFill} aria-hidden="true" />
-                    <DragRange
-                        id={id}
-                        name={id}
-                        label={label}
-                        min={min}
-                        max={max}
-                        step={step}
-                        value={value}
-                        valueText={valueText}
-                        disabled={disabled}
-                        onChange={onChange}
-                        className={styles.rangeInput}
-                    />
-                    <i
-                        className={`${kit.handle} ${styles.thumb} ${kit.walk}`}
-                        aria-hidden="true"
-                    />
-                </div>
-                <button
-                    type="button"
-                    className={styles.stepBtn}
-                    aria-label={`${label}: ${step} ${stepUnit} artır`}
-                    disabled={disabled || value >= max}
-                    onClick={() => onChange(Math.min(max, value + step))}
-                >
-                    +
-                </button>
-            </div>
-            {hint && <span className={styles.fieldHint}>{hint}</span>}
-        </div>
-    );
-}
-
-function SolarCurveChart({
+function SelfConsumptionDrawing({
     evaluation,
+    enabled,
+    onDragStart,
 }: {
     evaluation: SelfConsumptionEvaluation;
+    enabled: boolean;
+    onDragStart: (hour: number) => void;
 }) {
-    const { input, current, optimal, isOptimal, allStartsEqual } = evaluation;
+    const hatchId = useId();
+    const { input, maxStartHour, current, optimal, allStartsEqualReason } =
+        evaluation;
     const peakDemand = input.baseloadKw + input.loadKw;
-    const yMax = Math.max(600, Math.ceil(peakDemand / 200) * 200);
-    const yTicks = yAxisTicksFor(yMax);
+    const peakSolar = Math.max(
+        input.solarPeakKw,
+        ...current.hours.map((h) => h.solarKw),
+    );
+    let peakSolarHour = 13;
+    let peakSolarVal = 0;
+    for (const slot of current.hours) {
+        const kw = slot.solarKw;
+        if (kw > peakSolarVal) {
+            peakSolarVal = kw;
+            peakSolarHour = slot.hour;
+        }
+    }
+    const sunAtPct = Number(
+        ((xScale(peakSolarHour + 0.5) / SVG_W) * 100).toFixed(2),
+    );
+
+    const { yMax, ticks } = useMemo(
+        () => niceYMax(Math.max(peakSolar, peakDemand)),
+        [peakSolar, peakDemand],
+    );
+    const unitKw = yMax >= 10_000 ? 1000 : 1;
     const yScale = useMemo(
         () => linearScale([0, yMax], [PAD_T + PLOT_H, PAD_T]),
         [yMax],
     );
     const baseY = roundCoord(yScale(0));
     const baseloadY = roundCoord(yScale(input.baseloadKw));
+    const blockTopY = roundCoord(yScale(peakDemand));
+    const blockH = Math.max(0, roundCoord(baseloadY - blockTopY));
 
-    const solarValues = useMemo(
-        () => current.hours.map((h) => h.solarKw),
-        [current.hours],
-    );
-    const clearValues = useMemo(
-        () => current.hours.map((h) => h.clearSolarKw),
-        [current.hours],
-    );
-    const solarAreaPath = useMemo(
-        () => buildSolarAreaPath(solarValues, yScale, baseY),
-        [solarValues, yScale, baseY],
-    );
     const solarLinePath = useMemo(
-        () => buildStepPath(solarValues, yScale),
-        [solarValues, yScale],
-    );
-    const clearGhostPath = useMemo(
-        () => (input.cloudStress ? buildStepPath(clearValues, yScale) : ""),
-        [input.cloudStress, clearValues, yScale],
+        () =>
+            buildStepPath(
+                current.hours.map((h) => h.solarKw),
+                yScale,
+            ),
+        [current.hours, yScale],
     );
 
-    const activeHours: readonly HourEnergyBalance[] = current.hours.slice(
+    const bestStart =
+        allStartsEqualReason === null ? optimal.bestStartHour : null;
+    const bestHours: readonly HourEnergyBalance[] =
+        bestStart !== null
+            ? optimal.hours.slice(bestStart, bestStart + input.durationHours)
+            : [];
+    const draggedHours: readonly HourEnergyBalance[] = current.hours.slice(
         input.startHour,
         input.startHour + input.durationHours,
     );
-    const blockX = roundCoord(xScale(input.startHour));
+
+    const draggedX = roundCoord(xScale(input.startHour));
     const blockW = roundCoord(
-        xScale(input.startHour + input.durationHours) - blockX,
+        xScale(input.startHour + input.durationHours) - draggedX,
     );
-    const blockTopY = roundCoord(yScale(peakDemand));
-    const blockH = roundCoord(baseloadY - blockTopY);
+    const bestX = bestStart !== null ? roundCoord(xScale(bestStart)) : 0;
 
-    const showOptimalGhost =
-        !isOptimal && !allStartsEqual && optimal !== null && input.loadKw > 0;
-    const optX = optimal ? roundCoord(xScale(optimal.bestStartHour)) : 0;
+    const draggedCenterHour = input.startHour + input.durationHours / 2;
+    const handleAtPct = Number(
+        ((xScale(draggedCenterHour) / SVG_W) * 100).toFixed(2),
+    );
+    const handleTopPct = Number(((baseloadY / SVG_H) * 100).toFixed(2));
+    const rangeLeftPct = Number(((PAD_L / SVG_W) * 100).toFixed(2));
+    const rangeWidthPct = Number(((PLOT_W / SVG_W) * 100).toFixed(2));
+    const halfBlockPct = Number(
+        (((input.durationHours / 2 / 24) * PLOT_W) / SVG_W) * 100,
+    );
 
-    const windowLabel = formatWindow(input.startHour, input.durationHours);
-    const ariaLabel = `24 saatlik örnek güneş eğrisi, ${formatKwTr(input.baseloadKw)} sabit taban yükü ve ${windowLabel} arasında ${formatKwTr(input.loadKw)} kaydırılabilir yük. Ek şebeke çekişi ${formatKwhTr(current.incrementalGridKwh)}.`;
+    const bestPillCx =
+        bestStart !== null
+            ? roundCoord(
+                  Math.min(
+                      SVG_W - PAD_R - BEST_PILL_W / 2,
+                      Math.max(PAD_L + BEST_PILL_W / 2, bestX + blockW / 2),
+                  ),
+              )
+            : null;
+    const bestPillLeft =
+        bestPillCx !== null ? roundCoord(bestPillCx - BEST_PILL_W / 2) : null;
+    const bestPillRight =
+        bestPillCx !== null ? roundCoord(bestPillCx + BEST_PILL_W / 2) : null;
+
+    const dragTagX = roundCoord(
+        Math.min(
+            SVG_W - PAD_R - DRAG_TAG_HALF_W,
+            Math.max(PAD_L + DRAG_TAG_HALF_W, draggedX + blockW / 2),
+        ),
+    );
+    const dragLabelLeft = dragTagX - DRAG_TAG_HALF_W;
+    const dragLabelRight = dragTagX + DRAG_TAG_HALF_W;
+    let maxKwUnderDragLabel = peakDemand;
+    for (const slot of current.hours) {
+        const sx1 = xScale(slot.hour);
+        const sx2 = xScale(slot.hour + 1);
+        if (sx2 >= dragLabelLeft && sx1 <= dragLabelRight) {
+            const kw = slot.solarKw;
+            if (kw > maxKwUnderDragLabel) maxKwUnderDragLabel = kw;
+        }
+    }
+    const dragTagY = Math.max(15, roundCoord(yScale(maxKwUnderDragLabel) - 8));
+
+    const draggedWindow = formatWindow(input.startHour, input.durationHours);
+    const bestWindow =
+        bestStart !== null
+            ? formatWindow(bestStart, input.durationHours)
+            : null;
+    const ariaLabel = bestWindow
+        ? `24 saatlik güneş ve yük çizimi. En iyi pencere ${bestWindow}, karşılaştırılan pencere ${draggedWindow}.`
+        : `24 saatlik güneş ve yük çizimi. Seçili pencere ${draggedWindow}.`;
+
+    const colGap = 1.6;
+    const colW = roundCoord(PLOT_W / 24 - colGap);
 
     return (
-        <figure className={`${styles.card} ${styles.figure}`}>
-            <figcaption className={styles.figureHead}>
-                <span>24 saatlik güç dengesi (kW)</span>
-                <span className={styles.legend} aria-hidden="true">
-                    <span className={styles.legendItem}>
-                        <i
-                            className={`${styles.swatch} ${styles.swatchSolar}`}
-                        />
-                        Brüt AC güneş
-                    </span>
-                    <span className={styles.legendItem}>
-                        <i
-                            className={`${styles.swatch} ${styles.swatchBase}`}
-                        />
-                        Taban yükü
-                    </span>
-                    <span className={styles.legendItem}>
-                        <i
-                            className={`${styles.swatch} ${styles.swatchCovered}`}
-                        />
-                        Güneşten yük
-                    </span>
-                    <span className={styles.legendItem}>
-                        <i
-                            className={`${styles.swatch} ${styles.swatchGrid}`}
-                        />
-                        Şebekeden ek çekiş
-                    </span>
-                </span>
-            </figcaption>
-            <div className={styles.svgFrame}>
+        <div
+            className={styles.scene}
+            style={{ "--sun-at": `${sunAtPct}%` } as CSSProperties}
+        >
+            <Ridge className={styles.ridge} />
+            <div className={styles.sky} aria-hidden="true">
+                <span className={styles.sun} />
+            </div>
+
+            <div className={styles.plot}>
                 <svg
                     viewBox={`0 0 ${SVG_W} ${SVG_H}`}
                     role="img"
@@ -310,11 +250,11 @@ function SolarCurveChart({
                 >
                     <defs>
                         <pattern
-                            id="sc-grid-hatch"
+                            id={hatchId}
                             width="8"
                             height="8"
                             patternUnits="userSpaceOnUse"
-                            patternTransform="rotate(45)"
+                            patternTransform="rotate(-45)"
                         >
                             <rect
                                 width="8"
@@ -332,7 +272,7 @@ function SolarCurveChart({
                     </defs>
 
                     <g aria-hidden="true">
-                        {yTicks.map((kw) => {
+                        {ticks.map((kw) => {
                             const y = roundCoord(yScale(kw));
                             return (
                                 <g key={kw}>
@@ -349,22 +289,22 @@ function SolarCurveChart({
                                     />
                                     <text
                                         x={PAD_L - 6}
-                                        y={y + 4.5}
+                                        y={y + 4}
                                         textAnchor="end"
                                         className={styles.axisLabel}
                                     >
-                                        {kw}
+                                        {formatNumberTr(kw / unitKw)}
                                     </text>
                                 </g>
                             );
                         })}
                         <text
                             x={PAD_L - 6}
-                            y={PAD_T - 18}
+                            y={PAD_T - 10}
                             textAnchor="end"
                             className={styles.axisUnit}
                         >
-                            kW
+                            {unitKw === 1 ? "kW" : "MW"}
                         </text>
 
                         {HOUR_TICKS.map((hour) => {
@@ -375,6 +315,24 @@ function SolarCurveChart({
                                     : hour === 24
                                       ? "end"
                                       : "middle";
+                            const tickLeft =
+                                anchor === "start"
+                                    ? x
+                                    : anchor === "end"
+                                      ? x - 40
+                                      : x - 21;
+                            const tickRight =
+                                anchor === "start"
+                                    ? x + 40
+                                    : anchor === "end"
+                                      ? x
+                                      : x + 21;
+                            const collidesPill =
+                                bestPillLeft !== null &&
+                                bestPillRight !== null &&
+                                tickRight + 6 >= bestPillLeft &&
+                                tickLeft - 6 <= bestPillRight;
+                            if (collidesPill) return null;
                             return (
                                 <g key={hour}>
                                     <line
@@ -397,29 +355,46 @@ function SolarCurveChart({
                         })}
                     </g>
 
-                    {/* Layer (a): hourly gross AC solar generation */}
+                    {/* Solar hourly columns and curve */}
+                    <g data-testid="solar-columns" aria-hidden="true">
+                        {current.hours.map((slot) => {
+                            const kw = slot.solarKw;
+                            if (kw <= 0) return null;
+                            const x = roundCoord(
+                                xScale(slot.hour) + colGap / 2,
+                            );
+                            const y = roundCoord(yScale(kw));
+                            const h = Math.max(0, roundCoord(baseY - y));
+                            return (
+                                <rect
+                                    key={slot.hour}
+                                    x={x}
+                                    y={y}
+                                    width={colW}
+                                    height={h}
+                                    rx="1.5"
+                                    className={styles.solarCol}
+                                />
+                            );
+                        })}
+                    </g>
                     <path
-                        d={solarAreaPath}
-                        className={styles.solarArea}
-                        data-testid="solar-area"
+                        d={solarLinePath}
+                        className={styles.solarLine}
+                        aria-hidden="true"
                     />
-                    {clearGhostPath && (
-                        <path
-                            d={clearGhostPath}
-                            className={styles.clearGhostLine}
-                            data-testid="clear-sky-ghost"
-                        />
-                    )}
-                    <path d={solarLinePath} className={styles.solarLine} />
 
-                    {/* Layer (b): constant baseload */}
+                    {/* Filled base load floor */}
                     {input.baseloadKw > 0 && (
-                        <g data-testid="baseload-layer">
+                        <g data-testid="baseload-layer" aria-hidden="true">
                             <rect
                                 x={PAD_L}
                                 y={baseloadY}
-                                width={SVG_W - PAD_L - PAD_R}
-                                height={roundCoord(baseY - baseloadY)}
+                                width={PLOT_W}
+                                height={Math.max(
+                                    0,
+                                    roundCoord(baseY - baseloadY),
+                                )}
                                 className={styles.baseloadBand}
                             />
                             <line
@@ -432,35 +407,27 @@ function SolarCurveChart({
                         </g>
                     )}
 
-                    {/* Optional dashed hint of optimal window */}
-                    {showOptimalGhost && (
-                        <rect
-                            x={optX}
-                            y={blockTopY}
-                            width={blockW}
-                            height={blockH}
-                            className={styles.optimalGhost}
-                            data-testid="optimal-ghost"
-                        />
-                    )}
-
-                    {/* Layer (c): shiftable load block split into solar-covered vs grid-import slices */}
-                    {input.loadKw > 0 && (
-                        <g data-testid="shiftable-load-layer">
-                            {activeHours.map((slot) => {
+                    {/* Best window: solid block on top of base load (with grid hatch if any part exceeds solar) */}
+                    {bestStart !== null && input.loadKw > 0 && (
+                        <g data-testid="best-window-block" aria-hidden="true">
+                            {bestHours.map((slot) => {
                                 const sx = roundCoord(xScale(slot.hour));
                                 const sw = roundCoord(
                                     xScale(slot.hour + 1) - sx,
                                 );
-                                const solarPart = slot.incrementalSolarKwh ?? 0;
-                                const gridPart = slot.incrementalGridKwh ?? 0;
+                                const solarPart = slot.incrementalSolarKwh;
+                                const gridPart = slot.incrementalGridKwh;
                                 const solarTopY = roundCoord(
                                     yScale(input.baseloadKw + solarPart),
                                 );
-                                const solarH = roundCoord(
-                                    baseloadY - solarTopY,
+                                const solarH = Math.max(
+                                    0,
+                                    roundCoord(baseloadY - solarTopY),
                                 );
-                                const gridH = roundCoord(solarTopY - blockTopY);
+                                const gridH = Math.max(
+                                    0,
+                                    roundCoord(solarTopY - blockTopY),
+                                );
                                 return (
                                     <g key={slot.hour}>
                                         {solarPart > 0 && (
@@ -469,7 +436,7 @@ function SolarCurveChart({
                                                 y={solarTopY}
                                                 width={sw}
                                                 height={solarH}
-                                                className={styles.loadSolarRect}
+                                                className={styles.bestSolarRect}
                                             />
                                         )}
                                         {gridPart > 0 && (
@@ -478,144 +445,126 @@ function SolarCurveChart({
                                                 y={blockTopY}
                                                 width={sw}
                                                 height={gridH}
-                                                className={styles.loadGridRect}
+                                                fill={`url(#${hatchId})`}
                                             />
                                         )}
                                     </g>
                                 );
                             })}
                             <rect
-                                x={blockX}
+                                x={bestX}
                                 y={blockTopY}
                                 width={blockW}
                                 height={blockH}
-                                className={styles.loadFrame}
+                                className={styles.bestFrame}
                             />
+                            {bestPillCx !== null && bestPillLeft !== null && (
+                                <g data-testid="best-window-pill">
+                                    <rect
+                                        x={bestPillLeft}
+                                        y={baseY + 5}
+                                        width={BEST_PILL_W}
+                                        height={BEST_PILL_H}
+                                        rx="6"
+                                        className={styles.bestPill}
+                                    />
+                                    <text
+                                        x={bestPillCx}
+                                        y={baseY + 20.5}
+                                        textAnchor="middle"
+                                        className={styles.bestPillText}
+                                    >
+                                        {bestWindow}
+                                    </text>
+                                </g>
+                            )}
+                        </g>
+                    )}
+
+                    {/* Dragged position: outline on top of base load, grid part hatched */}
+                    {input.loadKw > 0 && (
+                        <g
+                            data-testid="dragged-window-block"
+                            aria-hidden="true"
+                        >
+                            {draggedHours.map((slot) => {
+                                const sx = roundCoord(xScale(slot.hour));
+                                const sw = roundCoord(
+                                    xScale(slot.hour + 1) - sx,
+                                );
+                                const solarPart = slot.incrementalSolarKwh;
+                                const gridPart = slot.incrementalGridKwh;
+                                const solarTopY = roundCoord(
+                                    yScale(input.baseloadKw + solarPart),
+                                );
+                                const gridH = Math.max(
+                                    0,
+                                    roundCoord(solarTopY - blockTopY),
+                                );
+                                if (gridPart <= 0) return null;
+                                return (
+                                    <rect
+                                        key={slot.hour}
+                                        x={sx}
+                                        y={blockTopY}
+                                        width={sw}
+                                        height={gridH}
+                                        fill={`url(#${hatchId})`}
+                                    />
+                                );
+                            })}
+                            <rect
+                                x={draggedX}
+                                y={blockTopY}
+                                width={blockW}
+                                height={blockH}
+                                className={styles.dragOutline}
+                            />
+                            {bestStart !== input.startHour && (
+                                <text
+                                    data-testid="dragged-window-tag"
+                                    x={dragTagX}
+                                    y={dragTagY}
+                                    textAnchor="middle"
+                                    className={styles.dragTag}
+                                >
+                                    {draggedWindow}
+                                </text>
+                            )}
                         </g>
                     )}
                 </svg>
-            </div>
-            <p className={styles.chartCaption}>
-                Örnek sentetik tesis (600 kW AC tepe üretim, saatlik brüt AC
-                ortalaması). Kesikli yeşil çerçeve mevcut yük için en düşük
-                şebeke çekişli pencereyi gösterir.
-            </p>
-        </figure>
-    );
-}
 
-function ScheduleSummaryCard({
-    evaluation,
-    previousStart,
-    onRevert,
-}: {
-    evaluation: SelfConsumptionEvaluation;
-    previousStart: number | null;
-    onRevert: () => void;
-}) {
-    const {
-        input,
-        current,
-        optimal,
-        avoidableGridKwh,
-        isOptimal,
-        allStartsEqual,
-    } = evaluation;
-    const currentWindow = formatWindow(input.startHour, input.durationHours);
-    const optimalWindow = optimal
-        ? formatWindow(optimal.bestStartHour, input.durationHours)
-        : "—";
-
-    const priorMetrics = useMemo(() => {
-        if (previousStart === null || previousStart === input.startHour) {
-            return null;
-        }
-        return evaluateSelfConsumption({
-            ...input,
-            startHour: previousStart,
-        }).current;
-    }, [previousStart, input]);
-
-    const statusTone = !optimal
-        ? "unknown"
-        : allStartsEqual
-          ? "neutral"
-          : isOptimal
-            ? "true"
-            : "false";
-
-    const headline = !optimal
-        ? "Eksik güneş saatleri nedeniyle en uygun pencere hesaplanamadı"
-        : allStartsEqual
-          ? `Bu yük düzeyinde saati değiştirmek ek şebeke çekişini değiştirmiyor (${formatKwhTr(current.incrementalGridKwh)} ek çekiş)`
-          : isOptimal
-            ? `Seçili pencere (${currentWindow}) en düşük şebeke çekişini veriyor (${formatKwhTr(current.incrementalGridKwh)} ek çekiş)`
-            : `${optimalWindow} penceresi ${formatKwhTr(avoidableGridKwh)} daha az şebeke çekişi sağlar`;
-
-    const tieNote =
-        optimal && !allStartsEqual && optimal.tiedStartHours.length > 1
-            ? `Eşit minimum: ${formatTiedStartsTr(optimal.tiedStartHours)} aynı en düşük şebeke çekişini (${formatKwhTr(optimal.incrementalGridKwh)}) verir; yük karşılandıktan sonra kalan güneş üretimi en yüksek pencere ${optimalWindow} aralığındadır.`
-            : null;
-
-    return (
-        <div
-            className={styles.statusCard}
-            role="status"
-            aria-label="Yük zamanlama özeti"
-            data-optimal={statusTone}
-            data-testid="schedule-status"
-        >
-            <strong className={styles.statusHeadline}>{headline}</strong>
-            {optimal && !allStartsEqual && !isOptimal && (
-                <p className={styles.statusDetail}>
-                    Aynı {formatKwhTr(current.loadWorkKwh)} elektrik tüketimi
-                    için mevcut <strong>{currentWindow}</strong> (
-                    {formatKwhTr(current.incrementalGridKwh)} ek çekiş) yerine{" "}
-                    <strong>{optimalWindow}</strong> (
-                    {formatKwhTr(optimal.incrementalGridKwh)} ek çekiş).
-                </p>
-            )}
-            {optimal && !allStartsEqual && isOptimal && !priorMetrics && (
-                <p className={styles.statusDetail}>
-                    Seçili <strong>{currentWindow}</strong> penceresi{" "}
-                    {formatKwhTr(current.loadWorkKwh)} elektrik tüketimi için
-                    günün en düşük ek şebeke çekişini veriyor.
-                </p>
-            )}
-            {priorMetrics && previousStart !== null && (
-                <p className={styles.statusDetail} data-testid="prior-compare">
-                    Önceki seçim{" "}
-                    <strong>
-                        {formatWindow(previousStart, input.durationHours)}
-                    </strong>{" "}
-                    ({formatKwhTr(priorMetrics.incrementalGridKwh)} ek çekiş) →
-                    şimdi <strong>{currentWindow}</strong> (
-                    {formatKwhTr(current.incrementalGridKwh)} ek çekiş).
-                </p>
-            )}
-            {priorMetrics && (
-                <div>
-                    <button
-                        type="button"
-                        className={styles.revertAction}
-                        onClick={onRevert}
-                    >
-                        Önceki saate dön ({formatHour(previousStart!)})
-                    </button>
+                <div
+                    className={styles.dragLayer}
+                    style={
+                        {
+                            "--at": handleAtPct,
+                            "--handle-y": `${handleTopPct}%`,
+                            "--left": `${(rangeLeftPct + halfBlockPct).toFixed(2)}%`,
+                            "--width": `${Math.max(10, rangeWidthPct - 2 * halfBlockPct).toFixed(2)}%`,
+                        } as CSSProperties
+                    }
+                >
+                    <DragRange
+                        id="compare-start-hour"
+                        name="startHour"
+                        label="Karşılaştırma başlangıç saati"
+                        min={0}
+                        max={maxStartHour}
+                        step={1}
+                        value={input.startHour}
+                        valueText={`${draggedWindow} arası, şebekeden ${formatKwhTr(current.incrementalGridKwh)}`}
+                        disabled={!enabled}
+                        onChange={onDragStart}
+                        className={styles.plotRange}
+                    />
+                    <i
+                        className={`${kit.handle} ${styles.plotHandle} ${kit.walk}`}
+                        aria-hidden="true"
+                    />
                 </div>
-            )}
-            {tieNote && (
-                <p className={styles.tieNote} data-testid="tie-note">
-                    {tieNote}
-                </p>
-            )}
-            {input.cloudStress && (
-                <p className={styles.cloudNote} data-testid="cloud-note">
-                    Sentetik stres testi (−%20): gerçek hava tahmini değildir;
-                    güneş eğrisi %20 düştüğünde seçili pencerenin şebekeye düşüp
-                    düşmediğini gösterir.
-                </p>
-            )}
+            </div>
         </div>
     );
 }
@@ -623,286 +572,248 @@ function ScheduleSummaryCard({
 export function SelfConsumptionStage() {
     const enabled = useClientEnabled();
     const [state, setState] = useState<SelfConsumptionInput>(DEFAULT_STATE);
-    const [previousStart, setPreviousStart] = useState<number | null>(null);
+    const [edited, setEdited] = useState(false);
 
-    const evaluation = useMemo(() => evaluateSelfConsumption(state), [state]);
-    const { input, maxStartHour, current, optimal, isOptimal, allStartsEqual } =
-        evaluation;
-
-    const updateState = useCallback(
-        (updater: (prev: SelfConsumptionInput) => SelfConsumptionInput) => {
-            setPreviousStart(null);
-            setState((prev) => clampState(updater(prev)));
-        },
-        [],
+    const [loadText, setLoadText] = useState(() =>
+        formatInputNumber(DEFAULT_STATE.loadKw),
+    );
+    const [durationText, setDurationText] = useState(() =>
+        String(DEFAULT_STATE.durationHours),
+    );
+    const [solarText, setSolarText] = useState(() =>
+        formatInputNumber(DEFAULT_STATE.solarPeakKw),
+    );
+    const [baseText, setBaseText] = useState(() =>
+        formatInputNumber(DEFAULT_STATE.baseloadKw),
     );
 
-    const handleShowOptimal = useCallback(() => {
-        if (!optimal || allStartsEqual) return;
-        setPreviousStart(input.startHour);
-        setState((prev) =>
-            clampState({ ...prev, startHour: optimal.bestStartHour }),
-        );
-    }, [optimal, allStartsEqual, input.startHour]);
+    const [loadProblem, setLoadProblem] = useState<string>();
+    const [durationProblem, setDurationProblem] = useState<string>();
+    const [solarProblem, setSolarProblem] = useState<string>();
+    const [baseProblem, setBaseProblem] = useState<string>();
 
-    const handleRevert = useCallback(() => {
-        if (previousStart === null) return;
-        const target = previousStart;
-        setPreviousStart(null);
-        setState((prev) => clampState({ ...prev, startHour: target }));
-    }, [previousStart]);
+    const evaluation = useMemo(() => evaluateSelfConsumption(state), [state]);
+    const { input, optimal, avoidableGridKwh, allStartsEqualReason } =
+        evaluation;
 
-    const handleToggleCloud = useCallback(() => {
-        setPreviousStart(null);
-        setState((prev) => ({ ...prev, cloudStress: !prev.cloudStress }));
-    }, []);
+    const handleLoadChange = (raw: string) => {
+        setEdited(true);
+        setLoadText(raw);
+        const parsed = parseLoadKw(raw);
+        if (parsed.value !== undefined) {
+            setLoadProblem(undefined);
+            setState((prev) => clampState({ ...prev, loadKw: parsed.value! }));
+        } else {
+            setLoadProblem(parsed.problem);
+        }
+    };
 
-    const handleApplyWorkedExample = useCallback(() => {
-        setPreviousStart(null);
-        setState(WORKED_EXAMPLE_STATE);
-    }, []);
+    const handleDurationChange = (raw: string) => {
+        setEdited(true);
+        setDurationText(raw);
+        const parsed = parseDurationHours(raw);
+        if (parsed.value !== undefined) {
+            setDurationProblem(undefined);
+            setState((prev) =>
+                clampState({ ...prev, durationHours: parsed.value! }),
+            );
+        } else {
+            setDurationProblem(parsed.problem);
+        }
+    };
 
-    const windowText = formatWindow(input.startHour, input.durationHours);
-    const gridCardEmphasis =
-        current.incrementalGridKwh === null
-            ? "missing"
-            : current.incrementalGridKwh > 0
-              ? "grid"
-              : "solar";
-    const solarCardEmphasis =
-        current.incrementalSolarKwh === null ? "missing" : "solar";
+    const handleSolarChange = (raw: string) => {
+        setEdited(true);
+        setSolarText(raw);
+        const parsed = parseSiteKw(raw);
+        if (parsed.value !== undefined) {
+            setSolarProblem(undefined);
+            setState((prev) =>
+                clampState({ ...prev, solarPeakKw: parsed.value! }),
+            );
+        } else {
+            setSolarProblem(parsed.problem);
+        }
+    };
+
+    const handleBaseChange = (raw: string) => {
+        setEdited(true);
+        setBaseText(raw);
+        const parsed = parseSiteKw(raw);
+        if (parsed.value !== undefined) {
+            setBaseProblem(undefined);
+            setState((prev) =>
+                clampState({ ...prev, baseloadKw: parsed.value! }),
+            );
+        } else {
+            setBaseProblem(parsed.problem);
+        }
+    };
+
+    const handleSettleLoad = () => {
+        if (!loadProblem) setLoadText(formatInputNumber(input.loadKw));
+    };
+
+    const handleSettleDuration = () => {
+        if (!durationProblem) setDurationText(String(input.durationHours));
+    };
+
+    const handleSettleSite = () => {
+        if (!solarProblem) setSolarText(formatInputNumber(input.solarPeakKw));
+        if (!baseProblem) setBaseText(formatInputNumber(input.baseloadKw));
+    };
+
+    const handleDragStart = (nextHour: number) => {
+        setEdited(true);
+        setState((prev) => clampState({ ...prev, startHour: nextHour }));
+    };
+
+    const stale = Boolean(
+        loadProblem || durationProblem || solarProblem || baseProblem,
+    );
+    const defaultSite =
+        input.solarPeakKw === BASE_SOLAR_PEAK_KW &&
+        input.baseloadKw === DEFAULT_STATE.baseloadKw;
+
+    const bestWindow = formatWindow(optimal.bestStartHour, input.durationHours);
+    const draggedWindow = formatWindow(input.startHour, input.durationHours);
+
+    const bigAnswer = allStartsEqualReason
+        ? equalStartsHeadline(allStartsEqualReason)
+        : `${bestWindow} arasında`;
+
+    const breakdownLine = `${formatKwhTr(optimal.loadWorkKwh)} yük: ${formatKwhTr(optimal.incrementalSolarKwh)} güneşten, ${formatKwhTr(optimal.incrementalGridKwh)} şebekeden.`;
+
+    const compareLine = allStartsEqualReason
+        ? null
+        : avoidableGridKwh > 0
+          ? `${draggedWindow} arasında çalışırsa şebekeden ${formatKwhTr(avoidableGridKwh)} daha çekilir.`
+          : input.startHour === optimal.bestStartHour
+            ? `${draggedWindow} en düşük şebeke çekişli aralık.`
+            : `${draggedWindow} arasında da şebekeden aynı miktar çekilir.`;
 
     return (
-        <section
+        <form
             id="oz-tuketim-araci"
-            className={styles.stage}
-            aria-label="Öz tüketim ve yük kaydırma simülatörü"
+            aria-label="Öz tüketim hesaplayıcı"
+            className={shared.stage}
             data-stage=""
+            onSubmit={(event) => event.preventDefault()}
         >
-            <div className={styles.controlsCol}>
-                <div className={`${styles.card} ${styles.controlsCard}`}>
-                    <ControlSlider
-                        id="load-start-hour"
-                        label="Yük başlangıç saati"
-                        displayValue={windowText}
-                        min={0}
-                        max={maxStartHour}
-                        step={1}
-                        stepUnit="saat"
-                        value={input.startHour}
-                        valueText={`${windowText} arası`}
-                        disabled={!enabled}
-                        onChange={(next) =>
-                            updateState((prev) => ({
-                                ...prev,
-                                startHour: next,
-                            }))
-                        }
-                    />
+            <div className={shared.ask}>
+                <strong data-testid="state-badge">
+                    {edited ? "Sizin hesabınız" : "Örnek"}
+                </strong>
+                <p className={shared.sentence}>
+                    <InlineNumber
+                        name="loadKw"
+                        label="Çalıştıracağınız yük (kW)"
+                        value={loadText}
+                        problem={loadProblem}
+                        onChange={handleLoadChange}
+                        onSettle={handleSettleLoad}
+                    />{" "}
+                    kW ek yük,{" "}
+                    <InlineNumber
+                        name="durationHours"
+                        label="Çalışma süresi (saat)"
+                        value={durationText}
+                        problem={durationProblem}
+                        onChange={handleDurationChange}
+                        onSettle={handleSettleDuration}
+                    />{" "}
+                    saat çalışacak.
+                </p>
 
-                    <div className={styles.fieldGroup}>
-                        <div className={styles.fieldHeader}>
-                            <span id="duration-label">Çalışma süresi</span>
-                            <span className={styles.fieldValue}>
-                                {input.durationHours} saat
-                            </span>
-                        </div>
-                        <div
-                            className={styles.durationGrid}
-                            role="group"
-                            aria-labelledby="duration-label"
-                        >
-                            {DURATION_OPTIONS.map((hours) => (
-                                <button
-                                    key={hours}
-                                    type="button"
-                                    className={styles.durationBtn}
-                                    aria-pressed={input.durationHours === hours}
-                                    disabled={!enabled}
-                                    onClick={() =>
-                                        updateState((prev) => ({
-                                            ...prev,
-                                            durationHours: hours,
-                                        }))
-                                    }
-                                >
-                                    {hours} saat
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    <ControlSlider
-                        id="shiftable-load-kw"
-                        label="Kaydırılabilir yük gücü"
-                        displayValue={formatKwTr(input.loadKw)}
-                        hint={`Toplam kaydırılabilir tüketim: ${formatKwhTr(current.loadWorkKwh)}`}
-                        min={LOAD_MIN}
-                        max={LOAD_MAX}
-                        step={LOAD_STEP}
-                        stepUnit="kW"
-                        value={input.loadKw}
-                        valueText={formatKwTr(input.loadKw)}
-                        disabled={!enabled}
-                        onChange={(next) =>
-                            updateState((prev) => ({ ...prev, loadKw: next }))
-                        }
-                    />
-
-                    <ControlSlider
-                        id="baseload-kw"
-                        label="Sabit taban yükü (Bt)"
-                        labelContent={
-                            <>
-                                Sabit taban yükü (B<sub>t</sub>)
-                            </>
-                        }
-                        displayValue={formatKwTr(input.baseloadKw)}
-                        hint="Kaydırılabilir yükü taban yüke ayrıca eklemeyin."
-                        min={BASELOAD_MIN}
-                        max={BASELOAD_MAX}
-                        step={BASELOAD_STEP}
-                        stepUnit="kW"
-                        value={input.baseloadKw}
-                        valueText={formatKwTr(input.baseloadKw)}
-                        disabled={!enabled}
-                        onChange={(next) =>
-                            updateState((prev) => ({
-                                ...prev,
-                                baseloadKw: next,
-                            }))
-                        }
-                    />
-
-                    <div className={styles.actionRow}>
-                        <button
-                            type="button"
-                            className={styles.primaryAction}
-                            disabled={
-                                !enabled ||
-                                !optimal ||
-                                allStartsEqual ||
-                                (isOptimal &&
-                                    input.startHour === optimal.bestStartHour)
-                            }
-                            onClick={handleShowOptimal}
-                        >
-                            En düşük şebeke çekişini göster
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.stressToggle}
-                            aria-pressed={input.cloudStress}
-                            disabled={!enabled}
-                            onClick={handleToggleCloud}
-                        >
-                            Bulut geçerse (−%20)?
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.presetAction}
-                            disabled={!enabled}
-                            onClick={handleApplyWorkedExample}
-                        >
-                            Örnek pompa (200 kW · 2 saat)
-                        </button>
-                    </div>
+                <div
+                    className={`${shared.result} ${styles.result}`}
+                    data-stale={stale}
+                    id="tutar"
+                >
+                    <span>Şebekeden en az çekiş saati</span>
+                    <output
+                        className={styles.answer}
+                        data-equal={allStartsEqualReason !== null || undefined}
+                        data-testid="best-window-answer"
+                    >
+                        {bigAnswer}
+                    </output>
+                    <p data-testid="load-breakdown">{breakdownLine}</p>
+                    {compareLine && (
+                        <p data-testid="drag-comparison">{compareLine}</p>
+                    )}
                 </div>
 
-                <ScheduleSummaryCard
-                    evaluation={evaluation}
-                    previousStart={previousStart}
-                    onRevert={handleRevert}
-                />
+                <details
+                    className={`${shared.assumptions} ${styles.assumptions}`}
+                >
+                    <summary>
+                        <span>
+                            {defaultSite ? "Örnek tesis" : "Tesisiniz"}:{" "}
+                            {formatKwTr(input.solarPeakKw)} güneş,{" "}
+                            {formatKwTr(input.baseloadKw)} sabit yük, açık gün
+                        </span>{" "}
+                        <span className={`${shared.change} ${kit.controls}`}>
+                            Değiştir
+                        </span>
+                    </summary>
+                    <fieldset
+                        className={shared.settings}
+                        disabled={!enabled}
+                        onBlur={handleSettleSite}
+                    >
+                        <div className={shared.prices}>
+                            <NumberField
+                                name="solarPeakKw"
+                                label="Güneş tepe gücü (kW, AC çıkış)"
+                                value={solarText}
+                                problem={solarProblem}
+                                onChange={handleSolarChange}
+                            />
+                            <NumberField
+                                name="baseloadKw"
+                                label="Sabit yük (kW)"
+                                value={baseText}
+                                problem={baseProblem}
+                                onChange={handleBaseChange}
+                            />
+                        </div>
+                        <p>
+                            Örnek açık gün eğrisi tepe güce göre ölçeklenir. Ek
+                            yükü sabit yüke ayrıca eklemeyin.
+                        </p>
+                    </fieldset>
+                </details>
+
+                <p
+                    className={`${shared.whoPays} ${styles.scopeNote}`}
+                    data-testid="meter-scope-note"
+                >
+                    Aynı çift yönlü sayacın arkasındaki yük için geçerlidir;
+                    sayaçlar arası mahsuplaşmayı ve TL tasarrufunu hesaplamaz.
+                </p>
+                <a className={styles.nextStep} href={unlicensed2027Path}>
+                    Lisanssız GES 2027 kuralları →
+                </a>
             </div>
 
-            <div className={styles.chartCol}>
-                <SolarCurveChart evaluation={evaluation} />
-
-                <div role="group" aria-label="Enerji dengesi (kWh)">
-                    <dl className={styles.kpiGrid}>
-                        <div
-                            className={styles.kpiCard}
-                            data-emphasis={gridCardEmphasis}
-                        >
-                            <dt className={styles.kpiLabel}>
-                                Yükten doğan ek şebeke çekişi
-                            </dt>
-                            <dd
-                                className={styles.kpiValue}
-                                data-testid="incremental-grid-kwh"
-                            >
-                                {formatKwhTr(current.incrementalGridKwh)}
-                            </dd>
-                            <dd className={styles.kpiSub}>
-                                Taban yüke kıyasla ({windowText})
-                            </dd>
-                        </div>
-
-                        <div
-                            className={styles.kpiCard}
-                            data-emphasis={solarCardEmphasis}
-                        >
-                            <dt className={styles.kpiLabel}>
-                                Yükün güneşten karşılanan payı
-                            </dt>
-                            <dd
-                                className={styles.kpiValue}
-                                data-testid="load-solar-kwh"
-                            >
-                                {formatKwhTr(current.incrementalSolarKwh)}
-                            </dd>
-                            <dd
-                                className={styles.kpiSub}
-                                data-testid="load-solar-share"
-                            >
-                                {current.loadSolarShareText} /{" "}
-                                {formatKwhTr(current.loadWorkKwh)}
-                            </dd>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                            <dt className={styles.kpiLabel}>
-                                Günlük toplam şebeke çekişi
-                            </dt>
-                            <dd
-                                className={styles.kpiValue}
-                                data-testid="total-grid-kwh"
-                            >
-                                {formatKwhTr(current.totalGridKwh)}
-                            </dd>
-                            <dd className={styles.kpiSub}>
-                                E<sub>şebeke</sub> = Σ max(0, B<sub>t</sub> + L
-                                <sub>t</sub> − G<sub>t</sub>) · Δt
-                            </dd>
-                        </div>
-
-                        <div className={styles.kpiCard}>
-                            <dt className={styles.kpiLabel}>
-                                Günlük güneş öz tüketimi
-                            </dt>
-                            <dd
-                                className={styles.kpiValue}
-                                data-testid="total-self-kwh"
-                            >
-                                {formatKwhTr(current.totalSelfKwh)}
-                            </dd>
-                            <dd className={styles.kpiSub}>
-                                E<sub>öz</sub> = Σ min(G<sub>t</sub>, B
-                                <sub>t</sub> + L<sub>t</sub>) · Δt
-                            </dd>
-                        </div>
-                    </dl>
-                </div>
-
-                <p className={styles.kwhCaveat} data-testid="kwh-caveat">
-                    Yalnızca <strong>kWh</strong> enerji dengesidir. Kaçınılan
-                    şebeke çekişi otomatik olarak TL fatura tasarrufuna eşit
-                    değildir; satıştan vazgeçilen fazla enerji geliri, dağıtım
-                    bedelleri ve saatlik mahsuplaşma kuralları tarifenize göre
-                    değişir.
+            <div className={shared.picture}>
+                <SelfConsumptionDrawing
+                    evaluation={evaluation}
+                    enabled={enabled}
+                    onDragStart={handleDragStart}
+                />
+                <p className={styles.key} aria-hidden="true">
+                    <span data-look="solar">Güneş</span>
+                    <span data-look="base">Sabit yük</span>
+                    <span data-look="load">Ek yük</span>
+                    <span data-look="grid">Şebekeden</span>
+                    <span data-look="compare">Karşılaştırılan saat</span>
+                </p>
+                <p className={`${shared.line} ${kit.controls}`}>
+                    Kesikli çerçeveyi sürükleyip başka bir saatle karşılaştırın.
                 </p>
             </div>
-        </section>
+        </form>
     );
 }

@@ -1,0 +1,379 @@
+.page {
+    max-width: 1240px;
+    padding: var(--space-4) var(--space-5) var(--space-10);
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+}
+
+.hero {
+    padding-bottom: var(--space-3);
+}
+
+.hero h1 em {
+    font:
+        italic 450 1em/1 News,
+        serif;
+}
+
+.page .hero p {
+    margin-top: var(--space-2-5);
+    max-width: 44rem;
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--ink);
+}
+
+.section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--rule);
+}
+
+.page .sectionTitle {
+    font-size: 1.12rem;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.sectionBody {
+    min-width: 0;
+    display: grid;
+}
+
+/* Signature cost section */
+.costGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+}
+
+.costCopy {
+    min-width: 0;
+    display: grid;
+    gap: var(--space-2);
+}
+
+.costTotalGroup {
+    display: grid;
+    gap: var(--space-0-5);
+}
+
+.costLabel {
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.page .costQuestion {
+    font-size: 1.08rem;
+    line-height: 1.35;
+    font-weight: 550;
+    color: var(--ink);
+}
+
+.page .costTotal {
+    margin: 0;
+    font-size: clamp(2.25rem, 9vw, 3.25rem);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.045em;
+    color: var(--ink);
+}
+
+.costLinks {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    border-top: 1px solid var(--rule);
+}
+
+.costLink {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-1-5) var(--space-2-5);
+    min-height: 48px;
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--rule);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.costLink:hover .costLinkAction,
+.costLink:focus-visible .costLinkAction {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.costSwatch {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    background: var(--amber);
+}
+
+.costSwatch[data-look="kupst"] {
+    border: 2px solid var(--forest);
+    background: var(--white);
+}
+
+.costLinkName {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.costLinkAmount {
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.costLinkAction {
+    margin-left: auto;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--article-link);
+    white-space: nowrap;
+}
+
+.costMeta {
+    display: grid;
+    gap: var(--space-1);
+    font-size: 0.88rem;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+.page .costNote {
+    font-size: 0.9rem;
+    line-height: 1.45;
+    color: var(--ink);
+}
+
+.costScene {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--paper);
+}
+
+.costSky {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 46%;
+    z-index: -1;
+    overflow: hidden;
+    border-radius: 12px 12px 0 0;
+    background:
+        radial-gradient(
+            circle at 50% 34px,
+            var(--amber-220),
+            transparent 110px
+        ),
+        linear-gradient(var(--green-139), var(--teal-65) 62%, var(--paper));
+}
+
+.costRidge {
+    position: absolute;
+    inset: auto 0 0;
+    width: 100%;
+    height: 68%;
+    fill: var(--green-247);
+    opacity: 0.45;
+}
+
+.costSun {
+    position: absolute;
+    left: 50%;
+    top: 10px;
+    width: 44px;
+    height: 44px;
+    translate: -50%;
+    border-radius: 50%;
+    background: var(--amber-65);
+}
+
+.costSvg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+/* Tool rows in sections 2-4 */
+.toolRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2-5);
+    align-items: center;
+    padding-block: var(--space-3);
+    min-height: 48px;
+    color: var(--ink);
+}
+
+.toolRow:first-child {
+    padding-top: 0;
+}
+
+.toolRow + .toolRow {
+    border-top: 1px solid var(--rule);
+}
+
+.toolBody {
+    min-width: 0;
+    display: grid;
+    gap: var(--space-1);
+}
+
+.toolName {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--article-link);
+}
+
+.toolRow:hover .toolName,
+.toolRow:focus-visible .toolName {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.page .toolQuestion {
+    font-size: 0.96rem;
+    line-height: 1.4;
+    color: var(--muted);
+}
+
+.page .toolAnswer {
+    font-size: clamp(1.12rem, 4.2vw, 1.38rem);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+}
+
+.page .toolCase {
+    font-size: 0.84rem;
+    line-height: 1.4;
+    color: var(--muted);
+}
+
+.toolFigure {
+    width: 100%;
+    max-width: 224px;
+    min-width: 0;
+}
+
+.miniSvg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+/* SVG text classes */
+.svgKicker {
+    fill: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.svgStrong {
+    fill: var(--forest);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.svgLabel {
+    fill: var(--ink);
+    font-size: 10.5px;
+    font-weight: 500;
+}
+
+.svgMuted {
+    fill: var(--muted);
+    font-size: 9.5px;
+    font-weight: 500;
+}
+
+.svgPill {
+    fill: var(--white);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+/* Quiet row to Rehberler */
+.guidesRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    min-height: 52px;
+    padding-block: var(--space-4);
+    border-block: 1px solid var(--rule);
+    color: var(--ink);
+}
+
+.guidesRow strong {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--article-link);
+}
+
+.guidesRow:hover strong,
+.guidesRow:focus-visible strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.guidesRow span {
+    font-size: 0.92rem;
+    color: var(--muted);
+}
+
+@media (min-width: 36rem) {
+    .toolRow {
+        grid-template-columns: minmax(0, 1fr) 216px;
+        gap: var(--space-6);
+    }
+
+    .toolFigure {
+        max-width: none;
+    }
+}
+
+@media (min-width: 58rem) {
+    .page {
+        padding: var(--space-6) var(--space-12) var(--space-12);
+    }
+
+    .hero {
+        padding-bottom: var(--space-4);
+    }
+
+    .page .hero p {
+        font-size: 1.04rem;
+    }
+
+    .section {
+        grid-template-columns: minmax(0, 15.5rem) minmax(0, 1fr);
+        gap: var(--space-10);
+        align-items: start;
+        padding-block: var(--space-5);
+    }
+
+    .page .sectionTitle {
+        font-size: 1.3rem;
+    }
+}
+
+@media (min-width: 68rem) {
+    .costGrid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+        gap: var(--space-8);
+    }
+}

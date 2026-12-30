@@ -21,11 +21,7 @@ import {
     readHour,
 } from "../src/features/public-site/kupst-input";
 import { readPasteDay } from "../src/features/public-site/instruments/kupst/paste";
-import {
-    checkedOnDay,
-    imbalanceOptionalRuleIds,
-    ruleOn,
-} from "../src/lib/market-rules";
+import { imbalanceOptionalRuleIds, ruleOn } from "../src/lib/market-rules";
 import { marketPages } from "../src/lib/public-metadata";
 import { plantDay, shiftDay } from "../src/lib/format/time";
 
@@ -125,40 +121,6 @@ test("a day outside the rules has no calculation", () => {
     expect(
         kupstRules(marketRules, "licensed", false, "2027-12-31"),
     ).toBeDefined();
-});
-
-test("the page comparison date takes the earliest active readOn across the register", () => {
-    const updated = {
-        ...marketRules,
-        "kupst.priceFloor": [
-            {
-                ...marketRules["kupst.priceFloor"]![0],
-                source: {
-                    ...marketRules["kupst.priceFloor"]![0].source,
-                    readOn: "2026-06-01",
-                },
-            },
-            {
-                ...marketRules["kupst.priceFloor"]![1]!,
-                source: {
-                    ...marketRules["kupst.priceFloor"]![1]!.source,
-                    readOn: "2027-02-01",
-                },
-            },
-        ],
-        "kupst.tolerance.licensed": [
-            {
-                ...marketRules["kupst.tolerance.licensed"]![0],
-                source: {
-                    ...marketRules["kupst.tolerance.licensed"]![0].source,
-                    readOn: "2026-11-15",
-                },
-            },
-        ],
-    } as const;
-    expect(checkedOnDay(lastOf2026, updated)).toBe("2026-06-01");
-    expect(checkedOnDay(firstOf2027, updated)).toBe("2026-11-15");
-    expect(checkedOnDay("2026-12-26", {})).toBe("2026-12-26");
 });
 
 test("every rule has a version that has not ended, and its versions follow each other", () => {

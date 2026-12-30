@@ -12,35 +12,52 @@ export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";
 export const guideListPath = "/tr/rehber/";
 export const guideFeedPath = "/tr/rehber/feed.xml";
+export const calculatorHubPath = "/tr/hesapla/";
+
+const marketPaths = {
+    guideIndex: guideListPath,
+    calculatorHub: calculatorHubPath,
+    outageCalculator: "/tr/hesapla/ariza/",
+    selfConsumptionCalculator: "/tr/hesapla/oz-tuketim/",
+} as const;
 
 // App-shipped market pages; guides live in content/ and load from bundle.json at runtime.
 export const marketPages = {
     guideIndex: {
         market: "TR",
         language: "tr",
-        path: guideListPath,
+        path: marketPaths.guideIndex,
         updated: "2026-12-26",
-        title: "Rehberler ve hesaplayıcılar",
+        title: "GES rehberleri: KGÜP, KÜPST, dengesizlik, toplayıcı",
         description:
             "Güneş santraliniz için üretim planını ne zaman değiştirebileceğinizi öğrenin ve plandan sapmanın bedelini hesaplayın.",
+    },
+    calculatorHub: {
+        market: "TR",
+        language: "tr",
+        path: marketPaths.calculatorHub,
+        updated: "2026-12-30",
+        title: "GES hesaplayıcıları: KÜPST, dengesizlik, KGÜP saati, arıza",
+        description:
+            "Plandan sapmanın bedelini, hangi saatin hâlâ düzeltilebileceğini ve ek yükün en uygun saatini güneş santraliniz için hesaplayın. Üyelik gerekmez.",
     },
     outageCalculator: {
         market: "TR",
         language: "tr",
-        path: "/tr/hesapla/ariza/",
-        updated: "2026-12-29",
-        title: "GES arıza etkisi, piyasa kapıları ve DBP bildirim akışı",
+        path: marketPaths.outageCalculator,
+        updated: "2026-12-30",
+        title: "GES arızası: kime, kaça kadar bildirilir? DBP, GİP ve KGÜP saatleri",
         description:
-            "Güneş santralinde köşk veya inverter devre dışı kalınca kalan kapasiteyi, GİP ve KGÜP saatlerini ve DBP bildirim sınırını görün.",
+            "Kayıp gücü ve saatleri girin; toplayıcı ve DBP bildirimi, satışı ve planı hâlâ düzeltilebilen saatler ve gönderime hazır mesaj.",
     },
     selfConsumptionCalculator: {
         market: "TR",
         language: "tr",
-        path: "/tr/hesapla/oz-tuketim/",
-        updated: "2026-12-29",
-        title: "Öz tüketim ve yük kaydırma simülatörü",
+        path: marketPaths.selfConsumptionCalculator,
+        updated: "2026-12-30",
+        title: "Öz tüketim hesaplama: yükü hangi saatte çalıştırmalı?",
         description:
-            "Güneş santraliniz üretirken hangi yükü hangi saatte çalıştırmanın şebeke çekişini (kWh) azalttığını örnek eğri üzerinde görün.",
+            "Ek yükün gücünü ve süresini girin; aynı sayaçtaki güneş üretimiyle şebekeden en az elektrik çekeceğiniz saati görün.",
     },
 } as const satisfies Record<
     string,
@@ -56,16 +73,16 @@ export const marketPages = {
 type MarketPage = keyof typeof marketPages;
 export type PublicPage = TranslatedPublicPage | MarketPage;
 
-const marketPageNames = Object.keys(marketPages) as MarketPage[];
+const marketPageNames = Object.keys(marketPaths) as MarketPage[];
 
 function isMarketPage(page: PublicPage): page is MarketPage {
-    return page in marketPages;
+    return page in marketPaths;
 }
 
 export function publicPath(language: Language, page: PublicPage): string {
     if (isMarketPage(page))
-        return marketPages[page].language === language
-            ? marketPages[page].path
+        return language === "tr"
+            ? marketPaths[page]
             : publicPagePath(language, "home");
     return publicPagePath(language, page);
 }
@@ -80,9 +97,9 @@ export function publicRoute(
                 return { language, page };
         }
     for (const page of marketPageNames) {
-        const { language, path } = marketPages[page];
+        const path = marketPaths[page];
         if (pathname === path || `${pathname}/` === path)
-            return { language, page };
+            return { language: "tr", page };
     }
     return undefined;
 }

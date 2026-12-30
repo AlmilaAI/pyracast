@@ -56,7 +56,7 @@
         position: sticky;
         top: 0;
     }
-    .page.page section[id],
+    .page.page :is(section, form)[id],
     .page :is(input, summary, a) {
         scroll-margin-top: var(--space-20);
     }
@@ -81,8 +81,8 @@
 .lead {
     display: grid;
     align-items: start;
-    gap: var(--space-5);
-    padding-block: var(--space-6);
+    gap: var(--space-3);
+    padding-block: var(--space-2-5) var(--space-4);
 }
 .lead header,
 .lead section,
@@ -95,9 +95,9 @@
         serif;
 }
 .lead header p {
-    margin-top: var(--space-4);
-    font-size: 1.08rem;
-    line-height: 1.55;
+    margin-top: var(--space-2-5);
+    font-size: 1.04rem;
+    line-height: 1.5;
     color: var(--ink);
 }
 .lead figure {
@@ -128,6 +128,9 @@
     font-size: clamp(1.5rem, 3vw, 2rem);
     letter-spacing: -0.04em;
     margin-bottom: var(--space-5);
+}
+.reading article h3 {
+    margin-top: var(--space-6);
 }
 .reading article p {
     color: var(--ink);
@@ -166,6 +169,55 @@
 .reading article li + li,
 .lead header li + li {
     margin-top: var(--space-2);
+}
+.reading article sub {
+    font-size: 0.72em;
+    line-height: 0;
+    vertical-align: -0.22em;
+}
+.reading article .related {
+    list-style: none;
+    padding-left: 0;
+    margin-block: var(--space-4) 0;
+}
+.reading article .related li {
+    margin-top: 0;
+    border-top: 1px solid var(--rule);
+}
+.reading article .related li:last-child {
+    border-bottom: 1px solid var(--rule);
+}
+.reading article .related a {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-0-5) var(--space-4);
+    min-height: 44px;
+    padding-block: var(--space-3-5);
+    color: var(--ink);
+    text-decoration: none;
+}
+.reading article .related a:hover strong,
+.reading article .related a:focus-visible strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.reading article .related strong {
+    color: var(--article-link);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.reading article .related span {
+    grid-column: 1;
+    font-size: 0.92rem;
+    color: var(--muted);
+}
+.reading article .related b {
+    grid-area: 1 / 2 / 3;
+    font-weight: 400;
+    font-size: 1.25rem;
+    color: var(--article-link);
 }
 .media {
     margin: var(--space-6) 0;
@@ -233,7 +285,7 @@
     }
     .page[data-instrument-page] .lead {
         grid-template-columns: minmax(0, 1fr);
-        gap: var(--space-6);
+        gap: var(--space-4);
     }
     .lead header p {
         margin-top: var(--space-6);
@@ -266,22 +318,24 @@
     display: block;
 }
 .lead:has([data-stage]) header p {
-    font-size: 1rem;
+    margin-top: var(--space-2);
+    font-size: 0.94rem;
+    line-height: 1.44;
 }
 @media (min-width: 64rem) {
     .page[data-instrument-page] .lead:has([data-stage]) {
         grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
         grid-template-rows: auto auto 1fr;
-        gap: var(--space-5) var(--space-10);
-        padding-block: var(--space-8) var(--space-10);
+        gap: var(--space-3-5) var(--space-10);
+        padding-block: var(--space-5) var(--space-8);
     }
     .lead:has([data-stage]) > header {
         z-index: 1;
         grid-area: 1 / 1;
     }
     .lead:has([data-stage]) header p {
-        margin-top: var(--space-4);
-        font-size: 1.08rem;
+        margin-top: var(--space-2-5);
+        font-size: 1.04rem;
     }
     .lead > section:has([data-stage]),
     .lead > section > :has(> [data-stage]),
