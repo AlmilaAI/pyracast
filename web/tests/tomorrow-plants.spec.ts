@@ -1070,6 +1070,7 @@ test("a hidden unread plant is reachable and retried alone without changing file
     replies.set(12, response.promise);
     await retry.dblclick();
     await expect(row).toContainText("Loading");
+    await expect(retry).toBeDisabled();
     await expect(page.getByRole("button", { name: FILE })).toBeDisabled();
     response.resolve(forecast([2], { freshness: "stale" }));
     await expect(summary).toHaveText("8/8 plants · 1 previous forecast");

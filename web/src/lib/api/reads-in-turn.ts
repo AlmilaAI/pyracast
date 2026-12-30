@@ -17,6 +17,7 @@ export type TurnRead<T> = Pick<
 > & {
     outdated: boolean;
     fetching: boolean;
+    retrying: boolean;
     retry?: () => void;
     retryHeld?: boolean;
 };
@@ -44,7 +45,11 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     const owner = useOwner();
     const offline = useOffline();
     const inFlight = useRef(false);
-    const [manual, setManual] = useState({ beat, count: 0, pending: false });
+    const [manual, setManual] = useState<{
+        beat: number;
+        count: number;
+        key: string | null;
+    }>({ beat, count: 0, key: null });
     const extra = manual.beat === beat ? manual.count : 0;
     const client = useQueryClient();
     const queries = requests.map(({ options, cacheKey }) => ({
@@ -56,6 +61,9 @@ export function useReadsInTurn<P extends PathFor<"get">>(
         ...shownAnswer<Answer<P, "get">>(result),
         updatedAt: result.dataUpdatedAt,
         fetching: result.fetchStatus === "fetching",
+        retrying:
+            manual.key !== null &&
+            manual.key === hashKey(queries[index]!.queryKey),
         outdated: !!client.getQueryState(queries[index]!.queryKey)
             ?.isInvalidated,
     }));
@@ -75,7 +83,7 @@ export function useReadsInTurn<P extends PathFor<"get">>(
         );
     };
     const held =
-        manual.pending ||
+        manual.key !== null ||
         results.some(({ fetchStatus }) => fetchStatus !== "idle") ||
         answeredAt.filter((at) => at >= beat).length + extra >=
             MOST_IN_A_BEAT ||
@@ -108,13 +116,17 @@ export function useReadsInTurn<P extends PathFor<"get">>(
                 if (retryHeld || inFlight.current || !navigator.onLine) return;
                 inFlight.current = true;
                 // Re-reading the same key does not increase the number of distinct answers.
-                setManual({ beat, count: extra + 1, pending: true });
+                setManual({
+                    beat,
+                    count: extra + 1,
+                    key: hashKey(queries[index]!.queryKey),
+                });
                 void results[index]!.refetch({ cancelRefetch: false }).finally(
                     () => {
                         inFlight.current = false;
                         setManual((current) => ({
                             ...current,
-                            pending: false,
+                            key: null,
                         }));
                     },
                 );

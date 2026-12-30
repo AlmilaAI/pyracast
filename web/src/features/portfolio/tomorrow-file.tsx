@@ -27,6 +27,8 @@ export function TomorrowFile({
         parts.push({
             text: t("tomorrowScope", { included, total: plants.length }),
         });
+    else if (plants.some(({ read }) => read?.retrying))
+        parts.push({ text: t("tomorrowReading") });
     for (const reason of [
         "previous",
         "incomplete",

@@ -88,6 +88,32 @@ function workingState(item: TomorrowSnapshot["plants"][number] | undefined) {
     return forecast?.assumed_state;
 }
 
+function TomorrowRetry({
+    item,
+    stalled,
+}: {
+    item: TomorrowSnapshot["plants"][number] | undefined;
+    stalled: boolean;
+}) {
+    const common = useTranslations("Common");
+    const read = item?.read;
+    if (
+        !read ||
+        (!read.retrying && (item.kind !== "unreadable" || !read.retry))
+    )
+        return null;
+    return (
+        <button
+            className="text-button"
+            type="button"
+            disabled={stalled || read.retrying || read.retryHeld}
+            onClick={read.retry}
+        >
+            {common("retry")}
+        </button>
+    );
+}
+
 export function PlantList({
     tenant,
     sites,
@@ -99,7 +125,6 @@ export function PlantList({
 }) {
     const t = useTranslations("Dashboard");
     const format = useFormat();
-    const common = useTranslations("Common");
     const problemOf = useProblem();
     const rows = sites.map((site) => ({ site, problem: problemOf(site) }));
     const needsAttention = ({ site, problem }: (typeof rows)[number]) =>
@@ -109,7 +134,13 @@ export function PlantList({
         ...rows.filter((row) => !needsAttention(row)),
     ];
     return (
-        <ul className="plant-list">
+        <ul
+            className="plant-list"
+            onClickCapture={(event) => {
+                // A fast recovery can move the next link under the second click on Retry.
+                if (event.detail > 1) event.preventDefault();
+            }}
+        >
             {ordered.map(({ site, problem }) => {
                 const current = site.plant?.capacity.rows.find(
                     (row) => row.state === "current",
@@ -207,16 +238,7 @@ export function PlantList({
                                 </>
                             )}
                         </AppLink>
-                        {item?.kind === "unreadable" && read?.retry && (
-                            <button
-                                className="text-button"
-                                type="button"
-                                disabled={tomorrow.stalled || read.retryHeld}
-                                onClick={read.retry}
-                            >
-                                {common("retry")}
-                            </button>
-                        )}
+                        <TomorrowRetry item={item} stalled={tomorrow.stalled} />
                         <PlantQuestion tenant={tenant} site={site} />
                     </li>
                 );
