@@ -1,0 +1,50 @@
+{
+    "leadPrefix": "Pyracast is operated by ",
+    "leadSuffix": ".",
+    "draftsTitle": "Write to us",
+    "drafts": [
+        {
+            "id": "talk",
+            "intent": "Talk",
+            "description": "The product, how we work and technical questions.",
+            "action": "Ask to talk",
+            "subject": "Pyracast — Talk",
+            "body": "Company:\nTopic:"
+        },
+        {
+            "id": "offer",
+            "intent": "Offer",
+            "description": "An offer for paid use at a single plant.",
+            "action": "Request an offer",
+            "subject": "Pyracast — Offer",
+            "body": "Company:\nPlant or province:\nLicensing status:"
+        },
+        {
+            "id": "portfolio",
+            "intent": "Portfolio",
+            "description": "Aggregators and managers of several plants.",
+            "action": "Tell us about your portfolio",
+            "subject": "Pyracast — Portfolio",
+            "body": "Company or aggregator:\nNumber of plants:\nProvinces or regions:"
+        }
+    ],
+    "practicesTitle": "Security and data",
+    "practices": [
+        {
+            "label": "Support access",
+            "detail": "For support we enter your workspace in a time-limited visit. The visit, the sections we read and the changes we make are recorded."
+        },
+        {
+            "label": "Two-step sign-in",
+            "detail": "You can add a second step to your sign-in with an authenticator app or a passkey. You can also sign in with a passkey and no password."
+        },
+        {
+            "label": "Separate workspaces",
+            "detail": "Each workspace has its own members, permissions and plants."
+        },
+        {
+            "label": "Hosting",
+            "detail": "The application and primary database run on Google Cloud in Belgium."
+        }
+    ]
+}

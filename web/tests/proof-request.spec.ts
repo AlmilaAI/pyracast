@@ -17,7 +17,7 @@ test("home and contact each link once to the localized proof request page, and s
         ["/", "/proof-request/"],
         ["/tr/", "/tr/proof-request/"],
         ["/contact/", "/proof-request/"],
-        ["/tr/contact/", "/tr/proof-request/"],
+        ["/tr/iletisim/", "/tr/proof-request/"],
     ] as const) {
         await page.goto(route);
         const links = page.locator(`main a[href="${expectedHref}"]`);

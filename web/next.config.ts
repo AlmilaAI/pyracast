@@ -162,6 +162,19 @@ const config = (phase: string): NextConfig => {
                         },
                     ],
                 },
+                {
+                    source: "/.well-known/security.txt",
+                    headers: [
+                        {
+                            key: "Content-Type",
+                            value: "text/plain; charset=utf-8",
+                        },
+                        {
+                            key: "Cache-Control",
+                            value: "public, max-age=0, must-revalidate",
+                        },
+                    ],
+                },
             ]);
         },
         redirects() {
@@ -169,6 +182,11 @@ const config = (phase: string): NextConfig => {
                 {
                     source: "/app/:file(manifest\\.webmanifest|sw\\.js|icons/(?:any|maskable)-(?:192|512)\\.png|icons/apple-touch-icon\\.png)/",
                     destination: "/app/:file",
+                    permanent: true,
+                },
+                {
+                    source: "/.well-known/security.txt/",
+                    destination: "/.well-known/security.txt",
                     permanent: true,
                 },
             ]);

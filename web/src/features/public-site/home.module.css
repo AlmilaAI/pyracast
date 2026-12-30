@@ -531,6 +531,14 @@
     font-weight: 550;
     color: var(--ink);
 }
+.portfolioContact a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 .needs p {
     font-size: 1.03rem;
 }
