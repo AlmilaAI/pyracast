@@ -14,6 +14,11 @@ import {
     forecastFilePath,
     forecastFileUpdated,
 } from "@/lib/forecast-file-metadata";
+import { kgupAccuracyFile } from "@/lib/kgup-accuracy-file";
+import {
+    kgupAccuracyAlternates,
+    kgupAccuracyPath,
+} from "@/lib/kgup-accuracy-metadata";
 import {
     hasTurkishMethodologyGuide,
     methodologyPath,
@@ -131,5 +136,29 @@ export default function sitemap(): MetadataRoute.Sitemap {
             lastModified: timestampAlignmentUpdated,
         },
     ];
-    return [...translated, ...trial, ...market, ...english, ...guides];
+    const accuracyDate = kgupAccuracyFile?.calculated_on;
+    const accuracy = accuracyDate
+        ? languages.map((language) => ({
+              url: `${siteOrigin}${kgupAccuracyPath(language)}`,
+              lastModified: accuracyDate,
+              alternates: {
+                  languages: Object.fromEntries(
+                      Object.entries(kgupAccuracyAlternates).map(
+                          ([language, path]) => [
+                              language,
+                              `${siteOrigin}${path}`,
+                          ],
+                      ),
+                  ),
+              },
+          }))
+        : [];
+    return [
+        ...translated,
+        ...trial,
+        ...market,
+        ...english,
+        ...accuracy,
+        ...guides,
+    ];
 }

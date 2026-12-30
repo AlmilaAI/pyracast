@@ -77,6 +77,12 @@ const config = (phase: string): NextConfig => {
             // The minifier shapes one source differently per chunk, so the measured branches would follow unrelated changes.
             ...(coverageBuild && { turbopackMinify: false }),
         },
+        // The server reads it by the path in PYRACAST_KGUP_ACCURACY. Until the page opens it does not exist.
+        outputFileTracingIncludes: {
+            "/kgup-forecast-accuracy": [
+                "./src/features/public-site/kgup-accuracy.json",
+            ],
+        },
         poweredByHeader: false,
         trailingSlash: true,
         skipTrailingSlashRedirect: true,

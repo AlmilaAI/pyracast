@@ -13,11 +13,16 @@ import {
 } from "@/lib/content/figures";
 import { articleReviews } from "@/lib/content/impact";
 import {
+    kgupAccuracyOpen,
+    kgupAccuracyPath,
+} from "@/lib/kgup-accuracy-metadata";
+import {
     imbalanceCalculatorRuleIds,
     kupstCalculatorRuleIds,
     selectRules,
     type RuleData,
 } from "@/lib/market-rules";
+import { turkishMethodologyPath } from "@/lib/methodology-metadata";
 import { calculatorHubPath, publicPath } from "@/lib/public-metadata";
 import { GuideDates, QuarantineBanner } from "./checked-on";
 import { GuideBlocks } from "./guide-blocks";
@@ -34,6 +39,18 @@ function calculatorData(data: RuleData, ids: readonly string[]): RuleData {
         sources: {},
         observations: {},
     };
+}
+
+// Not in the guide's own text, which the feed and the search index repeat.
+function AccuracyLink({ from }: { from: string }) {
+    if (from !== turkishMethodologyPath || !kgupAccuracyOpen()) return null;
+    return (
+        <div className={styles.end}>
+            <a href={kgupAccuracyPath("tr")}>
+                Lisanslı güneş santrallerinde model tahmini ve ilk KGÜP →
+            </a>
+        </div>
+    );
 }
 
 export function GuidePage({
@@ -239,6 +256,7 @@ export function GuidePage({
                                     )}
                                 </div>
                             )}
+                            <AccuracyLink from={meta.path} />
                         </article>
                     </div>
                     <SiteClose tr copy={plantFinderCopy.tr} />
