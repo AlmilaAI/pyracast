@@ -461,8 +461,8 @@ const flagged = {
         en: "The last forecast before the KGÜP deadline.",
     },
     low_price_stops: {
-        tr: "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor; bu fiyat piyasa takvimine göre 14:00'te, KGÜP saatinden önce açıklanır.",
-        en: "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices fall to that level, it forecasts zero for those hours; by the market's timetable they are out at 14:00, before the KGÜP deadline.",
+        tr: "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor. Karşılaştırılan dönemde bu fiyat piyasa takvimine göre 14:00'te, KGÜP saatinden önce açıklanıyordu.",
+        en: "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices fall to that level, it forecasts zero for those hours. In the compared period, the market's timetable had these prices out at 14:00, before the KGÜP deadline.",
     },
     learned_from_settled_output: {
         tr: "Model, sonradan kesinleşen üretim kayıtlarıyla öğrendi.",

@@ -34,8 +34,8 @@ closed, and its figures are not in the repository.
   them all.
 - **Two clocks:** the round is the hour of the weather; a low-price stop has the hour of the final
   prices: our receipt from 14:00 on or, through 2026, the [timetable](../MARKET.md#clock). Rows
-  say which. Both lie before plans were due. Only a round after those prices is called the
-  last forecast before the KGÜP deadline.
+  say which; the export refuses days with postponed results. Only a round after the prices is
+  the last forecast before the KGÜP deadline.
 - **Five plants:** it refuses a group or month of fewer, too few to be sound. Nothing is hidden:
   plans and output of single plants are public at EPİAŞ.
 - **Public repository:** no export or evidence in git, and no real figure before the opening.
