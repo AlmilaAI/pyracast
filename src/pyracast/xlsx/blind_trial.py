@@ -3,12 +3,10 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, time
 from io import BytesIO
 from typing import Any
-from zipfile import ZIP_DEFLATED, ZipFile
 
 import xlsxwriter
 
@@ -39,6 +37,8 @@ TOTAL_HOURS = TRIAL_DAYS * HOURS_PER_DAY
 HOURS_FIRST_ROW = 2
 HOURS_LAST_ROW = HOURS_FIRST_ROW + TOTAL_HOURS - 1
 _INDEX_LAST_ROW = HOURS_LAST_ROW + 1  # Locked row below table keeps INDEX endpoints fixed on cut.
+# 2000-01-01: a pasted TRUE is the number 1 in a date-formatted cell.
+_MIN_START_SERIAL = 36_526
 _MAX_START_SERIAL = 2_958_436  # 9999-12-02 so all 30 dates stay within Excel's 9999-12-31 limit.
 MISSING_DISPLAY = "—"
 UNIT_CHOICES: tuple[str, str] = ("MWh", "kWh")
@@ -130,7 +130,7 @@ _COPY: dict[Language, _Copy] = {
         yours_header="Sizin tahmininiz",
         pyracast_header="Pyracast tahmini",
         ties_header="Eşit",
-        total_error_label="Toplam mutlak hata (MWh)",
+        total_error_label="Toplam mutlak hata",
         share_output_label="Hatanın üretime oranı (%)",
         days_closer_label="Daha yakın olunan gün",
         coverage_header="Kapsam",
@@ -139,7 +139,7 @@ _COPY: dict[Language, _Copy] = {
         paired_hours_label="Karşılaştırılan saat",
         paired_hours_note="Üç değerin de dolu olduğu, x dışındaki saatler",
         paired_days_label="Karşılaştırılan gün",
-        paired_output_label="Karşılaştırılan üretim (MWh)",
+        paired_output_label="Karşılaştırılan üretim",
         invalid_rows_label="Hatalı satır (Saatler)",
         invalid_rows_alert="Saatler'deki kırmızı hücreleri düzeltin",
         chart_title="Günlük toplam mutlak hata (MWh)",
@@ -177,7 +177,7 @@ _COPY: dict[Language, _Copy] = {
         yours_header="Your forecast",
         pyracast_header="Pyracast forecast",
         ties_header="Ties",
-        total_error_label="Total absolute error (MWh)",
+        total_error_label="Total absolute error",
         share_output_label="Share of output (%)",
         days_closer_label="Days closer",
         coverage_header="Coverage",
@@ -186,7 +186,7 @@ _COPY: dict[Language, _Copy] = {
         paired_hours_label="Paired hours",
         paired_hours_note="Hours with all three numbers and no x",
         paired_days_label="Paired days",
-        paired_output_label="Paired output (MWh)",
+        paired_output_label="Paired output",
         invalid_rows_label="Invalid rows (Hours)",
         invalid_rows_alert="Fix red cells on the Hours sheet",
         chart_title="Daily total absolute error (MWh)",
@@ -519,12 +519,18 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
     ws.write_string(6, 3, copy.ties_header, fmts.styles.header(align="right", indent=1))
 
     ws.set_row(7, 22)
-    ws.write_string(7, 0, copy.total_error_label, fmts.table_label)
     ws.write_formula(
-        7, 1, f'=IF($K$4>0,$K$5/1000000,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
+        7,
+        0,
+        _unit_header_formula(r_ref, copy.total_error_label),
+        fmts.table_label,
+        f"{copy.total_error_label} (MWh)",
     )
     ws.write_formula(
-        7, 2, f'=IF($K$4>0,$K$6/1000000,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
+        7, 1, f'=IF($K$4>0,$K$5/$K$2,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
+    )
+    ws.write_formula(
+        7, 2, f'=IF($K$4>0,$K$6/$K$2,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
     )
     ws.write_blank(7, 3, None, fmts.table_text_right)
 
@@ -587,9 +593,15 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
     ws.merge_range(13, 2, 13, 3, "", fmts.table_note)
 
     ws.set_row(14, 22)
-    ws.write_string(14, 0, copy.paired_output_label, fmts.table_label)
     ws.write_formula(
-        14, 1, f'=IF($K$4>0,$K$7/1000000,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
+        14,
+        0,
+        _unit_header_formula(r_ref, copy.paired_output_label),
+        fmts.table_label,
+        f"{copy.paired_output_label} (MWh)",
+    )
+    ws.write_formula(
+        14, 1, f'=IF($K$4>0,$K$7/$K$2,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
     )
     ws.merge_range(14, 2, 14, 3, "", fmts.table_note)
 
@@ -605,14 +617,7 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         MISSING_DISPLAY,
     )
     ws.conditional_format(
-        15, 1, 15, 1, {"type": "cell", "criteria": ">", "value": 0, "format": fmts.alert}
-    )
-    ws.conditional_format(
-        15,
-        2,
-        15,
-        3,
-        {"type": "cell", "criteria": "!=", "value": f'"{MISSING_DISPLAY}"', "format": fmts.alert},
+        15, 1, 15, 3, {"type": "formula", "criteria": "=$K$9>0", "format": fmts.alert}
     )
     ws.set_row(16, 10)
 
@@ -623,7 +628,8 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         0,
         10,
         f"=IF(ISERROR({b3}),0,IF(ISNUMBER({b3}),"
-        f"IF(AND({b3}>=1,{b3}<={_MAX_START_SERIAL},INT({b3})={b3}),{b3},0),0))",
+        f"IF(AND({b3}>={_MIN_START_SERIAL},{b3}<={_MAX_START_SERIAL},"
+        f"INT({b3})={b3}),{b3},0),0))",
         fmts.helper_int,
         0,
     )
@@ -666,7 +672,13 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         n = row + 1
         start_r = HOURS_FIRST_ROW + d_idx * HOURS_PER_DAY
         end_r = start_r + HOURS_PER_DAY - 1
-        ws.write_formula(row, 11, f"=IF($K$1>0,$K$1+{d_idx},NA())", fmts.helper_date, "#N/A")
+        ws.write_formula(
+            row,
+            11,
+            f'=IF($K$1>0,$K$1+{d_idx},"{MISSING_DISPLAY}")',
+            fmts.helper_date,
+            MISSING_DISPLAY,
+        )
         ws.write_formula(row, 12, f"=SUM({h_ref}!$G${start_r}:$G${end_r})", fmts.helper_int, 0)
         ws.write_formula(row, 13, f"=SUM({h_ref}!$H${start_r}:$H${end_r})", fmts.helper_int, 0)
         ws.write_formula(row, 14, f"=SUM({h_ref}!$I${start_r}:$I${end_r})", fmts.helper_int, 0)
@@ -682,7 +694,8 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         )
         ws.write_formula(row, 19, f"=IF(M{n}>0,1,0)", fmts.helper_int, 0)
 
-    chart = wb.add_chart({"type": "scatter", "subtype": "straight_with_markers"})
+    # Columns leave a missing day empty; Calc draws #N/A on a line chart as zero.
+    chart = wb.add_chart({"type": "column"})
     chart.set_title(
         {
             "name": copy.chart_title,
@@ -694,7 +707,7 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         {
             "num_format": "dd mmm",
             "num_format_linked": False,
-            "major_unit": 5,
+            "interval_unit": 5,
             "num_font": {"name": FONT_NAME, "size": 9},
             "line": {"color": _BORDER_LIGHT},
         }
@@ -708,35 +721,19 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
             "major_gridlines": {"visible": True, "line": {"color": "#E2E8F0"}},
         }
     )
-    chart.add_series(
-        {
-            "name": f"={r_ref}!$B$7",
-            "categories": f"={r_ref}!$L$2:$L$31",
-            "values": f"={r_ref}!$Q$2:$Q$31",
-            "line": {"color": _YOUR_SERIES_COLOR, "width": 2.0},
-            "marker": {
-                "type": "square",
-                "size": 6,
-                "border": {"color": _YOUR_SERIES_COLOR, "width": 1.75},
-                "fill": {"color": DOC_WHITE_BG},
-            },
-        }
-    )
-    chart.add_series(
-        {
-            "name": f"={r_ref}!$C$7",
-            "categories": f"={r_ref}!$L$2:$L$31",
-            "values": f"={r_ref}!$R$2:$R$31",
-            "line": {"color": _PYRACAST_SERIES_COLOR, "width": 2.25},
-            "marker": {
-                "type": "circle",
-                "size": 4,
-                "border": {"color": _PYRACAST_SERIES_COLOR},
-                "fill": {"color": _PYRACAST_SERIES_COLOR},
-            },
-        }
-    )
-    chart.show_blanks_as("gap")
+    for header, column, color in (
+        ("$B$7", "Q", _YOUR_SERIES_COLOR),
+        ("$C$7", "R", _PYRACAST_SERIES_COLOR),
+    ):
+        chart.add_series(
+            {
+                "name": f"={r_ref}!{header}",
+                "categories": f"={r_ref}!$L$2:$L$31",
+                "values": f"={r_ref}!${column}$2:${column}$31",
+                "fill": {"color": color},
+                "gap": 60,
+            }
+        )
     chart.show_hidden_data()
     chart.set_size({"width": 690, "height": 300})
     chart.set_chartarea({"border": {"color": _BORDER_LIGHT}})
@@ -768,7 +765,10 @@ def _unit_header_formula(r_ref: str, base: str) -> str:
 
 
 def _invalid_num_expr(cell: str) -> str:
-    return f'IF(ISERROR({cell}),1,IF({cell}="",0,IF(ISNUMBER({cell}),IF({cell}<0,1,0),1)))'
+    return (
+        f"IF(ISERROR({cell}),1,IF(ISLOGICAL({cell}),1,"
+        f'IF({cell}="",0,IF(ISNUMBER({cell}),IF({cell}<0,1,0),1))))'
+    )
 
 
 def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
@@ -830,14 +830,8 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
             ws.write_formula(
                 row,
                 6,
-                f"=IF({r_ref}!$K$3=0,0,"
-                f"IF(ISERROR({f_ref}),0,"
-                f'IF(TRIM({f_ref})<>"",0,'
-                f"IF(ISERROR({c_ref}),0,"
-                f"IF(ISERROR({d_ref}),0,"
-                f"IF(ISERROR({e_ref}),0,"
-                f"IF(AND(ISNUMBER({c_ref}),ISNUMBER({d_ref}),ISNUMBER({e_ref})),"
-                f"IF(AND({c_ref}>=0,{d_ref}>=0,{e_ref}>=0),1,0),0)))))))",
+                f"=IF({r_ref}!$K$3=0,0,IF(K{n}=1,0,"
+                f'IF(TRIM({f_ref})<>"",0,IF(COUNT({c_ref},{d_ref},{e_ref})=3,1,0))))',
                 fmts.helper_int,
                 0,
             )
@@ -880,7 +874,7 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         4,
         {
             "type": "formula",
-            "criteria": '=IF(ISERROR(C2),TRUE,IF(C2="",FALSE,IF(ISNUMBER(C2),C2<0,TRUE)))',
+            "criteria": f"={_invalid_num_expr('C2')}",
             "format": fmts.alert,
         },
     )
@@ -903,46 +897,15 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         ws.set_column(col, col, 12.0, None, {"hidden": True})
 
     ws.freeze_panes(1, 0)
-    ws.autofilter(0, 0, HOURS_LAST_ROW - 1, 5)
     ws.protect(
         "",
         {
             "select_locked_cells": True,
             "select_unlocked_cells": True,
-            "autofilter": True,
             "format_columns": True,
         },
     )
     _configure_print(ws, total_width=sum(visible_widths), repeat_row_1=True)
-
-
-def _finalize_chart_xml(data: bytes) -> bytes:
-    """Emit explicit plotVisOnly=0, dispBlanksAs=gap, smooth=0, and empty blank caches."""
-    chart_ns = "{http://schemas.openxmlformats.org/drawingml/2006/chart}"
-    ET.register_namespace("c", "http://schemas.openxmlformats.org/drawingml/2006/chart")
-    ET.register_namespace("a", "http://schemas.openxmlformats.org/drawingml/2006/main")
-    ET.register_namespace(
-        "r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    )
-    out = BytesIO()
-    with ZipFile(BytesIO(data), "r") as src, ZipFile(out, "w", ZIP_DEFLATED) as dst:
-        for item in src.infolist():
-            raw = src.read(item.filename)
-            if item.filename == "xl/charts/chart1.xml":
-                root = ET.fromstring(raw)  # noqa: S314 -- built locally by XlsxWriter
-                for chart_el in root.findall(f"{chart_ns}chart"):
-                    ET.SubElement(chart_el, f"{chart_ns}plotVisOnly", {"val": "0"})
-                    ET.SubElement(chart_el, f"{chart_ns}dispBlanksAs", {"val": "gap"})
-                for ser in root.findall(f".//{chart_ns}ser"):
-                    ET.SubElement(ser, f"{chart_ns}smooth", {"val": "0"})
-                for cache in root.findall(f".//{chart_ns}numCache"):
-                    for pt in list(cache.findall(f"{chart_ns}pt")):
-                        cache.remove(pt)
-                    for pt_count in cache.findall(f"{chart_ns}ptCount"):
-                        pt_count.set("val", "0")
-                raw = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-            dst.writestr(item, raw)
-    return out.getvalue()
 
 
 def trial_workbook(language: Language) -> bytes:
@@ -966,4 +929,4 @@ def trial_workbook(language: Language) -> bytes:
         _write_hours_sheet(wb, copy, fmts)
     finally:
         wb.close()
-    return _finalize_chart_xml(output.getvalue())
+    return output.getvalue()

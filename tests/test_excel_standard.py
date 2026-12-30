@@ -935,7 +935,6 @@ TRIAL_PROFILE = Profile(
     font_sizes=frozenset({11.0, 12.0, 14.0}),
     header_sheets=frozenset({1}),
     repeat_header_sheets=frozenset({1}),
-    allow_filter=True,
     allow_formulas=True,
     allowed_formulas=ALLOWED_TRIAL_FORMULAS,
 )
@@ -953,7 +952,6 @@ def test_published_trial_workbooks_match_generator_and_pass_gate() -> None:
             font_sizes=frozenset({11.0, 12.0, 14.0}),
             header_sheets=frozenset({1}),
             repeat_header_sheets=frozenset({1}),
-            allow_filter=True,
             allow_formulas=True,
         )
         assert "text_cells_are_text" in evaluate_own_rules(published, return_hour_only)

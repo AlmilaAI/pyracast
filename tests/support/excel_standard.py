@@ -68,14 +68,17 @@ _TRIAL_IDX_F = r"INDEX\(\$F\$1:\$F\$512,(?P=r)\)"
 
 def _trial_idx_num_check(col: str) -> str:
     ref = rf"INDEX\(\${col}\$1:\${col}\$512,(?P=r)\)"
-    return rf'IF\(ISERROR\({ref}\),1,IF\({ref}="",0,IF\(ISNUMBER\({ref}\),IF\({ref}<0,1,0\),1\)\)\)'
+    return (
+        rf"IF\(ISERROR\({ref}\),1,IF\(ISLOGICAL\({ref}\),1,"
+        rf'IF\({ref}="",0,IF\(ISNUMBER\({ref}\),IF\({ref}<0,1,0\),1\)\)\)\)'
+    )
 
 
 ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     # Results: setup validation, scalar totals, relative lead, and verdict banner.
     re.compile(
         rf"^IF\(ISERROR\({_TRIAL_B3}\),0,IF\(ISNUMBER\({_TRIAL_B3}\),"
-        rf"IF\(AND\({_TRIAL_B3}>=1,{_TRIAL_B3}<=2958436,INT\({_TRIAL_B3}\)={_TRIAL_B3}\),"
+        rf"IF\(AND\({_TRIAL_B3}>=36526,{_TRIAL_B3}<=2958436,INT\({_TRIAL_B3}\)={_TRIAL_B3}\),"
         rf"{_TRIAL_B3},0\),0\)\)$"
     ),
     re.compile(
@@ -107,11 +110,11 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     # Results: summary metrics, coverage, and daily chart/win helpers.
     re.compile(r"^(\$K\$[49])$"),
     re.compile(r'^\$K\$10&" / 30"$'),
-    re.compile(r'^IF\(\$K\$4>0,\$K\$[567]/1000000,"—"\)$'),
+    re.compile(r'^IF\(\$K\$4>0,\$K\$[567]/\$K\$2,"—"\)$'),
     re.compile(r'^IF\(AND\(\$K\$4>0,\$K\$7>0\),100\*\$K\$[56]/\$K\$7,"—"\)$'),
     re.compile(r'^IF\(\$K\$4>0,COUNTIF\(\$S\$2:\$S\$31,"[YPT]"\),"—"\)$'),
     re.compile(rf'^IF\(\$K\$9>0,{_TRIAL_STR},"—"\)$'),
-    re.compile(r"^IF\(\$K\$1>0,\$K\$1\+\d+,NA\(\)\)$"),
+    re.compile(r'^IF\(\$K\$1>0,\$K\$1\+\d+,"—"\)$'),
     re.compile(r"^IF\(M(?P<r>\d+)>0,[NO](?P=r)/1000000,NA\(\)\)$"),
     re.compile(
         r'^IF\(M(?P<r>\d+)=0,"—",IF\(O(?P=r)<N(?P=r),"P",IF\(N(?P=r)<O(?P=r),"Y","T"\)\)\)$'
@@ -124,13 +127,9 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(rf'^IF\({_TRIAL_RESULTS}!\$K\$1>0,{_TRIAL_RESULTS}!\$K\$1\+\d+,"—"\)$'),
     re.compile(
-        rf"^IF\({_TRIAL_RESULTS}!\$K\$3=0,0,"
-        r"IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),0,"
-        rf'IF\(TRIM\({_TRIAL_IDX_F}\)<>"",0,'
-        rf"IF\(ISERROR\({_TRIAL_IDX_C}\),0,IF\(ISERROR\({_TRIAL_IDX_D}\),0,"
-        rf"IF\(ISERROR\({_TRIAL_IDX_E}\),0,"
-        rf"IF\(AND\(ISNUMBER\({_TRIAL_IDX_C}\),ISNUMBER\({_TRIAL_IDX_D}\),ISNUMBER\({_TRIAL_IDX_E}\)\),"
-        rf"IF\(AND\({_TRIAL_IDX_C}>=0,{_TRIAL_IDX_D}>=0,{_TRIAL_IDX_E}>=0\),1,0\),0\)\)\)\)\)\)\)$"
+        rf"^IF\({_TRIAL_RESULTS}!\$K\$3=0,0,IF\(K(?P<k>\d+)=1,0,"
+        r'IF\(TRIM\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\)<>"",0,'
+        rf"IF\(COUNT\({_TRIAL_IDX_C},{_TRIAL_IDX_D},{_TRIAL_IDX_E}\)=3,1,0\)\)\)\)$"
     ),
     re.compile(
         rf"^IF\(G(?P<r>\d+)=1,ABS\(ROUND\(INDEX\(\$[CD]\$1:\$[CD]\$512,(?P=r)\)\*{_TRIAL_RESULTS}!\$K\$2,0\)-"

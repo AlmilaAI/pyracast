@@ -168,12 +168,10 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
             charts = [n for n in names if n.startswith("xl/charts/chart") and n.endswith(".xml")]
             assert len(charts) == 1
             chart_root = ET.fromstring(archive.read(charts[0]))  # noqa: S314 -- built locally
-            plot_vis = chart_root.find(f".//{CHART_NS}plotVisOnly")
-            disp_blanks = chart_root.find(f".//{CHART_NS}dispBlanksAs")
-            assert plot_vis is not None
-            assert plot_vis.attrib.get("val") == "0"
-            assert disp_blanks is not None
-            assert disp_blanks.attrib.get("val") == "gap"
+            assert chart_root.find(f".//{CHART_NS}barChart") is not None
+            assert chart_root.find(f".//{CHART_NS}scatterChart") is None
+            # Absent means the hidden source cells are still plotted.
+            assert chart_root.find(f".//{CHART_NS}plotVisOnly") is None
             hours_root = ET.fromstring(archive.read("xl/worksheets/sheet2.xml"))  # noqa: S314
             hidden_cols: set[int] = set()
             visible_cols: set[int] = set()
@@ -212,6 +210,7 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
         assert r_ws["C13"].value is not None
         assert r_ws["C14"].value in (None, "")
         assert r_ws["C15"].value in (None, "")
+        assert r_ws["L2"].value == MISSING_DISPLAY
         assert r_ws["Q2"].value == "#N/A"
         assert r_ws["R31"].value == "#N/A"
         assert r_ws.protection.sheet is True
@@ -226,7 +225,8 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
         assert h_ws["F1"].value == ("Skip (x)" if language == "en" else "Sayma (x)")
         assert h_ws["G1"].value == "S"
         assert h_ws["L1"].value is None
-        assert h_ws.auto_filter.ref == f"A1:F{1 + TOTAL_HOURS}"
+        assert h_ws.auto_filter.ref is None
+        assert [str(cf.sqref) for cf in r_ws.conditional_formatting] == ["B16:D16"]
         cf_sqrefs = {str(cf.sqref) for cf in h_ws.conditional_formatting}
         assert cf_sqrefs == {f"C2:E{1 + TOTAL_HOURS}", f"F2:F{1 + TOTAL_HOURS}"}
         assert h_ws["B2"].value == time(FIRST_DAYLIGHT_HOUR, 0)
@@ -251,6 +251,8 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
     wb_re = load_workbook(recalced, data_only=True)
     r_re = cast(Worksheet, wb_re["Sonuç"])
     assert r_re["B13"].value == 0
+    assert r_re["L2"].value == MISSING_DISPLAY
+    assert r_re["L31"].value == MISSING_DISPLAY
     assert r_re["B14"].value == "0 / 30"
     assert r_re["B8"].value == MISSING_DISPLAY
     assert r_re["B15"].value == MISSING_DISPLAY
@@ -270,12 +272,15 @@ def test_hand_check_30_day_fixture_in_mwh_and_kwh(
     r_ws = cast(Worksheet, wb[r_name])
     h_ws = cast(Worksheet, wb[h_name])
 
+    scale = 1000.0 if unit == "kWh" else 1.0
     assert r_ws["B13"].value == 300
     assert r_ws["B14"].value == "30 / 30"
-    assert r_ws["B15"].value == pytest.approx(900.0)
+    assert r_ws["B15"].value == pytest.approx(900.0 * scale)
     assert r_ws["B16"].value == 0
-    assert r_ws["B8"].value == pytest.approx(48.0)
-    assert r_ws["C8"].value == pytest.approx(42.0)
+    assert r_ws["B8"].value == pytest.approx(48.0 * scale)
+    assert r_ws["C8"].value == pytest.approx(42.0 * scale)
+    assert f"({unit})" in str(r_ws["A8"].value)
+    assert f"({unit})" in str(r_ws["A15"].value)
     assert r_ws["B9"].value == pytest.approx(48.0 / 900.0 * 100.0)
     assert r_ws["C9"].value == pytest.approx(42.0 / 900.0 * 100.0)
     assert r_ws["B10"].value == 12
@@ -336,8 +341,6 @@ def test_ties_tiny_lead_zeros_zero_output_gaps_and_edge_hours(tmp_path: Path) ->
 
     # Day 0 (2028-02-28) at 04:00 and 20:00: floating-point decimal tie in MWh (1000 Wh each).
     r0 = _hour_row(0, FIRST_DAYLIGHT_HOUR)
-    h_ws[f"C{r0}"], h_ws[f"D{r0}"], h_ws[f"E{r0}"] = 1.001, 4.001, 1.0
-    # Wait: E=1.0 makes D error 3.001; put 4.001 vs 4.0 on hour 20:00 instead!
     h_ws[f"C{r0}"], h_ws[f"D{r0}"], h_ws[f"E{r0}"] = 1.001, 1.000, 1.000
     r1 = _hour_row(0, LAST_DAYLIGHT_HOUR)
     h_ws[f"C{r1}"], h_ws[f"D{r1}"], h_ws[f"E{r1}"] = 4.000, 4.001, 4.000
@@ -477,6 +480,10 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
         4.0,
         "y",
     )
+    true_r = _hour_row(0, 15)
+    h_ws[f"C{true_r}"], h_ws[f"D{true_r}"], h_ws[f"E{true_r}"] = True, 1.0, 1.0
+    false_r = _hour_row(0, 16)
+    h_ws[f"C{false_r}"], h_ws[f"D{false_r}"], h_ws[f"E{false_r}"] = 1.0, 1.0, False
 
     p_inv = tmp_path / "invalid_pastes.xlsx"
     wb.save(p_inv)
@@ -487,7 +494,7 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
     assert r_re["B13"].value == 1
     assert r_re["B8"].value == pytest.approx(1.0)
     assert r_re["C8"].value == pytest.approx(0.5)
-    assert r_re["B16"].value == 4
+    assert r_re["B16"].value == 6
     assert r_re["C16"].value == "Fix red cells on the Hours sheet"
     assert r_re["A5"].value == "Pyracast had 50% less error"
     assert h_re[f"K{ok_r}"].value == 0
@@ -495,6 +502,9 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
     assert h_re[f"K{txt_r}"].value == 1
     assert h_re[f"K{err_r}"].value == 1
     assert h_re[f"K{mark_r}"].value == 1
+    for logical_row in (true_r, false_r):
+        assert h_re[f"K{logical_row}"].value == 1
+        assert h_re[f"G{logical_row}"].value == 0
 
     # Turkish alert copy directs the user to fix red-highlighted cells on the Hours sheet.
     wb_tr_inv = load_workbook(_sample_path("tr"))
@@ -519,6 +529,7 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
         ("overflow_30d", date(9999, 12, 3), "MWh"),
         ("bad_unit", date(2027, 4, 1), "GW"),
         ("err_date", "=1/0", "MWh"),
+        ("logical_date", True, "MWh"),
     ):
         wb_bad = load_workbook(_sample_path("en"))
         rb = cast(Worksheet, wb_bad["Results"])
@@ -676,8 +687,8 @@ finally:
     )
 
 
-def test_kwh_displayed_shares_separate_equal_looking_totals_via_uno(tmp_path: Path) -> None:
-    """Two-decimal MWh totals may look equal; shares and the verdict still name the winner."""
+def test_kwh_totals_are_displayed_in_kwh_and_tell_the_sides_apart_via_uno(tmp_path: Path) -> None:
+    """Displayed strings of a small kWh trial differ wherever the verdict names a winner."""
     sys_python, soffice = _require_uno()
     samples = {
         "en": str(tmp_path / "disp_en.xlsx"),
@@ -707,7 +718,7 @@ proc = subprocess.Popen(
     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
 )
 def norm(text: str) -> str:
-    return text.replace("\\u00a0", "").replace(",", ".")
+    return text.replace("\\u00a0", "").replace(",", "")
 
 try:
     local_ctx = uno.getComponentContext()
@@ -737,9 +748,9 @@ try:
 
             # Single-hour kWh cases including smallest 0.01 kWh increment from display_units.
             single_cases = (
-                ((12.0, 11.0, 10.0), ("0.00", "0.00", "0.01", "20.00", "10.00")),
-                ((3.0, 2.0, 1.0), ("0.00", "0.00", "0.00", "200.00", "100.00")),
-                ((0.03, 0.02, 0.01), ("0.00", "0.00", "0.00", "200.00", "100.00")),
+                ((12.0, 11.0, 10.0), ("2.00", "1.00", "10.00", "20.00", "10.00")),
+                ((3.0, 2.0, 1.0), ("2.00", "1.00", "1.00", "200.00", "100.00")),
+                ((0.03, 0.02, 0.01), ("0.02", "0.01", "0.01", "200.00", "100.00")),
             )
             verdict_50 = (
                 "Pyracast had 50% less error" if lang == "en" else "Pyracast %50 daha az hata yaptı"
@@ -756,8 +767,9 @@ try:
                 assert got == exp, (lang, (y_val, p_val, o_val), got, exp)
                 assert r_ws.getCellRangeByName("A5").getString() == verdict_50
 
-            # Clear C10:E10 and run full 30-day kWh trial (0.600 vs 0.599 MWh, 6.67% vs 6.66%).
+            # Clear C10:E10 and run full 30-day kWh trial (600 vs 599 kWh, 6.67% vs 6.66%).
             h_ws.getCellRangeByName("C10:E10").clearContents(1 + 2 + 4)
+            doc.enableAutomaticCalculation(False)  # 900 writes, then one recalculation.
             outputs = (10.0, 20.0, 30.0, 40.0, 50.0, 50.0, 40.0, 30.0, 20.0, 10.0)
             for d_idx in range(30):
                 for h_off, out_kwh in enumerate(outputs):
@@ -772,7 +784,7 @@ try:
                 norm(r_ws.getCellRangeByName(addr).getString())
                 for addr in ("B8", "C8", "B15", "B9", "C9")
             )
-            exp_full = ("0.60", "0.60", "9.00", "6.67", "6.66")
+            exp_full = ("600.00", "599.00", "9000.00", "6.67", "6.66")
             assert got_full == exp_full, (lang, got_full, exp_full)
             verdict_02 = (
                 "Pyracast had 0.2% less error"
