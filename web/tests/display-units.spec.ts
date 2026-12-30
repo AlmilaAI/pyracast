@@ -429,8 +429,8 @@ for (const { language, width, height } of MATRIX) {
                                     actual_energy_mwh: 0.454,
                                     forecast_energy_mwh: 0.45,
                                     planned_energy_mwh: 0.462,
-                                    forecast_error_mwh: -0.004,
-                                    plan_error_mwh: 0.008,
+                                    forecast_error_mwh: 0.004,
+                                    plan_error_mwh: -0.008,
                                     lower_error: "forecast",
                                     provisional_production: false,
                                     outage: false,
@@ -457,8 +457,8 @@ for (const { language, width, height } of MATRIX) {
                                     actual_energy_mwh: 0.456,
                                     forecast_energy_mwh: 0.452,
                                     planned_energy_mwh: 0.464,
-                                    forecast_error_mwh: -0.004,
-                                    plan_error_mwh: 0.008,
+                                    forecast_error_mwh: 0.004,
+                                    plan_error_mwh: -0.008,
                                     lower_error: "forecast",
                                     provisional_production: false,
                                     outage: false,
@@ -497,7 +497,10 @@ for (const { language, width, height } of MATRIX) {
             .click();
         await expect(page.getByText("454").first()).toBeVisible();
         await expect(page.getByText("450").first()).toBeVisible();
-        await expect(page.getByText("−4").first()).toBeVisible();
+        await expect(
+            page.locator(".comparison-hour-difference strong"),
+        ).toContainText("+4");
+        await expect(page.getByText("−8", { exact: true })).toBeVisible();
 
         const backButton = page.getByRole("button", {
             name: tr ? "Günlere dön" : "Back to days",
@@ -509,7 +512,10 @@ for (const { language, width, height } of MATRIX) {
             .click();
         await expect(page.getByText("456").first()).toBeVisible();
         await expect(page.getByText("452").first()).toBeVisible();
-        await expect(page.getByText("−4").first()).toBeVisible();
+        await expect(
+            page.locator(".comparison-hour-difference strong"),
+        ).toContainText("+4");
+        await expect(page.getByText("−8", { exact: true })).toBeVisible();
     });
 }
 
@@ -1507,7 +1513,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
                                     actual_energy_mwh: 0.46,
                                     forecast_energy_mwh: 0.45,
                                     planned_energy_mwh: null,
-                                    forecast_error_mwh: -0.01,
+                                    forecast_error_mwh: 0.01,
                                     plan_error_mwh: null,
                                     lower_error: null,
                                     provisional_production: false,
@@ -1553,7 +1559,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
                                 actual_energy_mwh: 0.456,
                                 forecast_energy_mwh: 0.452,
                                 planned_energy_mwh: null,
-                                forecast_error_mwh: -0.004,
+                                forecast_error_mwh: 0.004,
                                 plan_error_mwh: null,
                                 lower_error: null,
                                 provisional_production: false,
@@ -1587,7 +1593,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
     refresh.resolve();
     await expect(page.getByText("456").first()).toBeVisible();
     await expect(page.getByText("452").first()).toBeVisible();
-    await expect(page.getByText("−4").first()).toBeVisible();
+    await expect(page.getByText("+4").first()).toBeVisible();
 
     // Switch again and fail refresh: must show failure with zero stale figures
     failNext = true;
@@ -1803,7 +1809,7 @@ test("R3/V2 comparison bounds mismatch recovery when /sites/ lags behind /perfor
                                 actual_energy_mwh: 0.456,
                                 forecast_energy_mwh: 0.452,
                                 planned_energy_mwh: null,
-                                forecast_error_mwh: -0.004,
+                                forecast_error_mwh: 0.004,
                                 plan_error_mwh: null,
                                 lower_error: null,
                                 provisional_production: false,
@@ -1890,7 +1896,7 @@ test("comparison mismatch recovery surfaces performance read failures before rec
                         actual_energy_mwh: 0.456,
                         forecast_energy_mwh: 0.452,
                         planned_energy_mwh: null,
-                        forecast_error_mwh: -0.004,
+                        forecast_error_mwh: 0.004,
                         plan_error_mwh: null,
                         lower_error: null,
                         provisional_production: false,
