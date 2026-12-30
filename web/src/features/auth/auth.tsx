@@ -200,7 +200,13 @@ export function Auth({
         (passkeyConfigured ||
             Boolean(flows?.some((flow) => flow.id === "mfa_login_webauthn")));
     const autofill = usePasskeyAutofill(
-        Boolean(passkeySupported && passkeyLogin && !completing && !probing),
+        Boolean(
+            passkeySupported &&
+            passkeyLogin &&
+            !completing &&
+            !probing &&
+            !holdLaunch,
+        ),
         finish,
     );
 
