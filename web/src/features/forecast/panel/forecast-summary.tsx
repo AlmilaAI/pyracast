@@ -144,83 +144,87 @@ export function DayFigures({
             : null;
     return (
         <>
-            <div className={`${styles.figs} day-totals`}>
-                <div
-                    className={`${styles.figGroup} ${styles.figPrimary}${total == null ? "" : " day-total"}`}
-                >
-                    <div className={styles.figLabel}>
-                        {against.length > 0 && <SeriesMark mark={primary} />}
-                        <span>{names.primary}</span>
-                        {!isOutput && version && <small>{version}</small>}
-                        {isOutput &&
-                            view.hours.some((hour) => hour.bar.provisional) && (
-                                <small>{t("provisionalOutput")}</small>
+            {(total != null || against.length > 0 || other?.total != null) && (
+                <div className={`${styles.figs} day-totals`}>
+                    <div
+                        className={`${styles.figGroup} ${styles.figPrimary}${total == null ? "" : " day-total"}`}
+                    >
+                        <div className={styles.figLabel}>
+                            {against.length > 0 && (
+                                <SeriesMark mark={primary} />
                             )}
+                            <span>{names.primary}</span>
+                            {!isOutput && version && <small>{version}</small>}
+                            {isOutput &&
+                                view.hours.some(
+                                    (hour) => hour.bar.provisional,
+                                ) && <small>{t("provisionalOutput")}</small>}
+                        </div>
+                        {total != null && (
+                            <div className={styles.bigTotal}>
+                                <strong>
+                                    {format.hourly(total, units)}
+                                    {"\u00a0"}
+                                    <small>{units.energy}</small>
+                                </strong>
+                            </div>
+                        )}
                     </div>
-                    {total != null && (
-                        <div className={styles.bigTotal}>
-                            <strong>
-                                {format.hourly(total, units)}
-                                {"\u00a0"}
-                                <small>{units.energy}</small>
-                            </strong>
+                    {against.map((figure) => (
+                        <AgainstFigure
+                            key={figure.kind}
+                            figure={figure}
+                            names={names}
+                            note={
+                                figure.kind === "forecast"
+                                    ? version
+                                    : names.source(figure.kind)
+                            }
+                        />
+                    ))}
+                    {same && (
+                        <div className={styles.sameBadge}>
+                            <svg
+                                width="16"
+                                height="16"
+                                viewBox="0 0 16 16"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                            >
+                                <path d="M3 8.5l3.2 3.2L13 4.8" />
+                            </svg>
+                            <span>
+                                {t(
+                                    same === "kgup_forecast"
+                                        ? "sameAsKgupForecast"
+                                        : "sameAsKgup",
+                                )}
+                            </span>
+                        </div>
+                    )}
+                    {other?.total != null && (
+                        <div
+                            className={`${styles.figGroup} ${styles.figCompare} day-total`}
+                        >
+                            <div className={styles.figLabel}>
+                                <SeriesMark mark="other" />
+                                <span>{names.other}</span>
+                            </div>
+                            <div className={styles.cmpValues}>
+                                <span>
+                                    {format.hourly(other.total, units)}
+                                    {"\u00a0"}
+                                    <small>{units.energy}</small>
+                                </span>
+                            </div>
                         </div>
                     )}
                 </div>
-                {against.map((figure) => (
-                    <AgainstFigure
-                        key={figure.kind}
-                        figure={figure}
-                        names={names}
-                        note={
-                            figure.kind === "forecast"
-                                ? version
-                                : names.source(figure.kind)
-                        }
-                    />
-                ))}
-                {same && (
-                    <div className={styles.sameBadge}>
-                        <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                        >
-                            <path d="M3 8.5l3.2 3.2L13 4.8" />
-                        </svg>
-                        <span>
-                            {t(
-                                same === "kgup_forecast"
-                                    ? "sameAsKgupForecast"
-                                    : "sameAsKgup",
-                            )}
-                        </span>
-                    </div>
-                )}
-                {other?.total != null && (
-                    <div
-                        className={`${styles.figGroup} ${styles.figCompare} day-total`}
-                    >
-                        <div className={styles.figLabel}>
-                            <SeriesMark mark="other" />
-                            <span>{names.other}</span>
-                        </div>
-                        <div className={styles.cmpValues}>
-                            <span>
-                                {format.hourly(other.total, units)}
-                                {"\u00a0"}
-                                <small>{units.energy}</small>
-                            </span>
-                        </div>
-                    </div>
-                )}
-            </div>
+            )}
             {largest && (
                 <button
                     type="button"

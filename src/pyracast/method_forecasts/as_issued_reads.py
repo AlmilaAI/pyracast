@@ -152,12 +152,12 @@ def publication_times(
     if require_evidence:
         checks = checks.filter(morning_phase("job__"))
     recorded: dict[tuple[datetime, object, object], datetime] = {}
-    for check_id, reference, finished, days in checks.order_by("-finished_at").values_list(
+    for check_id, reference, checked, days in checks.order_by("-finished_at").values_list(
         "pk", "job__slot_at", "finished_at", "issued"
     ):
         with decoding("method_check", check_id):
             recorded.update(
-                ((reference, day.get("label"), day.get("day")), finished) for day in days
+                ((reference, day.get("label"), day.get("day")), checked) for day in days
             )
     shown = {}
     for row in issues:
