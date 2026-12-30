@@ -3,11 +3,14 @@ import { accessibilityViolations } from "./support/accessibility";
 import { test, expect } from "./support/test";
 import { readBundle } from "../src/lib/content/store";
 import {
+    reduce,
     startOf,
     toward,
     viewOf,
 } from "../src/features/public-site/instruments/imbalance/model";
+import { noticesOf } from "../src/features/public-site/instruments/imbalance/texts";
 
+const bundleRules = readBundle().ruleData.rules;
 const guide = readBundle().articles.find(
     (a) => a.meta.slug === "enerji-dengesizligi",
 )!.meta;
@@ -579,6 +582,7 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
 test("without scripts the example stands with its drawing and nothing jumps when they load", async ({
     baseURL,
     browser,
+    context,
     page,
 }) => {
     const viewport = { width: 390, height: 844 };
@@ -606,8 +610,14 @@ test("without scripts the example stands with its drawing and nothing jumps when
     await expect(
         plainPage.locator("#hesapla summary span", { hasText: "Değiştir" }),
     ).toBeHidden();
-    const before = (await loss(plainPage).boundingBox())!.y;
     await plain.close();
+    // The page a reader sees while the scripts are still on their way.
+    const waitingPage = await context.newPage();
+    await waitingPage.setViewportSize(viewport);
+    await waitingPage.route(/\.js(\?|$)/, (route) => route.abort());
+    await waitingPage.goto(guide.path);
+    const before = (await loss(waitingPage).boundingBox())!.y;
+    await waitingPage.close();
     await page.setViewportSize(viewport);
     await page.goto(guide.path);
     await expect(made(page)).toBeEditable();
@@ -720,6 +730,7 @@ const year = (page: Page, name: string) =>
 const texts = (page: Page) =>
     form(page).getByRole("table", { name: /İki resmî metin/ });
 const ptfField = (page: Page) => field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+const smfField = (page: Page) => field(page, "Sistem fiyatı (SMF, TL/MWh)");
 
 async function openAt(page: Page, instant: string, hash = "") {
     await page.clock.setFixedTime(new Date(instant));
@@ -729,7 +740,7 @@ async function openAt(page: Page, instant: string, hash = "") {
 const clocks = [
     {
         instant: "2026-12-31T23:59:00+03:00",
-        today: "31 Aralık 2026",
+        today: "10 Aralık 2026",
         years: ["2025", "2026", "2027"],
         pressed: "2026",
     },
@@ -742,7 +753,7 @@ const clocks = [
     {
         instant: "2028-02-29T12:00:00+03:00",
         today: "31 Aralık 2027",
-        years: ["2027"],
+        years: ["2026", "2027"],
         pressed: "2027",
     },
 ];
@@ -855,7 +866,11 @@ test("a price that only newer ceilings allow offers only the rules that price it
         /^2027/,
     ]);
     await year(page, "2027").click();
-    await expect(rules(page).getByRole("button")).toHaveText([/^2027/]);
+    // The hour's own year stays, without an amount it cannot have.
+    await expect(rules(page).getByRole("button")).toHaveText([
+        /^2026\s*—/,
+        /^2027/,
+    ]);
     await expect(loss(page)).not.toHaveText("—");
 });
 
@@ -920,6 +935,90 @@ test("a charge with no rate on a day gives that day no total", () => {
         ["2026", 2076],
         ["2027", null],
     ]);
+});
+
+const noonRow = (price: number, smf = price) => [
+    {
+        hour: 12,
+        dayAheadPrice: price,
+        systemMarginalPrice: smf,
+        direction: "balanced" as const,
+    },
+];
+
+// The hour of `day` as the reader sees it on `today`, after picking the date.
+function seenOn(
+    book: typeof bundleRules,
+    today: string,
+    day: string,
+    price: number,
+) {
+    const start = startOf(
+        book,
+        "2026-12-10",
+        { "2026-12-10": noonRow(2450) },
+        today,
+    );
+    const asked = reduce(book, start, { type: "requestDay", day });
+    return reduce(book, asked, { type: "day", day, prices: noonRow(price) });
+}
+
+test("the hour's own day stands for its year whatever is chosen and whatever today is", () => {
+    for (const today of ["2026-12-30", "2027-01-01", "2028-02-29"])
+        for (const [day, year] of [
+            // The low-price threshold falls on 1 November 2026.
+            ["2026-10-31", "2026"],
+            ["2025-12-01", "2025"],
+        ] as const) {
+            let state = seenOn(bundleRules, today, day, 120);
+            const own = () =>
+                viewOf(bundleRules, state).choices.find(
+                    (choice) => choice.year === year,
+                )!;
+            const before = own();
+            expect(before, today).toMatchObject({ day, pressed: true });
+            state = reduce(bundleRules, state, {
+                type: "rules",
+                day: "2027-01-01",
+            });
+            expect(own(), today).toEqual({ ...before, pressed: false });
+        }
+});
+
+test("a provisional plain formula is still named as not final", () => {
+    const book = structuredClone(bundleRules);
+    const row = book["imbalance.formula"]!.find(
+        ({ validFrom }) => validFrom === "2027-01-01",
+    )!;
+    row.formula = "plain";
+    const view = viewOf(book, seenOn(book, "2027-01-02", "2027-01-01", 120));
+    expect(noticesOf(view)).toContain("Dengesizlik hesabı kesinleşmedi.");
+});
+
+test("each figure says it is not final only where the two 2027 texts disagree on it", async ({
+    page,
+}) => {
+    await openAt(page, "2026-12-30T12:00:00+03:00");
+    await year(page, "2027").click();
+    await settings(page);
+    await ptfField(page).fill("50");
+    await smfField(page).fill("500");
+    // The missing unit and this hour agree; only the surplus unit differs.
+    await expect(form(page)).toContainText(
+        /1\sMWh eksik 480\sTL, 1\sMWh fazla 153\sTL \(kesinleşmedi; eşiksiz 1,50\sTL\)/,
+    );
+    await expect(price(page)).not.toContainText("kesinleşmedi");
+    await expect(year(page, "2027")).not.toContainText("kesinleşmedi");
+
+    await smfField(page).fill("50");
+    await form(page).getByLabel("Sistem yönü").selectOption("surplus");
+    await made(page).fill("12");
+    await expect(price(page)).toContainText("kesinleşmedi");
+    await expect(year(page, "2027")).toContainText("kesinleşmedi");
+    await compare(page).click();
+    await expect(compare(page).locator("..")).toContainText(
+        /Eşikli metin \(kesinleşmedi\): Bildirimde bu 2\sMWh için 212\sTL borç/,
+    );
 });
 
 test("equal prices give an unlicensed plant its KÜPST without a direction prompt", async ({

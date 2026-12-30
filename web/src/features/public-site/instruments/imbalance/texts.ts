@@ -6,7 +6,10 @@ import {
     percent,
 } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
-import type { ImbalancePricingCase } from "@/lib/imbalance";
+import type {
+    ImbalancePricingCase,
+    ImbalanceSettlement,
+} from "@/lib/imbalance";
 import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
 import { priceIssue } from "@/lib/content/price-message";
@@ -40,10 +43,14 @@ export function noticesOf(view: View) {
             "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin.",
         !deviation && "Bu gün için sapma bedeli oranı eksik.",
         seller &&
-            // The provisional formula shows as two amounts, where they differ.
-            Object.values({ ...rules, formula: undefined }).some(
-                (rate) => rate?.isFinal === false,
-            ) &&
+            // A provisional stepped formula shows as two amounts, where they differ.
+            Object.values({
+                ...rules,
+                formula:
+                    rules.formula.formula === "stepped"
+                        ? undefined
+                        : rules.formula,
+            }).some((rate) => rate?.isFinal === false) &&
             "Dengesizlik hesabı kesinleşmedi.",
         deviation &&
             Object.values({ ...deviation, ...deviation.limits }).some(
@@ -59,11 +66,13 @@ export function lineOf(view: View) {
         return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır. Çekişi üretimden düşmeyin.";
     if (needsDirection) return null;
     if (!priced) return "Fiyatlar girilince iki yönün bedeli burada görünür.";
-    const line = ({ short, long }: typeof unit) =>
-        `${energy(1)} eksik ${amountOf(short)}, ${energy(1)} fazla ${amountOf(long)}`;
-    return otherUnit
-        ? `Eşikli: ${line(unit)}. Eşiksiz: ${line(otherUnit)}.`
-        : line(unit);
+    const side = (name: string, at: "short" | "long") =>
+        `${energy(1)} ${name} ${amountOf(unit[at])}${
+            view.unconfirmed[at]
+                ? ` (kesinleşmedi; eşiksiz ${amountOf(otherUnit![at])})`
+                : ""
+        }`;
+    return `${side("eksik", "short")}, ${side("fazla", "long")}`;
 }
 
 const bases: Record<ImbalancePricingCase, string> = {
@@ -82,8 +91,13 @@ export function baseOf(pricingCase: ImbalancePricingCase, dayAhead: boolean) {
         : name;
 }
 
-export function paymentOf({ settlement: s }: View) {
+export function paymentOf({ settlement: s, unconfirmed }: View) {
     if (s.netLoss === null) return priceIssue[s.pricingCase];
+    const text = statementOf(s);
+    return unconfirmed.hour ? `Eşikli metin (kesinleşmedi): ${text}` : text;
+}
+
+function statementOf(s: ImbalanceSettlement) {
     if (s.kind === "balanced")
         return "Satışla üretim eşit; bildirimde dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
     if (!s.billedMwh)

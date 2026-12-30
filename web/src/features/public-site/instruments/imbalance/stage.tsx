@@ -105,7 +105,7 @@ export function Stage(props: StageProps) {
             </div>
             <ResultStrip result="tutar" until="nasil-hesaplanir">
                 <span>{view.label}</span>
-                {view.other && <span>eşikli</span>}
+                {view.unconfirmed.hour && <span>kesinleşmedi</span>}
                 {view.seller && (
                     <strong data-look="loss" className={styles.key}>
                         {amountOf(view.loss)}
@@ -280,7 +280,8 @@ function RuleDays() {
                                 {" "}
                                 <span>
                                     eşiksiz {amountOf(choice.otherAmount)}
-                                </span>
+                                </span>{" "}
+                                <span>kesinleşmedi</span>
                             </>
                         )}
                     </button>

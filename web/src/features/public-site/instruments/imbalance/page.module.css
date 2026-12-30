@@ -596,8 +596,7 @@
     .corrections {
         display: none;
     }
-    /* Keeps its height, so that nothing jumps when scripts arrive. */
     .rules [role="group"] {
-        visibility: hidden;
+        display: none;
     }
 }

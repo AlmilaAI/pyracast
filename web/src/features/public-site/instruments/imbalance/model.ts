@@ -14,7 +14,7 @@ import {
     plantKinds,
     type PlantKind,
 } from "@/lib/kupst";
-import { isIsoDay, type MarketRuleBook } from "@/lib/market-rules";
+import { isIsoDay, ruleOn, type MarketRuleBook } from "@/lib/market-rules";
 import { shiftDay } from "@/lib/format/time";
 import {
     readImbalanceHour,
@@ -185,14 +185,24 @@ const rulesAt = (book: MarketRuleBook, day: string) =>
 
 // The page opens on today's rules, or on the last ones that priced a whole hour.
 function openingDay(book: MarketRuleBook, today: string) {
-    const from = book["balancing.quarterHour"]?.[0].validFrom;
-    return [today, from && from <= today && shiftDay(from, -1)].find(
+    const quarter = ruleOn(book, "balancing.quarterHour", today)?.validFrom;
+    return [today, quarter && shiftDay(quarter, -1)].find(
         (day): day is string => !!day && canPriceImbalance(book, day),
     );
 }
 
-const ruleDateOf = (book: MarketRuleBook, { ruleDay, today, moment }: State) =>
-    (ruleDay === "today" ? openingDay(book, today) : ruleDay) ?? moment.day;
+const yearOf = (day: string) => day.slice(0, 4);
+
+// The hour's own day stands for its whole year: only another year replaces it.
+function ruleDateOf(
+    book: MarketRuleBook,
+    { ruleDay, today, moment }: State,
+): string {
+    const chosen = ruleDay === "today" ? openingDay(book, today) : ruleDay;
+    return chosen && yearOf(chosen) !== yearOf(moment.day)
+        ? chosen
+        : moment.day;
+}
 
 function settle(
     book: MarketRuleBook,
@@ -531,15 +541,19 @@ function billAt(
     };
 }
 
-// 31 December before, today and 1 January after, with the chosen day among them.
+// 31 December before, today and 1 January after; the chosen day and the hour's own
+// day each stand for their year.
 function ruleChoices(book: MarketRuleBook, state: State, chosen: string) {
     const { today, plant, moment, requestedDay } = state;
     const year = Number(today.slice(0, 4));
     const days = new Map(
-        [`${year - 1}-12-31`, today, `${year + 1}-01-01`, chosen].map((day) => [
-            day.slice(0, 4),
-            day,
-        ]),
+        [
+            `${year - 1}-12-31`,
+            today,
+            `${year + 1}-01-01`,
+            chosen,
+            moment.day,
+        ].map((day) => [yearOf(day), day]),
     );
     return [...days]
         .sort(([a], [b]) => a.localeCompare(b))
@@ -552,7 +566,7 @@ function ruleChoices(book: MarketRuleBook, state: State, chosen: string) {
                 ) ||
                 (!sells(plant) &&
                     !kupstRules(book, plant.kind, plant.faults, day));
-            if (unpriceable && day !== chosen) return [];
+            if (unpriceable && day !== chosen && day !== moment.day) return [];
             const known = requestedDay === undefined && !!reading?.priced;
             const bill =
                 reading &&
@@ -628,12 +642,13 @@ export function viewOf(book: MarketRuleBook, state: State) {
         frame,
         corrected,
         unit,
-        otherUnit:
-            otherUnit &&
-            (differs(unit.short, otherUnit.short) ||
-                differs(unit.long, otherUnit.long))
-                ? otherUnit
-                : null,
+        otherUnit,
+        // Which shown figures the two 2027 texts disagree on, at the kuruş.
+        unconfirmed: {
+            hour: !!bill.other,
+            short: !!otherUnit && differs(unit.short, otherUnit.short),
+            long: !!otherUnit && differs(unit.long, otherUnit.long),
+        },
         shown: mine ? ("own" as const) : hour === noon ? day : null,
         hasOwn: mine || !!own,
     };
