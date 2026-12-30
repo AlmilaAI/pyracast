@@ -79,14 +79,14 @@ RECORDS_PER_PAGE = 50
 KINDS: dict[Deleted, StrPromise] = {
     Deleted.PLANT: gettext_lazy("Plant"),
     Deleted.WORKSPACE: gettext_lazy("Workspace"),
-    Deleted.ESTIMATES: gettext_lazy("Past-day estimates"),
+    Deleted.ESTIMATES: gettext_lazy("Model forecasts"),
     Deleted.LIVE_FORECASTS: gettext_lazy("Live forecasts"),
 }
 COUNTS: dict[Counted, StrPromise] = {
     Counted.PLANTS: gettext_lazy("Plants"),
     Counted.MEMBERS: gettext_lazy("Members"),
     Counted.LIVE_DAYS: gettext_lazy("Days with a live forecast"),
-    Counted.ESTIMATE_DAYS: gettext_lazy("Days with an estimate"),
+    Counted.ESTIMATE_DAYS: gettext_lazy("Days with a model forecast"),
     Counted.PRODUCTION_VALUES: gettext_lazy("Production values"),
     Counted.FILES: gettext_lazy("Uploaded files"),
     Counted.OUTAGES: gettext_lazy("Outage records"),

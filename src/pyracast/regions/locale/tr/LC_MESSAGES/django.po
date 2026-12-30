@@ -1793,8 +1793,8 @@ msgstr "Tahmini olan gün"
 msgid "Days with a live forecast"
 msgstr "Canlı tahmini olan gün"
 
-msgid "Days with an estimate"
-msgstr "Geçmiş tahmini olan gün"
+msgid "Days with a model forecast"
+msgstr "Model tahmini olan gün"
 
 msgid "Dead letters"
 msgstr "Teslim edilemeyen mesajlar"
@@ -4971,9 +4971,6 @@ msgstr ""
 
 msgid "Past-day estimate replacement started for the listed days."
 msgstr "Listelenen günler için geçmiş gün tahmini yenilemesi başlatıldı."
-
-msgid "Past-day estimates"
-msgstr "Geçmiş gün tahminleri"
 
 msgid ""
 "Past-day estimates are not recalculated automatically. After withdrawing, "
