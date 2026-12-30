@@ -155,9 +155,10 @@ def test_days_that_cannot_be_deleted_are_refused(facts: PlantMethodFacts) -> Non
     none = client.get(address(facts, LIVE, DAY - STEP, DAY - STEP))
     assert none.status_code == 400
     assert "There is no live forecast on these days." in none.content.decode()
-    outside = client.get(address(facts, ESTIMATES, DAY - 30 * STEP, DAY))
-    assert outside.status_code == 400
-    assert "Choose a day between" in outside.content.decode()
+    for name in (ESTIMATES, LIVE):
+        outside = client.get(address(facts, name, DAY - 30 * STEP, DAY))
+        assert outside.status_code == 400
+        assert "Choose a day between" in outside.content.decode()
     # The live forecast of a day that also has an estimate waits for the estimate to go.
     html, seen = opened(client, address(facts, LIVE, DAY, DAY))
     assert "1 day stays. Delete the model forecast first:" in html
