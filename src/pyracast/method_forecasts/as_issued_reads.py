@@ -3,6 +3,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 
+from pyracast.deletion_record import LiveScore
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
 from pyracast.local_time import local_day_bounds
@@ -33,7 +34,9 @@ from .as_issued_scores import (
     DecisionDay,
     Meter,
     score_decision,
+    summed_errors,
 )
+from .hourly_errors import round4
 from .models import MethodCheck, MethodSlotJob, SlotStatus
 
 HOUR = timedelta(hours=1)
@@ -251,6 +254,25 @@ def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> As
             scored, morning, tolerance_for=lambda day: licensed_tolerance(rules, day)
         )
     return AsIssuedReport(plant.pk, first, last, now, decisions)
+
+
+def live_score(plant: Plant, days: Collection[date], now: datetime) -> LiveScore | None:
+    """What the live forecasts of these days add to our score at the last decision of the day
+    before; null without a day. Read it before they are deleted."""
+    if not days:
+        return None
+    first, last = min(days), max(days)
+    candidates = span_candidates(plant.pk, first, last, now)
+    truth = span_truth(plant, first, last, now)
+    scored, errors = summed_errors(
+        [
+            _forecast_at_decision(
+                day_evidence(truth, day, None, {}), candidates, DECISIONS[-1], now
+            )
+            for day in sorted(days)
+        ]
+    )
+    return LiveScore(scored, errors.hours, round4(errors.absolute), round4(errors.metered))
 
 
 def counted_issue(issue: MethodIssue | None) -> CountedIssue | None:
