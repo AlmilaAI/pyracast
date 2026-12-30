@@ -436,7 +436,7 @@ function dbpDecisionCopy(params: {
     const notes: readonly string[] = dbpInForce
         ? [
               meetsPlantThreshold
-                  ? "Açıklamadan önce işlem yapmayın; geri alım muafiyeti için dayanağa bakın."
+                  ? "Açıklamadan önce işlem yapmayın; satışı geri almak da buna dâhil."
                   : "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
               "İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin.",
           ]

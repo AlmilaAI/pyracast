@@ -23,7 +23,7 @@ Confirm unpublished aggregator deadlines before promising delivery.
 | 13:30 / 14:00 | Prices: first / final | [EP] |
 | 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
-| **17:00** | Bilateral notices void unless both confirm; confirm Monday’s on Friday (“last working day”) | [2016] [EP] |
+| **17:00** | Bilateral notices void unless both confirm; confirm by the “last working day” before delivery (for 4 January 2027: 31 December) | [2016] [EP] |
 | **18:00** | Intraday market opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
 | **H − 30 min** | Last KGÜP update, trade or not; an instruction or constraint listing freezes it earlier | [DUY] 69(1), 71(3) |
@@ -51,10 +51,12 @@ cancellations ([DBP] §§3–4, annex 1; [EPDK guide, example 20](https://www.ep
    report forced losses to TEİAŞ [GRID] 56; balancing units (optional for solar) phone the operator
    and log it on TPYS [DUY] 71/A.
 2. From 1 January 2027 file on DBP (web form) **within one hour**, including nights/holidays: MW,
-   start, expected end, cause and changes. Thresholds: 30 MW per plant or 50 MW per portfolio;
-   below them, still report inside information. Trading on undisclosed news is barred without a
-   buyback exemption [DBP] [TR] 7, 8.
-3. Only intraday buybacks before gate closure reduce oversold imbalance.
+   start, expected end, cause and changes; planned maintenance as soon as it is fixed. Thresholds:
+   30 MW per plant or 50 MW per portfolio; below them, still report inside information. A justified
+   delay is disclosed with its reasons once they end [TR] 7(2)-(4). Trading on undisclosed news is
+   barred and no exemption exists: even buying back the plant's own lost output counts as abuse
+   ([DBP], [TR] 7, 8, [EPDK guide, example 28](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
+3. Once disclosed, only intraday buybacks before gate closure reduce oversold imbalance.
 4. Check TPYS before revising KGÜP; instructions or constraint listings can freeze it early
    ([DUY 69, 69/A, 71(3)](https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm)).
 5. Reflect the loss in tomorrow's offers, EAK and KGÜP.
