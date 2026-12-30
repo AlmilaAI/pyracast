@@ -14,7 +14,12 @@ import {
     plantKinds,
     type PlantKind,
 } from "@/lib/kupst";
-import { isIsoDay, ruleOn, type MarketRuleBook } from "@/lib/market-rules";
+import {
+    imbalanceRequiredRuleIds,
+    isIsoDay,
+    ruleOn,
+    type MarketRuleBook,
+} from "@/lib/market-rules";
 import { shiftDay } from "@/lib/format/time";
 import {
     readImbalanceHour,
@@ -25,7 +30,7 @@ import {
     formatInputNumber,
     readNumber,
 } from "@/features/public-site/number-input";
-import { noon } from "../day-range";
+import { hourlyDays, noon } from "../day-range";
 import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import { scaleTop } from "../money-scale";
@@ -58,15 +63,15 @@ type Entries = {
     moment: Moment;
     plant: Plant;
 };
-type Shown = { moment: Moment; ruleDay?: string };
+type Shown = { moment: Moment; ruleYear?: number | "today" };
 export type State = Entries & {
     requestedDay?: string;
     ready: ReadyPrices;
     own: Shown | null;
     today: string;
-    // Whose rules price the hour; empty means the hour's own day.
+    // The year whose rules price the hour; empty means the hour's own.
     // "today" is the opening page, which follows the reader's clock.
-    ruleDay?: string;
+    ruleYear?: number | "today";
     read: Reading;
     frame: Frame;
 };
@@ -81,7 +86,7 @@ export type Action =
     | { type: "requestDay"; day: string }
     | { type: "ready"; day: string }
     | { type: "own" }
-    | { type: "rules"; day: string }
+    | { type: "rules"; year: number }
     | { type: "today"; day: string }
     | { type: "hour"; hour: number }
     | {
@@ -93,7 +98,7 @@ export type Action =
     | { type: "direction"; direction: SystemDirection }
     | { type: "correct"; what: Correction }
     | { type: "plant"; plant: Plant }
-    | ({ type: "open"; ruleDay?: string } & Omit<Entries, "corrected">);
+    | ({ type: "open"; ruleYear?: number } & Omit<Entries, "corrected">);
 
 const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 
@@ -191,18 +196,27 @@ function openingDay(book: MarketRuleBook, today: string) {
     );
 }
 
-const yearOf = (day: string) => day.slice(0, 4);
+const yearOf = (day: string) => Number(day.slice(0, 4));
 
-// The hour's own day stands for its whole year: only another year replaces it.
-function ruleDateOf(
-    book: MarketRuleBook,
-    { ruleDay, today, moment }: State,
-): string {
-    const chosen = ruleDay === "today" ? openingDay(book, today) : ruleDay;
-    return chosen && yearOf(chosen) !== yearOf(moment.day)
-        ? chosen
-        : moment.day;
+// The hour's own year keeps the hour's day. Another year is stood for by today,
+// or by its day nearest today.
+function dayFor(year: number, today: string, hourDay: string) {
+    if (year === yearOf(hourDay)) return hourDay;
+    const now = yearOf(today);
+    if (year === now) return today;
+    return `${year}-${year > now ? "01-01" : "12-31"}`;
 }
+
+function chosenYear(
+    book: MarketRuleBook,
+    { ruleYear, today, moment }: State,
+): number {
+    if (ruleYear !== "today") return ruleYear ?? yearOf(moment.day);
+    return yearOf(openingDay(book, today) ?? moment.day);
+}
+
+const ruleDateOf = (book: MarketRuleBook, state: State) =>
+    dayFor(chosenYear(book, state), state.today, state.moment.day);
 
 function settle(
     book: MarketRuleBook,
@@ -316,13 +330,13 @@ function withField(state: State, field: Field, value: string): State {
 }
 
 // Leaves the reader's own hour within reach when another one is shown.
-function show(state: State, { moment, ruleDay }: Shown): State {
+function show(state: State, { moment, ruleYear }: Shown): State {
     return {
         ...state,
         moment,
-        ruleDay,
+        ruleYear,
         own: state.moment.mine
-            ? { moment: state.moment, ruleDay: state.ruleDay }
+            ? { moment: state.moment, ruleYear: state.ruleYear }
             : state.own,
         corrected: {},
     };
@@ -357,7 +371,7 @@ function moved(state: State, action: Action): State {
         case "own":
             return state.own ? show(state, state.own) : state;
         case "rules":
-            return { ...state, ruleDay: action.day };
+            return { ...state, ruleYear: action.year };
         case "today":
             return { ...state, today: action.day };
         case "hour": {
@@ -382,7 +396,7 @@ function moved(state: State, action: Action): State {
             );
             return {
                 ...state,
-                ruleDay: undefined,
+                ruleYear: undefined,
                 moment: momentOf(day, nearest, prices, true),
             };
         }
@@ -407,8 +421,8 @@ function moved(state: State, action: Action): State {
         case "plant":
             return { ...state, plant: action.plant, corrected: {} };
         case "open": {
-            const { energies, moment, plant, ruleDay } = action;
-            return { ...show(state, { moment, ruleDay }), energies, plant };
+            const { energies, moment, plant, ruleYear } = action;
+            return { ...show(state, { moment, ruleYear }), energies, plant };
         }
         case "settle":
             return state;
@@ -458,7 +472,7 @@ export function startOf(
         ready,
         own: null,
         today,
-        ruleDay: "today",
+        ruleYear: "today",
         read: readTexts(entries, rulesAt(book, id)!).reading!,
         frame: { low: 0, high: 1, moneyTop: 1 },
     };
@@ -541,54 +555,52 @@ function billAt(
     };
 }
 
-// 31 December before, today and 1 January after; the chosen day and the hour's own
-// day each stand for their year.
-function ruleChoices(book: MarketRuleBook, state: State, chosen: string) {
-    const { today, plant, moment, requestedDay } = state;
-    const year = Number(today.slice(0, 4));
-    const days = new Map(
-        [
-            `${year - 1}-12-31`,
-            today,
-            `${year + 1}-01-01`,
-            chosen,
-            moment.day,
-        ].map((day) => [yearOf(day), day]),
+// Every year that has an hour to price.
+function pricedYears(book: MarketRuleBook, today: string) {
+    const { start, end } = hourlyDays(book, imbalanceRequiredRuleIds);
+    const first = yearOf(start);
+    const last = end ? yearOf(end) : yearOf(today) + 1;
+    return Array.from(
+        { length: last - first + 1 },
+        (_, index) => first + index,
     );
-    return [...days]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .flatMap(([year, day]) => {
-            if (!canPriceImbalance(book, day)) return [];
-            const { reading, problems } = readTexts(state, rulesAt(book, day)!);
-            const unpriceable =
-                [problems.dayAheadPrice, problems.systemMarginalPrice].includes(
-                    "priceOutOfRange",
-                ) ||
-                (!sells(plant) &&
-                    !kupstRules(book, plant.kind, plant.faults, day));
-            if (unpriceable && day !== chosen && day !== moment.day) return [];
-            const known = requestedDay === undefined && !!reading?.priced;
-            const bill =
-                reading &&
-                billAt(book, day, plant, reading.hour, {
-                    loss:
-                        known &&
-                        (!!moment.direction ||
-                            reading.hour.dayAheadPrice !==
-                                reading.hour.systemMarginalPrice),
-                    cost: known,
-                });
-            return [
-                {
-                    year,
-                    day,
-                    pressed: day === chosen,
-                    amount: bill ? bill.amount : null,
-                    otherAmount: bill ? bill.otherAmount : null,
-                    differs: !!bill?.other,
-                },
-            ];
-        });
+}
+
+function ruleChoices(book: MarketRuleBook, state: State) {
+    const { today, plant, moment, requestedDay } = state;
+    const chosen = chosenYear(book, state);
+    return pricedYears(book, today).flatMap((year) => {
+        const day = dayFor(year, today, moment.day);
+        if (!canPriceImbalance(book, day)) return [];
+        const { reading, problems } = readTexts(state, rulesAt(book, day)!);
+        const unpriceable =
+            [problems.dayAheadPrice, problems.systemMarginalPrice].includes(
+                "priceOutOfRange",
+            ) ||
+            (!sells(plant) && !kupstRules(book, plant.kind, plant.faults, day));
+        const stays = year === chosen || year === yearOf(moment.day);
+        if (unpriceable && !stays) return [];
+        const known = requestedDay === undefined && !!reading?.priced;
+        const bill =
+            reading &&
+            billAt(book, day, plant, reading.hour, {
+                loss:
+                    known &&
+                    (!!moment.direction ||
+                        reading.hour.dayAheadPrice !==
+                            reading.hour.systemMarginalPrice),
+                cost: known,
+            });
+        return [
+            {
+                year,
+                pressed: year === chosen,
+                amount: bill ? bill.amount : null,
+                otherAmount: bill ? bill.otherAmount : null,
+                differs: !!bill?.other,
+            },
+        ];
+    });
 }
 
 export function viewOf(book: MarketRuleBook, state: State) {
@@ -623,7 +635,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         direction: moment.direction ?? read.hour.direction,
         day,
         ruleDate,
-        choices: ruleChoices(book, state, ruleDate),
+        choices: ruleChoices(book, state),
         requestedDay: state.requestedDay,
         hour,
         label: hourSpan(hour),
@@ -657,7 +669,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
 export function openLink(
     params: URLSearchParams,
     book: MarketRuleBook,
-    { ready }: State,
+    { ready, today }: State,
 ): Extract<Action, { type: "open" }> | null {
     const text = (name: string) => params.get(name) ?? "";
     const kind = plantKinds.find((known) => known === text("plant"));
@@ -686,12 +698,20 @@ export function openLink(
         real.direction === direction &&
         real.prices.dayAheadPrice === prices.dayAheadPrice &&
         real.prices.systemMarginalPrice === prices.systemMarginalPrice;
-    // A link without a rule day follows the hour's own, as older links do.
-    const ruleDay = params.get("ruleDay") ?? undefined;
-    if (ruleDay !== undefined && !canPriceImbalance(book, ruleDay)) return null;
+    // A link without a rule year follows the hour's own, as older links do.
+    // An older rule day counts by its year.
+    const ruleDay = params.get("ruleDay");
+    const asked = params.get("ruleYear") ?? ruleDay?.slice(0, 4);
+    const ruleYear = asked === undefined ? undefined : Number(asked);
+    const ruleDate = dayFor(ruleYear ?? yearOf(day), today, day);
+    if (
+        (ruleDay !== null && !isIsoDay(ruleDay)) ||
+        !canPriceImbalance(book, ruleDate)
+    )
+        return null;
     const open = {
         type: "open",
-        ruleDay,
+        ruleYear,
         energies: {
             soldMwh: text("soldMwh"),
             producedMwh: text("producedMwh"),
@@ -708,7 +728,7 @@ export function openLink(
     } as const;
     const { reading, problems } = readTexts(
         { ...open, corrected: {} },
-        rulesAt(book, ruleDay ?? day)!,
+        rulesAt(book, ruleDate)!,
     );
     return reading?.priced ||
         Object.values(problems).includes("priceOutOfRange")
@@ -720,7 +740,9 @@ export function linkFields({ day, ruleDate, hour, plant, texts, read }: View) {
     return {
         ...texts,
         day,
-        ...(ruleDate === day ? {} : { ruleDay: ruleDate }),
+        ...(yearOf(ruleDate) === yearOf(day)
+            ? {}
+            : { ruleYear: yearOf(ruleDate) }),
         hour,
         direction: read.direction,
         plant: plant.kind,

@@ -92,8 +92,8 @@ export function baseOf(pricingCase: ImbalancePricingCase, dayAhead: boolean) {
 }
 
 export function paymentOf({ settlement: s, unconfirmed }: View) {
-    if (s.netLoss === null) return priceIssue[s.pricingCase];
-    const text = statementOf(s);
+    const text =
+        s.netLoss === null ? priceIssue[s.pricingCase] : statementOf(s);
     return unconfirmed.hour ? `Eşikli metin (kesinleşmedi): ${text}` : text;
 }
 

@@ -3,6 +3,8 @@ import { accessibilityViolations } from "./support/accessibility";
 import { test, expect } from "./support/test";
 import { readBundle } from "../src/lib/content/store";
 import {
+    linkFields,
+    openLink,
     reduce,
     startOf,
     toward,
@@ -747,13 +749,13 @@ const clocks = [
     {
         instant: "2027-01-01T00:01:00+03:00",
         today: "1 Ocak 2027",
-        years: ["2026", "2027"],
+        years: ["2025", "2026", "2027"],
         pressed: "2027",
     },
     {
         instant: "2028-02-29T12:00:00+03:00",
         today: "31 Aralık 2027",
-        years: ["2026", "2027"],
+        years: ["2025", "2026", "2027"],
         pressed: "2027",
     },
 ];
@@ -901,7 +903,7 @@ test("a shared link keeps the day and the rules, and older links still open", as
     await form(page).locator("summary", { hasText: "Paylaş" }).click();
     const readClip = () => page.evaluate(() => navigator.clipboard.readText());
     await button(page, "Bağlantıyı kopyala").click();
-    await expect.poll(readClip).toContain("ruleDay=2026-12-31");
+    await expect.poll(readClip).toContain("ruleYear=2026");
     expect(await readClip()).toContain("day=2027-01-01");
     await page.goto(await readClip());
     await page.reload();
@@ -931,9 +933,9 @@ test("a charge with no rate on a day gives that day no total", () => {
     );
     expect(view.total).toBe(2076);
     expect(view.choices.map(({ year, amount }) => [year, amount])).toEqual([
-        ["2025", 1788],
-        ["2026", 2076],
-        ["2027", null],
+        [2025, 1788],
+        [2026, 2076],
+        [2027, null],
     ]);
 });
 
@@ -963,26 +965,61 @@ function seenOn(
     return reduce(book, asked, { type: "day", day, prices: noonRow(price) });
 }
 
-test("the hour's own day stands for its year whatever is chosen and whatever today is", () => {
-    for (const today of ["2026-12-30", "2027-01-01", "2028-02-29"])
-        for (const [day, year] of [
-            // The low-price threshold falls on 1 November 2026.
-            ["2026-10-31", "2026"],
-            ["2025-12-01", "2025"],
-        ] as const) {
-            let state = seenOn(bundleRules, today, day, 120);
-            const own = () =>
-                viewOf(bundleRules, state).choices.find(
-                    (choice) => choice.year === year,
-                )!;
-            const before = own();
-            expect(before, today).toMatchObject({ day, pressed: true });
-            state = reduce(bundleRules, state, {
-                type: "rules",
-                day: "2027-01-01",
-            });
-            expect(own(), today).toEqual({ ...before, pressed: false });
+const chosenIn = (state: ReturnType<typeof seenOn>) => {
+    const view = viewOf(bundleRules, state);
+    return {
+        ruleDate: view.ruleDate,
+        years: view.choices.map(({ year }) => year),
+        own: view.choices.find(
+            ({ year }) => year === Number(view.day.slice(0, 4)),
+        ),
+    };
+};
+const allYears = [2025, 2026, 2027];
+
+test("the hour's own year holds its own day whatever is chosen and whatever today is", () => {
+    for (const today of ["2026-12-30", "2027-01-01", "2028-02-29"]) {
+        // The ceiling rose on 4 April 2026, after this hour.
+        let state = seenOn(bundleRules, today, "2026-03-15", 3400);
+        const before = chosenIn(state);
+        expect(before.ruleDate, today).toBe("2026-03-15");
+        expect(before.years, today).toEqual(allYears);
+        for (const year of [2025, 2027, 2026]) {
+            state = reduce(bundleRules, state, { type: "rules", year });
+            const after = chosenIn(state);
+            expect(after.years, today).toEqual(allYears);
+            expect(after.own!.amount, today).toBe(before.own!.amount);
         }
+        expect(chosenIn(state).ruleDate, today).toBe("2026-03-15");
+    }
+});
+
+test("an old link's rule day counts only by its year and is written back as one", () => {
+    const fields =
+        "soldMwh=10&producedMwh=8&plan=10&dayAheadPrice=120&systemMarginalPrice=120&hour=12&direction=balanced&plant=licensed&linked=0&group=0&faults=0";
+    for (const [today, day, ruleDay, ruleDate, written] of [
+        ["2026-12-30", "2026-03-10", "2026-12-30", "2026-03-10", undefined],
+        ["2026-12-30", "2027-01-10", "2026-10-31", "2026-12-30", 2026],
+        ["2027-01-01", "2027-01-10", "2026-10-31", "2026-12-31", 2026],
+        ["2027-01-01", "2026-12-10", "2025-06-01", "2025-12-31", 2025],
+        ["2028-02-29", "2026-12-10", "2027-03-01", "2027-12-31", 2027],
+    ] as const) {
+        const start = seenOn(bundleRules, today, "2026-12-10", 120);
+        const open = openLink(
+            new URLSearchParams(`${fields}&day=${day}&ruleDay=${ruleDay}`),
+            bundleRules,
+            start,
+        );
+        let state = reduce(bundleRules, start, open!);
+        const view = viewOf(bundleRules, state);
+        expect(view.ruleDate, `${today} ${ruleDay}`).toBe(ruleDate);
+        const link = linkFields(view) as Record<string, unknown>;
+        expect(link.ruleDay).toBeUndefined();
+        expect(link.ruleYear).toBe(written);
+        // No year goes when another is chosen.
+        state = reduce(bundleRules, state, { type: "rules", year: 2027 });
+        expect(chosenIn(state).years).toEqual(allYears);
+    }
 });
 
 test("a provisional plain formula is still named as not final", () => {
@@ -1018,6 +1055,21 @@ test("each figure says it is not final only where the two 2027 texts disagree on
     await compare(page).click();
     await expect(compare(page).locator("..")).toContainText(
         /Eşikli metin \(kesinleşmedi\): Bildirimde bu 2\sMWh için 212\sTL borç/,
+    );
+
+    // A ruler without an amount is not called unconfirmed.
+    await ptfField(page).fill("6000");
+    await smfField(page).fill("5000");
+    await made(page).fill("10");
+    await expect(price(page)).not.toContainText("kesinleşmedi");
+    await smfField(page).fill("6000");
+    await expect(price(page)).not.toContainText("kesinleşmedi");
+
+    // Only the plain text prices this shortage, and the comparison says so.
+    await ptfField(page).fill("7500");
+    await made(page).fill("8");
+    await expect(compare(page).locator("..")).toContainText(
+        "Eşikli metin (kesinleşmedi): Açığa hangi tavan",
     );
 });
 

@@ -268,7 +268,9 @@ function RuleDays() {
                         type="button"
                         disabled={!enabled}
                         aria-pressed={choice.pressed}
-                        onClick={() => act({ type: "rules", day: choice.day })}
+                        onClick={() =>
+                            act({ type: "rules", year: choice.year })
+                        }
                     >
                         <strong>{choice.year}</strong>{" "}
                         <span>
