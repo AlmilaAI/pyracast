@@ -863,6 +863,10 @@ def keeping_offer(region: Region) -> Offer | None:
 def keep_for_offer(deleted: Region | Tenant, offer: Offer) -> None:
     deleted.purge_not_before = ends_at(offer)
     deleted.save(update_fields=("purge_not_before",))
+    if isinstance(deleted, Region):
+        # Its firm was told an earlier day.
+        deleted.purge_warning_sent_at = None
+        deleted.save(update_fields=("purge_warning_sent_at",))
 
 
 def _begin_expired(region: Region, now: datetime) -> None:

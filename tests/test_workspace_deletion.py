@@ -41,6 +41,7 @@ from pyracast.outreach.models import Offer, OfferState, WorkspaceCallRecord
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.platform_admin.tenants import WorkspaceRenameForm
+from pyracast.purge_warning import warn_before_purge
 from pyracast.regions.models import RETENTION, AuditEvent, Region, purge_due_of
 from pyracast.trash import postpone_purges, purge_expired, purge_now, restore_region, trash_region
 from pyracast.workspace_deletion import (
@@ -358,7 +359,17 @@ def test_an_offer_accepted_in_the_bin_keeps_what_it_covers(
         trash_region(operator_of(system), system.tenant.pk, plant.region_id)
     answer(system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date())
     last_day = Offer.objects.get(pk=offer.pk).covered_until
+    system.member.email = "member@example.test"
+    system.member.save(update_fields=("email",))
+    EmailAddress.objects.create(
+        user=system.member, email=system.member.email, verified=True, primary=True
+    )
 
+    def warned() -> int:
+        return warn_before_purge(clock.at)
+
+    clock.at = NOW + RETENTION - DAY
+    first_warning = warned()
     clock.at = NOW + RETENTION
     purge_all(clock.at)
 
@@ -373,6 +384,8 @@ def test_an_offer_accepted_in_the_bin_keeps_what_it_covers(
     clock.at = until - DAY
     purge_all(clock.at)
     assert Region.objects.filter(pk=plant.region_id).exists()
+    # The members of a deleted workspace hear nothing; those of a plant in the bin, each time.
+    assert (first_warning, warned()) == ((0, 0) if kind == "workspace" else (1, 1))
     clock.at = until
     purge_all(clock.at)
     assert not Region.objects.filter(pk=plant.region_id).exists()
