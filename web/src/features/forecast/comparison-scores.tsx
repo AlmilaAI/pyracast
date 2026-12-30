@@ -1,19 +1,20 @@
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { shiftDay } from "@/lib/format/time";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import type { Performance } from "./comparison-figures";
 
-type ErrorSource = Pick<
-    Performance,
-    | "plan_state"
-    | "forecast_error_total_mwh"
-    | "forecast_error_average_mwh"
-    | "forecast_error_share"
-    | "plan_error_total_mwh"
-    | "plan_error_average_mwh"
-    | "lower_error"
+type Month = Performance["months"][number];
+type Shares = Pick<
+    Month,
+    "forecast_error_share" | "plan_error_share" | "lower_error"
 >;
+type ErrorSource = Shares &
+    Pick<
+        Performance,
+        "plan_state" | "forecast_error_total_mwh" | "plan_error_total_mwh"
+    >;
 
 export function MissingCell() {
     const interval = useTranslations("ForecastIntervals");
@@ -29,115 +30,220 @@ export function ErrorCard({
     headingLevel: Heading,
     intervalMinutes,
     source,
-    sameAsCompared = false,
 }: {
     headingLevel: "h3" | "h4";
     intervalMinutes: number;
     source: ErrorSource;
-    sameAsCompared?: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
-    const quarterly = intervalMinutes === 15;
-    const {
-        plan_state: planState,
-        forecast_error_total_mwh: forecastTotal,
-        forecast_error_average_mwh: forecastAverage,
-        forecast_error_share: share,
-        lower_error: lowerError,
-    } = source;
-
-    if (planState === "none") {
-        const average = format.summaryQuantity(forecastAverage, units);
-        return (
-            <section className="comparison-score">
-                <Heading>
-                    {t(quarterly ? "quarter_error" : "hourly_error")}
-                </Heading>
-                <p className="comparison-error-summary">
-                    {share != null
-                        ? t("error_average_with_share", {
-                              average,
-                              share: format.percent(share, 1, 1),
-                          })
-                        : t("error_average", { average })}
-                </p>
-            </section>
-        );
-    }
-
-    const cell = (value: number | null) =>
-        value == null ? <MissingCell /> : format.summary(value, units);
-
+    const { forecast_error_total_mwh: forecast, plan_error_total_mwh: plan } =
+        source;
+    const same =
+        format.summary(forecast, units) === format.summary(plan, units) &&
+        source.forecast_error_share === source.plan_error_share;
     const row = (
+        side: "forecast" | "plan",
         label: string,
-        marked: boolean,
         total: number | null,
-        average: number | null,
-        late = false,
-    ) => (
-        <tr className={marked ? "comparison-lower-error" : undefined}>
-            <th scope="row">
-                {label}
-                {marked && <span className="sr-only"> {t("lower_error")}</span>}
-            </th>
-            {late ? (
-                <td colSpan={2} className="fine">
-                    {t("after_1530")}
+        share: number | null,
+    ) => {
+        const marked = !same && source.lower_error === side;
+        const late = side === "plan" && source.plan_state === "late";
+        return (
+            <tr className={marked ? "comparison-lower-error" : undefined}>
+                <th scope="row">
+                    {label}
+                    {marked && (
+                        <span className="sr-only"> {t("lower_error")}</span>
+                    )}
+                </th>
+                <td className={late ? "fine" : undefined}>
+                    {late ? (
+                        t("after_1530")
+                    ) : total == null ? (
+                        <MissingCell />
+                    ) : (
+                        format.summary(total, units)
+                    )}
                 </td>
-            ) : (
-                <>
-                    <td>{cell(total)}</td>
-                    <td>{cell(average)}</td>
-                </>
-            )}
-        </tr>
-    );
-
-    const paired = planState === "paired";
+                <td>
+                    {share == null ? (
+                        <MissingCell />
+                    ) : (
+                        format.percent(share, 1, 1)
+                    )}
+                </td>
+            </tr>
+        );
+    };
     return (
         <section className="comparison-score">
             <Heading>
-                {t(quarterly ? "quarter_error_title" : "hourly_error_title", {
-                    unit: units.energy,
-                })}
+                {t(
+                    intervalMinutes === 15
+                        ? "quarter_error_title"
+                        : "hourly_error_title",
+                    { unit: units.energy },
+                )}
             </Heading>
             <table className="comparison-values comparison-error-card">
                 <thead>
                     <tr>
                         <td />
                         <th scope="col">{t("total")}</th>
-                        <th scope="col">{t("average")}</th>
+                        <th scope="col">{t("error_share")}</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {sameAsCompared ? (
-                        row(
-                            t("pyracast_and_plan"),
-                            false,
-                            forecastTotal,
-                            forecastAverage,
-                        )
-                    ) : (
-                        <>
-                            {row(
-                                t("pyracast"),
-                                lowerError === "forecast",
-                                forecastTotal,
-                                forecastAverage,
-                            )}
-                            {row(
-                                t("plant_plan"),
-                                lowerError === "plan",
-                                paired ? source.plan_error_total_mwh : null,
-                                paired ? source.plan_error_average_mwh : null,
-                                planState === "late",
-                            )}
-                        </>
+                    {row(
+                        "forecast",
+                        t("pyracast"),
+                        forecast,
+                        source.forecast_error_share,
                     )}
+                    {source.plan_state !== "none" &&
+                        row(
+                            "plan",
+                            t("plant_plan"),
+                            plan,
+                            source.plan_error_share,
+                        )}
                 </tbody>
             </table>
         </section>
+    );
+}
+
+export function ShareCells({
+    source,
+    showPlan,
+}: {
+    source: Shares;
+    showPlan: boolean;
+}) {
+    const t = useTranslations("ForecastPerformance");
+    const format = useFormat();
+    const { forecast_error_share: forecast, plan_error_share: plan } = source;
+    const cell = (side: "forecast" | "plan", share: number | null) => {
+        if (share == null)
+            return (
+                <td>
+                    <MissingCell />
+                </td>
+            );
+        const value = format.percent(share, 1, 1);
+        const marked =
+            forecast != null &&
+            plan != null &&
+            forecast !== plan &&
+            source.lower_error === side;
+        return (
+            <td>
+                {marked ? (
+                    <strong>
+                        {value}
+                        <span className="sr-only"> {t("lower_error")}</span>
+                    </strong>
+                ) : (
+                    value
+                )}
+            </td>
+        );
+    };
+    return (
+        <>
+            {cell("forecast", forecast)}
+            {showPlan && cell("plan", plan)}
+        </>
+    );
+}
+
+export function useCoverage() {
+    const t = useTranslations("ForecastPerformance");
+    return (score: Month, intervalMinutes: number) => {
+        const values = {
+            coverage:
+                score.compared_days < score.requested_days ? "partial" : "all",
+            intervals:
+                score.compared_intervals < score.daylight_intervals
+                    ? "partial"
+                    : "all",
+            daylight: score.daylight_intervals,
+            days: score.compared_days,
+            requested: score.requested_days,
+        };
+        const counts =
+            intervalMinutes === 15
+                ? t("coverage_quarters", {
+                      ...values,
+                      count: score.compared_intervals,
+                  })
+                : t("coverage_hours", {
+                      ...values,
+                      hours: score.compared_intervals,
+                  });
+        return score.plan_state === "paired"
+            ? [t("paired_coverage"), counts].join(" · ")
+            : counts;
+    };
+}
+
+export function ComparisonMonths({ data }: { data: Performance }) {
+    const t = useTranslations("ForecastPerformance");
+    const locale = useLocale();
+    const coverage = useCoverage();
+    if (!data.months?.length) return null;
+    const showPlan = data.plan_state !== "none";
+    const month = new Intl.DateTimeFormat(locale, {
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+    });
+    const dates = new Intl.DateTimeFormat(locale, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+    });
+    return (
+        <table className="comparison-values comparison-months">
+            <caption>{t("error_share")}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">{t("month")}</th>
+                    <th scope="col">{t("pyracast")}</th>
+                    {showPlan && <th scope="col">{t("kgup")}</th>}
+                </tr>
+            </thead>
+            <tbody>
+                {data.months.map((score) => {
+                    const { start_date: start, end_date: end } = score;
+                    const whole =
+                        start.endsWith("-01") &&
+                        shiftDay(end, 1).endsWith("-01");
+                    return (
+                        <tr key={start}>
+                            <th scope="row">
+                                {whole
+                                    ? month.format(new Date(start))
+                                    : dates.formatRange(
+                                          new Date(start),
+                                          new Date(end),
+                                      )}
+                                <div className="fine">
+                                    {coverage(
+                                        score,
+                                        data.comparison_interval_minutes,
+                                    )}
+                                </div>
+                            </th>
+                            <ShareCells source={score} showPlan={showPlan} />
+                        </tr>
+                    );
+                })}
+            </tbody>
+        </table>
     );
 }

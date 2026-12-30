@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from itertools import groupby
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,12 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
 from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.capacity import (
+    Row,
+    in_force,
+    plant_capacity,
+    with_latest_capacity,
+)
 from pyracast.plants.compared_hours import (
     actual_interval_evidence,
     curtailed_hours,
@@ -26,7 +32,7 @@ from pyracast.plants.comparison_figure import (
     parse_figure_intervals,
 )
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
+from pyracast.plants.display_units import DisplayUnits, plant_display_units
 from pyracast.plants.forecast_selection import (
     ForecastOption,
     IntervalKey,
@@ -34,10 +40,12 @@ from pyracast.plants.forecast_selection import (
     update_time,
     update_times,
 )
+from pyracast.plants.forecasting import physical_power_ceiling_mw
 from pyracast.plants.history import FailedReplacements, PendingCallsReader, pending_for
 from pyracast.plants.incident_forecasts import load_counted_losses
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
+    merge_spans,
     overlaps_any,
     plant_forecast_interval,
 )
@@ -46,7 +54,6 @@ from pyracast.plants.issue_choice import (
     PlanDays,
     day_selection_resolution,
     past_days,
-    scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
     call_updates,
@@ -81,6 +88,7 @@ from pyracast.plants.production import (
     plant_today,
 )
 from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.standing import STANDING_SHARE_OF_AC_CAPACITY
 from pyracast.regions.models import Region
 from pyracast.stored_data import log_fault, stored_data
 
@@ -146,9 +154,14 @@ class ComparedDay:
     forecast_error_total_mwh: Decimal | None
     forecast_error_average_mwh: Decimal | None
     forecast_error_share: Decimal | None
+    plan_error_share: Decimal | None
     plan_error_total_mwh: Decimal | None
     plan_error_average_mwh: Decimal | None
     lower_error: ComparisonSide | None
+    score_intervals: int
+    compared_production_mwh: Decimal | None
+    exposure_mwh: Decimal
+    positive_plan_hours: int
     plan_matches_forecast: PlanForecastMatch | None
     hours: tuple[ComparedInterval, ...]
     forecast_update_state: Literal["updating", "failed"] | None = None
@@ -159,13 +172,35 @@ class ComparedDay:
             self.plan_matches_forecast.kind == "compared"
         )
 
+
+@dataclass(frozen=True, slots=True)
+class PeriodScore:
+    start_date: date
+    end_date: date
+    requested_days: int
+    daylight_intervals: int
+    compared_intervals: int
+    counted_days: tuple[ComparedDay, ...]
+    plan_state: PlanComparisonState
+    forecast_error_total_mwh: Decimal | None
+    forecast_error_average_mwh: Decimal | None
+    forecast_error_share: Decimal | None
+    plan_error_total_mwh: Decimal | None
+    plan_error_average_mwh: Decimal | None
+    plan_error_share: Decimal | None
+    lower_error: ComparisonSide | None
+
+    @property
+    def compared_days(self) -> int:
+        return len(self.counted_days)
+
     @property
     def compared_production_mwh(self) -> Decimal | None:
-        return _production_total(self.hours) if self.compared_intervals > 0 else None
+        return _production_total(self.counted_days) if self.counted_days else None
 
 
 @dataclass(frozen=True, slots=True)
-class ComparisonResult:
+class ComparisonResult(PeriodScore):
     tenant_id: int
     workspace_name: str
     region_id: int
@@ -173,38 +208,16 @@ class ComparisonResult:
     plant_name: str
     configuration_id: int | None
     timezone: str
-    start_date: date
-    end_date: date
     first_forecast_date: date | None
     first_daily_forecast_date: date | None
     evaluated_at: datetime
     forecast_times: tuple[str, ...]
     forecast_time: str | None
     comparison_interval_minutes: int
-    requested_days: int
-    compared_days: int
-    daylight_intervals: int
-    compared_intervals: int
-    plan_state: PlanComparisonState
     all_provisional: bool
-    forecast_error_total_mwh: Decimal | None
-    forecast_error_average_mwh: Decimal | None
-    forecast_error_share: Decimal | None
-    plan_error_total_mwh: Decimal | None
-    plan_error_average_mwh: Decimal | None
-    lower_error: ComparisonSide | None
     display_units: DisplayUnits
     days: tuple[ComparedDay, ...]
-
-    @property
-    def counted_days(self) -> tuple[ComparedDay, ...]:
-        return _counted_days(self.days, self.plan_state)
-
-    @property
-    def compared_production_mwh(self) -> Decimal | None:
-        if self.compared_intervals == 0:
-            return None
-        return sum((_production_total(day.hours) for day in self.counted_days), Decimal(0))
+    months: tuple[PeriodScore, ...] = ()
 
     @property
     def copied_plan_days(self) -> int:
@@ -220,28 +233,90 @@ class ComparisonResult:
             causes.update(
                 hour.left_out_cause
                 for hour in day.hours
-                if not (hour.scored and day.date in counted)
+                if not ((hour.scored or hour.plan_error_mwh is not None) and day.date in counted)
             )
         return causes
 
 
-def _production_total(hours: Sequence[ComparedInterval]) -> Decimal:
-    return sum(
-        (
-            hour.actual_energy_mwh
-            for hour in hours
-            if hour.scored and hour.actual_energy_mwh is not None
-        ),
-        Decimal(0),
+def _production_total(days: Sequence[ComparedDay]) -> Decimal:
+    return sum((day.compared_production_mwh or Decimal(0) for day in days), Decimal(0))
+
+
+def _counted_days(days: Sequence[ComparedDay]) -> tuple[ComparedDay, ...]:
+    paired = tuple(day for day in days if day.plan_state == "paired")
+    if paired:
+        return paired
+    forecasts = tuple(day for day in days if day.compared_intervals)
+    return forecasts or tuple(day for day in days if day.score_intervals)
+
+
+def _shares(
+    forecast: Decimal | None,
+    plan: Decimal | None,
+    production: Decimal,
+    exposure: Decimal,
+    quantum: Decimal,
+) -> tuple[Decimal | None, Decimal | None]:
+    floor = max(quantum / 2, exposure)
+    return error_share(forecast, production, floor=floor), error_share(
+        plan, production, floor=floor
     )
 
 
-def _counted_days(
-    days: Sequence[ComparedDay], plan_state: PlanComparisonState
-) -> tuple[ComparedDay, ...]:
-    if plan_state == "paired":
-        return tuple(day for day in days if day.plan_state == "paired")
-    return tuple(day for day in days if day.compared_intervals > 0)
+def _period_score(days: Sequence[ComparedDay], quantum: Decimal) -> PeriodScore:
+    counted = _counted_days(days)
+    intervals = sum(day.score_intervals for day in counted)
+    state: PlanComparisonState = next(
+        (day.plan_state for day in days if day.plan_state != "none"), "none"
+    )
+    if counted and counted[0].plan_state == "paired":
+        state = "paired"
+    forecast, forecast_avg = _error_of([day.forecast_error_total_mwh for day in counted], intervals)
+    plan, plan_avg = _error_of([day.plan_error_total_mwh for day in counted], intervals)
+    forecast_share, plan_share = _shares(
+        forecast,
+        plan,
+        _production_total(counted),
+        sum((day.exposure_mwh for day in counted), Decimal(0)),
+        quantum,
+    )
+    return PeriodScore(
+        start_date=days[0].date,
+        end_date=days[-1].date,
+        requested_days=len(days),
+        daylight_intervals=sum(day.daylight_intervals for day in days),
+        compared_intervals=intervals,
+        counted_days=counted,
+        plan_state=state,
+        forecast_error_total_mwh=forecast,
+        forecast_error_average_mwh=forecast_avg,
+        forecast_error_share=forecast_share,
+        plan_error_total_mwh=plan,
+        plan_error_average_mwh=plan_avg,
+        plan_error_share=plan_share,
+        lower_error=_range_lower_error(counted, quantum=quantum) if state == "paired" else None,
+    )
+
+
+def _score_payload(score: ComparedDay | PeriodScore) -> dict[str, Any]:
+    return {
+        "forecast_error_share": rounded_mwh(score.forecast_error_share, quantum=SHARE_QUANTUM),
+        "plan_error_share": rounded_mwh(score.plan_error_share, quantum=SHARE_QUANTUM),
+        "lower_error": score.lower_error,
+        "plan_state": score.plan_state,
+        "compared_intervals": score.compared_intervals,
+    }
+
+
+def _period_payload(score: PeriodScore) -> dict[str, Any]:
+    return {
+        **_score_payload(score),
+        "start_date": score.start_date,
+        "end_date": score.end_date,
+        "requested_days": score.requested_days,
+        "compared_days": score.compared_days,
+        "daylight_intervals": score.daylight_intervals,
+    }
 
 
 def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
@@ -255,19 +330,14 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
         "plant_id": result.plant_id,
         "configuration_id": result.configuration_id,
         "timezone": result.timezone,
-        "start_date": result.start_date,
-        "end_date": result.end_date,
+        **_period_payload(result),
+        "months": [_period_payload(month) for month in result.months],
         "first_forecast_date": result.first_forecast_date,
         "first_daily_forecast_date": result.first_daily_forecast_date,
         "evaluated_at": result.evaluated_at,
         "forecast_times": list(result.forecast_times),
         "forecast_time": result.forecast_time,
         "comparison_interval_minutes": result.comparison_interval_minutes,
-        "requested_days": result.requested_days,
-        "compared_days": result.compared_days,
-        "daylight_intervals": result.daylight_intervals,
-        "compared_intervals": result.compared_intervals,
-        "plan_state": result.plan_state,
         "all_provisional": result.all_provisional,
         "forecast_error_total_mwh": rounded_mwh(
             result.forecast_error_total_mwh, quantum=summary_quantum
@@ -275,12 +345,10 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
         "forecast_error_average_mwh": rounded_mwh(
             result.forecast_error_average_mwh, quantum=summary_quantum
         ),
-        "forecast_error_share": rounded_mwh(result.forecast_error_share, quantum=SHARE_QUANTUM),
         "plan_error_total_mwh": rounded_mwh(result.plan_error_total_mwh, quantum=summary_quantum),
         "plan_error_average_mwh": rounded_mwh(
             result.plan_error_average_mwh, quantum=summary_quantum
         ),
-        "lower_error": result.lower_error,
         "display_units": result.display_units.as_dict(),
         "days": [
             {
@@ -297,16 +365,13 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "assumed_state": day.assumed_state,
                 "provisional_production": day.provisional_production,
                 "provisional_record_days": day.provisional_record_days,
-                "plan_state": day.plan_state,
-                "compared_intervals": day.compared_intervals,
+                **_score_payload(day),
+                "score_intervals": day.score_intervals,
                 "forecast_error_total_mwh": rounded_mwh(
                     day.forecast_error_total_mwh, quantum=summary_quantum
                 ),
                 "forecast_error_average_mwh": rounded_mwh(
                     day.forecast_error_average_mwh, quantum=summary_quantum
-                ),
-                "forecast_error_share": rounded_mwh(
-                    day.forecast_error_share, quantum=SHARE_QUANTUM
                 ),
                 "plan_error_total_mwh": rounded_mwh(
                     day.plan_error_total_mwh, quantum=summary_quantum
@@ -314,7 +379,6 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "plan_error_average_mwh": rounded_mwh(
                     day.plan_error_average_mwh, quantum=summary_quantum
                 ),
-                "lower_error": day.lower_error,
                 "plan_matches_forecast": (
                     {
                         "kind": day.plan_matches_forecast.kind,
@@ -415,9 +479,15 @@ def production_comparison(
     interval = plant_forecast_interval(plant)
     now = timezone.now()
     today = plant_today(plant, now)
-    units, configuration = plant_display_units_and_configuration(
-        plant, today=today, configuration=configuration
-    )
+    if not (hasattr(plant, "capacity_version") and hasattr(plant, "regime_version")):
+        loaded = with_latest_regime(
+            with_latest_capacity(Plant.objects.select_related("current_configuration"))
+        ).get(pk=plant.pk)
+        loaded.region = plant.region
+        plant = loaded
+        configuration = configuration or loaded.current_configuration
+    units = plant_display_units(plant, today=today)
+    capacities = plant_capacity(plant)[1] if getattr(plant, "capacity_version", None) else ()
     first, last = _validated_range(start_date, end_date, today)
     yesterday = today - timedelta(days=1)
     read_last = yesterday if last >= today - timedelta(days=DEFAULT_WINDOW_DAYS) else last
@@ -543,6 +613,7 @@ def production_comparison(
             plant.pk,
             past[day],
             figures.get(day),
+            capacity=in_force(capacities, day) or (capacities[0] if capacities else None),
             failed=failed,
             resolution_minutes=resolution_minutes,
             plan_day_forecasts=(
@@ -563,7 +634,7 @@ def production_comparison(
     native_days = {day: compared(day, row.resolution_minutes) for day, row in past.items()}
     if start_date is None:
         first = last = next(
-            (day for day in reversed(all_dates) if native_days[day].compared_intervals > 0),
+            (day for day in reversed(all_dates) if native_days[day].score_intervals > 0),
             all_dates[-1],
         )
         comparison_interval_minutes = past[first].resolution_minutes
@@ -602,38 +673,15 @@ def production_comparison(
     if forecast_time is not None and forecast_time not in times:
         raise ValidationError({"forecast_time": [UNKNOWN_FORECAST_TIME]})
 
-    has_link = any(day.plan_state != "none" for day in final_days)
-    if not has_link:
-        range_plan_state: PlanComparisonState = "none"
-    elif _is_late(forecast_time):
-        range_plan_state = "late"
-    elif any(day.plan_state == "paired" for day in final_days):
-        range_plan_state = "paired"
-    else:
-        range_plan_state = "missing"
-
-    counted_days = _counted_days(final_days, range_plan_state)
-    compared_days = len(counted_days)
-    compared_intervals = sum(day.compared_intervals for day in counted_days)
-    forecast_total, forecast_average = _error_of(
-        [day.forecast_error_total_mwh for day in counted_days], compared_intervals
-    )
-    if range_plan_state == "none":
-        range_actual_total = sum((_production_total(day.hours) for day in counted_days), Decimal(0))
-        range_error_share = error_share(forecast_total, range_actual_total)
-    else:
-        range_error_share = None
-    if range_plan_state == "paired":
-        plan_total, plan_average = _error_of(
-            [day.plan_error_total_mwh for day in counted_days], compared_intervals
+    quantum = units.summary_quantum_mwh
+    total = _period_score(final_days, quantum)
+    months = (
+        tuple(
+            _period_score(tuple(group), quantum)
+            for _, group in groupby(final_days, key=lambda day: (day.date.year, day.date.month))
         )
-        range_lower = _range_lower_error(counted_days, quantum=units.summary_quantum_mwh)
-    else:
-        plan_total = None
-        plan_average = None
-        range_lower = None
-    all_provisional = bool(counted_days) and all(
-        day.provisional_production == "all" for day in counted_days
+        if (first.year, first.month) != (last.year, last.month)
+        else ()
     )
     record = record_start(plant.pk, today, known_by=now)
     return ComparisonResult(
@@ -654,31 +702,37 @@ def production_comparison(
         if forecast_time is not None
         else None,
         comparison_interval_minutes=comparison_interval_minutes,
-        requested_days=len(final_days),
-        compared_days=compared_days,
-        daylight_intervals=sum(day.daylight_intervals for day in final_days),
-        compared_intervals=compared_intervals,
-        plan_state=range_plan_state,
-        all_provisional=all_provisional,
-        forecast_error_total_mwh=forecast_total,
-        forecast_error_average_mwh=forecast_average,
-        forecast_error_share=range_error_share,
-        plan_error_total_mwh=plan_total,
-        plan_error_average_mwh=plan_average,
-        lower_error=range_lower,
+        requested_days=total.requested_days,
+        counted_days=total.counted_days,
+        daylight_intervals=total.daylight_intervals,
+        compared_intervals=total.compared_intervals,
+        plan_state=total.plan_state,
+        all_provisional=bool(total.counted_days)
+        and all(day.provisional_production == "all" for day in total.counted_days),
+        forecast_error_total_mwh=total.forecast_error_total_mwh,
+        forecast_error_average_mwh=total.forecast_error_average_mwh,
+        forecast_error_share=total.forecast_error_share,
+        plan_error_total_mwh=total.plan_error_total_mwh,
+        plan_error_average_mwh=total.plan_error_average_mwh,
+        plan_error_share=total.plan_error_share,
+        lower_error=total.lower_error,
+        months=months,
         display_units=units,
         days=final_days,
     )
 
 
 def _error_of(
-    day_totals: Sequence[Decimal | None], compared_intervals: int
+    errors: Sequence[Decimal | None], intervals: int
 ) -> tuple[Decimal | None, Decimal | None]:
-    """The total and the average of the days' errors."""
-    if compared_intervals == 0:
+    if not intervals:
         return None, None
-    total = sum((day_total for day_total in day_totals if day_total is not None), Decimal(0))
-    return total, total / Decimal(compared_intervals)
+    total = Decimal(0)
+    for error in errors:
+        if error is None:
+            return None, None
+        total += error
+    return total, total / intervals
 
 
 def _lower_error_of(days: Sequence[ComparedDay], *, quantum: Decimal) -> ComparisonSide | None:
@@ -699,10 +753,7 @@ def _range_lower_error(days: Sequence[ComparedDay], *, quantum: Decimal) -> Comp
     telling = [
         day
         for day in days
-        if not day.plan_is_compared_forecast
-        and shows_a_copy(
-            sum(hour.scored and (hour.planned_energy_mwh or 0) > 0 for hour in day.hours)
-        )
+        if not day.plan_is_compared_forecast and shows_a_copy(day.positive_plan_hours)
     ]
     return shown if shown == _lower_error_of(telling, quantum=quantum) else None
 
@@ -837,6 +888,7 @@ def _build_compared_day(
     figure: Figure | None,
     *,
     failed: set[int],
+    capacity: Row | None,
     resolution_minutes: int,
     plan_day_forecasts: tuple[ForecastOption, ...],
     forecast_time: time | None,
@@ -881,36 +933,32 @@ def _build_compared_day(
             )
         cursor = next_step
 
-    plan_map = day.plan_hours
+    pending = merge_spans(day.updating) if forecast_time is None else []
+    full_stops = merge_spans(
+        (stop.starts_at.astimezone(UTC), stop.ends_at.astimezone(UTC) if stop.ends_at else end_utc)
+        for stop in day.overlays
+        if stop.stops_plant
+    )
+    plan_map = day.plan_hours if day.linked and not _is_late(forecast_time) else {}
+    eligible = {
+        key
+        for key, actual in actual_map.items()
+        if actual.comparable and not overlaps_any(pending, *key)
+    }
+    forecasts = {key for key in eligible if forecast_map.get(key) is not None}
+    plans = eligible.intersection(plan_map)
+    joint = forecasts & plans
+    scored_keys = joint or forecasts or plans
     if not day.linked:
         plan_state: PlanComparisonState = "none"
     elif _is_late(forecast_time):
         plan_state = "late"
-    elif any(
-        actual_map[k].comparable and forecast_map.get(k) is not None and k in plan_map
-        for k in daylight_keys
-    ):
-        plan_state = "paired"
     else:
-        plan_state = "missing"
-
-    scored_keys = set(
-        scored_day_actuals(
-            production,
-            day.updating if forecast_time is None else (),
-            zone_name=zone.key,
-            resolution_minutes=resolution_minutes,
-            compatible_plan_intervals=plan_map.keys() if plan_state == "paired" else None,
-        )
-    )
+        plan_state = "paired" if joint else "missing"
 
     plan_match = (
         match_plan_to_forecast(
-            {
-                key: plan_map[key]
-                for key in daylight_keys
-                if key in scored_keys and forecast_map.get(key) is not None
-            },
+            {key: plan_map[key] for key in joint},
             forecast_map,
             plan_day_forecasts,
             zone,
@@ -925,10 +973,12 @@ def _build_compared_day(
         or actual_map[k].outage
         or actual_map[k].curtailed
         or forecast_map.get(k) is not None
-        or (plan_state in {"paired", "missing"} and k in plan_map)
+        or k in plan_map
         for k in daylight_keys
     )
     hours: list[ComparedInterval] = []
+    production_mwh = Decimal(0)
+    exposed_intervals = 0
     forecast_misses: list[Decimal] = []
     plan_misses: list[Decimal] = []
     if has_any_value:
@@ -936,13 +986,21 @@ def _build_compared_day(
             measured = actual_map[key]
             actual = measured.energy_mwh
             forecast_val = forecast_map.get(key)
-            planned_val = plan_map.get(key) if plan_state in {"paired", "missing"} else None
-            scored = (key in scored_keys) and (forecast_val is not None)
+            planned_val = plan_map.get(key)
+            scored = key in scored_keys and forecast_val is not None
             fc_err = pl_err = None
-            if scored and actual is not None and forecast_val is not None:
-                forecast_misses.append(abs(forecast_val - actual))
-                fc_err = shown_difference(forecast_val, actual, quantum=units.hourly_quantum_mwh)
-                if plan_state == "paired" and planned_val is not None:
+            if key in scored_keys and actual is not None:
+                production_mwh += actual
+                if actual or not any(
+                    start <= key[0] and end >= key[1] for start, end in full_stops
+                ):
+                    exposed_intervals += 1
+                if forecast_val is not None:
+                    forecast_misses.append(abs(forecast_val - actual))
+                    fc_err = shown_difference(
+                        forecast_val, actual, quantum=units.hourly_quantum_mwh
+                    )
+                if planned_val is not None:
                     plan_misses.append(abs(planned_val - actual))
                     pl_err = shown_difference(planned_val, actual, quantum=units.hourly_quantum_mwh)
             hours.append(
@@ -968,35 +1026,29 @@ def _build_compared_day(
                 )
             )
 
-    scored_hours = [h for h in hours if h.scored]
-    compared_intervals = len(scored_hours)
-    if compared_intervals > 0:
-        day_fc_total = sum(forecast_misses, Decimal(0))
-        fc_total: Decimal | None = day_fc_total
-        fc_avg: Decimal | None = day_fc_total / Decimal(compared_intervals)
-        if plan_state == "none":
-            fc_share = error_share(fc_total, _production_total(scored_hours))
-        else:
-            fc_share = None
-        if plan_state == "paired":
-            day_pl_total = sum(plan_misses, Decimal(0))
-            pl_total: Decimal | None = day_pl_total
-            pl_avg: Decimal | None = day_pl_total / Decimal(compared_intervals)
-            day_lower = (
-                None
-                if same_as_compared
-                else lower_error_summary(
-                    fc_total, fc_avg, pl_total, pl_avg, quantum=units.summary_quantum_mwh
-                )
-            )
-        else:
-            pl_total = None
-            pl_avg = None
-            day_lower = None
-        reason: DayReason | None = None
-    else:
-        fc_total = fc_avg = fc_share = pl_total = pl_avg = None
-        day_lower = None
+    exposure = (
+        Decimal(str(STANDING_SHARE_OF_AC_CAPACITY))
+        * Decimal(str(physical_power_ceiling_mw(capacity)))
+        * exposed_intervals
+        * resolution_minutes
+        / 60
+        if capacity
+        else Decimal(0)
+    )
+    fc_total, fc_avg = _error_of(forecast_misses, len(forecast_misses))
+    pl_total, pl_avg = _error_of(plan_misses, len(plan_misses))
+    fc_share, pl_share = _shares(
+        fc_total, pl_total, production_mwh, exposure, units.summary_quantum_mwh
+    )
+    day_lower = (
+        None
+        if same_as_compared
+        else lower_error_summary(
+            fc_total, fc_avg, pl_total, pl_avg, quantum=units.summary_quantum_mwh
+        )
+    )
+    reason: DayReason | None = None
+    if not forecast_misses:
         reason = _uncompared_reason(
             day, actual_map, forecast_time=forecast_time, waiting=waiting, zone=zone
         )
@@ -1030,11 +1082,18 @@ def _build_compared_day(
         forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         assumed_state=None,
         provisional_production=production.provisional_production,
-        production_sources=_production_sources(norm_slots, scored_hours),
+        production_sources=_production_sources(
+            norm_slots, [hour for hour in hours if (hour.start, hour.end) in scored_keys]
+        ),
         provisional_record_days=figure.provisional_record_days if figure is not None else None,
         plan_state=plan_state,
         daylight_intervals=len(daylight_keys),
-        compared_intervals=compared_intervals,
+        compared_intervals=len(forecast_misses),
+        score_intervals=len(scored_keys),
+        compared_production_mwh=production_mwh if scored_keys else None,
+        exposure_mwh=exposure,
+        positive_plan_hours=sum(plan_map[key] > 0 for key in joint),
+        plan_error_share=pl_share,
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
         forecast_error_share=fc_share,

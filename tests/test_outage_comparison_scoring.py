@@ -13,6 +13,7 @@ from openpyxl import load_workbook
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import OfficialScheduleHour
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -737,8 +738,10 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_score(
     assert comp3["forecast_error_total_mwh"] == 0
 
 
+@pytest.mark.parametrize("surviving", [None, 0, 1])
 def test_disjoint_pending_hours_leave_the_common_morning_comparable(
     series_reads: SeriesReads,
+    surviving: int | None,
 ) -> None:
     from pyracast.incidents.models import IncidentRevision
     from pyracast.incidents.operations import finish_incident
@@ -775,11 +778,40 @@ def test_disjoint_pending_hours_leave_the_common_morning_comparable(
     finish_incident(
         *scope, incident_id=losses[1].pk, expected_revision=losses[1].revision, cancel=True
     )
+    if surviving is not None:
+        mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+        official_day(read, mapping, -1)
+        pending = [start + h * HOUR for h in (11, 15)]
+        OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).exclude(
+            interval_start__in=pending
+        ).delete()
+        ProductionObservation.objects.filter(plant=read.plant).exclude(
+            starts_at__in=pending + [start + 12 * HOUR] * surviving
+        ).delete()
+        [day] = read.compare(-1, -1)
+        assert day["plan_state"] == "missing"
+        assert day["compared_intervals"] == surviving
+        assert day["forecast_error_share"] == (0.5 if surviving else None)
+        assert day["plan_error_total_mwh"] is None
+        return
+
     [day] = read.compare(-1, -1)
     assert datetime.fromisoformat(day["forecast_slot_at"]) == first.slot_at
     assert day["compared_intervals"] == len(day["hours"]) - 2
     assert sum(h["forecast_energy_mwh"] is None for h in day["hours"]) == 1
 
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1)
+    OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).exclude(
+        interval_start=start + 11 * HOUR
+    ).delete()
+    [disjoint] = read.compare(-1, -1, forecast_time="08:00")
+    assert disjoint["plan_state"] == "missing"
+    assert disjoint["forecast_error_share"] == 0
+    assert disjoint["plan_error_share"] is None
+    assert disjoint["compared_intervals"] == len(day["hours"]) - 1
+
+    OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).delete()
     stored_again(second, inputs={**second.inputs, "incident_revision_ids": ids[:1]})
     [complete] = read.compare(-1, -1)
     assert datetime.fromisoformat(complete["forecast_slot_at"]) == second.slot_at

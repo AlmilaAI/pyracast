@@ -12,7 +12,7 @@ const address = `${plantPath}/production/?view=comparison&start=2026-11-09&end=2
 const labels = {
     en: {
         hourly: "Hours (MWh)",
-        days: "Average hourly error (MWh)",
+        days: "Error / production",
         time: "Forecast time",
         missing: "No value.",
         excel: "Download Excel",
@@ -29,7 +29,7 @@ const labels = {
     },
     tr: {
         hourly: "Saatler (MWh)",
-        days: "Ortalama saatlik hata (MWh)",
+        days: "Hata / üretim",
         time: "Tahmin saati",
         missing: "Değer yok.",
         excel: "Excel indir",

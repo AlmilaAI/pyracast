@@ -302,10 +302,14 @@ export function MethodologyPage() {
                                     <li>
                                         <strong>Daylight-only scoring:</strong>{" "}
                                         Night output is zero and never enters
-                                        scored accuracy. Comparison reports
-                                        daylight MAE and error share (scored
-                                        absolute error divided by measured
-                                        daylight output).
+                                        scored accuracy. Comparison divides the
+                                        sum of absolute errors by measured
+                                        production over the same daylight
+                                        intervals. Pyracast and first KGÜP use
+                                        only hours scored for both when
+                                        compared. The percentage is omitted when
+                                        production is zero or too low for a
+                                        meaningful ratio.
                                     </li>
                                 </ul>
                             </section>

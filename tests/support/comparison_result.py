@@ -43,9 +43,16 @@ def synthetic_result(
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
         forecast_error_share=None,
+        plan_error_share=None,
         plan_error_total_mwh=None,
         plan_error_average_mwh=None,
         lower_error=None,
+        score_intervals=len(scored),
+        compared_production_mwh=sum((h.actual_energy_mwh or Decimal(0) for h in scored), Decimal(0))
+        if scored
+        else None,
+        exposure_mwh=Decimal(0),
+        positive_plan_hours=0,
         plan_matches_forecast=None,
         hours=hours,
     )
@@ -66,7 +73,7 @@ def synthetic_result(
         forecast_time=None,
         comparison_interval_minutes=interval_minutes,
         requested_days=1,
-        compared_days=1 if scored else 0,
+        counted_days=(compared_day,) if scored else (),
         daylight_intervals=len(hours),
         compared_intervals=len(scored),
         plan_state="none",
@@ -74,6 +81,7 @@ def synthetic_result(
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
         forecast_error_share=None,
+        plan_error_share=None,
         plan_error_total_mwh=None,
         plan_error_average_mwh=None,
         lower_error=None,
