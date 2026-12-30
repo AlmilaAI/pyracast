@@ -323,17 +323,19 @@ export function ErrorCostDayView({
                             pair && (
                                 <div className="error-cost-row" key={label}>
                                     <dt>{label}</dt>
-                                    <dd className="error-cost-num">
-                                        {t("excluded_amounts", {
-                                            imbalance: formatWholeTl(
-                                                wholeTl(pair.imbalance_tl),
-                                                locale,
-                                            ),
-                                            kupst: formatWholeTl(
-                                                wholeTl(pair.kupst_tl),
-                                                locale,
-                                            ),
-                                        })}
+                                    <dd>
+                                        <span className="error-cost-num">
+                                            {t("excluded_amounts", {
+                                                imbalance: formatWholeTl(
+                                                    wholeTl(pair.imbalance_tl),
+                                                    locale,
+                                                ),
+                                                kupst: formatWholeTl(
+                                                    wholeTl(pair.kupst_tl),
+                                                    locale,
+                                                ),
+                                            })}
+                                        </span>
                                         {open && ` · ${t("not_final_tag")}`}
                                     </dd>
                                 </div>
