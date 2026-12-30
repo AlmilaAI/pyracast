@@ -7,10 +7,11 @@ rules turn its hours into figures. Screens and [workbooks](production-values.md)
 
 - **Comparison** uses compatible first KGÜP (official link, basis and code) on common
   pre-filing daylight hours after exclusions, including pending updates. Without joint hours,
-  score forecast with meter first, otherwise KGÜP with meter. Late selections withhold KGÜP.
+  score forecast with meter first, otherwise KGÜP with meter. With `intraday` our KGÜP
+  forecast takes the place of the plan, live rounds only on both sides.
   Plan-only hours count in `score_intervals` but never mark a forecast hour `scored`.
   Keep displayed-energy closeness and positive-hour copy detection in `plan_comparison.py`.
-- **Error / production** divides summed absolute interval errors by measured MWh on the same
+- **Error / output** divides summed absolute interval errors by measured MWh on the same
   intervals. Each local calendar month and the whole selection independently count paired
   days if any, otherwise forecast days if any, otherwise plan days. Sum exact daily values
   including hidden shares. Hide ratios at or below half the summary step or the accumulated

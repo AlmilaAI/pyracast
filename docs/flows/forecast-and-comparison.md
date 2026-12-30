@@ -10,13 +10,14 @@ See `src/pyracast/plants/`.
    [delivery stops](forecast-email.md#settings), visibility ends on the later of yesterday
    and the first day off. Below the production-day minimum in `method_outlook.py`, label
    forecasts provisional everywhere.
-2. **Past** — `past_days` in `issue_choice.py` considers morning issues from D−1 until
-   first daylight covering all scored intervals. If none qualify, exclude intervals
-   awaiting any candidate's outage update across all candidates and retry. Other gaps
-   disqualify. Minimize absolute error, newest wins ties. Turkish plan days compare
-   hourly. Both slot and live issue must precede D−1 15:30, estimates need only the slot
-   (`no_forecast_before_1530`). Without a [holding forecast](retrospective-values.md),
-   prefer labelled estimates over older live issues.
+2. **Past** — the clock chooses the round, never its result. `standing_forecast.py` holds
+   the gates and `rounds_before`: `plan` (D−1 15:30, the default everywhere), `sale`
+   (D−1 12:30) and `intraday` (one hour before each hour). The last live round visible
+   strictly before the gate stands, in its newest committed edit. A day without any live
+   round holds its [estimate](retrospective-values.md), which `intraday` never shows.
+   `issue_choice.py` (`past_days`) applies this, [sales reports](forecast-issuance.md) share
+   the gate. Comparison offers `sale` and `intraday` only on filed days where they differ,
+   `intraday` beside the KGÜP forecast instead of the plan.
 3. **Outages** — apply full stops and replay compatible losses on the latest coherent
    committed refresh. Withhold uncertain intervals. Zero export limits zero daylight
    quarters. `src/pyracast/method_forecasts/other_figure.py` offers at most one alternative.
