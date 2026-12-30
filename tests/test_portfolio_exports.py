@@ -682,7 +682,7 @@ def test_partial_outages_past_days_incomplete_polar_and_empty_portfolios(
 
     # 4. Incomplete forecast (one daylight hour energy_mwh=None) + polar_night empty windows.
     p_inc, f_inc = _add_plant(system, monkeypatch, name="Incomplete", lat=38.7, lon=30.7)
-    base_inc = issue(f_inc, past_day, NOW - timedelta(days=3), 8.0, daylight_hours=(9, 11))
+    base_inc = issue(f_inc, past_day, NOW - timedelta(days=3, hours=1), 8.0, daylight_hours=(9, 11))
     assert base_inc.payloads is not None
     inc_payload = dict(base_inc.payloads["60"])
     inc_rows = [dict(r) for r in inc_payload["intervals"]]
@@ -994,7 +994,7 @@ def test_review_fixes_past_day_parity_dirty_update_counted_losses_and_damaged_ou
     tom_start, _tom_end = local_day_bounds(tomorrow, "Europe/Istanbul")
 
     # F01: Past day with morning issue (9.0 MW) vs newer issue (20.0 MW) and metered 9.0 MWh/h:
-    # single-plant plant_outlook picks the 9.0 MW issue (closest to production = 18.0 MWh),
+    # single-plant plant_outlook picks the 9.0 MW issue (the last before 15:30 of the day before),
     # NOT the newer 20.0 MW issue; portfolio must match plant_outlook identically.
     from typing import cast
 

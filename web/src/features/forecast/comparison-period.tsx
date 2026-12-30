@@ -1,5 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import {
+    useEffect,
     useId,
     useRef,
     useState,
@@ -96,6 +97,8 @@ export function ComparisonPeriod({
     firstDailyForecast,
     whole,
     onChoose,
+    choice,
+    choiceControl,
     picker,
     children,
 }: {
@@ -106,6 +109,8 @@ export function ComparisonPeriod({
     firstDailyForecast?: string | null;
     whole?: boolean;
     onChoose: (period: Period | undefined, whole?: boolean) => void;
+    choice: ReactNode;
+    choiceControl: ReactNode;
     picker: RefObject<HTMLSelectElement | null>;
     children: ReactNode;
 }) {
@@ -113,6 +118,13 @@ export function ComparisonPeriod({
     const locale = useLocale();
     const format = useFormat();
     const fieldsId = useId();
+    const controls = useRef<HTMLDivElement>(null);
+    const disclosure = useRef<HTMLButtonElement>(null);
+    const [expanded, setExpanded] = useState(false);
+    function collapse() {
+        setExpanded(false);
+        disclosure.current?.focus();
+    }
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
     const presets = periodOptions(latest, firstForecast, firstDailyForecast);
@@ -125,15 +137,17 @@ export function ComparisonPeriod({
         matches.find(({ label }) => label === preferred) ?? matches[0]
     )?.label;
     const active = period ? matchingPreset : "latest_compared_day";
-    const customLabel =
-        period && matchingPreset === undefined
+    const rangeLabel =
+        period && period.start !== period.end
             ? new Intl.DateTimeFormat(locale === "en" ? "en-GB" : locale, {
                   day: "numeric",
                   month: "short",
                   year: "numeric",
                   timeZone: "UTC",
               }).formatRange(new Date(period.start), new Date(period.end))
-            : undefined;
+            : format.day(period?.start ?? defaultDay);
+    const customLabel =
+        period && matchingPreset === undefined ? rangeLabel : undefined;
     const key = period
         ? `${period.start}/${period.end}`
         : "latest_compared_day";
@@ -142,6 +156,18 @@ export function ComparisonPeriod({
         period: Period;
         problem?: Problem;
     }>();
+    useEffect(() => {
+        const group = controls.current;
+        if (!expanded || !group) return;
+        function escape(event: KeyboardEvent) {
+            if (event.key === "Escape") {
+                setDraft(undefined);
+                collapse();
+            }
+        }
+        group.addEventListener("keydown", escape);
+        return () => group.removeEventListener("keydown", escape);
+    }, [expanded]);
     const editing = draft?.key === key ? draft : undefined;
     const values = editing?.period ??
         period ?? { start: defaultDay, end: defaultDay };
@@ -149,6 +175,7 @@ export function ComparisonPeriod({
 
     function choose(next: Period | undefined, nextWhole?: boolean) {
         closeEditor();
+        if (expanded) collapse();
         if (
             next?.start !== period?.start ||
             next?.end !== period?.end ||
@@ -199,56 +226,85 @@ export function ComparisonPeriod({
     return (
         <div
             className="comparison-period"
+            role="group"
+            aria-label={t("filters")}
+            data-expanded={expanded}
+            ref={controls}
             data-applied-custom={
                 !editing && active === undefined ? "" : undefined
             }
         >
             <div className="comparison-filters">
-                <div className="comparison-range">
-                    <Select
-                        ref={picker}
-                        label={t("period")}
-                        value={
-                            editing
-                                ? "custom_range"
-                                : (active ?? "applied_custom")
-                        }
-                        onChange={(event) => choosePreset(event.target.value)}
-                    >
-                        <option value="latest_compared_day">
-                            {t("latest_compared_day")}
-                        </option>
-                        {presets.map((preset) => (
-                            <option key={preset.label} value={preset.label}>
-                                {preset.label === "daily_record"
-                                    ? t(preset.label, {
-                                          // Within one year the day needs no year.
-                                          date: format.shortDay(
-                                              preset.start,
-                                              preset.start,
-                                              "short",
-                                          ),
-                                      })
-                                    : t(
-                                          "text" in preset
-                                              ? preset.text
-                                              : preset.label,
-                                      )}
+                <button
+                    type="button"
+                    ref={disclosure}
+                    className="button secondary comparison-disclosure"
+                    aria-expanded={expanded}
+                    aria-controls={fieldsId + "-selectors"}
+                    onClick={() => setExpanded(!expanded)}
+                >
+                    <span>
+                        <span className="sr-only">
+                            {t(choice ? "filters" : "period")} ·{" "}
+                        </span>
+                        {rangeLabel}
+                        {choice && <> · {choice}</>}
+                    </span>
+                    <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+                </button>
+                <div
+                    id={fieldsId + "-selectors"}
+                    className="comparison-selectors"
+                >
+                    <div className="comparison-range">
+                        <Select
+                            ref={picker}
+                            label={t("period")}
+                            value={
+                                editing
+                                    ? "custom_range"
+                                    : (active ?? "applied_custom")
+                            }
+                            onChange={(event) =>
+                                choosePreset(event.target.value)
+                            }
+                        >
+                            <option value="latest_compared_day">
+                                {t("latest_compared_day")}
                             </option>
-                        ))}
-                        {customLabel && (
-                            <option value="applied_custom">
-                                {customLabel}
+                            {presets.map((preset) => (
+                                <option key={preset.label} value={preset.label}>
+                                    {preset.label === "daily_record"
+                                        ? t(preset.label, {
+                                              // Within one year the day needs no year.
+                                              date: format.shortDay(
+                                                  preset.start,
+                                                  preset.start,
+                                                  "short",
+                                              ),
+                                          })
+                                        : t(
+                                              "text" in preset
+                                                  ? preset.text
+                                                  : preset.label,
+                                          )}
+                                </option>
+                            ))}
+                            {customLabel && (
+                                <option value="applied_custom">
+                                    {customLabel}
+                                </option>
+                            )}
+                            <option value="custom_range">
+                                {t("custom_range")}
                             </option>
-                        )}
-                        <option value="custom_range">
-                            {t("custom_range")}
-                        </option>
-                    </Select>
+                        </Select>
+                    </div>
+                    {choiceControl}
                 </div>
                 {children}
             </div>
-            <div id={fieldsId} hidden={!editing}>
+            <div className="comparison-editor" id={fieldsId} hidden={!editing}>
                 {editing && (
                     <form
                         className="forecast-controls comparison-custom"

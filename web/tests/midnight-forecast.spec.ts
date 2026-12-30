@@ -143,7 +143,7 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
     ).toBeVisible();
 });
 
-test("a publication that reuses the chosen id at another time returns to Automatic", async ({
+test("a publication that reuses the chosen id at another time returns to the default", async ({
     page,
 }) => {
     const { day, times, dataLine } = await openDay(
@@ -191,7 +191,9 @@ test("a publication that reuses the chosen id at another time returns to Automat
     expect(polled.status()).toBe(200);
 
     await expect(times).toHaveValue("");
-    await expect(times.locator("option:checked")).toHaveText("Automatic");
+    await expect(times.locator("option:checked")).toHaveText(
+        "Last before 15:30",
+    );
     await expect(page).toHaveURL(/date=2026-11-14$/);
     await expect(dataLine).toHaveText(methodDataLine);
     expect((await automatic).status()).toBe(200);

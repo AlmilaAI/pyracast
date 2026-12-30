@@ -6,6 +6,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
+import { comparisonEvidence } from "./support/workspace";
 
 const dates = ["2026-12-01", "2026-12-02", "2026-12-03"];
 const hours = [8, 9, 10, 11];
@@ -17,6 +18,7 @@ function planDay(date: string, copied: boolean) {
         forecast_slot_at: `${date}T05:40:00Z`,
         plan_state: "paired" as const,
         compared_intervals: 4,
+        evidence: { ...comparisonEvidence(), gap_mwh: copied ? null : 4 },
         forecast_error_total_mwh: copied ? 8.04 : 4,
         forecast_error_average_mwh: copied ? 2.01 : 1,
         forecast_error_share: copied ? 0.201 : 0.1,
@@ -47,6 +49,7 @@ function range(ownDays: number) {
         compared_days: days.length,
         daylight_intervals: 12,
         compared_intervals: 12,
+        evidence: { ...comparisonEvidence(), gap_mwh: ownDays ? 3.92 : null },
         plan_state: "paired" as const,
         forecast_error_total_mwh: forecastTotal,
         forecast_error_average_mwh: forecastTotal / 12,
@@ -59,20 +62,20 @@ function range(ownDays: number) {
     };
 }
 
-for (const { language, plan, allDays, someDays } of [
+for (const { language, forecast, plan, allDays, someDays } of [
     {
         language: "en",
-        plan: "First KGÜP",
-        allDays: "KGÜP matches the rounded Pyracast forecast on 3 of 3 days.",
-        someDays: "KGÜP matches the rounded Pyracast forecast on 2 of 3 days.",
+        forecast: "KGÜP forecast",
+        plan: "KGÜP",
+        allDays: "KGÜP matches the rounded forecast on 3 of 3 days.",
+        someDays: "KGÜP matches the rounded forecast on 2 of 3 days.",
     },
     {
         language: "tr",
-        plan: "İlk KGÜP",
-        allDays:
-            "KGÜP, 3 günün 3 gününde yuvarlanmış Pyracast tahminiyle aynı.",
-        someDays:
-            "KGÜP, 3 günün 2 gününde yuvarlanmış Pyracast tahminiyle aynı.",
+        forecast: "KGÜP tahmini",
+        plan: "KGÜP",
+        allDays: "KGÜP, 3 günün 3 gününde yuvarlanmış tahminle aynı.",
+        someDays: "KGÜP, 3 günün 2 gününde yuvarlanmış tahminle aynı.",
     },
 ] as const)
     for (const width of [390, 1280])
@@ -91,10 +94,13 @@ for (const { language, plan, allDays, someDays } of [
 
             await page.goto(address);
             await expect(overview.getByRole("rowheader")).toHaveText([
-                "Pyracast",
-                plan,
+                `${forecast} Pyracast`,
+                `${plan} ${language === "tr" ? "Santral" : "Plant"}`,
             ]);
             await expect(marked).toHaveCount(0);
+            await expect(overview.locator(".comparison-verdict")).toHaveCount(
+                0,
+            );
             await expect(overview.getByText(allDays)).toBeVisible();
             await expect(
                 overview.locator(".comparison-error-card tbody td:last-child"),
@@ -108,10 +114,17 @@ for (const { language, plan, allDays, someDays } of [
             await page.goto(address);
             await expect(overview.getByText(someDays)).toBeVisible();
             await expect(
-                overview.getByRole("rowheader", { name: plan, exact: true }),
+                overview.getByRole("rowheader", {
+                    name: `${plan} ${language === "tr" ? "Santral" : "Plant"}`,
+                }),
             ).toBeVisible();
             await expect(marked).toHaveCount(1);
-            await expect(marked).toContainText("Pyracast");
+            await expect(marked).toContainText(forecast);
+            await expect(overview.locator(".comparison-verdict")).toHaveText(
+                language === "tr"
+                    ? "KGÜP tahmini 3,92 MWh daha yakın."
+                    : "KGÜP forecast is closer by 3.92 MWh.",
+            );
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),
             ).toBe(width);

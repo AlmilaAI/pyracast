@@ -144,12 +144,11 @@ test("an estimate with a missing interval shows the missing-data notice and no t
     await expect(panel.locator(".day-total")).toHaveCount(0);
 });
 
-test("an unsupported Best forecast address returns to the Automatic estimate", async ({
+test("an address of the former best forecast shows the default", async ({
     page,
 }) => {
     await mockRetrospectiveForecast(page, "en", "viewer");
     await page.goto(`${forecastPath}${retrospectiveDate}&forecast=best`);
-    await expect(page).toHaveURL((url) => !url.searchParams.has("forecast"));
     await expect(
         page.getByRole("heading", { name: labels.en.heading }),
     ).toBeVisible();

@@ -58,7 +58,7 @@ function quarterHour(
         actual_energy_mwh: actual,
         forecast_energy_mwh: forecast,
         planned_energy_mwh: null,
-        forecast_error_mwh: scored ? forecast - actual : null,
+        forecast_error_mwh: scored ? actual - forecast : null,
         plan_error_mwh: null,
         lower_error: null,
         provisional_production: false,
@@ -88,7 +88,7 @@ test("automatic past day requests performance once, shows comparison table and t
         performanceRequests.push(query);
         await comparisonGate;
         await route.fulfill({
-            json: singleDayComparison(methodDate),
+            json: answer("PerformanceOutput", singleDayComparison(methodDate)),
         });
     });
 
@@ -259,7 +259,7 @@ test("past day allows active confirmation from Forecast to supersede official KG
     await expect(page.locator(".day-totals")).toContainText("−1,000");
 });
 
-test("chosen time and best views keep the forecast table and total without requesting performance", async ({
+test("a chosen time keeps the forecast table and total without requesting performance", async ({
     page,
 }) => {
     await page.clock.setFixedTime(clockNow);
@@ -289,9 +289,7 @@ test("chosen time and best views keep the forecast table and total without reque
             selection: {
                 mode: query.get("forecast_id")
                     ? ("manual" as const)
-                    : query.get("selection_mode") === "best"
-                      ? ("best" as const)
-                      : ("auto" as const),
+                    : ("auto" as const),
                 rule: "latest" as const,
                 forecast_id: chosenId,
                 options,
@@ -307,7 +305,9 @@ test("chosen time and best views keep the forecast table and total without reque
     const performanceRequests: URLSearchParams[] = [];
     await page.route("**/plants/21/performance/**", (route) => {
         performanceRequests.push(new URL(route.request().url()).searchParams);
-        return route.fulfill({ json: singleDayComparison(methodDate) });
+        return route.fulfill({
+            json: answer("PerformanceOutput", singleDayComparison(methodDate)),
+        });
     });
 
     // 1. Chosen update id
@@ -318,15 +318,7 @@ test("chosen time and best views keep the forecast table and total without reque
     ).toHaveText("Tahmin");
     expect(performanceRequests).toHaveLength(0);
 
-    // 2. Best selection
-    await page.goto(`${forecastPath}?date=${methodDate}&forecast=best`);
-    await expect(page.locator(".day-total")).toContainText("12,000");
-    await expect(
-        page.getByRole("table").locator("tbody th").first(),
-    ).toHaveText("Tahmin");
-    expect(performanceRequests).toHaveLength(0);
-
-    // 3. Automatic
+    // 2. The default
     await page.goto(`${forecastPath}?date=${methodDate}`);
     await expect(page.locator(".day-totals")).toContainText("131,000");
     await expect(
@@ -350,7 +342,9 @@ test("failed comparison read keeps the forecast table and retries cleanly", asyn
                 json: errorBody("busy", "Karşılaştırma geçici olarak yok."),
             });
         }
-        return route.fulfill({ json: singleDayComparison(methodDate) });
+        return route.fulfill({
+            json: answer("PerformanceOutput", singleDayComparison(methodDate)),
+        });
     });
 
     await page.goto(`${forecastPath}?date=${methodDate}`);
@@ -395,9 +389,12 @@ test("yesterday's compared hours are read again with the forecast, and a failed 
                   json: errorBody("busy", "Sunucu meşgul."),
               })
             : route.fulfill({
-                  json: singleDayComparison(day, {
-                      hours: [comparisonHour(day, 10, forecast, 8)],
-                  }),
+                  json: answer(
+                      "PerformanceOutput",
+                      singleDayComparison(day, {
+                          hours: [comparisonHour(day, 10, forecast, 8)],
+                      }),
+                  ),
               });
     });
     await page.goto(`${forecastPath}?date=${methodDate}`);
@@ -512,7 +509,9 @@ test("past day offers a direct one-click link to Comparison preserving the selec
     await page.route("**/plants/21/performance/**", (route) => {
         const query = new URL(route.request().url()).searchParams;
         const start = query.get("start_date") ?? methodDate;
-        return route.fulfill({ json: singleDayComparison(start) });
+        return route.fulfill({
+            json: answer("PerformanceOutput", singleDayComparison(start)),
+        });
     });
 
     await page.setViewportSize({ width: 390, height: 844 });

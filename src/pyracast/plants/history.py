@@ -12,11 +12,10 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
-from pyracast.errors import UNEXPECTED, UNKNOWN_FORECAST, ConflictError, DomainError, ErrorCode
+from pyracast.errors import UNKNOWN_FORECAST, ConflictError, DomainError, ErrorCode
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import plant_display_units
-from pyracast.plants.forecast_selection import RequestedMode
 from pyracast.plants.forecasting import missing_forecast, require_resolution
 from pyracast.plants.incident_forecasts import KnownOutages
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
@@ -33,7 +32,6 @@ from pyracast.plants.method_outlook import (
     result_to_act_on,
 )
 from pyracast.plants.models import MethodIssueOrigin, MethodIssueStatus, Plant
-from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
@@ -158,7 +156,6 @@ def plant_outlook(
     target_date: date,
     resolution_minutes: int | None = None,
     forecast_id: int | None = None,
-    mode: RequestedMode = "auto",
     comparison: Callable[
         [Plant, date, date, datetime, Mapping[str, Any] | None],
         dict[str, object],
@@ -170,7 +167,6 @@ def plant_outlook(
     replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
     failed_replacements: FailedReplacements | None = None,
-    official_plan_read: OfficialPlanRead | None = None,
     refresh_state: Callable[[Plant, date, datetime], str] | None = None,
     other_figure: OtherFigureReader | None = None,
     return_hours_available: ReturnHoursAvailableReader | None = None,
@@ -204,8 +200,6 @@ def plant_outlook(
         requested = plant_forecast_interval(plant, resolution_minutes)
         if (target_date - today).days not in FORECAST_DAYS:
             raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
-        if mode == "best" and target_date >= today:
-            raise ValidationError({"selection_mode": [UNEXPECTED]})
         shown_through = last_shown_day(region, now)
         if shown_through is not None and target_date > shown_through:
             return _closed_day(plant, target_date, now, expected_stamp=expected_stamp)
@@ -216,12 +210,9 @@ def plant_outlook(
                 target_date,
                 target_date,
                 now=now,
-                mode=mode,
                 forecast_id=forecast_id,
-                official_plan_read=official_plan_read,
-                extra_pending_calls=lazy_pending,
                 replay=replay,
-                include_retrospective=mode == "auto" and forecast_id is None,
+                include_retrospective=forecast_id is None,
             )
             chosen = selections[target_date]
             known = chosen.known
@@ -373,7 +364,6 @@ def resolve_copied_figure_provenance(
     forecast_id: int,
     figure_stamp: str,
     copied_at: datetime,
-    official_plan_read: OfficialPlanRead | None,
     replay: OutageReplay | None,
 ) -> CopiedProvenance:
     with stored_data("plant", plant.pk, target_date, "filed_plan"):
@@ -384,7 +374,6 @@ def resolve_copied_figure_provenance(
                 target_date,
                 now=copied_at,
                 forecast_id=forecast_id,
-                official_plan_read=official_plan_read,
                 replay=replay,
             )[target_date]
         except ValidationError:

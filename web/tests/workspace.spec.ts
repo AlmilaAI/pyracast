@@ -938,7 +938,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "Error / production",
+            name: "Error / output",
             exact: true,
         }),
     ).toBeVisible();

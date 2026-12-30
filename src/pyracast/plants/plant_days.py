@@ -14,7 +14,7 @@ from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import DisplayUnits, DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecast_selection import ForecastSelection, SelectionRule
 from pyracast.plants.forecasting import require_resolution, stored_figure
-from pyracast.plants.history import PendingCallsReader, day_outlook
+from pyracast.plants.history import day_outlook
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
@@ -27,7 +27,6 @@ from pyracast.plants.method_outlook import (
     result_to_act_on,
 )
 from pyracast.plants.models import MethodIssueOrigin, Plant
-from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
     NativeProduction,
     NativeProductionDay,
@@ -141,8 +140,6 @@ def plant_days(
     day_outages: DayOutagesReader | None = None,
     other_figure: OtherFigureReader | None = None,
     replay: OutageReplay | None = None,
-    pending_calls: PendingCallsReader | None = None,
-    official_plan_read: OfficialPlanRead | None = None,
 ) -> PlantDays:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -163,23 +160,13 @@ def plant_days(
         if (shown_through := last_shown_day(region, now)) is not None:
             last = min(last, shown_through)
         production, native_by_day = _production_days(plant, today, now)
-        days_range = tuple(
-            first + timedelta(days=offset) for offset in range((last - first).days + 1)
-        )
         with stored_data("plant", plant.pk, today, "days"):
-            lazy_pending = (
-                (lambda: pending_calls(plant, now, target_dates=days_range))
-                if pending_calls is not None and plant.forecast_updates_dirty_since is not None
-                else ()
-            )
             selections = chosen_days(
                 plant,
                 first,
                 last,
                 now=now,
                 preloaded_production=native_by_day,
-                official_plan_read=official_plan_read,
-                extra_pending_calls=lazy_pending,
                 replay=replay,
                 include_retrospective=True,
             )

@@ -126,7 +126,7 @@ function ApprovalLanding({
             query: {
                 start_date: undefined,
                 end_date: undefined,
-                forecast_time: undefined,
+                gate: undefined,
             },
         },
         { cacheKey: [forecastInterval] },

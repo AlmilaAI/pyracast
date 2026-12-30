@@ -27,7 +27,9 @@ PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 MAX_CELL_CHARS = 32_767
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 LOCALE_TAG = re.compile(r"\[\$-")
+SIGNED_NUMBER_FORMAT = re.compile(r"^\+(#,##0(?:\.0{1,5})?);-\1;\1$")
 ALLOWED_CUSTOM_FORMATS = (
+    SIGNED_NUMBER_FORMAT,
     re.compile(r"^(@|General|dd mmm yyyy)$"),
     re.compile(r'^(?:dd mmm yyyy )?hh:mm(?:" \(UTC[+-]\d\d:\d\d\)")?$'),
     re.compile(r"^#,##0(?:\.0{1,5})?$"),
@@ -293,6 +295,9 @@ def _shown_width(
             if "UTC" in fmt:
                 needed += 12  # " (UTC+03:00)"
             return float(min(needed, MAX_WIDTH))
+        signed = SIGNED_NUMBER_FORMAT.fullmatch(fmt)
+        if signed:
+            fmt = signed.group(1)
         if (match := NUMBER_FORMAT_RE.fullmatch(fmt)) is not None:
             try:
                 value = float(raw_value)
@@ -301,7 +306,11 @@ def _shown_width(
             if not math.isfinite(value):
                 return 0.0
             decimals = len(match.group(1)) if match.group(1) else 0
-            return float(min(len(f"{value:,.{decimals}f}"), MAX_WIDTH))
+            return float(
+                min(
+                    len(f"{value:,.{decimals}f}") + int(signed is not None and value > 0), MAX_WIDTH
+                )
+            )
         return float(min(len(raw_value.strip()), MAX_WIDTH))
     if wrapped:
         longest = max(

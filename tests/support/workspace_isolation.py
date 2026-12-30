@@ -2315,7 +2315,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **{
         (route, "GET", pointer): TIME
         for route in REPORTS
-        for pointer in ("query:start_date", "query:end_date", "query:forecast_time")
+        for pointer in ("query:start_date", "query:end_date")
     },
     (PLANT + "filed-plan/", "GET", "query:date"): TIME,
     **_noted(
