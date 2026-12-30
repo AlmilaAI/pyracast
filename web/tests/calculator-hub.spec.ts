@@ -343,8 +343,9 @@ test("hub figures match the default figures shown on each linked calculator page
     await expect(page.locator("#hesapla")).toContainText("1.884");
     expect(hubImbalance).toBe("1.884 TL");
 
-    // Outage default matches hub (10 MW, 10:05, aggregator -> first open sale hour and deadline)
+    // Outage sample matches hub (10 MW, 10:05, aggregator -> first open sale hour and deadline)
     await page.goto(outagePath);
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
     await expect(page.getByLabel("Kayıp güç")).toHaveValue("10");
     await expect(page.getByLabel("Başladı")).toHaveValue("10:05");
     await expect(

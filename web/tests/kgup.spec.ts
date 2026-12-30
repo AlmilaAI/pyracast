@@ -243,7 +243,7 @@ test("a chosen hour keeps the clock, a tried time is named as an example", async
         "KGÜP nedir, saat kaça kadar bildirilir? | Pyracast",
     );
     const form = instrument(page);
-    await expect(form).toContainText("Günün ilk açık güneşli saati:");
+    await expect(form).toContainText("Günün ilk açık saati:");
     await expect(hours(page)).toHaveValue("13");
     await hours(page).press("ArrowRight");
     await expect(answer(page)).toContainText(
@@ -324,7 +324,7 @@ test("an instruction locks the plan of the chosen hour alone", async ({
     await expect(answer(page)).toContainText("17:00–18:00");
     await expect(order).toHaveAttribute("aria-pressed", "false");
     await hours(page).press("Home");
-    await expect(answer(page)).toContainText("07:00–08:00");
+    await expect(answer(page)).toContainText("08:00–09:00");
     await expect(order).toBeDisabled();
 });
 
@@ -638,4 +638,55 @@ test("KGÜP counts no bilateral notice down and sends an aggregated plant to its
     await expect(page.locator("main")).toContainText(
         "dâhilî bilgiyi derhâl toplayıcınıza bildirin",
     );
+});
+
+test("KGÜP uses named Konya seasonal daylight without promising sunshine after winter sunset", async ({
+    page,
+}) => {
+    // Winter: 30 Dec 2026 15:53 TRT (Konya sunrise ~08:03, sunset ~17:38)
+    await page.clock.install({ time: new Date("2026-12-30T12:53:00Z") });
+    await page.goto(path);
+    const form = instrument(page);
+    await expect(form).toContainText("Günün ilk açık saati:");
+    await expect(form).not.toContainText("güneşli saati");
+    await expect(form).toContainText("Konya");
+    const cols = await form.locator("ol li b").allTextContents();
+    expect(cols[0]).toBe("08");
+    expect(cols.at(-1)).toBe("17");
+    const heights = await form.locator("ol li").evaluateAll((els) =>
+        els.map((el) => ({
+            hour: el.querySelector("b")?.textContent?.trim(),
+            tall: Number(getComputedStyle(el).getPropertyValue("--tall")),
+        })),
+    );
+    const h12 = heights.find((h) => h.hour === "12")!.tall;
+    const h17 = heights.find((h) => h.hour === "17")!.tall;
+    expect(h17).toBeLessThan(h12 * 0.45);
+
+    // After winter sunset (17:45 TRT) and year turn (31 Dec 17:45 -> rolls to 1 Jan 2027 08:00–09:00)
+    await page.clock.setFixedTime(new Date("2026-12-31T14:45:00Z"));
+    await page.goto(path);
+    await expect(form).toContainText("Yarının ilk açık saati:");
+    await expect(form).toContainText("1 Ocak 2027 · Konya");
+    await expect(answer(page)).toContainText("08:00–09:00");
+    // Sun is hidden outside rise/set
+    await expect(form.locator('[data-seen="false"]').first()).toBeAttached();
+
+    // Summer: 21 June 2027 10:00 TRT (Konya sunrise ~05:24, sunset ~20:15 -> 16 daylight hours 05..20)
+    await page.clock.setFixedTime(new Date("2027-06-21T07:00:00Z"));
+    await page.goto(path);
+    await expect(form).toContainText("21 Haziran 2027 · Konya");
+    const summerCols = await form.locator("ol li b").allTextContents();
+    expect(summerCols[0]).toBe("05");
+    expect(summerCols.at(-1)).toBe("20");
+    expect(summerCols.length).toBe(16);
+    const summerHeights = await form.locator("ol li").evaluateAll((els) =>
+        els.map((el) => ({
+            hour: el.querySelector("b")?.textContent?.trim(),
+            tall: Number(getComputedStyle(el).getPropertyValue("--tall")),
+        })),
+    );
+    const s12 = summerHeights.find((h) => h.hour === "12")!.tall;
+    const s20 = summerHeights.find((h) => h.hour === "20")!.tall;
+    expect(s20).toBeLessThan(s12 * 0.35);
 });

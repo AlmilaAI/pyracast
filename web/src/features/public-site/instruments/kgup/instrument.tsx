@@ -15,6 +15,7 @@ import { clock, hourSpan } from "../gates";
 import kit from "../instrument.module.css";
 import { marketHours } from "../market-days";
 import { StepRows } from "../step-rows";
+import { konyaDaylight } from "./daylight";
 import { Doors } from "./doors";
 import { datedGates } from "./model";
 import { Stage } from "./stage";
@@ -75,7 +76,7 @@ function Cost({ rules }: { rules: MarketRuleBook }) {
 
 export default function Instrument({ day, ruleData }: InstrumentProps) {
     const { rules } = ruleData;
-    const gates = datedGates(rules, day);
+    const gates = datedGates(rules, day, konyaDaylight);
     if (!gates.length) return null;
     return (
         <Stage served={Math.floor(new Date().getTime() / 60_000)} gates={gates}>

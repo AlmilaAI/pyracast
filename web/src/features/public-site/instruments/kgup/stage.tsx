@@ -162,7 +162,7 @@ function Answer({ view, resume }: { view: View; resume: () => void }) {
                 ) : (
                     <span>
                         {automatic
-                            ? `${tomorrow ? "Yarının ilk" : "Günün ilk"} açık güneşli saati:`
+                            ? `${tomorrow ? "Yarının ilk" : "Günün ilk"} açık saati:`
                             : tomorrow && "Yarın"}
                     </span>
                 )}

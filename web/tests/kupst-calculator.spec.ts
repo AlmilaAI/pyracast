@@ -65,8 +65,9 @@ test("the cloud decides which hours cost and nothing is charged when it keeps to
     await expect(result(page)).toHaveText(/^192,00\sTL$/);
     await expect(caption(page)).toHaveText(/^Günün toplamı 253,94\sTL$/);
     await expect(assumptions(page)).toContainText(
-        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
+        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES/,
     );
+    await expect(assumptions(page)).not.toContainText("satış = plan");
     await expect(column(page, "12")).toHaveAttribute("aria-pressed", "true");
     await expect(form).toContainText("bulut geldi");
 
@@ -834,7 +835,7 @@ test("a KÜPST handoff states its assumption and keeps sale and plan independent
     await expect(
         form.getByText("Sizin hesabınız", { exact: true }),
     ).toBeVisible();
-    await expect(form).toContainText("satış = plan");
+    await expect(form).not.toContainText("satış = plan");
     await form.getByRole("link", { name: /Bu saatin dengesizliğini/ }).click();
     const next = page.getByRole("form", {
         name: "Bir saatin dengesizlik hesabı",
@@ -1124,8 +1125,9 @@ test("assumptions bar wraps within two lines at 390 and Kim öder follows plant 
     const bar = assumptions(page);
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(
-        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
+        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES/,
     );
+    await expect(bar).not.toContainText("satış = plan");
     const lineCount = await bar.evaluate((el) => {
         const lh = parseFloat(getComputedStyle(el).lineHeight);
         const pb =
@@ -1207,6 +1209,14 @@ test("another plant is the reader's own case and a pasted day names no single pr
     );
     await expect(assumptions(page)).toContainText("saatlik fiyatlarınız");
     await expect(assumptions(page)).not.toContainText("PTF");
+});
+
+test("KÜPST assumption line omits saleEqualsPlan while keeping lower comparison and 192 TL figure", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await expect(result(page)).toHaveText(/^192,00\sTL$/);
+    await expect(assumptions(page)).not.toContainText("satış = plan");
 });
 
 test("a plan that cannot be read shows no price or share under another day", async ({

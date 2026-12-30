@@ -12,7 +12,7 @@
     "how": "How it works",
     "title": "Your solar plant’s output tomorrow,",
     "accent": "hour by hour.",
-    "intro": "Hourly or 15-minute forecasts for your bid and schedule.",
+    "intro": "Hourly forecasts for your bid and KGÜP (production plan). Updated throughout the day.",
     "comparison": "Check our forecast against your plant’s history.",
     "basis": "We reconstruct past forecasts using the weather forecast issued the day before. You can see the days we got wrong, too.",
     "process": "From bid to review in Türkiye",
@@ -44,6 +44,22 @@
         [
             "Unlicensed in Türkiye",
             "Upload hourly output in Excel or CSV: at least the last three weeks for the first forecast, three months or more to compare past days."
+        ]
+    ],
+    "deliveryTitle": "How forecasts arrive",
+    "delivery": [
+        ["Horizon", "Today, tomorrow and the day after, when ready."],
+        [
+            "Updates",
+            "Refreshes through the day as new weather and recorded outages arrive."
+        ],
+        [
+            "Delivery",
+            "Hourly table on screen with Excel download for the selected day. Email at the time you choose: tomorrow first and today when included, with Excel attached when tomorrow has figures."
+        ],
+        [
+            "Recipients",
+            "Workspace members and any addresses you add, including people without accounts."
         ]
     ],
     "portfolioContact": "Aggregator or portfolio",

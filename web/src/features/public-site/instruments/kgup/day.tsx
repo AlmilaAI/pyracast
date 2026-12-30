@@ -20,15 +20,31 @@ export function Day({
     view: View;
     pick: (hour: number) => void;
 }) {
-    const { sunny, hours, hour, at, day, tomorrow } = view;
+    const { sunny, hours, hour, at, day, tomorrow, daylight } = view;
     const first = sunny[0]!;
     const last = sunny.at(-1)!;
     const count = sunny.length;
     const crowded = count > 13;
     const place = linearScale([first * 60, last * 60 + 60], [0, 100]);
-    const height = (x: number) => Math.sin((Math.PI * x) / 100);
+    const fallbackHeight = (pct: number) => Math.sin((Math.PI * pct) / 100);
     const now = Number(place(at).toFixed(2));
-    const seen = now > 0 && now < 100;
+    const presentSeen = now > 0 && now < 100;
+    const sunSeen = daylight
+        ? at >= daylight.rise && at <= daylight.set
+        : presentSeen;
+    const sunUp = daylight
+        ? Math.sin(
+              Math.PI *
+                  Math.min(
+                      1,
+                      Math.max(
+                          0,
+                          (at - daylight.rise) /
+                              Math.max(1, daylight.set - daylight.rise),
+                      ),
+                  ),
+          )
+        : fallbackHeight(Math.min(100, Math.max(0, now)));
     const x = Math.min(100, Math.max(0, now));
     const lit = sunny.includes(hour);
     const lean =
@@ -45,24 +61,33 @@ export function Day({
                     </svg>
                     <i
                         className={`${styles.sun} ${kit.walk}`}
-                        style={vars({ "--up": Number(height(x).toFixed(3)) })}
-                        data-seen={seen}
+                        style={vars({ "--up": Number(sunUp.toFixed(3)) })}
+                        data-seen={sunSeen}
                     />
                 </div>
                 <b className={styles.date} aria-hidden="true">
                     {tomorrow ? "Yarın" : "Bugün"}, {formatDay("tr", day)}
+                    {daylight ? ` · ${daylight.place}` : ""}
                 </b>
                 <ol className={styles.columns} aria-hidden="true">
-                    {hours.map(({ id, sale, plan }) => (
+                    {hours.map(({ id, sale, plan, weight }) => (
                         <li
                             key={id}
                             data-active={id === hour}
                             style={vars({
-                                "--tall": Math.round(
-                                    100 *
-                                        (0.16 +
-                                            0.84 * height(place(id * 60 + 30))),
-                                ),
+                                "--tall":
+                                    weight !== undefined
+                                        ? weight
+                                        : Math.round(
+                                              100 *
+                                                  (0.16 +
+                                                      0.84 *
+                                                          fallbackHeight(
+                                                              place(
+                                                                  id * 60 + 30,
+                                                              ),
+                                                          )),
+                                          ),
                                 "--shut": sale ? 0 : plan ? 50 : 100,
                             })}
                         >
@@ -81,7 +106,7 @@ export function Day({
                 </ol>
                 <i
                     className={`${styles.present} ${kit.walk}`}
-                    data-seen={seen}
+                    data-seen={presentSeen}
                     aria-hidden="true"
                 />
                 <DragRange

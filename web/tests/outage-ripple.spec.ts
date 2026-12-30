@@ -187,9 +187,9 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     expect(fromYesterday.saleLine).toBe(
         "Satışı düzeltilebilen ilk saat 07:00–08:00, son 06:00.",
     );
-    // DBP not in force on 30 Dec 2026
+    // DBP not in force on 30 Dec 2026 -> leads with 10 MW installed-capacity rule
     expect(fromYesterday.headline).toBe(
-        "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
+        "Kurulu gücünüz 10 MW veya üzerindeyse arızayı hemen bildirin.",
     );
     expect(fromYesterday.dbpLine).toBe(
         "EPİAŞ Dâhilî Bilgi Platformu'nda (DBP) 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer. Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.",
@@ -205,7 +205,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     );
     expect(fromYesterday.messageText).not.toContain("DBP");
 
-    // Start yesterday 31 Dec 2026 23:40 asked on 1 Jan 2027 00:30 -> still not in force on start day!
+    // Start yesterday 31 Dec 2026 23:40 asked on 1 Jan 2027 00:30 -> still not in force on start day; no backdated deadline!
     const acrossNewYear = evaluateOutage(
         {
             seller: "own",
@@ -219,8 +219,9 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     );
     expect(acrossNewYear.startDay).toBe("2026-12-31");
     expect(acrossNewYear.headline).toBe(
-        "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
+        "Kurulu gücünüz 10 MW veya üzerindeyse arızayı hemen bildirin.",
     );
+    expect(acrossNewYear.dbpLine).toContain("geriye dönük süre doğmaz");
     expect(acrossNewYear.messageText).not.toContain("DBP");
 
     // Start yesterday 1 Jan 2027 23:40 asked on 2 Jan 2027 00:30 -> DBP in force, deadline 00:40 on shown day (not passed yet)
@@ -256,7 +257,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         "Dâhilî Bilgi Platformu'na (DBP) hemen girin.",
     );
     expect(jan2Passed.dbpLine).toBe(
-        "Son saat 00:40 geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.",
+        "Son saat 00:40 geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden; değişiklikleri gecikmeden güncelleyin. Gece ve tatilde de geçerli.",
     );
     expect(jan2Passed.messageText).toContain(
         "DBP girişi: son saat 2 Ocak 2027 00:40 geçti",
@@ -324,16 +325,16 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         },
         rules2027,
     );
-    expect(ownSubOpen.headline).toBe(
-        "Dâhilî Bilgi Platformu (DBP) eşiğinin altında.",
-    );
+    expect(ownSubOpen.headline).toBe("DBP gerekip gerekmediğini kontrol edin.");
     expect(ownSubOpen.dbpLine).toBe(
-        "Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; son 11:05.",
+        "Tesis kaybı 30 MW eşiğinin altında. Portföy kaybı 50 MW'a ulaşıyorsa, olay fiyatı önemli ölçüde etkileyebilecek dâhilî bilgiyse veya santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa açıklayın; son 11:05.",
     );
-    expect(ownSubOpen.notes).toEqual([
-        "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
-        "İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin.",
-    ]);
+    expect(ownSubOpen.notes).toContain(
+        "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın; eksik üretim için elektrik almak da buna dâhil.",
+    );
+    expect(ownSubOpen.notes).toContain(
+        "İletime bağlıysanız zorunlu kaybı tahmini süresiyle TEİAŞ'a bildirin; dengeleme birimiyseniz önce MYTM ile görüşüp PYS'ye girin.",
+    );
 
     const ownSubPassed = evaluateOutage(
         {
@@ -346,8 +347,28 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         rules2027,
     );
     expect(ownSubPassed.dbpLine).toBe(
-        "Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; son saat 11:05 geçti.",
+        "Tesis kaybı 30 MW eşiğinin altında. Portföy kaybı 50 MW'a ulaşıyorsa, olay fiyatı önemli ölçüde etkileyebilecek dâhilî bilgiyse veya santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa açıklayın; son saat 11:05 geçti.",
     );
+
+    // Incumbent supplier (unlicensed) suppresses market gates, DBP and tomorrow trading
+    const supplierEval = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            seller: "supplier",
+            lostMw: 5,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(supplierEval.headline).toBe("Görevli tedarik şirketinize bildirin.");
+    expect(supplierEval.saleLine).toBeNull();
+    expect(supplierEval.tomorrowLine).toBeNull();
+    expect(supplierEval.assumptionLine).toBeNull();
+    expect(supplierEval.shareTitle).toBe(
+        "Arıza bildirimi — görevli tedarik şirketi",
+    );
+    expect(supplierEval.messageText).not.toMatch(/DBP|GİP|KGÜP|Satış/);
+    expect(supplierEval.messageText).toContain("Kayıp güç: 5 MW");
 
     // Start today 23:40, return 09:00 tomorrow -> tomorrow sun only, no today sun
     const tonightToTomorrow = evaluateOutage(
@@ -634,17 +655,17 @@ test("outage route has valid redirects, sitemap, metadata, copy, and SSR parity 
         await expect(page.locator("#yanit")).toContainText(
             "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
         );
-        await expect(page.locator("#yanit")).toContainText(
-            "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Sizin hesabınız",
         );
 
-        // Rules bullets: TEİAŞ for all, unlicensed plant bullet, YEK-G bullet
+        // Rules bullets: TEİAŞ for all, unlicensed plant bullet (with aggregator/OSB/transmission exceptions), YEK-G bullet
         const rulesSection = page.locator("#dbp-ve-kapilar");
         await expect(rulesSection).toContainText(
             "Santral iletime bağlıysa, satışı kim yaparsa yapsın, zorunlu kaybı TEİAŞ'a da bildirin.",
         );
         await expect(rulesSection).toContainText(
-            "Lisanssız santral: İlk on yılda satışı görevli tedarik şirketi yapar; arızayı ona bildirin. İletime bağlıysanız yarının üretim planını (KGÜP) ve kullanılabilir gücünü (EAK) siz verirsiniz.",
+            "Lisanssız santral: Dağıtıma bağlıysanız ilk on yılda satışı görevli tedarik şirketi yapar ve KGÜP/EAK'yi toplu bildirir; arızayı ona iletin. On yıl sonrası uygun tesisler toplayıcıyla çalışabilir (OSB mülkiyetindeki lisanssız tesisler hariç). İletime bağlıysanız zorunlu kaybı TEİAŞ'a bildirir, üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
         );
         await expect(rulesSection).toContainText(
             "Yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaki tesiste MW eşiği aranmaz.",
@@ -652,8 +673,8 @@ test("outage route has valid redirects, sitemap, metadata, copy, and SSR parity 
 
         // Accessible table exists in SSR without JS
         const table = page.locator("#ariza-etkisi table");
-        await expect(table).toContainText("12:00–13:00");
-        await expect(table).toContainText("11:00");
+        await expect(table).toBeAttached();
+        await expect(table).toContainText("Saat");
 
         // Related KGÜP description
         await expect(
@@ -706,13 +727,23 @@ test("interactive desktop flow: inputs, seller choice, validation, drag handles,
     const returnInput = page.getByLabel("Dönecek");
     const headline = page.getByRole("status", { name: "Bildirim kararı" });
 
-    // Initial default state: Örnek
-    await expect(page.locator("#ariza-etkisi")).toContainText("Örnek");
+    // Initial default state: live Istanbul minute (10:10 -> 14:10) with inline Örnek button
+    await expect(page.locator("#ariza-etkisi")).toContainText(
+        "Sizin hesabınız · 10:10 itibarıyla",
+    );
+    await expect(startInput).toHaveValue("10:10");
+    await expect(returnInput).toHaveValue("14:10");
     await expect(headline).toHaveText("Toplayıcınıza hemen bildirin.");
     const messageDetails = page.locator("#ariza-etkisi details");
     await expect(messageDetails).toHaveAttribute("open", "");
-    await expect(messageDetails.locator("pre")).toContainText("ÖRNEK");
+    await expect(messageDetails.locator("pre")).not.toContainText("ÖRNEK");
     await expect(messageDetails.locator("button")).toHaveCount(0);
+
+    // Clicking Örnek loads 10:05–14:05 sample and stays labelled
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await expect(startInput).toHaveValue("10:05");
+    await expect(returnInput).toHaveValue("14:05");
+    await expect(messageDetails.locator("pre")).toContainText("ÖRNEK");
 
     const copyButton = page
         .locator("#yanit")
@@ -781,7 +812,7 @@ test("interactive desktop flow: inputs, seller choice, validation, drag handles,
     await expect(headline).toHaveText(
         "Dâhilî Bilgi Platformu'na (DBP) girin, son 11:05.",
     );
-    await expect(page.locator("#yanit")).toContainText("TEİAŞ'a da bildirin");
+    await expect(page.locator("#yanit")).toContainText("TEİAŞ'a bildirin");
     await expect(messageDetails.locator("pre")).toContainText("Arıza bilgisi");
     await expect(messageDetails.locator("pre")).toContainText(
         "DBP girişi: son 11:05; satış açıklamadan sonra düzeltilir",
@@ -865,13 +896,26 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(outageRipplePath);
 
-        // Example stays asked at 10:05 until the first edit
+        // Load Örnek (10:05–14:05): asked at 10:05 until edited
+        await page.getByRole("button", { name: "Örnek", exact: true }).click();
         await expect(page.locator("#yanit")).toContainText(
             "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
         );
 
-        // Enter reader's own case (keeping 10 MW, 10:05–14:05, aggregator)
+        // Switching seller while in Örnek keeps sample labelled
+        await page.getByRole("button", { name: "Kendimiz" }).click();
+        await expect(page.locator("#ariza-etkisi details pre")).toContainText(
+            "ÖRNEK",
+        );
         await page.getByRole("button", { name: "Toplayıcı" }).click();
+        await expect(page.locator("#ariza-etkisi details pre")).toContainText(
+            "ÖRNEK",
+        );
+
+        // Editing MW switches to reader's own case at 11:20 (keeping 10:05–14:05)
+        const mw = page.getByLabel("Kayıp güç");
+        await mw.fill("");
+        await mw.fill("10");
 
         await expect(page.locator("#ariza-etkisi")).toContainText(
             "Sizin hesabınız · 11:20 itibarıyla",
@@ -936,6 +980,7 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
         const daySelect = page.getByLabel("Başlangıç günü");
         const start = page.getByLabel("Başladı");
         const message = page.locator("#ariza-etkisi details pre");
+        await page.getByRole("button", { name: "Örnek", exact: true }).click();
         await start.fill("23:50");
         await expect(daySelect).toHaveValue("2026-12-30");
         await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:50");
@@ -1204,6 +1249,7 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(outageRipplePath);
 
+        await page.getByRole("button", { name: "Örnek", exact: true }).click();
         await page.getByLabel("Kayıp güç").fill("35");
         await page.getByRole("button", { name: "Kendimiz" }).click();
 
@@ -1405,4 +1451,90 @@ test.describe("phone 390x844 and 320px ergonomics, delayed share race guard, and
             ),
         ).toBe(true);
     });
+});
+
+test("outage tool opens on live Istanbul clock, supports incumbent supplier, pre-2027 self-seller lead, and sample reset", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-30T12:53:00Z") }); // 15:53 TRT
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(outageRipplePath);
+
+    // Opens on actual Istanbul minute (15:53 -> 19:53), not stale 10:05 Örnek
+    await expect(page.getByLabel("Başladı")).toHaveValue("15:53");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("19:53");
+    await expect(page.locator("#yanit")).toContainText(
+        "Satışı düzeltilebilen ilk saat 17:00–18:00, son 16:00.",
+    );
+
+    // Send/copy button stays within 844 px at 390 px in daytime case
+    const copyBtn = page.getByRole("button", {
+        name: /Mesajı (kopyala|gönder)/,
+    });
+    const btnBox = (await copyBtn.boundingBox())!;
+    expect(btnBox.y + btnBox.height).toBeLessThanOrEqual(844);
+
+    // Minute tick closes 17:00 sale gate at 16:00 while pinning start/return 15:53->19:53
+    await page.clock.fastForward("00:07:00"); // 16:00 TRT
+    await expect(page.getByLabel("Başladı")).toHaveValue("15:53");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("19:53");
+    await expect(page.locator("#yanit")).toContainText(
+        "Bugün satışı düzeltilebilecek saat kalmadı.",
+    );
+
+    // Pre-2027 Kendimiz leads with installed-capacity 10 MW rule, not future DBP
+    await page.getByRole("button", { name: "Kendimiz" }).click();
+    await expect(
+        page.getByRole("status", { name: "Bildirim kararı" }),
+    ).toHaveText(
+        "Kurulu gücünüz 10 MW veya üzerindeyse arızayı hemen bildirin.",
+    );
+
+    // Third seller: incumbent supplier suppresses market gates, DBP and imbalance cost link
+    await page
+        .getByRole("button", { name: "Görevli tedarik şirketi (lisanssız)" })
+        .click();
+    await expect(page.locator("#yanit")).not.toContainText("GİP");
+    await expect(page.locator("#yanit")).not.toContainText("DBP");
+    await expect(
+        page.locator('#ariza-etkisi a[href*="/enerji-dengesizligi/"]'),
+    ).toHaveCount(0);
+    await expect(page.locator("#ariza-etkisi table")).not.toContainText("GİP");
+
+    // Inline Örnek loads 10:05-14:05 on request, clears stale errors, and stays labelled across sellers
+    await page.getByLabel("Kayıp güç").fill("0");
+    await expect(page.getByLabel("Kayıp güç")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+    );
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await expect(page.getByLabel("Kayıp güç")).toHaveAttribute(
+        "aria-invalid",
+        "false",
+    );
+    await expect(page.getByLabel("Başladı")).toHaveValue("10:05");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("14:05");
+    await expect(page.locator("#ariza-etkisi pre")).toContainText("ÖRNEK");
+
+    // Şimdi resets both clocks back to current 16:00 -> 20:00
+    await page.getByRole("button", { name: "Şimdi" }).click();
+    await expect(page.getByLabel("Başladı")).toHaveValue("16:00");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("20:00");
+    await expect(page.locator("#ariza-etkisi pre")).not.toContainText("ÖRNEK");
+
+    // Dec 31 23:58 -> Jan 1 03:58: midnight rollover & no backdated DBP deadline
+    await page.clock.setSystemTime(new Date("2026-12-31T20:58:00Z")); // 23:58 TRT
+    await page.reload();
+    await expect(page.getByLabel("Başladı")).toHaveValue("23:58");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("03:58");
+    await expect(page.locator("#ariza-etkisi")).toContainText("yarın");
+    await page.getByRole("button", { name: "Kendimiz" }).click();
+    await expect(
+        page.getByRole("status", { name: "Bildirim kararı" }),
+    ).toHaveText(
+        "Kurulu gücünüz 10 MW veya üzerindeyse arızayı hemen bildirin.",
+    );
+    await expect(page.locator("#yanit")).toContainText(
+        "geriye dönük süre doğmaz",
+    );
 });

@@ -1453,3 +1453,72 @@ test("home requirements section links aggregators and portfolios to the same-lan
         await expect(page).toHaveURL(target);
     }
 });
+
+test("contact copy button copies contactEmail and keeps selectable text on failure; Künye/Imprint holds practices", async ({
+    page,
+}) => {
+    for (const [route, heading, copyBtnName, copiedText, failedText] of [
+        [
+            "/tr/iletisim/",
+            "Künye",
+            "E-postayı kopyala",
+            "Kopyalandı.",
+            "Kopyalanamadı. Adresi seçip kopyalayın.",
+        ],
+        [
+            "/contact/",
+            "Imprint",
+            "Copy email",
+            "Copied.",
+            "Could not copy. Select and copy the address.",
+        ],
+    ] as const) {
+        await page.addInitScript(() => {
+            let copied = "";
+            Object.defineProperty(navigator, "clipboard", {
+                configurable: true,
+                value: {
+                    writeText: (text: string) => {
+                        copied = text;
+                        return Promise.resolve();
+                    },
+                    readCopied: () => copied,
+                },
+            });
+        });
+        await page.goto(route);
+        await expect(page.locator("#operator h2")).toHaveText(heading);
+        const btn = page.getByRole("button", {
+            name: copyBtnName,
+            exact: true,
+        });
+        await expect(btn).toBeVisible();
+        await btn.click();
+        await expect(page.locator('[data-copy-state="copied"]')).toHaveText(
+            copiedText,
+        );
+        const payload = await page.evaluate(() =>
+            (
+                navigator.clipboard as unknown as { readCopied: () => string }
+            ).readCopied(),
+        );
+        expect(payload).toBe("info@pyracast.app");
+
+        // Failure keeps selectable text
+        await page.evaluate(() => {
+            Object.defineProperty(navigator, "clipboard", {
+                configurable: true,
+                value: {
+                    writeText: () => Promise.reject(new Error("denied")),
+                },
+            });
+        });
+        await btn.click();
+        await expect(page.locator('[data-copy-state="failed"]')).toHaveText(
+            failedText,
+        );
+        await expect(
+            page.locator('main input[readonly][value="info@pyracast.app"]'),
+        ).toBeVisible();
+    }
+});
