@@ -3,6 +3,7 @@ import path from "node:path";
 import { test, expect } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
+import dataSources from "../src/features/public-site/data-sources.json";
 import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
@@ -34,6 +35,18 @@ import enCore from "../messages/en/core.json";
 import trCore from "../messages/tr/core.json";
 
 const pages = [
+    {
+        path: "/data-sources/",
+        language: "en",
+        alternate: "/tr/veri-kaynaklari/",
+        title: "Data sources",
+    },
+    {
+        path: "/tr/veri-kaynaklari/",
+        language: "tr",
+        alternate: "/data-sources/",
+        title: "Veri kaynakları",
+    },
     {
         path: "/",
         language: "en",
@@ -140,8 +153,11 @@ for (const entry of pages) {
             await expect(page.locator("h1")).toHaveCount(1);
             await expect(page.locator("h1")).toBeVisible();
             const html = await response!.text();
-            expect(html).not.toMatch(/solcast|open[\s-]?meteo/i);
+            const sourcesPage = /data-sources|veri-kaynaklari/.test(entry.path);
+            if (!sourcesPage)
+                expect(html).not.toMatch(/solcast|open[\s-]?meteo/i);
             if (
+                !sourcesPage &&
                 !entry.path.endsWith("/terms/") &&
                 entry.path !== "/" &&
                 entry.path !== "/tr/"
@@ -300,6 +316,7 @@ test("public pages meet accessibility checks at mobile and desktop sizes", async
             "/terms/",
             "/data-processing/",
             "/tr/iletisim/",
+            "/tr/veri-kaynaklari/",
         ]) {
             await page.goto(path);
             const results = await accessibilityViolations(page);
@@ -390,6 +407,14 @@ test("search discovery contains only public canonical pages", async ({
         {
             loc: "https://pyracast.app/tr/iletisim/",
             lastmod: legalCopy("tr", "contact").updated,
+        },
+        {
+            loc: "https://pyracast.app/data-sources/",
+            lastmod: dataSources.updated,
+        },
+        {
+            loc: "https://pyracast.app/tr/veri-kaynaklari/",
+            lastmod: dataSources.updated,
         },
         { loc: "https://pyracast.app/deviation-cost/", lastmod: undefined },
         {
@@ -769,6 +794,32 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
     expect(legalCopy("tr", "privacy").summary?.length).toBeGreaterThan(0);
 });
 
+for (const [language, path] of [
+    ["en", "/data-sources/"],
+    ["tr", "/tr/veri-kaynaklari/"],
+] as const)
+    test(`${path} names every source with its credit, terms and full notice`, async ({
+        page,
+    }) => {
+        await page.goto(path);
+        const rows = page.getByRole("table").first().getByRole("row");
+        await expect(rows).toHaveCount(dataSources.sources.length + 1);
+        for (const [index, source] of dataSources.sources.entries()) {
+            const row = rows.nth(index + 1);
+            await expect(row.getByRole("rowheader")).toHaveText(source.name);
+            await expect(row).toContainText(source[language]);
+            await expect(row).toContainText(source.credit);
+            for (const [name, href] of Object.entries(source.links))
+                await expect(
+                    row.getByRole("link", { name, exact: true }),
+                ).toHaveAttribute("href", href);
+            if (source.notice)
+                await expect(
+                    page.locator(`#notice-${source.id} td`),
+                ).toHaveText(source.notice);
+        }
+    });
+
 test("public footers link legal and EN discovery pages in both languages", async ({
     page,
 }) => {
@@ -782,6 +833,7 @@ test("public footers link legal and EN discovery pages in both languages", async
                 ["Terms", "/terms/"],
                 ["Privacy", "/privacy/"],
                 ["Data processing", "/data-processing/"],
+                ["Data sources", "/data-sources/"],
                 ["Contact", "/contact/"],
             ],
         ],
@@ -793,6 +845,7 @@ test("public footers link legal and EN discovery pages in both languages", async
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
+                ["Veri kaynakları", "/tr/veri-kaynaklari/"],
                 ["İletişim", "/tr/iletisim/"],
             ],
         ],

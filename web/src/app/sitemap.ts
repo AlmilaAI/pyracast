@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { deviationPath, deviationLanguages } from "@/lib/deviation-metadata";
 import { languages } from "@/i18n/language";
+import dataSources from "@/features/public-site/data-sources.json";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
 import {
@@ -50,10 +51,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
         articles,
         marketPages.guideIndex.updated,
     );
+    const pageUpdated = (
+        language: (typeof languages)[number],
+        page: Exclude<(typeof publicPages)[number], "home">,
+    ) =>
+        page === "data-sources"
+            ? dataSources.updated
+            : legalCopy(language, page).updated;
     const homeUpdated = (language: (typeof languages)[number]) =>
         publicPages
             .filter((page) => page !== "home")
-            .map((page) => legalCopy(language, page).updated)
+            .map((page) => pageUpdated(language, page))
             .reduce(
                 (latest, value) => (value > latest ? value : latest),
                 language === "tr" ? indexUpdated : "",
@@ -63,7 +71,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
                 ? { lastModified: homeUpdated(language) }
-                : { lastModified: legalCopy(language, page).updated }),
+                : { lastModified: pageUpdated(language, page) }),
             alternates: {
                 languages: {
                     en: `${siteOrigin}${publicPath("en", page)}`,
