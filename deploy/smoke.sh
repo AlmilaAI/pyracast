@@ -268,6 +268,7 @@ for icon in any-192 any-512 maskable-192 maskable-512 apple-touch-icon; do
   app_file "/app/icons/$icon.png" 'content-type: image/png'
 done
 app_file /market-rules.json 'content-type: application/json' 'cache-control: private, no-store'
+app_file /market-month/2025-01/ 'content-type: application/json' 'cache-control: private, no-store'
 app_file / 'cache-control: private, no-store'
 app_file /app/ 'cache-control: private, no-store'
 # Each router refuses one byte over its body limit; the API answers with its error body.
@@ -638,7 +639,7 @@ assert status['tables'] > 20 and status['rows'] > 0, status
 PY
 [[ -z $(docker ps --all --quiet --filter label=pyracast.rehearsal) ]]
 [[ -z $(docker volume ls --quiet --filter label=pyracast.rehearsal) ]]
-"${compose[@]}" exec -T api pyracast dispatch
+"${compose[@]}" exec -T dispatcher pyracast dispatch
 "${compose[@]}" stop -t 30 dispatcher
 "${compose[@]}" stop -t 30 worker background notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
