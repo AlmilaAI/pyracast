@@ -56,9 +56,6 @@
   reason). Same-height moves are exempt.
 - Only operators can confirm EICs failing solely their check character. Stale forms preserve
   new refusals. Unseen internal plants default to net-export.
-- **[Deletion](plant-trash-and-restore.md).** Plants and workspaces go to the bin on one
-  confirmation; a final deletion needs the name with its number, who asked and a passkey
-  confirmation within the reauthentication window, which the page always asks for anew.
 - Workspace, account, incident and point changes write admin history. Plant changes write
   [audit events](audit-trail.md).
 

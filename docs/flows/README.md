@@ -21,7 +21,8 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How do viewer proposals become approved edits? | [change-requests](change-requests.md) |
 | | How are plants registered and approved? | [plant-onboarding-and-approval](plant-onboarding-and-approval.md) |
 | | How do plant configuration, capacity and units evolve? | [plant-details](plant-details.md) |
-| | How do plant and workspace deletion, restore, purge and reset work? | [plant-trash-and-restore](plant-trash-and-restore.md) |
+| | How do plant trash, restore, purge and reset work? | [plant-trash-and-restore](plant-trash-and-restore.md) |
+| | How do operators delete plants and workspaces? | [console-deletion](console-deletion.md) |
 | | How are outages recorded, reconciled and acknowledged? | [outage-management](outage-management.md) |
 | | How are unrecorded full stops detected and handled? | [full-stops](full-stops.md) |
 | | When is a plant asked about zero-price hours? | [zero-price-hours](zero-price-hours.md) |
