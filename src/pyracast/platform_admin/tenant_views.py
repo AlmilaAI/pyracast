@@ -24,10 +24,12 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceMemberRemoval,
     WorkspaceRole,
+    active_workspace,
 )
 from pyracast.accounts.operations import remove_workspace_member, set_workspace_designation
 from pyracast.accounts.processes import confirmation
 from pyracast.accounts.security import CONSOLE_PROOF, holds_passkey, latest_passkey_proof
+from pyracast.platform_admin.deletion import deleted_plants, deleted_workspace_page
 from pyracast.platform_admin.firm_mail import remind_of_silent_plants
 from pyracast.platform_admin.forms import (
     ConfirmationForm,
@@ -92,6 +94,8 @@ def new_workspace(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRespo
 @require_GET
 def workspace(request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite) -> HttpResponse:
     tenant = get_object_or_404(Tenant, pk=tenant_id)
+    if tenant.deleted_at is not None:
+        return deleted_workspace_page(request, tenant, site=site)
     return _workspace_page(request, site, tenant, SupportEntryForm())
 
 
@@ -108,6 +112,7 @@ def _workspace_page(
     passkey = holds_passkey(request.user)
     passkey_proof = latest_passkey_proof(request, within=CONSOLE_PROOF) if passkey else None
     context = workspace_context(tenant) | {
+        "deleted_plants": deleted_plants(tenant),
         "confirmation_next": reverse("admin:workspace_tenant", args=(tenant.pk,)),
         "can_designate": not support.has_live_support_visit(_actor(request).pk),
         "support_return": visit is not None and visit.tenant_id == tenant.pk,
@@ -132,7 +137,7 @@ def workspace_support_open(
         return site.confirmation(
             request, ConfirmationForm(user=request.user), destination, status=403, refused=True
         )
-    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    tenant = get_object_or_404(Tenant, active_workspace(), pk=tenant_id)
     entry = SupportEntryForm(request.POST)
     if not entry.is_valid():
         return _workspace_page(request, site, tenant, entry, status=400)
@@ -151,7 +156,7 @@ def _visited_workspace(tenant_id: int) -> HttpResponse:
 def workspace_name(
     request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
-    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    tenant = get_object_or_404(Tenant, active_workspace(), pk=tenant_id)
     form = WorkspaceRenameForm(
         form_data(request),
         instance=Tenant.objects.get(pk=tenant.pk),
@@ -175,7 +180,7 @@ def workspace_name(
 def workspace_administrator(
     request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
-    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    tenant = get_object_or_404(Tenant, active_workspace(), pk=tenant_id)
     form = WorkspaceAdministratorForm(
         tenant, form_data(request), selected=request.GET.get("member")
     )
@@ -203,7 +208,7 @@ def workspace_administrator(
 def new_invitation(
     request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
-    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    tenant = get_object_or_404(Tenant, active_workspace(), pk=tenant_id)
     offers_administrator = not has_workspace_admin(tenant.pk)
     needs_administrator = (
         offers_administrator
@@ -323,7 +328,7 @@ def member_removal(
 def workspace_designation(
     request: HttpRequest, tenant_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
-    tenant = get_object_or_404(Tenant, pk=tenant_id)
+    tenant = get_object_or_404(Tenant, active_workspace(), pk=tenant_id)
     form = WorkspaceDesignationForm(
         form_data(request),
         initial={

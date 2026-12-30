@@ -23,6 +23,7 @@ from pyracast.accounts.models import (
     Tenant,
     WorkspaceInvitation,
     WorkspaceRole,
+    active_workspace,
 )
 from pyracast.accounts.operations import (
     invitations_closed_by_reassignment,
@@ -256,6 +257,10 @@ def tenant_list_context(
             pending_invitations(OuterRef("pk")).filter(role=WorkspaceRole.ADMIN)
         ),
     ).order_by("name", "pk")
+    if kind == "deleted":
+        tenants = tenants.filter(deleted_at__isnull=False)
+    else:
+        tenants = tenants.filter(active_workspace())
     if kind in {"ordinary", "internal"}:
         tenants = tenants.filter(is_internal=kind == "internal")
     if query:
@@ -265,7 +270,7 @@ def tenant_list_context(
         tenants = tenants.filter(administrator_active=False)
     return {
         "kind": kind,
-        "totals": Tenant.objects.aggregate(
+        "totals": Tenant.objects.filter(active_workspace()).aggregate(
             ordinary=Count("pk", filter=Q(is_internal=False)),
             internal=Count("pk", filter=Q(is_internal=True)),
         ),
