@@ -77,6 +77,8 @@ PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL, DIRECT_ADMIN, FEED = (
     PLANT_SEARCH,
     INVITATION,
     FEED_READ,
+    PROOF_REQUEST,
+    PROOF_VIEW,
 ) = (
     "forecast",
     "days",
@@ -87,6 +89,8 @@ PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL, DIRECT_ADMIN, FEED = (
     "plant_search",
     "invitation",
     "feed_read",
+    "proof_request",
+    "proof_view",
 )
 POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/csp-reports/": {"POST": (PUBLIC, None)},
@@ -102,6 +106,9 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/forecast-email/stop/preview/": {"POST": (PUBLIC, INVITATION)},
     "api/email-refusals/": {"POST": (PUBLIC, INVITATION)},
     "api/email-refusals/preview/": {"POST": (PUBLIC, INVITATION)},
+    "api/proof-requests/": {"POST": (PUBLIC, PROOF_REQUEST)},
+    "api/proofs/view/": {"POST": (PUBLIC, PROOF_VIEW)},
+    "api/proofs/export/": {"POST": (PUBLIC, PROOF_VIEW)},
     "api/feeds/<int:tenant_id>/portfolio.csv": {"GET": (FEED, FEED_READ)},
     "api/feeds/<int:tenant_id>/portfolio.xlsx": {"GET": (FEED, FEED_READ)},
     TENANT + "change-requests/": {"GET": (MEMBER, None)},
@@ -217,6 +224,9 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/forecast-email/stop/preview/": {"POST": INVALID},
     "api/email-refusals/": {"POST": NOT_FOUND},
     "api/email-refusals/preview/": {"POST": NOT_FOUND},
+    "api/proof-requests/": {"POST": INVALID},
+    "api/proofs/view/": {"POST": (404, "proof_unavailable")},
+    "api/proofs/export/": {"POST": (404, "proof_unavailable")},
     "api/feeds/<int:tenant_id>/portfolio.csv": {"GET": (401, "feed_auth_invalid")},
     "api/feeds/<int:tenant_id>/portfolio.xlsx": {"GET": (401, "feed_auth_invalid")},
     TENANT + "change-requests/": {"GET": OK},

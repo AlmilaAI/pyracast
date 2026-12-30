@@ -105,6 +105,10 @@ class ErrorCode(models.TextChoices):
     FEED_TOKEN_CHANGED = "feed_token_changed"  # noqa: S105
     FEED_AUTH_INVALID = "feed_auth_invalid"
     FEED_TOKEN_IN_URL = "feed_token_in_url"  # noqa: S105
+    PROOF_UNAVAILABLE = "proof_unavailable"
+    PROOF_PREVIEW_STALE = "proof_preview_stale"
+    PROOF_NOT_READY = "proof_not_ready"
+    PROOF_REQUEST_CHANGED = "proof_request_changed"
 
 
 CONTACT_EMAIL = "info@pyracast.app"
@@ -296,6 +300,12 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.FEED_AUTH_INVALID: _("Invalid or revoked feed token."),
     ErrorCode.FEED_TOKEN_IN_URL: _("Feed tokens are not accepted in URLs."),
+    ErrorCode.PROOF_UNAVAILABLE: _("This proof link is invalid or has expired."),
+    ErrorCode.PROOF_PREVIEW_STALE: _(
+        "The figures changed. Review the updated preview and try again."
+    ),
+    ErrorCode.PROOF_NOT_READY: _("This comparison is not ready to share."),
+    ErrorCode.PROOF_REQUEST_CHANGED: _("This request changed. Reload the page and try again."),
 }
 
 

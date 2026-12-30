@@ -72,7 +72,7 @@ export const SAMPLE_XLSX_PATH = "/samples/pyracast-ornek-tahmin.xlsx";
 export const SAMPLE_XLSX_FILENAME = "pyracast-ornek-tahmin.xlsx";
 
 export const SAMPLE_CAVEAT =
-    "Örnek sentetik santral verisidir; TPYS kabul garantisi vermez, kendi şablonunuzla format uyumluluğunu doğrular.";
+    "Örnek veridir; TEİAŞ Piyasa Yönetim Sistemi (TPYS) kabul garantisi vermez, yalnızca Excel biçimini doğrular.";
 
 const TR_ACCUSATIVE_SUFFIX: readonly string[] = [
     "ı",
@@ -1138,7 +1138,7 @@ export function validatePastedColumn(
             totalExpected,
             rowCount: 0,
             headline: "Karşılaştırma için 24 satır yapıştırın",
-            detail: "Sütunu kopyalayıp kendi Excel sayfanızdan geçirdikten sonra buraya geri yapıştırın. Veriniz tarayıcıdan dışarı çıkmaz.",
+            detail: "Sütunu Excel'inizden geçirip yapıştırın; veriniz tarayıcıda kalır.",
             headerRowDetected: null,
             multiColumnExtracted: false,
             comparedColumn: null,

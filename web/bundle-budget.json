@@ -47,6 +47,7 @@
     "instruments": {
         "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
         "routes": [
+            "/tr/hesapla",
             "/tr/hesapla/ariza",
             "/tr/hesapla/kupst",
             "/tr/hesapla/oz-tuketim",

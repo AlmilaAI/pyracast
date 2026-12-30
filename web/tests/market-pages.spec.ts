@@ -8,7 +8,6 @@ import {
 } from "../src/lib/content/figures";
 import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import { formatDay, plantDay } from "../src/lib/format/time";
-import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
 import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
@@ -47,7 +46,7 @@ const field = (page: Page, name: string) =>
     page.locator("#hesapla").getByRole("textbox", { name, exact: true });
 
 const openSettings = (page: Page) =>
-    page.getByText("Fiyatı, santrali ve tarihi değiştir").click();
+    page.locator("#hesapla summary", { hasText: "Değiştir" }).click();
 
 test("a market page exists in its own language only", async ({ request }) => {
     const xml = await (await request.get("/sitemap.xml")).text();
@@ -122,10 +121,7 @@ test("the Turkish front page leads to the market pages, the English one does not
                 strip.locator(`a[href="${path}"]`),
                 `${home} -> ${path}`,
             ).toHaveCount(enCount);
-        for (const href of [
-            guideIndex.path,
-            `${guideIndex.path}#hesaplayicilar`,
-        ])
+        for (const href of [guideIndex.path, marketPages.calculatorHub.path])
             await expect(
                 page.locator(`header a[href="${href}"]:visible`),
             ).toHaveCount(trCount);
@@ -351,7 +347,7 @@ test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all
     // Whitespace-only and standalone combining-dot queries behave like an empty query.
     for (const blankQuery of ["   ", "\u0307"]) {
         await search.fill(blankQuery);
-        await expect(calcStrip.locator("a"), blankQuery).toHaveCount(6);
+        await expect(calcStrip.locator("a"), blankQuery).toHaveCount(7);
         await expect(
             page.getByTestId("guide-editorial-band"),
             blankQuery,
@@ -438,6 +434,7 @@ test("every link between public pages has a target", async ({ page }) => {
         eu15Path,
         methodologyPath,
         timestampAlignmentPath,
+        marketPages.calculatorHub.path,
         clippingLabPath,
         marketPages.outageCalculator.path,
         forecastFilePath,
@@ -509,7 +506,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     expect(stated.length).toBeGreaterThan(10);
     for (const figure of stated) expect(ratios).toContain(figure);
     const prices = [...text.matchAll(/([\d.,]*\d) TL\/MWh/g)].map(([, p]) => p);
-    expect(new Set(prices)).toEqual(new Set(["750"]));
+    expect(new Set(prices)).toEqual(new Set(["750", "3.200"]));
     await expect(main).toContainText("45,00");
     const calculation = main.locator("#nasil-hesaplanir");
     await calculation.getByText("Dayanak", { exact: true }).click();
@@ -534,11 +531,9 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     expect(schema).not.toContain("FAQPage");
 });
 
-test("every guide shows its structured-data date once beside the register comparison date", async ({
+test("every guide shows its structured-data date once without the register comparison date", async ({
     page,
 }) => {
-    const readOn = checkedOnDay(today, marketRules);
-    const readOnLabel = `Metinlerle son karşılaştırma: ${formatDay("tr", readOn)}`;
     const articleSchema = async () => {
         const raw = await page
             .locator('script[type="application/ld+json"]')
@@ -571,14 +566,14 @@ test("every guide shows its structured-data date once beside the register compar
                 page.locator('meta[property="article:modified_time"]'),
             ).toHaveAttribute("content", schema.dateModified!);
 
-            const times = page.locator("main time");
-            await expect(times, `${item.path} at ${width}`).toHaveCount(2);
-            const headerTimes = page.locator("main header time");
-            await expect(headerTimes, `${item.path} at ${width}`).toHaveCount(
-                2,
+            const textDate = page.locator("main header time");
+            await expect(
+                page.locator("main time"),
+                `${item.path} at ${width}`,
+            ).toHaveCount(1);
+            await expect(page.locator("main header")).not.toContainText(
+                "Metinlerle son karşılaştırma",
             );
-
-            const textDate = headerTimes.nth(0);
             const expectedLabel =
                 item.updated > item.published ? "Güncellendi" : "Yayımlandı";
             await expect(textDate, `${item.path} at ${width}`).toHaveAttribute(
@@ -595,28 +590,7 @@ test("every guide shows its structured-data date once beside the register compar
                 `${expectedLabel}: ${formatDay("tr", schema.dateModified!)}`,
             );
 
-            const comparisonDate = headerTimes.nth(1);
-            await expect(
-                comparisonDate,
-                `${item.path} at ${width}`,
-            ).toHaveAttribute("datetime", readOn);
-            await expect(
-                comparisonDate.locator(".."),
-                `${item.path} at ${width}`,
-            ).toHaveText(readOnLabel);
-
-            const firstBox = (await textDate.boundingBox())!;
-            const secondBox = (await comparisonDate.boundingBox())!;
-            expect(
-                secondBox.y + secondBox.height,
-                `above fold ${item.path} at ${width}`,
-            ).toBeLessThan(844);
-            if (width >= 540) {
-                expect(
-                    Math.abs(firstBox.y - secondBox.y),
-                    `one line ${item.path} at ${width}`,
-                ).toBeLessThan(4);
-            }
+            await expect(textDate).toBeInViewport({ ratio: 1 });
 
             expect(
                 await page.evaluate(
@@ -664,7 +638,8 @@ test("without scripts the figures and calculators show fixed examples without ed
         const page = await context.newPage();
         await page.goto(guide.path);
         const example = page.locator("#hesapla");
-        await expect(example).toContainText("örnek santral");
+        await expect(example).toContainText("Örnek");
+        await expect(example).toContainText("10 Aralık 2026");
         await expect(example.locator("output:visible")).toHaveText(
             /^192,00\sTL$/,
         );
@@ -676,7 +651,9 @@ test("without scripts the figures and calculators show fixed examples without ed
             .all())
             await expect(control).toHaveCSS("pointer-events", "none");
         const calculation = page.locator("#nasil-hesaplanir");
-        await expect(calculation).toContainText(/1,2\sMWh × 3\.200 TL × %5/);
+        await expect(calculation).toContainText(
+            /1,2\sMWh × 3\.200\sTL\/MWh × %5/,
+        );
         await expect(calculation).toContainText("PTF 2.450");
         await expect(calculation).toContainText("SMF 3.200");
         await expect(calculation).toContainText(/192,00\sTL/);
@@ -720,7 +697,9 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
         }
         if (path === calculator.path) {
             await openSettings(page);
-            await field(page, "PTF (TL/MWh)").fill("2450,50");
+            await field(page, "Gün öncesi fiyatı (PTF, TL/MWh)").fill(
+                "2450,50",
+            );
             const metrics = await page.evaluate(() => ({
                 bg: getComputedStyle(document.querySelector("[data-page]")!)
                     .backgroundColor,
@@ -758,7 +737,7 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
             ).toHaveCount(1);
             if (path === calculator.path) {
                 await openSettings(page);
-                const price = field(page, "PTF (TL/MWh)");
+                const price = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
                 await price.fill("2.500");
                 expect(await accessibilityViolations(page)).toEqual([]);
                 await price.fill("2500");
@@ -830,7 +809,7 @@ test("guides, index, calculators, sitemap and feed emit complete structured data
         if (tools.includes(calcPath))
             expect.soft(trail.itemListElement, calcPath).toMatchObject([
                 { position: 1, name: "Ana sayfa" },
-                { position: 2, name: "Rehberler" },
+                { position: 2, name: "Hesaplayıcılar" },
                 { position: 3, item: "https://pyracast.app" + calcPath },
             ]);
         expect
@@ -873,7 +852,7 @@ test("SiteShell renders clean flat TR and EN navigation without dropdowns or men
     ).toHaveCount(0);
     for (const [name, href] of [
         ["Nasıl çalışır", "/tr/#how"],
-        ["Hesaplayıcılar", "/tr/rehber/#hesaplayicilar"],
+        ["Hesaplayıcılar", "/tr/hesapla/"],
         ["Rehberler", "/tr/rehber/"],
         ["İletişim", "/tr/contact/"],
     ] as const) {
@@ -908,6 +887,7 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
 
     const cases: { path: string; activeHref: string | null }[] = [
         { path: "/tr/rehber/", activeHref: "/tr/rehber/" },
+        { path: "/tr/hesapla/", activeHref: "/tr/hesapla/" },
         { path: "/tr/hesapla/kupst/", activeHref: null },
         { path: "/tr/rehber/kgup/", activeHref: null },
         { path: "/tr/contact/", activeHref: "/tr/contact/" },
@@ -948,14 +928,18 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
         }
     }
 
-    // TR public pages include a single footer link to /tr/rehber/; EN pages link How we measure, EU 15-min, and Timestamp alignment.
+    // TR public pages include footer links to /tr/hesapla/ and /tr/rehber/; EN pages link How we measure, EU 15-min, and Timestamp alignment.
     await page.goto("/tr/");
-    const trFooterGuide = page.locator("footer").getByRole("link", {
-        name: "Rehberler ve hesaplayıcılar",
-        exact: true,
-    });
-    await expect(trFooterGuide).toHaveCount(1);
-    await expect(trFooterGuide).toHaveAttribute("href", "/tr/rehber/");
+    for (const [name, href] of [
+        ["Hesaplayıcılar", "/tr/hesapla/"],
+        ["Rehberler", "/tr/rehber/"],
+    ] as const) {
+        const trFooterLink = page
+            .locator("footer")
+            .getByRole("link", { name, exact: true });
+        await expect(trFooterLink).toHaveCount(1);
+        await expect(trFooterLink).toHaveAttribute("href", href);
+    }
 
     await page.goto("/");
     await expect(page.locator('footer a[href="/tr/rehber/"]')).toHaveCount(0);
@@ -1006,15 +990,15 @@ test("SSR marks aria-current without JavaScript and clears guide filter on #hesa
     }
     await noJsContext.close();
 
-    // When /tr/rehber/ search hides #hesaplayicilar, clicking the Hesaplayıcılar nav link clears the filter and reveals it.
+    // When /tr/rehber/ search hides #hesaplayicilar, navigating to #hesaplayicilar clears the filter and reveals it.
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/tr/rehber/");
     const search = page.locator("#guide-search");
     await search.fill("zzzz");
     await expect(page.locator("section#hesaplayicilar")).toHaveCount(0);
-    await page
-        .locator('header > div > nav a[href="/tr/rehber/#hesaplayicilar"]')
-        .click();
+    await page.evaluate(() => {
+        window.location.hash = "#hesaplayicilar";
+    });
     await expect(search).toHaveValue("");
     await expect(page.locator("section#hesaplayicilar")).toBeVisible();
 });

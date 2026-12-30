@@ -124,6 +124,11 @@ export function Days({
                 <span className={styles.key} data-look="long">
                     {long} gün fazla pahalı
                 </span>
+                {even > 0 && (
+                    <span className={styles.key} data-look="even">
+                        {even} gün eşit
+                    </span>
+                )}
             </div>
             <div className={styles.drawing}>
                 <div aria-hidden="true">

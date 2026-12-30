@@ -87,19 +87,8 @@ export function GuideTopics({
         const onHashChange = () => {
             if (window.location.hash === "#hesaplayicilar") revealCalculators();
         };
-        const onClick = (event: MouseEvent) => {
-            if (
-                event.target instanceof Element &&
-                event.target.closest('a[href$="#hesaplayicilar"]')
-            )
-                revealCalculators();
-        };
         window.addEventListener("hashchange", onHashChange);
-        document.addEventListener("click", onClick);
-        return () => {
-            window.removeEventListener("hashchange", onHashChange);
-            document.removeEventListener("click", onClick);
-        };
+        return () => window.removeEventListener("hashchange", onHashChange);
     }, [calculatorsHiddenByFilter]);
 
     return (

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{{ proof.title }}{% if proof.plant_name %} · {{ proof.plant_name }}{% endif %}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #173b37; background: #edf2ee; font: 1rem/1.55 system-ui, sans-serif; }
+    main { max-width: 54rem; margin: 2rem auto; background: white; padding: clamp(1.25rem, 5vw, 3.5rem); overflow-wrap: anywhere; }
+    header { border-top: .35rem solid #146653; padding-top: 1.25rem; }
+    .brand { margin: 0; font-weight: 750; letter-spacing: .03em; color: #175f50; }
+    h1, h2, h3 { text-wrap: balance; line-height: 1.2; }
+    h1 { margin: 1.1rem 0 .25rem; font: bold clamp(1.85rem, 5vw, 2.65rem)/1.15 Georgia, serif; }
+    h2 { margin: 0 0 .8rem; font-size: 1.3rem; }
+    h3 { margin: 0 0 .4rem; font-size: 1rem; }
+    p { margin: .5rem 0; }
+    section { margin-top: 1.7rem; }
+    .period, .muted, footer { color: #4a655e; }
+    .result { background: #eef5f0; border-left: .25rem solid #30785e; padding: 1rem 1.25rem; }
+    .result h2 { margin-bottom: .5rem; font: bold 1.3rem/1.4 Georgia, serif; }
+    .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 1rem; }
+    .facts div { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: .1rem; }
+    dt { font-weight: 600; }
+    dd { margin: .15rem 0 0; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+    .rule, footer { border-top: 1px solid #cddbd1; padding-top: 1.15rem; }
+    table { width: 100%; border-collapse: collapse; margin: .65rem 0; font-variant-numeric: tabular-nums; }
+    td, th { padding: .42rem .3rem; border-bottom: 1px solid #dbe4dd; text-align: right; }
+    th:first-child { padding-left: 0; text-align: left; }
+    tbody th { font-weight: 450; }
+    .total th, .total td { font-weight: 700; }
+    .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+    .rankings ul, .notes { padding-left: 1.2rem; margin: .45rem 0; }
+    .rankings li { margin-bottom: .35rem; }
+    .measure { white-space: nowrap; }
+    footer { margin-top: 1.5rem; font-size: .9rem; }
+    @media (max-width: 44rem) {
+      main { margin: 0; }
+      .rankings { grid-template-columns: 1fr; }
+    }
+    @page { size: A4; margin: 12mm; }
+    @media print {
+      body { background: white; font-size: 10pt; }
+      main { margin: 0; max-width: none; padding: 0; }
+      header { padding-top: 3mm; }
+      h1 { margin-top: 3mm; font-size: 22pt; }
+      h2 { font-size: 13pt; }
+      h3 { font-size: 10.5pt; }
+      p { margin: 1.4mm 0; }
+      section { margin-top: 4mm; }
+      th, td { padding: 1mm; }
+      .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .result, table, .rankings, tr, li { break-inside: avoid; }
+      h2, h3 { break-after: avoid; }
+      .result { padding: 2mm 3mm; }
+      footer { font-size: 9pt; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="brand">Pyracast</p>
+    <h1>{{ proof.title }}</h1>
+    {% if proof.plant_name %}<strong>{{ proof.plant_name }}</strong>{% endif %}
+    {% if proof.period.label %}<p class="period">{{ proof.period.label }}</p>{% endif %}
+  </header>
+  {% if proof.status == "ready" %}
+    <section class="result">
+      <h2>{{ proof.metrics.verdict_text }}</h2>
+      <p>{{ proof.summary }}</p>
+    </section>
+    <section>
+      <h2>Saatlik ortalama mutlak hata</h2>
+      <dl class="facts">
+        <div><dt>Pyracast tahmini</dt><dd>{{ proof.metrics.forecast_mae_mwh|floatformat:"3g" }} MWh</dd></div>
+        <div><dt>İlk üretim planı (KGÜP)</dt><dd>{{ proof.metrics.kgup_mae_mwh|floatformat:"3g" }} MWh</dd></div>
+      </dl>
+      <p>Dönemde beklenen {{ proof.coverage.expected_hours }} gündüz saatinin {{ proof.coverage.paired_hours }} saatini karşılaştırdık (%{{ proof.coverage.coverage_percent|floatformat:"1" }}). Günlük karşılaştırma için {{ proof.coverage.period_days }} günün {{ proof.coverage.paired_days }} gününde yeterli veri vardı.</p>
+      {% if proof.coverage.left_out_reasons %}
+        <ul class="notes">{% for reason in proof.coverage.left_out_reasons %}<li>{{ reason.label }} · {{ reason.count }} saat</li>{% endfor %}</ul>
+      {% endif %}
+      {% if proof.coverage.declared_stop_hours %}<p>Bildirilen duruş süresi {{ proof.coverage.declared_stop_hours }} saat.</p>{% endif %}
+    </section>
+    <section class="rule">
+      <h2>{{ proof.costs.title }}</h2>
+      {% if proof.costs.forecast %}
+        <p>{{ proof.costs.basis }}</p>
+        {% if proof.costs.partial_note %}<p><strong>{{ proof.costs.partial_note }}</strong></p>{% endif %}
+        <table>
+          <thead><tr><th scope="col">Bedel (TL)</th><th scope="col">Pyracast tahmini</th><th scope="col">İlk KGÜP</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Dengesizlik</th><td>{{ proof.costs.forecast.imbalance_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.imbalance_tl|floatformat:"2g" }}</td></tr>
+            <tr><th scope="row">Sapma (KÜPST)</th><td>{{ proof.costs.forecast.kupst_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.kupst_tl|floatformat:"2g" }}</td></tr>
+            <tr class="total"><th scope="row">{% if proof.costs.is_partial %}Ara toplam{% else %}Toplam{% endif %}</th><td>{{ proof.costs.forecast.total_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.total_tl|floatformat:"2g" }}</td></tr>
+          </tbody>
+        </table>
+        <p>Tahmini maliyet farkı (Pyracast − ilk KGÜP) <strong>{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>.</p>
+        <p>{{ proof.costs.caveat }}</p>
+      {% else %}
+        <p>{{ proof.costs.unavailable_note }}</p>
+      {% endif %}
+      {% if proof.costs.unpriced_reasons %}
+        <p>Bedeli hesaplanamayan saatler</p>
+        <ul class="notes">{% for reason in proof.costs.unpriced_reasons %}<li>{{ reason.label }} · {{ reason.count }} saat</li>{% endfor %}</ul>
+      {% endif %}
+      {% if proof.costs.non_final_note %}<p>{{ proof.costs.non_final_note }}</p>{% endif %}
+      {% if proof.costs.fixed_support_note %}<p>{{ proof.costs.fixed_support_note }}</p>{% endif %}
+    </section>
+    {% if strongest_days or worst_days or worst_hours %}
+      <section class="rule">
+        <h2>Farkın öne çıktığı gün ve saatler</h2>
+        <div class="rankings">
+          {% if strongest_days %}<div>
+            <h3>İlk plana göre en büyük fark</h3>
+            <p>Günlük toplam mutlak hatadaki azalma</p>
+            <ul>{% for day, value in strongest_days %}<li>{{ day }} · <span class="measure">{{ value|floatformat:"3g" }} MWh</span></li>{% endfor %}</ul>
+          </div>{% endif %}
+          {% if worst_days %}<div>
+            <h3>Tahmin hatasının en yüksek olduğu günler</h3>
+            <p>Saat başına ortalama mutlak hata</p>
+            <ul>{% for day, value in worst_days %}<li>{{ day }} · <span class="measure">{{ value|floatformat:"3g" }} MWh</span></li>{% endfor %}</ul>
+          </div>{% endif %}
+          {% if worst_hours %}<div>
+            <h3>Tahmin hatasının en yüksek olduğu saatler</h3>
+            <p>Saatlik mutlak hata</p>
+            <ul>{% for hour, value in worst_hours %}<li>{{ hour }} · <span class="measure">{{ value|floatformat:"3g" }} MWh</span></li>{% endfor %}</ul>
+          </div>{% endif %}
+        </div>
+      </section>
+    {% endif %}
+    <section class="rule">
+      <h2>Veriler ve karşılaştırma yöntemi</h2>
+      <p><strong>Ölçüm</strong> · {{ proof.source_basis.meter_source }}. {{ proof.source_basis.meter_status_label }}.</p>
+      <p><strong>İlk plan</strong> · {{ proof.source_basis.plan_source }}.</p>
+      <p>{{ proof.disclaimers.cutoff_caveat }}</p>
+      {% for note in proof.disclaimers.forecast_notes %}<p>{{ note }}</p>{% endfor %}
+      {% for note in proof.disclaimers.meter_notes %}<p>{{ note }}</p>{% endfor %}
+      <p>{{ proof.disclaimers.settlement_calendar_note }}</p>
+      <p>Ölçümün son okunma zamanı <time datetime="{{ proof.source_basis.meter_last_read_at }}">{{ meter_read_at }}</time>.</p>
+    </section>
+  {% else %}
+    <section class="result">
+      <h2>{{ proof.message }}</h2>
+      {% for item in proof.refusals %}{% if item.message != proof.message %}<p>{{ item.message }}</p>{% endif %}{% endfor %}
+    </section>
+  {% endif %}
+  <footer>{{ proof.period.timezone_label }} · Hazırlanma zamanı <time datetime="{{ proof.generated_at }}">{{ generated_at }}</time></footer>
+</main>
+</body>
+</html>

@@ -132,6 +132,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proof-requests/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["proof_requests_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proofs/export/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["proofs_export_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proofs/view/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["proofs_view_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/session/": {
         parameters: {
             query?: never;
@@ -2187,6 +2235,7 @@ export interface components {
          *     * `feed_token_changed` - Feed Token Changed
          *     * `feed_auth_invalid` - Feed Auth Invalid
          *     * `feed_token_in_url` - Feed Token In Url
+         *     * `proof_unavailable` - Proof Unavailable
          * @enum {string}
          */
         ErrorCode:
@@ -2280,7 +2329,8 @@ export interface components {
             | "feed_token_revoked"
             | "feed_token_changed"
             | "feed_auth_invalid"
-            | "feed_token_in_url";
+            | "feed_token_in_url"
+            | "proof_unavailable";
         ErrorCostOutput: {
             tenant_id: number;
             workspace_name: string;
@@ -2699,6 +2749,12 @@ export interface components {
             | "waiting_for_weather_data"
             | "gathering_history"
             | "production_above_power";
+        /**
+         * @description * `html` - html
+         *     * `json` - json
+         * @enum {string}
+         */
+        FormatEnum: "html" | "json";
         FoundPlantCodeProposalOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -4917,6 +4973,44 @@ export interface components {
          * @enum {string}
          */
         ProgressBasisEnum: "measured" | "preliminary";
+        ProofExportInput: {
+            token: string;
+            format: components["schemas"]["FormatEnum"];
+        };
+        ProofOutput: {
+            /** Format: date-time */
+            expires_at: string;
+            proof: {
+                [key: string]: unknown;
+            };
+        };
+        ProofRequestCreateInput: {
+            plant_name: string;
+            /** @default  */
+            plant_eic?: string;
+            /** @default  */
+            province?: string;
+            /** Format: decimal */
+            capacity_mw?: string | null;
+            /** Format: email */
+            email: string;
+            role: components["schemas"]["RequesterRoleEnum"];
+            /** @default  */
+            company_name?: string;
+            kvkk_acknowledged: boolean;
+            /** Format: date */
+            kvkk_notice_version: string;
+            language?: components["schemas"]["LanguageEnum"];
+            /** @default  */
+            website?: string;
+        };
+        ProofRequestCreatedOutput: {
+            status: string;
+            message: string;
+        };
+        ProofTokenInput: {
+            token: string;
+        };
         ProviderIntervalOutput: {
             /** Format: date-time */
             starts_at: string;
@@ -5271,6 +5365,20 @@ export interface components {
             last_delivery:
                 components["schemas"]["ReminderOutcomeOutput"] | null;
         };
+        /**
+         * @description * `plant_owner` - Plant owner
+         *     * `operations_engineer` - Operations engineer
+         *     * `trading_desk` - Trading desk
+         *     * `aggregator` - Aggregator
+         *     * `authorized_representative` - Authorized representative
+         * @enum {string}
+         */
+        RequesterRoleEnum:
+            | "plant_owner"
+            | "operations_engineer"
+            | "trading_desk"
+            | "aggregator"
+            | "authorized_representative";
         /**
          * @description * `15` - 15
          *     * `30` - 30
@@ -6439,6 +6547,229 @@ export interface operations {
             };
             /** @description Access was refused. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proof_requests_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProofRequestCreateInput"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProofRequestCreatedOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proofs_export_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProofExportInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proofs_view_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProofTokenInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProofOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

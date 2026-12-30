@@ -1,94 +1,3 @@
-.page {
-    max-width: 1240px;
-    container-type: inline-size;
-    padding: 0 var(--space-5) var(--space-16);
-    margin: 0 auto;
-    overflow-wrap: anywhere;
-}
-
-.bar {
-    position: relative;
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-2);
-    border-block: 1px solid var(--rule);
-    font-size: 0.875rem;
-    background: var(--paper);
-    z-index: 2;
-}
-
-.bar > a,
-.bar summary {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    font-size: inherit;
-    padding: var(--space-2) 0;
-    color: var(--ink);
-}
-
-.bar details {
-    margin: 0;
-    border: 0;
-}
-
-.bar summary::after {
-    content: "＋";
-    margin-left: var(--space-1);
-}
-
-.bar details[open] summary::after {
-    content: "−";
-}
-
-.bar ol {
-    position: absolute;
-    inset: 100% 0 auto;
-    z-index: 1;
-    background: var(--paper);
-    max-height: 60dvh;
-    overflow-y: auto;
-    border-bottom: 1px solid var(--rule);
-    padding: 0;
-    margin: 0;
-    list-style: none;
-}
-
-.bar ol a,
-.contents a {
-    display: block;
-    padding: var(--space-3) 0;
-    border-top: 1px solid var(--rule);
-}
-
-.lead {
-    padding-block: var(--space-6) var(--space-5);
-}
-
-.lead h1 em {
-    font:
-        italic 450 1em/1 News,
-        serif;
-}
-
-.date {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    margin-top: var(--space-3);
-    font-size: 0.85rem;
-    color: var(--muted);
-}
-
-.lead p {
-    margin-top: var(--space-4);
-    max-width: 68ch;
-    font-size: 1.06rem;
-    line-height: 1.55;
-    color: var(--ink);
-}
-
 /* Interactive two-column workspace */
 .stage {
     display: grid;
@@ -107,12 +16,41 @@
 
 .card {
     display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4);
+    gap: var(--space-2-5);
+    padding: var(--space-3-5);
     border: 1px solid var(--rule);
     border-radius: 12px;
     background: var(--white);
     min-width: 0;
+}
+
+.exampleBadge {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.validatorBody {
+    display: grid;
+    gap: var(--space-2-5);
+}
+
+.cardFooter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.nextStep {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    color: var(--article-link);
+    font-size: 0.94rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 
 .cardHeader {
@@ -123,7 +61,7 @@
     gap: var(--space-1) var(--space-3);
 }
 
-.page .cardTitle {
+.stage .cardTitle {
     font-size: 1.12rem;
     font-weight: 700;
     margin: 0;
@@ -135,10 +73,6 @@
     display: inline-block;
     max-width: 100%;
     white-space: normal;
-}
-
-.nowrap {
-    white-space: nowrap;
 }
 
 .metaPill {
@@ -180,7 +114,7 @@
     cursor: not-allowed;
 }
 
-.page .secondaryLink {
+.stage .secondaryLink {
     border: 1.5px solid var(--forest);
     background: var(--paper);
     color: var(--forest);
@@ -205,14 +139,11 @@
     outline-offset: 2px;
 }
 
-.statusRow {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
-    min-height: 1.4em;
+.copyStatus:empty {
+    position: absolute;
 }
-
 .copyStatus {
+    flex: 1 1 10rem;
     font-size: 0.88rem;
     font-weight: 600;
     color: var(--teal-753);
@@ -363,12 +294,6 @@
 }
 
 /* Paste-back validator */
-.stepsText {
-    font-size: 0.9rem;
-    line-height: 1.5;
-    color: var(--muted);
-}
-
 .presetRow {
     display: flex;
     flex-wrap: wrap;
@@ -404,8 +329,8 @@
 
 .pasteArea {
     width: 100%;
-    min-height: 184px;
-    padding: var(--space-3);
+    min-height: 96px;
+    padding: var(--space-2-5);
     border: 1.5px solid var(--rule);
     border-radius: 10px;
     background: var(--paper);
@@ -419,8 +344,8 @@
 
 .verdictCard {
     display: grid;
-    gap: var(--space-2-5);
-    padding: var(--space-4);
+    gap: var(--space-1-5);
+    padding: var(--space-3);
     border: 1.5px solid var(--rule);
     border-radius: 12px;
     background: var(--paper);
@@ -488,14 +413,14 @@
     color: var(--amber-755);
 }
 
-.page .verdictDetail,
-.page .verdictNote {
+.stage .verdictDetail,
+.stage .verdictNote {
     font-size: 0.92rem;
     line-height: 1.5;
     color: var(--ink);
 }
 
-.page .verdictNote {
+.stage .verdictNote {
     font-size: 0.84rem;
     color: var(--muted);
 }
@@ -510,7 +435,7 @@
     background: var(--white);
 }
 
-.page .localePromptText {
+.stage .localePromptText {
     font-size: 0.88rem;
     line-height: 1.45;
     color: var(--ink);
@@ -587,131 +512,6 @@
     border-bottom: 0;
 }
 
-/* Editorial sections */
-.reading {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    margin-top: var(--space-8);
-}
-
-.contents {
-    display: none;
-}
-
-.reading article {
-    min-width: 0;
-}
-
-.reading article > section {
-    border-top: 1px solid var(--rule);
-    padding-block: var(--space-6);
-}
-
-.reading article > section > h2 {
-    font-size: clamp(1.45rem, 3vw, 1.9rem);
-    margin-bottom: var(--space-4);
-}
-
-.reading article p {
-    margin-block: var(--space-3);
-    color: var(--ink);
-}
-
-.reading article ul,
-.reading article ol {
-    margin-block: var(--space-3);
-    padding-left: var(--space-5);
-    color: var(--ink);
-}
-
-.reading article li + li {
-    margin-top: var(--space-2);
-}
-
-.reading article a {
-    color: var(--article-link);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
-
-.crossLinks {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-    margin-top: var(--space-4);
-}
-
-.reading article a.crossLinkCard {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-4);
-    border: 1px solid var(--rule);
-    border-radius: 10px;
-    background: var(--white);
-    text-decoration: none;
-}
-
-.crossLinkCard strong {
-    color: var(--article-link);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    text-wrap: balance;
-}
-
-.crossLinkCard > span {
-    font-size: 0.9rem;
-    color: var(--muted);
-    text-decoration: none;
-}
-
-.ctaBand {
-    display: grid;
-    gap: var(--space-3);
-    margin-top: var(--space-8);
-    padding: var(--space-6);
-    border-radius: 14px;
-    background: var(--forest);
-    color: var(--white);
-}
-
-.page .ctaBand h2 {
-    color: var(--white);
-    font-size: clamp(1.4rem, 2.8vw, 1.95rem);
-}
-
-.page .ctaBand p {
-    color: var(--cream);
-    max-width: 60ch;
-}
-
-.ctaLinks {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-    margin-top: var(--space-2);
-}
-
-.page .ctaPrimary,
-.page .ctaSecondary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 48px;
-    padding: 0 var(--space-5);
-    border-radius: 10px;
-    font-weight: 700;
-}
-
-.page .ctaPrimary {
-    background: var(--amber);
-    color: var(--forest);
-}
-
-.page .ctaSecondary {
-    border: 1.5px solid var(--cream);
-    color: var(--white);
-}
-
 @media (max-width: 30rem) {
     .actionRow {
         display: grid;
@@ -759,58 +559,12 @@
     .localeButtons {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-
-    .crossLinks {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
-
-@media (min-width: 58rem) {
-    .page {
-        padding-inline: var(--space-12);
-    }
-
-    .bar details {
-        display: none;
-    }
-
-    .reading {
-        grid-template-columns: minmax(0, 16rem) minmax(0, 44rem);
-        gap: var(--space-16);
-    }
-
-    .contents {
-        display: block;
-        align-self: start;
-        position: sticky;
-        top: var(--space-8);
-        font-size: 0.94rem;
-    }
-
-    .contents strong {
-        display: block;
-        margin-bottom: var(--space-3);
-    }
-
-    .contents ol {
-        margin: 0;
-        padding: 0;
-        list-style: none;
-    }
-}
-
-@media (min-width: 64rem) {
-    .stage {
-        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-        align-items: start;
-        gap: var(--space-6);
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .page *,
-    .page *::before,
-    .page *::after {
+    .stage *,
+    .stage *::before,
+    .stage *::after {
         transition-duration: 0.01ms !important;
         animation-duration: 0.01ms !important;
     }
@@ -819,7 +573,7 @@
 @media (scripting: none) {
     .primaryButton,
     .shareButton,
-    .validatorColumn {
+    .validatorBody {
         display: none;
     }
 }

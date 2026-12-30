@@ -41,10 +41,15 @@ export function Doors({
         {
             id: "bytm",
             at: gates.withoutAccess,
-            name: "PYS erişimi yoksa",
+            name: "BYTM",
             side: "plan",
         },
-        { id: "eak", at: gates.plan, name: "KGÜP ve EAK", side: "plan" },
+        {
+            id: "eak",
+            at: gates.plan,
+            name: "KGÜP ve kullanılabilir güç (EAK)",
+            side: "plan",
+        },
     ];
     const next = doors
         .filter((door) => door.at > at)
@@ -81,6 +86,12 @@ export function Doors({
     );
     return (
         <div className={styles.doors}>
+            <p>
+                Sisteme erişemiyorsanız yarının üretim planını (KGÜP) ve
+                kullanılabilir gücünü (EAK){" "}
+                {clock(gates.withoutAccess).replace(":", ".")}&apos;a kadar
+                Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.
+            </p>
             {delay && (
                 <label className={kit.controls}>
                     <input
@@ -92,7 +103,7 @@ export function Doors({
                         onChange={(event) => setLate(event.target.checked)}
                     />
                     <span>
-                        GÖP {delay.minutes} dk gecikirse
+                        Gün öncesi piyasa (GÖP) {delay.minutes} dk gecikirse
                         <small>
                             en çok
                             {delay.from > today &&
@@ -102,13 +113,14 @@ export function Doors({
                 </label>
             )}
             <div className={styles.heads}>
-                <b>Satış · EPİAŞ</b>
+                <b>
+                    Satış · EPİAŞ
+                    <br />
+                    Gün içi piyasa (GİP)
+                </b>
                 <b>Plan · TEİAŞ</b>
             </div>
-            <div
-                className={styles.axis}
-                style={{ height: (end - start) * pixels + 28 }}
-            >
+            <div className={styles.axis}>
                 {list("sale")}
                 <div
                     className={kit.walk}

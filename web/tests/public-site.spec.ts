@@ -358,8 +358,8 @@ test("search discovery contains only public canonical pages", async ({
         }),
     );
     expect(entries).toEqual([
-        { loc: "https://pyracast.app/", lastmod: "2026-12-29" },
-        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-29" },
+        { loc: "https://pyracast.app/", lastmod: "2026-12-30" },
+        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-30" },
         {
             loc: "https://pyracast.app/privacy/",
             lastmod: legalCopy("en", "privacy").updated,
@@ -520,12 +520,17 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
         name: "Ana sayfaya git",
         exact: true,
     });
+    const trCalculators = page.locator("main").getByRole("link", {
+        name: "Hesaplayıcılar",
+        exact: true,
+    });
     const trGuides = page.locator("main").getByRole("link", {
-        name: "Rehberler ve hesaplayıcılar",
+        name: "Rehberler",
         exact: true,
     });
     await expect(enHome).toHaveAttribute("href", "/");
     await expect(trHome).toHaveAttribute("href", "/tr/");
+    await expect(trCalculators).toHaveAttribute("href", "/tr/hesapla/");
     await expect(trGuides).toHaveAttribute("href", "/tr/rehber/");
 
     const introColor = await page
@@ -535,6 +540,7 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
     for (const [label, link] of [
         ["enHome", enHome],
         ["trHome", trHome],
+        ["trCalculators", trCalculators],
         ["trGuides", trGuides],
     ] as const) {
         const style = await link.evaluate((el) => {
@@ -592,7 +598,13 @@ test("an unknown path answers a localized not-found page", async ({ page }) => {
     ).toHaveAttribute("href", "/app/");
     await expect(
         page.locator("main").getByRole("link", {
-            name: "Rehberler ve hesaplayıcılar",
+            name: "Rehberler",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+    await expect(
+        page.locator("main").getByRole("link", {
+            name: "Hesaplayıcılar",
             exact: true,
         }),
     ).toHaveCount(0);
@@ -760,7 +772,8 @@ test("public footers link legal and EN discovery pages in both languages", async
         [
             "/tr/",
             [
-                ["Rehberler ve hesaplayıcılar", "/tr/rehber/"],
+                ["Hesaplayıcılar", "/tr/hesapla/"],
+                ["Rehberler", "/tr/rehber/"],
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],

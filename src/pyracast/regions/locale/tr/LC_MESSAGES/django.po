@@ -37,6 +37,12 @@ msgid "%(amount)s, VAT included"
 msgstr "%(amount)s, KDV dahil"
 
 #, python-format
+msgid "%(count)d plant comparison request awaits a reply"
+msgid_plural "%(count)d plant comparison requests await a reply"
+msgstr[0] "%(count)d santral karşılaştırma talebi yanıt bekliyor"
+msgstr[1] "%(count)d santral karşılaştırma talebi yanıt bekliyor"
+
+#, python-format
 msgid "%(count)d task waits for you"
 msgid_plural "%(count)d tasks wait for you"
 msgstr[0] "%(count)d iş sizi bekliyor"
@@ -932,6 +938,15 @@ msgstr "Doğrulama kodu"
 msgid "Authenticator or recovery code"
 msgstr "Doğrulama veya kurtarma kodu"
 
+msgid "Authority check"
+msgstr "Yetki doğrulama yöntemi"
+
+msgid "Authority not confirmed"
+msgstr "Yetki doğrulanamadı"
+
+msgid "Authorized representative"
+msgstr "Yetkili temsilci"
+
 msgid "Automatic"
 msgstr "Otomatik"
 
@@ -956,6 +971,9 @@ msgstr "Onay bekliyor"
 
 msgid "Awaiting publication"
 msgstr "Yayımlama bekleniyor"
+
+msgid "Awaiting reply"
+msgstr "Yanıt bekliyor"
 
 msgid "Axis direction (° from north)"
 msgstr "Eksen yönü (kuzeyden °)"
@@ -1192,6 +1210,9 @@ msgstr ""
 msgid "Check the plant code"
 msgstr "Santral kodunu kontrol edin"
 
+msgid "Check the privacy notice date."
+msgstr "Aydınlatma metninin tarihini kontrol edin."
+
 msgid "Check the reset and processing limits."
 msgstr "Sıfırlama ve işleme sınırlarını kontrol edin."
 
@@ -1425,6 +1446,9 @@ msgstr "Firmalar"
 msgid "Company"
 msgstr "Firma"
 
+msgid "Company email domain"
+msgstr "Şirket e-posta alan adı"
+
 msgid "Company name"
 msgstr "Firmanın adı"
 
@@ -1437,6 +1461,15 @@ msgstr "Karşılaştır"
 
 msgid "Comparison"
 msgstr "Karşılaştırma"
+
+msgid "Comparison ready"
+msgstr "Karşılaştırma hazır"
+
+msgid "Comparison request"
+msgstr "Karşılaştırma talebi"
+
+msgid "Comparison requests"
+msgstr "Karşılaştırma talepleri"
 
 msgid "Complete the plant's technical details before sending it for approval."
 msgstr "Santrali onaya göndermeden önce teknik bilgilerini tamamlayın."
@@ -1477,8 +1510,14 @@ msgstr "Kapatmayı onayla"
 msgid "Confirm switching on"
 msgstr "Açmayı onayla"
 
+msgid "Confirm that you have read the privacy notice."
+msgstr "Aydınlatma metnini okuduğunuzu onaylayın."
+
 msgid "Confirm the market unit and dates"
 msgstr "Piyasa birimini ve tarihleri onaylayın"
+
+msgid "Confirm the selected plant code."
+msgstr "Seçtiğiniz santralin kodunu onaylayın."
 
 msgid "Confirm what the plan measures"
 msgstr "Planın neyi ölçtüğünü doğrulayın"
@@ -1557,8 +1596,22 @@ msgstr "Devam: e-postaya bak"
 msgid "Contract"
 msgstr "Sözleşme"
 
+msgid "Copied"
+msgstr "Kopyalandı"
+
 msgid "Copy it from the email you received."
 msgstr "Gelen e-postadan kopyalayın."
+
+msgid "Copy link"
+msgstr "Bağlantıyı kopyala"
+
+msgid "Copy reply"
+msgstr "Yanıtı kopyala"
+
+msgid "Copy the link now. It is shown only once. No email has been sent."
+msgstr ""
+"Bağlantıyı şimdi kopyalayın. Yalnızca bir kez gösterilir. E-posta "
+"gönderilmedi."
 
 msgid "Correct location"
 msgstr "Konumu düzelt"
@@ -1615,6 +1668,9 @@ msgstr "Özel yerleşim"
 
 msgid "Customer can open it"
 msgstr "Müşteri açabiliyor"
+
+msgid "Customer preview"
+msgstr "Müşterinin göreceği sayfa"
 
 msgid "Customers see an incomplete or paused result until you act."
 msgstr ""
@@ -1682,6 +1738,12 @@ msgstr "Karar kaydedildi."
 
 msgid "Decision title and number"
 msgstr "Karar adı ve sayısı"
+
+msgid "Decline request"
+msgstr "Talebi reddet"
+
+msgid "Declined"
+msgstr "Reddedildi"
 
 msgctxt "offer"
 msgid "Declined"
@@ -1842,6 +1904,9 @@ msgstr "Vade günü"
 
 msgid "Duplicate keys are not allowed."
 msgstr "Yinelenen anahtarlara izin verilmez."
+
+msgid "Duplicate or spam"
+msgstr "Tekrarlanan veya istenmeyen başvuru"
 
 msgid "Duration"
 msgstr "Süre"
@@ -2048,6 +2113,9 @@ msgstr "Yeni bir değer girin veya oranı sonlandırın."
 
 msgid "Email address"
 msgstr "E-posta adresi"
+
+msgid "Email confirmation"
+msgstr "E-posta teyidi"
 
 msgid "Email pages"
 msgstr "E-posta sayfaları"
@@ -2284,6 +2352,12 @@ msgstr "Sıfır veya pozitif bir sayı girin."
 msgid "Epias provider failure"
 msgstr "EPİAŞ sağlayıcı hatası"
 
+msgid "Erase personal data"
+msgstr "Kişisel verileri sil"
+
+msgid "Erased"
+msgstr "Silindi"
+
 msgid "Error"
 msgstr "Hata"
 
@@ -2459,6 +2533,12 @@ msgstr "İlk e-posta: %(when)s"
 
 msgid "First hour"
 msgstr "İlk saat"
+
+msgid "First release"
+msgstr "İlk paylaşım"
+
+msgid "First view"
+msgstr "İlk görüntüleme"
 
 msgid ""
 "Five production files already wait for approval in this workspace. Upload "
@@ -2818,11 +2898,17 @@ msgstr "Saatlik kaynak bilinmiyor"
 msgid "Hourly table"
 msgstr "Saatlik tablo"
 
+msgid "How did you confirm authority?"
+msgstr "Yetkiyi nasıl doğruladınız?"
+
 msgid "I checked it"
 msgstr "Kontrol ettim"
 
 msgid "I checked the first day, source and rates."
 msgstr "İlk günü, dayanağı ve oranları kontrol ettim."
+
+msgid "I confirm the plant code"
+msgstr "Santral kodunu onaylıyorum"
 
 msgid ""
 "I have reviewed the affected forecasts and want to withdraw this observation"
@@ -2917,8 +3003,14 @@ msgstr "Lisans içinde"
 msgid "Inside market unit"
 msgstr "Piyasa biriminde"
 
+msgid "Insufficient data quality"
+msgstr "Veriler güvenilir değil"
+
 msgid "Internal"
 msgstr "Dahili"
+
+msgid "Internal workspace"
+msgstr "İç çalışma alanı"
 
 msgid "Internal workspace status (separate from ordinary alarms)"
 msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
@@ -3255,6 +3347,9 @@ msgstr "Lisanslı GES · katsayı"
 
 msgid "Licensed solar · tolerance"
 msgstr "Lisanslı GES · tolerans"
+
+msgid "Link validity in days"
+msgstr "Bağlantının geçerlilik süresi (gün)"
 
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
@@ -3712,6 +3807,9 @@ msgstr "Aramaya uyan firma yok."
 
 msgid "No comparison"
 msgstr "Karşılaştırma yok"
+
+msgid "No comparison requests."
+msgstr "Karşılaştırma talebi yok."
 
 msgid "No customer email is due today."
 msgstr "Bugün gidecek müşteri e-postası yok."
@@ -4430,6 +4528,9 @@ msgid "Open Settings to review the point entry or monthly repair limit."
 msgstr ""
 "Nokta başlangıç veya aylık onarım sınırını incelemek için Ayarlar'ı açın."
 
+msgid "Open email draft"
+msgstr "E-posta taslağını aç"
+
 msgid "Open incidents"
 msgstr "Açık olaylar"
 
@@ -4478,6 +4579,9 @@ msgstr "Operasyonel gerekçe (müşteri veya santral adı yazmayın)"
 
 msgid "Operations"
 msgstr "İşlemler"
+
+msgid "Operations engineer"
+msgstr "İşletme mühendisi"
 
 msgid "Optional. It stands on the invoice if they asked for it."
 msgstr "İsteğe bağlı. Firma istediyse faturada yazar."
@@ -4747,11 +4851,17 @@ msgstr "Bütün firmalar için dönem"
 msgid "Period start (UTC)"
 msgstr "Dönem başlangıcı (UTC)"
 
+msgid "Permanently erase and disable access"
+msgstr "Kalıcı olarak sil ve erişimi kapat"
+
 msgid "Person"
 msgstr "Kişi"
 
 msgid "Phase"
 msgstr "Aşama"
+
+msgid "Phone call"
+msgstr "Telefon görüşmesi"
 
 msgid "Placement"
 msgstr "Yerleşim"
@@ -4797,6 +4907,9 @@ msgstr "Santral onaylandı"
 
 msgid "Plant approved."
 msgstr "Santral onaylandı."
+
+msgid "Plant code"
+msgstr "Santral kodu"
 
 msgid "Plant data spreadsheet"
 msgstr "Santral veri tablosu"
@@ -4849,6 +4962,9 @@ msgstr "Santral onaylanmadı"
 
 msgid "Plant not approved."
 msgstr "Santral onaylanmadı."
+
+msgid "Plant owner"
+msgstr "Santral sahibi"
 
 msgid "Plant pages"
 msgstr "Santral sayfaları"
@@ -4999,6 +5115,9 @@ msgstr "Bedel, dönem ve koşullar; PDF ekli"
 
 msgid "Printable A4 (HTML)"
 msgstr "Yazdırılabilir A4 (HTML)"
+
+msgid "Private link"
+msgstr "Özel bağlantı"
 
 msgid "Problems"
 msgstr "Sorunlar"
@@ -5265,6 +5384,9 @@ msgstr "Neden"
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
 
+msgid "Reason for declining"
+msgstr "Ret nedeni"
+
 msgid "Reason for reopening"
 msgstr "Yeniden açma gerekçesi"
 
@@ -5376,6 +5498,12 @@ msgstr "Reddedildi"
 msgid "Rejecting closes this review without approval."
 msgstr "Reddetmek bu incelemeyi onay vermeden kapatır."
 
+msgid "Release link"
+msgstr "Bağlantı oluştur"
+
+msgid "Released"
+msgstr "Bağlantı hazır"
+
 msgid "Reload plant"
 msgstr "Santrali yeniden yükle"
 
@@ -5460,6 +5588,9 @@ msgstr "%(eic)s birimi için toplama yeniden açıldı."
 msgid "Repair queued (one bounded attempt)"
 msgstr "Onarım sıraya alındı (tek sınırlı deneme)"
 
+msgid "Replace link and invalidate the old one"
+msgstr "Eski bağlantıyı iptal edip yenisini oluştur"
+
 msgid "Replace listed past-day estimates"
 msgstr "Listelenen geçmiş gün tahminlerini yenile"
 
@@ -5473,6 +5604,9 @@ msgstr "Yenilenen"
 msgctxt "calculation row"
 msgid "Replaced"
 msgstr "Yenilendi"
+
+msgid "Reply"
+msgstr "Yanıt"
 
 msgid "Reported height"
 msgstr "Bildirilen rakım"
@@ -5513,6 +5647,9 @@ msgstr "Talep eden"
 
 msgid "Requested location"
 msgstr "Talep edilen konum"
+
+msgid "Requester’s workspace"
+msgstr "Başvuranın çalışma alanı"
 
 msgid "Requests in progress"
 msgstr "Devam eden istekler"
@@ -5702,6 +5839,9 @@ msgstr "İncelenen kayıt"
 msgid "Revision conflict"
 msgstr "Sürüm çakışması"
 
+msgid "Revoke link"
+msgstr "Bağlantıyı iptal et"
+
 msgid "Revoke this mapping"
 msgstr "Bu eşlemeyi iptal et"
 
@@ -5809,6 +5949,9 @@ msgstr "Doğrulanmamış payı kaydet"
 
 msgid "Save values for at most 31 days at a time."
 msgstr "Tek seferde en fazla 31 günlük değer kaydedin."
+
+msgid "Save verification only"
+msgstr "Yalnızca doğrulamayı kaydet"
 
 msgid "Save verified terms"
 msgstr "Doğrulanmış koşulları kaydet"
@@ -7338,6 +7481,9 @@ msgstr "Bu hesapta geçiş anahtarı yok."
 msgid "This address belongs to this company"
 msgstr "Bu adres bu firmanın"
 
+msgid "This address is not a member of the selected workspace."
+msgstr "Bu adres seçilen çalışma alanına üye değil."
+
 msgid "This address no longer belongs to the company's people."
 msgstr "Bu adres artık firmanın kişileri arasında değil."
 
@@ -7745,6 +7891,9 @@ msgstr "Kısa sürede çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin
 msgid "Too many invitations were sent. Try again later."
 msgstr "Çok fazla davet gönderildi. Daha sonra tekrar deneyin."
 
+msgid "Trading desk"
+msgstr "Ticaret masası"
+
 msgid "Trial"
 msgstr "Deneme"
 
@@ -7878,6 +8027,9 @@ msgstr "Okunamayan değer"
 msgid "Unspecified"
 msgstr "Belirtilmedi"
 
+msgid "Unsupported plant"
+msgstr "Desteklenmeyen santral"
+
 #, python-format
 msgid "Until %(day)s an offer may still be accepted. We took %(next)s."
 msgstr ""
@@ -7897,6 +8049,9 @@ msgstr "Doğrulanmamış önceki tüketim payı (ağırlık)"
 
 msgid "Unverified terms — rolling limit active"
 msgstr "Doğrulanmamış koşullar — kayan sınır etkin"
+
+msgid "Update preview"
+msgstr "Önizlemeyi güncelle"
 
 msgid "Update time"
 msgstr "Güncelleme saati"
@@ -7918,6 +8073,10 @@ msgstr "Yüklenen dosya"
 
 msgid "Usage details"
 msgstr "Kullanım ayrıntıları"
+
+msgid "Use a different check for a public mailbox."
+msgstr ""
+"Herkese açık e-posta hizmetleri için başka bir doğrulama yöntemi seçin."
 
 msgid "Use at most 500 characters for the reason."
 msgstr "Gerekçe en fazla 500 karakter olabilir."
@@ -7977,6 +8136,9 @@ msgstr "Doğrulama zaten sırada veya yakın zamanda istendi."
 msgid "Verification queued for the saved day."
 msgstr "Arşivlenmiş gün için doğrulama sıraya alındı."
 
+msgid "Verified"
+msgstr "Yetki doğrulandı"
+
 msgid "Verified additional capacity"
 msgstr "Doğrulanmış ek kapasite"
 
@@ -8031,6 +8193,12 @@ msgstr "Tümünü gör"
 msgid "Viewed %(resource)s"
 msgstr "%(resource)s görüntülendi"
 
+msgid "Views"
+msgstr "Görüntüleme sayısı"
+
+msgid "Wait for settlement"
+msgstr "Uzlaştırmayı bekle"
+
 msgid "Waiting"
 msgstr "Bekliyor"
 
@@ -8054,6 +8222,9 @@ msgstr "Sağlayıcının yayımlaması bekleniyor"
 
 msgid "Waiting for publication"
 msgstr "Siteye yansıması bekleniyor"
+
+msgid "Waiting for settlement"
+msgstr "Uzlaştırma bekleniyor"
 
 msgid "Waiting for weather data."
 msgstr "Hava verileri bekleniyor."
@@ -8312,6 +8483,9 @@ msgstr "Hava gözlemini geri çek"
 msgid "Withdrawn"
 msgstr "Geri çekildi"
 
+msgid "Withdrawn by requester"
+msgstr "Talep geri çekildi"
+
 msgid "Withdrawn on %(day)s: %(note)s"
 msgstr "%(day)s tarihinde geri alındı: %(note)s"
 
@@ -8350,6 +8524,9 @@ msgstr "Çalışma alanı yöneticisinin e-posta adresi (isteğe bağlı)"
 
 msgid "Workspace administrator: manages plants, members and settings"
 msgstr "Çalışma alanı yöneticisi: santralleri, üyeleri ve ayarları yönetir"
+
+msgid "Workspace membership"
+msgstr "Çalışma alanı üyeliği"
 
 msgid "Workspace name"
 msgstr "Çalışma alanı adı"

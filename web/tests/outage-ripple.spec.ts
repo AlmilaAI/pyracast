@@ -1,271 +1,568 @@
 import { accessibilityViolations } from "./support/accessibility";
-import { test, expect } from "./support/test";
+import { expect, test } from "./support/test";
 import budget from "../bundle-budget.json";
 import { gzipBytes } from "../testing/bundle-budget";
 import {
-    DEFAULT_STATE,
-    evaluateOutage as evaluate,
-    type OutageInput,
-    formatDecimalTr,
-    formatLossMwhTr,
-    normalizeWindow,
+    DEFAULT_INPUT,
+    MW_PROBLEMS,
+    TIME_PROBLEM,
+    evaluateOutage,
+    inferStartDay,
+    outageRules,
+    parseClock,
+    readLossMw,
+    minuteOf,
 } from "../src/features/public-site/instruments/outage-ripple/model";
+import { dotUnclearText } from "../src/features/public-site/number-input";
+import { clock } from "../src/features/public-site/instruments/gates";
 import {
     outageRippleDescription,
     outageRipplePath,
     outageRippleTitle,
     outageRippleUpdated,
 } from "../src/lib/outage-ripple-metadata";
-
 import { readBundle } from "../src/lib/content/store";
-import { deliveryGates } from "../src/features/public-site/instruments/gates";
 
-const rules = readBundle().ruleData.rules;
-const gates = deliveryGates(rules, "2026-12-31")!;
-const evaluateOutage = (input: OutageInput) => evaluate(input, gates);
+const bundleRules = readBundle().ruleData.rules;
+const rules2026 = outageRules(bundleRules, "2026-12-30")!;
+const rulesDec31 = outageRules(bundleRules, "2026-12-31")!;
+const rules2027 = outageRules(bundleRules, "2027-01-01")!;
+const rulesJan02 = outageRules(bundleRules, "2027-01-02")!;
 
-test("outage gates use delivery-day rules across the year boundary", () => {
-    const key = "plan.intradayGateBeforeDelivery";
-    const changed = {
-        ...rules,
-        [key]: [
-            { ...rules[key]![0], validFrom: "2027-01-01", value: 90 },
-            ...rules[key]!,
-        ] as const,
-    };
-    const before = deliveryGates(changed, "2026-12-31")!;
-    const after = deliveryGates(changed, "2027-01-01")!;
-    const fault = {
-        ...DEFAULT_STATE,
-        faultStartMin: 10 * 60 + 30,
-        reportDelayMin: 0,
-    };
-    expect(evaluate(fault, before).hours[12]!.gate).toBe("sale_and_plan");
-    const latest = evaluate(fault, after);
-    expect(latest.hours[12]!.gate).toBe("plan_only");
-    expect(latest.handoffText).toContain("H−90");
-    expect(
-        evaluate({ ...fault, reportDelayMin: 30 }, after).hours[12]!.gate,
-    ).toBe("locked");
-    expect(
-        evaluate(
+test("outage model judges gates at askedAt, handles yesterday starts, DBP regimes, TEİAŞ, YEK-G, and day-ahead delay", () => {
+    // Example: aggregator, 10 MW, 10:05–14:05, asked at 10:05, before 1 Jan 2027
+    const base = evaluateOutage(DEFAULT_INPUT, rules2026);
+    expect(base.askedAt).toBe(10 * 60 + 5);
+    expect(base.returnNextDay).toBe(false);
+    expect(base.returnLabel).toBeNull();
+    expect(base.headline).toBe("Toplayıcınıza hemen bildirin.");
+    expect(base.dbpLine).toBe(
+        "EPİAŞ Dâhilî Bilgi Platformu'nda (DBP) 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer.",
+    );
+    expect(base.notes).toEqual([
+        "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
+    ]);
+    expect(base.saleLine).toBe(
+        "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
+    );
+    expect(base.tomorrowLine).toBeNull();
+    expect(base.affectedHours.map((h) => [h.hour, h.state])).toEqual([
+        [10, "closed"],
+        [11, "plan_only"],
+        [12, "sale_and_plan"],
+        [13, "sale_and_plan"],
+        [14, "sale_and_plan"],
+    ]);
+    expect(base.messageText.startsWith("ÖRNEK\nArıza bildirimi\n")).toBe(true);
+    expect(base.messageText).toContain("Kayıp güç: 10 MW");
+    expect(base.messageText).toContain("Başlangıç: 30 Aralık 2026 10:05");
+    expect(base.messageText).toContain("Beklenen dönüş: 30 Aralık 2026 14:05");
+    expect(base.messageText).toContain("30 Aralık 2026 10:05 itibarıyla:");
+    expect(base.messageText).toContain(
+        "Satış düzeltmesi açık: 12:00–13:00 (son 11:00), 13:00–14:00 (son 12:00), 14:00–15:00 (son 13:00)",
+    );
+    expect(base.messageText).toContain(
+        "Yalnız plan açık: 11:00–12:00 (son 10:30)",
+    );
+    expect(base.messageText).toContain("Kapandı: 10:00–11:00");
+    // DBP not in force -> no DBP line in the message at all
+    expect(base.messageText).not.toContain("DBP");
+
+    // Fault (a) by hand: 30 Dec 11:20, fault 10:05–14:05 -> 10 & 11 shut, 12 plan-only, 13 & 14 open
+    const askedLater = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            nowMin: 11 * 60 + 20,
+            isExample: false,
+        },
+        rules2026,
+    );
+    expect(askedLater.askedAt).toBe(11 * 60 + 20);
+    expect(askedLater.firstSaleOpen?.hour).toBe(13);
+    expect(askedLater.saleLine).toBe(
+        "Satışı düzeltilebilen ilk saat 13:00–14:00, son 12:00.",
+    );
+    expect(askedLater.affectedHours.map((h) => [h.hour, h.state])).toEqual([
+        [10, "closed"],
+        [11, "closed"],
+        [12, "plan_only"],
+        [13, "sale_and_plan"],
+        [14, "sale_and_plan"],
+    ]);
+    expect(askedLater.messageText).toContain(
+        "30 Aralık 2026 11:20 itibarıyla:",
+    );
+    expect(askedLater.messageText).toContain(
+        "Kapandı: 10:00–11:00, 11:00–12:00",
+    );
+    expect(askedLater.messageText).toContain(
+        "Yalnız plan açık: 12:00–13:00 (son 11:30)",
+    );
+    expect(askedLater.messageText).toContain(
+        "Satış düzeltmesi açık: 13:00–14:00 (son 12:00), 14:00–15:00 (son 13:00)",
+    );
+
+    // Fault finished before now: start 09:00, return 10:00, now 11:20 -> all affected hours shut
+    const finished = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            startMin: 9 * 60,
+            returnClockMin: 10 * 60,
+            nowMin: 11 * 60 + 20,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(finished.returnNextDay).toBe(false);
+    expect(finished.returnLabel).toBeNull();
+    expect(finished.affectedHours.map((h) => [h.hour, h.state])).toEqual([
+        [9, "closed"],
+    ]);
+    expect(finished.firstSaleOpen).toBeNull();
+    expect(finished.saleLine).toBe(
+        "Bugün satışı düzeltilebilecek saat kalmadı.",
+    );
+
+    // Now before start (coming case): now 09:00, start 10:05 -> askedAt = 10:05
+    const coming = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            seller: "own",
+            lostMw: 30,
+            startMin: 10 * 60 + 5,
+            returnClockMin: 14 * 60 + 5,
+            nowMin: 9 * 60,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(coming.askedAt).toBe(10 * 60 + 5);
+    expect(coming.firstSaleOpen?.hour).toBe(12);
+    expect(coming.headline).toBe(
+        "Dâhilî Bilgi Platformu'na (DBP) girin, son 11:05.",
+    );
+
+    // Exact boundary: minute on a gate is shut (hour 12: sale 11:00, plan 11:30)
+    const hour12At = (nowMin: number) =>
+        evaluateOutage(
             {
-                ...fault,
-                faultStartMin: 1435,
-                expectedReturnMin: 1440,
-                reportDelayMin: 10,
+                ...DEFAULT_INPUT,
+                startMin: 10 * 60,
+                returnClockMin: 14 * 60,
+                nowMin,
+                isExample: false,
             },
-            before,
-        ).hours[0]!.gate,
-    ).toBe("locked");
+            rules2027,
+        ).hours.find((h) => h.hour === 12)!;
+    expect(hour12At(10 * 60 + 59).state).toBe("sale_and_plan");
+    expect(hour12At(11 * 60).state).toBe("plan_only");
+    expect(hour12At(11 * 60 + 29).state).toBe("plan_only");
+    expect(hour12At(11 * 60 + 30).state).toBe("closed");
+
+    // Start yesterday 23:40 (-20) asked 00:30 (30), return 09:00 today (shownDay = 2026-12-31)
+    const fromYesterday = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: minuteOf("2026-12-30", 23 * 60 + 40, "2026-12-31"),
+            returnClockMin: 9 * 60,
+            nowMin: 30,
+            isExample: false,
+        },
+        rulesDec31,
+    );
+    expect(fromYesterday.startMin).toBe(-20);
+    expect(fromYesterday.startDay).toBe("2026-12-30");
+    expect(fromYesterday.askedAt).toBe(30);
+    expect(fromYesterday.returnNextDay).toBe(false);
+    expect(fromYesterday.returnLabel).toBe("bugün");
+    expect(fromYesterday.affectedHours.map((h) => [h.hour, h.state])).toEqual([
+        [7, "sale_and_plan"],
+        [8, "sale_and_plan"],
+    ]);
+    expect(fromYesterday.firstSaleOpen?.span).toBe("07:00–08:00");
+    expect(fromYesterday.saleLine).toBe(
+        "Satışı düzeltilebilen ilk saat 07:00–08:00, son 06:00.",
+    );
+    // DBP not in force on 30 Dec 2026
+    expect(fromYesterday.headline).toBe(
+        "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
+    );
+    expect(fromYesterday.dbpLine).toBe(
+        "EPİAŞ Dâhilî Bilgi Platformu'nda (DBP) 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer. Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.",
+    );
+    expect(fromYesterday.messageText).toContain(
+        "Başlangıç: 30 Aralık 2026 23:40",
+    );
+    expect(fromYesterday.messageText).toContain(
+        "Beklenen dönüş: 31 Aralık 2026 09:00",
+    );
+    expect(fromYesterday.messageText).toContain(
+        "31 Aralık 2026 00:30 itibarıyla:",
+    );
+    expect(fromYesterday.messageText).not.toContain("DBP");
+
+    // Start yesterday 31 Dec 2026 23:40 asked on 1 Jan 2027 00:30 -> still not in force on start day!
+    const acrossNewYear = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: -20,
+            returnClockMin: 9 * 60,
+            nowMin: 30,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(acrossNewYear.startDay).toBe("2026-12-31");
+    expect(acrossNewYear.headline).toBe(
+        "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
+    );
+    expect(acrossNewYear.messageText).not.toContain("DBP");
+
+    // Start yesterday 1 Jan 2027 23:40 asked on 2 Jan 2027 00:30 -> DBP in force, deadline 00:40 on shown day (not passed yet)
+    const jan2Open = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: -20,
+            returnClockMin: 9 * 60,
+            nowMin: 30,
+            isExample: false,
+        },
+        rulesJan02,
+    );
+    expect(jan2Open.headline).toBe(
+        "Dâhilî Bilgi Platformu'na (DBP) girin, son 00:40.",
+    );
+    expect(jan2Open.messageText).toContain("DBP girişi: son 2 Ocak 2027 00:40");
+
+    // Same fault at 00:40 (exact deadline minute -> passed!)
+    const jan2Passed = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: -20,
+            returnClockMin: 9 * 60,
+            nowMin: 40,
+            isExample: false,
+        },
+        rulesJan02,
+    );
+    expect(jan2Passed.headline).toBe(
+        "Dâhilî Bilgi Platformu'na (DBP) hemen girin.",
+    );
+    expect(jan2Passed.dbpLine).toBe(
+        "Son saat 00:40 geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.",
+    );
+    expect(jan2Passed.messageText).toContain(
+        "DBP girişi: son saat 2 Ocak 2027 00:40 geçti",
+    );
+
+    // Start yesterday 22:30 -> deadline 23:30 (dün) on shown day
+    const yesterdayDeadline = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: -90,
+            returnClockMin: 9 * 60,
+            nowMin: 30,
+            isExample: false,
+        },
+        rulesJan02,
+    );
+    expect(yesterdayDeadline.headline).toBe(
+        "Dâhilî Bilgi Platformu'na (DBP) hemen girin.",
+    );
+    expect(yesterdayDeadline.dbpLine).toContain("Son saat 23:30 (dün) geçti.");
+    // Deadline is on the start day (1 Jan 2027) -> message omits date on DBP time
+    expect(yesterdayDeadline.messageText).toContain(
+        "DBP girişi: son saat 23:30 geçti",
+    );
+
+    // DBP passed on 1 Jan 2027 for aggregator >= 30, aggregator < 30, own < 30 (YEK-G)
+    const agg30Passed = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            lostMw: 30,
+            nowMin: 11 * 60 + 5,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(agg30Passed.dbpLine).toBe(
+        "Dâhilî Bilgi Platformu (DBP) açıklamasını toplayıcı yapar; son saat 11:05 geçti.",
+    );
+    expect(agg30Passed.notes).toEqual([
+        "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
+    ]);
+    expect(agg30Passed.messageText).toContain("DBP: son saat 11:05 geçti");
+
+    const aggSubPassed = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            lostMw: 10,
+            nowMin: 11 * 60 + 20,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(aggSubPassed.dbpLine).toBe(
+        "Portföydeki kayıp 50 MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; son saat 11:05 geçti.",
+    );
+
+    const ownSubOpen = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            seller: "own",
+            lostMw: 29.9,
+            nowMin: 10 * 60 + 30,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(ownSubOpen.headline).toBe(
+        "Dâhilî Bilgi Platformu (DBP) eşiğinin altında.",
+    );
+    expect(ownSubOpen.dbpLine).toBe(
+        "Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; son 11:05.",
+    );
+    expect(ownSubOpen.notes).toEqual([
+        "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
+        "İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin.",
+    ]);
+
+    const ownSubPassed = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            seller: "own",
+            lostMw: 29.9,
+            nowMin: 11 * 60 + 5,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(ownSubPassed.dbpLine).toBe(
+        "Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; son saat 11:05 geçti.",
+    );
+
+    // Start today 23:40, return 09:00 tomorrow -> tomorrow sun only, no today sun
+    const tonightToTomorrow = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: 23 * 60 + 40,
+            returnClockMin: 9 * 60,
+            nowMin: 23 * 60 + 40,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(tonightToTomorrow.returnNextDay).toBe(true);
+    expect(tonightToTomorrow.returnLabel).toBe("yarın");
+    expect(tonightToTomorrow.affectedHours).toHaveLength(0);
+    expect(tonightToTomorrow.hasTomorrowSun).toBe(true);
+    expect(tonightToTomorrow.saleLine).toBeNull();
+    expect(tonightToTomorrow.headline).toBe(
+        "Dâhilî Bilgi Platformu'na (DBP) girin, son 00:40 (yarın).",
+    );
+    expect(tonightToTomorrow.tomorrowLine).toBe(
+        "Arıza yarına sarkıyor: yarının teklifi ve ilk planı kapandı; yarının satışını GİP'te, planını KGÜP'te güncelleyin.",
+    );
+    expect(tonightToTomorrow.messageText).toContain(
+        "DBP girişi: son 2 Ocak 2027 00:40",
+    );
+    expect(tonightToTomorrow.messageText).not.toContain(
+        "Bu saatlerde güneş yok",
+    );
+
+    // Tomorrow-line regimes by askedAt, including 2027 dayAheadMaxDelay (12:30–14:15) vs 2026 (no delay)
+    const tomorrowAt = (nowMin: number, rules = rules2027) =>
+        evaluateOutage(
+            {
+                ...DEFAULT_INPUT,
+                startMin: 10 * 60,
+                returnClockMin: 9 * 60,
+                nowMin,
+                isExample: false,
+            },
+            rules,
+        ).tomorrowLine;
+
+    expect(tomorrowAt(12 * 60 + 29)).toBe(
+        "Arıza yarına sarkıyor: yarının teklifini (son 12:30), EAK ve KGÜP'ünü (son 15:30) kalan güce göre verin.",
+    );
+    expect(tomorrowAt(12 * 60 + 30, rules2027)).toBe(
+        "Arıza yarına sarkıyor: teklif kapanışı ertelendiyse (en geç 14:15) yarının teklifini, her durumda EAK ve KGÜP'ünü (son 15:30) kalan güce göre verin.",
+    );
+    expect(tomorrowAt(14 * 60 + 14, rules2027)).toContain("en geç 14:15");
+    expect(tomorrowAt(14 * 60 + 15, rules2027)).toBe(
+        "Arıza yarına sarkıyor: yarının teklifi kapandı; EAK ve KGÜP'ü kalan güce göre verin (son 15:30), satışı GİP açılınca (18:00) düzeltin.",
+    );
+    // In 2026 dayAheadMaxDelay does not apply: 12:30 immediately says offers closed
+    expect(tomorrowAt(12 * 60 + 30, rules2026)).toBe(
+        "Arıza yarına sarkıyor: yarının teklifi kapandı; EAK ve KGÜP'ü kalan güce göre verin (son 15:30), satışı GİP açılınca (18:00) düzeltin.",
+    );
+    expect(tomorrowAt(15 * 60 + 30)).toBe(
+        "Arıza yarına sarkıyor: yarının teklifi ve ilk planı kapandı; KGÜP'ü güncelleyin, satışı GİP açılınca (18:00) düzeltin.",
+    );
+    expect(tomorrowAt(18 * 60)).toBe(
+        "Arıza yarına sarkıyor: yarının teklifi ve ilk planı kapandı; yarının satışını GİP'te, planını KGÜP'te güncelleyin.",
+    );
+
+    // Back before tomorrow's sun -> no tomorrow line
+    const overnight = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            startMin: 14 * 60,
+            returnClockMin: 3 * 60,
+            nowMin: 14 * 60,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(overnight.returnNextDay).toBe(true);
+    expect(overnight.hasTomorrowSun).toBe(false);
+    expect(overnight.tomorrowLine).toBeNull();
+
+    // Fault with no sun at all
+    const nightOnly = evaluateOutage(
+        {
+            seller: "own",
+            lostMw: 35,
+            startMin: 23 * 60 + 15,
+            returnClockMin: 23 * 60 + 45,
+            nowMin: 23 * 60 + 15,
+            isExample: false,
+        },
+        rules2027,
+    );
+    expect(nightOnly.hasTomorrowSun).toBe(false);
+    expect(nightOnly.saleLine).toBe(
+        "Bu saatlerde güneş yok; satış ve plan değişmez.",
+    );
+
+    // inferStartDay boundary: >12 hours after now means yesterday, <=12 hours means today
+    expect(inferStartDay("2026-12-31", 30, 23 * 60 + 40)).toBe("2026-12-30");
+    expect(inferStartDay("2026-12-31", 9 * 60, 10 * 60 + 5)).toBe("2026-12-31");
+    expect(inferStartDay("2026-12-31", 30, 12 * 60 + 30)).toBe("2026-12-31");
+    expect(inferStartDay("2026-12-31", 30, 12 * 60 + 31)).toBe("2026-12-30");
+
+    // Rule-book gate overrides flow directly into deadlines and tomorrow line
+    const custom = outageRules(
+        {
+            ...bundleRules,
+            "plan.intradayGateBeforeDelivery": [
+                {
+                    ...bundleRules["plan.intradayGateBeforeDelivery"]![0],
+                    validFrom: "2027-01-01",
+                    value: 90,
+                },
+                ...bundleRules["plan.intradayGateBeforeDelivery"]!,
+            ],
+            "market.dayAheadOfferClose": [
+                {
+                    ...bundleRules["market.dayAheadOfferClose"]![0],
+                    validFrom: "2027-01-01",
+                    value: 14 * 60 + 15,
+                },
+                ...bundleRules["market.dayAheadOfferClose"]!,
+            ],
+        },
+        "2027-01-01",
+    )!;
+    const customEval = evaluateOutage(
+        {
+            ...DEFAULT_INPUT,
+            returnClockMin: 9 * 60,
+            nowMin: 10 * 60 + 5,
+            isExample: false,
+        },
+        custom,
+    );
+    expect(
+        clock(customEval.hours.find((h) => h.hour === 12)!.saleLimitMin),
+    ).toBe("10:30");
+    expect(customEval.assumptionLine).toBe(
+        "TEİAŞ talimatı veya kısıt listesi planı daha erken kilitleyebilir.",
+    );
+    expect(customEval.tomorrowLine).toContain("son 14:15");
 });
 
-test("outage model evaluates 0-to-4 stations, exact rational rounding, daylight edge, and clamping", () => {
-    const base = evaluateOutage(DEFAULT_STATE);
-    expect(base.lostMw).toBe(10);
-    expect(base.availableMw).toBe(30);
-    expect(base.noticeClock).toBe("10:20");
-    expect(base.dbp.tone).toBe("within");
-    expect(base.dbp.deadlineClock).toBe("11:05");
-    expect(base.lockedAffected).toContain(10);
-    expect(base.planOnlyAffected).toContain(11);
-    expect(base.saleAndPlanAffected).toEqual(expect.arrayContaining([12, 13]));
-    expect(base.hasDaylightLoss).toBe(true);
-    expect(base.lostTotalMwh).toBeGreaterThan(0);
+test("only aggregator messages that name EAK or KGÜP end with the filing clarification", () => {
+    const clarification =
+        "EAK ve KGÜP'ü biz veriyorsak onları biz güncelleriz.";
+    const overnight = {
+        ...DEFAULT_INPUT,
+        startMin: 10 * 60,
+        returnClockMin: 9 * 60,
+        nowMin: 11 * 60,
+        isExample: false,
+    };
+    const both = evaluateOutage(overnight, rules2026).messageText;
+    expect(both).toContain("EAK ve KGÜP'ünü (son 15:30)");
+    expect(both.split("\n").at(-1)).toBe(clarification);
 
-    // Exact rational rounding: 06:00-06:15 (15/60 h) at 2.4 MW * 1/4 lost = 0.15 MWh -> rounds to 0.2 MWh.
-    const quarterMorning = evaluateOutage({
-        regime: "direct",
-        tripped: [true, false, false, false],
-        faultStartMin: 6 * 60,
-        expectedReturnMin: 6 * 60 + 15,
-        reportDelayMin: 10,
-    });
-    expect(quarterMorning.hours[6]!.lostMwh).toBeCloseTo(0.15, 10);
-    expect(quarterMorning.lostTotalMwh).toBe(0.2);
-    expect(formatDecimalTr(quarterMorning.lostTotalMwh)).toBe("0,2");
+    const planOnly = evaluateOutage(
+        { ...overnight, nowMin: 16 * 60 },
+        rules2026,
+    ).messageText;
+    expect(planOnly).toContain("KGÜP'ü güncelleyin");
+    expect(planOnly.split("\n").at(-1)).toBe(clarification);
 
-    // Tiny daylight loss (19:00-19:05, 0.4 MW * 1/4 * 5/60 = 0.00833 MWh) must NOT classify as night.
-    const duskSliver = evaluateOutage({
-        regime: "direct",
-        tripped: [true, false, false, false],
-        faultStartMin: 19 * 60,
-        expectedReturnMin: 19 * 60 + 5,
-        reportDelayMin: 10,
-    });
-    expect(duskSliver.hasDaylightLoss).toBe(true);
-    expect(duskSliver.dbp.nightNote).toBeNull();
-    expect(
-        formatLossMwhTr(duskSliver.lostTotalMwh, duskSliver.hasDaylightLoss),
-    ).toBe("<0,1 MWh");
-    expect(duskSliver.handoffText).not.toContain("gün ışığı dışı");
-
-    // 2 stations (20 MW) vs 3 stations (30 MW exact threshold) vs 4 stations (40 MW above threshold)
-    const two = evaluateOutage({
-        ...DEFAULT_STATE,
-        regime: "direct",
-        tripped: [true, true, false, false],
-    });
-    expect(two.lostMw).toBe(20);
-    expect(two.dbp.mandatoryThresholdMet).toBe(false);
-
-    const three = evaluateOutage({
-        ...DEFAULT_STATE,
-        regime: "direct",
-        tripped: [true, true, true, false],
-    });
-    expect(three.lostMw).toBe(30);
-    expect(three.dbp.mandatoryThresholdMet).toBe(true);
-    expect(three.dbp.thresholdNote).toContain("30 MW tesis eşiğine ulaşıyor");
-
-    const total = evaluateOutage({
-        ...DEFAULT_STATE,
-        regime: "direct",
-        tripped: [true, true, true, true],
-    });
-    expect(total.lostMw).toBe(40);
-    expect(total.availableMw).toBe(0);
-    expect(total.dbp.thresholdNote).toContain("30 MW tesis eşiğini aşıyor");
-    expect(total.hours[11]!.remainingMw).toBe(0);
-    expect(total.hours[12]!.remainingMw).toBe(0);
-
-    // 0 stations tripped -> neutral empty state
-    const none = evaluateOutage({
-        ...DEFAULT_STATE,
-        tripped: [false, false, false, false],
-    });
-    expect(none.lostMw).toBe(0);
-    expect(none.availableMw).toBe(40);
-    expect(none.lostTotalMwh).toBe(0);
-    expect(none.hasDaylightLoss).toBe(false);
-    expect(none.dbp.tone).toBe("none");
-    expect(none.dbp.headline).toBe("Arıza yok");
-
-    // Clamping / auto-push when start >= return
-    expect(normalizeWindow(14 * 60 + 30, 14 * 60, "start")).toEqual({
-        faultStartMin: 14 * 60 + 30,
-        expectedReturnMin: 14 * 60 + 45,
-    });
-    expect(normalizeWindow(14 * 60, 13 * 60, "end")).toEqual({
-        faultStartMin: 14 * 60,
-        expectedReturnMin: 14 * 60 + 5,
-    });
-    expect(normalizeWindow(23 * 60 + 55, 23 * 60, "start")).toEqual({
-        faultStartMin: 23 * 60 + 55,
-        expectedReturnMin: 24 * 60,
-    });
-
-    const invertedEval = evaluateOutage({
-        ...DEFAULT_STATE,
-        faultStartMin: 15 * 60,
-        expectedReturnMin: 12 * 60,
-    });
-    expect(invertedEval.expectedReturnMin).toBeGreaterThan(
-        invertedEval.faultStartMin,
+    const own = evaluateOutage(
+        { ...overnight, seller: "own" },
+        rules2026,
+    ).messageText;
+    expect(own).toContain("EAK ve KGÜP'ünü (son 15:30)");
+    expect(own).not.toContain(clarification);
+    expect(evaluateOutage(DEFAULT_INPUT, rules2026).messageText).not.toContain(
+        clarification,
     );
 });
 
-test("outage model enforces exact H-60/H-30 boundaries, 59/60/61 DBP cliff, conditional sub-threshold, and 24:00 span", () => {
-    // Exact H-60 and H-30 equality boundaries for delivery hour 12 (720 min)
-    const beforeH60 = evaluateOutage({
-        ...DEFAULT_STATE,
-        faultStartMin: 10 * 60 + 59,
-        expectedReturnMin: 13 * 60,
-        reportDelayMin: 0, // notice 10:59 (659) -> hour 12 sale+plan open
-    });
-    const atH60 = evaluateOutage({
-        ...DEFAULT_STATE,
-        faultStartMin: 11 * 60,
-        expectedReturnMin: 13 * 60,
-        reportDelayMin: 0, // notice 11:00 (660) -> hour 12 plan_only
-    });
-    const beforeH30 = evaluateOutage({
-        ...DEFAULT_STATE,
-        faultStartMin: 11 * 60 + 29,
-        expectedReturnMin: 13 * 60,
-        reportDelayMin: 0, // notice 11:29 (689) -> hour 12 plan_only
-    });
-    const atH30 = evaluateOutage({
-        ...DEFAULT_STATE,
-        faultStartMin: 11 * 60 + 30,
-        expectedReturnMin: 13 * 60,
-        reportDelayMin: 0, // notice 11:30 (690) -> hour 12 locked
-    });
-    expect(beforeH60.hours[12]!.gate).toBe("sale_and_plan");
-    expect(atH60.hours[12]!.gate).toBe("plan_only");
-    expect(beforeH30.hours[12]!.gate).toBe("plan_only");
-    expect(atH30.hours[12]!.gate).toBe("locked");
-
-    // 59 / 60 / 61-minute DBP cliff at >= 30 MW in both regimes
-    for (const regime of ["direct", "aggregator"] as const) {
-        const at59 = evaluateOutage({
-            ...DEFAULT_STATE,
-            regime,
-            tripped: [true, true, true, false],
-            reportDelayMin: 59,
-        });
-        const at60 = evaluateOutage({
-            ...DEFAULT_STATE,
-            regime,
-            tripped: [true, true, true, false],
-            reportDelayMin: 60,
-        });
-        const at61 = evaluateOutage({
-            ...DEFAULT_STATE,
-            regime,
-            tripped: [true, true, true, false],
-            reportDelayMin: 61,
-        });
-        expect(at59.dbp.tone, `${regime} at 59`).toBe("within");
-        expect(at60.dbp.tone, `${regime} at 60`).toBe("boundary");
-        expect(at61.dbp.tone, `${regime} at 61`).toBe("late");
-        expect(at61.dbp.detail).toContain("1 Ocak 2027'den itibaren");
-        expect(at61.handoffText).toContain("30 MW");
-        expect(at61.handoffText).toContain("kamuya açıklanmadan işlem");
-        expect(at61.handoffText).toContain("Neden:");
-        expect(at61.handoffText).toContain(
-            "TEİAŞ talimatı veya kısıt listesi KGÜP'ü daha erken kilitleyebilir.",
-        );
-    }
-
-    // Sub-threshold direct (10 MW, 61 min) stays conditional on inside information
-    const subDirectLate = evaluateOutage({
-        ...DEFAULT_STATE,
-        regime: "direct",
-        tripped: [true, false, false, false],
-        reportDelayMin: 61,
-    });
-    expect(subDirectLate.dbp.mandatoryThresholdMet).toBe(false);
-    expect(subDirectLate.dbp.headline).toContain("Dâhilî bilgiyse");
-
-    // Full-day fault prints 00:00–24:00 cleanly, never 00:00–00:00
-    const fullDay = evaluateOutage({
-        regime: "direct",
-        tripped: [true, true, true, false],
-        faultStartMin: 0,
-        expectedReturnMin: 24 * 60,
-        reportDelayMin: 15,
-    });
-    expect(fullDay.handoffText).toContain("Etkilenen saatler: 00:00–24:00");
-
-    // Late-evening / midnight fault: 0.0 MWh lost yet DBP 1-hour rule still applies
-    const nightFault = evaluateOutage({
-        regime: "direct",
-        tripped: [true, true, true, false],
-        faultStartMin: 23 * 60 + 30,
-        expectedReturnMin: 24 * 60,
-        reportDelayMin: 15,
-    });
-    expect(nightFault.hasDaylightLoss).toBe(false);
-    expect(formatDecimalTr(nightFault.lostTotalMwh)).toBe("0,0");
-    expect(nightFault.dbp.deadlineClock).toBe("00:30 (ertesi gün)");
-    expect(nightFault.dbp.deadlineNextDay).toBe(true);
-    expect(nightFault.dbp.nightNote).toContain("gece ve tatil");
-    expect(nightFault.affectedNightHours).toEqual([23]);
-    expect(nightFault.handoffText).toContain("0,0 MWh");
+test("MW parser validates decimal comma/point, bounds, and shared unclear-dot message", () => {
+    expect(readLossMw("10")).toEqual({ value: 10 });
+    expect(readLossMw("12,5")).toEqual({ value: 12.5 });
+    expect(readLossMw("12.5")).toEqual({ value: 12.5 });
+    expect(readLossMw("5000")).toEqual({ value: 5000 });
+    expect(readLossMw("")).toEqual({ problem: "missing" });
+    expect(readLossMw("abc")).toEqual({ problem: "notANumber" });
+    expect(readLossMw("2.500")).toEqual({ problem: "dotUnclear" });
+    expect(readLossMw("0")).toEqual({ problem: "nonPositive" });
+    expect(readLossMw("-5")).toEqual({ problem: "nonPositive" });
+    expect(readLossMw("5000,1")).toEqual({ problem: "tooLarge" });
+    expect(MW_PROBLEMS.dotUnclear).toBe(dotUnclearText);
 });
 
-test("outage route has valid redirects, sitemap, SEO metadata, cross-links and SSR without JS", async ({
+test("24h clock parser accepts colon, dot, compact digits, and single hour; rejects invalid times", () => {
+    expect(parseClock("10:05")).toBe(10 * 60 + 5);
+    expect(parseClock("10.05")).toBe(10 * 60 + 5);
+    expect(parseClock("1005")).toBe(10 * 60 + 5);
+    expect(parseClock("905")).toBe(9 * 60 + 5);
+    expect(parseClock("9")).toBe(9 * 60);
+    expect(parseClock("09")).toBe(9 * 60);
+    expect(parseClock("0")).toBe(0);
+    expect(parseClock("9:05")).toBe(9 * 60 + 5);
+    expect(parseClock("9.05")).toBe(9 * 60 + 5);
+    expect(parseClock("2359")).toBe(23 * 60 + 59);
+    expect(parseClock(" 14.30 ")).toBe(14 * 60 + 30);
+
+    expect(parseClock("")).toBeNull();
+    expect(parseClock("   ")).toBeNull();
+    expect(parseClock("abc")).toBeNull();
+    expect(parseClock("24")).toBeNull();
+    expect(parseClock("24:00")).toBeNull();
+    expect(parseClock("10:60")).toBeNull();
+    expect(parseClock("1060")).toBeNull();
+    expect(parseClock("960")).toBeNull();
+    expect(parseClock("10:5")).toBeNull();
+    expect(parseClock("10:05 AM")).toBeNull();
+    expect(parseClock("12345")).toBeNull();
+    expect(parseClock("-9")).toBeNull();
+});
+
+test("outage route has valid redirects, sitemap, metadata, copy, and SSR parity without JS", async ({
     browser,
     baseURL,
     request,
@@ -324,29 +621,41 @@ test("outage route has valid redirects, sitemap, SEO metadata, cross-links and S
             "content",
             outageRippleDescription,
         );
+        await expect(page.locator("main h1")).toHaveText(
+            "Arıza oldu. Kime, kaça kadar?",
+        );
 
-        await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
-        await expect(page.getByTestId("available-mw")).toHaveText("30 MW");
         await expect(
-            page.getByRole("status", { name: "DBP bildirim durumu" }),
-        ).toContainText("11:05");
-        await expect(page.getByTestId("teias-caveat")).toContainText(
-            "TEİAŞ talimatı veya kısıt listesi",
+            page.getByRole("status", { name: "Bildirim kararı" }),
+        ).toHaveText("Toplayıcınıza hemen bildirin.");
+        await expect(page.locator("#yanit")).toContainText(
+            "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
         );
-        await expect(page.getByTestId("handoff-preview")).toContainText(
-            "10 MW",
+        await expect(page.locator("#yanit")).toContainText(
+            "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
         );
-        await expect(
-            page.locator(
-                '#ilgili-rehberler a[href="/tr/rehber/toplayiciyla-calisan-ges/"]',
-            ),
-        ).toBeVisible();
+
+        // Rules bullets: TEİAŞ for all, unlicensed plant bullet, YEK-G bullet
+        const rulesSection = page.locator("#dbp-ve-kapilar");
+        await expect(rulesSection).toContainText(
+            "Santral iletime bağlıysa, satışı kim yaparsa yapsın, zorunlu kaybı TEİAŞ'a da bildirin.",
+        );
+        await expect(rulesSection).toContainText(
+            "Lisanssız santral: İlk on yılda satışı görevli tedarik şirketi yapar; arızayı ona bildirin. İletime bağlıysanız yarının üretim planını (KGÜP) ve kullanılabilir gücünü (EAK) siz verirsiniz.",
+        );
+        await expect(rulesSection).toContainText(
+            "Yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaki tesiste MW eşiği aranmaz.",
+        );
+
+        // Accessible table exists in SSR without JS
+        const table = page.locator("#ariza-etkisi table");
+        await expect(table).toContainText("12:00–13:00");
+        await expect(table).toContainText("11:00");
+
+        // Related KGÜP description
         await expect(
             page.locator('#ilgili-rehberler a[href="/tr/rehber/kgup/"]'),
-        ).toBeVisible();
-        await expect(
-            page.locator('#ilgili-rehberler a[href="/tr/hesapla/kupst/"]'),
-        ).toBeVisible();
+        ).toContainText("Şu anda hangi saatin satışı ve planı açık, görün.");
 
         const jsonLd = await page
             .locator('script[type="application/ld+json"]')
@@ -362,10 +671,10 @@ test("outage route has valid redirects, sitemap, SEO metadata, cross-links and S
     }
 });
 
-test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff, clipboard and fallback", async ({
+test("interactive desktop flow: inputs, seller choice, validation, drag handles, SR table, copy and fallback", async ({
     page,
 }) => {
-    const cspViolations: string[] = [];
+    await page.clock.install({ time: new Date("2027-01-01T07:10:00Z") }); // 2027-01-01 10:10 Istanbul
     await page.addInitScript(() => {
         const list: string[] = [];
         (window as unknown as { __csp: string[] }).__csp = list;
@@ -387,43 +696,127 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(outageRipplePath);
-    await expect(
-        page.getByRole("button", { name: "Toplayıcı altında" }),
-    ).toBeEnabled();
-    await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
 
-    const dbpStatus = page.getByRole("status", { name: "DBP bildirim durumu" });
+    const mwInput = page.getByLabel("Kayıp güç");
+    const daySelect = page.getByLabel("Başlangıç günü");
+    const startInput = page.getByLabel("Başladı");
+    const returnInput = page.getByLabel("Dönecek");
+    const headline = page.getByRole("status", { name: "Bildirim kararı" });
 
-    // Flip all 4 stations off -> 40 MW total outage
-    for (const name of ["Köşk 2", "Köşk 3", "Köşk 4"]) {
-        await page.getByRole("button", { name: new RegExp(name) }).click();
-    }
-    await expect(page.getByTestId("lost-mw")).toHaveText("40 MW");
-    await expect(page.getByTestId("available-mw")).toHaveText("0 MW");
+    // Initial default state: Örnek
+    await expect(page.locator("#ariza-etkisi")).toContainText("Örnek");
+    await expect(headline).toHaveText("Toplayıcınıza hemen bildirin.");
+    const messageDetails = page.locator("#ariza-etkisi details");
+    await expect(messageDetails).toHaveAttribute("open", "");
+    await expect(messageDetails.locator("pre")).toContainText("ÖRNEK");
+    await expect(messageDetails.locator("button")).toHaveCount(0);
 
-    // Switch to direct sales regime and test 59 / 60 / 61 min DBP cliff
-    await page.getByRole("button", { name: "Doğrudan satış (≥30 MW)" }).click();
-    await expect(dbpStatus).toContainText("DBP son bildirim: 11:05");
+    const copyButton = page
+        .locator("#yanit")
+        .getByRole("button", { name: "Mesajı kopyala" });
+    await expect(copyButton).toBeVisible();
 
-    await page.getByRole("button", { name: "59 dk", exact: true }).click();
-    await expect(dbpStatus).toHaveAttribute("data-tone", "within");
-    await page.getByRole("button", { name: "60 dk", exact: true }).click();
-    await expect(dbpStatus).toHaveAttribute("data-tone", "boundary");
-    await page.getByRole("button", { name: "61 dk", exact: true }).click();
-    await expect(dbpStatus).toHaveAttribute("data-tone", "late");
-    await expect(page.getByTestId("notice-clock")).toHaveText("11:06");
+    // Time inputs normalize on blur, arrow steps 5 min, invalid disables action
+    await startInput.fill("9");
+    await startInput.blur();
+    await expect(startInput).toHaveValue("09:00");
 
-    // Discrete fine steppers (-1 dk returns 61 -> 60 -> 59)
-    const decreaseDelay = page.getByRole("button", {
-        name: "Bildirim gecikmesi (DBP 1 saat sınırı): 1 dakika azalt",
-    });
-    await decreaseDelay.click();
-    await expect(dbpStatus).toHaveAttribute("data-tone", "boundary");
-    await decreaseDelay.click();
-    await expect(dbpStatus).toHaveAttribute("data-tone", "within");
+    await startInput.fill("905");
+    await startInput.blur();
+    await expect(startInput).toHaveValue("09:05");
 
-    // One-tap handoff copy + live status confirmation
-    await page.getByRole("button", { name: "Mesajı kopyala" }).click();
+    await startInput.fill("10.05");
+    await startInput.blur();
+    await expect(startInput).toHaveValue("10:05");
+
+    await startInput.focus();
+    await startInput.press("ArrowUp");
+    await expect(startInput).toHaveValue("10:10");
+    await startInput.press("ArrowDown");
+    await expect(startInput).toHaveValue("10:05");
+
+    await startInput.fill("25:99");
+    await startInput.blur();
+    await expect(startInput).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#ariza-etkisi")).toContainText(TIME_PROBLEM);
+    await expect(copyButton).toBeDisabled();
+
+    await startInput.fill("1005");
+    await startInput.blur();
+    await expect(startInput).toHaveAttribute("aria-invalid", "false");
+    await expect(startInput).toHaveValue("10:05");
+
+    // Validation: 0, unclear dot, >5000
+    await mwInput.fill("0");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "true");
+    await expect(page.locator("#ariza-etkisi")).toContainText(
+        MW_PROBLEMS.nonPositive,
+    );
+    await expect(copyButton).toBeDisabled();
+
+    await mwInput.fill("2.500");
+    await expect(page.locator("#ariza-etkisi")).toContainText(
+        MW_PROBLEMS.dotUnclear,
+    );
+
+    await mwInput.fill("5001");
+    await expect(page.locator("#ariza-etkisi")).toContainText(
+        MW_PROBLEMS.tooLarge,
+    );
+
+    // Valid decimal comma >= 30 MW switches to Sizin hesabınız · 10:10 itibarıyla
+    await mwInput.fill("35,5");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "false");
+    await expect(page.locator("#ariza-etkisi")).toContainText(
+        "Sizin hesabınız · 10:10 itibarıyla",
+    );
+    await expect(messageDetails.locator("pre")).not.toContainText("ÖRNEK");
+    await expect(messageDetails.locator("pre")).toContainText("35,5 MW");
+
+    // Switch seller to Kendimiz on 2027-01-01 -> DBP line + own notes
+    await page.getByRole("button", { name: "Kendimiz" }).click();
+    await expect(headline).toHaveText(
+        "Dâhilî Bilgi Platformu'na (DBP) girin, son 11:05.",
+    );
+    await expect(page.locator("#yanit")).toContainText("TEİAŞ'a da bildirin");
+    await expect(messageDetails.locator("pre")).toContainText("Arıza bilgisi");
+    await expect(messageDetails.locator("pre")).toContainText(
+        "DBP girişi: son 11:05",
+    );
+
+    // Return before start -> "yarın" label + tomorrow line
+    await returnInput.fill("09:00");
+    await expect(page.locator("#ariza-etkisi")).toContainText("yarın");
+    await expect(page.locator("#ariza-etkisi")).not.toContainText("ertesi gün");
+    await expect(page.locator("#yanit")).toContainText("Arıza yarına sarkıyor");
+
+    // Late start 23:40 today, return 09:00 tomorrow -> SR table tells reader about tomorrow
+    await daySelect.selectOption("2027-01-01");
+    await startInput.fill("23:40");
+    await returnInput.fill("09:00");
+    await expect(page.locator("#ariza-etkisi table")).toContainText(
+        "Bugün güneşli saat kalmadı; yarın için yukarıdaki satıra bakın.",
+    );
+    await expect(page.locator("#yanit")).not.toContainText(
+        "satış ve plan değişmez",
+    );
+
+    // Dragging start handle sets start day back to today
+    await daySelect.selectOption("2026-12-31");
+    await expect(daySelect).toHaveValue("2026-12-31");
+    const startSlider = page.getByRole("slider", { name: "Arıza başlangıcı" });
+    await startSlider.focus();
+    await startSlider.press("ArrowRight");
+    await expect(daySelect).toHaveValue("2027-01-01");
+
+    // "Şimdi" also resets start day to today and sets 10:10
+    await daySelect.selectOption("2026-12-31");
+    await page.getByRole("button", { name: "Şimdi" }).click();
+    await expect(daySelect).toHaveValue("2027-01-01");
+    await expect(startInput).toHaveValue("10:10");
+
+    // Copy button + clipboard failure fallback
+    await copyButton.click();
     const copyStatus = page.getByRole("status", { name: "Kopyalama durumu" });
     await expect(copyStatus).toHaveText("Mesaj kopyalandı.");
     const copiedText = await page.evaluate(() =>
@@ -431,24 +824,8 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
             navigator.clipboard as unknown as { readCopied: () => string }
         ).readCopied(),
     );
-    expect(copiedText).toContain("40 MW");
-    expect(copiedText).toContain("10:05");
-    expect(copiedText).toContain("14:05");
-    expect(copiedText).toContain("kamuya açıklanmadan işlem");
+    expect(copiedText).toContain("35,5 MW");
 
-    // Turn all stations back on -> 0 MW empty state disables copy button
-    for (const name of ["Köşk 1", "Köşk 2", "Köşk 3", "Köşk 4"]) {
-        await page.getByRole("button", { name: new RegExp(name) }).click();
-    }
-    await expect(page.getByTestId("lost-mw")).toHaveText("0 MW");
-    await expect(dbpStatus).toHaveAttribute("data-tone", "none");
-    await expect(dbpStatus).toContainText("Arıza yok");
-    await expect(
-        page.getByRole("button", { name: "Mesajı kopyala" }),
-    ).toBeDisabled();
-
-    // Re-trip Köşk 1 and verify clipboard denial fallback
-    await page.getByRole("button", { name: /Köşk 1/ }).click();
     await page.evaluate(() => {
         Object.defineProperty(navigator, "clipboard", {
             configurable: true,
@@ -457,599 +834,572 @@ test("interactive simulator handles breakers, regime toggle, 59/60/61 DBP cliff,
             },
         });
     });
-    await page.getByRole("button", { name: "Mesajı kopyala" }).click();
+    await copyButton.click();
     await expect(copyStatus).toHaveText(
         "Kopyalanamadı. Metni seçip kopyalayın.",
     );
-    const manual = page.getByRole("textbox", {
-        name: "Kopyalanacak arıza mesajı",
-    });
-    await expect(manual).toBeVisible();
-    await expect(manual).toHaveValue(/10 MW/);
+    await expect(
+        page.getByRole("textbox", { name: "Kopyalanacak arıza mesajı" }),
+    ).toBeVisible();
 
-    // Verify zero CSP violations and zero axe violations at 1440x900
-    cspViolations.push(
-        ...(await page.evaluate(
-            () => (window as unknown as { __csp: string[] }).__csp,
-        )),
+    const csp = await page.evaluate(
+        () => (window as unknown as { __csp: string[] }).__csp,
     );
-    expect(cspViolations).toEqual([]);
+    expect(csp).toEqual([]);
     expect(await accessibilityViolations(page)).toEqual([]);
-
-    const desktopOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-    );
-    expect(desktopOverflow).toBe(true);
-
-    // SVG MW unit header sits clearly above the 40 tick without touching or clipping top bound
-    const desktopMwGap = await page.evaluate(() => {
-        const svg = document.querySelector("#ariza-etkisi svg");
-        if (!svg) return null;
-        const svgBox = svg.getBoundingClientRect();
-        const texts = [...svg.querySelectorAll("text")];
-        const unit = texts.find((el) => el.textContent?.trim() === "MW");
-        const topTick = texts.find((el) => el.textContent?.trim() === "40");
-        if (!unit || !topTick) return null;
-        const uBox = unit.getBoundingClientRect();
-        const tBox = topTick.getBoundingClientRect();
-        return {
-            topMargin: uBox.top - svgBox.top,
-            gap: tBox.top - uBox.bottom,
-        };
-    });
-    expect(desktopMwGap).not.toBeNull();
-    expect(desktopMwGap!.topMargin).toBeGreaterThanOrEqual(0);
-    expect(desktopMwGap!.gap).toBeGreaterThanOrEqual(2);
-
-    // Desktop breakpoints (1024, 1120, 1216, 1440) preserve 2-column layout, KPI columns, and zero overflow
-    for (const width of [1024, 1120, 1216, 1440]) {
-        await page.setViewportSize({ width, height: 900 });
-        await expect(page.getByTestId("mobile-live-summary")).toBeHidden();
-        const desktopLayout = await page.evaluate(() => {
-            const kosk4 = [
-                ...document.querySelectorAll("#ariza-etkisi button"),
-            ].find((el) => el.textContent?.includes("Köşk 4"));
-            const faultStart = document.getElementById("fault-start");
-            const delayPresets = document.querySelector(
-                '[aria-label="Hızlı DBP gecikme eşikleri"]',
-            );
-            const figure = document.querySelector("#ariza-etkisi figure");
-            const dbp = document.querySelector('[data-testid="dbp-verdict"]');
-            const kpiGrid = document.querySelector(
-                '[aria-label="Anlık kapasite özeti"]',
-            );
-            const gateBox = document.querySelector(
-                '[aria-label="Saatlik piyasa kapıları"]',
-            );
-            const handoff = document.querySelector(
-                '[data-testid="handoff-preview"]',
-            )?.parentElement;
-            if (
-                !kosk4 ||
-                !faultStart ||
-                !delayPresets ||
-                !figure ||
-                !dbp ||
-                !kpiGrid ||
-                !gateBox ||
-                !handoff
-            ) {
-                return null;
-            }
-            const k = kosk4.getBoundingClientRect();
-            const f = faultStart.getBoundingClientRect();
-            const p = delayPresets.getBoundingClientRect();
-            const outputs = [figure, dbp, kpiGrid, gateBox].map((el) =>
-                el.getBoundingClientRect(),
-            );
-            const minOutputLeft = Math.min(...outputs.map((r) => r.left));
-            const maxOutputBottom = Math.max(...outputs.map((r) => r.bottom));
-            const h = handoff.getBoundingClientRect();
-            const kpiColumns = new Set(
-                [...kpiGrid.children].map((c) =>
-                    Math.round(c.getBoundingClientRect().left),
-                ),
-            ).size;
-            return {
-                noOverflow:
-                    document.documentElement.scrollWidth <= window.innerWidth,
-                controlsLeftOfOutputs:
-                    k.right < minOutputLeft && f.right < minOutputLeft,
-                slidersBelowBreakers:
-                    f.top > k.bottom && f.top - k.bottom < 140,
-                handoffBelowAll: h.top > Math.max(p.bottom, maxOutputBottom),
-                kpiColumns,
-            };
-        });
-        expect(desktopLayout, `desktop ${width}px`).toEqual({
-            noOverflow: true,
-            controlsLeftOfOutputs: true,
-            slidersBelowBreakers: true,
-            handoffBelowAll: true,
-            kpiColumns: width >= 1216 ? 4 : 2,
-        });
-    }
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+    ).toBe(true);
 });
 
-test.describe("mobile 390x844 ergonomics and real touch arbitration", () => {
-    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-
-    test("has zero overflow, 48px targets, zero control overlap, real touch scroll vs drag, reduced-motion and zero axe issues", async ({
+test.describe("fixed-clock regression: gates judged at askedAt, yesterday start day, midnight rollover, and live minute tick", () => {
+    test("fault (a): at 11:20 on 30 Dec with fault 10:05–14:05, 12:00–13:00 is plan-only and 13:00–14:00 is first open sale", async ({
         page,
     }) => {
-        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.clock.install({ time: new Date("2026-12-30T08:20:00Z") });
+        await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(outageRipplePath);
-        await expect(
-            page.getByRole("button", { name: "Toplayıcı altında" }),
-        ).toBeEnabled();
-        await expect(page.getByTestId("lost-mw")).toHaveText("10 MW");
 
-        const overflow = await page.evaluate(
-            () => document.documentElement.scrollWidth <= window.innerWidth,
-        );
-        expect(overflow).toBe(true);
-
-        // Mobile 390x844 places timing controls immediately below Köşk 1-4 and all outputs above handoffCard
-        const mobileOrder = await page.evaluate(() => {
-            const kosk4 = [
-                ...document.querySelectorAll("#ariza-etkisi button"),
-            ].find((el) => el.textContent?.includes("Köşk 4"));
-            const faultStart = document.getElementById("fault-start");
-            const delayPresets = document.querySelector(
-                '[aria-label="Hızlı DBP gecikme eşikleri"]',
-            );
-            const figure = document.querySelector("#ariza-etkisi figure");
-            const dbp = document.querySelector('[data-testid="dbp-verdict"]');
-            const kpiGrid = document.querySelector(
-                '[aria-label="Anlık kapasite özeti"]',
-            );
-            const gateBox = document.querySelector(
-                '[aria-label="Saatlik piyasa kapıları"]',
-            );
-            const handoff = document.querySelector(
-                '[data-testid="handoff-preview"]',
-            )?.parentElement;
-            if (
-                !kosk4 ||
-                !faultStart ||
-                !delayPresets ||
-                !figure ||
-                !dbp ||
-                !kpiGrid ||
-                !gateBox ||
-                !handoff
-            ) {
-                return null;
-            }
-            const k = kosk4.getBoundingClientRect();
-            const f = faultStart.getBoundingClientRect();
-            const p = delayPresets.getBoundingClientRect();
-            const outputs = [figure, dbp, kpiGrid, gateBox].map((el) =>
-                el.getBoundingClientRect(),
-            );
-            const firstOutputTop = Math.min(...outputs.map((r) => r.top));
-            const maxOutputBottom = Math.max(...outputs.map((r) => r.bottom));
-            return {
-                gapBelowKosk4: Math.round(f.top - k.bottom),
-                slidersAboveOutputs: p.bottom < firstOutputTop,
-                allOutputsAboveHandoff:
-                    maxOutputBottom < handoff.getBoundingClientRect().top,
-            };
-        });
-        expect(mobileOrder).not.toBeNull();
-        expect(mobileOrder!.gapBelowKosk4).toBeGreaterThan(0);
-        expect(mobileOrder!.gapBelowKosk4).toBeLessThan(120);
-        expect(mobileOrder!.slidersAboveOutputs).toBe(true);
-        expect(mobileOrder!.allOutputsAboveHandoff).toBe(true);
-
-        // Real keyboard Tab and Shift+Tab traversal follows visual order and never sits under sticky liveStrip
-        const firstControl = page.getByRole("button", {
-            name: "Doğrudan satış (≥30 MW)",
-        });
-        await firstControl.focus();
-        const tabStops: {
-            docMidY: number;
-            left: number;
-            inControlPanel: boolean;
-            top: number;
-            bottom: number;
-            stripBottom: number;
-            innerHeight: number;
-        }[] = [];
-        const readActiveStop = () =>
-            page.evaluate(() => {
-                const stage = document.querySelector("#ariza-etkisi");
-                const strip = document.querySelector(
-                    '[data-testid="mobile-live-summary"]',
-                );
-                const active = document.activeElement as HTMLElement | null;
-                if (!stage || !strip || !active || !stage.contains(active)) {
-                    return null;
-                }
-                const r = active.getBoundingClientRect();
-                const s = strip.getBoundingClientRect();
-                return {
-                    docMidY: (r.top + r.bottom) / 2 + scrollY,
-                    left: r.left,
-                    inControlPanel: !!active.closest('[class*="controlPanel"]'),
-                    top: r.top,
-                    bottom: r.bottom,
-                    stripBottom: s.bottom,
-                    innerHeight: window.innerHeight,
-                };
-            });
-
-        for (let step = 0; step < 20; step++) {
-            if (step > 0) {
-                await page.keyboard.press("Tab");
-            }
-            const stop = await readActiveStop();
-            expect(stop, `Tab stop ${step}`).not.toBeNull();
-            expect(stop!.bottom, `Tab stop ${step} visible`).toBeGreaterThan(0);
-            expect(stop!.top, `Tab stop ${step} in viewport`).toBeLessThan(
-                stop!.innerHeight,
-            );
-            if (stop!.inControlPanel) {
-                expect(
-                    stop!.top,
-                    `Tab stop ${step} clear of sticky strip`,
-                ).toBeGreaterThanOrEqual(stop!.stripBottom);
-            }
-            if (tabStops.length > 0) {
-                const prev = tabStops[tabStops.length - 1]!;
-                expect(stop!.docMidY).toBeGreaterThanOrEqual(prev.docMidY - 6);
-                if (Math.abs(stop!.docMidY - prev.docMidY) <= 6) {
-                    expect(stop!.left).toBeGreaterThanOrEqual(prev.left - 2);
-                }
-            }
-            tabStops.push(stop!);
-        }
-        await expect(
-            page.getByRole("button", { name: "Mesajı kopyala" }),
-        ).toBeFocused();
-
-        await page.keyboard.press("Shift+Tab");
-        await expect(
-            page.getByRole("button", { name: "61 dk", exact: true }),
-        ).toBeFocused();
-        const reverseStop = await readActiveStop();
-        expect(reverseStop!.top).toBeGreaterThanOrEqual(
-            reverseStop!.stripBottom,
+        // Example stays asked at 10:05 until the first edit
+        await expect(page.locator("#yanit")).toContainText(
+            "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
         );
 
-        // Every simulator button meets >= 48px hit-target height
-        const minButtonHeight = await page.evaluate(() => {
-            const stage = document.querySelector("#ariza-etkisi");
-            if (!stage) return 0;
-            const buttons = [...stage.querySelectorAll("button")];
-            return Math.min(
-                ...buttons.map((b) => b.getBoundingClientRect().height),
-            );
-        });
-        expect(minButtonHeight).toBeGreaterThanOrEqual(48);
+        // Enter reader's own case (keeping 10 MW, 10:05–14:05, aggregator)
+        await page.getByRole("button", { name: "Toplayıcı" }).click();
 
-        // No overlapping breaker tiles, gate strip cells, or scrubber buttons vs range inputs
-        const hasOverlap = await page.evaluate(() => {
-            const overlaps = (elements: Element[]) => {
-                const rects = elements.map((el) => el.getBoundingClientRect());
-                for (let i = 0; i < rects.length; i++) {
-                    for (let j = i + 1; j < rects.length; j++) {
-                        const a = rects[i]!;
-                        const b = rects[j]!;
-                        const xOverlap =
-                            Math.min(a.right, b.right) -
-                            Math.max(a.left, b.left);
-                        const yOverlap =
-                            Math.min(a.bottom, b.bottom) -
-                            Math.max(a.top, b.top);
-                        if (xOverlap > 1 && yOverlap > 1) return true;
-                    }
-                }
-                return false;
-            };
-            const scrubberOverlap = [
-                ...document.querySelectorAll("#ariza-etkisi input[type=range]"),
-            ].some((range) => {
-                const row = range.parentElement?.parentElement;
-                if (!row) return false;
-                return overlaps([range, ...row.querySelectorAll("button")]);
-            });
-            return (
-                overlaps([
-                    ...document.querySelectorAll(
-                        "#ariza-etkisi [data-tripped]",
-                    ),
-                ]) ||
-                overlaps([
-                    ...document.querySelectorAll(
-                        '[data-testid="gate-strip"] > li',
-                    ),
-                ]) ||
-                scrubberOverlap
-            );
-        });
-        expect(hasOverlap).toBe(false);
-
-        // Real CDP touch arbitration on DragRange v2
-        const delaySlider = page.getByRole("slider", {
-            name: "Bildirim gecikmesi (DBP 1 saat sınırı)",
-        });
-        const cdp = await page.context().newCDPSession(page);
-        const waitForScrollIdle = () =>
-            page.evaluate(
-                () =>
-                    new Promise<void>((resolve) => {
-                        let last = scrollY;
-                        let stable = 0;
-                        const tick = () => {
-                            if (scrollY === last) {
-                                stable += 1;
-                                if (stable >= 3) {
-                                    resolve();
-                                    return;
-                                }
-                            } else {
-                                last = scrollY;
-                                stable = 0;
-                            }
-                            requestAnimationFrame(tick);
-                        };
-                        requestAnimationFrame(tick);
-                    }),
-            );
-        async function swipe(at: number, dx: number, dy: number) {
-            await waitForScrollIdle();
-            await delaySlider.evaluate((element) =>
-                element.scrollIntoView({
-                    block: "center",
-                    behavior: "instant",
-                }),
-            );
-            await page.evaluate(
-                () =>
-                    new Promise<void>((resolve) =>
-                        requestAnimationFrame(() =>
-                            requestAnimationFrame(() => resolve()),
-                        ),
-                    ),
-            );
-            const box = (await delaySlider.boundingBox())!;
-            const x = box.x + box.width * at;
-            const y = box.y + box.height / 2;
-            await cdp.send("Input.dispatchTouchEvent", {
-                type: "touchStart",
-                touchPoints: [{ x, y }],
-            });
-            for (let step = 1; (dx || dy) && step <= 8; step++) {
-                await cdp.send("Input.dispatchTouchEvent", {
-                    type: "touchMove",
-                    touchPoints: [
-                        { x: x + (dx * step) / 8, y: y + (dy * step) / 8 },
-                    ],
-                });
-                await page.evaluate(
-                    () =>
-                        new Promise<void>((resolve) =>
-                            requestAnimationFrame(() => resolve()),
-                        ),
-                );
-            }
-            await cdp.send("Input.dispatchTouchEvent", {
-                type: "touchEnd",
-                touchPoints: [],
-            });
-        }
-
-        const beforeScroll = await page.evaluate(() => scrollY);
-        await swipe(0.5, 3, -180);
-        await expect
-            .poll(() => page.evaluate(() => scrollY))
-            .toBeGreaterThan(beforeScroll);
-        await expect(delaySlider).toHaveValue("15");
-
-        // Diagonal swipe dominated by vertical motion scrolls without mutating slider
-        await delaySlider.evaluate((element) =>
-            element.scrollIntoView({ block: "center", behavior: "instant" }),
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Sizin hesabınız · 11:20 itibarıyla",
         );
-        const beforeDiag = await page.evaluate(() => scrollY);
-        await swipe(0.5, 18, -160);
-        await expect
-            .poll(() => page.evaluate(() => scrollY))
-            .toBeGreaterThan(beforeDiag);
-        await expect(delaySlider).toHaveValue("15");
-
-        // Horizontal swipe updates slider cleanly
-        await swipe(0.25, 100, 2);
-        await expect(delaySlider).not.toHaveValue("15");
-
-        // Keyboard ArrowRight steps cleanly by +1 min
-        const afterSwipe = Number(await delaySlider.inputValue());
-        await delaySlider.focus();
-        await page.keyboard.press("ArrowRight");
-        await expect(delaySlider).toHaveValue(String(afterSwipe + 1));
-
-        // While scrubbing sliders on mobile 390x844, sticky live summary + adjacent chart stay visible in viewport
-        const inViewportFeedback = await page.evaluate(() => {
-            const strip = document.querySelector(
-                '[data-testid="mobile-live-summary"]',
-            );
-            const svg = document.querySelector("#ariza-etkisi svg");
-            if (!strip || !svg) return null;
-            const stripBox = strip.getBoundingClientRect();
-            const svgBox = svg.getBoundingClientRect();
-            return {
-                stripVisible:
-                    stripBox.top >= 0 &&
-                    stripBox.bottom <= window.innerHeight &&
-                    stripBox.height >= 32,
-                stripText: strip.textContent ?? "",
-                chartVisibleBelowSliders:
-                    svgBox.top < window.innerHeight && svgBox.bottom > 0,
-            };
-        });
-        expect(inViewportFeedback).not.toBeNull();
-        expect(inViewportFeedback!.stripVisible).toBe(true);
-        expect(inViewportFeedback!.stripText).toContain("−10 MW");
-        expect(inViewportFeedback!.stripText).toContain("kayıp");
-        expect(inViewportFeedback!.stripText).toContain(
-            "Eşik altı · DBP 11:05",
+        await expect(page.locator("#yanit")).toContainText(
+            "Satışı düzeltilebilen ilk saat 13:00–14:00, son 12:00.",
         );
-        expect(inViewportFeedback!.chartVisibleBelowSliders).toBe(true);
-
-        // Genuine live transitions on mobile summary strip across delay cliff, MW threshold, start time, and 0-fault stability
-        const liveStrip = page.getByTestId("mobile-live-summary");
-        await page.getByRole("button", { name: "59 dk", exact: true }).click();
-        await expect(liveStrip).toHaveAttribute("data-tone", "within");
-        await expect(liveStrip).toContainText(
-            "Eşik altı · DBP 11:05 · 1 dk kaldı",
+        const message = page.locator("#ariza-etkisi details pre");
+        await expect(message).toContainText("30 Aralık 2026 11:20 itibarıyla:");
+        await expect(message).toContainText(
+            "Satış düzeltmesi açık: 13:00–14:00 (son 12:00), 14:00–15:00 (son 13:00)",
         );
-
-        await page.getByRole("button", { name: "60 dk", exact: true }).click();
-        await expect(liveStrip).toHaveAttribute("data-tone", "boundary");
-        await expect(liveStrip).toContainText(
-            "Eşik altı · DBP 11:05 · tam sınırda",
+        await expect(message).toContainText(
+            "Yalnız plan açık: 12:00–13:00 (son 11:30)",
         );
-
-        await page.getByRole("button", { name: "61 dk", exact: true }).click();
-        await expect(liveStrip).toHaveAttribute("data-tone", "late");
-        await expect(liveStrip).toContainText(
-            "Eşik altı · DBP 11:05 · 1 dk geçti",
+        await expect(message).toContainText(
+            "Kapandı: 10:00–11:00, 11:00–12:00",
         );
-
-        await page.getByRole("button", { name: /Köşk 2/ }).click();
-        await expect(liveStrip).toContainText("−20 MW");
-        await expect(liveStrip).toContainText(
-            "Eşik altı · DBP 11:05 · 1 dk geçti",
-        );
-
-        await page.getByRole("button", { name: /Köşk 3/ }).click();
-        await expect(liveStrip).toContainText("−30 MW");
-        await expect(liveStrip).toContainText("DBP sınırı 11:05 · 1 dk geçti");
-        await expect(liveStrip).not.toContainText("Eşik altı");
-
-        const faultStartSlider = page.getByRole("slider", {
-            name: "Arıza başlangıcı",
-        });
-        await faultStartSlider.focus();
-        await page.keyboard.press("ArrowRight");
-        await expect(liveStrip).toContainText("DBP sınırı 11:10 · 1 dk geçti");
-
-        const faultedHeight = (await liveStrip.boundingBox())!.height;
-        for (const name of ["Köşk 1", "Köşk 2", "Köşk 3"]) {
-            await page.getByRole("button", { name: new RegExp(name) }).click();
-        }
-        await expect(liveStrip).toContainText("0 MW · Arıza yok");
-        await expect(liveStrip).toContainText("40 MW emre amade");
-        const emptyHeight = (await liveStrip.boundingBox())!.height;
-        expect(Math.abs(faultedHeight - emptyHeight)).toBeLessThanOrEqual(2);
-
-        await page.getByRole("button", { name: /Köşk 1/ }).click();
-
-        // Zero axe violations at 390x844 and MW unit header keeps clean gap above 40 tick
-        const mobileMwGap = await page.evaluate(() => {
-            const svg = document.querySelector("#ariza-etkisi svg");
-            if (!svg) return null;
-            const svgBox = svg.getBoundingClientRect();
-            const texts = [...svg.querySelectorAll("text")];
-            const unit = texts.find((el) => el.textContent?.trim() === "MW");
-            const topTick = texts.find((el) => el.textContent?.trim() === "40");
-            if (!unit || !topTick) return null;
-            const uBox = unit.getBoundingClientRect();
-            const tBox = topTick.getBoundingClientRect();
-            return {
-                topMargin: uBox.top - svgBox.top,
-                gap: tBox.top - uBox.bottom,
-            };
-        });
-        expect(mobileMwGap).not.toBeNull();
-        expect(mobileMwGap!.topMargin).toBeGreaterThanOrEqual(0);
-        expect(mobileMwGap!.gap).toBeGreaterThanOrEqual(1);
-        expect(await accessibilityViolations(page)).toEqual([]);
     });
 
-    test("keeps keyboard focus clear of wrapped sticky liveStrip and zero overflow at 24px root font size and 320px width", async ({
+    test("fault (b): at 00:30 on 31 Dec, fault 23:40 is dated 30 Dec (dün) and yesterday can be chosen", async ({
         page,
     }) => {
-        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.clock.install({ time: new Date("2026-12-30T21:30:00Z") });
+        await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(outageRipplePath);
-        await expect(
-            page.getByRole("button", { name: "Toplayıcı altında" }),
-        ).toBeEnabled();
 
-        // Enlarge root font size to 24px (simulating 150% browser font setting)
-        await page.evaluate(() => {
-            document.documentElement.style.fontSize = "24px";
-        });
+        const daySelect = page.getByLabel("Başlangıç günü");
+        await expect(daySelect).toBeVisible();
 
-        const noOverflow390 = await page.evaluate(
-            () => document.documentElement.scrollWidth <= window.innerWidth,
+        await page.getByLabel("Başladı").fill("23:40");
+        await page.getByLabel("Dönecek").fill("09:00");
+
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(daySelect.locator("option:checked")).toHaveText("dün");
+        await expect(page.locator("#ariza-etkisi")).toContainText("bugün");
+
+        const message = page.locator("#ariza-etkisi details pre");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:40");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:00",
         );
-        expect(noOverflow390).toBe(true);
+        await expect(message).toContainText("31 Aralık 2026 00:30 itibarıyla:");
 
-        // Reproduction of WCAG 2.4.11 blocker: 23:55 start (multi-line next-day deadline) + 61 dk -> Shift+Tab back to #fault-start
-        const faultStart = page.getByRole("slider", {
-            name: "Arıza başlangıcı",
-        });
-        await faultStart.focus();
-        await page.keyboard.press("End");
-        await expect(faultStart).toHaveValue("1435");
+        // Reader can override start day explicitly to today and subsequent time edits keep it
+        await daySelect.selectOption("2026-12-31");
+        await page.getByLabel("Başladı").fill("23:45");
+        await expect(daySelect).toHaveValue("2026-12-31");
+        await expect(message).toContainText("Başlangıç: 31 Aralık 2026 23:45");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 1 Ocak 2027 09:00",
+        );
+    });
 
-        const preset61 = page.getByRole("button", {
-            name: "61 dk",
-            exact: true,
-        });
-        await preset61.click();
-        await preset61.focus();
-        await expect(page.getByTestId("mobile-live-summary")).toContainText(
-            "00:55 (ertesi gün)",
+    test("correcting an inferred past start clock keeps the start and return dates", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-12-31T08:40:00Z") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(outageRipplePath);
+
+        const daySelect = page.getByLabel("Başlangıç günü");
+        const start = page.getByLabel("Başladı");
+        const message = page.locator("#ariza-etkisi details pre");
+        await start.fill("23:50");
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:50");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 14:05",
         );
 
-        const shiftTabUntilFaultStart = async () => {
-            for (let step = 1; step <= 15; step++) {
-                await page.keyboard.press("Shift+Tab");
-                const clearance = await page.evaluate(() => {
-                    const strip = document.querySelector(
-                        '[data-testid="mobile-live-summary"]',
-                    );
-                    const active = document.activeElement as HTMLElement | null;
-                    if (!strip || !active) return null;
-                    const s = strip.getBoundingClientRect();
-                    const a = active.getBoundingClientRect();
-                    return {
-                        id: active.id,
-                        stripBottom: s.bottom,
-                        activeTop: a.top,
-                        activeBottom: a.bottom,
-                        innerHeight: window.innerHeight,
-                    };
-                });
-                expect(clearance, `Shift+Tab step ${step}`).not.toBeNull();
-                expect(
-                    clearance!.activeTop,
-                    `Shift+Tab step ${step} (${clearance!.id}) clear of wrapped strip`,
-                ).toBeGreaterThanOrEqual(clearance!.stripBottom);
-                expect(clearance!.activeBottom).toBeLessThanOrEqual(
-                    clearance!.innerHeight,
+        await start.fill("23:35");
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:35");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 14:05",
+        );
+
+        await daySelect.selectOption("2026-12-31");
+        await expect(message).toContainText("Başlangıç: 31 Aralık 2026 23:35");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 1 Ocak 2027 14:05",
+        );
+
+        await page.clock.setSystemTime(new Date("2026-12-31T06:00:00Z"));
+        await page.reload();
+        await start.fill("");
+        await start.pressSequentially("230");
+        await start.blur();
+        await expect(message).toContainText("Başlangıç: 31 Aralık 2026 02:30");
+
+        await start.fill("23");
+        await start.press("Enter");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:00");
+    });
+
+    for (const field of ["Başladı", "Dönecek"]) {
+        test(`partial ${field} keeps the previous message stale until completion, Enter or blur`, async ({
+            page,
+        }) => {
+            await page.clock.setFixedTime(new Date("2026-12-31T06:00:00Z"));
+            await page.goto(outageRipplePath);
+            const input = page.getByLabel(field);
+            const answer = page.locator("#yanit");
+            const message = page.locator("#ariza-etkisi details pre");
+            const copy = page.getByRole("button", { name: "Mesajı kopyala" });
+            await expect(input).toBeEditable();
+            const before = await message.innerText();
+            await input.selectText();
+            for (const digit of "123") {
+                await input.pressSequentially(digit);
+                await expect(answer).toHaveAttribute("data-stale", "true");
+                await expect(message.locator("..")).toHaveAttribute(
+                    "data-stale",
+                    "true",
                 );
-                if (clearance!.id === "fault-start") {
-                    return step;
-                }
+                await expect(message).toHaveText(before);
+                await expect(copy).toBeDisabled();
             }
-            return -1;
-        };
+            await expect(input).toHaveValue("123");
+            await input.pressSequentially("4");
+            await expect(message).toContainText("12:34");
+            await expect(copy).toBeEnabled();
+            for (const [raw, key, value] of [
+                ["9", "Enter", "09:00"],
+                ["14", "Tab", "14:00"],
+                ["930", "Enter", "09:30"],
+                ["9.35", "Tab", "09:35"],
+            ] as const) {
+                await input.selectText();
+                await input.pressSequentially(raw);
+                await expect(input).toHaveValue(raw);
+                await expect(copy).toBeDisabled();
+                await input.press(key);
+                await expect(input).toHaveValue(value);
+                await expect(message).toContainText(value);
+                await expect(copy).toBeEnabled();
+            }
+            for (const raw of ["9:12", "10.23", "11:34"]) {
+                await input.selectText();
+                await input.pressSequentially(raw);
+                await expect(message).toContainText(
+                    raw.replace(".", ":").padStart(5, "0"),
+                );
+                await expect(copy).toBeEnabled();
+            }
+            await input.selectText();
+            await input.pressSequentially("14");
+            await copy.click({ force: true });
+            await expect(input).toHaveValue("14:00");
+            await expect(
+                page.getByRole("status", { name: "Kopyalama durumu" }),
+            ).toHaveAttribute("data-copy-state", "idle");
+        });
+    }
 
-        expect(await shiftTabUntilFaultStart()).toBeGreaterThan(0);
-        await expect(faultStart).toBeFocused();
+    for (const repair of [
+        "equal",
+        "Enter",
+        "blur",
+        "same digit",
+        "later clock",
+    ] as const) {
+        test(`retained return must be later than start: ${repair}`, async ({
+            page,
+        }) => {
+            await page.clock.install({
+                time: new Date("2026-12-30T05:30:00Z"),
+            });
+            await page.goto(outageRipplePath);
+            const start = page.getByLabel("Başladı");
+            const end = page.getByLabel("Dönecek");
+            const message = page.locator("#ariza-etkisi details pre");
+            const copy = page.getByRole("button", { name: "Mesajı kopyala" });
+            await start.fill("08:00");
+            await end.fill("09:00");
+            await expect(message).toContainText(
+                "Beklenen dönüş: 30 Aralık 2026 09:00",
+            );
+            await page.clock.fastForward("24:00:00");
+            await start.selectText();
+            await start.pressSequentially(
+                repair === "equal" ? "09:00" : "10:00",
+            );
+            await expect(end).toHaveAccessibleDescription(
+                "Dönüş, başlangıçtan önce. Saatlerden birini düzeltin.",
+            );
+            await expect(copy).toBeDisabled();
+            await expect(message.locator("..")).toHaveAttribute(
+                "data-stale",
+                "true",
+            );
+            await end.selectText();
+            if (repair === "later clock") {
+                await end.pressSequentially("10:30");
+                await expect(message).toContainText(
+                    "Beklenen dönüş: 30 Aralık 2026 10:30",
+                );
+            } else if (repair === "same digit") {
+                await end.press("End");
+                await end.press("Shift+ArrowLeft");
+                await end.pressSequentially("0");
+                await end.press("Tab");
+            } else if (repair === "blur") {
+                await end.pressSequentially("900");
+                await end.blur();
+            } else {
+                await end.press("Enter");
+            }
+            if (repair !== "later clock")
+                await expect(message).toContainText(
+                    "Beklenen dönüş: 31 Aralık 2026 09:00",
+                );
+            await expect(end).toHaveAttribute("aria-invalid", "false");
+            await expect(copy).toBeEnabled();
+        });
+    }
 
-        // Narrow 320px width also keeps zero horizontal overflow and clean focus clearance
-        await page.setViewportSize({ width: 320, height: 844 });
-        const noOverflow320 = await page.evaluate(
-            () => document.documentElement.scrollWidth <= window.innerWidth,
+    test("a retained return before the corrected start blocks sharing until repaired", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-12-30T05:30:00Z") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(outageRipplePath);
+
+        const daySelect = page.getByLabel("Başlangıç günü");
+        const start = page.getByLabel("Başladı");
+        const end = page.getByLabel("Dönecek");
+        const answer = page.locator("#yanit");
+        const message = page.locator("#ariza-etkisi details pre");
+        const copy = page.getByRole("button", { name: "Mesajı kopyala" });
+        await daySelect.selectOption("2026-12-29");
+        await daySelect.selectOption("2026-12-30");
+        await start.fill("08:00");
+        await end.fill("09:00");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 30 Aralık 2026 09:00",
         );
-        expect(noOverflow320).toBe(true);
+        await expect(copy).toBeEnabled();
 
-        await preset61.focus();
-        expect(await shiftTabUntilFaultStart()).toBeGreaterThan(0);
-        await expect(faultStart).toBeFocused();
+        await page.clock.fastForward("24:00:00");
+        await expect(daySelect.locator("option:checked")).toHaveText("dün");
+        await start.fill("10:00");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 10:00");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 30 Aralık 2026 09:00",
+        );
+        await expect(end).toHaveAccessibleDescription(
+            "Dönüş, başlangıçtan önce. Saatlerden birini düzeltin.",
+        );
+        await expect(end).toHaveAttribute("aria-invalid", "true");
+        await expect(answer).toHaveAttribute("data-stale", "true");
+        await expect(copy).toBeDisabled();
+
+        await end.fill("09:30");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:30",
+        );
+        await expect(end).toHaveAttribute("aria-invalid", "false");
+        await expect(answer).toHaveAttribute("data-stale", "false");
+        await expect(copy).toBeEnabled();
+    });
+
+    test("page open across midnight keeps absolute start date and advances gates as minutes pass", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-12-30T20:50:00Z") }); // 2026-12-30 23:50 Istanbul
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(outageRipplePath);
+
+        const daySelect = page.getByLabel("Başlangıç günü");
+        await page.getByRole("button", { name: "Şimdi" }).click();
+        await page.getByLabel("Dönecek").fill("09:00");
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(daySelect.locator("option:checked")).toHaveText("bugün");
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Sizin hesabınız · 23:50 itibarıyla",
+        );
+
+        // Cross midnight into 31 Dec 00:10 -> start day stays 30 Dec and now reads "dün"
+        await page.clock.fastForward("00:20:00");
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Sizin hesabınız · 00:10 itibarıyla",
+        );
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Bugün, 31 Aralık 2026",
+        );
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(daySelect.locator("option:checked")).toHaveText("dün");
+
+        // The return entered for 31 Dec 09:00 stays there once it has passed.
+        const message = page.locator("#ariza-etkisi details pre");
+        await page.clock.fastForward("09:00:00");
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Sizin hesabınız · 09:10 itibarıyla",
+        );
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:00",
+        );
+        await expect(message).toContainText(
+            "Kapandı: 07:00–08:00, 08:00–09:00",
+        );
+        await expect(message).not.toContainText("yarına sarkıyor");
+        // Correcting yesterday's start does not move it either.
+        await page.getByLabel("Başladı").fill("23:35");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:35");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:00",
+        );
+        await page.getByLabel("Dönecek").fill("11:00");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 11:00",
+        );
+
+        // Cross another midnight into 1 Jan 2027 -> older start date appears as extra option
+        await page.clock.fastForward("24:00:00");
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(daySelect.locator("option:checked")).toHaveText(
+            "30 Aralık 2026",
+        );
+        await expect(page.locator("#yanit")).toContainText(
+            "Dönüş saati geçti; bugünün satışı ve planı değişmez.",
+        );
+    });
+
+    test("live minute tick shuts 12:00–13:00 sale gate at 11:00 and flips DBP to passed at 11:05", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2027-01-01T07:59:00Z") }); // 2027-01-01 10:59 Istanbul
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(outageRipplePath);
+
+        await page.getByLabel("Kayıp güç").fill("35");
+        await page.getByRole("button", { name: "Kendimiz" }).click();
+
+        await expect(
+            page.getByRole("status", { name: "Bildirim kararı" }),
+        ).toHaveText("Dâhilî Bilgi Platformu'na (DBP) girin, son 11:05.");
+        await expect(page.locator("#yanit")).toContainText(
+            "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
+        );
+
+        // 11:00 -> 12:00–13:00 sale gate shuts automatically
+        await page.clock.fastForward("00:01:00");
+        await expect(page.locator("#yanit")).toContainText(
+            "Satışı düzeltilebilen ilk saat 13:00–14:00, son 12:00.",
+        );
+
+        // 11:05 -> DBP deadline passes automatically
+        await page.clock.fastForward("00:05:00");
+        await expect(
+            page.getByRole("status", { name: "Bildirim kararı" }),
+        ).toHaveText("Dâhilî Bilgi Platformu'na (DBP) hemen girin.");
+        await expect(page.locator("#yanit")).toContainText(
+            "Son saat 11:05 geçti.",
+        );
+    });
+});
+
+test.describe("phone 390x844 and 320px ergonomics, delayed share race guard, and above-the-fold answer", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test("answer and send button visible above fold; delayed rejecting share does not copy stale text after edit; zero overflow at 390 and 320", async ({
+        page,
+    }) => {
+        await page.addInitScript(() => {
+            const shared: unknown[] = [];
+            (window as unknown as { __shared: unknown[] }).__shared = shared;
+            let copied = "";
+            let copyCalls = 0;
+            Object.defineProperty(navigator, "clipboard", {
+                configurable: true,
+                value: {
+                    writeText: (text: string) => {
+                        copyCalls += 1;
+                        copied = text;
+                        return Promise.resolve();
+                    },
+                    readCopied: () => copied,
+                    readCopyCalls: () => copyCalls,
+                },
+            });
+            Object.defineProperty(navigator, "share", {
+                configurable: true,
+                value: (payload: unknown) => {
+                    shared.push(payload);
+                    return Promise.resolve();
+                },
+            });
+            const realMatchMedia = window.matchMedia.bind(window);
+            window.matchMedia = (query: string) => {
+                if (query === "(pointer: coarse)") {
+                    return {
+                        ...realMatchMedia(query),
+                        matches: true,
+                        media: query,
+                    };
+                }
+                return realMatchMedia(query);
+            };
+        });
+
+        await page.goto(outageRipplePath);
+
+        const headline = page.getByRole("status", { name: "Bildirim kararı" });
+        const saleLine = page
+            .locator("#yanit")
+            .getByText(/Satışı düzeltilebilen ilk saat/);
+        const sendBtn = page
+            .locator("#yanit")
+            .getByRole("button", { name: "Mesajı gönder" });
+        await expect(headline).toBeVisible();
+        await expect(saleLine).toBeVisible();
+        await expect(sendBtn).toBeVisible();
+
+        for (const [label, locator] of [
+            ["headline", headline],
+            ["saleLine", saleLine],
+            ["sendBtn", sendBtn],
+        ] as const) {
+            const box = (await locator.boundingBox())!;
+            expect(
+                box.y + box.height,
+                `${label} above 844px fold`,
+            ).toBeLessThanOrEqual(844);
+        }
+
+        const start = page.getByLabel("Başladı");
+        await start.selectText();
+        await start.pressSequentially("23");
+        await expect(sendBtn).toBeDisabled();
+        await sendBtn.tap({ force: true });
+        await expect(start).toHaveValue("23:00");
+        await expect(
+            page.getByRole("status", { name: "Kopyalama durumu" }),
+        ).toHaveText("");
+
+        // Tapping "Mesajı gönder" invokes Web Share
+        await sendBtn.click();
+        const shared = await page.evaluate(
+            () =>
+                (window as unknown as { __shared: { text: string }[] })
+                    .__shared,
+        );
+        expect(shared).toHaveLength(1);
+        expect(shared[0]!.text).toContain("10 MW");
+
+        // Delayed rejecting share: if reader edits before share fails, do NOT copy stale text; status stays idle
+        await page.evaluate(() => {
+            let rejectShare!: (reason: Error) => void;
+            (
+                window as unknown as { __rejectShare: (e: Error) => void }
+            ).__rejectShare = (e: Error) => rejectShare(e);
+            Object.defineProperty(navigator, "share", {
+                configurable: true,
+                value: () =>
+                    new Promise<void>((_, reject) => {
+                        rejectShare = reject;
+                    }),
+            });
+        });
+        await sendBtn.click();
+        await page.getByLabel("Kayıp güç").fill("42");
+        await page.evaluate(() => {
+            (
+                window as unknown as { __rejectShare: (e: Error) => void }
+            ).__rejectShare(new Error("share failed"));
+        });
+        const copyStatus = page.getByRole("status", {
+            name: "Kopyalama durumu",
+        });
+        await expect(copyStatus).toHaveAttribute("data-copy-state", "idle");
+        await expect(copyStatus).toHaveText("");
+        const callsAfterStaleReject = await page.evaluate(() =>
+            (
+                navigator.clipboard as unknown as {
+                    readCopyCalls: () => number;
+                }
+            ).readCopyCalls(),
+        );
+        expect(callsAfterStaleReject).toBe(0);
+
+        // When nothing changed before share rejects, it falls back to copying current text
+        await sendBtn.click();
+        await page.evaluate(() => {
+            (
+                window as unknown as { __rejectShare: (e: Error) => void }
+            ).__rejectShare(new Error("share failed"));
+        });
+        await expect(copyStatus).toHaveText("Mesaj kopyalandı.");
+        const fallbackCopied = await page.evaluate(() =>
+            (
+                navigator.clipboard as unknown as { readCopied: () => string }
+            ).readCopied(),
+        );
+        expect(fallbackCopied).toContain("42 MW");
+
+        // On phone, message details starts closed and opens on tap
+        const details = page.locator("#ariza-etkisi details");
+        await expect(details).not.toHaveAttribute("open", "");
+        await details.locator("summary").click();
+        await expect(details).toHaveAttribute("open", "");
+        await expect(details.locator("pre")).toContainText("Arıza bildirimi");
+        await expect(details.locator("button")).toHaveCount(0);
+
+        // All interactive buttons and select inside the stage meet >= 44px height
+        const minControlHeight = await page.evaluate(() => {
+            const controls = [
+                ...document.querySelectorAll(
+                    "#ariza-etkisi button, #ariza-etkisi select",
+                ),
+            ];
+            return Math.min(
+                ...controls.map((b) => b.getBoundingClientRect().height),
+            );
+        });
+        expect(minControlHeight).toBeGreaterThanOrEqual(44);
+
+        // Zero overflow at 390 and 320, zero axe violations at 390
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        expect(await accessibilityViolations(page)).toEqual([]);
+
+        await page.setViewportSize({ width: 320, height: 844 });
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
     });
 });

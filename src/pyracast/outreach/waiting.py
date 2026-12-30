@@ -26,6 +26,7 @@ from pyracast.outreach.models import (
     LastMailDayEnd,
     Offer,
     OfferState,
+    ProofRequestStatus,
 )
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import REMIND_AFTER, reminder_due
@@ -41,6 +42,7 @@ from pyracast.outreach.people import (
     recipients_of,
     regions_mailing_their_firm,
 )
+from pyracast.outreach.proof_lifecycle import requests_needing_reply
 from pyracast.outreach.refusals import refused_among
 from pyracast.outreach.wording import name_key
 from pyracast.plants.capacity import local_day
@@ -69,6 +71,7 @@ class Task(StrEnum):
     DAY_PASSED = "passed"
     STOPPED = "stopped"
     AFTER_RESTORE = "restore"
+    PROOF = "proof"
     HOLIDAYS = "holidays"
 
 
@@ -80,6 +83,7 @@ class WaitingLine:
     offer: Offer | None = None
     plant: Plant | None = None
     also_open: str = ""
+    request_keys: tuple[str, ...] = ()
     turned_on: Sequence[Plant] = ()
     last_days_gone: Sequence[Plant] = ()
 
@@ -111,10 +115,10 @@ class WaitingLine:
         ) % {"count": len(self.turned_on)}
 
     @property
-    def key(self) -> str:
+    def keys(self) -> tuple[str, ...]:
         """The same on every day the line stands; another one once a new step or period begins."""
         subject = f"plant-{self.plant.pk}" if self.plant else self.offer.pk if self.offer else ""
-        return f"{self.task}:{subject}:{self.since.isoformat()}"
+        return self.request_keys or (f"{self.task}:{subject}:{self.since.isoformat()}",)
 
 
 def _day(value: date) -> str:
@@ -378,15 +382,38 @@ def _offer_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
     return sorted((line for line in found if line is not None), key=lambda line: line.since)
 
 
+def _proof_line(today: date) -> WaitingLine | None:
+    pending = list(
+        requests_needing_reply(today)
+        .order_by("submitted_at", "pk")
+        .values_list("pk", "submitted_at", "status", "settled_month")
+    )
+    if not pending:
+        return None
+    text = ngettext(
+        "%(count)d plant comparison request awaits a reply",
+        "%(count)d plant comparison requests await a reply",
+        len(pending),
+    ) % {"count": len(pending)}
+    keys = tuple(
+        f"proof:{pk}@{month}"
+        if status == ProofRequestStatus.INSUFFICIENT_HISTORY
+        else f"proof:{pk}"
+        for pk, _, status, month in pending
+    )
+    return WaitingLine(Task.PROOF, istanbul_day(pending[0][1]), text, request_keys=keys)
+
+
 def _all_lines(
     offers: Sequence[Offer],
     stopped: Sequence[Plant],
     last_days: Sequence[LastMailDay],
     now: datetime,
 ) -> list[WaitingLine]:
-    restore, holidays = _restore_line(now), _holiday_line(istanbul_day(now))
+    today = istanbul_day(now)
+    restore, holidays = _restore_line(now), _holiday_line(today)
     ending = [*_last_mail_lines(last_days, now), *(_stopped_line(plant, now) for plant in stopped)]
-    lines = [restore, *ending, *_offer_lines(offers, now), holidays]
+    lines = [restore, _proof_line(today), *ending, *_offer_lines(offers, now), holidays]
     return [line for line in lines if line is not None]
 
 

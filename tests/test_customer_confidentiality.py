@@ -80,6 +80,14 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "capacity_mw",
+    "company_name",
+    "format",
+    "kvkk_acknowledged",
+    "kvkk_notice_version",
+    "plant_eic",
+    "proof",
+    "website",
     "panel_washing",
     "snow_clearing",
     "above_capacity",

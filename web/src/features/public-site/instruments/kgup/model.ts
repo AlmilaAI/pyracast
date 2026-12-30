@@ -153,7 +153,7 @@ export function adviceOf({ plant, plan, sale, ordered }: View) {
         return "TEİAŞ talimatı veya kısıt bu saatin planını kesinleştirdi.";
     if (!plan.open)
         return sale
-            ? "Bu saat artık düzeltilemez. Fark, dengesizliğe ve KÜPST'ye yansır."
+            ? "Bu saat artık düzeltilemez. Fark, dengesizliğe ve plandan sapma bedeline (KÜPST) yansır."
             : "Bu saatin planı artık düzeltilemez.";
     if (plant === "transmission")
         return plan.step === "first"
@@ -162,7 +162,7 @@ export function adviceOf({ plant, plan, sale, ordered }: View) {
     if (sale!.open)
         return "Satışı değiştirmek planı güncellemez. İkisini ayrı ayrı düzeltin.";
     return sale!.opens !== undefined
-        ? "Satışı gün içi piyasası (GİP) açılınca düzeltirsiniz."
+        ? "Satışı gün içi piyasa (GİP) açılınca düzeltirsiniz."
         : "Planı düzeltebilirsiniz ama bu, satış açığını kapatmaz.";
 }
 

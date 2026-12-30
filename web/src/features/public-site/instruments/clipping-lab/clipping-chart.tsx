@@ -1,6 +1,9 @@
 "use client";
 
-import { memo, useId, type CSSProperties } from "react";
+import { useId, useRef, type CSSProperties, type PointerEvent } from "react";
+import { DragRange } from "../drag-range";
+import kit from "../instrument.module.css";
+import { Ridge } from "../ridge";
 import {
     AC_CAP_MW,
     CLIP_BOTTOM,
@@ -8,233 +11,371 @@ import {
     CLIP_RIGHT,
     CLIP_SVG_H,
     CLIP_SVG_W,
-    CLIP_TOP,
-    STATIC_CLEAR_SKY,
+    CLOUD_DEPTH_MAX,
+    CLOUD_DEPTH_MIN,
+    CLOUD_HOUR_MAX,
+    CLOUD_HOUR_MIN,
+    CLOUD_HOUR_STEP,
     formatHalfHour,
-    formatMwh,
+    formatLostEnergy,
     formatRatio,
+    hourToPct,
     hourToX,
     mwToY,
     type ClippingEvaluation,
-    type DcAcRatio,
 } from "./model";
 import styles from "./page.module.css";
 
-const Y_TICKS = [0, 5, 10, 14] as const;
-const X_TICKS = [6, 9, 12, 15, 18, 20] as const;
+const X_TICKS = [6, 9, 12, 15, 18] as const;
 
-const StaticClearSkyLayer = memo(function StaticClearSkyLayer({
-    dcAcRatio,
-}: {
-    dcAcRatio: DcAcRatio;
-}) {
-    const base = STATIC_CLEAR_SKY[dcAcRatio];
-    const capY = mwToY(AC_CAP_MW);
+const CLOUD_OUTLINE =
+    "M-43 51a14 14 0 0 1-1-28 19 19 0 0 1 19-14 24 24 0 0 1 39 0 18 18 0 0 1 26 13 15 15 0 1 1 2 29Z";
 
-    return (
-        <g data-testid="static-clear-sky-layer">
-            {Y_TICKS.map((tick) => {
-                const y = mwToY(tick);
-                return (
-                    <g key={tick}>
-                        <line
-                            x1={CLIP_LEFT}
-                            y1={y}
-                            x2={CLIP_RIGHT}
-                            y2={y}
-                            className={styles.gridLine}
-                        />
-                        <text
-                            x={CLIP_LEFT - 10}
-                            y={y + 4}
-                            textAnchor="end"
-                            className={styles.axisText}
-                        >
-                            {`${tick} MW`}
-                        </text>
-                    </g>
-                );
-            })}
-
-            {base.clearClipReservePath && (
-                <path
-                    d={base.clearClipReservePath}
-                    className={styles.clipReserveIdle}
-                />
-            )}
-
-            <path
-                data-testid="clear-dc-path"
-                d={base.clearDcPath}
-                className={styles.clearDcPath}
-            />
-
-            <line
-                data-testid="ac-cap-line"
-                x1={CLIP_LEFT}
-                y1={capY}
-                x2={CLIP_RIGHT}
-                y2={capY}
-                className={styles.acCapLine}
-            />
-            <text
-                x={CLIP_RIGHT - 4}
-                y={capY - 7}
-                textAnchor="end"
-                className={styles.acCapLabel}
-            >
-                10 MW AC sınır
-            </text>
-
-            {X_TICKS.map((hour) => (
-                <text
-                    key={hour}
-                    x={hourToX(hour)}
-                    y={CLIP_BOTTOM + 24}
-                    textAnchor={
-                        hour === 6 ? "start" : hour === 20 ? "end" : "middle"
-                    }
-                    className={styles.axisText}
-                >
-                    {`${String(hour).padStart(2, "0")}:00`}
-                </text>
-            ))}
-        </g>
-    );
-});
+function yTicksFor(yMaxMw: number): readonly number[] {
+    if (yMaxMw <= 15) return [0, 5, 10, 15];
+    return [0, 5, 10, 15, 20];
+}
 
 export function ClippingChart({
     evalState,
+    enabled,
+    onHourChange,
+    onDepthChange,
 }: {
     evalState: ClippingEvaluation;
+    enabled: boolean;
+    onHourChange: (hour: number) => void;
+    onDepthChange: (depth: number) => void;
 }) {
     const hatchId = useId();
-    const cloudOffsetX = evalState.cloudCenterX - CLIP_LEFT;
+    const vapourId = useId();
+    const mouseDragRef = useRef<{
+        startY: number;
+        startDepth: number;
+        engaged: boolean;
+    } | null>(null);
+
+    const { yMaxMw, cloudHour, cloudDepthPct } = evalState;
+    const yTicks = yTicksFor(yMaxMw);
+    const capY = mwToY(AC_CAP_MW, yMaxMw);
+
+    const rangeLeftPct = hourToPct(CLOUD_HOUR_MIN);
+    const rangeRightPct = hourToPct(CLOUD_HOUR_MAX);
+    const rangeWidthPct = Number((rangeRightPct - rangeLeftPct).toFixed(2));
+    const shadeOpacity =
+        cloudDepthPct === 0
+            ? 0
+            : Number((0.06 + (cloudDepthPct / 100) * 0.28).toFixed(3));
+    const depthAtPct = Number(
+        (
+            ((cloudDepthPct - CLOUD_DEPTH_MIN) /
+                (CLOUD_DEPTH_MAX - CLOUD_DEPTH_MIN)) *
+            100
+        ).toFixed(2),
+    );
+
+    const handleSkyPointerDown = (event: PointerEvent<HTMLInputElement>) => {
+        if (event.pointerType !== "mouse") {
+            mouseDragRef.current = null;
+            return;
+        }
+        mouseDragRef.current = {
+            startY: event.clientY,
+            startDepth: cloudDepthPct,
+            engaged: false,
+        };
+    };
+
+    const handleSkyPointerMove = (event: PointerEvent<HTMLInputElement>) => {
+        const drag = mouseDragRef.current;
+        if (!drag || event.pointerType !== "mouse" || !(event.buttons & 1)) {
+            return;
+        }
+        const dy = event.clientY - drag.startY;
+        if (!drag.engaged && Math.abs(dy) < 12) return;
+        drag.engaged = true;
+        const nextDepth = Math.min(
+            CLOUD_DEPTH_MAX,
+            Math.max(CLOUD_DEPTH_MIN, Math.round(drag.startDepth + dy * 0.7)),
+        );
+        if (nextDepth !== cloudDepthPct) {
+            onDepthChange(nextDepth);
+        }
+    };
+
+    const clearMouseDrag = () => {
+        mouseDragRef.current = null;
+    };
 
     return (
-        <div className={styles.chartBox}>
-            <div className={styles.legend}>
-                <span className={styles.legendItem}>
-                    <span className={styles.swatchClearDc} aria-hidden="true" />
-                    Açık gökyüzü DC (santral düzeyi)
-                </span>
-                <span className={styles.legendItem}>
-                    <span
-                        className={styles.swatchDeliveredAc}
-                        aria-hidden="true"
-                    />
-                    Teslim edilen AC çıkış (MW)
-                </span>
-                <span className={styles.legendItem}>
-                    <span
-                        className={styles.swatchAbsorbed}
-                        aria-hidden="true"
-                    />
-                    Kırpma rezervi emdi
-                </span>
-                <span className={styles.legendItem}>
-                    <span className={styles.swatchAcLoss} aria-hidden="true" />
-                    AC kayıp enerji (MWh)
-                </span>
-            </div>
-
-            <svg
-                className={styles.chartSvg}
-                viewBox={`0 0 ${CLIP_SVG_W} ${CLIP_SVG_H}`}
-                role="img"
-                aria-label={`DC/AC ${formatRatio(evalState.dcAcRatio)} santral eğrisi: saat ${formatHalfHour(evalState.cloudHour)} bulutu (%${evalState.cloudDepthPct}), kayıp AC enerji ${formatMwh(evalState.lostAcEnergyMwh)}`}
-            >
-                <title>
-                    {`DC/AC ${formatRatio(evalState.dcAcRatio)}, %${evalState.cloudDepthPct} bulut (${formatHalfHour(evalState.cloudHour)})`}
-                </title>
-                <defs>
-                    <pattern
-                        id={hatchId}
-                        width="8"
-                        height="8"
-                        patternUnits="userSpaceOnUse"
-                        patternTransform="rotate(45)"
+        <div className={styles.scene}>
+            <div className={styles.canvas}>
+                <Ridge className={styles.ridge} />
+                <div className={styles.sky}>
+                    <span className={styles.sun} aria-hidden="true" />
+                    <div
+                        className={styles.cloudRangeWrap}
+                        style={
+                            {
+                                "--left": `${rangeLeftPct}%`,
+                                "--width": `${rangeWidthPct}%`,
+                            } as CSSProperties
+                        }
+                        onPointerDown={handleSkyPointerDown}
+                        onPointerUp={clearMouseDrag}
+                        onPointerCancel={clearMouseDrag}
                     >
-                        <line
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="8"
-                            className={styles.absorbedHatchStroke}
+                        <DragRange
+                            id="clip-cloud-hour"
+                            name="cloudHour"
+                            label="Bulut saatini sürükleyin"
+                            min={CLOUD_HOUR_MIN}
+                            max={CLOUD_HOUR_MAX}
+                            step={CLOUD_HOUR_STEP}
+                            value={cloudHour}
+                            valueText={`Saat ${formatHalfHour(cloudHour)}, %${cloudDepthPct} bulut`}
+                            disabled={!enabled}
+                            onChange={onHourChange}
+                            onPointerMove={handleSkyPointerMove}
+                            onCommit={clearMouseDrag}
+                            onCancel={clearMouseDrag}
+                            className={styles.cloudRange}
                         />
-                    </pattern>
-                </defs>
+                        <div aria-hidden="true" className={styles.clouds}>
+                            <div
+                                data-testid="cloud-indicator"
+                                className={`${styles.cloud} ${kit.walk}`}
+                                style={
+                                    {
+                                        "--at": evalState.cloudCenterPct,
+                                        "--shade": shadeOpacity,
+                                    } as CSSProperties
+                                }
+                                data-absent={cloudDepthPct === 0 || undefined}
+                            >
+                                <i className={styles.shade} />
+                                <svg viewBox="-62 -6 124 60">
+                                    <defs>
+                                        <linearGradient
+                                            id={vapourId}
+                                            x2="0"
+                                            y2="1"
+                                        >
+                                            <stop stopColor="var(--white)" />
+                                            <stop
+                                                offset=".5"
+                                                stopColor="var(--neutral-33)"
+                                            />
+                                            <stop
+                                                offset="1"
+                                                stopColor="var(--green-247)"
+                                            />
+                                        </linearGradient>
+                                    </defs>
+                                    <path
+                                        d={CLOUD_OUTLINE}
+                                        fill={`url(#${vapourId})`}
+                                    />
+                                    <text
+                                        y="32"
+                                        textAnchor="middle"
+                                        className={styles.cloudText}
+                                    >
+                                        {`%${cloudDepthPct} · ${formatHalfHour(cloudHour)}`}
+                                    </text>
+                                </svg>
+                                <i className={kit.handle} />
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
-                <StaticClearSkyLayer dcAcRatio={evalState.dcAcRatio} />
+                <svg
+                    className={styles.chartSvg}
+                    viewBox={`0 0 ${CLIP_SVG_W} ${CLIP_SVG_H}`}
+                    role="img"
+                    aria-label={`DC/AC ${formatRatio(evalState.dcAcRatio)} santral eğrisi: saat ${formatHalfHour(cloudHour)}, %${cloudDepthPct} bulut, sayaçta kayıp ${formatLostEnergy(evalState)}`}
+                    data-testid="clipping-svg"
+                >
+                    <defs>
+                        <pattern
+                            id={hatchId}
+                            width="8"
+                            height="8"
+                            patternUnits="userSpaceOnUse"
+                            patternTransform="rotate(-45)"
+                        >
+                            <rect
+                                width="8"
+                                height="8"
+                                className={styles.lossHatchBg}
+                            />
+                            <line
+                                x1="0"
+                                y1="0"
+                                x2="0"
+                                y2="8"
+                                className={styles.lossHatchStroke}
+                            />
+                        </pattern>
+                    </defs>
 
-                <path
-                    d={evalState.deliveredAcAreaPath}
-                    className={styles.deliveredAcArea}
-                />
+                    <g aria-hidden="true">
+                        {yTicks.map((tick) => {
+                            const y = mwToY(tick, yMaxMw);
+                            return (
+                                <g key={tick}>
+                                    <line
+                                        x1={CLIP_LEFT}
+                                        y1={y}
+                                        x2={CLIP_RIGHT}
+                                        y2={y}
+                                        className={
+                                            tick === 0
+                                                ? styles.axisLine
+                                                : styles.gridLine
+                                        }
+                                    />
+                                    <text
+                                        x={CLIP_LEFT - 8}
+                                        y={y + 4}
+                                        textAnchor="end"
+                                        className={styles.axisText}
+                                    >
+                                        {tick}
+                                    </text>
+                                </g>
+                            );
+                        })}
+                        <text
+                            x={CLIP_LEFT - 8}
+                            y={mwToY(yMaxMw, yMaxMw) - 14}
+                            textAnchor="end"
+                            className={styles.axisUnit}
+                        >
+                            MW
+                        </text>
 
-                {evalState.absorbedBandPath && (
-                    <g data-testid="absorbed-band">
+                        {X_TICKS.map((hour) => (
+                            <text
+                                key={hour}
+                                x={hourToX(hour)}
+                                y={CLIP_BOTTOM + 22}
+                                textAnchor={hour === 6 ? "start" : "middle"}
+                                className={styles.axisText}
+                            >
+                                {`${String(hour).padStart(2, "0")}:00`}
+                            </text>
+                        ))}
+                    </g>
+
+                    {/* Clipped reserve dome: tolerance look */}
+                    {evalState.clearClipReservePath && (
                         <path
+                            data-testid="clip-reserve-band"
+                            d={evalState.clearClipReservePath}
+                            className={styles.clipReserve}
+                        />
+                    )}
+
+                    {/* Delivered AC area */}
+                    <path
+                        d={evalState.deliveredAcAreaPath}
+                        className={styles.deliveredAcArea}
+                    />
+
+                    {/* Part of clipped reserve consumed by the cloud */}
+                    {evalState.absorbedBandPath && (
+                        <path
+                            data-testid="absorbed-band"
                             d={evalState.absorbedBandPath}
                             className={styles.absorbedFill}
                         />
+                    )}
+
+                    {/* Post-cloud DC potential dip inside reserve */}
+                    {cloudDepthPct > 0 && (
                         <path
-                            d={evalState.absorbedBandPath}
+                            d={evalState.cloudDcPath}
+                            className={styles.cloudDcPath}
+                        />
+                    )}
+
+                    {/* Lost AC energy below inverter cap: KÜPST hatch */}
+                    {evalState.acLossBandPath && (
+                        <path
+                            data-testid="ac-loss-band"
+                            d={evalState.acLossBandPath}
                             fill={`url(#${hatchId})`}
+                            className={styles.acLossStroke}
                         />
-                    </g>
-                )}
+                    )}
 
-                {evalState.acLossBandPath && (
+                    {/* DC potential dashed curve */}
                     <path
-                        data-testid="ac-loss-band"
-                        d={evalState.acLossBandPath}
-                        className={styles.acLossFill}
+                        data-testid="clear-dc-path"
+                        d={evalState.clearDcPath}
+                        className={styles.clearDcPath}
                     />
-                )}
 
-                <path
-                    data-testid="delivered-ac-path"
-                    d={evalState.deliveredAcPath}
-                    className={styles.deliveredAcPath}
-                />
-
-                {evalState.cloudDepthPct > 0 && (
-                    <g
-                        data-testid="cloud-indicator"
-                        className={styles.cloudMarker}
-                        style={
-                            {
-                                "--cloud-x": `${cloudOffsetX.toFixed(1)}px`,
-                            } as CSSProperties
-                        }
+                    {/* Inverter AC cap line */}
+                    <line
+                        data-testid="ac-cap-line"
+                        x1={CLIP_LEFT}
+                        y1={capY}
+                        x2={CLIP_RIGHT}
+                        y2={capY}
+                        className={styles.acCapLine}
+                    />
+                    <text
+                        x={CLIP_RIGHT - 4}
+                        y={capY - 6}
+                        textAnchor="end"
+                        className={styles.acCapLabel}
                     >
-                        <line
-                            x1={CLIP_LEFT}
-                            y1={CLIP_TOP - 4}
-                            x2={CLIP_LEFT}
-                            y2={CLIP_BOTTOM}
-                            className={styles.cloudGuideLine}
+                        10 MW AC sınır
+                    </text>
+
+                    {/* Delivered AC curve */}
+                    <path
+                        data-testid="delivered-ac-path"
+                        d={evalState.deliveredAcPath}
+                        className={styles.deliveredAcPath}
+                    />
+                </svg>
+            </div>
+
+            <div className={`${styles.depthControl} ${kit.controls}`}>
+                <div className={styles.depthHead}>
+                    <label htmlFor="clip-cloud-depth">Bulut karartması</label>
+                    <strong>%{cloudDepthPct}</strong>
+                </div>
+                <div
+                    className={`${kit.ruler} ${styles.depthRuler}`}
+                    style={{ "--at": depthAtPct } as CSSProperties}
+                >
+                    <div className={kit.rail}>
+                        <div className={styles.depthFill} aria-hidden="true" />
+                        <DragRange
+                            id="clip-cloud-depth"
+                            name="cloudDepthRange"
+                            label="Bulut karartması yüzde"
+                            min={CLOUD_DEPTH_MIN}
+                            max={CLOUD_DEPTH_MAX}
+                            step={1}
+                            value={cloudDepthPct}
+                            valueText={`Yüzde ${cloudDepthPct} bulut`}
+                            disabled={!enabled}
+                            onChange={onDepthChange}
+                            className={kit.railRange}
                         />
-                        <path
-                            d={`M${CLIP_LEFT - 20} ${CLIP_TOP - 8}a8 8 0 0 1 0-16 11 11 0 0 1 20-4 9 9 0 0 1 16 6 8 8 0 0 1 2 14Z`}
-                            className={styles.cloudSilhouette}
+                        <i
+                            className={`${kit.handle} ${kit.walk}`}
+                            aria-hidden="true"
                         />
-                        <text
-                            x={CLIP_LEFT}
-                            y={CLIP_TOP + 12}
-                            textAnchor="middle"
-                            stroke="var(--paper)"
-                            strokeWidth="5"
-                            strokeLinejoin="round"
-                            paintOrder="stroke"
-                            className={styles.cloudTag}
-                        >
-                            {`%${evalState.cloudDepthPct} · ${formatHalfHour(evalState.cloudHour)}`}
-                        </text>
-                    </g>
-                )}
-            </svg>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 }

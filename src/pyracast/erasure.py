@@ -53,8 +53,11 @@ from pyracast.outreach.models import (
     Contact,
     OutreachMail,
     OutreachRecipient,
+    ProofRequest,
     WorkspaceCallRecord,
 )
+from pyracast.outreach.proof_lifecycle import erase_proof
+from pyracast.outreach.refusals import address_digest
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -273,6 +276,20 @@ def _forget_outreach(account_id: int, addresses: Collection[str], changes: Count
     _count(changes, unsent.filter(pk__in=locked_unsent).delete())
     _count(changes, contacts.filter(pk__in=locked_contacts).delete())
     _scrub_workspace_notes(account_id, addresses, changes)
+    proofs = list(
+        ProofRequest.objects.select_for_update()
+        .filter(
+            requester_email_digest__in={address_digest(a) for a in addresses},
+            erased_at=None,
+        )
+        .order_by("pk")
+    )
+    if proofs:
+        unheld = set(addresses) - _held_elsewhere(account_id, addresses)
+        for proof in proofs:
+            if proof.requester_email in unheld:
+                erase_proof(proof, timezone.now(), reason="account")
+                changes["outreach.ProofRequest"] += 1
 
 
 _ADDRESS_TOKEN = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")

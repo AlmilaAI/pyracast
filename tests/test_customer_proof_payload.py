@@ -23,6 +23,7 @@ from pyracast.outreach.customer_proof_payload import (
     CustomerProofPayload,
     customer_pack_payload,
 )
+from pyracast.outreach.customer_proof_render import render_customer_proof_html
 from pyracast.outreach.pack_copy import (
     ALL_LIVE_FORECASTS_NOTE,
     COST_BASIS_TEXT,
@@ -95,11 +96,13 @@ from pyracast.outreach.pack_types import (
     PackRefusal,
     PackRefusalCode,
     PackRefused,
+    PackScope,
     ProvenanceSummary,
     SettlementCalendar,
     TrialPack,
     TrialRunSummary,
 )
+from pyracast.outreach.proof_preview import Mapping, Preview, Selection
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 
 FORBIDDEN_KEYS: frozenset[str] = frozenset(
@@ -1559,3 +1562,38 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
     ]
     assert RECHECKED_NOT_CONFIRMED_NOTE in verified_meter_notes(MeterStatus.SETTLEMENT_RECHECKED)
     assert RECHECKED_NOT_CONFIRMED_NOTE not in verified_meter_notes(MeterStatus.FINAL_CONFIRMED)
+
+
+def test_customer_page_shows_only_projected_figures_and_escapes_plant_name() -> None:
+    plant_name = "Örnek <script>x</script> & GES"
+    pack = _settled_january_2027_pack(plan_closer=True)
+    ready = customer_pack_payload(pack, plant_name=plant_name)
+    assert ready["status"] == "ready"
+    page = render_customer_proof_html(ready)
+    assert html_lib.escape(plant_name) in page
+    assert EVIDENCE_VERDICT_TEXTS["plan_closer"] in html_lib.unescape(page)
+    for amount in ("96.500,75", "78.050,00", "18.450,75"):
+        assert amount in page
+    assert SOLO_SETTLEMENT_COST_TITLE in page
+    assert pack.plant_name not in page
+    assert pack.workspace_name not in page
+    assert not any(word in page for word in ("<script", "<link", " src=", *CANARY_TOKENS))
+    assert ERROR_COST_CAVEAT in html_lib.unescape(page)
+    waiting = render_customer_proof_html(customer_pack_payload(None, plant_name=plant_name))
+    assert INSUFFICIENT_HISTORY_MESSAGE in waiting
+    assert SOLO_SETTLEMENT_COST_TITLE not in waiting
+
+
+def test_preview_digest_tracks_the_plant_and_figures_across_clock_changes() -> None:
+    pack = _settled_january_2027_pack()
+    selection = Selection(pack.plant_id, pack.first_day, pack.last_day)
+    mapping = Mapping(PackScope(pack.tenant_id, pack.plant_id), "99W000000000001B", None, True)
+    original = customer_pack_payload(pack)
+    later = customer_pack_payload(pack, generated_at=pack.generated_at + timedelta(minutes=5))
+    changed = customer_pack_payload(_settled_january_2027_pack(plan_closer=True))
+    expected = Preview(mapping, selection, original).digest
+    assert original["generated_at"] != later["generated_at"]
+    assert Preview(mapping, selection, later).digest == expected
+    assert Preview(mapping, selection, changed).digest != expected
+    other = replace(mapping, eic="99W0000000000029")
+    assert Preview(other, selection, original).digest != expected

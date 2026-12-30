@@ -568,8 +568,10 @@ export function viewOf(book: MarketRuleBook, state: State) {
             state.requestedDay !== undefined &&
             canPriceKupst(book, state.requestedDay, kind, faults),
         isExample:
-            state.show === "example" ||
-            (state.show === "sheet" && state.sheet!.sample),
+            kind === "licensed" &&
+            !faults &&
+            (state.show === "example" ||
+                (state.show === "sheet" && state.sheet!.sample)),
         rules,
         columns,
         picked,
