@@ -88,8 +88,6 @@ def _enter(now: datetime) -> None:
         _settled.clear()
         return
     facts = _facts(day, newest_price)
-    for pk in _settled.keys() - facts.keys():
-        del _settled[pk]
     due = [
         pk
         for pk, current in facts.items()
@@ -118,7 +116,8 @@ def _stops_stay_hidden(plant: Plant, day: date, *, switched_off: bool) -> bool:
     """Without a zero for the hours to come, hiding what the plant did in such hours makes its
     forecast worse. Under a fixed price it runs in them, so the earlier stops teach nothing."""
     regime = plant_regime(plant)
-    return not switched_off and regime is not None and paid_market_price(regime[1], day) is not None
+    paid = None if regime is None else paid_market_price(regime[1], day)
+    return paid is False or (paid is True and not switched_off)
 
 
 def _wrongly_hidden_or_read(day: date) -> list[int]:
@@ -246,9 +245,8 @@ def _settle(plant_id: int, facts: _Facts) -> None:
         period = midnight(facts.day), midnight(facts.day + DAY)
         if not isinstance(call, StaleSiteError):
             settle_price_calls(plant, period, call)
-        settled = _facts_now(plant_id)
-    if settled is not None:
-        _settled[plant_id] = _Settled(settled, now)
+        settled = _facts_now(plant_id) or facts
+    _settled[plant_id] = _Settled(settled, now)
 
 
 def _facts_now(plant_id: int) -> _Facts | None:

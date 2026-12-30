@@ -210,9 +210,7 @@ DEFAULT = Auto()
 
 
 @contextmanager
-def _snapshot(as_of: datetime) -> Iterator[None]:
-    if as_of.utcoffset() is None:
-        raise ValueError("Expected an aware cutoff")
+def _snapshot() -> Iterator[None]:
     if not connection.in_atomic_block:
         with read_snapshot():
             yield
@@ -233,7 +231,7 @@ def price_stop_calls(plant: Plant, days: Collection[date], *, as_of: datetime) -
     What the plant did counts through two days before each day. A day before the present meter,
     basis and location has no answer.
     """
-    with _snapshot(as_of):
+    with _snapshot():
         data = inputs(plant, as_of)
         terms = {day: term for day in days if (term := _term(data, day)) is not None}
         return _calls(data, terms, as_of, DEFAULT) if terms else {}
@@ -247,7 +245,7 @@ def price_stop_forecasts(
         raise ValueError("Expected an aware cutoff and one scoped plant")
     if not days:
         return ()
-    with _snapshot(as_of):
+    with _snapshot():
         data = inputs(plant, as_of)
         known = {c.pk for c in data.configurations}
         terms = {}

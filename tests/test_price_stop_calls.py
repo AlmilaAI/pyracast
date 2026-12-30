@@ -19,7 +19,12 @@ from pyracast.incidents.models import (
     PlantIncident,
     PriceStopSetting,
 )
-from pyracast.incidents.operations import create_incidents, finish_incident, set_price_stops
+from pyracast.incidents.operations import (
+    create_incidents,
+    finish_incident,
+    save_incident,
+    set_price_stops,
+)
 from pyracast.method_forecasts import price_stop_runtime
 from pyracast.method_forecasts.as_issued_reads import span_candidates
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops, price_awaited
@@ -29,6 +34,10 @@ from pyracast.plants.measurements import select_configuration_meter
 from pyracast.plants.models import Plant, PlantConfiguration, RegimeOrigin
 from pyracast.plants.production import native_production_days
 from pyracast.plants.regime import RegimeRow, record_regime
+from pyracast.regions.models import RegionStatus
+from pyracast.regions.operations import approve_location_change, request_location_change
+from pyracast.regions.review import set_review_status
+from pyracast.trash import trash_region
 from tests.support.domain import System
 from tests.support.plant_operations import set_plant_inverter
 from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
@@ -408,12 +417,13 @@ def test_stops_no_longer_called_are_not_kept_from_the_learning_either(
     change(False, later + 2 * HOUR, 3)
     assert learned(plant, TOMORROW, later + 2 * HOUR) == []
 
-    if reason == "pay":
-        # Under a fixed price the plant runs in cheap hours, so its earlier stops teach nothing.
-        clock(later + 3 * HOUR)
-        pays(plant, system, "yekdem", later + 3 * HOUR, 4)
-        step(clock, later + 3 * HOUR)
-        assert learned(plant, TOMORROW, later + 3 * HOUR) == []
+    # Under a fixed price the plant runs in cheap hours, so its earlier stops teach nothing,
+    # whatever the switch was left at.
+    clock(later + 3 * HOUR)
+    set_price_stops(Member(system.member), *where, automatic=reason == "pay")
+    pays(plant, system, "yekdem", later + 3 * HOUR, 4 if reason == "pay" else 2)
+    step(clock, later + 3 * HOUR)
+    assert learned(plant, TOMORROW, later + 3 * HOUR) == []
 
 
 def test_a_plant_whose_earlier_stops_fail_does_not_hold_up_the_stops_of_tomorrow(
@@ -509,6 +519,39 @@ def test_a_persons_plan_takes_its_hours_and_keeps_them(
     assert stops(plant) == [(10, 16)]
 
 
+def test_the_hours_left_of_a_stop_that_a_person_splits_stay_foretold(clock: Clock) -> None:
+    system, plant = habit(clock)
+    past_prices()
+    prices(6, PRICED, 1, **day_prices(**{f"h{hour}": "0" for hour in range(10, 16)}))
+    step(clock, PRICED)
+    clock(TOMORROW + timedelta(hours=11, minutes=30))
+    plan(system, plant, 10, 11, "price")
+    # What a person saw stands beside what was foretold.
+    assert stops(plant) == [(10, 16)]
+    clock(TOMORROW + timedelta(hours=12, minutes=30))
+    work = plan(system, plant, 12, 14)
+    assert stops(plant) == [(10, 12), (14, 16)]
+    clock(TOMORROW + timedelta(hours=13, minutes=10))
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=work.pk,
+        expected_revision=work.revision,
+        kind="maintenance",
+        title="",
+        notes="",
+        starts_at=TOMORROW + 11 * HOUR,
+        ends_at=TOMORROW + 14 * HOUR,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert stops(plant) == [(10, 11), (14, 16)]
+    assert set(PlantIncident.objects.filter(automatic=True).values_list("planned")) == {(True,)}
+
+
 def test_hours_a_person_removed_from_a_stop_stay_out_for_good(
     clock: Clock, fresh_process: Callable[[], None]
 ) -> None:
@@ -524,6 +567,11 @@ def test_hours_a_person_removed_from_a_stop_stay_out_for_good(
     assert stops(plant) == [(13, 14)]
     row.refresh_from_db()
     assert (row.automatic, row.cancelled_at is not None) == (False, True)
+
+    # They bind that day alone.
+    prices(7, PRICED + DAY, 1, **day_prices(h11="0", h12="0"))
+    step(clock, PRICED + DAY)
+    assert stops(plant, TOMORROW + DAY) == [(11, 13)]
 
 
 def test_a_person_who_acts_while_the_system_reads_wins(
@@ -545,6 +593,51 @@ def test_a_person_who_acts_while_the_system_reads_wins(
     assert stops(plant) == []
     step(clock, PRICED + timedelta(minutes=1))
     assert stops(plant) == [(11, 12)]
+
+
+@pytest.mark.parametrize("hides", [False, True])
+def test_a_plant_deleted_while_the_system_works_is_left_as_it_is(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, hides: bool
+) -> None:
+    system, plant = habit(clock)
+    past_prices()
+    prices(6, PRICED, 1, **day_prices(h11="0", h12="0"))
+    if hides:
+        step(clock, PRICED)
+        pays(plant, system, "other", PRICED, 2)
+    lock = price_stop_runtime.lock_plant_for_forecast
+
+    def deleted_first(*args: Any, **values: Any) -> Any:
+        trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+        return lock(*args, **values)
+
+    monkeypatch.setattr(price_stop_runtime, "lock_plant_for_forecast", deleted_first)
+    step(clock, PRICED + HOUR)
+    assert IncidentRevision.objects.count() == int(hides)
+
+
+def test_a_stop_stands_while_an_approved_location_waits_for_its_configuration(
+    clock: Clock,
+) -> None:
+    system, plant = habit(clock)
+    past_prices()
+    prices(6, PRICED, 1, **day_prices(h11="0", h12="0"))
+    step(clock, PRICED)
+    clock(PRICED + HOUR)
+    change = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=41,
+        longitude=36,
+    )
+    approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+    system.region.refresh_from_db()
+    set_review_status(system.region, RegionStatus.APPROVED, now=PRICED + HOUR)
+    prices(6, PRICED + HOUR, 2, **{"12": "500"})
+    step(clock, PRICED + HOUR)
+    assert stops(plant) == [(11, 13)]
 
 
 def test_two_workers_enter_a_stop_once(clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
