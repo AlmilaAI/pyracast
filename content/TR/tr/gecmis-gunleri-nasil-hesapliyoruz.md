@@ -6,7 +6,7 @@ description: "Güneş tahmininin hatasını nasıl ölçüyoruz? KGÜP tahmini, 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-30"
+updated: "2026-12-31"
 checked: "2026-12-30"
 sources:
   - epiasDayAheadProcess
@@ -101,24 +101,28 @@ B gününe 14 gece saatini katarsanız 22 saatlik MAE 0,55 MWh/saat ({example:cl
 
 ## Hangi tahmini ölçüyoruz? {% #gecmis-gunler %}
 
-Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir. Böylece aynı gün için birçok tahmin oluşur. Geçmiş günlerde ikisini ayrı adlarla gösteririz:
+Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir. Böylece aynı gün için birçok tahmin oluşur. Geçmiş günlerde hangisini gösterdiğimizi adıyla yazarız:
 
 - **KGÜP tahmini:** Bir gün önce saat {rule:plan.firstNotice}'dan önceki son tahminimizdir. Santralin ilk üretim planı (KGÜP) en geç o saatte bildirilir. Gerçek üretim o anda bilinmez.
+- **GÖP tahmini:** Gün öncesi piyasasında (GÖP) teklifler kapanmadan, bir gün önce {rule:market.dayAheadOfferClose}'dan önceki son tahminimizdir.
+- **GİP tahmini:** Gün içi piyasası (GİP) her saat için ayrı kapanır. Bu, o saatin başlamasına {rule:plan.intradayGateBeforeDelivery} kalana kadarki son tahminimizdir.
 - **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleriyle hesaplarız. Santrali yeni bağladığınızda eski günler bu adı taşır. Hesap için o günden önce 60 kullanılabilir üretim günü gerekir.
 
-Yayımladığımız puanda ikisini birleştirmeyiz, puanın hangisine ait olduğunu yazarız. Karşılaştırma ekranında seçtiğiniz dönem ikisini birden içerebilir. Hangi günlerin model tahmini olduğunu orada görürsünüz.
+Yayımladığımız puanda KGÜP tahminiyle model tahminini birleştirmeyiz. Karşılaştırma ekranında seçtiğiniz dönem ikisini birden içerebilir. Hangi günlerin model tahmini olduğunu orada görürsünüz.
 
-KGÜP'ü EPİAŞ'ta yayımlanan santralde tahmini ve ilk KGÜP'ü aynı gün ışığı saatlerinin üretimiyle karşılaştırırız. {rule:plan.firstNotice} ve sonrasında yenilenen tahmini KGÜP ile kıyaslamayız. KGÜP'ü olmayan santralde tahmini yalnız üretimle karşılaştırırız.
+KGÜP'ü EPİAŞ'ta yayımlanan santralde bu ekran KGÜP tahminiyle açılır, varsa GÖP ve GİP tahminini de seçebilirsiniz. Tahmini ve ilk KGÜP'ü aynı gün ışığı saatlerinin üretimiyle karşılaştırırız. {rule:plan.firstNotice} ve sonrasında yenilenen tahmini KGÜP ile kıyaslamayız. Bu yüzden GİP tahmininin yanında KGÜP değil, KGÜP tahminimiz durur. KGÜP'ü olmayan santralde tahmini yalnız üretimle karşılaştırırız.
 
 Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günlerin değerleri değişebilir. Teklif anındaki tahmini birebir sınamak için o saatte indirdiğiniz dosyayı saklayın.
 
 {% source rule="plan.firstNotice" /%}
+{% source rule="market.dayAheadOfferClose" /%}
+{% source rule="plan.intradayGateBeforeDelivery" /%}
 
 ## Hesaba hangi saatler ve veriler girer? {% #saatler-ve-veriler %}
 
 Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından hesaplarız. Gün ışığına kısmen denk gelen saatler de sayılır. Eksik sayaç verisinin yerine sıfır yazmaz, o saati puandan düşeriz.
 
-Model, iki gün geriden gelen sayaç verisiyle öğrenir. Örneğin 20 Aralık tahmini en son 18 Aralık verisini kullanır. Yeni santralde iki eşik vardır:
+Model sayaç verisinden öğrenir. Örneğin 20 Aralık'ın tahmini bir gün önce en son 18 Aralık verisini kullanır. 20 Aralık'ta gün içinde yenilenirken, eksiksiz ve güvenilir geldiyse 19 Aralık üretiminden de öğrenebilir. Yeni santralde iki eşik vardır:
 
 - İlk tahmin için, her birinde en az üç uygun saat olan 7 gün gerekir. Toplamda 40 gün ışığı saati de birikmiş olmalıdır.
 - Geçmiş 14 günden azsa tahmin geçici olarak işaretlenir.
@@ -147,7 +151,7 @@ Tahmin hizmetini satın almadan önce sağlayıcıyı kendi santralinizde canlı
 Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html) kesim disiplininden yararlandık. Deneme önerileri için de [IEA Wind Task 36 Bölüm 2](https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf) belgesine baktık.
 
 1. **Aynı santral, aynı dönem:** Sağlayıcıları farklı aylarda veya farklı sahalarda kıyaslamayın. Herkes aynı gün başlasın, aynı gün bitirsin.
-2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya {rule:market.dayAheadOfferClose} gün öncesi piyasası (GÖP) ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
+2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya {rule:market.dayAheadOfferClose} GÖP ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
 3. **Eğitim ayrı, deneme ayrı:** Geçmiş üretim verisini deneme başlamadan paylaşın. Deneme günleri canlı tahmin edilsin, kimse sonucu önceden görmesin.
 4. **Herkes için aynı saatler:** Bir sağlayıcı zor bir günde tahmin göndermezse o günü herkesin puanından çıkarın. Kimin kaç gün göndermediğini ve teslim oranını ayrıca yazın. Kısıtlı ve arızalı saatlerin kuralını baştan koyun, herkese aynısını uygulayın.
 5. **En kötü günler:** Dönem ortalamasıyla yetinmeyin. En çok sapılan birkaç günün saatlik hatalarını yan yana koyun. Tahminlerin hangi saatlerde ayrıştığını orada görürsünüz.
