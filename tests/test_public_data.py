@@ -50,4 +50,7 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
                     continue
                 content = raw.decode("utf-8").casefold()
                 assert "solcast" not in content
-    assert attached_sheet(message)["C6"].value == "Forecast (MWh)"
+    sheet = attached_sheet(message)
+    assert sheet["A6"].value == "The forecast could not be updated. Last update: 9 Nov 2026, 16:00"
+    assert sheet["C7"].value == "Forecast (MWh)"
+    assert sheet["C8"].value == 150
