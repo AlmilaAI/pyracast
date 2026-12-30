@@ -14,6 +14,7 @@ import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
+import { useForecastChanges } from "./forecast-changes";
 import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
@@ -173,6 +174,22 @@ function resolvePanelRows({
 }) {
     const intervals: Interval[] = figure.intervals ?? [];
     const allRows = issued ? forecastIntervals(displayForecast) : intervals;
+    // Keep daylight edges that fell to zero or lack a comparable reading.
+    const referenceHours = new Set(
+        daylightIntervals(
+            (forecast.reference?.hours ?? [])
+                .filter(
+                    (row) => row.delta_mwh == null || (row.energy_mwh ?? 0) > 0,
+                )
+                .map((row) => ({
+                    start: row.start,
+                    end: new Date(
+                        Date.parse(row.start) + 3600000,
+                    ).toISOString(),
+                })),
+            figure.daylight,
+        ).map((row) => Date.parse(row.start)),
+    );
     const hourGroups = isQuarter
         ? quarterHourGroups(
               allRows,
@@ -183,11 +200,12 @@ function resolvePanelRows({
                   end: figure.end,
               },
               intervals,
+              referenceHours,
           )
         : undefined;
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
-        : chartIntervals(allRows, intervals);
+        : chartIntervals(allRows, intervals, referenceHours);
     return { allRows, hourGroups, rows };
 }
 
@@ -237,6 +255,7 @@ function ForecastPanelContent({
         displayForecast,
         isQuarter,
     });
+    const changes = useForecastChanges(forecast, hourGroups ?? rows, onRefresh);
     const other = issued ? (displayForecast.other_figure ?? null) : null;
     const otherName = trialData
         ? t("trial")
@@ -249,6 +268,7 @@ function ForecastPanelContent({
 
     return (
         <>
+            {issued && changes.line}
             {day.kind === "issued" ? (
                 <ForecastSummary
                     forecast={displayForecast}
@@ -303,6 +323,7 @@ function ForecastPanelContent({
             <PastDayHours state={pastDay}>
                 {rows.length > 0 && (
                     <ForecastIntervals
+                        changes={changes.table}
                         rows={rows}
                         hourGroups={hourGroups}
                         resetKey={resetKey}

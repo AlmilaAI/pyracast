@@ -1924,6 +1924,54 @@ details details {
 :is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > td {
     font-weight: 600;
 }
+.forecast-changes {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+}
+.forecast-changes strong {
+    color: var(--teal-824);
+    font-weight: 600;
+}
+.table-scroll:has(> .forecast-interval-table.has-changes),
+.forecast-interval-table.has-changes {
+    max-width: 740px;
+}
+.forecast-interval-table.has-changes :is(th, td):first-child {
+    width: 24%;
+}
+.forecast-interval-table tbody tr[data-changed] {
+    background: var(--teal-65);
+}
+.forecast-interval-table tr[data-changed] > * {
+    font-weight: 600;
+}
+.forecast-interval-table tr[data-closed] > * {
+    color: var(--muted);
+}
+@media (width < 640px) {
+    .forecast-interval-table.has-changes :is(th, td) {
+        padding-inline: var(--space-1);
+        font-size: 13px;
+    }
+    .forecast-interval-table.has-changes .interval-end,
+    .forecast-interval-table.has-changes.has-scenario .reference-value {
+        display: none;
+    }
+    .forecast-interval-table.has-changes :is(th, td):first-child {
+        width: 20%;
+    }
+    .forecast-interval-table.has-changes thead th {
+        font-size: 12px;
+    }
+}
 .forecast-hour-toggle {
     display: inline-flex;
     align-items: center;

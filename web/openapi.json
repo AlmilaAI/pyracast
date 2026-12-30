@@ -13443,6 +13443,30 @@
                     "storage_present"
                 ]
             },
+            "ForecastReferenceOutput": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "$ref": "#/components/schemas/ForecastReferenceOutputKindEnum"
+                    },
+                    "at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ReferenceHourOutput"
+                        }
+                    }
+                },
+                "required": ["at", "hours", "kind"]
+            },
+            "ForecastReferenceOutputKindEnum": {
+                "enum": ["morning", "sent", "confirmed", "published"],
+                "type": "string",
+                "description": "* `morning` - morning\n* `sent` - sent\n* `confirmed` - confirmed\n* `published` - published"
+            },
             "ForecastSelectionOutput": {
                 "type": "object",
                 "description": "Which forecast the answer shows: chosen automatically by `rule`, or by the reader.",
@@ -17046,6 +17070,27 @@
                 "type": "string",
                 "description": "* `none` - none\n* `paired` - paired\n* `missing` - missing\n* `late` - late"
             },
+            "PlanDeadlinesOutput": {
+                "type": "object",
+                "properties": {
+                    "sale": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "plan": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "day_start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "revision_minutes": {
+                        "type": "integer"
+                    }
+                },
+                "required": ["day_start", "plan", "revision_minutes", "sale"]
+            },
             "PlanForecastMatchOutput": {
                 "type": "object",
                 "properties": {
@@ -17316,6 +17361,22 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ForecastSelectionOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "reference": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ForecastReferenceOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "plan_deadlines": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PlanDeadlinesOutput"
                             }
                         ],
                         "nullable": true
@@ -19404,6 +19465,26 @@
                 "enum": ["to", "cc", "bcc"],
                 "type": "string",
                 "description": "* `to` - To\n* `cc` - Cc\n* `bcc` - Bcc"
+            },
+            "ReferenceHourOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "delta_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": ["delta_mwh", "energy_mwh", "start"]
             },
             "RefreshStateEnum": {
                 "enum": ["none", "calculating", "failed"],

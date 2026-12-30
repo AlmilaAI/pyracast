@@ -2,19 +2,16 @@
 import styles from "./skeleton.module.css";
 
 export type SkeletonVariant =
-    "forecast-row" | "quarter-row" | "plant-row" | "outage-row" | "clock-delta";
+    "forecast-row" | "quarter-row" | "plant-row" | "outage-row";
 
-const DEFAULT_COUNTS: Record<
-    Exclude<SkeletonVariant, "clock-delta">,
-    number
-> = {
+const DEFAULT_COUNTS: Record<SkeletonVariant, number> = {
     "forecast-row": 6,
     "quarter-row": 4,
     "plant-row": 5,
     "outage-row": 3,
 };
 
-const ROW_CLASS: Record<Exclude<SkeletonVariant, "clock-delta">, string> = {
+const ROW_CLASS: Record<SkeletonVariant, string> = {
     "forecast-row": styles.forecastRow!,
     "quarter-row": styles.quarterRow!,
     "plant-row": styles.plantRow!,
@@ -30,31 +27,6 @@ export function SkeletonRows({
     count?: number;
     label?: string;
 }) {
-    if (variant === "clock-delta") {
-        return (
-            <div
-                className={styles.clockCard}
-                aria-busy="true"
-                data-skeleton={variant}
-            >
-                {label && (
-                    <p className="sr-only" role="status">
-                        {label}
-                    </p>
-                )}
-                <div aria-hidden="true" className={styles.container}>
-                    <span className={`${styles.bar} ${styles.barTitle}`} />
-                    <div className={styles.pills}>
-                        <span className={`${styles.bar} ${styles.barPill}`} />
-                        <span className={`${styles.bar} ${styles.barPill}`} />
-                        <span className={`${styles.bar} ${styles.barPill}`} />
-                    </div>
-                    <span className={`${styles.bar} ${styles.barFull}`} />
-                </div>
-            </div>
-        );
-    }
-
     const rows = count ?? DEFAULT_COUNTS[variant];
     const rowClass = ROW_CLASS[variant];
     return (

@@ -1,0 +1,179 @@
+from datetime import datetime, time
+from decimal import Decimal
+from typing import Any, cast
+
+import pytest
+from django.core.mail import EmailMessage
+
+from pyracast.epias import TIMEZONE
+from pyracast.mail.errors import DeliveryUncertainError
+from pyracast.metering.models import OfficialScheduleBasis, OfficialScheduleHour
+from pyracast.notifications.jobs import process_notification
+from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
+from tests.support.method_email import TOMORROW
+from tests.support.method_email import local_mail as local_mail
+from tests.support.notification_transmission import replying
+from tests.support.notifications import SLOT
+from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
+from tests.support.updated_forecast_mail import (
+    CHANGE,
+    DUE,
+    MINUTE,
+    SECOND,
+    Morning,
+    lowered_version,
+    mail_plant,
+    on_record_days,
+)
+from tests.support.updated_forecast_mail import morning as morning
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+READY = SLOT - 8 * MINUTE
+CLOSE = SLOT + 6 * HOUR + 30 * MINUTE
+MIDNIGHT = datetime.combine(TOMORROW, time.min, TIMEZONE)
+
+
+def page(site: Morning, at: datetime, minutes: int = 60) -> dict[str, Any]:
+    site.at(at)
+    path = filed_url(site.facts.plant).replace("filed-plan/", "forecast/")
+    client = signed_in(site.system.member)
+    response = client.get(path, {"date": TOMORROW.isoformat(), "resolution_minutes": str(minutes)})
+    assert response.status_code == 200, response.content
+    return cast(dict[str, Any], response.json())
+
+
+def reference(
+    site: Morning, at: datetime, kind: str, stamp: datetime, minutes: int = 60
+) -> dict[int, float | None]:
+    data = page(site, at, minutes)
+    ref = data["reference"]
+    assert ref["kind"] == kind
+    assert datetime.fromisoformat(ref["at"]) == stamp
+    return {
+        datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour: row["energy_mwh"]
+        for row in ref["hours"]
+    }
+
+
+def test_morning_and_offsetting_changes_in_quarters(morning: Morning) -> None:
+    morning.publish(READY, hours=(4, 5), quarters=True)
+    morning.publish(CHANGE, hours=(5, 4), quarters=True)
+    hours = reference(morning, CHANGE, "morning", READY, 15)
+    data = page(morning, CHANGE, 15)
+    assert [row["delta_mwh"] for row in data["reference"]["hours"] if row["delta_mwh"]] == [1, -1]
+    rows = data["result"]["intervals"]
+    assert len(rows) == 96
+    assert (hours[9], hours[10]) == (4, 5)
+    assert [sum(row["energy_mwh"] for row in rows[4 * h : 4 * h + 4]) for h in (9, 10)] == [5, 4]
+
+
+@pytest.mark.parametrize("hour", [12, 14])
+def test_sent_version_then_confirmation_at_close_and_retraction(
+    morning: Morning, hour: int
+) -> None:
+    morning.configure(SLOT - HOUR, send_time=time(hour))
+    issue = morning.publish(READY)
+    version = lowered_version(issue, CHANGE)
+    sent = SLOT + (hour - 9) * HOUR
+    delivery = morning.sent(sent)
+    assert delivery.method_issue_version_id == version.pk
+    lowered_version(issue, sent + MINUTE, 2)
+    morning.at(CLOSE - MINUTE)
+    plant = morning.facts.plant
+    actor = morning.system.member
+    record_for(plant, actor, day=TOMORROW)
+    assert reference(morning, CLOSE - SECOND, "sent", sent)[9] == 45
+    assert reference(morning, CLOSE, "confirmed", CLOSE - MINUTE)[9] == 1
+    response = signed_in(actor).post(
+        filed_url(plant) + "retract/",
+        {"target_date": TOMORROW.isoformat(), "expected_revision": 1},
+        content_type="application/json",
+    )
+    assert response.status_code == 200, response.content
+    assert reference(morning, CLOSE + SECOND, "sent", sent)[9] == 45
+
+
+def test_uncertain_update_never_replaces_a_sent_forecast(morning: Morning) -> None:
+    def lose_confirmation(message: EmailMessage) -> None:
+        raise DeliveryUncertainError
+
+    update = morning.change()
+    with replying(lose_confirmation):
+        assert not process_notification(update.pk, DUE)
+    update.refresh_from_db()
+    assert update.status == "uncertain"
+    assert reference(morning, DUE, "sent", SLOT)[9] == 50
+
+
+def test_sent_stop_is_not_replaced_by_its_cancellation(morning: Morning) -> None:
+    morning.publish(READY)
+    stop = morning.outage(SLOT - MINUTE, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
+    sent = morning.sent()
+    assert sent.tomorrow_overlay_revision_ids
+    morning.cancel(stop, CHANGE)
+    hours = reference(morning, CHANGE, "sent", SLOT)
+    assert (hours[9], hours[10]) == (0, 50)
+    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
+
+
+def test_non_filing_plant_and_provisional(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    small = mail_plant(monkeypatch, small=True, label="small")
+    small.publish(READY, power=0.04)
+    assert page(small, CLOSE)["plan_deadlines"] is None
+    assert reference(small, CLOSE, "morning", READY)[9] == 0.04
+    on_record_days(morning.publish(READY), 2)
+    assert page(morning, CLOSE)["reference"] is None
+
+
+def test_official_arrival_and_confirmation_priority(morning: Morning) -> None:
+    morning.publish(READY)
+    morning.sent()
+    at = MIDNIGHT + 5 * MINUTE
+    assert reference(morning, MIDNIGHT, "sent", SLOT)[9] == 50
+    morning.at(at)
+    plant = morning.facts.plant
+    mapping = automatic_mapping(morning.system, plant, TOMORROW, at)
+    config = plant.current_configuration
+    assert config
+    record_basis(
+        OfficialScheduleBasis.objects.create(
+            mapping=mapping,
+            starts_on=TOMORROW,
+            confirmed_by=morning.system.admin,
+            measurement_basis=config.measurement_basis,
+            confirmed_at=at,
+        )
+    )
+    snapshot = stored_snapshot(mapping, TOMORROW, at)
+    OfficialScheduleHour.objects.bulk_create(
+        OfficialScheduleHour(
+            snapshot=snapshot, interval_start=MIDNIGHT + i * HOUR, planned_mwh=Decimal(7)
+        )
+        for i in range(24)
+    )
+    assert reference(morning, at + SECOND, "published", at)[9] == 7
+    record_for(plant, morning.system.member, day=TOMORROW)
+    assert reference(morning, at + MINUTE, "confirmed", at + SECOND)[9] == 1
+
+
+def test_successful_update_supersedes_the_regular_mail(morning: Morning) -> None:
+    update = morning.change()
+    morning.at(DUE)
+    assert process_notification(update.pk, DUE)
+    assert reference(morning, DUE + SECOND, "sent", DUE)[9] == 45
+
+
+def test_first_issue_after_the_morning_cutoff_has_no_reference(morning: Morning) -> None:
+    morning.publish(CHANGE)
+    assert page(morning, CHANGE)["reference"] is None
+
+
+def test_partial_morning_does_not_borrow_the_current_hour(morning: Morning) -> None:
+    morning.publish(READY, partial=True)
+    morning.publish(CHANGE)
+    hours = reference(morning, CHANGE, "morning", READY)
+    assert hours[9] == 50
+    assert hours[10] is None

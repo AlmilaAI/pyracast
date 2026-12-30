@@ -2613,6 +2613,21 @@ export interface components {
             after_approval: boolean | null;
             progress: components["schemas"]["HistoryProgressOutput"] | null;
         };
+        ForecastReferenceOutput: {
+            kind: components["schemas"]["ForecastReferenceOutputKindEnum"];
+            /** Format: date-time */
+            at: string;
+            hours: components["schemas"]["ReferenceHourOutput"][];
+        };
+        /**
+         * @description * `morning` - morning
+         *     * `sent` - sent
+         *     * `confirmed` - confirmed
+         *     * `published` - published
+         * @enum {string}
+         */
+        ForecastReferenceOutputKindEnum:
+            "morning" | "sent" | "confirmed" | "published";
         /** @description Which forecast the answer shows: chosen automatically by `rule`, or by the reader. */
         ForecastSelectionOutput: {
             mode: components["schemas"]["SelectionModeEnum"];
@@ -4113,6 +4128,15 @@ export interface components {
          * @enum {string}
          */
         PlanComparisonStateEnum: "none" | "paired" | "missing" | "late";
+        PlanDeadlinesOutput: {
+            /** Format: date-time */
+            sale: string;
+            /** Format: date-time */
+            plan: string;
+            /** Format: date-time */
+            day_start: string;
+            revision_minutes: number;
+        };
         PlanForecastMatchOutput: {
             kind: components["schemas"]["PlanForecastMatchOutputKindEnum"];
             forecast_time: string | null;
@@ -4236,6 +4260,9 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            reference?: components["schemas"]["ForecastReferenceOutput"] | null;
+            plan_deadlines?:
+                components["schemas"]["PlanDeadlinesOutput"] | null;
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -4938,6 +4965,14 @@ export interface components {
          * @enum {string}
          */
         RecipientRoleEnum: "to" | "cc" | "bcc";
+        ReferenceHourOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: double */
+            energy_mwh: number | null;
+            /** Format: double */
+            delta_mwh: number | null;
+        };
         /**
          * @description * `none` - none
          *     * `calculating` - calculating

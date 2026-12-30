@@ -46,12 +46,14 @@ async function setupWorkspace(
     {
         language = "tr",
         role = "admin",
+        units = defaultDisplayUnits,
         supportVisit = false,
         viewport = { width: 390, height: 844 },
         clockMode = "fixed",
     }: {
         language?: "tr" | "en";
         role?: "admin" | "viewer";
+        units?: typeof defaultDisplayUnits;
         supportVisit?: boolean;
         viewport?: { width: number; height: number };
         clockMode?: "fixed" | "install";
@@ -105,6 +107,7 @@ async function setupWorkspace(
                     name: "Antalya GES",
                     plant: {
                         ...plant,
+                        display_units: units,
                         id: 21,
                         name: "Antalya Güneş 1",
                         market_code: {
@@ -133,312 +136,232 @@ async function setupWorkspace(
     return account;
 }
 
-function sampleMarketClock(): Schemas["MarketClockOutput"] {
+function comparisonDay(
+    kind: "sent" | "morning" | "confirmed",
+    moved: boolean,
+    quarter = false,
+    date = TARGET_DAY,
+) {
+    const start = Date.parse(date + "T06:00:00Z");
+    const at = (hour: number) => new Date(start + hour * 3600000).toISOString();
+    const energy = [1.5, 3.8, 5.2, 6, 6.4, 5.7, 4.2, 2.1, 0.7];
+    const steps = quarter ? 4 : 1;
+    const intervals = energy.flatMap((value, i) =>
+        Array.from({ length: steps }, (_, j) => ({
+            start: at(i + j / steps),
+            end: at(i + (j + 1) / steps),
+            energy_mwh: value / steps,
+            mean_power_mw: value,
+        })),
+    );
     return {
-        plant_id: 21,
-        date: TARGET_DAY,
-        timezone: "Europe/Istanbul",
+        date,
+        timezone: region.timezone,
+        freshness: "fresh",
+        configuration_id: 31,
+        forecast_reasons: [],
         as_of: NOW_ISO,
-        measurement_basis: "net_export",
-        display_units: defaultDisplayUnits,
-        unavailable_reason: null,
-        forecasts_off_since: null,
-        morning: {
-            issued_at: "2027-01-05T06:00:00Z", // 09:00 Istanbul
-            updated_at: null,
-            provisional_record_days: null,
-            outage_adjusted: false,
+        issue: {
+            slot_at: "2027-01-05T07:00:00Z",
+            issued_at: "2027-01-05T07:12:00Z",
         },
-        latest: {
-            issued_at: "2027-01-05T06:00:00Z",
-            updated_at: "2027-01-05T07:15:00Z", // 10:15 Istanbul
-            provisional_record_days: null,
-            outage_adjusted: true,
+        result: {
+            complete: true,
+            resolution_minutes: 60 / steps,
+            intervals,
+            energy_mwh: 35.6,
         },
-        cause: "both",
-        gates: {
-            timezone: "Europe/Istanbul",
-            standard_schedule: true,
-            gop: { closes_at: "2027-01-05T09:30:00Z", open: true }, // 12:30
-            kgup: { closes_at: "2027-01-05T12:30:00Z", open: true }, // 15:30
-            last_plan_update: {
-                closes_at: "2027-01-06T19:30:00Z",
-                open: true,
-            }, // 22:30
+        reference: {
+            kind,
+            at:
+                kind === "morning"
+                    ? "2027-01-05T05:52:00Z"
+                    : "2027-01-05T06:03:00Z",
+            hours: energy.map((v, i) => ({
+                start: at(i),
+                delta_mwh: moved && i === 5 ? -1.2 : moved && i === 6 ? 1.2 : 0,
+                energy_mwh:
+                    moved && i === 5 ? v + 1.2 : moved && i === 6 ? v - 1.2 : v,
+            })),
         },
-        hours: [
-            {
-                start: "2027-01-06T07:00:00Z", // 10:00
-                end: "2027-01-06T08:00:00Z",
-                morning_mwh: 8.5,
-                latest_mwh: 6.2,
-                delta_mwh: -2.3,
-                cause: "outage_edit",
-                plan_update_closes_at: "2027-01-06T06:30:00Z", // 09:30
-                plan_update_open: true,
-            },
-            {
-                start: "2027-01-06T08:00:00Z", // 11:00
-                end: "2027-01-06T09:00:00Z",
-                morning_mwh: 9.0,
-                latest_mwh: 9.8,
-                delta_mwh: 0.8,
-                cause: "weather_update",
-                plan_update_closes_at: "2027-01-06T07:30:00Z", // 10:30
-                plan_update_open: true,
-            },
-            {
-                start: "2027-01-06T09:00:00Z", // 12:00 (unchanged = 0)
-                end: "2027-01-06T10:00:00Z",
-                morning_mwh: 7.4,
-                latest_mwh: 7.4,
-                delta_mwh: 0,
-                cause: "unchanged",
-                plan_update_closes_at: "2027-01-06T08:30:00Z", // 11:30
-                plan_update_open: true,
-            },
-        ],
+        plan_deadlines: {
+            sale: "2027-01-05T09:30:00Z",
+            plan: "2027-01-05T12:30:00Z",
+            day_start:
+                date === TARGET_DAY
+                    ? "2027-01-05T21:00:00Z"
+                    : "2027-01-04T21:00:00Z",
+            revision_minutes: 30,
+        },
     };
 }
 
-test("CLOCK1 panel renders skeleton, 09:00 vs latest delta, Multiple causes, gates and zero overflow at 390px", async ({
+test("Forecast counts opposite changes once per hour and compares above expanded quarters", async ({
     page,
 }) => {
-    const getCsp = await watchCspViolations(page);
-    await setupWorkspace(page, { language: "tr" });
-
-    let releaseClock!: () => void;
-    const gate = new Promise<void>((resolve) => {
-        releaseClock = resolve;
-    });
-    await page.route("**/api/**/forecast/market-clock/**", async (route) => {
-        await gate;
-        await route.fulfill({ json: sampleMarketClock() });
-    });
-
+    await setupWorkspace(page);
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: comparisonDay("sent", true, true) }),
+    );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await page.locator("[data-market-clock-toggle]").click();
-
-    const loadingPanel = page.locator('[data-market-clock="loading"]');
-    await expect(loadingPanel).toBeVisible();
     await expect(
-        loadingPanel.locator('[data-skeleton="clock-delta"]'),
-    ).toHaveAttribute("aria-busy", "true");
-
-    releaseClock();
-
-    const readyPanel = page.locator('[data-market-clock="ready"]');
-    await expect(readyPanel).toBeVisible();
-
-    // Gate badges: 12:30, 15:30, 22:30 + honest "Birden fazla neden" for `both`.
-    await expect(readyPanel.locator('[data-gate="gop"]')).toContainText(
-        "12:30",
-    );
-    await expect(readyPanel.locator('[data-gate="kgup"]')).toContainText(
-        "15:30",
-    );
-    await expect(readyPanel.locator('[data-gate="lastPlan"]')).toContainText(
-        "22:30",
-    );
-    await expect(readyPanel.locator(".mc-head .tag")).toHaveText(
-        "Birden fazla neden",
-    );
-
-    // Summary uses true minus U+2212 and exact changed hour count.
-    await expect(readyPanel.locator(".mc-summary")).toContainText(
-        "2 saat değişti · toplam −1,50 MWh",
-    );
-
-    const rows = readyPanel.locator("[data-market-clock-hour]");
-    await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toContainText("−2,300");
-    await expect(rows.nth(0)).toContainText("Kesinti kaydı");
-    await expect(rows.nth(0)).toContainText("H-30 09:30 · açık");
-    await expect(rows.nth(1)).toContainText("+0,800");
-    await expect(rows.nth(1)).toContainText("Yeni hava verisi");
-
-    // Toggle unchanged hour disclosure.
-    await readyPanel
-        .getByRole("button", { name: "Değişmeyen 1 saati göster" })
-        .click();
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(2)).toContainText("Değişmedi");
-
-    const fontVariant = await rows
-        .first()
-        .evaluate((el) => getComputedStyle(el).fontVariantNumeric);
-    expect(fontVariant).toContain("tabular-nums");
-
-    const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-    expect(overflow).toBeLessThanOrEqual(0);
-    expect(await getCsp()).toEqual([]);
-    expect(await accessibilityViolations(page)).toEqual([]);
+        page.getByText(
+            /Gönderilen tahmine göre \(09:03\).*2 saat değişti.*14:00.*−1,2/,
+        ),
+    ).toBeVisible();
+    const table = page.locator(".forecast-interval-table");
+    await expect(
+        table.getByRole("columnheader", { name: /Gönderilen/ }),
+    ).toBeVisible();
+    const hour = table
+        .getByRole("row")
+        .filter({ has: page.getByRole("button", { name: /14:00/ }) })
+        .last();
+    await expect(hour).toContainText("−1,20");
+    await hour.getByRole("button").click();
+    await expect(table.locator(".forecast-quarter-row")).toHaveCount(4);
+    expect(
+        await table.evaluate(
+            (el) =>
+                el.parentElement!.scrollWidth - el.parentElement!.clientWidth,
+        ),
+    ).toBe(0);
 });
 
-test("CLOCK1 shows sub-0.1 MWh kWh plant changes honestly, labels partial missing-baseline totals, and flips expired gates on refresh failure", async ({
+test("Forecast keeps a single live deadline through the two closings and midnight", async ({
     page,
 }) => {
-    await setupWorkspace(page, { language: "tr", clockMode: "install" });
-
-    // 1) 30 kW unlicensed plant dropping 4 * 20 kWh (-80 kWh = -0.08 MWh < 0.1 MWh): never says "no change".
-    let failRefresh = false;
-    await page.route("**/api/**/forecast/market-clock/**", (route) => {
-        if (failRefresh) {
-            return route.fulfill({
-                status: 500,
-                json: errorBody("server_error", "Refresh failed"),
-            });
-        }
-        return route.fulfill({
-            json: {
-                ...sampleMarketClock(),
-                display_units: unlicensed30KwUnits,
-                cause: "outage_edit",
-                hours: [7, 8, 9, 10].map((utcHour) => ({
-                    start: `2027-01-06T${String(utcHour).padStart(2, "0")}:00:00Z`,
-                    end: `2027-01-06T${String(utcHour + 1).padStart(2, "0")}:00:00Z`,
-                    morning_mwh: 0.02,
-                    latest_mwh: 0,
-                    delta_mwh: -0.02,
-                    cause: "outage_edit",
-                    plan_update_closes_at: `2027-01-06T${String(utcHour - 1).padStart(2, "0")}:30:00Z`,
-                    plan_update_open: true,
-                })),
-            },
-        });
-    });
-
+    await setupWorkspace(page, { language: "en", clockMode: "install" });
+    const data = comparisonDay("morning", false);
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: data }),
+    );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await page.locator("[data-market-clock-toggle]").click();
+    await expect(
+        page.getByText("Same as the morning forecast (08:52)"),
+    ).toBeVisible();
+    await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
+    await expect(
+        page.getByRole("columnheader", { name: /Difference/ }),
+    ).toHaveCount(0);
+    await page.clock.fastForward("02:10:00");
+    await expect(page.getByText(/Production plan .*15:30/)).toBeVisible();
+    await page.clock.fastForward("03:00:00");
+    await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
+    await page.clock.fastForward("08:31:00");
+    await expect(page.getByText(/First hour.*09:00.*08:30/)).toBeVisible();
+    await page.clock.fastForward("08:30:00");
+    await expect(page.getByText(/First hour.*10:00.*09:30/)).toBeVisible();
+});
 
-    const ready = page.locator('[data-market-clock="ready"]');
-    await expect(ready.locator(".mc-summary")).toContainText(
-        "4 saat değişti · toplam −80,0 kWh",
+test("Forecast shows the first plan in the same table and leaves past days to Comparison", async ({
+    page,
+}) => {
+    await setupWorkspace(page);
+    await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+    let oldRequests = 0;
+    page.on("request", (request) => {
+        if (request.url().includes("/market-clock/")) oldRequests++;
+    });
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        new URL(route.request().url()).searchParams.get("date") === TARGET_DAY
+            ? route.fulfill({ json: comparisonDay("confirmed", true) })
+            : route.fallback(),
     );
-    await expect(ready.locator("[data-market-clock-hour]")).toHaveCount(4);
-    await expect(ready.locator('[data-gate="gop"]')).toHaveAttribute(
-        "data-open",
-        "true",
-    );
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(
+        page.getByText(/İlk üretim planınıza .*2 saat farklı/),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("columnheader", { name: /İlk KGÜP/ }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Dün", exact: true }).click();
+    await expect(
+        page.getByRole("link", { name: "Karşılaştırmada aç", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/İlk üretim planınıza/)).toHaveCount(0);
+    expect(oldRequests).toBe(0);
+});
 
-    // 2) Advance clock past 12:30 Istanbul (09:30Z -> +2h11m from 07:20Z) while refresh returns 500.
-    failRefresh = true;
-    await page.clock.fastForward(131 * 60 * 1000);
-    await expect(ready.locator('[data-gate="gop"]')).toHaveAttribute(
-        "data-open",
-        "false",
-    );
-    await expect(ready.locator('[data-gate="gop"]')).toContainText("kapandı");
-    await expect(ready.locator(".notice.error")).toContainText(
-        "Refresh failed",
-    );
-
-    // 3) Partial missing morning baseline explicitly labels partial delta (never unqualified day total).
-    failRefresh = false;
-    await page.route("**/api/**/forecast/market-clock/**", (route) =>
+test("Forecast keeps a lost daylight hour and a small site's kWh change", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en", units: unlicensed30KwUnits });
+    const day = comparisonDay("sent", false);
+    const intervals = day.result.intervals.map((row, index) => ({
+        ...row,
+        energy_mwh: index ? 0.01 : 0,
+        mean_power_mw: index ? 0.01 : 0,
+    }));
+    const hours = day.reference.hours.map((row, index) => ({
+        ...row,
+        delta_mwh: index === 0 ? -0.0012 : index === 4 ? null : 0,
+        energy_mwh: index === 0 ? 0.0012 : index === 4 ? null : 0.01,
+    }));
+    await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({
             json: {
-                ...sampleMarketClock(),
-                cause: "outage_edit",
-                hours: [
-                    {
-                        start: "2027-01-06T07:00:00Z",
-                        end: "2027-01-06T08:00:00Z",
-                        morning_mwh: 8.5,
-                        latest_mwh: 6.2,
-                        delta_mwh: -2.3,
-                        cause: "outage_edit",
-                        plan_update_closes_at: "2027-01-06T06:30:00Z",
-                        plan_update_open: true,
-                    },
-                    {
-                        start: "2027-01-06T08:00:00Z",
-                        end: "2027-01-06T09:00:00Z",
-                        morning_mwh: null,
-                        latest_mwh: 9.0,
-                        delta_mwh: null,
-                        cause: "missing_morning",
-                        plan_update_closes_at: "2027-01-06T07:30:00Z",
-                        plan_update_open: true,
-                    },
-                ],
+                ...day,
+                plan_deadlines: null,
+                result: { ...day.result, intervals, energy_mwh: 0.08 },
+                reference: { ...day.reference, hours },
             },
         }),
     );
-    await ready.locator(".notice.error button").click();
-    await expect(ready.locator(".mc-summary")).toContainText(
-        "kısmi fark −2,30 MWh (1 saatte 09:00 kaydı yok)",
-    );
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
-        ready.locator("[data-market-clock-hour]").nth(1),
+        page.getByText(/1 hour changed, most at 09:00, −1.2\s*kWh/),
+    ).toBeVisible();
+    const table = page.getByRole("table", { name: "Hourly values" });
+    await expect(
+        table.getByRole("row").filter({ hasText: "13:00–14:00" }),
     ).toContainText("—");
+    await expect(page.getByText(/Day-ahead bid/)).toHaveCount(0);
 });
 
-test("CLOCK1 handles nullable gates on forecasts_off, empty hours, and error retry cleanly", async ({
+test("Forecast does not claim equality when the morning lacks the first daylight hour", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en" });
-
-    // 1) forecasts_off with gates: null
-    await page.route("**/api/**/forecast/market-clock/**", (route) =>
-        route.fulfill({
-            json: {
-                ...sampleMarketClock(),
-                unavailable_reason: "forecasts_off",
-                forecasts_off_since: "2027-01-02",
-                morning: null,
-                latest: null,
-                cause: null,
-                gates: null,
-                hours: [],
-            },
-        }),
+    const day = comparisonDay("morning", false);
+    Object.assign(day.result.intervals[0]!, {
+        energy_mwh: 0,
+        mean_power_mw: 0,
+    });
+    Object.assign(day.reference.hours[0]!, {
+        energy_mwh: null,
+        delta_mwh: null,
+    });
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await page.locator("[data-market-clock-toggle]").click();
-    const unavailable = page.locator('[data-market-clock="unavailable"]');
-    await expect(unavailable).toBeVisible();
-    await expect(unavailable).toContainText("turned off since");
-    await expect(unavailable.locator("[data-gate]")).toHaveCount(0);
+    await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
+    await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
+});
 
-    // 2) empty hours with gates present
-    await page.route("**/api/**/forecast/market-clock/**", (route) =>
-        route.fulfill({
-            json: {
-                ...sampleMarketClock(),
-                hours: [],
-            },
-        }),
+test("Forecast applies the market lot only alongside larger moves", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en" });
+    const day = comparisonDay("morning", true);
+    day.reference.hours[0]!.energy_mwh = 1.45;
+    day.reference.hours[0]!.delta_mwh = 0.05;
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: day }),
     );
-    await page.reload();
-    await page.locator("[data-market-clock-toggle]").click();
-    const emptyPanel = page.locator('[data-market-clock="empty"]');
-    await expect(emptyPanel).toBeVisible();
-    await expect(emptyPanel).toContainText(
-        "No daylight hours to compare for this day.",
-    );
-    await expect(emptyPanel.locator('[data-gate="gop"]')).toBeVisible();
-
-    // 3) error -> retry -> ready
-    let attempts = 0;
-    await page.route("**/api/**/forecast/market-clock/**", (route) => {
-        attempts += 1;
-        if (attempts === 1) {
-            return route.fulfill({
-                status: 500,
-                json: errorBody("server_error", "Temporary failure"),
-            });
-        }
-        return route.fulfill({ json: sampleMarketClock() });
-    });
-    await page.reload();
-    await page.locator("[data-market-clock-toggle]").click();
-    const errorPanel = page.locator('[data-market-clock="error"]');
-    await expect(errorPanel).toBeVisible();
-    await errorPanel.getByRole("button", { name: "Try again" }).click();
-    await expect(page.locator('[data-market-clock="ready"]')).toBeVisible();
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(
+        page.getByText(/2 hours changed, most at 14:00/),
+    ).toBeVisible();
+    const table = page.getByRole("table", { name: "Hourly values" });
+    await expect(
+        table.getByRole("row").filter({ hasText: "09:00–10:00" }),
+    ).toContainText("+0.050");
+    await expect(table.locator("tr[data-changed]")).toHaveCount(2);
+    expect(
+        await accessibilityViolations(page, ".forecast-interval-table"),
+    ).toEqual([]);
 });
 
 test("RELAY1 sheet lets viewer confirm Gördüm, keeps button mounted with aria-busy during POST, formats non-negative loss magnitude, and restores focus", async ({
@@ -1069,35 +992,14 @@ test("Cmd+K quick switcher keeps selection stable when sites load late, scrolls 
     expect(await getCsp()).toEqual([]);
 });
 
-test("reduced motion disables skeleton shimmer and dialog motion", async ({
-    page,
-}) => {
+test("reduced motion disables dialog motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await setupWorkspace(page, { language: "tr" });
 
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-        release = resolve;
-    });
-    await page.route("**/api/**/forecast/market-clock/**", async (route) => {
-        await gate;
-        await route.fulfill({ json: sampleMarketClock() });
-    });
-
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await page.locator("[data-market-clock-toggle]").click();
-    const skeletonBar = page.locator(
-        '[data-skeleton="clock-delta"] span >> nth=0',
-    );
-    await expect(skeletonBar).toBeVisible();
-    expect(
-        await skeletonBar.evaluate(
-            (el) => getComputedStyle(el, "::after").animationName,
-        ),
-    ).toBe("none");
-
-    release();
-    await expect(page.locator('[data-market-clock="ready"]')).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Dün", exact: true }),
+    ).toBeVisible();
 
     // Also verify reduced-motion disables dialog and backdrop transitions and transform.
     await page.keyboard.press("Control+k");
@@ -1115,64 +1017,6 @@ test("reduced motion disables skeleton shimmer and dialog motion", async ({
     expect(motion.duration).toBe("0s");
     expect(motion.transform).toBe("none");
     expect(motion.backdropDuration).toBe("0s");
-});
-
-test("MarketClockDelta toggle sits above the forecast panel on today/tomorrow with zero collapsed fetches, and stays below on past days", async ({
-    page,
-}) => {
-    await setupWorkspace(page, {
-        language: "tr",
-        viewport: { width: 390, height: 844 },
-    });
-
-    let marketClockFetches = 0;
-    await page.route("**/api/**/forecast/market-clock/**", (route) => {
-        marketClockFetches += 1;
-        return route.fulfill({ json: sampleMarketClock() });
-    });
-
-    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    const toggle = page.locator("[data-market-clock-toggle]");
-    const forecastPanel = page.locator("section.panel").first();
-    await expect(toggle).toBeVisible();
-    await expect(forecastPanel).toBeVisible();
-
-    // Collapsed by default: zero market-clock network fetches and no dangling aria-controls.
-    expect(marketClockFetches).toBe(0);
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(toggle).not.toHaveAttribute("aria-controls");
-
-    // Toggle sits above the forecast panel (discoverable without scrolling past rows).
-    const positions = await Promise.all([
-        toggle.boundingBox(),
-        forecastPanel.boundingBox(),
-    ]);
-    expect(positions[0]!.y + positions[0]!.height).toBeLessThanOrEqual(
-        positions[1]!.y + 1,
-    );
-
-    // Clicking fetches once, sets aria-controls to a live panel id, and opens the panel.
-    await toggle.click();
-    await expect(page.locator('[data-market-clock="ready"]')).toBeVisible();
-    const controlsId = await toggle.getAttribute("aria-controls");
-    expect(controlsId).toBeTruthy();
-    await expect(page.locator(`[id="${controlsId}"]`)).toBeVisible();
-    expect(marketClockFetches).toBe(1);
-
-    // On a past day, the past-day comparison link takes the top slot and market-clock toggle sits below the forecast panel.
-    await page.getByRole("button", { name: "Dün", exact: true }).click();
-    const comparisonLink = page.getByRole("link", {
-        name: "Karşılaştırmada aç",
-        exact: true,
-    });
-    await expect(comparisonLink).toBeVisible();
-    const pastPositions = await Promise.all([
-        toggle.boundingBox(),
-        page.locator("section.panel").first().boundingBox(),
-    ]);
-    expect(pastPositions[0]!.y).toBeGreaterThanOrEqual(
-        pastPositions[1]!.y + pastPositions[1]!.height - 1,
-    );
 });
 
 test("Ctrl+K indexes Comparison and eligible Error cost for active plant while respecting #539 rules and excluding Reminders/Sales", async ({

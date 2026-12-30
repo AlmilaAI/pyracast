@@ -341,7 +341,7 @@ def _intervals(minutes: int) -> KeyTransform:
     return KeyTransform("intervals", KeyTransform(str(minutes), "payloads"))
 
 
-def _overlay_annotations() -> dict[str, Any]:
+def overlay_annotations() -> dict[str, Any]:
     return {
         "pinned_rows": capacity_rows_subquery(OuterRef("capacity_id")),
         "loss_ids": KeyTransform("incident_revision_ids", "inputs"),
@@ -387,7 +387,7 @@ def _version_rows(
             "steps",
             "diagnostics",
             "incident_revision_ids",
-        ).annotate(**_overlay_annotations())
+        ).annotate(**overlay_annotations())
     else:
         annotations = _hourly_summary()
         if include_intervals:
@@ -916,7 +916,7 @@ def comparison_issues_by_id(
         return cast(
             dict[int, MethodIssue],
             qs.select_related("configuration", "capacity")
-            .annotate(**_overlay_annotations())
+            .annotate(**overlay_annotations())
             .only(
                 *_COMPARISON_FIGURE_FIELDS,
                 "steps",

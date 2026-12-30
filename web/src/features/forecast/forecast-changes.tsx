@@ -1,0 +1,204 @@
+"use client";
+import { useTranslations } from "next-intl";
+import { useEffect, useEffectEvent, useState } from "react";
+import type { Forecast } from "@/lib/api";
+import { roundedEnergy, scaleDecimal } from "@/lib/format/number";
+import { fromPlantDay, plantDay, shiftDay } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
+import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
+import type { ForecastInterval } from "./forecast-intervals";
+
+type Deadlines = NonNullable<Forecast["plan_deadlines"]>;
+type Reference = NonNullable<Forecast["reference"]>;
+type Hour = Pick<ForecastInterval, "start" | "energy_mwh">;
+type Difference = {
+    previous: number | null;
+    delta: number | null;
+    changed: boolean;
+};
+export type HourChanges = {
+    column: "sent" | "plan" | "morning" | null;
+    differences: Map<number, Difference>;
+    closedThrough: number;
+};
+
+function compare(hours: Hour[], reference: Reference, units: DisplayUnits) {
+    const values = new Map(
+        reference.hours.map((row) => [Date.parse(row.start), row]),
+    );
+    const differences = new Map<number, Difference>();
+    let largest: { start: number; delta: number } | undefined;
+    let missing = false;
+    for (const row of hours) {
+        const start = Date.parse(row.start);
+        const match = values.get(start);
+        const previous = match?.energy_mwh ?? null;
+        const delta =
+            previous == null ||
+            row.energy_mwh == null ||
+            match?.delta_mwh == null
+                ? null
+                : roundedEnergy(
+                      match.delta_mwh,
+                      units.scale,
+                      units.hourly_decimals,
+                  ) / units.scale;
+        if (delta == null) missing = true;
+        else if (
+            delta &&
+            (!largest || Math.abs(delta) > Math.abs(largest.delta))
+        )
+            largest = { start, delta };
+        differences.set(start, { previous, delta, changed: false });
+    }
+    // A market lot only filters smaller moves when there is a lot-sized change.
+    const filterLots =
+        units.scale === 1 && largest && Math.abs(largest.delta) >= 0.1;
+    let count = 0;
+    for (const item of differences.values()) {
+        if (item.delta && (!filterLots || Math.abs(item.delta) >= 0.1)) {
+            item.changed = true;
+            count++;
+        }
+    }
+    return { differences, largest, count, missing };
+}
+
+function useDeadlineClock(
+    gates: Deadlines | null | undefined,
+    expires: number,
+    refresh?: () => void,
+) {
+    const [now, setNow] = useState(() => Date.now());
+    const reload = useEffectEvent(() => refresh?.());
+    useEffect(() => {
+        if (!gates) {
+            const delay = expires - Date.now();
+            if (delay > 0) {
+                const end = setTimeout(() => setNow(Date.now()), delay);
+                return () => clearTimeout(end);
+            }
+            return;
+        }
+        const sale = Date.parse(gates.sale);
+        const plan = Date.parse(gates.plan);
+        const day = Date.parse(gates.day_start);
+        const hour = 3600000;
+        const lead = gates.revision_minutes * 60000;
+        let timer: ReturnType<typeof setTimeout>;
+        let previous = Date.now();
+        function tick() {
+            clearTimeout(timer);
+            if (document.hidden) return;
+            const current = Date.now();
+            setNow(current);
+            if (previous < plan && current >= plan) reload();
+            previous = current;
+            const nextHour =
+                day + (Math.floor((current + lead - day) / hour) + 1) * hour;
+            const next = [
+                sale,
+                plan,
+                day,
+                nextHour - lead,
+                day + 24 * hour,
+            ].find((at) => at > current && at <= day + 24 * hour);
+            if (next) timer = setTimeout(tick, next - current);
+        }
+        tick();
+        document.addEventListener("visibilitychange", tick);
+        return () => {
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange", tick);
+        };
+    }, [gates, expires]);
+    return now;
+}
+
+export function useForecastChanges(
+    forecast: Forecast,
+    hours: Hour[],
+    refresh?: () => void,
+) {
+    const t = useTranslations("ForecastChanges");
+    const units = usePlantUnits();
+    const format = useFormat();
+    const gates = forecast.plan_deadlines;
+    const zone = forecast.timezone;
+    const expires =
+        !gates && forecast.reference
+            ? Date.parse(fromPlantDay(shiftDay(forecast.date, 1), zone) ?? "")
+            : 0;
+    const now = useDeadlineClock(gates, expires, refresh);
+    const clock = (at: string | number) => format.clock(at, zone);
+    const today = plantDay(zone, 0, new Date(now));
+    const live =
+        forecast.date >= today &&
+        forecast.date <= plantDay(zone, 1, new Date(now));
+    const reference =
+        live && forecast.provisional_record_days == null
+            ? forecast.reference
+            : null;
+    const table: HourChanges = {
+        column: null,
+        differences: new Map(),
+        closedThrough: -Infinity,
+    };
+    let deadline: string | undefined;
+    if (live && gates) {
+        const lead = gates.revision_minutes * 60000;
+        table.closedThrough = now + lead;
+        if (now < Date.parse(gates.sale))
+            deadline = t("sale", { time: clock(gates.sale) });
+        else if (now < Date.parse(gates.plan))
+            deadline = t("filing", { time: clock(gates.plan) });
+        else if (now >= Date.parse(gates.day_start)) {
+            const first = hours.find(
+                (row) => Date.parse(row.start) > table.closedThrough,
+            );
+            if (first)
+                deadline = t("revision", {
+                    hour: clock(first.start),
+                    time: clock(Date.parse(first.start) - lead),
+                });
+        }
+    }
+    let summary: string | undefined;
+    if (reference && hours.length) {
+        const kind =
+            reference.kind === "confirmed" || reference.kind === "published"
+                ? "plan"
+                : reference.kind;
+        const { differences, largest, count, missing } = compare(
+            hours,
+            reference,
+            units,
+        );
+        const time = clock(reference.at);
+        if (largest) {
+            table.column = kind;
+            table.differences = differences;
+            const amount = scaleDecimal(largest.delta, units.scale);
+            const hour = clock(largest.start);
+            summary = t(`${kind}Changed`, {
+                time,
+                count,
+                atHour: t("atHour", {
+                    hour,
+                    hourNumber: Number(hour.slice(0, 2)),
+                }),
+                delta:
+                    (amount < 0 ? "−" : "+") +
+                    format.recorded(Math.abs(amount)),
+                unit: units.energy,
+            });
+        } else if (!missing) summary = t(`${kind}Same`, { time });
+    }
+    const line = (summary || deadline) && (
+        <div className="forecast-changes">
+            {summary && <strong>{summary}</strong>}
+            {deadline && <span>{deadline}</span>}
+        </div>
+    );
+    return { line, table };
+}

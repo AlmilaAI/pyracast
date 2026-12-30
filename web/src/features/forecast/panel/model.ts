@@ -378,6 +378,7 @@ export function quarterHourGroups(
         end?: unknown;
     },
     unstopped: Interval[] = rows,
+    referenceHours?: ReadonlySet<number>,
 ): QuarterHourGroup[] {
     if (rows.length === 0) return [];
     const [dayStartMs, dayEndMs] = dayBoundsMs(rows, day);
@@ -429,10 +430,13 @@ export function quarterHourGroups(
         };
     });
     const lit = byBounds(unstopped);
-    const positive = dataIntervalRange(groups, (group) =>
-        group.rows.some((row) =>
-            hasPositiveForecast(lit.get(intervalInstantKey(row))),
-        ),
+    const positive = dataIntervalRange(
+        groups,
+        (group) =>
+            referenceHours?.has(Date.parse(group.start)) ||
+            group.rows.some((row) =>
+                hasPositiveForecast(lit.get(intervalInstantKey(row))),
+            ),
     );
     return positive.length
         ? positive
@@ -460,11 +464,14 @@ export function daylightIntervals<T extends { start: string; end: string }>(
 export function chartIntervals(
     rows: Interval[],
     unstopped: Interval[] = rows,
+    referenceHours?: ReadonlySet<number>,
 ): Interval[] {
     const lit = byBounds(unstopped);
     const positive = dataIntervalRange(
         rows,
-        (row) => (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
+        (row) =>
+            referenceHours?.has(Date.parse(row.start)) ||
+            (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
     );
     return positive.length
         ? positive
