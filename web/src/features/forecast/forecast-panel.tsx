@@ -220,7 +220,7 @@ function ForecastPanelContent({
     day,
     figure,
     forecast,
-    receivedAt,
+    sentAt,
     retrying,
     refreshing,
     readFailed,
@@ -237,7 +237,7 @@ function ForecastPanelContent({
     day: Exclude<ReturnType<typeof shownDay>, { kind: "none" }>;
     figure: NonNullable<ReturnType<typeof forecastResult>>;
     forecast: Forecast;
-    receivedAt: number;
+    sentAt: number;
     retrying: boolean;
     refreshing: boolean;
     readFailed: boolean;
@@ -266,7 +266,7 @@ function ForecastPanelContent({
     });
     const changes = useForecastChanges(
         forecast,
-        receivedAt,
+        sentAt,
         hourGroups ?? rows,
         hasDaylightGap,
         onRefresh,
@@ -354,7 +354,7 @@ function ForecastPanelContent({
 
 export function ForecastPanel({
     forecast,
-    receivedAt,
+    sentAt,
     retrying = false,
     refreshing = false,
     readFailed = false,
@@ -364,7 +364,7 @@ export function ForecastPanel({
     onRefresh,
 }: {
     forecast: Forecast;
-    receivedAt: number;
+    sentAt: number;
     retrying?: boolean;
     refreshing?: boolean;
     readFailed?: boolean;
@@ -420,7 +420,7 @@ export function ForecastPanel({
             day={day}
             figure={figure}
             forecast={forecast}
-            receivedAt={receivedAt}
+            sentAt={sentAt}
             retrying={retrying}
             refreshing={refreshing}
             readFailed={readFailed}

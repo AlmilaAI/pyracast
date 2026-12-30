@@ -2,11 +2,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Forecast } from "@/lib/api";
-import {
-    roundedEnergy,
-    scaleDecimal,
-    unscaleDecimal,
-} from "@/lib/format/number";
+import { roundedEnergy, scaleDecimal } from "@/lib/format/number";
 import {
     fromPlantDay,
     plantDay,
@@ -37,6 +33,12 @@ function compare(hours: Hour[], reference: Reference, units: DisplayUnits) {
     );
     const differences = new Map<number, Difference>();
     let largest: { start: number; delta: number } | undefined;
+    // Subtract whole display steps so floating-point noise cannot break ties or lot thresholds.
+    const { scale, hourly_decimals: decimals } = units;
+    const factor = 10 ** decimals;
+    const steps = (mwh: number) =>
+        Math.round(roundedEnergy(mwh, scale, decimals) * factor);
+    let count = 0;
     let missing = false;
     for (const row of hours) {
         const start = Date.parse(row.start);
@@ -47,62 +49,49 @@ function compare(hours: Hour[], reference: Reference, units: DisplayUnits) {
             row.energy_mwh == null ||
             match?.delta_mwh == null
                 ? null
-                : unscaleDecimal(
-                      roundedEnergy(
-                          match.delta_mwh,
-                          units.scale,
-                          units.hourly_decimals,
-                      ),
-                      units.scale,
-                  );
+                : (steps(row.energy_mwh) - steps(previous)) / (factor * scale);
         if (delta == null) missing = true;
-        else if (
-            delta &&
-            (!largest || Math.abs(delta) > Math.abs(largest.delta))
-        )
-            largest = { start, delta };
+        else if (delta) {
+            count++;
+            if (!largest || Math.abs(delta) > Math.abs(largest.delta))
+                largest = { start, delta };
+        }
         differences.set(start, { previous, delta, changed: false });
     }
-    // A market lot only filters smaller moves when there is a lot-sized change.
+    // Only de-emphasize small moves when a market lot or more changed elsewhere.
     const filterLots =
         units.scale === 1 && largest && Math.abs(largest.delta) >= 0.1;
-    let count = 0;
     for (const item of differences.values()) {
         if (item.delta && (!filterLots || Math.abs(item.delta) >= 0.1)) {
             item.changed = true;
-            count++;
         }
     }
     return { differences, largest, count, missing };
 }
 
-function serverTimeNow({
-    asOf,
-    receivedAt,
-}: {
-    asOf: string;
-    receivedAt: number;
-}) {
+function serverTimeNow({ asOf, sentAt }: { asOf: string; sentAt: number }) {
     const server = Date.parse(asOf);
     return Number.isFinite(server)
-        ? server + Math.max(0, Date.now() - receivedAt)
+        ? server + Math.max(0, Date.now() - sentAt)
         : Date.now();
 }
 
 function useDeadlineClock(
     asOf: string,
-    receivedAt: number,
+    sentAt: number,
     gates: Deadlines | null | undefined,
     expires: number,
     refresh?: () => void,
 ) {
-    // Keep the first receipt time when polling returns the same snapshot.
-    const [anchor, setAnchor] = useState({ asOf, receivedAt });
-    if (anchor.asOf !== asOf) setAnchor({ asOf, receivedAt });
+    // Include the whole request in elapsed time so a slow response cannot extend a deadline.
+    // Keep the first request when polling returns the same snapshot.
+    const [anchor, setAnchor] = useState({ asOf, sentAt });
+    if (anchor.asOf !== asOf) setAnchor({ asOf, sentAt });
     const [now, setNow] = useState(() => serverTimeNow(anchor));
+    const lastTime = useEffectEvent(() => now);
     const reload = useEffectEvent(() => refresh?.());
     useEffect(() => {
-        const initial = serverTimeNow(anchor);
+        const initial = Math.max(lastTime(), serverTimeNow(anchor));
         const started = performance.now();
         const read = () => initial + (performance.now() - started);
         if (!gates) {
@@ -150,7 +139,7 @@ function useDeadlineClock(
 
 export function useForecastChanges(
     forecast: Forecast,
-    receivedAt: number,
+    sentAt: number,
     hours: Hour[],
     hasDaylightGap: boolean,
     refresh?: () => void,
@@ -167,7 +156,7 @@ export function useForecastChanges(
             : 0;
     const now = useDeadlineClock(
         forecast.as_of,
-        receivedAt,
+        sentAt,
         gates,
         expires,
         refresh,

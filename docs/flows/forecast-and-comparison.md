@@ -32,12 +32,15 @@ Skip damaged reports and references with no comparable daylight or nonzero hour.
 Fall back to the morning issue and version available by cutoff, applying only outages
 known at its displayed ready time. Omit provisional comparisons.
 
-`web/src/features/forecast/forecast-changes.tsx` counts changed hours and shows the largest
-signed difference. Group four quarters per elapsed hour from plant-local midnight.
+`web/src/features/forecast/forecast-changes.tsx` subtracts the two displayed hourly values
+at plant precision. Count every nonzero difference and show the largest signed move.
+The market lot threshold affects emphasis only. Group four quarters per elapsed hour
+from plant-local midnight.
 Keep positive plans outside daylight and show omitted daylight hours as missing.
 Never fill gaps from another source or infer equality from partial coverage.
 Filing plants see the next market deadline. Advance the response’s `as_of` by elapsed
-time to avoid device clock skew. Aggregators can close earlier.
+time since request start, including transit. Polls cannot reopen a closed deadline.
+Aggregators can close earlier.
 
 ## Must hold
 
