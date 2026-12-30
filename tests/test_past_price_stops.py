@@ -15,6 +15,7 @@ from pyracast.incidents.operations import create_incidents, finish_incident
 from pyracast.method_forecasts import price_stop_past, price_stop_runtime
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
+from pyracast.method_forecasts.price_stops import past_price_stops
 from pyracast.plants.incident_forecasts import known_outages
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.models import Plant, RegimeOrigin
@@ -211,6 +212,7 @@ def test_the_setting_leaves_the_plants_of_customers_for_later(
     clock: Clock, settings: LazySettings, scope: str, entered: int
 ) -> None:
     week(clock)
+    site("supported", "yekdem")
     week_prices()
     settings.PYRACAST_PRICE_STOP_PAST = scope
     night(clock)
@@ -260,7 +262,7 @@ def test_nothing_is_written_where_the_plant_changed_or_waits_for_its_configurati
 ) -> None:
     system, plant = week(clock)
     week_prices()
-    read = price_stop_past.past_price_stops
+    read = past_price_stops
 
     def moved_meanwhile(*args: Any, **values: Any) -> Any:
         found = read(*args, **values)
