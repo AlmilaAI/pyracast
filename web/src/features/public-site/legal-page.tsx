@@ -1,5 +1,6 @@
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { contactCopy } from "./contact-copy";
+import { trialPaths } from "@/lib/trial-metadata";
 import { formatDay } from "@/lib/format/time";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { ContactEmail, ContactText } from "@/ui/contact-email";
@@ -251,6 +252,10 @@ export function LegalPage({
                         <p className={styles.proofRequest}>
                             <a href={proofRequestPath(language)}>
                                 {copy.proofRequestLink}{" "}
+                                <span aria-hidden="true">→</span>
+                            </a>
+                            <a href={trialPaths[language]}>
+                                {copy.trialLink}{" "}
                                 <span aria-hidden="true">→</span>
                             </a>
                         </p>

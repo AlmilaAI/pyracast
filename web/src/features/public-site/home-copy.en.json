@@ -15,7 +15,7 @@
     "accent": "hour by hour.",
     "intro": "Hourly forecasts for your bid and KGÜP (production plan). Updated throughout the day.",
     "comparison": "Check our forecast against your plant’s history.",
-    "basis": "Days when your plan was closer stay visible. We show estimates calculated later from day-ahead weather forecasts separately from the KGÜP forecast.",
+    "basis": "Days when your plan was closer stay visible. We keep the model forecast separate from the KGÜP forecast.",
     "process": "From bid to review in Türkiye",
     "steps": [
         [
@@ -76,5 +76,6 @@
     ],
     "direction": "Today we forecast generation; next we plan four areas.",
     "offer": "The trial is free, with no commitment. If you accept our written offer, paid service starts on the date it specifies.",
-    "proofRequestLink": "Request a private comparison for your own plant"
+    "proofRequestLink": "Request a private comparison for your own plant",
+    "trialLink": "Compare 30 days side by side in Excel"
 }
