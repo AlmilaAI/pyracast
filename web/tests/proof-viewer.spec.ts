@@ -4,14 +4,16 @@ import { expect, test } from "./support/test";
 const SAMPLE_TOKEN = "pyr_proof_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg0123456789";
 const SECOND_TOKEN = "pyr_proof_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
 
-// The page the server renders, pinned by tests/test_customer_proof_payload.py.
-const RENDERED_SHEET = readFileSync(
-    "../tests/fixtures/customer_proof_sheet.html",
-    "utf8",
-);
+// Pages the server renders, pinned by tests/test_customer_proof_payload.py.
+const [PLAN_CLOSER, FORECAST_CLOSER] = ["plan", "forecast"].map((name) =>
+    readFileSync(
+        `../tests/fixtures/customer_proof_${name}_closer.html`,
+        "utf8",
+    ),
+) as [string, string];
 
 function sampleSheetHtml(plantName: string): string {
-    return RENDERED_SHEET.replaceAll("Örnek Ova GES", plantName);
+    return PLAN_CLOSER.replaceAll("Örnek Ova GES", plantName);
 }
 
 function readyResponse(plantName = "Örnek Ova GES") {
@@ -201,26 +203,57 @@ test("viewer rejects query credentials, malformed fragments, untrusted HTML, and
     expect(viewCalls).toBe(1);
 
     // Untrusted HTML in 200 fails closed and mounts nothing
-    await page.unroute("**/api/proofs/view/");
-    await page.route("**/api/proofs/view/", (route) =>
-        route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            json: {
-                expires_at: "2027-03-02T12:00:00Z",
-                proof: { kind: "evidence", status: "ready" },
-                html: `<style>.proof-sheet{}</style><main class="proof-sheet" lang="tr"><script>window.__xss=1</script><p>x</p></main>`,
-            },
-        }),
-    );
-    await page.goto(`/app/proof/#token=${SAMPLE_TOKEN}`);
-    await expect(page.locator("main.proof-sheet")).toHaveCount(0);
-    await expect(page.locator("#pv-status")).toContainText("unexpected reply");
+    const sheet = (css: string, body: string) =>
+        `<style>${css}</style><main class="proof-sheet" lang="tr">${body}</main>`;
+    const loaded: string[] = [];
+    page.on("request", (request) => {
+        if (request.url().includes("leak")) loaded.push(request.url());
+    });
+    for (const html of [
+        sheet(".proof-sheet{}", "<script>window.__xss=1</script><p>x</p>"),
+        sheet(
+            ".proof-sheet{}",
+            '<svg viewBox="0 0 9 9"><path fill="url(leak#a)" d="M0 0H9V9Z"/></svg>',
+        ),
+        sheet('.proof-sheet{background:image-set("leak.png" 1x)}', "<p>x</p>"),
+        sheet(".proof-sheet{background:u\\72l(leak.png)}", "<p>x</p>"),
+    ]) {
+        await page.unroute("**/api/proofs/view/");
+        await page.route("**/api/proofs/view/", (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                json: { ...readyResponse(), html },
+            }),
+        );
+        await page.goto("about:blank");
+        await page.goto(`/app/proof/#token=${SAMPLE_TOKEN}`);
+        await expect(page.locator("#pv-status")).toContainText(
+            "unexpected reply",
+        );
+        await expect(page.locator("main.proof-sheet")).toHaveCount(0);
+    }
+    expect(loaded).toEqual([]);
     expect(
         await page.evaluate(
             () => (window as unknown as { __xss?: number }).__xss,
         ),
     ).toBeUndefined();
+
+    // The fuller report opens too
+    await page.unroute("**/api/proofs/view/");
+    await page.route("**/api/proofs/view/", (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            json: { ...readyResponse(), html: FORECAST_CLOSER },
+        }),
+    );
+    await page.goto("about:blank");
+    await page.goto(`/app/proof/#token=${SAMPLE_TOKEN}`);
+    await expect(page.locator("main.proof-sheet .rankings > div")).toHaveCount(
+        3,
+    );
 
     // Transient 429 -> keeps token for explicit retry -> then succeeds on retry
     let attempt = 0;

@@ -1565,9 +1565,11 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
     assert RECHECKED_NOT_CONFIRMED_NOTE not in verified_meter_notes(MeterStatus.FINAL_CONFIRMED)
 
 
-def test_the_browser_opens_the_page_that_is_rendered_here() -> None:
-    sheet = Path(__file__).parent / "fixtures/customer_proof_sheet.html"
-    pack = _settled_january_2027_pack(plan_closer=True)
+@pytest.mark.parametrize("plan_closer", [True, False])
+def test_the_browser_opens_the_page_that_is_rendered_here(plan_closer: bool) -> None:
+    name = "plan" if plan_closer else "forecast"
+    sheet = Path(__file__).parent / f"fixtures/customer_proof_{name}_closer.html"
+    pack = _settled_january_2027_pack(plan_closer=plan_closer)
     page = render_customer_proof_html(customer_pack_payload(pack, plant_name="Örnek Ova GES"))
     assert sheet.read_text(encoding="utf-8") == page
 

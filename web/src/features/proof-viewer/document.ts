@@ -160,7 +160,7 @@ const QUERY_CRED_KEYS=new Set(["token","key","proof_token"]);
 const ALLOWED_TAGS=new Set(["main","header","section","footer","div","h1","h2","h3","p","strong","span","dl","dt","dd","ul","li","table","thead","tbody","tr","th","td","time"]);
 const ALLOWED_ATTRS=new Set(["class","lang","scope","datetime"]);
 const DRAWING_TAGS=new Set(["svg","g","rect","path"]);
-const DRAWING_ATTRS=new Set(["viewbox","width","height","fill","transform","d","aria-hidden","focusable"]);
+const DRAWING_ATTRS=new Set(["viewbox","width","height","transform","d","aria-hidden","focusable"]);
 const VIEW_TIMEOUT_MS=15000;
 
 const statusEl=document.getElementById("pv-status");
@@ -268,6 +268,7 @@ for(const attr of Array.from(el.attributes)){
 const name=attr.name.toLowerCase();
 const val=attr.value;
 if(drawing&&name==="xmlns"&&val==="http://www.w3.org/2000/svg")continue;
+if(drawing&&name==="fill"&&/^#[0-9A-F]{6}$/i.test(val))continue;
 if(drawing&&DRAWING_ATTRS.has(name)&&/^[a-zA-Z0-9 .,#()-]+$/.test(val))continue;
 if(!ALLOWED_ATTRS.has(name))return false;
 if(name==="class"&&!/^[a-zA-Z0-9 _-]+$/.test(val))return false;
@@ -285,7 +286,7 @@ const styles=doc.querySelectorAll("style");
 const mains=doc.querySelectorAll("main");
 if(styles.length!==1||mains.length!==1)return false;
 const cssText=styles[0].textContent||"";
-if(!cssText.trim()||/@import\\b|url\\s*\\(/i.test(cssText))return false;
+if(!cssText.trim()||/["'\\\\]|url\\s*\\(/i.test(cssText))return false;
 const mainNode=mains[0];
 if(!validateElementTree(mainNode))return false;
 removeSheetStyle();
