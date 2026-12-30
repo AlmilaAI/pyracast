@@ -49,9 +49,11 @@ export function OutageScene({
         hours,
         affectedHours,
         startMin,
+        startDay,
         returnClockMin,
         returnNextDay,
         endMin,
+        hasTomorrowSun,
     } = evaluation;
     const firstHour = hours[0]!.hour;
     const lastHour = hours.at(-1)!.hour;
@@ -75,7 +77,7 @@ export function OutageScene({
               ? `${clock(startMin)} ›`
               : clock(startMin);
     const returnTag = returnNextDay
-        ? `${clock(returnClockMin)} ertesi gün ›`
+        ? `${clock(returnClockMin)} yarın ›`
         : returnClockMin < axisStartMin
           ? `‹ ${clock(returnClockMin)}`
           : returnClockMin > axisEndMin
@@ -148,7 +150,11 @@ export function OutageScene({
                             max={startDragMax}
                             step={DRAG_STEP_MIN}
                             value={startDragValue}
-                            valueText={`Arıza başlangıcı ${clock(startMin)}`}
+                            valueText={
+                                startDay !== day
+                                    ? `Arıza başlangıcı ${formatDay("tr", startDay)} ${clock(startMin)}`
+                                    : `Arıza başlangıcı ${clock(startMin)}`
+                            }
                             disabled={!enabled}
                             onChange={handleStartDrag}
                             className={styles.bandRange}
@@ -174,7 +180,7 @@ export function OutageScene({
                             value={returnDragValue}
                             valueText={
                                 returnNextDay
-                                    ? `Beklenen dönüş ${clock(returnClockMin)} ertesi gün`
+                                    ? `Beklenen dönüş ${clock(returnClockMin)} yarın`
                                     : `Beklenen dönüş ${clock(returnClockMin)}`
                             }
                             disabled={!enabled}
@@ -306,8 +312,9 @@ export function OutageScene({
                                 <td>—</td>
                                 <td>—</td>
                                 <td>
-                                    Bu saatlerde güneş yok; satış ve plan
-                                    değişmez.
+                                    {hasTomorrowSun
+                                        ? "Bugün güneşli saat kalmadı; yarın için yukarıdaki satıra bakın."
+                                        : "Bu saatlerde güneş yok; satış ve plan değişmez."}
                                 </td>
                             </tr>
                         ) : (

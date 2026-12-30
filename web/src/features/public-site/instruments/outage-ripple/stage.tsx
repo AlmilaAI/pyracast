@@ -10,11 +10,12 @@ import {
     type KeyboardEvent,
 } from "react";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
-import { formatClock, plantDay } from "@/lib/format/time";
+import { formatClock, formatDay, plantDay, shiftDay } from "@/lib/format/time";
 import { useClientEnabled } from "@/features/public-site/calculator-parts";
 import { formatInputNumber } from "@/features/public-site/number-input";
 import { clock } from "../gates";
 import kit from "../instrument.module.css";
+import { useMinute } from "../kgup/use-minute";
 import shared from "../stage.module.css";
 import {
     DEFAULT_INPUT,
@@ -22,9 +23,11 @@ import {
     MW_PROBLEMS,
     TIME_PROBLEM,
     evaluateOutage,
+    inferStartDay,
     parseClock,
     readLossMw,
-    type OutageInput,
+    rulesForDay,
+    startMinuteOf,
     type OutageRules,
     type Seller,
 } from "./model";
@@ -51,7 +54,138 @@ function stepMinute(minute: number, delta: number): number {
 type CopyState =
     { kind: "idle" } | { kind: "copied" } | { kind: "failed"; text: string };
 
-export function OutageRippleStage({ rules }: { rules: OutageRules }) {
+type StageDraft = {
+    seller: Seller;
+    lostMw: number;
+    startClockMin: number;
+    // Absolute YYYY-MM-DD once the reader edits; null while showing Örnek.
+    startDay: string | null;
+    startDayChosen: boolean;
+    returnClockMin: number;
+    isExample: boolean;
+};
+
+const INITIAL_DRAFT: StageDraft = {
+    seller: DEFAULT_INPUT.seller,
+    lostMw: DEFAULT_INPUT.lostMw,
+    startClockMin: DEFAULT_INPUT.startMin,
+    startDay: null,
+    startDayChosen: false,
+    returnClockMin: DEFAULT_INPUT.returnClockMin,
+    isExample: true,
+};
+
+function withStartClock(
+    prev: StageDraft,
+    clockMin: number,
+    today: string,
+    nowClockMin: number,
+): StageDraft {
+    return {
+        ...prev,
+        startClockMin: clockMin,
+        startDay: prev.startDayChosen
+            ? (prev.startDay ?? today)
+            : inferStartDay(today, nowClockMin, clockMin),
+        isExample: false,
+    };
+}
+
+function OutageAnswer({
+    evaluation,
+    stale,
+    enabled,
+    canShare,
+    copyState,
+    onAction,
+}: {
+    evaluation: ReturnType<typeof evaluateOutage>;
+    stale: boolean;
+    enabled: boolean;
+    canShare: boolean;
+    copyState: CopyState;
+    onAction: () => void;
+}) {
+    const filing = (
+        <>
+            <p className={styles.dbpLine}>{evaluation.dbpLine}</p>
+            {evaluation.notes.map((note) => (
+                <p key={note} className={styles.ownNote}>
+                    {note}
+                </p>
+            ))}
+        </>
+    );
+    const hours = (
+        <>
+            {evaluation.saleLine && (
+                <p className={styles.saleLine}>{evaluation.saleLine}</p>
+            )}
+            {evaluation.tomorrowLine && (
+                <p className={styles.tomorrowLine}>{evaluation.tomorrowLine}</p>
+            )}
+        </>
+    );
+    return (
+        <div
+            className={`${shared.result} ${styles.answer}`}
+            data-stale={stale}
+            id="yanit"
+        >
+            <output className={styles.headline} aria-label="Bildirim kararı">
+                {evaluation.headline}
+            </output>
+            {evaluation.seller === "aggregator" ? (
+                <>
+                    {hours}
+                    {filing}
+                </>
+            ) : (
+                <>
+                    {filing}
+                    {hours}
+                </>
+            )}
+            <div className={`${styles.messageAction} ${kit.controls}`}>
+                <button
+                    type="button"
+                    className={styles.messageButton}
+                    disabled={!enabled || stale}
+                    onClick={onAction}
+                >
+                    {canShare ? "Mesajı gönder" : "Mesajı kopyala"}
+                </button>
+                <span
+                    className={styles.copyStatus}
+                    role="status"
+                    aria-label="Kopyalama durumu"
+                    data-copy-state={copyState.kind}
+                >
+                    {copyState.kind === "copied" && "Mesaj kopyalandı."}
+                    {copyState.kind === "failed" &&
+                        "Kopyalanamadı. Metni seçip kopyalayın."}
+                </span>
+            </div>
+            {copyState.kind === "failed" && (
+                <textarea
+                    className={`${kit.manual} ${styles.manualCopy}`}
+                    aria-label="Kopyalanacak arıza mesajı"
+                    readOnly
+                    value={copyState.text}
+                    onFocus={(event) => event.currentTarget.select()}
+                />
+            )}
+        </div>
+    );
+}
+
+export function OutageRippleStage({
+    dated,
+    served,
+}: {
+    dated: readonly OutageRules[];
+    served: number;
+}) {
     const enabled = useClientEnabled();
     const mwId = useId();
     const mwErrorId = `${mwId}-problem`;
@@ -61,8 +195,13 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
     const returnErrorId = `${returnId}-problem`;
     const sellerLabelId = useId();
 
-    const [input, setInput] = useState<OutageInput>(DEFAULT_INPUT);
-    const [activeDay, setActiveDay] = useState<string>(rules.day);
+    const now = useMinute(served);
+    const serverRules = dated[0]!;
+    const today = plantDay(ISTANBUL, 0, now);
+    const yesterday = shiftDay(today, -1);
+    const nowClockMin = parseClock(formatClock(now, ISTANBUL)) ?? 0;
+
+    const [draft, setDraft] = useState<StageDraft>(INITIAL_DRAFT);
     const [mwText, setMwText] = useState<string>(
         formatInputNumber(DEFAULT_INPUT.lostMw),
     );
@@ -93,22 +232,47 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
     const [toggledOpen, setToggledOpen] = useState<boolean | null>(null);
     const messageOpen = toggledOpen ?? isDesktop;
 
-    const effectiveRules = useMemo<OutageRules>(
-        () =>
-            activeDay === rules.day
-                ? rules
-                : {
-                      ...rules,
-                      day: activeDay,
-                      dbpInForce: activeDay >= rules.dbpStartDay,
-                  },
-        [rules, activeDay],
+    const shownDay = draft.isExample ? serverRules.day : today;
+    const effectiveRules = useMemo(
+        () => (draft.isExample ? serverRules : rulesForDay(dated, shownDay)),
+        [dated, draft.isExample, serverRules, shownDay],
     );
+    const activeStartDay = draft.isExample
+        ? shownDay
+        : (draft.startDay ?? today);
+    const startMin = draft.isExample
+        ? draft.startClockMin
+        : startMinuteOf(activeStartDay, draft.startClockMin, shownDay);
 
     const evaluation = useMemo(
-        () => evaluateOutage(input, effectiveRules),
-        [input, effectiveRules],
+        () =>
+            evaluateOutage(
+                {
+                    seller: draft.seller,
+                    lostMw: draft.lostMw,
+                    startMin,
+                    returnClockMin: draft.returnClockMin,
+                    nowMin: draft.isExample ? startMin : nowClockMin,
+                    isExample: draft.isExample,
+                },
+                effectiveRules,
+            ),
+        [
+            draft.isExample,
+            draft.lostMw,
+            draft.returnClockMin,
+            draft.seller,
+            effectiveRules,
+            nowClockMin,
+            startMin,
+        ],
     );
+
+    const selectValue = draft.isExample ? today : (draft.startDay ?? today);
+    const extraStartDay =
+        !draft.isExample && selectValue !== today && selectValue !== yesterday
+            ? selectValue
+            : null;
 
     const resetCopy = useCallback(() => {
         copySeqRef.current += 1;
@@ -127,13 +291,14 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                 return;
             }
             setMwProblem(undefined);
-            setInput((prev) => ({
+            setDraft((prev) => ({
                 ...prev,
                 lostMw: parsed.value,
+                startDay: prev.startDay ?? today,
                 isExample: false,
             }));
         },
-        [resetCopy],
+        [resetCopy, today],
     );
 
     const handleMwSettle = useCallback(() => {
@@ -146,6 +311,19 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
         }
     }, [mwText]);
 
+    const handleStartDayChange = useCallback(
+        (day: string) => {
+            resetCopy();
+            setDraft((prev) => ({
+                ...prev,
+                startDay: day,
+                startDayChosen: true,
+                isExample: false,
+            }));
+        },
+        [resetCopy],
+    );
+
     const handleStartText = useCallback(
         (raw: string) => {
             resetCopy();
@@ -153,13 +331,11 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
             const parsed = parseClock(raw);
             if (parsed === null) return;
             setStartProblem(undefined);
-            setInput((prev) => ({
-                ...prev,
-                startMin: parsed,
-                isExample: false,
-            }));
+            setDraft((prev) =>
+                withStartClock(prev, parsed, today, nowClockMin),
+            );
         },
-        [resetCopy],
+        [nowClockMin, resetCopy, today],
     );
 
     const handleStartSettle = useCallback(() => {
@@ -170,12 +346,12 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
         }
         setStartProblem(undefined);
         setStartText(clock(parsed));
-        setInput((prev) =>
-            prev.startMin === parsed
+        setDraft((prev) =>
+            prev.startClockMin === parsed
                 ? prev
-                : { ...prev, startMin: parsed, isExample: false },
+                : withStartClock(prev, parsed, today, nowClockMin),
         );
-    }, [startText]);
+    }, [nowClockMin, startText, today]);
 
     const handleReturnText = useCallback(
         (raw: string) => {
@@ -184,13 +360,14 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
             const parsed = parseClock(raw);
             if (parsed === null) return;
             setReturnProblem(undefined);
-            setInput((prev) => ({
+            setDraft((prev) => ({
                 ...prev,
                 returnClockMin: parsed,
+                startDay: prev.startDay ?? today,
                 isExample: false,
             }));
         },
-        [resetCopy],
+        [resetCopy, today],
     );
 
     const handleReturnSettle = useCallback(() => {
@@ -201,19 +378,24 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
         }
         setReturnProblem(undefined);
         setReturnText(clock(parsed));
-        setInput((prev) =>
+        setDraft((prev) =>
             prev.returnClockMin === parsed
                 ? prev
-                : { ...prev, returnClockMin: parsed, isExample: false },
+                : {
+                      ...prev,
+                      returnClockMin: parsed,
+                      startDay: prev.startDay ?? today,
+                      isExample: false,
+                  },
         );
-    }, [returnText]);
+    }, [returnText, today]);
 
     const handleStartKeyDown = useCallback(
         (event: KeyboardEvent<HTMLInputElement>) => {
             if (!enabled) return;
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
                 event.preventDefault();
-                const base = parseClock(startText) ?? input.startMin;
+                const base = parseClock(startText) ?? draft.startClockMin;
                 const next = stepMinute(
                     base,
                     event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
@@ -221,16 +403,25 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                 resetCopy();
                 setStartProblem(undefined);
                 setStartText(clock(next));
-                setInput((prev) => ({
-                    ...prev,
-                    startMin: next,
-                    isExample: false,
-                }));
-            } else if (event.key === "Enter") {
+                setDraft((prev) =>
+                    withStartClock(prev, next, today, nowClockMin),
+                );
+            } else if (
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing
+            ) {
                 handleStartSettle();
             }
         },
-        [enabled, handleStartSettle, input.startMin, resetCopy, startText],
+        [
+            draft.startClockMin,
+            enabled,
+            handleStartSettle,
+            nowClockMin,
+            resetCopy,
+            startText,
+            today,
+        ],
     );
 
     const handleReturnKeyDown = useCallback(
@@ -238,7 +429,7 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
             if (!enabled) return;
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
                 event.preventDefault();
-                const base = parseClock(returnText) ?? input.returnClockMin;
+                const base = parseClock(returnText) ?? draft.returnClockMin;
                 const next = stepMinute(
                     base,
                     event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
@@ -246,21 +437,26 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                 resetCopy();
                 setReturnProblem(undefined);
                 setReturnText(clock(next));
-                setInput((prev) => ({
+                setDraft((prev) => ({
                     ...prev,
                     returnClockMin: next,
+                    startDay: prev.startDay ?? today,
                     isExample: false,
                 }));
-            } else if (event.key === "Enter") {
+            } else if (
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing
+            ) {
                 handleReturnSettle();
             }
         },
         [
+            draft.returnClockMin,
             enabled,
             handleReturnSettle,
-            input.returnClockMin,
             resetCopy,
             returnText,
+            today,
         ],
     );
 
@@ -269,13 +465,14 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
             resetCopy();
             setStartProblem(undefined);
             setStartText(clock(minute));
-            setInput((prev) => ({
+            setDraft((prev) => ({
                 ...prev,
-                startMin: minute,
+                startClockMin: minute,
+                startDay: today,
                 isExample: false,
             }));
         },
-        [resetCopy],
+        [resetCopy, today],
     );
 
     const handleReturnDrag = useCallback(
@@ -284,28 +481,29 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
             setReturnProblem(undefined);
             const normalized = minute % DAY_MINUTES;
             setReturnText(clock(normalized));
-            setInput((prev) => ({
+            setDraft((prev) => ({
                 ...prev,
                 returnClockMin: normalized,
+                startDay: prev.startDay ?? today,
                 isExample: false,
             }));
         },
-        [resetCopy],
+        [resetCopy, today],
     );
 
     const setNow = useCallback(() => {
         resetCopy();
-        const now = new Date();
-        const today = plantDay(ISTANBUL, 0, now);
-        const nowClock = formatClock(now, ISTANBUL);
+        const current = new Date();
+        const currentDay = plantDay(ISTANBUL, 0, current);
+        const nowClock = formatClock(current, ISTANBUL);
         const parsed = parseClock(nowClock);
         if (parsed === null) return;
         setStartProblem(undefined);
-        setActiveDay(today);
         setStartText(nowClock);
-        setInput((prev) => ({
+        setDraft((prev) => ({
             ...prev,
-            startMin: parsed,
+            startClockMin: parsed,
+            startDay: currentDay,
             isExample: false,
         }));
     }, [resetCopy]);
@@ -313,18 +511,21 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
     const setSeller = useCallback(
         (seller: Seller) => {
             resetCopy();
-            setInput((prev) =>
+            setDraft((prev) =>
                 prev.seller === seller && !prev.isExample
                     ? prev
-                    : { ...prev, seller, isExample: false },
+                    : {
+                          ...prev,
+                          seller,
+                          startDay: prev.startDay ?? today,
+                          isExample: false,
+                      },
             );
         },
-        [resetCopy],
+        [resetCopy, today],
     );
 
-    const copyMessage = useCallback(async () => {
-        const seq = ++copySeqRef.current;
-        const text = evaluation.messageText;
+    const copyMessage = useCallback(async (seq: number, text: string) => {
         try {
             if (!navigator.clipboard?.writeText) {
                 throw new Error("clipboard unavailable");
@@ -338,7 +539,7 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                 setCopyState({ kind: "failed", text });
             }
         }
-    }, [evaluation.messageText]);
+    }, []);
 
     const stale = Boolean(mwProblem || startProblem || returnProblem);
 
@@ -350,6 +551,8 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
         ) {
             return;
         }
+        const seq = ++copySeqRef.current;
+        const text = evaluation.messageText;
         if (canShare && typeof navigator.share === "function") {
             try {
                 await navigator.share({
@@ -357,16 +560,19 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                         evaluation.seller === "aggregator"
                             ? "Arıza bildirimi"
                             : "Arıza bilgisi",
-                    text: evaluation.messageText,
+                    text,
                 });
                 return;
             } catch (error) {
                 if (error instanceof Error && error.name === "AbortError") {
                     return;
                 }
+                if (seq !== copySeqRef.current) {
+                    return;
+                }
             }
         }
-        await copyMessage();
+        await copyMessage(seq, text);
     }, [
         canShare,
         copyMessage,
@@ -386,9 +592,14 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
             onSubmit={(event) => event.preventDefault()}
         >
             <div className={shared.ask}>
-                <strong>
-                    {evaluation.isExample ? "Örnek" : "Sizin hesabınız"}
-                </strong>
+                <p className={styles.caseLabel}>
+                    <strong>
+                        {evaluation.isExample ? "Örnek" : "Sizin hesabınız"}
+                    </strong>
+                    {!evaluation.isExample && (
+                        <> · {clock(evaluation.askedAt)} itibarıyla</>
+                    )}
+                </p>
 
                 <div className={`${shared.sentence} ${styles.inputs}`}>
                     <div className={styles.topRow}>
@@ -453,6 +664,24 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                     <div className={styles.timeRow}>
                         <span className={styles.fieldGroup}>
                             <label htmlFor={startId}>Başladı</label>{" "}
+                            <select
+                                name="startDay"
+                                aria-label="Başlangıç günü"
+                                className={`${kit.inlineSelect} ${styles.daySelect}`}
+                                disabled={!enabled}
+                                value={selectValue}
+                                onChange={(event) =>
+                                    handleStartDayChange(event.target.value)
+                                }
+                            >
+                                <option value={today}>bugün</option>
+                                <option value={yesterday}>dün</option>
+                                {extraStartDay && (
+                                    <option value={extraStartDay}>
+                                        {formatDay("tr", extraStartDay)}
+                                    </option>
+                                )}
+                            </select>{" "}
                             <input
                                 id={startId}
                                 name="startTime"
@@ -506,9 +735,9 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                                 onBlur={handleReturnSettle}
                                 onKeyDown={handleReturnKeyDown}
                             />
-                            {evaluation.returnNextDay && (
+                            {evaluation.returnLabel && (
                                 <span className={styles.nextDay}>
-                                    ertesi gün
+                                    {evaluation.returnLabel}
                                 </span>
                             )}
                         </span>
@@ -531,61 +760,14 @@ export function OutageRippleStage({ rules }: { rules: OutageRules }) {
                     )}
                 </div>
 
-                <div
-                    className={`${shared.result} ${styles.answer}`}
-                    data-stale={stale}
-                    id="yanit"
-                >
-                    <output
-                        className={styles.headline}
-                        aria-label="Bildirim kararı"
-                    >
-                        {evaluation.headline}
-                    </output>
-                    <p className={styles.dbpLine}>{evaluation.dbpLine}</p>
-                    {evaluation.ownNotes.map((note) => (
-                        <p key={note} className={styles.ownNote}>
-                            {note}
-                        </p>
-                    ))}
-                    {evaluation.saleLine && (
-                        <p className={styles.saleLine}>{evaluation.saleLine}</p>
-                    )}
-                    {evaluation.tomorrowLine && (
-                        <p className={styles.tomorrowLine}>
-                            {evaluation.tomorrowLine}
-                        </p>
-                    )}
-                    <div className={`${styles.messageAction} ${kit.controls}`}>
-                        <button
-                            type="button"
-                            className={styles.messageButton}
-                            disabled={!enabled || stale}
-                            onClick={() => void handleMessageAction()}
-                        >
-                            {canShare ? "Mesajı gönder" : "Mesajı kopyala"}
-                        </button>
-                        <span
-                            className={styles.copyStatus}
-                            role="status"
-                            aria-label="Kopyalama durumu"
-                            data-copy-state={copyState.kind}
-                        >
-                            {copyState.kind === "copied" && "Mesaj kopyalandı."}
-                            {copyState.kind === "failed" &&
-                                "Kopyalanamadı. Metni seçip kopyalayın."}
-                        </span>
-                    </div>
-                    {copyState.kind === "failed" && (
-                        <textarea
-                            className={`${kit.manual} ${styles.manualCopy}`}
-                            aria-label="Kopyalanacak arıza mesajı"
-                            readOnly
-                            value={copyState.text}
-                            onFocus={(event) => event.currentTarget.select()}
-                        />
-                    )}
-                </div>
+                <OutageAnswer
+                    evaluation={evaluation}
+                    stale={stale}
+                    enabled={enabled}
+                    canShare={canShare}
+                    copyState={copyState}
+                    onAction={() => void handleMessageAction()}
+                />
 
                 <p className={styles.assumptions}>
                     {evaluation.assumptionLine}

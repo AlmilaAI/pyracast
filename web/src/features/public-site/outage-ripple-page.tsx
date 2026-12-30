@@ -1,6 +1,6 @@
 import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import { requestBundle } from "@/lib/content/request";
-import { plantDay } from "@/lib/format/time";
+import { formatDay, plantDay } from "@/lib/format/time";
 import {
     outageRippleSources,
     outageRippleStructuredGraph,
@@ -9,7 +9,7 @@ import {
 import { marketPages } from "@/lib/public-metadata";
 import { CalculatorPage } from "./calculator-page";
 import { clock } from "./instruments/gates";
-import { outageRules } from "./instruments/outage-ripple/model";
+import { datedOutageRules } from "./instruments/outage-ripple/model";
 import { OutageRippleStage } from "./instruments/outage-ripple/stage";
 import marketStyles from "./market-page.module.css";
 
@@ -33,8 +33,7 @@ const relatedLinks = [
     {
         href: kgupGuidePath,
         title: "KGÜP ve piyasa saatleri",
-        description:
-            "Şu anda hangi saatlerin satış ve plan kapılarının açık olduğunu görün.",
+        description: "Şu anda hangi saatin satışı ve planı açık, görün.",
     },
     {
         href: aggregatorGuidePath,
@@ -51,8 +50,11 @@ const relatedLinks = [
 ] as const;
 
 export function OutageRipplePage() {
-    const today = plantDay("Europe/Istanbul");
-    const rules = outageRules(requestBundle().ruleData.rules, today);
+    const now = new Date();
+    const today = plantDay("Europe/Istanbul", 0, now);
+    const served = Math.floor(now.getTime() / 60_000);
+    const dated = datedOutageRules(requestBundle().ruleData.rules, today);
+    const rules = dated[0] ?? null;
     return (
         <CalculatorPage
             page="outageCalculator"
@@ -69,13 +71,13 @@ export function OutageRipplePage() {
             }
             lead={
                 <p>
-                    Üç bilgiyi girin; kime haber vereceğinizi, hangi saatin hâlâ
+                    Arızayı girin; kime haber vereceğinizi, hangi saatin hâlâ
                     düzeltilebileceğini ve hazır mesajı alın.
                 </p>
             }
             instrument={
                 rules ? (
-                    <OutageRippleStage rules={rules} />
+                    <OutageRippleStage dated={dated} served={served} />
                 ) : (
                     <p role="status">Bu günün piyasa saatleri bilinmiyor.</p>
                 )
@@ -87,17 +89,27 @@ export function OutageRipplePage() {
                         <li>
                             <strong>Kime bildirilir:</strong> Toplayıcıyla
                             çalışıyorsanız her kaybı toplayıcıya hemen iletin.
-                            Doğrudan satıyorsanız ve iletime bağlıysanız zorunlu
-                            kaybı TEİAŞ&apos;a da bildirin.
+                            Santral iletime bağlıysa, satışı kim yaparsa yapsın,
+                            zorunlu kaybı TEİAŞ&apos;a da bildirin.
                         </li>
                         <li>
-                            <strong>DBP 1 saat:</strong> Tesiste 30 MW,
-                            portföyde 50 MW ve üzeri kayıplar ile fiyatı
-                            etkileyebilecek olaylar 1 saat içinde DBP web
-                            formundan açıklanır; gece ve tatil dâhildir
+                            <strong>Lisanssız santral:</strong> İlk on yılda
+                            satışı görevli tedarik şirketi yapar; arızayı ona
+                            bildirin. İletime bağlıysanız yarının KGÜP ve
+                            EAK&apos;sini siz verirsiniz.
+                        </li>
+                        <li>
+                            <strong>DBP 1 saat:</strong> Tesiste{" "}
+                            {rules ? `${rules.dbpPlantMw} MW` : "30 MW"},
+                            portföyde{" "}
+                            {rules ? `${rules.dbpPortfolioMw} MW` : "50 MW"} ve
+                            üzeri kayıplar ile fiyatı etkileyebilecek olaylar 1
+                            saat içinde DBP web formundan açıklanır; gece ve
+                            tatil dâhildir
                             {rules && !rules.dbpInForce
-                                ? " (1 Ocak 2027'de başlar)."
+                                ? ` (yürürlük: ${formatDay("tr", rules.dbpStartDay)}).`
                                 : "."}{" "}
+                            YEK-G kapsamındaki tesiste MW eşiği aranmaz.
                             Açıklamadan önce işlem yapılmaz; geri alım muafiyeti
                             saklıdır.
                         </li>
