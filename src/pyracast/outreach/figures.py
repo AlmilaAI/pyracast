@@ -21,7 +21,6 @@ _ZERO = Decimal(0)
 
 
 class Origin(StrEnum):
-    # The last forecast made before 12:00 on the day before.
     ISSUED = "issued"
     RECALCULATED = "recalculated"
 

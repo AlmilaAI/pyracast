@@ -287,7 +287,9 @@ for (const state of schema.components.schemas.ReminderStateEnum.enum) {
                 ).toHaveCount(state === "forecasts_off" ? 1 : 0);
                 if (role === "viewer")
                     await expect(
-                        panel.getByText(/^(Every day at|Her gün saat) 09:00/),
+                        panel.getByText(
+                            /^(At your chosen time,|Seçtiğiniz saat) 09:00/,
+                        ),
                     ).toHaveCount(
                         state === "forecasts_off" || state === "paused_by_user"
                             ? 0
@@ -448,12 +450,12 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
         startsOn: "2027-01-04",
         line: reason("gathering_history", null, "none"),
         sentence: {
-            en: "A forecast is made the morning after 7 days of production are in.",
-            tr: "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır.",
+            en: "Forecasting starts once 7 days of output are available.",
+            tr: "7 günlük üretim verisi gelince tahmin hazırlanır.",
         },
         readonly: {
-            en: "A forecast is made the morning after 7 days of production are in.",
-            tr: "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır.",
+            en: "Forecasting starts once 7 days of output are available.",
+            tr: "7 günlük üretim verisi gelince tahmin hazırlanır.",
         },
         link: null,
         href: null,
@@ -505,8 +507,8 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
                     startsOn
                         ? [
                               {
-                                  en: "The daily email starts on 4 Jan 2027 at the earliest.",
-                                  tr: "Günlük e-posta en erken 4 Ocak 2027 günü başlar.",
+                                  en: "Forecast emails start on 4 Jan 2027 at the earliest.",
+                                  tr: "Tahmin e-postaları en erken 4 Ocak 2027 günü başlar.",
                               }[language],
                           ]
                         : [],

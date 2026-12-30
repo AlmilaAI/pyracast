@@ -331,8 +331,8 @@ for (const language of ["en", "tr"] as const)
             await page.setViewportSize({ width, height: 844 });
             const show = await workspace(page, language, false);
             const plain = tr
-                ? "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır."
-                : "A forecast is made the morning after 7 days of production are in.";
+                ? "7 günlük üretim verisi gelince tahmin hazırlanır."
+                : "Forecasting starts once 7 days of output are available.";
             const history = { code: "gathering_history", actor: "none" };
             const preliminary = (meter_days: number) => ({
                 ...progress,

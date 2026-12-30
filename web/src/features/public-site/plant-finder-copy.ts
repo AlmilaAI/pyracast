@@ -22,7 +22,7 @@ export const plantFinderCopy: Readonly<
         countUnit: "santral",
         notListed: "Listede yok mu? Hesap açın",
         approvedNote:
-            "Santraliniz onaylanınca geçmiş günler için tahminimizi, gerçek üretiminizi ve varsa ilk KGÜP’ünüzü saat saat karşılaştırabilirsiniz.",
+            "Santraliniz onaylanınca geçmiş günler için tahminimizi, üretiminizi ve varsa KGÜP’ünüzü saat saat karşılaştırabilirsiniz.",
         showHistory: "Hesap açın",
         trialNote: "Ücretsiz deneme, taahhüt yok.",
         startTrial: "Hesap açın",
@@ -34,7 +34,7 @@ export const plantFinderCopy: Readonly<
         countUnit: "plants",
         notListed: "Not listed? Create an account",
         approvedNote:
-            "Once your plant is approved, compare forecasts, actual output and your first filed schedule, where available, hour by hour.",
+            "Once your plant is approved, compare forecasts, output and your KGÜP (production plan), where available, hour by hour.",
         showHistory: "Create an account",
         trialNote: "Free trial, no commitment.",
         startTrial: "Create an account",

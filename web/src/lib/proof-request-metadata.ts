@@ -12,8 +12,8 @@ export function proofRequestMetadata(language: Language): Metadata {
         ? "Özel santral karşılaştırması iste"
         : "Request a private plant comparison";
     const description = tr
-        ? "Güneş santraliniz için gün öncesi tahminimiz ile ilk KGÜP'ünüzün özel karşılaştırmasını isteyin."
-        : "Request a private comparison of our day-ahead forecast against your solar plant's first generation schedule.";
+        ? "Güneş santraliniz için KGÜP tahmini, KGÜP ve üretimi karşılaştıran özel raporu isteyin."
+        : "Request a private comparison of our KGÜP forecast, your solar plant’s KGÜP (production plan) and output.";
     return {
         title: { absolute: `${title} | ${siteName}` },
         description,

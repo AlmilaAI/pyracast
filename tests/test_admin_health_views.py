@@ -246,14 +246,14 @@ def method_job_of(plant: Plant, key: str) -> None:
             "overdue_method_jobs",
             "en",
             "Delayed morning updates",
-            "The morning forecast is not ready",
+            "The first update is waiting",
             "The morning update is waiting past its time.",
         ),
         (
             "overdue_method_jobs",
             "tr",
             "Geciken sabah g\u00fcncellemeleri",
-            "Sabah tahmini haz\u0131r değil",
+            "İlk güncelleme bekliyor",
             "Sabah g\u00fcncellemesi zaman\u0131 ge\u00e7ti\u011fi h\u00e2lde bekliyor.",
         ),
         (
