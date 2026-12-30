@@ -177,6 +177,7 @@ class HourErrorCost:
     @property
     def imbalance_open(self) -> bool:
         return self.plan_imbalance_open or self.forecast_imbalance_open
+
     """The official texts leave an imbalance amount of the hour open."""
 
 
