@@ -235,6 +235,8 @@ CONSOLE_ROUTES = sorted(
         "admin/plants/<int:region_id>/official-schedules/",
         "admin/plants/<int:region_id>/restore/",
         "admin/plants/<int:region_id>/retrospective/",
+        "admin/plants/<int:region_id>/retrospective/delete-estimates/",
+        "admin/plants/<int:region_id>/retrospective/delete-live-forecasts/",
         "admin/plants/<int:region_id>/retrospective/progress/",
         "admin/plants/<int:region_id>/retrospective/preview/",
         "admin/plants/<int:region_id>/retrospective/renewal/",
