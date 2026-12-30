@@ -1,5 +1,8 @@
 # Publishing guides and rules
 
+Publishing Turkish guides, media and notice deadlines through the protected `content` branch
+without rebuilding app images, alongside console-owned market rates.
+
 ## Where
 
 - `src/pyracast/market_rules/catalog.py`, `src/pyracast/platform_admin/market_rules.py` —
@@ -10,7 +13,7 @@
   and package publishing.
 - `deploy/content_sync.py`, `deploy/systemd/pyracast-content.timer`, `deploy/watchdog.py` —
   host atomic sync, rollback and freshness watchdog.
-- `scripts/setup-content-branch.sh` — run with Bash to bootstrap `content`.
+- `scripts/setup-content-branch.sh` — initial `content` branch bootstrap.
 
 ## Market rates
 
@@ -25,25 +28,15 @@ Confirm dated decisions in **Piyasa oranları** by passkey. Source corrections (
   Unknown rates or formulas leave other rates usable on rollback.
 - Set `PYRACAST_MARKET_RULES_DIR` to override fresh-install rates in local builds and browser tests. Deploy compatible readers before publication. After reversal republish and verify both delivery boundaries. Retain console support for historical codes.
 
-## Public price months
-
-Except during restore holds, the dispatcher reconciles Istanbul months every five
-minutes, retrying failures after one. Each atomic file carries its checksum and check
-time. A matching `.check` renews freshness. `/market-month/YYYY-MM/` reads only files,
-rejecting corruption and checks older than 15 minutes. Retry preserves entries.
-
-Check dispatcher failures and `pyracast report_market_coverage`. Settlement review
-requires complete hourly coverage. Release and restore run `pyracast publish_market_rules`
-before reopening. Verify `/market-rules.json` against [dated limits](../MARKET.md#what-an-error-costs).
-
 ## How it works
 
 1. Authors branch from `content`, edit `content/TR/tr/<slug>.md`, `content/media/<file>`,
    `content/rules/TR/rules.json`, `content/withdrawn.json` or `indexnow-key.txt` (authoring
    reference: `content/README.md`), and never commit the compiled bundle.
 2. `.github/workflows/content.yml` checks out the validator commit deployed in production,
-   rejects edits outside `content/`, and passes the compiled bundle to `publish`. After deployment
-   copy this workflow from `main` via PR to `content`, which runs only that exact version.
+   rejects edits outside `content/`, and passes the compiled bundle to `publish`. The branch runs
+   its own copy of this file: after a change on `main` is deployed, bring that exact version over
+   in a pull request against `content`; the check accepts no other version.
 3. `scripts/publish_content.py` publishes `content-<run_number>` and updates `manifest.json`
    on the `content-live` release.
 4. `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync` on the host,
@@ -73,3 +66,5 @@ before reopening. Verify `/market-rules.json` against [dated limits](../MARKET.m
 npm --prefix web run check:content
 npm --prefix web run content:impact -- --source <sourceId>
 ```
+
+Bootstrap a repository without the branch using `bash scripts/setup-content-branch.sh`.

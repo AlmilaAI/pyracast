@@ -13,6 +13,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | Web | What does `/app/` keep in browser storage and SW? | [browser-app](browser-app.md) |
 | | How do public routes, SEO and rule checks work? | [public-site](public-site.md) |
 | | How do guides and console market rates publish? | [publishing](publishing.md) |
+| | How does the public month calculator get its prices? | [month-calculator](month-calculator.md) |
 | | How do language negotiation and `.po` catalogs work? | [i18n-and-language](i18n-and-language.md) |
 | | How do screens fetch, cache, poll and export data? | [frontend-data-layer](frontend-data-layer.md) |
 | Workspaces & plants | Who may open, join, lead or leave a workspace? | [workspace-membership](workspace-membership.md) |
