@@ -130,6 +130,7 @@ class Month:
 class Reason(StrEnum):
     """Why a period claims nothing."""
 
+    DELETED = "deleted"
     TWO_ORIGINS = "two_origins"
     NO_PLAN = "no_plan"
     CLOCK = "clock"
@@ -159,7 +160,7 @@ _VERDICTS = {
     Reason.PLAN_CLOSER: Verdict.PLAN_CLOSER,
     Reason.STOPPED: Verdict.STOPPED,
 }
-_NOTHING_TO_SHOW = {Reason.TWO_ORIGINS, Reason.NO_PLAN, Reason.CLOCK}
+_NOTHING_TO_SHOW = {Reason.DELETED, Reason.TWO_ORIGINS, Reason.NO_PLAN, Reason.CLOCK}
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +169,8 @@ class Period:
     counted: tuple[Hour, ...]
     errors: Errors
     reason: Reason | None
+    # Days of the whole record whose forecasts we deleted.
+    deleted: tuple[date, ...] = ()
 
     @property
     def first(self) -> date:
@@ -266,16 +269,17 @@ class Figures:
         return self.month, self.quarter, self.longest
 
 
-def compare(months: Sequence[Month]) -> Figures:
-    """`months` follow each other and end with the last closed one."""
+def compare(months: Sequence[Month], deleted: tuple[date, ...] = ()) -> Figures:
+    """`months` follow each other and end with the last closed one. A `deleted` day closes every
+    period."""
     end = next((i for i in range(len(months), 0, -1) if months[i - 1].usable), len(months))
     window = tuple(months[:end])
     quarter = window[-MONTHS_OF_A_QUARTER:]
     lasting = _errors(_counted(window)).lead > 0 and _errors(_counted(quarter)).lead > 0
     return Figures(
-        month=_period(window[-1:], lasting=lasting),
-        quarter=_period(quarter, lasting=lasting),
-        longest=_period(_longest(_since_it_was_metered(window)), lasting=lasting),
+        month=_period(window[-1:], deleted, lasting=lasting),
+        quarter=_period(quarter, deleted, lasting=lasting),
+        longest=_period(_longest(_since_it_was_metered(window)), deleted, lasting=lasting),
     )
 
 
@@ -311,10 +315,11 @@ def _errors(hours: Sequence[Hour]) -> Errors:
     return sum((hour.errors for hour in hours if hour.errors is not None), Errors())
 
 
-def _period(months: tuple[Month, ...], *, lasting: bool) -> Period:
+def _period(months: tuple[Month, ...], deleted: tuple[date, ...], *, lasting: bool) -> Period:
     counted = _counted(months)
     errors = _errors(counted)
-    return Period(months, counted, errors, _reason(months, counted, errors, lasting=lasting))
+    reason = Reason.DELETED if deleted else _reason(months, counted, errors, lasting=lasting)
+    return Period(months, counted, errors, reason, deleted)
 
 
 def _reason(

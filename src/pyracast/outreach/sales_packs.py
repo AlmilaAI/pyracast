@@ -20,6 +20,7 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.db import limited_savepoint, no_query_after, read_snapshot
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
+from pyracast.outreach.evidence import deleted_from_the_record
 from pyracast.outreach.pack_copy import format_refusal_message, format_tr_period
 from pyracast.outreach.pack_costs import evaluate_paired_costs
 from pyracast.outreach.pack_evidence import plant_supported_for_packs, read_period_snapshot
@@ -138,6 +139,13 @@ def _refused(
     )
 
 
+def _deleted_days(plant: Plant, first_day: date, moment: datetime) -> tuple[PackRefusal, ...]:
+    if not deleted_from_the_record(plant.pk, moment, first_day):
+        return ()
+    code = PackRefusalCode.DELETED_DAYS
+    return (PackRefusal(code, format_refusal_message(code)),)
+
+
 def _authorize_evidence(access: WorkspaceAccess) -> None:
     if not isinstance(access, Platform):
         raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
@@ -184,6 +192,8 @@ def build_evidence_pack(
             cal = settlement_calendar(last_day)
             if isinstance(cal, PackRefusal):
                 return _refused(PackKind.EVIDENCE, plant, first_day, last_day, moment, (cal,))
+            if deleted := _deleted_days(plant, first_day, moment):
+                return _refused(PackKind.EVIDENCE, plant, first_day, last_day, moment, deleted)
 
             days = [
                 first_day + timedelta(days=offset)
@@ -354,6 +364,8 @@ def build_trial_pack(
             cal = settlement_calendar(last_day)
             if isinstance(cal, PackRefusal):
                 return _refused(PackKind.TRIAL, plant, first_day, last_day, moment, (cal,))
+            if deleted := _deleted_days(plant, first_day, moment):
+                return _refused(PackKind.TRIAL, plant, first_day, last_day, moment, deleted)
 
             days = [
                 first_day + timedelta(days=offset)

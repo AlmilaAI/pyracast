@@ -30,16 +30,16 @@ from pyracast.method_forecasts.retrospective_progress import (
     rounded_minutes,
     run_snapshot,
 )
+from pyracast.platform_admin.forecast_deletion import deletion_choices
 from pyracast.platform_admin.forecast_renewal import plant_panel
 from pyracast.platform_admin.forms import add_refusal, form_data
+from pyracast.platform_admin.past_days_form import DATE_FORMAT, PastDaysForm
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.retrospective_labels import DAY_TAKES, duration_label, reason_label
 from pyracast.regions.models import Region
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
-
-DATE_FORMAT = "j M Y"
 
 ROW_STATES = {
     "replaced": pgettext_lazy("calculation row", "Replaced"),
@@ -66,65 +66,9 @@ WAITING_LINES = {
 }
 
 
-class RetrospectiveForm(forms.Form):
-    first_day = forms.DateField(
-        label=gettext_lazy("First day"),
-        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
-        input_formats=["%Y-%m-%d"],
-    )
-    last_day = forms.DateField(
-        label=gettext_lazy("Last day"),
-        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
-        input_formats=["%Y-%m-%d"],
-    )
+class RetrospectiveForm(PastDaysForm):
     expected_facts = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_capacity = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-
-    def __init__(
-        self,
-        data: QueryDict | None,
-        *,
-        period: Period,
-        initial: Mapping[str, object] | None = None,
-        preview: bool = False,
-    ) -> None:
-        super().__init__(data, initial=dict(initial or {}))
-        self.period = period
-        if preview:
-            self.fields.pop("expected_facts")
-            self.fields.pop("expected_capacity")
-        attrs = {"min": period.first.isoformat(), "max": period.last.isoformat()}
-        for name in ("first_day", "last_day"):
-            self.fields[name].widget.attrs.update(attrs)
-
-    def clean(self) -> dict[str, Any]:
-        values = self.cleaned_data
-        for name in ("first_day", "last_day"):
-            day = values.get(name)
-            if day is not None and not self.period.first <= day <= self.period.last:
-                self.add_error(
-                    name,
-                    _("Choose a day between %(first)s and %(last)s.")
-                    % {
-                        "first": formats.date_format(self.period.first, DATE_FORMAT),
-                        "last": formats.date_format(self.period.last, DATE_FORMAT),
-                    },
-                )
-        first, last = values.get("first_day"), values.get("last_day")
-        if first is not None and last is not None:
-            if first > last:
-                self.add_error("last_day", _("The last day must not be before the first day."))
-            elif (last - first).days + 1 > selections.MAX_UNITS:
-                self.add_error(
-                    "last_day",
-                    ngettext(
-                        "Choose up to %(days)s day.",
-                        "Choose up to %(days)s days.",
-                        selections.MAX_UNITS,
-                    )
-                    % {"days": selections.MAX_UNITS},
-                )
-        return values
 
 
 def _initial_day(query: QueryDict, name: str, period: Period, default: date) -> date:
@@ -215,7 +159,9 @@ def _progress_context(
     return {
         "progress": progress,
         "snapshot": result,
-        "run_heading": RUN_HEADINGS[result.state],
+        "run_heading": reason_label(progress.deletion)
+        if progress.deletion is not None
+        else RUN_HEADINGS[result.state],
         "activity": _run_line(result),
         "time_left": duration_label(result.minutes_left) if result.minutes_left is not None else "",
         "elapsed": (
@@ -277,10 +223,10 @@ def _page_form(
         data = QueryDict(mutable=True)
         for name in ("first_day", "last_day"):
             data[name] = str(days[name])
-    return form, _preview_context(RetrospectiveForm(data, period=period, preview=True), selection)
+    return form, _preview_context(PastDaysForm(data, period=period), selection)
 
 
-def _preview_context(form: RetrospectiveForm, selection: Selection) -> dict[str, str]:
+def _preview_context(form: PastDaysForm, selection: Selection) -> dict[str, str]:
     if not form.is_valid():
         return {"size_state": "invalid", "size_line": str(next(iter(form.errors.values()))[0])}
     values = form.cleaned_data
@@ -305,6 +251,8 @@ def _preview_context(form: RetrospectiveForm, selection: Selection) -> dict[str,
         return {"size_state": "empty", "size_line": f"{parts[0]}."}
     if size.refused_before:
         parts.append(_("%(count)s failed before") % {"count": size.refused_before})
+    if size.deleted_before:
+        parts.append(_("%(count)s deleted before") % {"count": size.deleted_before})
     duration = duration_label(rounded_minutes(DAY_TAKES * size.to_calculate))
     parts.append(_("about %(duration)s; live work can extend this.") % {"duration": duration})
     return {"size_state": "work", "size_line": " · ".join(parts)}
@@ -335,7 +283,7 @@ def _redirect_to_running_calculation(request: HttpRequest, region_id: int) -> Ht
     return redirect(_page_url(region_id))
 
 
-def _whole_period(query: QueryDict, form: RetrospectiveForm) -> tuple[str, bool]:
+def _whole_period(query: QueryDict, form: PastDaysForm) -> tuple[str, bool]:
     linked = query.copy()
     linked["first_day"] = str(form.period.first)
     linked["last_day"] = str(form.period.last)
@@ -415,6 +363,7 @@ def retrospective(request: HttpRequest, region_id: int, *, site: PlatformAdminSi
             if open_id is not None and open_id != shown
             else "",
             "other_calculations": overview.other_calculations if overview is not None else (),
+            "deletion_choices": deletion_choices(region_id, now) if open_id is None else (),
         },
         status=status,
         template="retrospective",
@@ -441,7 +390,7 @@ def retrospective_preview(request: HttpRequest, region_id: int) -> HttpResponse:
         selection = selections.read_selection(selections.selection_plant(region_id), now)
         context: dict[str, Any] = {}
         if selection is not None and (period := selection.period) is not None:
-            form = RetrospectiveForm(request.GET, period=period, preview=True)
+            form = PastDaysForm(request.GET, period=period)
             whole, show_whole = _whole_period(request.GET, form)
             context = {
                 **_preview_context(form, selection),

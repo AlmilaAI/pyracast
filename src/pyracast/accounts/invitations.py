@@ -25,6 +25,7 @@ from pyracast.accounts.audit import SecurityEvent, record_security_event, refusa
 from pyracast.accounts.authorization import (
     Platform,
     WorkspaceAccess,
+    active_membership,
     authorize_change,
     platform_accounts,
     requires_admin_mfa,
@@ -42,6 +43,7 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceRole,
+    active_workspace,
 )
 from pyracast.accounts.processes import lock_account
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
@@ -163,7 +165,11 @@ def preview_workspace_invitation(token: str, viewer: User | AnonymousUser) -> In
     # unknown token from a closed invitation, from one accepted by another account or from one
     # whose acceptor has left.
     viewer_is_member = (
-        Exists(Membership.objects.filter(tenant_id=OuterRef("tenant_id"), user=viewer))
+        Exists(
+            Membership.objects.filter(
+                active_workspace("tenant__"), tenant_id=OuterRef("tenant_id"), user=viewer
+            )
+        )
         if isinstance(viewer, User)
         else Value(False, output_field=BooleanField())
     )
@@ -392,7 +398,7 @@ def _accepted_before(actor: User, invitation: WorkspaceInvitation) -> Membership
     # A retry after a lost response gets the first answer: only the accepting account, and
     # only while it is still a member.
     membership = (
-        Membership.objects.filter(tenant_id=invitation.tenant_id, user=actor).first()
+        active_membership(actor.pk, invitation.tenant_id)
         if invitation.accepted_by_id == actor.pk
         else None
     )

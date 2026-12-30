@@ -1,0 +1,47 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Generation estimates for past days" %}</a>{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block lead %}<p class="lead"><a href="{% url 'admin:workspace_tenant' region.tenant_id %}">{{ region.tenant.name }}</a> · {{ plant_name }}{% if plant_name != region.name %} · {{ region.name }}{% endif %}</p>{% endblock %}
+{% block content %}
+  {% if form.errors %}
+    <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+      {% include "admin/workspace/form_errors.html" %}
+    </div>
+  {% endif %}
+  <section class="panel panel--narrow">
+    {% if days_form %}
+      {% include "admin/workspace/forecast_deletion_days.html" with form=days_form only %}
+    {% else %}
+      {% if button %}
+        <p><strong>{{ line }}</strong></p>
+        {% include "admin/workspace/day_ranges.html" with ranges=ranges only %}
+        <p class="row-meta">{{ note }}</p>
+      {% endif %}
+      {% for group in kept %}
+        <p>{% blocktranslate count count=group.count with reason=group.label %}{{ count }} day stays. {{ reason }}:{% plural %}{{ count }} days stay. {{ reason }}:{% endblocktranslate %}</p>
+        {% include "admin/workspace/day_ranges.html" with ranges=group.ranges only %}
+      {% endfor %}
+      {% if button and live and not passkey %}
+        <p class="callout callout--warn">{% translate "This needs a passkey." %}</p>
+        <div class="form-actions"><a class="btn" href="{% url 'admin:workspace_passkey_new' %}">{% translate "Add a passkey" %}</a></div>
+      {% elif button %}
+        <form method="post" class="form"{% if live %} data-passkey-action="deletion" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="0" data-passkey-return="{{ request.get_full_path }}"{% endif %}>
+          {% csrf_token %}
+          <input type="hidden" name="seen" value="{{ seen }}">
+          {% if live %}
+            <p class="callout callout--warn">{% translate "Live forecasts do not come back." %}</p>
+            {% include "admin/workspace/field.html" with field=form.plant_name %}
+            {% include "admin/workspace/field.html" with field=form.asked_by %}
+            {% include "admin/workspace/passkey_feedback.html" %}
+          {% endif %}
+          <div class="form-actions">
+            <button type="submit" class="btn btn--danger">{{ button }}</button>
+            <a class="text-link" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Cancel" context "console" %}</a>
+          </div>
+        </form>
+      {% endif %}
+    {% endif %}
+  </section>
+{% endblock %}

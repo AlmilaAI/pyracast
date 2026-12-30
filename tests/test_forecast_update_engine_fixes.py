@@ -39,6 +39,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.forecast_replay import (
     FIRST,
     HOUR,
+    SECOND,
     ReplayPlant,
     replay_plant,
     without_reconcile_time_budget,
@@ -1083,6 +1084,51 @@ def test_final_guard_discards_changes_after_assessment(
     reconcile_forecast_updates(now)
     deliver_forecast_update(state.pk, bypass_admission=True)
     assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2
+    assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
+
+
+def test_a_forecast_deleted_during_its_update_ends_the_round_without_a_failure(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from datetime import datetime
+
+    from pyracast.method_forecasts import forecast_update_runtime as runtime
+    from pyracast.method_forecasts.forecast_update_scope import CallKey, DueCall, assess_single_call
+    from pyracast.plants.models import Plant
+    from tests.support.forecast_deletion import remove_live
+
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = local_day_bounds(SECOND, ZONE)[0] + 4 * HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    gone, stays = rp.issue_on(FIRST), rp.issue_on(SECOND)
+    assert [pk for pk, _day in state.target_issues] == [gone.pk, stays.pk]
+    # Something else had already asked for a new look at the plant.
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=now)
+    looks = 0
+
+    def deleted_after_the_last_look(plant: Plant, key: CallKey, at: datetime) -> DueCall | None:
+        nonlocal looks
+        looks += 1
+        result = assess_single_call(plant, key, at)
+        if looks == 2:
+            remove_live(rp.plant, FIRST, FIRST, by=rp.system.admin, now=now)
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(runtime, "assess_single_call", deleted_after_the_last_look)
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    assert looks == 2
+    assert not MethodIssue.objects.filter(pk=gone.pk).exists()
+    assert not MethodIssueVersion.objects.exists()
+    state.refresh_from_db()
+    assert (state.status, state.attempts, state.last_error) == ("pending", 0, "")
+    reconcile_forecast_updates(now)
+    deliver_forecast_update(state.pk, bypass_admission=True)
+    assert list(MethodIssueVersion.objects.values_list("issue", flat=True)) == [stays.pk]
     assert not ForecastUpdateState.objects.filter(pk=state.pk).exists()
 
 

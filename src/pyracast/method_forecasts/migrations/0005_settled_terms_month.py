@@ -7,7 +7,7 @@ from django.db.migrations.operations.base import Operation
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("method_forecasts", "0003_keptpast_finished_at"),
+        ("method_forecasts", "0004_deleted_days"),
         ("plants", "0005_filed_plan_confirmation"),
     ]
 

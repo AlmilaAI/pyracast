@@ -10,6 +10,7 @@ from django.conf import LazySettings
 from django.core.management import CommandError, call_command
 
 from pyracast.background import broker as broker_module
+from pyracast.background.draining import DRAINING
 from pyracast.background.failures import PhaseOutcome
 from pyracast.method_forecasts.background_admission import BackgroundKind, CycleAdmission
 from pyracast.retention import SWEEP_BATCH, Retention
@@ -80,7 +81,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     broker, purge, sweep = MagicMock(), MagicMock(), MagicMock()
     moment = datetime(2026, 11, 19, 3, 0, tzinfo=UTC)
     monkeypatch.setattr(command, "timezone", SimpleNamespace(now=lambda: moment))
-    monkeypatch.setattr(command, "purge_expired", purge)
+    monkeypatch.setattr(command, "purge_bin", purge)
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     sweep.return_value = 0
     monkeypatch.setattr(command, "RETENTION", (Retention("rows", timedelta(days=7), sweep),))
@@ -273,7 +274,7 @@ def test_commands_handle_termination_and_restore_previous_handlers(
         call_command(command_name)
         instance.stop.assert_called_once()
     else:
-        monkeypatch.setattr(command, "purge_expired", terminate)
+        monkeypatch.setattr(command, "purge_bin", terminate)
         monkeypatch.setattr(command, "warn_before_purge", MagicMock())
         monkeypatch.setattr(command, "RETENTION", ())
         for operation in (
@@ -302,6 +303,7 @@ def test_worker_command_closes_broker_when_stopping_fails(monkeypatch: pytest.Mo
         call_command("worker")
 
     broker.close.assert_called_once()
+    assert not DRAINING.is_set()
 
 
 @pytest.mark.parametrize("interval", [float("nan"), float("inf"), -float("inf")])
@@ -317,7 +319,7 @@ def test_dispatch_does_not_start_cycle_after_shutdown_requested(
 
     broker, purge = MagicMock(), MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
-    monkeypatch.setattr(command, "purge_expired", purge)
+    monkeypatch.setattr(command, "purge_bin", purge)
 
     def finish_registration(_: object) -> None:
         handler = signal.getsignal(signal.SIGTERM)
@@ -360,7 +362,7 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "RETENTION", ())
     for operation in (
-        "purge_expired",
+        "purge_bin",
         "warn_before_purge",
         "publish_outbound_mail",
         "dispatch_method_issues",

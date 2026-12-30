@@ -12,7 +12,13 @@ from rest_framework.views import APIView
 from pyracast import trash
 from pyracast.accounts import support
 from pyracast.accounts.authorization import Support, WorkspaceRequest, access_of
-from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    SupportVisit,
+    Tenant,
+    WorkspaceRole,
+    active_workspace,
+)
 from pyracast.accounts.terms import terms_to_accept
 from pyracast.api.permissions import visit_act
 from pyracast.api.schema import LOCATION_REFUSAL
@@ -52,7 +58,9 @@ def _visited_row(visit: SupportVisit) -> dict[str, Any]:
 class TenantsView(GenericAPIView[Membership]):
     def get_queryset(self) -> QuerySet[Membership]:
         return (
-            Membership.objects.filter(user=cast(User, self.request.user))
+            Membership.objects.filter(
+                active_workspace("tenant__"), user=cast(User, self.request.user)
+            )
             .select_related("tenant")
             .order_by("tenant_id")
         )

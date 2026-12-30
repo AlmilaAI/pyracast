@@ -15,7 +15,7 @@ from django.db.models.functions import Least
 
 from pyracast.accounts.authorization import is_platform_admin, lock_platform_operator
 from pyracast.accounts.feed_tokens import revoke_all_feed_tokens
-from pyracast.accounts.models import OPEN_MAIL, OutboundMail
+from pyracast.accounts.models import OPEN_MAIL, OutboundMail, Tenant, active_workspace
 from pyracast.accounts.support import end_open_visits
 from pyracast.notifications.forecast_delivery import resume_all
 from pyracast.notifications.jobs import settle_archive_deliveries
@@ -126,6 +126,12 @@ def preview(hold: RestoreHold, suppress_through: datetime, now: datetime) -> lis
         due = purge_due_of(region)
         if due < kept_until:
             lines.append(f"  {region.pk} {due.isoformat()} -> {kept_until.isoformat()}")
+    lines.append(f"Deleted workspaces kept until {kept_until.isoformat()}:")
+    for tenant in Tenant.objects.filter(
+        ~active_workspace(), purge_started_at__isnull=True
+    ).order_by("pk"):
+        if (due := purge_due_of(tenant)) < kept_until:
+            lines.append(f"  {tenant.pk} {due.isoformat()} -> {kept_until.isoformat()}")
     lines.append("Mail written during the hold that goes out after the lift (id, kind):")
     for mail_id, kind in (
         OutboundMail.objects.filter(status__in=OPEN_MAIL, pk__gt=hold.archive_last_mail_id)
@@ -166,7 +172,8 @@ class Lifted:
 
 
 def lift(user: User, recovery: uuid.UUID, suppress_through: datetime, now: datetime) -> Lifted:
-    """One transaction in the documented lock order: operator, hold, regions, mail, invitations.
+    """One transaction in the documented lock order: operator, hold, workspaces, regions, mail,
+    invitations.
     Any failure leaves the hold standing and every row as it was."""
     with transaction.atomic():
         if lock_platform_operator(user.pk) is None:

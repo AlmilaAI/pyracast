@@ -1,0 +1,4 @@
+{% load i18n %}<dl class="facts facts--compact">
+  {% for label, count in counts %}<div><dt>{{ label }}</dt><dd>{{ count|floatformat:"0g" }}</dd></div>{% endfor %}
+  {% if until %}<div><dt>{% translate "Can be restored until" %}</dt><dd>{{ until|date:"j F Y, H:i" }}</dd></div>{% endif %}
+</dl>

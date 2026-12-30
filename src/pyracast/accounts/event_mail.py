@@ -27,6 +27,7 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
     WorkspaceRole,
+    active_workspace,
 )
 
 EVENT_MAIL_LIFETIME = timedelta(days=3)
@@ -47,7 +48,9 @@ def reachable_members(tenant_id: int | OuterRef) -> QuerySet[Membership]:
         user=OuterRef("user"), email__iexact=OuterRef("user__email"), verified=True
     )
     return (
-        Membership.objects.filter(tenant_id=tenant_id, user__is_active=True)
+        Membership.objects.filter(
+            active_workspace("tenant__"), tenant_id=tenant_id, user__is_active=True
+        )
         .filter(Exists(verified))
         .select_related("user")
         .order_by("pk")

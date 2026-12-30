@@ -379,6 +379,15 @@ def score_decision(
     )
 
 
+def summed_errors(days: Sequence[DecisionDay]) -> tuple[int, HourlyErrors]:
+    """Days and summed errors of the hours a decision's score counts."""
+    rows = [row for day in days for row in _scored_readings(day.evidence, Counter())]
+    errors = HourlyErrors()
+    for row in rows:
+        errors.add(row.forecast, row.meter, Decimal(0))
+    return len({row.day for row in rows}), errors
+
+
 def _figures(value: HourlyFigures | None) -> str:
     if value is None:
         return "-"

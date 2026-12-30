@@ -14,6 +14,7 @@ from pyracast.errors import ConflictError
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun, WeatherPurchaseAttempt
 from pyracast.hosted_weather.selection import admissible_runs, evaluate_held_weather
+from pyracast.method_forecasts.forecast_deletion import delete_estimates, estimate_deletion
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.operator import reconcile_method_facts, store_facts
 from pyracast.method_forecasts.retrospective import latest_facts
@@ -22,6 +23,7 @@ from pyracast.method_forecasts.retrospective_runtime import deliver_retrospectiv
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.method_forecasts.status import export_inputs
+from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
@@ -345,6 +347,44 @@ def test_explicit_operator_start_after_withdrawal_replaces_listed_past_days(
     count_stations(plant, system.admin, WITHDRAW)
     reconcile_retrospective(WITHDRAW)
     assert replaced(RetrospectiveRequest.objects.get(origin="automatic"), new).facts == fresh
+
+
+def test_a_withdrawal_brings_no_deleted_estimate_back(
+    site: tuple[System, Plant, HostedRun], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.retrospective import start_withdrawal_replacement
+    from tests.support.retrospective import DAY as TARGET_DAY
+
+    system, plant, run = site
+    fake_version(monkeypatch)
+    held_issue(automatic(plant, run))
+    held_run(RUN, fetched_at=NOW, version=2, elevation_m=890)
+    held_run(RUN, fetched_at=NOW, member=Member.GFS)
+    withdraw(system.admin, run.pk)
+    days = (TARGET_DAY, TARGET_DAY)
+    found = estimate_deletion(plant, *days, now=WITHDRAW)
+    delete_estimates(
+        Platform(system.admin),
+        plant.region_id,
+        *days,
+        seen=found.seen,
+        now=WITHDRAW,
+        forget_mails=forget_forecasts,
+    )
+    fresh = latest_facts(plant, WITHDRAW)
+    assert fresh is not None
+    with pytest.raises(ConflictError):
+        start_withdrawal_replacement(
+            system.admin,
+            run.pk,
+            plant.region_id,
+            expected_facts=fresh.pk,
+            expected_capacity=capacity_of(plant).pk,
+            now=WITHDRAW,
+        )
+    reconcile_retrospective(WITHDRAW)
+    assert not RetrospectiveRequest.objects.filter(status="open").exists()
+    assert not MethodIssue.objects.filter(origin="retrospective").exists()
 
 
 @pytest.mark.parametrize("state", ["sent", "frozen", "pending", "retry", "upcoming", "none"])

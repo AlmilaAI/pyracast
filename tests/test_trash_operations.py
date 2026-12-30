@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
+from typing import Any
 
 import pytest
 from django.apps import apps
@@ -200,9 +201,9 @@ def test_concurrent_purge_removes_each_definition_once(monkeypatch: pytest.Monke
     barrier = Barrier(2)
     original = Region.objects.select_for_update
 
-    def synchronized_lock() -> QuerySet[Region]:
+    def synchronized_lock(**options: Any) -> QuerySet[Region]:
         barrier.wait(timeout=10)
-        return original()
+        return original(**options)
 
     monkeypatch.setattr(Region.objects, "select_for_update", synchronized_lock)
 

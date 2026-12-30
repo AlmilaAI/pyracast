@@ -412,4 +412,5 @@
   {% endif %}
 
   {% if reset %}{% include "admin/regions/region/reset.html" %}{% endif %}
+  <p><a class="text-link" href="{% url 'admin:workspace_plant_deletion' region.pk %}">{% translate "Delete this plant" %}</a></p>
 {% endblock %}

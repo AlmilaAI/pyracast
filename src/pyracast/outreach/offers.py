@@ -1,17 +1,19 @@
 """What holds for every offer: its number, the plant and period it takes, and when its mails may
 leave. The worker uses these rules too, so nothing here draws a PDF."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.local_time import local_day_bounds
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
     COVERED_UNTIL,
@@ -36,6 +38,7 @@ from pyracast.outreach.refusals import mail_outcome
 from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
+from pyracast.regions.zones import ISTANBUL_ZONE
 
 # What a mail says fills most of its row; a list of offers needs none of it.
 MAIL_BODY = ("mail__message", "mail__text", "mail__html")
@@ -175,12 +178,12 @@ def _ever_approved() -> Q:
     return Q(region__approved_revision__isnull=False) | Q(Exists(approved))
 
 
-def matching_plants(offer: Offer) -> list[Plant]:
+def matching_plants(offer: Offer, *, in_the_bin: bool = False) -> list[Plant]:
+    """`in_the_bin`: also those that can still be restored."""
     if offer.plant is not None:
         return [offer.plant]
-    plants = Plant.objects.filter(active_region("region__"), _ever_approved()).select_related(
-        "region__tenant"
-    )
+    there = Q(region__purge_started_at=None) if in_the_bin else active_region("region__")
+    plants = Plant.objects.filter(there, _ever_approved()).select_related("region__tenant")
     return [
         plant
         for plant in plants
@@ -188,15 +191,16 @@ def matching_plants(offer: Offer) -> list[Plant]:
     ]
 
 
-def regions_of(offer: Offer) -> list[int]:
-    return [plant.region_id for plant in matching_plants(offer)]
+def regions_of(offer: Offer, *, in_the_bin: bool = False) -> list[int]:
+    return [plant.region_id for plant in matching_plants(offer, in_the_bin=in_the_bin)]
 
 
 def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
+    in_the_bin = region.deleted_at is not None
     return [
         offer
         for offer in offers.select_related("mail", "plant").order_by("pk")
-        if region.pk in regions_of(offer)
+        if region.pk in regions_of(offer, in_the_bin=in_the_bin)
     ]
 
 
@@ -206,6 +210,26 @@ def accepted_offers_from(region: Region, day: date) -> list[Offer]:
         state=OfferState.ACCEPTED, covered_to__gte=day
     )
     return _offers_for(region, covering)
+
+
+def accepted_offers_of_company(tenant_id: int, day: date) -> list[Offer]:
+    """As `accepted_offers_from`, also those that name none of the company's plants."""
+    covering = Offer.objects.alias(covered_to=COVERED_UNTIL).filter(
+        state=OfferState.ACCEPTED, covered_to__gte=day, mail__tenant_id=tenant_id
+    )
+    return list(covering.select_related("mail", "plant").order_by("pk"))
+
+
+def ends_at(offer: Offer) -> datetime:
+    """The midnight after the last day an accepted offer covers."""
+    return local_day_bounds(offer.covered_until, ISTANBUL_ZONE)[1]
+
+
+def running_offer_text(offer: Offer) -> str:
+    return _(
+        "This plant has an accepted offer until %(day)s (%(number)s). If the company "
+        "leaves earlier, record its end on the offer's page first."
+    ) % {"number": offer.number, "day": date_format(offer.covered_until, "j F Y")}
 
 
 def open_offers(region: Region, today: date) -> list[Offer]:
@@ -290,6 +314,37 @@ def issue(offer: Offer, issued_on: date, seller: Seller) -> None:
     offer.seller_registration, offer.seller_mailbox = seller.registration, seller.mailbox
     refuse_second_offer(offer)
     offer.save()
+
+
+def wait_for_answers(regions: Iterable[Region], company: int | None = None) -> None:
+    """Call it before a final deletion looks for a running offer: a yes that is being recorded is
+    then found, and a later one waits. An expired offer counts too, a late yes to it would bind."""
+    unsettled = Offer.objects.filter(state__in=UNSETTLED)
+    offers = {offer.pk for region in regions for offer in _offers_for(region, unsettled)}
+    concerned = Offer.objects.filter(
+        Q(pk__in=offers) | Q(mail__tenant=company, mail__tenant__isnull=False),
+        state__in=UNSETTLED,
+    )
+    list(concerned.select_for_update(of=("self",)).order_by("pk").values_list("pk"))
+
+
+def close_offers_of(region: Region) -> None:
+    """Call it before the purge mark is set. A typed offer that fits another plant stays open."""
+    unsettled = Offer.objects.filter(state__in=UNSETTLED)
+    _close(
+        offer.pk
+        for offer in _offers_for(region, unsettled)
+        if regions_of(offer, in_the_bin=True) == [region.pk]
+    )
+
+
+def close_offers_of_company(tenant_id: int) -> None:
+    _close(Offer.objects.filter(mail__tenant=tenant_id).values_list("pk", flat=True))
+
+
+def _close(offers: Iterable[int]) -> None:
+    """Nobody accepts what cannot be delivered any more."""
+    Offer.objects.filter(pk__in=list(offers), state__in=UNSETTLED).update(state=OfferState.CLOSED)
 
 
 def withdraw_unsent(mail: OutreachMail) -> None:

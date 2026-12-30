@@ -269,6 +269,9 @@ msgstr "Karşılaştırma bağlantısı geçersiz veya süresi dolmuş."
 msgid "This request changed. Reload the page and try again."
 msgstr "Talep değişti. Sayfayı yenileyip tekrar deneyin."
 
+msgid "This workspace is deleted. Restore it first."
+msgstr "Bu çalışma alanı silinmiş. Önce geri yükleyin."
+
 msgid "Time"
 msgstr "Zaman"
 
