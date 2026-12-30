@@ -27,7 +27,7 @@ from pyracast.plants.models import (
 )
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import Source, ensemble_run, morning_run, weathernext_runs
-from tests.support.centre_weather import keep
+from tests.support.centre_weather import keep, stored_run
 from tests.support.domain import System
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.production_changes import provider
@@ -260,3 +260,50 @@ def test_a_late_run_is_read_for_its_own_day_and_not_remembered_by_the_next() -> 
 
     assert late.pk not in {run.pk for run in newest.runs}
     assert late.pk in {run.pk for run in second.runs}
+
+
+def arrives(day: date) -> None:
+    """Published in time and stored after the request was made."""
+    row = stored_run(SITE, ensemble_run(day), 0.4)
+    row.read_at = NOW + HOUR
+    row.save()
+
+
+def is_replaced(day: date) -> None:
+    other = stored_run(SITE, ensemble_run(day), 0.7)
+    CentreRun.objects.filter(source=Source.ENSEMBLE, day=day).update(
+        content=other.content, sha256=other.sha256
+    )
+
+
+def is_removed(day: date) -> None:
+    CentreRun.objects.filter(source=Source.ENSEMBLE, day=day).delete()
+
+
+@pytest.mark.parametrize("changes", [arrives, is_replaced, is_removed])
+def test_a_centre_run_that_changes_between_two_days_is_read_by_the_next(
+    changes: Callable[[date], None],
+) -> None:
+    days = [DAY - offset * ONE_DAY for offset in range(6)]
+    changed = days[3]
+    keep(SITE, *(ensemble_run(day) for day in days if changes is not arrives or day != changed))
+    work = PassWork(1)
+    first = work.read_source(Source.ENSEMBLE, SITE, days[-1], days[0], known_at=NOW)
+    before = {run.day: run for run in first.runs}
+    assert len(first.by_day) == len(before)
+
+    changes(changed)
+    together, alone = (
+        read(Source.ENSEMBLE, SITE, days[-1], days[1], known_at=NOW)
+        for read in (work.read_source, read_source)
+    )
+
+    assert [(run.pk, run.sha256) for run in together.runs] == [
+        (run.pk, run.sha256) for run in alone.runs
+    ]
+    assert together.by_day.keys() == alone.by_day.keys()
+    for day, light in alone.by_day.items():
+        np.testing.assert_equal(together.by_day[day], light)
+    # Only what changed is chosen again, beside the day's own run.
+    chosen_again = {run.day for run in together.runs if run is not before.get(run.day)}
+    assert chosen_again == {days[1], changed} & {run.day for run in alone.runs}

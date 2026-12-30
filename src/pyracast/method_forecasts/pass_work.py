@@ -346,4 +346,5 @@ class PassWork(SharedWork):
         if held is None or held.asked != (site, first, known_at) or held.until < day:
             held = HistoryRuns(source, site, first, day, known_at)
             self._centre_runs[source] = held
+        held.follow_store()
         return read_source(source, site, first, day, **options, earlier=RunsBefore(held, day))

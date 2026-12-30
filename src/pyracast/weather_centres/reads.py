@@ -103,6 +103,19 @@ def versioned_runs() -> QuerySet[CentreRun]:
     )
 
 
+type RowVersions = dict[date, frozenset[tuple[int, str]]]
+
+
+def row_versions(source: Source, first: date, until: date) -> RowVersions:
+    """What is stored for each day before `until`, without its layouts and values: another set for
+    a day after every run that is added, replaced or removed."""
+    rows = versioned_runs().filter(source=source, day__gte=first, day__lt=until)
+    held: dict[date, set[tuple[int, str]]] = {}
+    for day, number, version in rows.values_list("day", "pk", "_map_version"):
+        held.setdefault(day, set()).add((number, version))
+    return {day: frozenset(versions) for day, versions in held.items()}
+
+
 def _target_condition(last: date, *, include_bid: bool, include_today: bool) -> Q:
     if include_today:
         return Q(day=last)

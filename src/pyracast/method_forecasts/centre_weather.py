@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
 from typing import Any, Required, TypedDict
@@ -18,9 +18,11 @@ from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import (
     Place,
+    RowVersions,
     RunValues,
     place_in_run,
     refresh_point_target,
+    row_versions,
     runs_by_day,
     stamp_versioned_run,
     versioned_runs,
@@ -219,28 +221,48 @@ class _ReadingRuns(list[CentreRun]):
 
 
 class HistoryRuns:
-    """The runs of a source for the past of many days, chosen once and each unpacked once."""
+    """The runs of a source for the past of many days, each chosen and unpacked once for as long as
+    the store holds the same for its day."""
 
     def __init__(
         self, source: Source, site: Site, first: date, until: date, known_at: datetime
     ) -> None:
         self.asked = (site, first, known_at)
         self.until = until
-        # The last day is chosen by the rule of a target.
-        place = Point(site.latitude, site.longitude)
-        held = runs_by_day(source, first, until, known_at, place=place)
-        self._site = site
-        self._runs = [run for day, run in held.items() if day < until]
+        self._source = source
+        self._stored: RowVersions = {}
+        self._runs: dict[date, CentreRun] = {}
         self._unpacked: set[date] = set()
         self._light: dict[date, Light] = {}
 
+    def follow_store(self) -> None:
+        """A run may be published before the request was made and stored between two days."""
+        _, first, _ = self.asked
+        stored = row_versions(self._source, first, self.until)
+        days = stored.keys() | self._stored.keys()
+        if changed := {day for day in days if stored.get(day) != self._stored.get(day)}:
+            self._choose(changed)
+        self._stored = stored
+
+    def _choose(self, days: set[date]) -> None:
+        site, _, known_at = self.asked
+        # The last day is chosen by the rule of a target.
+        after = max(days) + timedelta(days=1)
+        place = Point(site.latitude, site.longitude)
+        held = runs_by_day(self._source, min(days), after, known_at, place=place)
+        for day in days:
+            self._light.pop(day, None)
+            self._runs.pop(day, None)
+        self._unpacked -= days
+        self._runs |= {day: held[day] for day in days & held.keys()}
+
     def runs_before(self, day: date) -> list[CentreRun]:
-        return [run for run in self._runs if run.day < day]
+        return [self._runs[held] for held in sorted(self._runs) if held < day]
 
     def light_before(self, day: date) -> dict[date, Light]:
         missing = [run for run in self.runs_before(day) if run.day not in self._unpacked]
         if missing:
-            self._light.update(_ChosenReading(missing, self._site).by_day)
+            self._light.update(_ChosenReading(missing, self.asked[0]).by_day)
             self._unpacked.update(run.day for run in missing)
         return {held: light for held, light in self._light.items() if held < day}
 
