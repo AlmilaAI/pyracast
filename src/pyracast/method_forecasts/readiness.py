@@ -254,10 +254,8 @@ def _layout_reasons(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
     for row in sorted(state.rows, key=lambda r: r.first_day):
         day = row.first_day
         for array in row.arrays:
-            if array.mount in (MountKind.DUAL_AXIS, MountKind.OTHER):
-                description = (
-                    array.other_description.strip() if array.mount == MountKind.OTHER else ""
-                )
+            if array.mount == MountKind.OTHER:
+                description = array.other_description.strip()
                 add(
                     ForecastReason(
                         code.UNSUPPORTED_MOUNTING,

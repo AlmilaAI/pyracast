@@ -36,7 +36,15 @@ class SingleAxisMount:  # horizontal axis
     backtrack: bool
 
 
-type Mount = FixedMount | SingleAxisMount
+DUAL_AXIS_MAX_TILT = 60.0  # degrees from horizontal
+
+
+@dataclass(frozen=True)
+class DualAxisMount:
+    pass
+
+
+type Mount = FixedMount | SingleAxisMount | DualAxisMount
 
 
 # PVsyst cell-temperature coefficients (u_c, u_v) in W m-2 K-1 and W m-2 K-1 per m s-1.

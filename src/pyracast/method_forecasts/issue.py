@@ -48,7 +48,7 @@ from pyracast.shared_correction.version import (
 from pyracast.solar import daylight_window, forecast_cutoff
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds
-from .calculation import Calculation, recorded_calculation
+from .calculation import DUAL_AXIS, Calculation, recorded_calculation, shared_fit_applies
 from .computed_day import ComputedDay, RefusedDay
 from .gate import horizons, slot_day
 from .inputs import (
@@ -503,6 +503,18 @@ class _Issuance:
                     (day,)
                 )
             ]
+        eligible = tuple(
+            day for day in days if shared_fit_applies(self.prepared.plant.layouts_by_date, day)
+        )
+        base_only = tuple(day for day in days if day not in eligible)
+        for day in base_only:
+            self.unanswered[day] = _Unanswered(DUAL_AXIS, False)
+        rows = self.rows_with_fits(eligible) if eligible else []
+        if base_only:
+            rows.extend(self.base_rows(SERVED[-1], base_only))
+        return rows
+
+    def rows_with_fits(self, days: tuple[date, ...]) -> list[MethodIssue]:
         *corrections, last = (
             calculation
             for calculation in SERVED
@@ -535,18 +547,25 @@ class _Issuance:
                         self.unanswered.pop(day, None)
                     rows[day] = row
         left = tuple(day for day in days if day not in rows)
-        for row in self.last_rows(last, left):
+        return [*rows.values(), *self.base_rows(last, left, fallback)]
+
+    def base_rows(
+        self, last: Calculation, days: tuple[date, ...], fallback: _Issuance | None = None
+    ) -> list[MethodIssue]:
+        rows = self.last_rows(last, days)
+        for index, row in enumerate(rows):
             day = row.target_date
             if (
-                fallback is not None
+                self.prepared.ordinary
                 and day not in self.failed
                 and row.status not in (MethodIssueStatus.ISSUED, MethodIssueStatus.METHOD_ERROR)
             ):
+                if fallback is None:
+                    fallback = replace(self, prepared=ordinary_history(self.prepared))
                 retry = fallback.last_rows(last, (day,))[0]
                 if retry.status in (MethodIssueStatus.ISSUED, MethodIssueStatus.METHOD_ERROR):
-                    row = retry
-            rows[day] = row
-        return list(rows.values())
+                    rows[index] = retry
+        return rows
 
     def _applied(self, calculation: Calculation, day: date) -> bool:
         return (

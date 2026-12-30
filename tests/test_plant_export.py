@@ -1,6 +1,7 @@
 import time
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock_time
 from decimal import Decimal
@@ -634,6 +635,22 @@ def test_quarter_hour_year_workbook_stays_compact() -> None:
     buf = BytesIO()
     write_plant_export_workbook(data, buf)
     assert len(buf.getvalue()) < 1_500_000
+
+
+def test_tracker_labels_in_the_plant_sheet() -> None:
+    from django.utils.translation import override
+
+    step = ExportCapacityStep(date(2025, 1, 1), 20.0, 18.0, 16.0, None, "tracking")
+    steps = (step, replace(step, first_day=date(2026, 1, 1), mounting="dual_axis"))
+    data = replace(build_plant_export_empty(), capacity_steps=steps)
+    for language, labels in (
+        ("en", ("Single-axis tracking", "Dual-axis tracking")),
+        ("tr", ("Tek eksenli takip", "Çift eksenli takip")),
+    ):
+        with override(language):
+            sheets = _load(plant_export_workbook(data))
+        cells = [cell for rows in sheets.values() for row in rows for cell in row]
+        assert all(label in cells for label in labels)
 
 
 def test_excel_helpers_handle_nonfinite_and_pre_1900_dates() -> None:

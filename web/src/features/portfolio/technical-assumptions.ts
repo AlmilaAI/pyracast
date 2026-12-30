@@ -11,13 +11,20 @@ export function measurementPointKey(
 }
 
 export function useTechnicalAssumptions(
-    array: Schemas["CapacityArrayOutput"] | undefined,
+    preview: Schemas["RegistrationPreviewOutput"] | undefined,
 ): string[] {
     const t = useTranslations("PlantOnboarding");
     const layout = useTranslations("PlantLayout");
     const format = useFormat();
     const lines: string[] = [];
+    const array = preview?.arrays[0];
     if (!array) return lines;
+    if (array.mount === "dual_axis" && preview.dual_axis_max_tilt != null)
+        lines.push(
+            t("dualAxisTilt", {
+                deg: format.recorded(preview.dual_axis_max_tilt),
+            }),
+        );
     if (array.mount === "single_axis") {
         if (array.gcr !== null)
             lines.push(

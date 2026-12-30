@@ -189,7 +189,7 @@ def test_registration_and_approved_forecast_share_dated_layout_facts(
             assert prefix in html
 
 
-@pytest.mark.parametrize("mount", [None, MountKind.DUAL_AXIS, MountKind.OTHER])
+@pytest.mark.parametrize("mount", [None, MountKind.OTHER])
 def test_past_row_owns_its_refusal_facts(
     monkeypatch: pytest.MonkeyPatch, mount: str | None
 ) -> None:
@@ -710,6 +710,7 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
     ]:
         assert forecast_reasons_for_state(change) == ()
     for array in [
+        CapacityArray(Decimal(1), "ground", "dual_axis"),
         replace(TRACKING_ARRAYS[0], gamma_pdc=None),
         replace(TRACKING_ARRAYS[0], thermal_class=None),
     ]:
@@ -719,7 +720,6 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
     for kind, expected in [
         ("fixed", "undeclared_array_direction"),
         ("other", "unsupported_mounting"),
-        ("dual_axis", "unsupported_mounting"),
     ]:
         array = CapacityArray(dc_share=Decimal("1"), placement=ArrayPlacement.GROUND, mount=kind)
         reasons = forecast_reasons_for_state(

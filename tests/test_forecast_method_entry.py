@@ -363,7 +363,7 @@ TRACKER_MOUNT = SingleAxisMount(180.0, 0.45, 55.0, True)
 
 
 @dataclass(frozen=True)
-class DualAxisMount:
+class UnknownMount:
     max_angle: float
 
 
@@ -503,7 +503,7 @@ def refusal_inputs() -> dict[str, MethodInput]:
         "negative share": shares(-0.1, 1.1),
         "non-finite share": shares(float("nan"), 1.0),
         "share above 1": shares(1.5),
-        "dual-axis mount": mounted(cast(Mount, DualAxisMount(55.0))),
+        "unknown mount": mounted(cast(Mount, UnknownMount(55.0))),
         "dict mount": mounted(cast(Mount, {"tilt": 30.0, "azimuth": 180.0})),
         "negative tilt": mounted(FixedMount(-1.0, 200)),
         "tilt above 90": mounted(FixedMount(91.0, 200)),
@@ -597,7 +597,7 @@ def test_invalid_forecast_inputs_are_refused_before_solar_or_power_calculations(
         ("negative share", "DC share must be above 0 and at most 1"),
         ("non-finite share", "DC share must be above 0 and at most 1"),
         ("share above 1", "DC share must be above 0 and at most 1"),
-        ("dual-axis mount", "^Unsupported mount: DualAxisMount$"),
+        ("unknown mount", "^Unsupported mount: UnknownMount$"),
         ("dict mount", "^Unsupported mount: dict$"),
         ("negative tilt", "Tilt must be between 0 and 90 degrees"),
         ("tilt above 90", "Tilt must be between 0 and 90 degrees"),

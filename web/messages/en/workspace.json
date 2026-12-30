@@ -87,7 +87,8 @@
         "mountCard": {
             "roof": "On a roof",
             "ground_fixed": "On land, fixed",
-            "tracker": "On land, sun-tracking",
+            "tracker": "Single-axis tracker",
+            "dual_axis": "Dual-axis tracker",
             "other": "Something else"
         },
         "mountCardHelp": {
@@ -177,6 +178,7 @@
         "eastWestShareLabel": "East / west share",
         "eastSharePercentLabel": "East share (%)",
         "technicalAssumptions": "Technical assumptions",
+        "dualAxisTilt": "Tilt range 0–{deg}°",
         "trackerGcr": "Ground coverage ratio {percent}",
         "trackerAxisNorthSouth": "Axis: north-south",
         "trackerAxisFromNorth": "Axis: {deg}° from north",
@@ -218,7 +220,8 @@
         "netExport": "Energy delivered to the grid",
         "mountingType": "Panel mounting",
         "fixed": "On the ground, fixed",
-        "tracking": "On the ground, tracking",
+        "tracking": "Single-axis tracker",
+        "dual_axis": "Dual-axis tracker",
         "dcCapacityLabel": "Panel power (DC, {unit})",
         "inverterCapacityLabel": "Inverter capacity ({unit}, optional)",
         "exportLimitLabel": "Grid export limit (AC, {unit})",
@@ -899,7 +902,7 @@
         },
         "mount": {
             "fixed": "fixed",
-            "single_axis": "tracking",
+            "single_axis": "single-axis tracking",
             "dual_axis": "dual-axis tracking",
             "other": "other"
         },
