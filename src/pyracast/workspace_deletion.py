@@ -237,8 +237,9 @@ def _purge_workspace(tenant_id: int, now: datetime) -> None:
         if tenant.purge_started_at is None:
             regions = _regions(tenant)
             if (offer := running_company_offer(tenant_id, regions)) is not None:
-                for kept in (tenant, *_together(tenant, regions)):
-                    keep_for_offer(kept, offer)
+                keep_for_offer(tenant, offer)
+                for region in _together(tenant, regions):
+                    keep_for_offer(region, offer)
                 return
             entry = _deletion_entry(tenant)
             _begin_purge(
