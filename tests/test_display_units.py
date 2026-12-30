@@ -40,7 +40,12 @@ from pyracast.plants.capacity import (
     record_capacity,
     with_latest_capacity,
 )
-from pyracast.plants.display_units import DisplayUnits, display_units_for, plant_display_units
+from pyracast.plants.display_units import (
+    DisplayUnits,
+    display_units_for,
+    plant_display_units,
+    plant_display_units_and_configuration,
+)
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     CapacityOrigin,
@@ -1053,6 +1058,34 @@ def test_display_units_for_covers_micro_plant_and_payload_round_trip() -> None:
     assert DisplayUnits.from_payload(micro) is micro
     assert DisplayUnits.from_payload(micro.as_dict()) == micro
     assert DisplayUnits.from_payload(None) == display_units_for(None, None)
+
+
+def test_plain_plant_loads_export_units_and_current_configuration_in_one_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = make_system(approved=True)
+    plant = create_plant(
+        WorkspaceMember(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=local_day(-10), name="Roof 30 kW"),
+        Values(0.03, 0.03, mounting_type="fixed"),
+        regime=InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        ),
+    )
+    plain = Plant.objects.get(pk=plant.pk)
+    with CaptureQueriesContext(connection) as queries:
+        units, configuration = plant_display_units_and_configuration(
+            plain, today=local_day(0), configuration=None
+        )
+    assert len(queries) == 1
+    assert configuration is not None
+    assert configuration.pk == plant.current_configuration_id
+    assert (units.energy, units.summary_step, units.hourly_step) == ("kWh", 0.1, 0.1)
 
 
 def test_plant_display_units_without_capacity_or_annotations_uses_single_query(

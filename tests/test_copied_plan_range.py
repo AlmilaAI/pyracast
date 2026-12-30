@@ -73,7 +73,6 @@ def _forecast(
 def _file(
     read: SeriesReads, query: Mapping[str, str], language: str = "en"
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """What the first sheet says above its table, and the rows of the table."""
     response = read.client.get(
         read.path("performance/export"), query, headers={"Accept-Language": language}
     )
@@ -123,15 +122,23 @@ def test_a_range_of_copied_plans_names_no_closer_side(
 
     said, days = _file(read, _range(-2))
     scale = 1000 if unit == "kWh" else 1
-    assert said[f"Pyracast and first KGÜP hourly error, total ({unit})"] == pytest.approx(
-        16 * (copied[0] - 10) * scale
+    forecast, plan = copied
+    assert said[f"Pyracast hourly error, total ({unit})"] == pytest.approx(
+        16 * (forecast - 10) * scale
     )
-    assert f"First KGÜP hourly error, total ({unit})" not in said
-    assert said["KGÜP"] == "The first version filed for the day"
+    assert said[f"First KGÜP hourly error, total ({unit})"] == float(16 * (plan - 10) * scale)
+    assert f"Pyracast and first KGÜP hourly error, total ({unit})" not in said
+    assert said["KGÜP"] == (
+        "The first version filed for the day; the same as the Pyracast forecast on 2 of 2 days"
+    )
     assert said[f"Production in compared hours ({unit})"] == 160 * scale
     assert [day["Status"] for day in days] == ["Same", "Same"]
     assert [day[f"Production in compared hours ({unit})"] for day in days] == [80 * scale] * 2
-    assert all(day[f"KGÜP hourly error, total ({unit})"] is not None for day in days)
+    for day in days:
+        assert day[f"Pyracast hourly error, total ({unit})"] == pytest.approx(
+            8 * (forecast - 10) * scale
+        )
+        assert day[f"KGÜP hourly error, total ({unit})"] == float(8 * (plan - 10) * scale)
 
 
 @pytest.mark.parametrize(
@@ -191,16 +198,19 @@ def test_a_day_too_short_to_be_recognised_decides_nothing_beside_copied_days(
     assert answer["lower_error"] is None
 
 
-def test_one_copied_day_alone_in_a_range_shares_its_row(series_reads: SeriesReads) -> None:
+def test_one_copied_day_keeps_both_errors_alone_and_in_a_range(series_reads: SeriesReads) -> None:
     read = series_reads
-    _day(read, -2, *ROUNDED_DOWN)
+    _day(read, -2, *ROUNDED_DOWN, actual=8)
 
     answer = read.read("performance", **_range(-3, -2))
     assert (answer["requested_days"], answer["compared_days"]) == (2, 1)
     assert answer["lower_error"] is None
     for query in (_range(-3, -2), _range(-2, -2)):
         said, days = _file(read, query, "tr")
-        assert "Pyracast ve ilk KGÜP saatlik hata, toplam (MWh)" in said
+        assert said["Pyracast saatlik hata, toplam (MWh)"] == 32.032
+        assert said["İlk KGÜP saatlik hata, toplam (MWh)"] == 32
+        assert said["Pyracast Hata / üretim (%)"] == days[-1]["Pyracast Hata / üretim (%)"] == 50.1
+        assert said["İlk KGÜP Hata / üretim (%)"] == days[-1]["KGÜP Hata / üretim (%)"] == 50
         assert days[-1]["Durum"] == "Ayn\u0131"
 
 
