@@ -1,0 +1,50 @@
+{
+    "leadPrefix": "Pyracast is operated by ",
+    "leadSuffix": ".",
+    "draftsTitle": "Write to us",
+    "drafts": [
+        {
+            "id": "talk",
+            "intent": "Talk",
+            "description": "Product, technical questions, or how we work.",
+            "action": "Open talk draft",
+            "subject": "Pyracast — Talk",
+            "body": "Company:\nTopic:"
+        },
+        {
+            "id": "offer",
+            "intent": "Offer",
+            "description": "Paid service and a written offer for a single plant.",
+            "action": "Open offer draft",
+            "subject": "Pyracast — Offer",
+            "body": "Company:\nPlant or province:\nLicensing status:"
+        },
+        {
+            "id": "portfolio",
+            "intent": "Portfolio",
+            "description": "Aggregators and portfolios managing multiple plants.",
+            "action": "Open portfolio draft",
+            "subject": "Pyracast — Portfolio",
+            "body": "Company or aggregator:\nNumber of plants:\nProvinces or regions:"
+        }
+    ],
+    "practicesTitle": "Operating practices",
+    "practices": [
+        {
+            "label": "Support access",
+            "detail": "In-app workspace support visits are time-limited; each visit, the first successful read per resource and plant during a visit, and changes are recorded."
+        },
+        {
+            "label": "Two-step sign-in",
+            "detail": "Optional two-step sign-in with an authenticator app, passkey, and recovery codes is available, alongside direct passkey sign-in."
+        },
+        {
+            "label": "Separate workspaces",
+            "detail": "Each company works in its own workspace; memberships, roles, and plant records are scoped to that workspace."
+        },
+        {
+            "label": "Hosting",
+            "detail": "The application and primary database are hosted on Google Cloud in Belgium."
+        }
+    ]
+}

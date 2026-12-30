@@ -1,0 +1,50 @@
+{
+    "leadPrefix": "Pyracast’i ",
+    "leadSuffix": " işletir.",
+    "draftsTitle": "Bize yazın",
+    "drafts": [
+        {
+            "id": "talk",
+            "intent": "Görüşme",
+            "description": "Ürün, teknik sorular veya çalışma şekli.",
+            "action": "Görüşme taslağı aç",
+            "subject": "Pyracast — Görüşme",
+            "body": "Şirket:\nKonu:"
+        },
+        {
+            "id": "offer",
+            "intent": "Teklif",
+            "description": "Tek santral için ücretli kullanım ve yazılı teklif.",
+            "action": "Teklif taslağı aç",
+            "subject": "Pyracast — Teklif",
+            "body": "Şirket:\nSantral adı veya ili:\nLisans durumu:"
+        },
+        {
+            "id": "portfolio",
+            "intent": "Portföy",
+            "description": "Toplayıcılar ve birden fazla santral yöneten portföyler.",
+            "action": "Portföy taslağı aç",
+            "subject": "Pyracast — Portföy",
+            "body": "Şirket veya toplayıcı:\nSantral sayısı:\nİller:"
+        }
+    ],
+    "practicesTitle": "Uygulamalarımız",
+    "practices": [
+        {
+            "label": "Destek erişimi",
+            "detail": "Uygulama içindeki çalışma alanı destek ziyaretleri süre sınırlıdır; ziyaret, ziyaret başına her kaynak ve santral için ilk başarılı okuma ve yapılan değişiklikler kaydedilir."
+        },
+        {
+            "label": "İki adımlı giriş",
+            "detail": "Hesabınızda doğrulama uygulaması, geçiş anahtarı ve kurtarma kodlarıyla iki adımlı giriş isteğe bağlı olarak açılabilir; doğrudan geçiş anahtarıyla giriş de desteklenir."
+        },
+        {
+            "label": "Ayrı çalışma alanları",
+            "detail": "Her şirket kendi çalışma alanında çalışır; üyelik, roller ve santral kayıtları çalışma alanı sınırında ayrılır."
+        },
+        {
+            "label": "Barındırma",
+            "detail": "Uygulama ve ana veritabanı Belçika’daki Google Cloud sunucusunda barındırılır."
+        }
+    ]
+}
