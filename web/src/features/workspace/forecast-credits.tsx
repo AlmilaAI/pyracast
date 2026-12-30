@@ -1,25 +1,20 @@
-import type { Language } from "@/i18n/language";
 import credit from "@/lib/forecast-credits.json";
-import { publicPagePath } from "@/lib/public-paths";
+import { DataSourcesLink } from "./data-sources-link";
 import styles from "./forecast-credits.module.css";
 
-export function ForecastCredits({ language }: { language: Language }) {
-    const tr = language === "tr";
+export function ForecastCredits() {
     return (
         <div className={styles.credits}>
             <p lang="en">
                 <strong>{credit.ecmwf}</strong>
             </p>
             <p>
-                {tr ? "İşlenmiş veri" : "Processed data"} ·{" "}
+                <DataSourcesLink />
                 {Object.entries(credit.links).map(([label, url]) => (
                     <a key={label} href={url} lang="en">
                         {label}
                     </a>
                 ))}
-                <a href={publicPagePath(language, "data-sources")}>
-                    {tr ? "Veri kaynakları" : "Data sources"}
-                </a>
             </p>
             <p lang="en">
                 {credit.access} · {credit.google}

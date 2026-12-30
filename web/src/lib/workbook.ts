@@ -239,7 +239,7 @@ function buildSheet(
     };
 }
 
-export function workbookBlob(sheet: Sheet): Promise<Blob> {
+export function workbookBlob(sheet: Sheet, now = Date.now()): Promise<Blob> {
     const sheets = [
         buildSheet(sheet.name, sheet.columns, sheet.header, sheet.rows),
     ];
@@ -251,7 +251,10 @@ export function workbookBlob(sheet: Sheet): Promise<Blob> {
                 ["ECMWF", credit.ecmwf],
                 ["Google WeatherNext 3", credit.access],
             );
-            if (!credits.historical) rows.push(["Google §4(b)", credit.google]);
+            const historical =
+                credits.lastIntervalEnd !== undefined &&
+                now >= credits.lastIntervalEnd + 3_600_000;
+            if (!historical) rows.push(["Google §4(b)", credit.google]);
             for (const [label, url] of Object.entries(credit.links))
                 rows.push([label, url]);
             rows.push([

@@ -7,6 +7,7 @@ import {
 } from "./public-paths";
 
 export { publicPages };
+export const dataSourcesUpdated = "2026-12-30";
 export const siteOrigin = "https://pyracast.app";
 export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";

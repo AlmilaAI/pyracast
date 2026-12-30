@@ -414,7 +414,7 @@ export function retrospectiveExport(
         complete,
         dayTotalMwh,
     );
-    return table<Row>(
+    const fileData = table<Row>(
         workspacePlantFilename(plant, file, date),
         "model_forecast",
         [
@@ -445,6 +445,10 @@ export function retrospectiveExport(
             ["note", word("retrospective_note")],
         ],
     );
+    return {
+        ...fileData,
+        lastIntervalEnd: Math.max(...rows.map((row) => Date.parse(row.end))),
+    };
 }
 
 const MOUNT_WORDS: Readonly<Record<string, ExportWord>> = {

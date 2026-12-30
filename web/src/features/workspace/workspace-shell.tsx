@@ -31,7 +31,6 @@ import {
     useApiList,
     useRefresh,
 } from "@/lib/api/query";
-import { ForecastCredits } from "./forecast-credits";
 import { isLanguage } from "@/i18n/language";
 import { publicPagePath } from "@/lib/public-paths";
 import { routes, screenOf, type Screen } from "@/lib/routes";
@@ -594,9 +593,6 @@ function Shell({
                             </RecentDeletionProvider>
                         </Workspace>
                     </WorkspaceCapabilities>
-                    {showsPlants && tenant && (
-                        <ForecastCredits language={language} />
-                    )}
                 </main>
                 <footer className="app-footer">
                     <nav aria-label={t("legalLinks")}>

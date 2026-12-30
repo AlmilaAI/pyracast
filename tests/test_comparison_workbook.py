@@ -1472,3 +1472,28 @@ def test_plan_only_workbook_counts_production_and_rounds_percentage_points(
         assert facts["Production in compared hours (MWh)"] == 88
     finally:
         book.close()
+
+
+def test_midnight_comparison_keeps_notice_for_the_final_hour() -> None:
+    end = datetime(2026, 6, 21, 22, tzinfo=UTC)
+    hour = ComparedInterval(
+        start=end - HOUR,
+        end=end,
+        actual_energy_mwh=Decimal(1),
+        forecast_energy_mwh=Decimal(2),
+        planned_energy_mwh=None,
+        forecast_error_mwh=Decimal(1),
+        plan_error_mwh=None,
+        lower_error=None,
+        provisional_production=False,
+        outage=False,
+        curtailed=False,
+        scored=True,
+    )
+    result = synthetic_result(
+        day=end.date(), timezone_name="Europe/Oslo", hours=(hour,), forecast_slot_at=end - 36 * HOUR
+    )
+    for minute in (59, 60):
+        data = replace(result, evaluated_at=end + timedelta(minutes=minute))
+        about = load_workbook(BytesIO(comparison_workbook(data))).worksheets[-1]
+        assert ("Google §4(b)" in _about_facts(about)) == (minute < 60)

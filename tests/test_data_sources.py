@@ -1,11 +1,12 @@
+import ast
 import json
 from pathlib import Path
 
 import pytest
 
-from pyracast.openmeteo import access, ensemble_mean, satellite
+from pyracast.openmeteo import access, client, ensemble_mean, satellite
 from pyracast.openmeteo.series import Model
-from pyracast.weather_centres.runs import CENTRE_SOURCES, HOSTED_MODELS, ROADS
+from pyracast.weather_centres.runs import CENTRE_SOURCES, HOSTED_MODELS, ROADS, Road, Source
 
 WEB = Path("web/src")
 CATALOGUE = WEB / "features/public-site/data-sources.json"
@@ -13,6 +14,8 @@ CATALOGUE = WEB / "features/public-site/data-sources.json"
 
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_production_sources_have_exactly_one_credit(language: str) -> None:
+    assert set(Source) == set(CENTRE_SOURCES) | set(HOSTED_MODELS) == set(ROADS)
+    assert set(Road) == {road for roads in ROADS.values() for road in roads}
     assert {s.name for s in CENTRE_SOURCES} == {
         "ENSEMBLE",
         "MET_OFFICE",
@@ -53,7 +56,6 @@ def test_production_sources_have_exactly_one_credit(language: str) -> None:
         "met-office": {"global-deterministic-10km"},
         "noaa": {"gfs_global"},
         "open-meteo": {
-            "forecast",
             "single-runs",
             "previous-runs",
             "store",
@@ -79,35 +81,149 @@ def test_production_sources_have_exactly_one_credit(language: str) -> None:
     assert [row["id"] for row in rows] == list(expected)
     for row in rows:
         assert set(row["products"]) == expected[row["id"]]
+        if row["id"] == "google":
+            assert row["links"]["dynamical.org"] == (
+                "https://dynamical.org/catalog/google-weathernext3-forecast-15-day-0-1-degree-virtual/"
+            )
         description = " ".join((row["name"], row[language], row.get("notice", ""), *row["links"]))
         assert all(term in description for term in visible[row["id"]])
 
 
 def test_reserves_and_terrain_match_the_catalogue() -> None:
-    from pyracast.weather_centres.reading import paid_clouds, roads
+    from pyracast import epias
+    from pyracast.openmeteo.public_store import named_run
+    from pyracast.weather_centres.reading import cloud_layers, paid_clouds, roads, weathernext_files
 
-    assert paid_clouds._MODEL == "ecmwf_ifs"
-    assert {(s.name, r.value): url.split("/")[2] for (s, r), url in roads.ADDRESSES.items()} == {
-        ("ENSEMBLE", "azure"): "ai4edataeuwest.blob.core.windows.net",
-        ("ENSEMBLE", "google"): "storage.googleapis.com",
-        ("ENSEMBLE", "aws"): "ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
-        ("MET_OFFICE", "aws"): "met-office-atmospheric-model-data.s3.eu-west-2.amazonaws.com",
-        ("MET_OFFICE", "azure"): "ukmoeuwest.blob.core.windows.net",
-        ("CLOUD_LAYERS", "aws"): "openmeteo.s3.amazonaws.com",
-        ("ICON", "dwd"): "opendata.dwd.de",
-        ("WEATHERNEXT", "google"): "wn.dynamical.org",
+    assert paid_clouds._MODEL == cloud_layers._DOMAIN == "ecmwf_ifs"
+    assert weathernext_files._LEADS == 360
+    assert roads.ADDRESSES == {
+        (Source.ENSEMBLE, Road.AZURE): "https://ai4edataeuwest.blob.core.windows.net/ecmwf",
+        (Source.ENSEMBLE, Road.GOOGLE): "https://storage.googleapis.com/ecmwf-open-data",
+        (Source.ENSEMBLE, Road.AWS): "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+        (Source.MET_OFFICE, Road.AWS): (
+            "https://met-office-atmospheric-model-data.s3.eu-west-2.amazonaws.com"
+        ),
+        (Source.MET_OFFICE, Road.AZURE): "https://ukmoeuwest.blob.core.windows.net/deterministic",
+        (Source.CLOUD_LAYERS, Road.AWS): "https://openmeteo.s3.amazonaws.com",
+        (Source.ICON, Road.DWD): "https://opendata.dwd.de/weather/nwp/v1/m/icon/p",
+        (Source.WEATHERNEXT, Road.GOOGLE): (
+            "https://wn.dynamical.org/chunks/weathernext_3_0_0_statistics"
+        ),
     }
-    assert Model.ICON_GLOBAL.domains == ("dwd_icon",)
-    assert Model.GFS_GLOBAL.domains == ("ncep_gfs013", "ncep_gfs025")
-    source = Path("src/pyracast")
-    assert "data/copernicus_dem90/" in (source / "openmeteo/public_store/cells.py").read_text()
-    assert (
-        "read_place(store, Model.ICON_GLOBAL"
-        in (source / "weather_centres/reading/icon.py").read_text()
-    )
-    collection = (source / "weather_centres/collection.py").read_text()
-    assert "read_paid_clouds(" in collection
-    assert "return read_weathernext(" in collection
+    assert roads.MET_OFFICE_FOLDERS == {
+        Road.AWS: "global-deterministic-10km",
+        Road.AZURE: "global/near-surface",
+    }
+    azure = "https://planetarycomputer.microsoft.com/api/sas/v1/token/"
+    assert {
+        (Source.ENSEMBLE, Road.AZURE): azure + "ai4edataeuwest/ecmwf",
+        (Source.MET_OFFICE, Road.AZURE): azure + "ukmoeuwest/deterministic",
+    } == roads.TOKEN_ADDRESSES
+    assert {m: m.domains for m in Model} == {
+        Model.ICON_GLOBAL: ("dwd_icon",),
+        Model.GFS_GLOBAL: ("ncep_gfs013", "ncep_gfs025"),
+        Model.ECMWF_IFS025: ("ecmwf_ifs025",),
+        Model.ECMWF_AIFS025_SINGLE: ("ecmwf_aifs025_single",),
+    }
+    assert {m: (d.name, d.heights) for m, d in named_run._DOMAINS.items()} == {
+        Model.ICON_GLOBAL: ("dwd_icon_global_native", ""),
+        Model.GFS_GLOBAL: ("ncep_gfs013", ""),
+        Model.ECMWF_IFS025: ("ecmwf_ifs025", ""),
+        Model.ECMWF_AIFS025_SINGLE: ("ecmwf_aifs025_single", "ecmwf_ifs025"),
+    }
+    service = "https://seffaflik.epias.com.tr/electricity-service/v1"
+    assert epias.AUTH_URL == "https://giris.epias.com.tr/cas/v1/tickets"
+    assert service + "/generation/data" == epias.BASE_URL
+    assert service + "/markets/data" == epias.PMS_URL
+    assert service + "/markets/dam/data" == epias.DAY_AHEAD_URL
+    assert service + "/markets/bpm/data" == epias.BALANCING_URL
+
+
+def test_open_meteo_hosts_and_declared_endpoints() -> None:
+    prefixes = {
+        "forecast": "",
+        "previous_runs": "previous-runs-",
+        "single_runs": "single-runs-",
+        "satellite": "satellite-",
+        "ensemble": "ensemble-",
+    }
+    assert {e.value for e in client.Endpoint} == set(prefixes)
+    assert {(r.value, e.value): host for (r, e), host in client.HOSTS.items()} == {
+        **{
+            (road, endpoint): customer + prefix + "api.open-meteo.com"
+            for endpoint, prefix in prefixes.items()
+            for road, customer in (("free", ""), ("paid", "customer-"))
+        },
+        ("store", "single_runs"): "openmeteo.s3.amazonaws.com",
+        ("dwd", "single_runs"): "opendata.dwd.de",
+    }
+
+
+def test_unregistered_weather_inputs_require_catalogue_review() -> None:
+    endpoints: set[str] = set()
+    readers: set[str] = set()
+    paths: set[str] = set()
+    for area in ("weather_centres", "openmeteo"):
+        for source in Path("src/pyracast", area).rglob("*.py"):
+            tree = ast.parse(source.read_text())
+            # The host registry also declares the unused generic forecast endpoint.
+            for stmt in tree.body:
+                if isinstance(stmt, ast.AnnAssign) and ast.unparse(stmt.target) == "HOSTS":
+                    continue
+                for node in ast.walk(stmt):
+                    if (
+                        isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Name)
+                        and node.value.id == "Endpoint"
+                    ):
+                        endpoints.add(node.attr)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                        name = node.func.id.lstrip("_")
+                        if name.startswith("read_") or "reserve" in name or "fallback" in name:
+                            readers.add(node.func.id)
+                        if source.name == "icon.py" and name == "read_place":
+                            assert ast.unparse(node.args[1]) == "Model.ICON_GLOBAL"
+                    if (
+                        isinstance(node, ast.Constant)
+                        and isinstance(node.value, str)
+                        and node.value.lstrip("/").startswith(("data/", "data_run/", "zarr/"))
+                    ):
+                        paths.add(node.value)
+    assert endpoints == {"PREVIOUS_RUNS", "SINGLE_RUNS", "ENSEMBLE", "SATELLITE"}
+    assert paths == {
+        "/data/",
+        "data/",
+        "data_run/",
+        "data/copernicus_dem90/static/lat_",
+        "data/dwd_icon_global_native/static/grid.bin",
+        "zarr/2026_to_present/",
+    }
+    assert readers == {
+        "_read_clouds",
+        "_read_hosted",
+        "_read_renewal",
+        "_read_versioned_point",
+        "_read_weathernext",
+        "read_weathernext",
+        "_reserve_points",
+        "_try_reserve",
+        "read_apart",
+        "read_bounded",
+        "read_cloud_layers",
+        "read_ensemble",
+        "read_icon",
+        "read_met_office",
+        "read_paid_clouds",
+        "read_place",
+        "read_run",
+        "read_run_apart",
+        "read_runs_apart",
+        "read_site",
+        "read_weathernext_files",
+        "reserve_from",
+        "reserve_open",
+        "read_named_runs",
+    }
 
 
 @pytest.mark.parametrize(

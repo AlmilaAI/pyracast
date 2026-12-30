@@ -62,7 +62,10 @@ async function expectSample(
     name: string,
     sheet?: number | string,
 ) {
-    const blob = await workbookBlob(readable(file, fileTexts(language)));
+    const blob = await workbookBlob(
+        readable(file, fileTexts(language)),
+        Date.parse("2026-12-30T08:00:00Z"),
+    );
     const bytes = Buffer.from(await blob.arrayBuffer());
     const sample = `${samples}/${name}-${language}.xlsx`;
     if (test.info().config.updateSnapshots === "all")
@@ -641,3 +644,31 @@ for (const language of ["en", "tr"] as const) {
         );
     });
 }
+
+test("a retrospective download retains the notice until an hour after the final interval", async () => {
+    const end = "2026-06-21T22:00:00Z";
+    const file = retrospectiveExport(
+        { ...plant, timezone: "Europe/Oslo" },
+        "2026-06-21",
+        [
+            {
+                start: "2026-06-21T21:00:00Z",
+                end,
+                energy_mwh: 1,
+                mean_power_mw: 1,
+            },
+        ],
+        "model-forecast",
+        60,
+    );
+    for (const minute of [59, 60]) {
+        const blob = await workbookBlob(
+            readable(file, fileTexts("en")),
+            Date.parse(end) + minute * 60_000,
+        );
+        const about = await sheetRows(Buffer.from(await blob.arrayBuffer()), 2);
+        expect(about.some(([, value]) => value === credit.google)).toBe(
+            minute < 60,
+        );
+    }
+});

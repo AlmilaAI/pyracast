@@ -390,6 +390,11 @@ test("Turkish mobile navigation remains accessible without horizontal overflow",
     await expect(
         page.getByRole("button", { name: "Tahmin", exact: true }),
     ).toBeVisible();
+    const main = page.getByRole("main");
+    await expect(main.getByText(/© 2024-6 Google LLC/)).toBeVisible();
+    await expect(
+        main.getByRole("link", { name: "Veri kaynakları" }),
+    ).toHaveAttribute("href", "/tr/veri-kaynaklari/");
     await page.screenshot({
         path: testInfo.outputPath("turkish-plant-mobile.png"),
         fullPage: true,

@@ -27,6 +27,7 @@ import {
     timestampAlignmentUpdated,
 } from "../src/lib/timestamp-alignment-metadata";
 import {
+    dataSourcesUpdated,
     guideListPath,
     marketPages,
     publicMetadata,
@@ -167,6 +168,13 @@ for (const entry of pages) {
                         row.name,
                     );
                     await expect(source).toContainText(row[entry.language]);
+                    const processed =
+                        entry.language === "en"
+                            ? "Processed data"
+                            : "İşlenmiş veri";
+                    if (row.id === "epias")
+                        await expect(source).not.toContainText(processed);
+                    else await expect(source).toContainText(processed);
                     if (row.notice)
                         await expect(source).toContainText(row.notice);
                     for (const [label, href] of Object.entries(row.links)) {
@@ -405,8 +413,8 @@ test("search discovery contains only public canonical pages", async ({
         }),
     );
     expect(entries).toEqual([
-        { loc: "https://pyracast.app/", lastmod: "2026-12-30" },
-        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-30" },
+        { loc: "https://pyracast.app/", lastmod: dataSourcesUpdated },
+        { loc: "https://pyracast.app/tr/", lastmod: dataSourcesUpdated },
         {
             loc: "https://pyracast.app/privacy/",
             lastmod: legalCopy("en", "privacy").updated,
@@ -439,10 +447,13 @@ test("search discovery contains only public canonical pages", async ({
             loc: "https://pyracast.app/tr/iletisim/",
             lastmod: legalCopy("tr", "contact").updated,
         },
-        { loc: "https://pyracast.app/data-sources/", lastmod: "2026-12-30" },
+        {
+            loc: "https://pyracast.app/data-sources/",
+            lastmod: dataSourcesUpdated,
+        },
         {
             loc: "https://pyracast.app/tr/veri-kaynaklari/",
-            lastmod: "2026-12-30",
+            lastmod: dataSourcesUpdated,
         },
         ...Object.values(marketPages).map(({ path, updated }) => ({
             loc: `https://pyracast.app${path}`,

@@ -38,6 +38,8 @@
     .proof-sheet .rankings li { margin-bottom: .3rem; }
     .proof-sheet .measure { white-space: nowrap; }
     .proof-sheet footer { margin-top: 1.35rem; font-size: .9rem; }
+    .proof-sheet .credits { margin-top: 1rem; overflow-wrap: anywhere; }
+    .proof-sheet .credits a { color: inherit; }
     @media (max-width: 44rem) {
       .proof-sheet { margin: 0; padding: 1rem; }
       .proof-sheet .rankings { grid-template-columns: 1fr; gap: .85rem; }
@@ -163,13 +165,17 @@
         <p>Ölçümün son okunma zamanı <time datetime="{{ proof.source_basis.meter_last_read_at }}">{{ meter_read_at }}</time>.</p>
       </div>
     </section>
+  <div class="credits muted">
+    <p><strong>{{ credits.ecmwf }}</strong></p>
+    <p>{{ credits.access }}</p>
+    <p>{{ credits.processed }}{% for label, url in credits.links %} · <a href="{{ url }}">{{ label }}</a>{% endfor %} · <a href="{{ credits.catalogue.1 }}">{{ credits.catalogue.0 }}</a></p>
+  </div>
   {% else %}
     <section class="result">
       <h2>{{ proof.message }}</h2>
       {% for item in proof.refusals %}{% if item.message != proof.message %}<p>{{ item.message }}</p>{% endif %}{% endfor %}
     </section>
   {% endif %}
-  {% if credits %}{% include "notifications/credits.html" %}{% endif %}
   <footer>{{ proof.period.timezone_label }} · Hazırlanma zamanı <time datetime="{{ proof.generated_at }}">{{ generated_at }}</time></footer>
 </main>
 </body>

@@ -161,6 +161,7 @@ export type ExportFile = {
     rows: readonly (readonly ExportCell[])[];
     units: ExportUnits;
     facts?: readonly ExportFact[];
+    lastIntervalEnd?: number;
 };
 
 export type ExportTexts = {
@@ -177,7 +178,7 @@ type SheetFacts = {
     name: string;
     header: readonly [label: string, value: string];
     rows: readonly SheetFact[];
-    credits?: { language: Language; historical: boolean };
+    credits?: { language: Language; lastIntervalEnd: number | undefined };
 };
 
 export type Sheet = {
@@ -253,7 +254,7 @@ export function readable(file: ExportFile, texts: ExportTexts): Sheet {
                       ? {
                             credits: {
                                 language: texts.language,
-                                historical: file.sheet === "model_forecast",
+                                lastIntervalEnd: file.lastIntervalEnd,
                             },
                         }
                       : {}),

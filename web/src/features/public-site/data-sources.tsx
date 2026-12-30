@@ -1,5 +1,6 @@
 import credit from "@/lib/forecast-credits.json";
 import { formatDay } from "@/lib/format/time";
+import { dataSourcesUpdated } from "@/lib/public-metadata";
 import { TitledPage } from "./article-page";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import catalogue from "./data-sources.json";
@@ -40,8 +41,8 @@ export function DataSources({ language }: { language: PublicLanguage }) {
             dated={
                 <>
                     {copy.updated}{" "}
-                    <time dateTime="2026-12-30">
-                        {formatDay(language, "2026-12-30")}
+                    <time dateTime={dataSourcesUpdated}>
+                        {formatDay(language, dataSourcesUpdated)}
                     </time>
                 </>
             }
@@ -74,9 +75,13 @@ export function DataSources({ language }: { language: PublicLanguage }) {
                                 {row.id === "google" && (
                                     <p lang="en">{credit.google}</p>
                                 )}
-                                <p className={styles.label}>
-                                    {tr ? "İşlenmiş veri" : "Processed data"}
-                                </p>
+                                {row.id !== "epias" && (
+                                    <p className={styles.label}>
+                                        {tr
+                                            ? "İşlenmiş veri"
+                                            : "Processed data"}
+                                    </p>
+                                )}
                             </td>
                             <td>{terms(row)}</td>
                         </tr>

@@ -22,6 +22,7 @@ import {
     timestampAlignmentUpdated,
 } from "@/lib/timestamp-alignment-metadata";
 import {
+    dataSourcesUpdated,
     guideListPath,
     marketPages,
     publicPages,
@@ -54,7 +55,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         page: Exclude<(typeof publicPages)[number], "home">,
     ) =>
         page === "data-sources"
-            ? "2026-12-30"
+            ? dataSourcesUpdated
             : legalCopy(language, page).updated;
     const homeUpdated = (language: (typeof languages)[number]) =>
         publicPages

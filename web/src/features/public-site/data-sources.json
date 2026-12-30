@@ -7,7 +7,7 @@
         "tr": "Tahminin geçerli olduğu saate kadar ve izleyen ilk saat boyunca gerçek zamanlı veri koşulları geçerlidir. Sonrasında CC BY 4.0 uygulanır.",
         "links": {
             "Google WeatherNext 3": "https://developers.google.com/weathernext/guides/disclaimers",
-            "dynamical.org": "https://dynamical.org/catalog/google-weathernext3-forecast-48-hour-0-1-degree-virtual/",
+            "dynamical.org": "https://dynamical.org/catalog/google-weathernext3-forecast-15-day-0-1-degree-virtual/",
             "Open-Meteo": "https://open-meteo.com/en/docs/google-weathernext3-api",
             "Google §4(b)": "https://storage.googleapis.com/weathernext-public/terms-of-use.pdf",
             "Google · Acknowledgements": "https://storage.googleapis.com/weathernext-public/weathernext-3-attributions-acknowledgements.pdf"
@@ -71,7 +71,6 @@
         "id": "open-meteo",
         "name": "Open-Meteo",
         "products": [
-            "forecast",
             "single-runs",
             "previous-runs",
             "store",
