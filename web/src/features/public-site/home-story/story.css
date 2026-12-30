@@ -490,7 +490,6 @@
         .day-bill {
             grid-area: 1/1;
             opacity: 0;
-            will-change: opacity;
             pointer-events: none;
         }
         .day-chapter {
