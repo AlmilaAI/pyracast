@@ -28,20 +28,16 @@
     max-width: 48rem;
     margin-bottom: var(--space-10);
 }
-.contactLead {
-    padding: var(--space-5) var(--space-6);
-    border-left: 4px solid var(--amber);
-    border-radius: 4px;
-    background: var(--olive-100);
-}
-.contactLead p {
-    color: var(--ink);
-}
 .contactAddress {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1) var(--space-6);
-    margin-top: var(--space-2);
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    margin-top: var(--space-6);
+    padding: var(--space-4) var(--space-5);
+    border-left: 4px solid var(--amber);
+    border-radius: 4px;
+    background: var(--olive-100);
     font-style: normal;
 }
 .contactAddress a,
@@ -53,13 +49,58 @@
     text-decoration: underline;
     text-underline-offset: 3px;
 }
-.contactSection {
-    margin-top: var(--space-10);
+.copyEmailWrap {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
 }
-.contactSection h2 {
+.copyEmailButton {
+    min-height: 44px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--white);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.copyEmailButton:focus-visible {
+    outline: 3px solid var(--forest);
+    outline-offset: 2px;
+}
+.copyStatus {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--teal-753);
+}
+.copyStatus[data-copy-state="failed"] {
+    color: var(--red-616);
+}
+.copyManual {
+    min-height: 44px;
+    padding: 0 var(--space-2-5);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--white);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.9rem;
+}
+.contactSectionFirst h2 {
     font-size: 1.35rem;
     letter-spacing: -0.025em;
     margin-bottom: var(--space-4);
+}
+.contactPractices {
+    margin-top: var(--space-8);
+}
+.contactPractices h3 {
+    font-size: 1.15rem;
+    letter-spacing: -0.02em;
+    margin-bottom: var(--space-3);
 }
 .contactDraftGrid {
     display: grid;
@@ -167,6 +208,11 @@
 .cellLabel {
     display: none;
 }
+.cellLinks a {
+    display: block;
+    width: fit-content;
+    padding-bottom: var(--space-1);
+}
 .cellSmall {
     font-size: 0.78rem;
     color: var(--muted);
@@ -174,12 +220,17 @@
 }
 @media (max-width: 760px) {
     .legalSummary,
-    .contactLead {
+    .contactAddress {
         padding: var(--space-4) var(--space-5);
     }
     .contactDraftGrid {
         grid-template-columns: 1fr;
         gap: var(--space-6);
+    }
+}
+@media (scripting: none) {
+    .copyEmailWrap {
+        display: none;
     }
 }
 @media (max-width: 680px) {

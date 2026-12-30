@@ -23,6 +23,7 @@ import {
     TIME_PROBLEM,
     evaluateOutage,
     inferStartDay,
+    liveWindow,
     returnDayOf,
     parseClock,
     readLossMw,
@@ -41,6 +42,109 @@ const DAY_MINUTES = 24 * 60;
 
 const noopSubscribe = () => () => {};
 
+function useOpenedMinute(served: number): Date {
+    const [opened] = useState(() => {
+        let value: number | null = null;
+        return {
+            subscribe: (notify: () => void) => {
+                if (value === null) {
+                    value = Math.floor(Date.now() / 60_000);
+                    notify();
+                }
+                return () => {};
+            },
+            snapshot: () => value ?? served,
+        };
+    });
+    const minute = useSyncExternalStore(
+        opened.subscribe,
+        opened.snapshot,
+        () => served,
+    );
+    return useMemo(() => new Date(minute * 60_000), [minute]);
+}
+
+function CaseHeader({
+    evaluation,
+    lossMissing,
+    enabled,
+    onLoadExample,
+}: {
+    evaluation: ReturnType<typeof evaluateOutage>;
+    lossMissing: boolean;
+    enabled: boolean;
+    onLoadExample: () => void;
+}) {
+    return (
+        <div className={styles.caseBar}>
+            <p className={styles.caseLabel}>
+                <strong>
+                    {evaluation.isExample ? "Örnek" : "Sizin hesabınız"}
+                </strong>
+                {!evaluation.isExample && (
+                    <>
+                        {" "}
+                        · {clock(evaluation.askedAt)} itibarıyla
+                        {lossMissing && " · kayıp MW girilmedi"}
+                    </>
+                )}
+            </p>
+            <button
+                type="button"
+                className={`${styles.sampleButton} ${kit.controls}`}
+                disabled={!enabled}
+                aria-pressed={evaluation.isExample}
+                onClick={onLoadExample}
+            >
+                Örnek
+            </button>
+        </div>
+    );
+}
+
+const SELLERS: readonly { id: Seller; label: string }[] = [
+    { id: "aggregator", label: "Toplayıcı" },
+    { id: "own", label: "Kendimiz" },
+    { id: "supplier", label: "Görevli tedarik şirketi (lisanssız)" },
+];
+
+function SellerToggle({
+    labelId,
+    seller,
+    enabled,
+    onSelect,
+}: {
+    labelId: string;
+    seller: Seller;
+    enabled: boolean;
+    onSelect: (seller: Seller) => void;
+}) {
+    return (
+        <div className={styles.sellerBlock}>
+            <span id={labelId} className={styles.sellerLabel}>
+                Satışı kim yapıyor?
+            </span>
+            <div
+                role="group"
+                aria-labelledby={labelId}
+                className={styles.sellerGroup}
+            >
+                {SELLERS.map(({ id, label }) => (
+                    <button
+                        key={id}
+                        type="button"
+                        aria-pressed={seller === id}
+                        disabled={!enabled}
+                        onClick={() => onSelect(id)}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function subscribeDesktop(onChange: () => void) {
     const media = window.matchMedia(DESKTOP_MEDIA);
     media.addEventListener("change", onChange);
@@ -57,31 +161,119 @@ function completeClock(raw: string): number | null {
         : null;
 }
 
+function parseUserMw(raw: string): {
+    lostMw: number | null;
+    problem?: string;
+} {
+    if (!raw.trim()) return { lostMw: null };
+    const parsed = readLossMw(raw);
+    return "problem" in parsed
+        ? { lostMw: null, problem: MW_PROBLEMS[parsed.problem] }
+        : { lostMw: parsed.value };
+}
+
+function deriveStageValues({
+    draft,
+    activeDraft,
+    userMwText,
+    startText,
+    returnText,
+    today,
+    yesterday,
+}: {
+    draft: StageDraft;
+    activeDraft: StageDraft;
+    userMwText: string;
+    startText: string;
+    returnText: string;
+    today: string;
+    yesterday: string;
+}) {
+    const parsedUserMw = parseUserMw(userMwText);
+    const isExample = activeDraft.isExample;
+    const shownMwText = isExample
+        ? formatInputNumber(DEFAULT_INPUT.lostMw)
+        : userMwText;
+    const shownStartText = draft.captured
+        ? startText
+        : clock(activeDraft.startClockMin);
+    const shownReturnText = draft.captured
+        ? returnText
+        : clock(activeDraft.returnClockMin);
+    const activeStartDay = isExample ? today : (activeDraft.startDay ?? today);
+    const startMin = isExample
+        ? activeDraft.startClockMin
+        : minuteOf(activeStartDay, activeDraft.startClockMin, today);
+    const effectiveLostMw = isExample
+        ? DEFAULT_INPUT.lostMw
+        : parsedUserMw.lostMw;
+    const mwProblem = isExample ? undefined : parsedUserMw.problem;
+    const extraStartDay =
+        !isExample && activeStartDay !== today && activeStartDay !== yesterday
+            ? activeStartDay
+            : null;
+    const lossMissing = !isExample && effectiveLostMw === null && !mwProblem;
+    return {
+        parsedUserMw,
+        shownMwText,
+        shownStartText,
+        shownReturnText,
+        activeStartDay,
+        startMin,
+        effectiveLostMw,
+        mwProblem,
+        selectValue: activeStartDay,
+        extraStartDay,
+        lossMissing,
+    };
+}
+
 type CopyState =
     { kind: "idle" } | { kind: "copied" } | { kind: "failed"; text: string };
 
 type StageDraft = {
     seller: Seller;
-    lostMw: number;
     startClockMin: number;
-    // Absolute YYYY-MM-DD once the reader edits; null while showing Örnek.
+    // Absolute YYYY-MM-DD once captured/edited; null while showing Örnek or before client capture.
     startDay: string | null;
     startDayChosen: boolean;
     returnDay: string | null;
     returnClockMin: number;
     isExample: boolean;
+    captured: boolean;
 };
 
-const INITIAL_DRAFT: StageDraft = {
-    seller: DEFAULT_INPUT.seller,
-    lostMw: DEFAULT_INPUT.lostMw,
-    startClockMin: DEFAULT_INPUT.startMin,
-    startDay: null,
-    startDayChosen: false,
-    returnDay: null,
-    returnClockMin: DEFAULT_INPUT.returnClockMin,
-    isExample: true,
-};
+function liveDraftOf(
+    day: string,
+    clockMin: number,
+    seller: Seller = DEFAULT_INPUT.seller,
+    captured = false,
+): StageDraft {
+    const win = liveWindow(day, clockMin);
+    return {
+        seller,
+        startClockMin: win.startClockMin,
+        startDay: win.startDay,
+        startDayChosen: false,
+        returnDay: win.returnDay,
+        returnClockMin: win.returnClockMin,
+        isExample: false,
+        captured,
+    };
+}
+
+function exampleDraftOf(seller: Seller): StageDraft {
+    return {
+        seller,
+        startClockMin: DEFAULT_INPUT.startMin,
+        startDay: null,
+        startDayChosen: false,
+        returnDay: null,
+        returnClockMin: DEFAULT_INPUT.returnClockMin,
+        isExample: true,
+        captured: true,
+    };
+}
 
 function revised(
     prev: StageDraft,
@@ -89,21 +281,28 @@ function revised(
     today: string,
     nowClockMin: number,
 ): StageDraft {
+    const base = prev;
     const typedStart = patch.startClockMin;
     const startDay =
         patch.startDay ??
         (typedStart !== undefined &&
-        !prev.startDayChosen &&
-        (prev.startDay === null || prev.startDay === today)
+        !base.startDayChosen &&
+        (base.startDay === null || base.startDay === today)
             ? inferStartDay(today, nowClockMin, typedStart)
-            : (prev.startDay ?? today));
-    const next = { ...prev, ...patch, startDay, isExample: false };
+            : (base.startDay ?? today));
+    const next = {
+        ...base,
+        ...patch,
+        startDay,
+        isExample: patch.isExample ?? false,
+        captured: true,
+    };
     // Correcting the clock of an older start leaves the entered return where it is.
     const keepsReturn =
-        next.returnClockMin === prev.returnClockMin &&
-        startDay === prev.startDay &&
-        (startDay < today || next.startClockMin === prev.startClockMin);
-    if (patch.returnDay || (prev.returnDay && keepsReturn)) return next;
+        next.returnClockMin === base.returnClockMin &&
+        startDay === base.startDay &&
+        (startDay < today || next.startClockMin === base.startClockMin);
+    if (patch.returnDay || (base.returnDay && keepsReturn)) return next;
     return { ...next, returnDay: returnDayOf({ ...next, today, nowClockMin }) };
 }
 
@@ -122,24 +321,30 @@ function OutageAnswer({
     copyState: CopyState;
     onAction: () => void;
 }) {
-    const filing = (
-        <>
+    const primary =
+        evaluation.seller === "aggregator" ? (
+            evaluation.saleLine && (
+                <p className={styles.saleLine}>{evaluation.saleLine}</p>
+            )
+        ) : (
             <p className={styles.dbpLine}>{evaluation.dbpLine}</p>
-            {evaluation.notes.map((note) => (
-                <p key={note} className={styles.ownNote}>
-                    {note}
-                </p>
-            ))}
-        </>
-    );
-    const hours = (
+        );
+    const secondary = (
         <>
-            {evaluation.saleLine && (
+            {evaluation.seller === "own" && evaluation.saleLine && (
                 <p className={styles.saleLine}>{evaluation.saleLine}</p>
             )}
             {evaluation.tomorrowLine && (
                 <p className={styles.tomorrowLine}>{evaluation.tomorrowLine}</p>
             )}
+            {evaluation.seller === "aggregator" && (
+                <p className={styles.dbpLine}>{evaluation.dbpLine}</p>
+            )}
+            {evaluation.notes.map((note) => (
+                <p key={note} className={styles.ownNote}>
+                    {note}
+                </p>
+            ))}
         </>
     );
     return (
@@ -151,17 +356,7 @@ function OutageAnswer({
             <output className={styles.headline} aria-label="Bildirim kararı">
                 {evaluation.headline}
             </output>
-            {evaluation.seller === "aggregator" ? (
-                <>
-                    {hours}
-                    {filing}
-                </>
-            ) : (
-                <>
-                    {filing}
-                    {hours}
-                </>
-            )}
+            {primary}
             <div className={`${styles.messageAction} ${kit.controls}`}>
                 <button
                     type="button"
@@ -191,7 +386,72 @@ function OutageAnswer({
                     onFocus={(event) => event.currentTarget.select()}
                 />
             )}
+            {secondary}
         </div>
+    );
+}
+
+function ValidationProblems({
+    mwErrorId,
+    mwProblem,
+    startErrorId,
+    startProblem,
+    returnErrorId,
+    returnFieldProblem,
+}: {
+    mwErrorId: string;
+    mwProblem?: string;
+    startErrorId: string;
+    startProblem?: string;
+    returnErrorId: string;
+    returnFieldProblem?: string;
+}) {
+    return (
+        <>
+            {mwProblem && (
+                <small id={mwErrorId} className={kit.inlineProblem}>
+                    {mwProblem}
+                </small>
+            )}
+            {startProblem && (
+                <small id={startErrorId} className={kit.inlineProblem}>
+                    {startProblem}
+                </small>
+            )}
+            {returnFieldProblem && (
+                <small id={returnErrorId} className={kit.inlineProblem}>
+                    {returnFieldProblem}
+                </small>
+            )}
+        </>
+    );
+}
+
+function MessageFold({
+    open,
+    stale,
+    text,
+    onToggle,
+}: {
+    open: boolean;
+    stale: boolean;
+    text: string;
+    onToggle: (open: boolean) => void;
+}) {
+    return (
+        <details
+            className={`${kit.fold} ${styles.messageFold}`}
+            open={open}
+            onToggle={(event) => {
+                const next = event.currentTarget.open;
+                if (next !== open) onToggle(next);
+            }}
+        >
+            <summary>Hazır mesaj</summary>
+            <div className={styles.messageBody} data-stale={stale}>
+                <pre className={styles.messagePreview}>{text}</pre>
+            </div>
+        </details>
     );
 }
 
@@ -212,24 +472,48 @@ export function OutageRippleStage({
     const sellerLabelId = useId();
 
     const now = useMinute(served);
-    const serverRules = dated[0]!;
+    const opened = useOpenedMinute(served);
     const today = plantDay(ISTANBUL, 0, now);
     const yesterday = shiftDay(today, -1);
     const nowClockMin = parseClock(formatClock(now, ISTANBUL)) ?? 0;
 
-    const [draft, setDraft] = useState<StageDraft>(INITIAL_DRAFT);
-    const [mwText, setMwText] = useState<string>(
-        formatInputNumber(DEFAULT_INPUT.lostMw),
+    const openedDay = plantDay(ISTANBUL, 0, opened);
+    const openedClockMin = parseClock(formatClock(opened, ISTANBUL)) ?? 0;
+
+    const [draft, setDraft] = useState<StageDraft>(() =>
+        liveDraftOf(openedDay, openedClockMin),
     );
-    const [mwProblem, setMwProblem] = useState<string>();
-    const [startText, setStartText] = useState<string>(
-        clock(DEFAULT_INPUT.startMin),
-    );
+    // Single source of truth for the live loss field; preserved across Örnek visits and re-validated on every exit.
+    const [userMwText, setUserMwText] = useState<string>("");
+    const [startText, setStartText] = useState<string>("");
     const [startProblem, setStartProblem] = useState<string>();
-    const [returnText, setReturnText] = useState<string>(
-        clock(DEFAULT_INPUT.returnClockMin),
-    );
+    const [returnText, setReturnText] = useState<string>("");
     const [returnProblem, setReturnProblem] = useState<string>();
+
+    const activeDraft = draft.captured
+        ? draft
+        : liveDraftOf(openedDay, openedClockMin, draft.seller, false);
+    const {
+        parsedUserMw,
+        shownMwText,
+        shownStartText,
+        shownReturnText,
+        activeStartDay,
+        startMin,
+        effectiveLostMw,
+        mwProblem,
+        selectValue,
+        extraStartDay,
+        lossMissing,
+    } = deriveStageValues({
+        draft,
+        activeDraft,
+        userMwText,
+        startText,
+        returnText,
+        today,
+        yesterday,
+    });
 
     const [copyState, setCopyState] = useState<CopyState>({ kind: "idle" });
     const copySeqRef = useRef(0);
@@ -248,49 +532,19 @@ export function OutageRippleStage({
     const [toggledOpen, setToggledOpen] = useState<boolean | null>(null);
     const messageOpen = toggledOpen ?? isDesktop;
 
-    const shownDay = draft.isExample ? serverRules.day : today;
-    const effectiveRules = useMemo(
-        () => (draft.isExample ? serverRules : rulesForDay(dated, shownDay)),
-        [dated, draft.isExample, serverRules, shownDay],
-    );
-    const activeStartDay = draft.isExample
-        ? shownDay
-        : (draft.startDay ?? today);
-    const startMin = draft.isExample
-        ? draft.startClockMin
-        : minuteOf(activeStartDay, draft.startClockMin, shownDay);
-
-    const evaluation = useMemo(
-        () =>
-            evaluateOutage(
-                {
-                    seller: draft.seller,
-                    lostMw: draft.lostMw,
-                    startMin,
-                    returnClockMin: draft.returnClockMin,
-                    nowMin: draft.isExample ? startMin : nowClockMin,
-                    returnDay: draft.returnDay ?? undefined,
-                    isExample: draft.isExample,
-                },
-                effectiveRules,
-            ),
-        [
-            draft.isExample,
-            draft.lostMw,
-            draft.returnClockMin,
-            draft.returnDay,
-            draft.seller,
-            effectiveRules,
-            nowClockMin,
+    const effectiveRules = rulesForDay(dated, today);
+    const evaluation = evaluateOutage(
+        {
+            seller: activeDraft.seller,
+            lostMw: effectiveLostMw,
             startMin,
-        ],
+            returnClockMin: activeDraft.returnClockMin,
+            nowMin: activeDraft.isExample ? startMin : nowClockMin,
+            returnDay: activeDraft.returnDay ?? undefined,
+            isExample: activeDraft.isExample,
+        },
+        effectiveRules,
     );
-
-    const selectValue = draft.isExample ? today : (draft.startDay ?? today);
-    const extraStartDay =
-        !draft.isExample && selectValue !== today && selectValue !== yesterday
-            ? selectValue
-            : null;
 
     const resetCopy = () => {
         copySeqRef.current += 1;
@@ -299,31 +553,37 @@ export function OutageRippleStage({
         );
     };
 
-    const edit = (patch: Partial<StageDraft>) => {
+    const ensureCaptured = (overrides?: { start?: string; ret?: string }) => {
+        if (draft.captured) return;
+        setStartText(overrides?.start ?? clock(activeDraft.startClockMin));
+        setReturnText(overrides?.ret ?? clock(activeDraft.returnClockMin));
+        setDraft({ ...activeDraft, captured: true });
+    };
+
+    const edit = (patch: Partial<StageDraft>, textAlreadySynced = false) => {
         resetCopy();
-        setDraft((prev) => revised(prev, patch, today, nowClockMin));
+        if (!draft.captured && !textAlreadySynced) {
+            setStartText(clock(activeDraft.startClockMin));
+            setReturnText(clock(activeDraft.returnClockMin));
+        }
+        setDraft((prev) =>
+            revised(
+                prev.captured ? prev : { ...activeDraft, captured: true },
+                patch,
+                today,
+                nowClockMin,
+            ),
+        );
     };
 
     const handleMwChange = (raw: string) => {
-        resetCopy();
-        setMwText(raw);
-        const parsed = readLossMw(raw);
-        if ("problem" in parsed) {
-            setMwProblem(MW_PROBLEMS[parsed.problem]);
-            return;
-        }
-        setMwProblem(undefined);
-        edit({ lostMw: parsed.value });
+        setUserMwText(raw);
+        edit({});
     };
 
     const handleMwSettle = () => {
-        const parsed = readLossMw(mwText);
-        if ("problem" in parsed) {
-            setMwProblem(MW_PROBLEMS[parsed.problem]);
-        } else {
-            setMwProblem(undefined);
-            setMwText(formatInputNumber(parsed.value));
-        }
+        if (activeDraft.isExample || parsedUserMw.lostMw === null) return;
+        setUserMwText(formatInputNumber(parsedUserMw.lostMw));
     };
 
     const handleStartDayChange = (day: string) => {
@@ -342,8 +602,10 @@ export function OutageRippleStage({
         const typing = action === "input";
         const complete = completeClock(raw);
         const minute = typing ? complete : parseClock(raw);
+        const nextVal = typing || minute === null ? raw : clock(minute);
+        ensureCaptured(start ? { start: nextVal } : { ret: nextVal });
         setProblem(minute === null && !typing ? TIME_PROBLEM : undefined);
-        setValue(typing || minute === null ? raw : clock(minute));
+        setValue(nextVal);
         if (minute === null) {
             resetCopy();
             return;
@@ -352,15 +614,18 @@ export function OutageRippleStage({
         if (!typing && complete !== null && !(repair && action === "enter"))
             return;
         if (repair) {
-            edit({
-                returnClockMin: minute,
-                returnDay:
-                    minute > draft.startClockMin
-                        ? activeStartDay
-                        : shiftDay(activeStartDay, 1),
-            });
+            edit(
+                {
+                    returnClockMin: minute,
+                    returnDay:
+                        minute > activeDraft.startClockMin
+                            ? activeStartDay
+                            : shiftDay(activeStartDay, 1),
+                },
+                true,
+            );
         } else {
-            edit({ [field]: minute });
+            edit({ [field]: minute }, true);
         }
     };
 
@@ -386,7 +651,7 @@ export function OutageRippleStage({
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
                 event.preventDefault();
                 const next = stepMinute(
-                    parseClock(raw) ?? draft[field],
+                    parseClock(raw) ?? activeDraft[field],
                     event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
                 );
                 handleClock(field, clock(next), "input");
@@ -402,22 +667,29 @@ export function OutageRippleStage({
     const handleStartDrag = (minute: number) => {
         resetCopy();
         setStartProblem(undefined);
-        setStartText(clock(minute));
-        edit({ startClockMin: minute, startDay: today });
+        const text = clock(minute);
+        ensureCaptured({ start: text });
+        setStartText(text);
+        edit({ startClockMin: minute, startDay: today }, true);
     };
 
     const handleReturnDrag = (minute: number) => {
         resetCopy();
         setReturnProblem(undefined);
         const normalized = minute % DAY_MINUTES;
-        setReturnText(clock(normalized));
-        edit({
-            returnClockMin: normalized,
-            // The drawing shows today: a drag on it means today.
-            ...(draft.startDay && draft.startDay < today
-                ? { returnDay: today }
-                : {}),
-        });
+        const text = clock(normalized);
+        ensureCaptured({ ret: text });
+        setReturnText(text);
+        edit(
+            {
+                returnClockMin: normalized,
+                // The drawing shows today: a drag on it means today.
+                ...(activeDraft.startDay && activeDraft.startDay < today
+                    ? { returnDay: today }
+                    : {}),
+            },
+            true,
+        );
     };
 
     const setNow = () => {
@@ -427,20 +699,36 @@ export function OutageRippleStage({
         const nowClock = formatClock(current, ISTANBUL);
         const parsed = parseClock(nowClock);
         if (parsed === null) return;
+        const win = liveWindow(currentDay, parsed);
         setStartProblem(undefined);
-        setStartText(nowClock);
-        setDraft((prev) =>
-            revised(
-                prev,
-                { startClockMin: parsed, startDay: currentDay },
-                currentDay,
-                parsed,
-            ),
-        );
+        setReturnProblem(undefined);
+        setStartText(clock(win.startClockMin));
+        setReturnText(clock(win.returnClockMin));
+        setDraft((prev) => liveDraftOf(currentDay, parsed, prev.seller, true));
+    };
+
+    const loadExample = () => {
+        resetCopy();
+        setStartProblem(undefined);
+        setReturnProblem(undefined);
+        setStartText(clock(DEFAULT_INPUT.startMin));
+        setReturnText(clock(DEFAULT_INPUT.returnClockMin));
+        setDraft((prev) => exampleDraftOf(prev.seller));
     };
 
     const setSeller = (seller: Seller) => {
-        edit({ seller });
+        resetCopy();
+        if (!draft.captured) {
+            setStartText(clock(activeDraft.startClockMin));
+            setReturnText(clock(activeDraft.returnClockMin));
+        }
+        setDraft((prev) => {
+            if (prev.isExample) return { ...prev, seller };
+            const base = prev.captured
+                ? prev
+                : { ...activeDraft, captured: true };
+            return { ...base, seller };
+        });
     };
 
     const copyMessage = async (seq: number, text: string) => {
@@ -466,8 +754,8 @@ export function OutageRippleStage({
             : undefined);
     const stale =
         Boolean(mwProblem || returnFieldProblem) ||
-        completeClock(startText) === null ||
-        completeClock(returnText) === null;
+        completeClock(shownStartText) === null ||
+        completeClock(shownReturnText) === null;
 
     const handleMessageAction = async () => {
         if (stale) return;
@@ -476,10 +764,7 @@ export function OutageRippleStage({
         if (canShare && typeof navigator.share === "function") {
             try {
                 await navigator.share({
-                    title:
-                        evaluation.seller === "aggregator"
-                            ? "Arıza bildirimi"
-                            : "Arıza bilgisi",
+                    title: evaluation.shareTitle,
                     text,
                 });
                 return;
@@ -504,14 +789,12 @@ export function OutageRippleStage({
             onSubmit={(event) => event.preventDefault()}
         >
             <div className={shared.ask}>
-                <p className={styles.caseLabel}>
-                    <strong>
-                        {evaluation.isExample ? "Örnek" : "Sizin hesabınız"}
-                    </strong>
-                    {!evaluation.isExample && (
-                        <> · {clock(evaluation.askedAt)} itibarıyla</>
-                    )}
-                </p>
+                <CaseHeader
+                    evaluation={evaluation}
+                    lossMissing={lossMissing}
+                    enabled={enabled}
+                    onLoadExample={loadExample}
+                />
 
                 <div className={`${shared.sentence} ${styles.inputs}`}>
                     <div className={styles.topRow}>
@@ -524,12 +807,15 @@ export function OutageRippleStage({
                                 type="text"
                                 inputMode="decimal"
                                 autoComplete="off"
+                                placeholder={formatInputNumber(
+                                    DEFAULT_INPUT.lostMw,
+                                )}
                                 aria-invalid={Boolean(mwProblem)}
                                 aria-describedby={
                                     mwProblem ? mwErrorId : undefined
                                 }
                                 readOnly={!enabled}
-                                value={mwText}
+                                value={shownMwText}
                                 onFocus={(event) => event.target.select()}
                                 onChange={(event) =>
                                     handleMwChange(event.target.value)
@@ -539,38 +825,12 @@ export function OutageRippleStage({
                             <span>MW</span>
                         </span>
 
-                        <div className={styles.sellerBlock}>
-                            <span
-                                id={sellerLabelId}
-                                className={styles.sellerLabel}
-                            >
-                                Satışı kim yapıyor?
-                            </span>
-                            <div
-                                role="group"
-                                aria-labelledby={sellerLabelId}
-                                className={styles.sellerGroup}
-                            >
-                                <button
-                                    type="button"
-                                    aria-pressed={
-                                        evaluation.seller === "aggregator"
-                                    }
-                                    disabled={!enabled}
-                                    onClick={() => setSeller("aggregator")}
-                                >
-                                    Toplayıcı
-                                </button>
-                                <button
-                                    type="button"
-                                    aria-pressed={evaluation.seller === "own"}
-                                    disabled={!enabled}
-                                    onClick={() => setSeller("own")}
-                                >
-                                    Kendimiz
-                                </button>
-                            </div>
-                        </div>
+                        <SellerToggle
+                            labelId={sellerLabelId}
+                            seller={evaluation.seller}
+                            enabled={enabled}
+                            onSelect={setSeller}
+                        />
                     </div>
 
                     <div className={styles.timeRow}>
@@ -598,7 +858,7 @@ export function OutageRippleStage({
                                 id={startId}
                                 name="startTime"
                                 {...clockProps}
-                                value={startText}
+                                value={shownStartText}
                                 aria-invalid={Boolean(startProblem)}
                                 aria-describedby={
                                     startProblem ? startErrorId : undefined
@@ -619,7 +879,7 @@ export function OutageRippleStage({
                                 id={returnId}
                                 name="returnTime"
                                 {...clockProps}
-                                value={returnText}
+                                value={shownReturnText}
                                 aria-invalid={Boolean(returnFieldProblem)}
                                 aria-describedby={
                                     returnFieldProblem
@@ -635,21 +895,14 @@ export function OutageRippleStage({
                         </span>
                     </div>
 
-                    {mwProblem && (
-                        <small id={mwErrorId} className={kit.inlineProblem}>
-                            {mwProblem}
-                        </small>
-                    )}
-                    {startProblem && (
-                        <small id={startErrorId} className={kit.inlineProblem}>
-                            {startProblem}
-                        </small>
-                    )}
-                    {returnFieldProblem && (
-                        <small id={returnErrorId} className={kit.inlineProblem}>
-                            {returnFieldProblem}
-                        </small>
-                    )}
+                    <ValidationProblems
+                        mwErrorId={mwErrorId}
+                        mwProblem={mwProblem}
+                        startErrorId={startErrorId}
+                        startProblem={startProblem}
+                        returnErrorId={returnErrorId}
+                        returnFieldProblem={returnFieldProblem}
+                    />
                 </div>
 
                 <OutageAnswer
@@ -661,13 +914,17 @@ export function OutageRippleStage({
                     onAction={() => void handleMessageAction()}
                 />
 
-                <p className={styles.assumptions}>
-                    {evaluation.assumptionLine}
-                </p>
+                {evaluation.assumptionLine && (
+                    <p className={styles.assumptions}>
+                        {evaluation.assumptionLine}
+                    </p>
+                )}
 
-                <a className={styles.nextStep} href={imbalancePath}>
-                    Düzeltilmeyen saat kaça mal olur? →
-                </a>
+                {evaluation.seller !== "supplier" && (
+                    <a className={styles.nextStep} href={imbalancePath}>
+                        Düzeltilmeyen saat kaça mal olur? →
+                    </a>
+                )}
             </div>
 
             <div className={`${shared.picture} ${styles.rightColumn}`}>
@@ -678,23 +935,12 @@ export function OutageRippleStage({
                     onDragReturn={handleReturnDrag}
                 />
 
-                <details
-                    className={`${kit.fold} ${styles.messageFold}`}
+                <MessageFold
                     open={messageOpen}
-                    onToggle={(event) => {
-                        const open = event.currentTarget.open;
-                        if (open !== messageOpen) {
-                            setToggledOpen(open);
-                        }
-                    }}
-                >
-                    <summary>Hazır mesaj</summary>
-                    <div className={styles.messageBody} data-stale={stale}>
-                        <pre className={styles.messagePreview}>
-                            {evaluation.messageText}
-                        </pre>
-                    </div>
-                </details>
+                    stale={stale}
+                    text={evaluation.messageText}
+                    onToggle={setToggledOpen}
+                />
             </div>
         </form>
     );

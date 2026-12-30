@@ -369,6 +369,14 @@ export async function SiteShell({
                             {copy.dataProcessing}
                         </a>
                         <a
+                            href={publicPath(language, "data-sources")}
+                            aria-current={currentFor(
+                                publicPath(language, "data-sources"),
+                            )}
+                        >
+                            {copy.dataSources}
+                        </a>
+                        <a
                             href={contactHref}
                             aria-current={currentFor(contactHref)}
                         >

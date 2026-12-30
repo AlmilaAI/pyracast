@@ -131,6 +131,11 @@ const descriptions = {
             description:
                 "Who operates Pyracast, where it is hosted and how to reach us for support, privacy or legal requests.",
         },
+        "data-sources": {
+            title: "Data sources",
+            description:
+                "The weather, satellite and market data behind Pyracast forecasts, with credits and terms of use.",
+        },
     },
     tr: {
         home: {
@@ -157,6 +162,11 @@ const descriptions = {
             title: "İletişim",
             description:
                 "Pyracast'i kim işletiyor, sistem nerede barındırılıyor ve destek, gizlilik ya da yasal başvurular için bize nasıl ulaşırsınız?",
+        },
+        "data-sources": {
+            title: "Veri kaynakları",
+            description:
+                "Pyracast tahminlerinin dayandığı hava, uydu ve piyasa verilerinin kaynakları, atıfları ve kullanım koşulları.",
         },
     },
 };

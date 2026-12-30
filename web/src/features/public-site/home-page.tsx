@@ -682,6 +682,21 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                     </article>
                                 ))}
                             </div>
+                            <div className={styles.deliveryBlock}>
+                                <h3>{copy.deliveryTitle}</h3>
+                                <table className={styles.deliveryTable}>
+                                    <tbody>
+                                        {copy.delivery.map(
+                                            ([label, detail]) => (
+                                                <tr key={label}>
+                                                    <th scope="row">{label}</th>
+                                                    <td>{detail}</td>
+                                                </tr>
+                                            ),
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
                             <p className={styles.offer}>{copy.offer}</p>
                             <p className={styles.portfolioContact}>
                                 <a href={publicPath(language, "contact")}>
