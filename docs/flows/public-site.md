@@ -17,7 +17,7 @@ the language link).
   `/tr/hesapla/tahmin-dosyasi/` (`forecast-file-metadata.ts`), `/eu-15min/`
   (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`),
   `/solar-timestamp-alignment/` (`timestamp-alignment-metadata.ts`) under
-  `web/src/lib/`.
+  `web/src/lib/`. The closed [KGÜP accuracy page](kgup-accuracy.md) opens by a setting.
 - `scripts/watch_market_rules.py`, `.github/workflows/market-rules-watch.yml` — Resmî Gazete
   rule watcher.
 

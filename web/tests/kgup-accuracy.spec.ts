@@ -1,0 +1,529 @@
+import {
+    existsSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Page } from "@playwright/test";
+import type { AccuracyFile, AccuracySums } from "../src/lib/kgup-accuracy-file";
+import {
+    makeTempReleaseRoot,
+    turkishMethodArticles,
+    withLiveServer,
+} from "./support/live-server";
+import { accessibilityViolations } from "./support/accessibility";
+import { expect, test } from "./support/test";
+
+const paths = {
+    tr: "/tr/kgup-tahmini-dogrulugu/",
+    en: "/kgup-forecast-accuracy/",
+} as const;
+const methodPages = {
+    tr: "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/",
+    en: "/how-we-measure-forecasts/",
+} as const;
+const languages = ["tr", "en"] as const;
+// Invented numbers of an invented year, which no image holds.
+const fixture = "../tests/fixtures/kgup_accuracy.json";
+// Absent until the page opens.
+const published = "src/features/public-site/kgup-accuracy.json";
+const open = { PYRACAST_KGUP_ACCURACY: fixture };
+
+type Sums = AccuracySums;
+type Period = AccuracyFile["months"][number] | AccuracyFile["total"];
+const readFile = (name: string) =>
+    JSON.parse(readFileSync(name, "utf8")) as AccuracyFile;
+const groups = ["yekdem", "other", "all"] as const;
+type Group = (typeof groups)[number];
+
+const partsOf = <T>(period: { yekdem: T; other: T }, group: Group): T[] =>
+    group === "all" ? [period.yekdem, period.other] : [period[group]];
+
+/** Every percentage of one group in one period, counted here from the sums in the file. */
+function percentages(period: Period, group: Group): number[] {
+    const parts = partsOf(period, group);
+    const sum = (key: keyof Sums) =>
+        parts.reduce((total, part) => total + part[key], 0);
+    return [
+        (100 * sum("model_error_shares")) / sum("plants"),
+        (100 * sum("plan_error_shares")) / sum("plants"),
+        (100 * sum("model_error_wh")) / sum("output_wh"),
+        (100 * sum("plan_error_wh")) / sum("output_wh"),
+    ];
+}
+
+const plantsOf = (period: Period, group: Group) =>
+    partsOf(period, group).reduce((total, { plants }) => total + plants, 0);
+
+function shown(language: (typeof languages)[number], percent: number): string {
+    const text = percent.toFixed(2);
+    return language === "tr" ? `%${text.replace(".", ",")}` : `${text}%`;
+}
+
+const wideTo = (page: Page) =>
+    page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+    );
+
+function builtClientFiles(): string[] {
+    const root = path.join(process.env.NEXT_DIST_DIR ?? ".next", "static");
+    return readdirSync(root, { recursive: true, encoding: "utf8" })
+        .filter((name) => /\.(?:js|css|json|txt)$/.test(name))
+        .map((name) => path.join(root, name));
+}
+
+for (const [name, settings] of Object.entries({
+    unset: { PYRACAST_KGUP_ACCURACY: "" },
+    "file missing": { PYRACAST_KGUP_ACCURACY: "src/no-such-file.json" },
+    "file unreadable": { PYRACAST_KGUP_ACCURACY: "next.config.ts" },
+}))
+    test(`the closed accuracy page is a plain 404 without links or figures: ${name}`, async () => {
+        const root = makeTempReleaseRoot(turkishMethodArticles());
+        await withLiveServer(
+            root,
+            async (origin) => {
+                for (const language of languages)
+                    for (const [suffix, headers] of [
+                        ["", {}],
+                        ["?language=en", {}],
+                        ["?language=tr", {}],
+                        ["", { RSC: "1" }],
+                    ] as const)
+                        for (const address of [
+                            paths[language],
+                            paths[language].slice(0, -1),
+                        ]) {
+                            const response = await fetch(
+                                `${origin}${address}${suffix}`,
+                                { headers, redirect: "manual" },
+                            );
+                            const label = `${address}${suffix}`;
+                            expect(response.status, label).toBe(404);
+                            expect(
+                                response.headers.get("cache-control"),
+                                label,
+                            ).toMatch(/^private,.* no-store/);
+                            expect(
+                                response.headers.get("x-robots-tag"),
+                                label,
+                            ).toBe("noindex, nofollow");
+                            const body = await response.text();
+                            expect(body, label).not.toContain("accuracy-");
+                            if ("RSC" in headers) continue;
+                            expect(body, label).toContain(
+                                `<html lang="${language}"`,
+                            );
+                            expect(body, label).toContain(
+                                language === "tr"
+                                    ? "<h1>Sayfa bulunamadı</h1>"
+                                    : "<h1>Page not found</h1>",
+                            );
+                        }
+                for (const address of [
+                    "/sitemap.xml",
+                    "/",
+                    "/tr/",
+                    ...Object.values(methodPages),
+                ]) {
+                    const response = await fetch(origin + address, {
+                        headers: { "Accept-Language": "en" },
+                    });
+                    expect(response.status, address).toBe(200);
+                    const body = await response.text();
+                    for (const path of Object.values(paths))
+                        expect(body, address).not.toContain(path);
+                }
+            },
+            settings,
+        );
+    });
+
+test("no file for the browser holds the accuracy figures or their page", () => {
+    const files = builtClientFiles();
+    expect(files.length).toBeGreaterThan(0);
+    for (const name of files) {
+        const text = readFileSync(name, "utf8");
+        expect(text, name).not.toContain("model_error_shares");
+        expect(text, name).not.toContain("Bugünkü modelimiz");
+    }
+});
+
+test("one setting opens both languages, their search entries and the method links", async () => {
+    const root = makeTempReleaseRoot(turkishMethodArticles());
+    await withLiveServer(
+        root,
+        async (origin) => {
+            const get = (address: string) =>
+                fetch(origin + address, { redirect: "manual" });
+            const sitemap = await (await get("/sitemap.xml")).text();
+            for (const language of languages) {
+                const address = paths[language];
+                const other = language === "tr" ? "en" : "tr";
+                const slash = await get(`${address.slice(0, -1)}?from=test`);
+                expect(slash.status).toBe(308);
+                expect(slash.headers.get("location")).toBe(
+                    `${address}?from=test`,
+                );
+                const choice = await get(`${address}?language=${other}`);
+                expect(choice.status).toBe(307);
+                expect(choice.headers.get("location")).toBe(paths[other]);
+
+                const response = await get(address);
+                expect(response.status).toBe(200);
+                expect(response.headers.get("cache-control")).toBe(
+                    "private, no-store",
+                );
+                expect(response.headers.get("x-robots-tag")).toBeNull();
+                const html = await response.text();
+                expect(html).toContain(`<html lang="${language}"`);
+                expect(html).toContain('content="index, follow"');
+                expect(html).toContain(
+                    `<link rel="canonical" href="https://pyracast.app${address}"`,
+                );
+                for (const [code, target] of [
+                    ["tr", paths.tr],
+                    ["en", paths.en],
+                    ["x-default", paths.en],
+                ] as const) {
+                    expect(html).toContain(
+                        `hrefLang="${code}" href="https://pyracast.app${target}"`,
+                    );
+                    expect(sitemap).toContain(
+                        `hreflang="${code}" href="https://pyracast.app${target}"`,
+                    );
+                }
+                expect(sitemap).toContain(
+                    `<loc>https://pyracast.app${address}</loc>`,
+                );
+                const method = await (await get(methodPages[language])).text();
+                expect(method.split(`href="${address}"`)).toHaveLength(2);
+                expect(method).not.toContain(`href="${paths[other]}"`);
+            }
+            const feed = await (await get("/tr/rehber/feed.xml")).text();
+            expect(feed).not.toContain(paths.tr);
+        },
+        open,
+    );
+});
+
+for (const name of [fixture, published].filter((name) => existsSync(name)))
+    test(`every rendered accuracy figure follows from the sums in ${name}`, async ({
+        page,
+    }) => {
+        const file = readFile(name);
+        await withLiveServer(
+            makeTempReleaseRoot(),
+            async (origin) => {
+                for (const language of languages) {
+                    await page.goto(origin + paths[language]);
+                    const result = page.locator(
+                        'section[aria-labelledby="accuracy-result"]',
+                    );
+                    for (const group of groups) {
+                        const percents = percentages(file.total, group);
+                        const closer = `${partsOf(file.total, group).reduce((sum, part) => sum + part.model_closer, 0)}/${plantsOf(file.total, group)}`;
+                        const cells = (measure: string) =>
+                            result
+                                .locator(
+                                    `tbody[data-measure="${measure}"] tr[data-group="${group}"] td`,
+                                )
+                                .allInnerTexts()
+                                .then((texts) =>
+                                    texts.map((text) => text.split(/\s*\n\s*/)),
+                                );
+                        // A share of AC power is a tenth as many MWh in each hour of a 10 MW plant.
+                        expect(await cells("ofAcPower")).toEqual([
+                            ...percents.slice(0, 2).map((value) => {
+                                const energy = (value / 10).toFixed(2);
+                                return [
+                                    shown(language, value),
+                                    `${language === "tr" ? energy.replace(".", ",") : energy} MWh`,
+                                ];
+                            }),
+                            [closer],
+                        ]);
+                        expect(await cells("ofOutput")).toEqual([
+                            ...percents
+                                .slice(2)
+                                .map((value) => [shown(language, value)]),
+                            [closer],
+                        ]);
+
+                        const panel = page.locator(
+                            `section[aria-labelledby="accuracy-monthly-${group}"]`,
+                        );
+                        expect(
+                            await panel
+                                .locator("tbody tr")
+                                .evaluateAll((rows) =>
+                                    rows.map((row) =>
+                                        [...row.querySelectorAll("td")].map(
+                                            ({ textContent }) => textContent,
+                                        ),
+                                    ),
+                                ),
+                        ).toEqual(
+                            file.months.map((month) => [
+                                `${plantsOf(month, group)}`,
+                                ...percentages(month, group).map((value) =>
+                                    shown(language, value),
+                                ),
+                            ]),
+                        );
+
+                        const plot = await panel
+                            .locator('svg[role="img"]')
+                            .evaluate((svg) => {
+                                const ticks = [
+                                    ...svg.querySelectorAll<SVGGElement>(
+                                        "[data-tick]",
+                                    ),
+                                ].map((tick) => ({
+                                    value: Number(tick.dataset.tick),
+                                    y: Number(
+                                        tick
+                                            .querySelector("line")!
+                                            .getAttribute("y1"),
+                                    ),
+                                }));
+                                const zero = ticks[0]!;
+                                const top = ticks.at(-1)!;
+                                const middles = (series: string) =>
+                                    [
+                                        ...svg.querySelectorAll(
+                                            `[data-series="${series}"] > :is(circle, rect)`,
+                                        ),
+                                    ].map((mark) => {
+                                        const at = (name: string) =>
+                                            Number(mark.getAttribute(name));
+                                        const y =
+                                            mark.localName === "circle"
+                                                ? at("cy")
+                                                : at("y") + at("height") / 2;
+                                        return (
+                                            ((y - zero.y) / (top.y - zero.y)) *
+                                            top.value
+                                        );
+                                    });
+                                return {
+                                    top: top.value,
+                                    model: middles("model"),
+                                    plan: middles("plan"),
+                                };
+                            });
+                        for (const [index, name] of [
+                            [0, "model"],
+                            [1, "plan"],
+                        ] as const) {
+                            const expected = file.months.map(
+                                (month) => percentages(month, group)[index]!,
+                            );
+                            expect(plot[name]).toHaveLength(expected.length);
+                            for (const [place, value] of expected.entries()) {
+                                expect(plot[name][place]).toBeCloseTo(value, 3);
+                                expect(value).toBeLessThanOrEqual(plot.top);
+                            }
+                        }
+                    }
+                    const compared = plantsOf(file.total, "all");
+                    await expect(result).toContainText(
+                        language === "tr"
+                            ? `${file.plants_with_public_output} lisanslı güneş santralinin ${compared} tanesi`
+                            : `${compared} of the ${file.plants_with_public_output} licensed solar plants`,
+                    );
+                }
+            },
+            { PYRACAST_KGUP_ACCURACY: name },
+        );
+    });
+
+const ofModel = {
+    tr: "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı.",
+    en: "What would our current model have forecast had it been running that day? Calculated from the previous day's weather forecasts.",
+};
+const ofPlan = {
+    tr: "Santral için bildirilen ilk üretim programı. Sonradan güncellenebilir; güncellemeleri saymadık.",
+    en: "The first production plan filed for the plant. It can be updated later; we did not count the updates.",
+};
+const flagged = {
+    after_prices: {
+        tr: "KGÜP'ün son saatinden önceki son tahmin.",
+        en: "The last forecast before the KGÜP deadline.",
+    },
+    low_price_stops: {
+        tr: "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün KGÜP saatinden önce açıklanan kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor.",
+        en: "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices, published before the KGÜP deadline, fall to that level, it forecasts zero for those hours.",
+    },
+    learned_from_settled_output: {
+        tr: "Model, sonradan kesinleşen üretim kayıtlarıyla öğrendi.",
+        en: "The model learned from output records that were settled later.",
+    },
+    recorded_outages: {
+        tr: "Kayıtlı kesintiler hesaba katıldı.",
+        en: "Recorded outages were taken into account.",
+    },
+    unproven_arrival: {
+        tr: "Bazı hava tahminlerinin ne zaman ulaştığı doğrulanamadı.",
+        en: "We could not verify when some of the weather forecasts arrived.",
+    },
+};
+
+for (const holds of [true, false])
+    test(`what the figures are stands beside them in the same size, each fact ${holds}`, async ({
+        page,
+    }) => {
+        const folder = mkdtempSync(
+            path.join(os.tmpdir(), "pyracast-accuracy-"),
+        );
+        const name = path.join(folder, "facts.json");
+        writeFileSync(
+            name,
+            JSON.stringify({
+                ...readFile(fixture),
+                after_prices: holds,
+                low_price_stops: holds,
+                learned_from_settled_output: holds,
+                recorded_outages: holds,
+                weather_arrival_proven: !holds,
+            }),
+        );
+        await withLiveServer(
+            makeTempReleaseRoot(),
+            async (origin) => {
+                for (const language of languages) {
+                    await page.goto(origin + paths[language]);
+                    const main = page.locator("main");
+                    await expect(main.locator("p").first()).toHaveText(
+                        language === "tr"
+                            ? "Lisanslı güneş santrali işleten şirketler için"
+                            : "For companies operating licensed solar plants in Türkiye",
+                    );
+                    const result = page.locator(
+                        'section[aria-labelledby="accuracy-result"]',
+                    );
+                    await expect(result).toContainText(ofModel[language]);
+                    await expect(result).toContainText(ofPlan[language]);
+                    for (const text of Object.values(flagged))
+                        expect(
+                            (await result.textContent())!.includes(
+                                text[language],
+                            ),
+                        ).toBe(holds);
+                    await expect(result.locator("details")).toHaveCount(0);
+                    const sizes = await result
+                        .locator("dt, dd, th, td, th > *, td > *")
+                        .evaluateAll((elements) => [
+                            ...new Set(
+                                elements.map(
+                                    (element) =>
+                                        getComputedStyle(element).fontSize,
+                                ),
+                            ),
+                        ]);
+                    expect(sizes).toHaveLength(1);
+                    await expect(result.locator("tr[data-group]")).toHaveCount(
+                        6,
+                    );
+                    const links = main.locator("a");
+                    await expect(links).toHaveCount(1);
+                    await expect(links).toHaveAttribute(
+                        "href",
+                        language === "tr"
+                            ? "/tr/proof-request/"
+                            : "/proof-request/",
+                    );
+                }
+            },
+            { PYRACAST_KGUP_ACCURACY: name },
+        ).finally(() => rmSync(folder, { recursive: true }));
+    });
+
+test("the accuracy page works without scripts, by keyboard, on a phone, enlarged and on paper", async ({
+    browser,
+}) => {
+    await withLiveServer(
+        makeTempReleaseRoot(),
+        async (origin) => {
+            const context = await browser.newContext({
+                javaScriptEnabled: false,
+                viewport: { width: 390, height: 844 },
+            });
+            try {
+                const page = await context.newPage();
+                for (const language of languages) {
+                    await page.goto(origin + paths[language]);
+                    const panel = (group: Group) =>
+                        page.locator(
+                            `section[aria-labelledby="accuracy-monthly-${group}"]`,
+                        );
+                    const totals = page.locator("[data-measure] [data-group]");
+                    const only = async (group: Group) => {
+                        for (const name of groups)
+                            await expect(panel(name)).toBeVisible({
+                                visible: name === group,
+                            });
+                        await expect(totals).toHaveCount(6);
+                        for (const total of await totals.all())
+                            await expect(total).toBeVisible();
+                    };
+                    const choice = page.getByRole("group", {
+                        name: language === "tr" ? "Santraller" : "Plants",
+                    });
+                    await expect(
+                        choice.getByRole("radio", { name: "YEKDEM" }),
+                    ).toBeChecked();
+                    await only("yekdem");
+                    await choice.getByRole("radio", { name: "YEKDEM" }).focus();
+                    await page.keyboard.press("ArrowDown");
+                    await only("other");
+                    await page.keyboard.press("ArrowDown");
+                    await only("all");
+
+                    for (const [width, height] of [
+                        [1280, 900],
+                        [640, 450],
+                        [390, 844],
+                        [320, 640],
+                    ] as const) {
+                        await page.setViewportSize({ width, height });
+                        expect(
+                            await wideTo(page),
+                            `${language} ${width}`,
+                        ).toBeLessThanOrEqual(0);
+                    }
+                    await page.setViewportSize({ width: 390, height: 844 });
+
+                    await page.emulateMedia({ media: "print" });
+                    for (const name of groups) {
+                        await expect(panel(name)).toBeVisible();
+                        await expect(
+                            panel(name).getByRole("heading"),
+                        ).toBeVisible();
+                    }
+                    await expect(page.locator("main fieldset")).toBeHidden();
+                    await page.emulateMedia({ media: "screen" });
+                }
+            } finally {
+                await context.close();
+            }
+        },
+        open,
+    );
+});
+
+test("the accuracy page has no accessibility violation", async ({ page }) => {
+    await withLiveServer(
+        makeTempReleaseRoot(),
+        async (origin) => {
+            for (const language of languages) {
+                await page.goto(origin + paths[language]);
+                expect(await accessibilityViolations(page)).toEqual([]);
+            }
+        },
+        open,
+    );
+});
