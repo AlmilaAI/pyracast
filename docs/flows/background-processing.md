@@ -30,7 +30,8 @@ execute jobs. Shared job guarantees live in
    runs concurrently on two lanes — weather points (up to `WEATHER_POINTS` and account slots,
    newest/nearest-complete first, [earlier weather](weather-extensions.md) after ordinary) and
    one computation (`PRODUCTION_IMPORT` first, then past updates, [kept pasts](kept-past.md),
-   past estimates). Neither waits on market reads or meter projections.
+   past estimates). Neither waits on market reads or meter projections. A weather turn that
+   brought weather publishes the next one itself (`publish_next_weather`).
 4. **Forecast updates (`fairness.py`):** `update_forecast_forward` (serialized via
    `FORWARD_UPDATE_LOCK`) runs bands 0–1 (today/tomorrow, holding background computations);
    `update_forecast_background` runs band 2 (past/superseded).

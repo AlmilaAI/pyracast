@@ -51,6 +51,7 @@ from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import OpenMeteoError, open_client
 from pyracast.openmeteo.series import VARIABLES, HourWindow, Model, Point
+from pyracast.orchestration import background
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Values
@@ -649,6 +650,8 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
     broker = StubBroker()
     scenario = WeatherScenario(clock, admin, client, broker, register_actors(broker), monkeypatch)
     scenario.places(1)
+    # A turn's end publishes nothing by itself; a test sees what the dispatcher publishes.
+    monkeypatch.setattr(background, "publish_next_weather", lambda: 0)
     # A shorter turn ends within what a test asks for.
     monkeypatch.setattr(weather_history_delivery, "SLICE_CALLS", 20)
     for model in apps.get_app_config("hosted_weather").get_models():

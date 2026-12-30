@@ -24,14 +24,16 @@ from pyracast.method_forecasts.background_admission import (
     ready_forecast_updates,
 )
 from pyracast.method_forecasts.background_candidates import (
+    Candidate,
     has_background_candidates,
     ranked_background_candidates,
+    release_background_candidate,
     reserve_background_candidate,
     waiting_files,
 )
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forward_plant
 from pyracast.method_forecasts.retrospective_throttle import customer_work_held
-from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD
+from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD, WEATHER_FEED
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -169,6 +171,34 @@ def _fill(
     return published
 
 
+def _send_background(actor: Actor[[int], None], candidate: Candidate) -> None:
+    try:
+        actor.send(candidate.job_id)
+    except Exception:
+        release_background_candidate(candidate)
+        raise
+
+
+def publish_next_weather() -> int:
+    """Gives the place that a point's turn left to the next point at once; when the broker or the
+    database fails here, the dispatcher fills it."""
+    try:
+        if not broker_url():
+            return 0
+        broker = make_broker(
+            socket_timeout=WAKE_BROKER_SOCKET_SECONDS,
+            call_timeout=WAKE_BROKER_CALL_SECONDS,
+        )
+        try:
+            actor = WEATHER_FEED.make_actor(broker)
+            return _fill(Resource.WEATHER, {BackgroundKind.WEATHER: actor})
+        finally:
+            broker.close()
+    except Exception as error:
+        log_failure(logger, "next_weather_publish_failed", error)
+        return 0
+
+
 def _dispatch_unit(
     resource: Resource,
     actors: BackgroundActors,
@@ -190,8 +220,9 @@ def _dispatch_unit(
             try:
                 with transaction.atomic():
                     if reserve_background_candidate(candidate, moment, admission=admission):
-                        send = actors[candidate.kind].send
-                        transaction.on_commit(partial(send, candidate.job_id))
+                        transaction.on_commit(
+                            partial(_send_background, actors[candidate.kind], candidate)
+                        )
                         return True
                     transaction.set_rollback(True)
             except DatabaseError as error:

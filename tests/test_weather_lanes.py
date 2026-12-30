@@ -8,8 +8,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from django.conf import LazySettings
 from django.db import OperationalError, connection
 from django.db.models import QuerySet
+from dramatiq import Message
 from psycopg.errors import LockNotAvailable
 
 from pyracast.hosted_weather import capacity
@@ -35,6 +37,9 @@ from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY, RUNS_SIDE_BY_SIDE
 from pyracast.openmeteo.series import HourWindow, Model, Point
+from pyracast.orchestration import background
+from pyracast.orchestration.background import publish_next_weather
+from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.weather_loads import (
     AS_OF,
     DAY,
@@ -42,6 +47,7 @@ from tests.support.weather_loads import (
     MIDNIGHT_MODELS,
     SECOND,
     TODAY,
+    WEATHER_ACTOR,
     WeatherKey,
     WeatherScenario,
     charged,
@@ -397,3 +403,56 @@ def test_both_ways_of_a_turn_leave_the_same_rows(weather: WeatherScenario) -> No
     assert readers
     assert len(weather.requests) == 2 * asked > 10
     assert _brought(loads[0]) == _brought(loads[1])
+
+
+def test_the_next_point_starts_when_a_turn_that_brought_weather_ends(
+    weather: WeatherScenario, settings: LazySettings
+) -> None:
+    server = install_fake_rabbitmq(weather.monkeypatch)
+    weather.monkeypatch.setattr(background, "publish_next_weather", publish_next_weather)
+    settings.PYRACAST_RABBITMQ_URL = "amqp://guest:guest@127.0.0.1:5672/%2F"
+    first = TODAY - 3 * DAY
+    plants = [
+        plant_without_weather(weather, name=f"Point {at}", longitude=at, history_from=first)
+        for at in (35, 36)
+    ]
+    weather.reconcile()
+    weather.messages()
+    one, other = (weather.feeds(plant).get().pk for plant in plants)
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+
+    def sent() -> list[tuple[str, int]]:
+        bodies = server.queues.get("retrospective", [])
+        messages = [Message.decode(body) for body in bodies]
+        bodies.clear()
+        return [(message.actor_name, message.args[0]) for message in messages]
+
+    weather.deliver(one)
+    assert sent() == [(WEATHER_ACTOR, other)]
+    # A place that is taken gets no second message.
+    weather.deliver(one)
+    assert sent() == []
+
+    WeatherFeed.objects.filter(pk=other).update(dispatched_at=None)
+    weather.answer = lambda _: httpx.Response(503)
+    weather.deliver(other)
+    # Nothing came, so the dispatcher decides when somebody asks again.
+    assert sent() == []
+
+
+def test_a_point_whose_message_is_lost_keeps_no_place(
+    weather: WeatherScenario, settings: LazySettings
+) -> None:
+    load = new_load(weather, plant_without_weather(weather, history_from=TODAY - 3 * DAY))
+    weather.messages()
+    WeatherFeed.objects.update(dispatched_at=None)
+    settings.PYRACAST_RABBITMQ_URL = "amqp://guest:guest@127.0.0.1:5672/%2F"
+
+    def gone(*_: object, **__: object) -> object:
+        raise ConnectionError("gone")
+
+    install_fake_rabbitmq(weather.monkeypatch)
+    weather.monkeypatch.setattr("dramatiq.Actor.send", gone)
+    assert publish_next_weather() == 0
+    load.refresh_from_db()
+    assert load.dispatched_at is None

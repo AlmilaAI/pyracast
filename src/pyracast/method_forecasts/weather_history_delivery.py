@@ -82,6 +82,7 @@ from .weather_history_spending import (
     BackgroundAllowance,
     background_allowance,
 )
+from .weather_history_state import weather_place_freed
 from .weather_lanes import Answer, WeatherLanes
 
 logger = logging.getLogger(__name__)
@@ -322,6 +323,8 @@ def _finish_feed(
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
         transaction.set_rollback(True)
         return
+    if answered:
+        transaction.on_commit(partial(weather_place_freed.send, WeatherFeed))
     if lease.extension:
         _release_extension(feed)
         return
