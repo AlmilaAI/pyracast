@@ -167,7 +167,7 @@
 .cellLinks a {
     display: block;
     width: fit-content;
-    padding-bottom: 3px;
+    padding-bottom: var(--space-1);
 }
 .cellSmall {
     font-size: 0.78rem;
