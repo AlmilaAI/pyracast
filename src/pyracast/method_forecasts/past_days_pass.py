@@ -101,10 +101,14 @@ class _Turn:
         self._entered = self._looked = monotonic()
         self.deadline = self._entered + TIME_LIMIT.total_seconds()
 
+    def may_start(self) -> bool:
+        late = self._monotonic() - self._entered >= LAST_START.total_seconds()
+        return not (late or DRAINING.is_set())
+
     def goes_on(self, scope: UnitScope) -> bool:
-        now = self._monotonic()
-        if DRAINING.is_set() or now - self._entered >= LAST_START.total_seconds():
+        if not self.may_start():
             return False
+        now = self._monotonic()
         if now - self._looked < LOOK_FOR_OTHER_WORK.total_seconds():
             return True
         self._looked = now
@@ -142,6 +146,9 @@ def deliver_past_days(
                     scope, lease, result, monotonic=monotonic, wait=wait, deadline=turn.deadline
                 )
             last, scope = scope, reserved
+            if not turn.may_start():
+                # Storing the last day took a while; `finally` gives the reserved one back.
+                break
         if work is not None and _has_open_days(last):
             _interrupted.keep(last, work)
     finally:

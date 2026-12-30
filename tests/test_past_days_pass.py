@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from threading import Event
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
@@ -23,7 +24,11 @@ from pyracast.method_forecasts.past_days_pass import (
     deliver_past_days,
 )
 from pyracast.method_forecasts.retrospective import start_retrospective
-from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit, unit_scope
+from pyracast.method_forecasts.retrospective_runtime import (
+    deliver_retrospective_unit,
+    finish_unit,
+    unit_scope,
+)
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
@@ -209,6 +214,33 @@ def test_a_worker_told_to_stop_ends_after_the_day_in_hand(
 
     assert states(request) == [("done", "computed"), ("pending", ""), ("pending", "")]
     assert not request.units.filter(dispatched_at__isnull=False).exists()
+
+
+@pytest.mark.parametrize("reason", ["told to stop", "out of time"])
+def test_a_reserved_day_is_given_back_where_the_pass_must_end_while_a_day_is_stored(
+    monkeypatch: pytest.MonkeyPatch, asked: Asked, reason: str
+) -> None:
+    request = asked.days(3)
+    clock, draining = [0.0], Event()
+    reserved: list[int] = []
+    monkeypatch.setattr(past_days_pass, "DRAINING", draining)
+    fake_version(monkeypatch)
+
+    def slowly(*args: Any, **options: Any) -> None:
+        finish_unit(*args, **options)
+        reserved.append(request.units.filter(dispatched_at__isnull=False).count())
+        if reason == "told to stop":
+            draining.set()
+        else:
+            clock[0] += LAST_START.total_seconds()
+
+    monkeypatch.setattr(past_days_pass, "finish_unit", slowly)
+    deliver_past_days(newest(request), monotonic=lambda: clock[0])
+
+    assert reserved == [1]
+    assert states(request) == [("done", "computed"), ("pending", ""), ("pending", "")]
+    left = request.units.filter(status="pending")
+    assert set(left.values_list("attempts", "dispatched_at")) == {(0, None)}
 
 
 def test_a_next_day_held_by_somebody_else_does_not_keep_the_day_in_hand_waiting(
