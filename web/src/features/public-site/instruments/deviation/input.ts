@@ -84,17 +84,21 @@ function split(line: string, sep: string, row: number) {
     return cells;
 }
 
+function withoutLastBreaks(text: string) {
+    let end = text.length;
+    while (text[end - 1] === "\n") end--;
+    return text.slice(0, end);
+}
+
 export function textGrid(text: string): Grid {
     if (
         text.length > byteLimit ||
         new TextEncoder().encode(text).length > byteLimit
     )
         throw new InputError("size");
-    const lines = text
-        .replace(/^\uFEFF/, "")
-        .replace(/\r\n?/g, "\n")
-        .replace(/\n+$/, "")
-        .split("\n", rowLimit + 1);
+    const lines = withoutLastBreaks(
+        text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n"),
+    ).split("\n", rowLimit + 1);
     if (lines.length > rowLimit) throw new InputError("size");
     const sample =
         lines.find(
@@ -163,7 +167,7 @@ function headerLength(first: Cell[], width: number) {
     const normalize = (cell: Cell) =>
         String(cell ?? "")
             .trim()
-            .replace(/\s*\(MWh\)\s*$/i, "")
+            .replace(/\(MWh\)$/i, "")
             .trimEnd()
             .toLocaleLowerCase("tr");
     const candidates = Object.values(headerAliases).map((columns) =>

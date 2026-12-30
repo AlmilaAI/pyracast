@@ -287,6 +287,38 @@ test("positional and timestamp inputs retain their hour, accept short headers, T
     ).toBe("Eylül 2024 için fiyat yok.");
 });
 
+test("a hostile file is refused at once, not after minutes of matching", () => {
+    const long = 50_000;
+    for (const [text, reason] of [
+        ["1;1;1" + "\n".repeat(long) + "1;1;1", "size"],
+        [`Sale${" ".repeat(long)}x;KGÜP;Output\n1;1;1`, "header"],
+        [`Sale (MWh)${" ".repeat(long)}x;KGÜP;Output\n1;1;1`, "header"],
+    ] as const) {
+        const started = performance.now();
+        expect(() => parseGrid(textGrid(text), "2026-11")).toThrow(reason);
+        expect(performance.now() - started).toBeLessThan(1000);
+    }
+});
+
+test("a day's output is empty without a figure and zero when zero was measured", () => {
+    const { days } = calculate(
+        market("2026-11"),
+        assumedPlant,
+        new Map<number, Energy>([
+            [0, ["2", "2", null]],
+            [24, ["2", "2", "0"]],
+            [48, ["2", "2", "1.5"]],
+            [49, ["2", "2", "-0.5"]],
+        ]),
+    );
+    expect(days.slice(0, 4).map((day) => day.output?.toFixed())).toEqual([
+        undefined,
+        "0",
+        "1",
+        undefined,
+    ]);
+});
+
 test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and independent rounding", () => {
     function hour(
         day: string,

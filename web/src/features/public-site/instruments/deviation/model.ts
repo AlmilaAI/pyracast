@@ -156,8 +156,10 @@ function priceGaps(
     const refused = limits
         ? invalidPrices(
               {
-                  dayAheadPrice: Number(dayAheadPrice ?? NaN),
-                  systemMarginalPrice: Number(systemMarginalPrice ?? NaN),
+                  dayAheadPrice: Number(dayAheadPrice ?? Number.NaN),
+                  systemMarginalPrice: Number(
+                      systemMarginalPrice ?? Number.NaN,
+                  ),
               },
               limits,
               direction === "balanced",
@@ -329,9 +331,10 @@ export function calculate(
             summary: summarize(rows),
             made,
             // Null when no hour of the day has a figure; a measured zero is a sum.
-            output: measured.length
-                ? measured.reduce((sum, value) => sum.plus(value))
-                : null,
+            output: measured.reduce<Decimal | null>(
+                (sum, value) => sum?.plus(value) ?? value,
+                null,
+            ),
             missing,
             published,
         };
