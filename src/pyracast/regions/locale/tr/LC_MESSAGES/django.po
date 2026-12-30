@@ -2759,6 +2759,10 @@ msgstr "Başlangıç"
 msgid "From %(date)s: %(reason)s"
 msgstr "%(date)s tarihinden itibaren: %(reason)s"
 
+#, python-format
+msgid "From %(day)s error costs cannot be calculated."
+msgstr "%(day)s tarihinden itibaren hata maliyeti hesaplanamaz."
+
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"
 
@@ -7582,6 +7586,9 @@ msgstr ""
 
 msgid "This incident is already resolved."
 msgstr "Bu sorun zaten çözüldü."
+
+msgid "This is intended."
+msgstr "Bunu bilerek yapıyorum."
 
 msgid "This is one of our own addresses."
 msgstr "Bu adres bizim."

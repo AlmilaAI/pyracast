@@ -116,6 +116,10 @@
   {% else %}
   <form class="form" method="post">{% csrf_token %}
     <input type="hidden" name="ticket" value="{{ ticket }}">
+    {% if unpriced %}<div class="rate-alert">
+      <strong>{% blocktranslate with day=unpriced|date:"j F Y" %}From {{ day }} error costs cannot be calculated.{% endblocktranslate %}</strong>
+      <label class="rate-end"><input type="checkbox" name="unpriced" value="yes" required> {% translate "This is intended." %}</label>
+    </div>{% endif %}
     <label class="rate-end"><input type="checkbox" name="confirm" value="yes" required> {% translate "I checked the first day, source and rates." %}</label>
     <div class="rate-actions">
       <button type="submit" class="btn btn--primary">{% translate "Save" %}</button>
