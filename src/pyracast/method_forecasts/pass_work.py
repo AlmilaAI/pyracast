@@ -4,7 +4,7 @@ Every day of a request knows what was known when the request was made. Two reque
 
 from bisect import bisect_left
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from functools import cached_property
 from hashlib import sha256
@@ -20,7 +20,7 @@ from pyracast.forecast_method.weather_selection import RunSummary, hours_on
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.metering.models import EpiasSnapshot, MeterWithdrawal
 from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
-from pyracast.plants.measurements import MeterEvidence, MeterHourPolicy, PairedReadings
+from pyracast.plants.measurements import MeterHourPolicy, PairedReadings
 from pyracast.plants.models import PlantCapacity, ProductionObservation
 from pyracast.shared_correction.pass_base import PassBase
 from pyracast.update_clock import morning_reference
@@ -89,7 +89,7 @@ class _Meter:
         if any(row.starts_at < end and (row.ends_at or end) > end for row in self._plans):
             # The readings of its later hours say which part of a planned stop took place.
             return None
-        rows, dropped, evidence = self.read
+        rows, _, evidence = self.read
         if evidence.snapshot_ids and not any(
             day <= last_day and published for day, published in self._snapshots.values()
         ):
@@ -98,26 +98,29 @@ class _Meter:
         def on_time(numbers: set[int]) -> set[int]:
             return {pk for pk in numbers if self._snapshots[pk][0] <= last_day}
 
+        dropped = [start for start in evidence.dropped if start < end]
         return (
             rows[: bisect_left(rows, end, key=lambda row: row.starts_at)],
-            dropped,
-            MeterEvidence(
+            len(dropped),
+            replace(
+                evidence,
                 unpublished_ids=on_time(evidence.unpublished_ids),
                 snapshot_ids=on_time(evidence.snapshot_ids),
                 outage_hours={hour for hour in evidence.outage_hours if hour < end},
+                dropped=dropped,
                 paired=_paired_until(evidence.paired, end, last_day),
             ),
         )
 
     @cached_property
     def _is_cut_at_any_midnight(self) -> bool:
-        _, dropped, evidence = self.read
+        _, _, evidence = self.read
         plain = (
             self.asked.snapshot_ids is None
             and self.asked.policy == MEASUREMENT_POLICY
             and self.asked.meter_policy == MeterHourPolicy.COMPLETE_HOURS
         )
-        if not plain or dropped or evidence.withdrawal_ids:
+        if not plain or evidence.withdrawal_ids:
             return False
         entered = ProductionObservation.objects.filter(plant_id=self.plant_id)
         within_an_hour = entered.filter(ends_at__lte=TruncHour("starts_at") + _HOUR)

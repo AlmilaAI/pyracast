@@ -149,6 +149,11 @@ def quarters_entered(held: Held) -> None:
         held.enter(morning(PASS[3]) + 10 * HOUR + quarter * HOUR / 4, 3, HOUR / 4)
 
 
+def hour_without_two_quarters(held: Held) -> None:
+    for quarter in range(6):
+        held.enter(morning(PASS[3]) + 10 * HOUR + quarter * HOUR / 4, 3, HOUR / 4)
+
+
 def reading_over_midnight(held: Held) -> None:
     held.enter(morning(PASS[3]) - HOUR / 2, 5)
 
@@ -168,6 +173,7 @@ def damaged_day(held: Held) -> None:
         stop_in_the_pass,
         stop_across_midnights,
         quarters_entered,
+        hour_without_two_quarters,
         reading_over_midnight,
         later_reading_of_one_day,
         damaged_day,
