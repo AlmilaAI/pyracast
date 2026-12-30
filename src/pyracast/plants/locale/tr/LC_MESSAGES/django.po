@@ -752,6 +752,9 @@ msgstr "Üretim yok"
 msgid "No-forecast hours"
 msgstr "Tahmini olmayan saatler"
 
+msgid "No-forecast imbalance"
+msgstr "Tahminsiz saatlerin dengesizliği"
+
 msgid "No-forecast plan KÜPST (TL)"
 msgstr "Tahminsiz plan KÜPST (TL)"
 
@@ -1378,6 +1381,3 @@ msgstr "firmanız"
 
 msgid "your counterparty"
 msgstr "karşı taraf"
-
-msgid "No-forecast imbalance"
-msgstr "Tahminsiz saatlerin dengesizliği"

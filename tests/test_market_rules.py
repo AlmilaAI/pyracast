@@ -642,11 +642,11 @@ def test_split_limits_step_at_the_day_ahead_limit_only(monkeypatch: pytest.Monke
         # A provisional plain formula is open as a whole.
         assert imbalance_open(Decimal(-1), hour, plain)
     for high in ["5999.999999", "6000.000001", "6100", "6500", "7499.999999"]:
-        price = Decimal(high)
-        hour = HourPrices(price, min(price, Decimal(6000)), Direction.SHORT)
+        ptf = Decimal(high)
+        hour = HourPrices(ptf, min(ptf, Decimal(6000)), Direction.SHORT)
         for rule in (plain, stepped):
-            assert shortage_price(hour, rule) == price * Decimal("1.06")
-            assert imbalance_cost(Decimal(7), Decimal(8), hour, rule) == price * Decimal("0.06")
+            assert shortage_price(hour, rule) == ptf * Decimal("1.06")
+            assert imbalance_cost(Decimal(7), Decimal(8), hour, rule) == ptf * Decimal("0.06")
     for direction in Direction:
         hour = HourPrices(Decimal(7000), Decimal(7000), direction)
         assert imbalance_cost(Decimal(7), Decimal(8), hour, terms[direction]) == (
