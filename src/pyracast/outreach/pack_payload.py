@@ -5,8 +5,8 @@ from typing import Any, TypedDict
 
 from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_LABELS,
-    CUTOFF_CAVEAT,
     ERROR_COST_CAVEAT,
+    FORECAST_NOTE,
     FORECAST_ORIGIN_LABELS,
     METER_STATUS_LABELS,
     NON_BINDING_PRICE_NOTE,
@@ -115,8 +115,6 @@ def _provenance_dict(prov: ProvenanceSummary) -> dict[str, Any]:
         "live_late_days": prov.live_late_days,
         "recalculated_days": prov.recalculated_days,
         "missing_forecast_days": prov.missing_forecast_days,
-        "cutoff_local": prov.cutoff_local,
-        "kgup_deadline_local": prov.kgup_deadline_local,
         "forecast_origin_labels": {k.value: v for k, v in FORECAST_ORIGIN_LABELS.items()},
     }
 
@@ -227,7 +225,7 @@ def evidence_pack_payload(pack: EvidencePack) -> dict[str, Any]:
         "costs": _costs_dict(pack.costs),
         "review": {
             **settlement_calendar_dict(pack.settlement),
-            "cutoff_caveat": CUTOFF_CAVEAT,
+            "cutoff_caveat": FORECAST_NOTE,
             "meter_caveat": PROVISIONAL_VS_SETTLED_NOTE,
         },
         "refusals": [],
@@ -300,7 +298,7 @@ def trial_pack_payload(pack: TrialPack) -> dict[str, Any]:
             **settlement_calendar_dict(pack.settlement),
             "is_review_day_reached": pack.is_review_day_reached,
             "protocol_note": settlement_review_sentence(pack.settlement.review_on),
-            "cutoff_caveat": CUTOFF_CAVEAT,
+            "cutoff_caveat": FORECAST_NOTE,
         },
         "refusals": [],
     }

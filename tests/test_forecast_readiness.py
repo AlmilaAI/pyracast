@@ -747,7 +747,7 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
     )
     assert [reason.code for reason in reasons] == ["gathering_history"]
     assert console_reason_texts(reasons[0]) == (
-        "A forecast is made the morning after 7 days of production are in.",
+        "Forecasting starts once 7 days of output are available.",
     )
 
 

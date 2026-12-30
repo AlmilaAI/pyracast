@@ -119,7 +119,7 @@ def test_the_store_carries_the_morning_when_the_paid_key_is_refused(morning: Mor
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_settings")).content.decode()
     assert "The last weather came from the public store on 3 Dec 2026, 08:40." in page
-    assert "with that morning's weather: 1 of 1 plants</p>" in page
+    assert "with fresh weather: 1 of 1 plants</p>" in page
 
 
 def test_waiting_points_share_a_read_but_settle_their_own_receipts(morning: Morning) -> None:

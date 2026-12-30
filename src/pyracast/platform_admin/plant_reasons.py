@@ -219,7 +219,7 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
             ForecastWaitCode.IN_REVIEW: _("Waiting for approval."),
             ForecastWaitCode.WAITING_FOR_WEATHER_DATA: _("Waiting for weather data."),
             ForecastWaitCode.GATHERING_HISTORY: _(
-                "A forecast is made the morning after %(days)s days of production are in."
+                "Forecasting starts once %(days)s days of output are available."
             )
             % {"days": MIN_METER_DAYS},
         }[reason.code],

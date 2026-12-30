@@ -350,8 +350,8 @@ def _plant_sheet(data: PlantExportData, zone: ZoneInfo) -> FactsSheet:
             _("Forecast"),
             text(
                 _(
-                    "Past days show the morning-before forecast; "
-                    "today and later show the latest forecast."
+                    "Past days show the day-ahead forecast. "
+                    "Today and later show the current forecast."
                 )
             ),
         )
