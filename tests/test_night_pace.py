@@ -75,6 +75,7 @@ from tests.support.market_prices import (
     direction_rows,
     marginal_price_rows,
     price_rows,
+    seed_balancing_history,
 )
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connected
@@ -1157,6 +1158,7 @@ def test_price_and_batch_edge_cases_never_spin_or_cross_morning_protection(
     from pyracast.method_forecasts.background_admission import CycleAdmission
     from pyracast.plants.models import PlantConfiguration
 
+    seed_balancing_history(YESTERDAY - DAY)
     # deliver_meter_period is a no-op without a meter store.
     monkeypatch.setattr(period_store, "store", None)
     acquisition.deliver_meter_period(1, now=MIDNIGHT)
@@ -1179,6 +1181,7 @@ def test_price_and_batch_edge_cases_never_spin_or_cross_morning_protection(
 
     # Missing today day-ahead after 20:00 gets a future deadline (not past 20:00).
     at_2030 = _ist(NIGHT_DAY, "20:30")
+    _install_clock(monkeypatch, _SimClock(at_2030))
     watch_market_prices(at_2030)
     da_feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)

@@ -1,39 +1,28 @@
 # EPİAŞ meter and plan data
 
-Collecting Turkish market directories, real-time generation, settlement (UEVM), official
-production plans (KGÜP) and day-ahead/balancing prices from EPİAŞ.
-
 ## Where
 
-- `src/pyracast/epias.py` — HTTP client, `RateLimit-*` allowance (`LIVE_CALLS`, `LIVE_SHARE`)
-  and sign-in backoff.
-- `src/pyracast/metering/` — `market_admission.py`, `market_priority.py`, `market_calendar.py`
-  (pauses, priority, windows); `meter_periods.py`, `code_runs.py`, `plausibility.py`;
-  `jobs.py`, `official_schedule_publication.py`, `official_schedule_knowledge.py`,
-  `market_prices.py`.
+- `src/pyracast/epias.py` handles HTTP, allowance and sign-in backoff.
+- `src/pyracast/metering/` contains admission, scheduling, storage and publication.
 
 ## How it works
 
-1. **Connecting:** plants sharing an EIC keep separate connections, approval, consent and
-   history. Shared directory snapshots confirm matches; activation requires approval and fresh
-   evidence checked under both edition locks
-   ([plant-onboarding-and-approval.md](plant-onboarding-and-approval.md),
-   [plant-trash-and-restore.md](plant-trash-and-restore.md)).
-2. **Shared account:** one account serializes calls. `epias.py` parses `RateLimit-*` headers;
-   below `max(1, min(LIVE_CALLS, limit // LIVE_SHARE))` remaining, `pause_scheduled` pauses
-   scheduled history/background calls to keep console/live headroom. Refusals or outages pause
-   all (`refusal_pause`); sign-in refusals back off exponentially. `market_priority.py` orders
+1. **Connections.** Plants sharing an EIC retain separate connections, approval, consent and
+   history. Activation requires approval and fresh evidence under both edition locks
+   ([onboarding](plant-onboarding-and-approval.md), [restore](plant-trash-and-restore.md)).
+2. **Shared account.** Calls serialize. Below `max(1, min(LIVE_CALLS, limit // LIVE_SHARE))`
+   remaining (`RateLimit-*`), `pause_scheduled` reserves console/live headroom. Refusals and
+   outages pause all (`refusal_pause`). Sign-in backoff doubles. `market_priority.py` orders
    plans/yesterday, nightly checks, rechecks, then history, yielding to forecasts and console.
-3. **Meters:** each `(provider, EIC, product, ID, scope, zone, contract)` shares one durable
-   feed outliving plants. Istanbul time governs labels and nightly collection
-   (`market_calendar.py`, [IRRADIANCE.md](../IRRADIANCE.md)). `meter_periods.py` breaks on
-   local gaps or changed EIC/real-time/settlement IDs; `code_runs.py` breaks only on local
-   gaps or EIC changes (preserving entries across renumbering).
-4. **Plans and prices:** complete unit-days commit independently; `ScheduleKnowledge.available_at`
-   and `official_schedule_knowledge.py` (`sequence`) govern private visibility. `market_prices.py`
-   collects published day-ahead (`interim-mcp` never read) and paired SMF/direction outside
-   protected morning windows. Monthly re-reads start the calendar day after the final
-   notification due date (`settlement_calendar.py`, [DUY 132/A](../MARKET.md)).
+3. **Meters.** Each (provider, EIC, product, ID, scope, zone, contract) shares a feed outliving
+   plants. Istanbul governs labels and nightly collection ([IRRADIANCE.md](../IRRADIANCE.md)).
+   `meter_periods.py` splits at gaps or changed EIC/real-time/settlement IDs. `code_runs.py`
+   splits only at gaps or EIC changes, preserving entries across renumbering.
+4. **Plans and prices.** Complete unit-days commit independently. `ScheduleKnowledge.available_at`
+   and `official_schedule_knowledge.py` (sequence) govern private visibility. Outside protected
+   mornings `market_prices.py` collects published day-ahead prices (never `interim-mcp`) and
+   whole SMF/direction pairs. Monthly rechecks start the day after final notification falls
+   due (`settlement_calendar.py`, [DUY 132/A](../MARKET.md)). First reads count unless reviews are pending.
 
 ## Must hold
 
@@ -60,10 +49,19 @@ production plans (KGÜP) and day-ahead/balancing prices from EPİAŞ.
 ## Check
 
 `check_market_responses` (optional `--stored-before DAY`) and `check_settlement_corrections`
-run read-only checks yielding to due work.
+run read-only, yielding to due work.
 
-`report_market_coverage [--from-month YYYY-MM] [--to-month YYYY-MM] [--json]` reads stored
-market rows only. It defaults to January 2025 through the current Istanbul month. Each series
-uses its latest publication per hour. Complete hours require all three series. A correction
-counts once per hour across series. Expected hours cover the full month. Only finished days
-with fewer than 24 complete hours appear in `missing_days`.
+After live reads, settlement and recent repairs, `balancing_history.py` scans backward
+(≤31 days, ≤744 hours) to 1 January 2025 or an earlier plan on a connected plant’s
+unrevoked mapping. Unsuccessful reviews and incomplete repairs retry hourly without blocking history.
+
+Alarms start at the earliest of the contiguous tail, first eligible live pair at creation
+or previous month at initialization. It stays fixed. Coverage and `market_history_range`
+show earlier omissions. Confirm only the first wholly unpaired window next day.
+Provider error bodies defer history until then. Changed formats or permanent HTTP 400/422
+stop history alone. After verifying a fix, clear only
+`smf:<id>:blocked` to resume.
+
+`report_market_coverage [--from-month YYYY-MM] [--to-month YYYY-MM] [--json]` defaults to January
+2025 through this Istanbul month. It counts corrections once per hour, expects full months
+and lists finished days below 24 matches (`missing_days`).

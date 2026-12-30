@@ -12,6 +12,7 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE, kgup_day_bounds
 from pyracast.metering import period_store
+from pyracast.metering.balancing_history import BalancingHistory
 from pyracast.metering.collection_models import Coverage
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_calendar import (
@@ -25,6 +26,7 @@ from pyracast.metering.market_calendar import (
     prior_day,
     recent_balancing_start,
 )
+from pyracast.metering.market_coverage import FIRST_MONTH
 from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -365,7 +367,7 @@ def first_price_day(series: str, newest: date) -> date:
             mapping__plant_id__in=connected_plants().values("plant_id"),
             mapping__revoked_at__isnull=True,
         ).aggregate(day=Min("target_date"))["day"]
-        return max(min(plan_start or newest, yesterday), BALANCING_OPENED)
+        return max(min(FIRST_MONTH, plan_start or newest, yesterday), BALANCING_OPENED)
     production_start = connected_plants().aggregate(
         day=Min("plant__current_configuration__production_start")
     )["day"]
@@ -394,15 +396,10 @@ def _missing_earlier_day_ahead(newest: date) -> bool:
 def _price_candidate(feed: MarketPriceFeed, now: datetime) -> Candidate | None:
     if feed.series == PriceSeries.SYSTEM_MARGINAL:
         newest = newest_balancing_day(now)
-        recent_first = max(first_price_day(feed.series, newest), recent_balancing_start(now))
-        expected = (newest - recent_first).days + 1
-        day_starts = [
-            kgup_day_bounds(recent_first + timedelta(days=offset))[0] for offset in range(expected)
-        ]
-        held = MarketPrice.objects.filter(
-            series=feed.series, publication=1, starts_at__in=day_starts
-        ).count()
-        if held < expected:
+        history = BalancingHistory.load(feed.pk)
+        start = history.operational_start() or first_price_day(feed.series, newest)
+        recent_first = max(start, recent_balancing_start(now))
+        if history.recent_gap(recent_first, newest, now) is not None:
             return Candidate(PRICE, feed.pk, HISTORY, feed.available_at, served_at=feed.answered_at)
         return Candidate(PRICE, feed.pk, 5, feed.available_at, served_at=feed.answered_at)
     newest = published_price_day(feed.series, now)
