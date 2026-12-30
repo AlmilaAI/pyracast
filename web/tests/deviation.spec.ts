@@ -433,10 +433,7 @@ test("template workbook round-trips in both languages", async () => {
                 : ["Hour", "Sale (MWh)", "KGÜP (MWh)", "Output (MWh)"],
         );
         rows[1] = [rows[1]![0]!, 2, 2, 1];
-        const parsed = parseGrid(rows as never, "2026-10", [
-            "2026-11",
-            "2026-10",
-        ]);
+        const parsed = parseGrid(rows, "2026-10", ["2026-11", "2026-10"]);
         expect(parsed.month).toBe("2026-11");
         expect(parsed.readCount).toBe(1);
         expect(parsed.values.get(0)).toEqual(["2", "2", "1"]);

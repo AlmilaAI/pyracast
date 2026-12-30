@@ -98,7 +98,7 @@ export function dayName(
     return `${dayIndex + 1} ${label}`;
 }
 
-export function fullDayDate(isoDay: string, language: Language) {
+function fullDayDate(isoDay: string, language: Language) {
     const idx = Number(isoDay.slice(5, 7)) - 1;
     return `${Number(isoDay.slice(8, 10))} ${months[language][idx]} ${isoDay.slice(0, 4)}`;
 }

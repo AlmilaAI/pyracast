@@ -11,7 +11,7 @@ export const deviationLanguages = {
     en: siteOrigin + deviationPath.en,
     "x-default": siteOrigin + deviationPath.en,
 };
-export const deviationTitle = {
+const deviationTitle = {
     tr: "Aylık dengesizlik ve KÜPST hesaplama",
     en: "Monthly imbalance and KÜPST calculator",
 };
