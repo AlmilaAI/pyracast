@@ -10,6 +10,7 @@ updated: "2026-12-31"
 checked: "2026-12-31"
 sources:
   - unlicensedAfterTenYearsDecree
+  - unlicensed2026SaleDecision
   - unlicensed2027SaleDecision
   - unlicensedAfterTenYearsDistributionDecision
   - tariffsApril2026Decision
@@ -128,6 +129,7 @@ EPDK 2026'da olduğu gibi 2027'de de fazlanın tamamını satmanıza izin verdi.
 {% source rule="unlicensed.distributionExportLu2" /%}
 {% source doc="epiasYekdemDecember2026" article="Aralık 2026 fiyat tablosu" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1–3" /%}
+{% source doc="unlicensed2026SaleDecision" article="14671 sayılı karar" /%}
 {% source doc="unlicensed2027SaleDecision" article="15199 sayılı karar" /%}
 {% source doc="unlicensedAfterTenYearsDistributionDecision" article="14681 sayılı karar" /%}
 {% source doc="unlicensedRegulation" article="madde 24/1, 28/9, ek madde 3/2 ve ek madde 4" /%}
