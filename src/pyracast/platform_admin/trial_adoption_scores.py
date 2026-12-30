@@ -69,7 +69,7 @@ class AdoptionDayInput:
     capacity_is_dc_fallback: bool
     total_daylight_hours: int
     hours: tuple[AdoptionHour, ...]
-    exact_morning_match: bool = False
+    exact_kgup_forecast_match: bool = False
     exact_other_prefiling_match: bool = False
     excluded_reason: str | None = None
 
@@ -118,7 +118,7 @@ class WindowAdoption:
     informative_tight_band_percent: float | None
     meter_hours: MeterHoursSummary
     trend: ConvergenceTrend | None
-    exact_morning_match_days: int
+    exact_kgup_forecast_match_days: int
     exact_other_prefiling_match_days: int
     near_copy_days: int
     possible_contamination: bool
@@ -140,7 +140,7 @@ class WindowAdoption:
             "informative_tight_band_percent": self.informative_tight_band_percent,
             "meter_hours": self.meter_hours.as_dict(),
             "trend": None if self.trend is None else self.trend.as_dict(),
-            "exact_morning_match_days": self.exact_morning_match_days,
+            "exact_kgup_forecast_match_days": self.exact_kgup_forecast_match_days,
             "exact_other_prefiling_match_days": self.exact_other_prefiling_match_days,
             "near_copy_days": self.near_copy_days,
             "possible_contamination": self.possible_contamination,
@@ -163,7 +163,7 @@ class _EvaluatedDay:
     settlement_hours: int
     provisional_hours: int
     unmetered_hours: int
-    exact_morning_match: bool
+    exact_kgup_forecast_match: bool
     exact_other_prefiling_match: bool
     near_copy: bool
     capacity_is_dc_fallback: bool
@@ -254,8 +254,8 @@ def _evaluate_day(item: AdoptionDayInput) -> _EvaluatedDay | str:
         settlement_hours=settlement_hours,
         provisional_hours=provisional_hours,
         unmetered_hours=unmetered_hours,
-        exact_morning_match=item.exact_morning_match,
-        exact_other_prefiling_match=not item.exact_morning_match
+        exact_kgup_forecast_match=item.exact_kgup_forecast_match,
+        exact_other_prefiling_match=not item.exact_kgup_forecast_match
         and item.exact_other_prefiling_match,
         near_copy=near_copy,
         capacity_is_dc_fallback=item.capacity_is_dc_fallback,
@@ -305,7 +305,7 @@ def score_window(
     eligible_days = len(evaluated)
     paired_hours = sum(day.paired_hours for day in evaluated)
     informative_hours = sum(day.informative_hours for day in evaluated)
-    exact_morning_days = sum(1 for day in evaluated if day.exact_morning_match)
+    exact_kgup_forecast_days = sum(1 for day in evaluated if day.exact_kgup_forecast_match)
     exact_other_days = sum(1 for day in evaluated if day.exact_other_prefiling_match)
     near_copy_days = sum(1 for day in evaluated if day.near_copy)
     capacity_fallback_days = sum(1 for day in evaluated if day.capacity_is_dc_fallback)
@@ -352,7 +352,7 @@ def score_window(
             ),
         )
 
-    exact_match_days = exact_morning_days + exact_other_days
+    exact_match_days = exact_kgup_forecast_days + exact_other_days
     contaminated = exact_match_days >= 2 or (
         near_copy_days >= 3 and near_copy_days * 2 >= eligible_days
     )
@@ -404,7 +404,7 @@ def score_window(
         ),
         meter_hours=meter_hours,
         trend=trend,
-        exact_morning_match_days=exact_morning_days,
+        exact_kgup_forecast_match_days=exact_kgup_forecast_days,
         exact_other_prefiling_match_days=exact_other_days,
         near_copy_days=near_copy_days,
         possible_contamination=possible_contamination,

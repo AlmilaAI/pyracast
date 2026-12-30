@@ -965,15 +965,23 @@ class LiveIssue:
     versions: tuple[MethodIssueVersion, ...]
 
 
+def live_issue_rounds(
+    plant_id: int, first: date, last: date, *, known_by: datetime
+) -> QuerySet[MethodIssue]:
+    return (
+        _eligible_issues(plant_id, known_by)
+        .filter(issue_at_current_location(), target_date__range=(first, last))
+        .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
+    )
+
+
 def live_issues_with_versions(
     plant_id: int, first: date, last: date, *, known_by: datetime
 ) -> tuple[LiveIssue, ...]:
     issues = list(
-        _eligible_issues(plant_id, known_by)
-        .filter(issue_at_current_location(), target_date__range=(first, last))
+        live_issue_rounds(plant_id, first, last, known_by=known_by)
         .annotate(is_morning=of_the_morning())
         .only(*_COMPARISON_FIGURE_FIELDS)
-        .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
     )
     versions = _version_rows(plant_id, [issue.pk for issue in issues], known_by, whole=True)
     return tuple(

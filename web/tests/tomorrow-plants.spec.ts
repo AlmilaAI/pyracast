@@ -209,7 +209,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
         "Tomorrow 3.50 MWh · 09:20 · Updating",
     );
     await expect(line(page, "Ada")).toHaveText(
-        "No forecast for tomorrow. A forecast is made the morning after 7 days of production are in.",
+        "No forecast for tomorrow. Forecasting starts once 7 days of output are available.",
     );
     await expect(line(page, "Bağ")).toHaveText("Tomorrow 370 kWh · 09:15");
 
