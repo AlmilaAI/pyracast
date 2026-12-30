@@ -212,14 +212,20 @@ export function PlantList({
                             )}
                             {item?.previous &&
                                 read?.data?.freshness !== "stale" && (
-                                    <span className="plant-row-marks">
-                                        {t("tomorrowPrevious")}
-                                    </span>
+                                    <>
+                                        {" "}
+                                        <span className="plant-row-marks">
+                                            {t("tomorrowPrevious")}
+                                        </span>
+                                    </>
                                 )}
                             {item?.kind === "none" && !read && (
-                                <span className="plant-row-marks">
-                                    {t("tomorrowNone")}
-                                </span>
+                                <>
+                                    {" "}
+                                    <span className="plant-row-marks">
+                                        {t("tomorrowNone")}
+                                    </span>
+                                </>
                             )}
                             {marks.length > 0 && (
                                 <>

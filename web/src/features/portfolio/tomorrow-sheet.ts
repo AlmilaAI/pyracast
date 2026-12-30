@@ -23,7 +23,9 @@ export function tomorrowSheet(
         ({ kind }) => kind === "total" || kind === "incomplete",
     );
     const zones = new Set(contributors.map((item) => item.timezone));
-    const dates = [...new Set(contributors.map((item) => item.date))].sort();
+    const dates = [...new Set(contributors.map((item) => item.date))].sort(
+        (a, b) => a.localeCompare(b, locale),
+    );
     const timezone = zones.size === 1 ? contributors[0]!.timezone : "UTC";
 
     const byName = new Intl.Collator(locale, { numeric: true });
