@@ -1,25 +1,26 @@
 """How a version makes a day, as an issue records it: an update or a replay follows the record."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
-from pyracast.forecast_method.contract import FixedMount, PlantFacts, SingleAxisMount
-from pyracast.forecast_method.open_blend import in_force_on
+from pyracast.forecast_method.contract import DatedLayout, FixedMount, SingleAxisMount
+from pyracast.plants.capacity import Row, covering
+from pyracast.plants.models import MountKind
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, Fit, WithheldError
 from pyracast.shared_correction.old_readings import OldReadings
 
 DUAL_AXIS = "dual_axis"
 
 
-def shared_fit_applies(plant: PlantFacts, day: date) -> bool:
-    layouts = plant.layouts_by_date
-    index = in_force_on([entry.first_day for entry in layouts], day)
-    if index < 0:
-        raise ValueError("Missing layout on target day")
+def shared_fit_applies(layouts: Sequence[DatedLayout | Row], day: date) -> bool:
+    layout = covering(layouts, day)
     return all(
-        isinstance(array.mount, FixedMount | SingleAxisMount) for array in layouts[index].arrays
+        array.mount in (MountKind.FIXED, MountKind.SINGLE_AXIS)
+        if isinstance(array.mount, str)
+        else isinstance(array.mount, FixedMount | SingleAxisMount)
+        for array in layout.arrays
     )
 
 

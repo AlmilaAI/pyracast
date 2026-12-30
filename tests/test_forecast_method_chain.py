@@ -10,6 +10,7 @@ import numpy.typing as npt
 import pytest
 
 from pyracast.forecast_method import sun
+from pyracast.forecast_method.contract import DualAxisMount
 from tests.support.open_blend import base_output, fixed_weather_inputs, one_layout, with_layouts
 
 if TYPE_CHECKING:
@@ -655,7 +656,6 @@ def test_two_identical_halves_issue_the_days_of_one_whole_array() -> None:
 
 
 def test_dual_axis_points_through_the_stroke_and_parks_at_the_horizon() -> None:
-    from pyracast.forecast_method.contract import DualAxisMount
     from pyracast.forecast_method.irradiance import mount_plane
 
     eps = 1e-7
@@ -670,7 +670,7 @@ def test_dual_axis_points_through_the_stroke_and_parks_at_the_horizon() -> None:
 
 
 def test_dual_axis_keeps_wind_missingness_and_polar_daylight_distinct() -> None:
-    from pyracast.forecast_method.contract import DualAxisMount, HourlyWeather, Site
+    from pyracast.forecast_method.contract import HourlyWeather, Site
 
     starts = np.array(["2025-06-21T00", "2025-06-21T12", "2025-12-21T12"], dtype="datetime64[s]")
     climate = HourlyWeather(
@@ -694,8 +694,6 @@ def test_dual_axis_keeps_wind_missingness_and_polar_daylight_distinct() -> None:
 
 
 def test_dual_axis_base_learns_from_eligible_readings_only() -> None:
-    from pyracast.forecast_method.contract import DualAxisMount
-
     inputs = _year_of_history(100, replace(_live_tracker(), mount=DualAxisMount()))
     expected = base_output(inputs).days[0]
     assert expected.status == "issued"
@@ -708,12 +706,11 @@ def test_dual_axis_base_learns_from_eligible_readings_only() -> None:
         replace(hour, start=hour.start + timedelta(days=1), energy_mwh=0.0)
         for hour in inputs.meter[-24:]
     )
-    assert base_output(replace(inputs, meter=inputs.meter + late)).days[0].hours == expected.hours
+    with pytest.raises(ValueError, match="Meter hour ends after the slot"):
+        base_output(replace(inputs, meter=inputs.meter + late))
 
 
 def test_dual_axis_and_fixed_shares_combine_before_the_cap() -> None:
-    from pyracast.forecast_method.contract import DualAxisMount
-
     east = replace(_fixed(35, 90), dc_share=0.6)
     dual = replace(_live_tracker(), mount=DualAxisMount(), dc_share=0.4)
     inputs = _year_of_history(40, east, dual)

@@ -636,7 +636,7 @@ def _by_version(
     the weather centres can no longer be read, or only a later release knows it, those served after
     it answer: a stale day would hide the outage."""
     left = tuple(day for day in days if day in prepared.target_days)
-    eligible = tuple(day for day in left if shared_fit_applies(prepared.plant, day))
+    eligible = tuple(day for day in left if shared_fit_applies(prepared.plant.layouts_by_date, day))
     answers = _with_fits(version, eligible, prepared) if eligible else {}
     for target in left:
         if target not in eligible:
@@ -737,7 +737,7 @@ def _centre_runs_match(row: MethodIssue, prepared: PreparedCall) -> bool:
     """How a version unknown here records the runs is unknown too: the one that answers for it
     reads those that had come by then. Where they cannot be read the base answers without."""
     if row.version not in CENTRE_VERSIONS or not shared_fit_applies(
-        prepared.plant, row.target_date
+        prepared.plant.layouts_by_date, row.target_date
     ):
         return True
     try:

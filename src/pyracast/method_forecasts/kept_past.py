@@ -667,7 +667,9 @@ class Trial:
         cutoff: datetime,
     ) -> tuple[DayCalculations, dict[date, Candidate]]:
         work = DayCalculations()
-        asked = tuple(day for day in asked if shared_fit_applies(prepared.plant, day))
+        asked = tuple(
+            day for day in asked if shared_fit_applies(prepared.plant.layouts_by_date, day)
+        )
         if not asked:
             return work, {}
         known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))

@@ -23,6 +23,7 @@ from pyracast.api.serializers import (
 )
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
+from pyracast.forecast_method.contract import DUAL_AXIS_MAX_TILT
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
@@ -597,14 +598,10 @@ class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
 def serialize_registration_preview(
     built: BuiltRegistration, *, timezone_name: str
 ) -> dict[str, Any]:
-    dual_axis_max_tilt = None
-    if any(array.mount == MountKind.DUAL_AXIS for array in built.arrays):
-        from pyracast.forecast_method.contract import DUAL_AXIS_MAX_TILT
-
-        dual_axis_max_tilt = DUAL_AXIS_MAX_TILT
+    dual_axis = any(array.mount == MountKind.DUAL_AXIS for array in built.arrays)
     payload = {
         "timezone": timezone_name,
-        "dual_axis_max_tilt": dual_axis_max_tilt,
+        "dual_axis_max_tilt": DUAL_AXIS_MAX_TILT if dual_axis else None,
         "measurement_basis": built.measurement_basis,
         "measurement_basis_source": built.measurement_basis_source,
         "directions": [

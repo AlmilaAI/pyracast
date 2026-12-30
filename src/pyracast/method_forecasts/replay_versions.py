@@ -12,7 +12,7 @@ from .issue import at_the_age_of_the_readings, compute
 
 def replay_forecast(version: str, prepared: Prepared, day: date) -> ComputedDay:
     """As the issue recorded it; beside another version's issue, as a past day is computed."""
-    if not shared_fit_applies(prepared.plant, day):
+    if not shared_fit_applies(prepared.plant.layouts_by_date, day):
         return _only_day(Calculation(version, corrected=False), prepared, day)
     recorded = prepared.recorded
     if recorded is not None and recorded.version == version:

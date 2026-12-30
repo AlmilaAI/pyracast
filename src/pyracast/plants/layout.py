@@ -21,6 +21,7 @@ from django.utils import timezone
 from pyracast.forecast_method.contract import (
     THERMAL_CLASS_COEFFICIENTS,
     DatedLayout,
+    DualAxisMount,
     FixedMount,
     Mount,
     PanelArray,
@@ -109,8 +110,6 @@ def panel_mount(array: CapacityArray) -> Mount:
             backtrack=array.backtrack,
         )
     if array.mount == MountKind.DUAL_AXIS:
-        from pyracast.forecast_method.contract import DualAxisMount
-
         return DualAxisMount()
     raise ValueError(f"Unsupported mount kind for forecast method: {array.mount}.")
 

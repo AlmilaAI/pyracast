@@ -15,6 +15,7 @@ from pyracast.forecast_method import chain, irradiance, sun
 from pyracast.forecast_method.chain import ArrayInService, LayoutInService
 from pyracast.forecast_method.contract import (
     BoolArray,
+    DualAxisMount,
     FixedMount,
     FloatArray,
     HourlyWeather,
@@ -562,13 +563,17 @@ def _write_layout_golden(pvlib: ModuleType, chain_cases: list[dict[str, Any]]) -
     )
 
 
-def _dual_reference(
-    pvlib: ModuleType, position: Any, extra: Any, light: Components
-) -> dict[str, FloatArray]:
+def _dual_orientation(position: Any) -> tuple[FloatArray, FloatArray]:
     zenith = position["apparent_zenith"]
     tilt = zenith.clip(upper=60).where(zenith < 90, 0)
     heading = position["azimuth"].where(tilt > 0, 90)
-    angles = tilt, heading, zenith, position["azimuth"]
+    return np.asarray(tilt), np.asarray(heading)
+
+
+def _dual_reference(
+    pvlib: ModuleType, position: Any, extra: Any, light: Components
+) -> dict[str, FloatArray]:
+    angles = (*_dual_orientation(position), position["apparent_zenith"], position["azimuth"])
     poa = pvlib.irradiance.get_total_irradiance(
         *angles,
         dni=light.dni,
@@ -610,11 +615,16 @@ def _dual_hours(
 
 
 def _dual_year(pvlib: ModuleType, name: str, site: Site) -> None:
-    from pyracast.forecast_method.contract import DualAxisMount
-
     starts = np.arange("2025-01-01", "2026-01-01", dtype="datetime64[h]").astype("datetime64[s]")
     minutes = np.arange(5, 60, 10) * np.timedelta64(1, "m")
-    position = _position(pvlib, site, starts[:, None] + minutes)
+    times = starts[:, None] + minutes
+    position = _position(pvlib, site, times)
+    tilt, heading = _dual_orientation(position)
+    solar = sun.solar_positions(site, times.ravel(), 12.0)
+    plane = irradiance.mount_plane(DualAxisMount(), solar.apparent_zenith, solar.azimuth)
+    _compare(plane.tilt, tilt, PORT_ATOL, f"{name} dual tilt")
+    _compare_azimuth(plane.azimuth, heading, f"{name} dual azimuth")
+    print(f"{name} dual plane n={tilt.size} parked={np.count_nonzero(tilt == 0)}")
     extra = pvlib.irradiance.get_extra_radiation(position.index)
     clear = _clear_reference(pvlib, site, position, extra)
     sunlight = Components(*(np.asarray(clear[k]) for k in ("ghi", "dni", "dhi")))

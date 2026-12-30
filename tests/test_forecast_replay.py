@@ -14,7 +14,7 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.contract import DualAxisMount, Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.models import IncidentRevision
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot
@@ -1246,8 +1246,6 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
     targets = (date(2026, 11, 30), date(2026, 12, 1))
     inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
     if dual:
-        from pyracast.forecast_method.contract import DualAxisMount
-
         (layout,) = inputs.plant.layouts_by_date
         (array,) = layout.arrays
         following = replace(

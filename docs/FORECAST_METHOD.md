@@ -14,7 +14,7 @@
 ## Conventions
 
 - Pure and deterministic: no clock or Pyracast imports in `src/pyracast/forecast_method/`. Only changes altering released figures require a new version; past issues keep theirs.
-- Dated layouts (`pyracast.forecast_method.contract.DatedLayout`) support fixed, horizontal single-axis and dual-axis arrays.
+- Dated layouts (`pyracast.forecast_method.contract.DatedLayout`) support fixed, horizontal single-axis and dual-axis arrays. Other mounts [refuse issuance](flows/forecast-issuance.md).
 - Days follow plant local time (23- and 25-hour DST days). Readings keep 15/30/60-min intervals; calculation is hourly; plant settings set delivery interval and contracts set market periods.
 - Historical DC reflects in-service equipment (`pyracast.incidents.capacity_in_service`). Forecast whole plant [then apply losses](#a-part-of-the-plant-out). On net export, exclude hours overlapping a grid limit (even with positive production) while keeping readings for age. Exclude full stops (planned ones only when production is zero).
 - After resumption, exclude unrecorded [proven stops](flows/full-stops.md) and adjacent dim hours unless storage/another source feeds the meter (`src/pyracast/method_forecasts/standing_hours.py`). Confirmed false zeros exclude immediately and trigger recomputation; positive revisions count.
@@ -41,7 +41,7 @@ For whole-plant forecast `W` and uncapped base steps `u`, let `B = mean(min(u, c
 
 ## Versions
 
-From counted day 7, `open-blend-v7` serves all layouts. On failure or withheld live day, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets live in `src/pyracast/background/retry_policy.py` (`RETROSPECTIVE_UNIT`: 3 total attempts; `METHOD_ISSUE`: 5 total attempts for live slot jobs).
+From counted day 7, `open-blend-v7` serves eligible layouts. For shared fits, on failure or withholding, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets live in `src/pyracast/background/retry_policy.py` (`RETROSPECTIVE_UNIT`: 3 total attempts; `METHOD_ISSUE`: 5 total attempts for live slot jobs).
 
 - Only v7 day+2 corrects without ECMWF ensemble or Met Office (`src/pyracast/shared_correction/centre_base.py`).
 - Issues freeze fits (with `K` and old-reading share) or base for replay; unanswerable updates fall through `SERVED`. Diagnostics mark base fallbacks (`correction_withheld`) and live days primary may still answer (`reserve_for`).
