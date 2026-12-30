@@ -321,6 +321,15 @@ function plainFloatSum(values: readonly number[]): number {
     return total;
 }
 
+// A missing slot must not hide the surrounding zeros on an all-zero day.
+function visibleForecastInterval(unstopped: Interval[]) {
+    if (!unstopped.some(hasPositiveForecast))
+        return (row: Interval) => row.mean_power_mw != null;
+    const lit = byBounds(unstopped);
+    return (row: Interval) =>
+        hasPositiveForecast(lit.get(intervalInstantKey(row)));
+}
+
 function dayBoundsMs(
     rows: readonly Interval[],
     day: {
@@ -436,20 +445,13 @@ export function quarterHourGroups(
             other_energy_mwh: other.complete ? other.total : null,
         };
     });
-    const lit = byBounds(unstopped);
-    const positive = dataIntervalRange(
+    const visible = visibleForecastInterval(unstopped);
+    return dataIntervalRange(
         groups,
         (group) =>
             referenceHours?.has(Date.parse(group.start)) ||
-            group.rows.some((row) =>
-                hasPositiveForecast(lit.get(intervalInstantKey(row))),
-            ),
+            group.rows.some(visible),
     );
-    return positive.length
-        ? positive
-        : dataIntervalRange(groups, (group) =>
-              group.rows.some((row) => row.mean_power_mw != null),
-          );
 }
 
 export function daylightIntervals<T extends { start: string; end: string }>(
@@ -491,16 +493,11 @@ export function chartIntervals(
             );
         }
     }
-    const lit = byBounds(unstopped);
-    const positive = dataIntervalRange(
+    const visible = visibleForecastInterval(unstopped);
+    return dataIntervalRange(
         rows,
-        (row) =>
-            referenceHours?.has(Date.parse(row.start)) ||
-            (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
+        (row) => referenceHours?.has(Date.parse(row.start)) || visible(row),
     );
-    return positive.length
-        ? positive
-        : dataIntervalRange(rows, (row) => row.mean_power_mw != null);
 }
 
 export type ChartScale = { top: number; values: number[]; decimals: number };
