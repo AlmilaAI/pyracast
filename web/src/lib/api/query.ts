@@ -359,6 +359,17 @@ export function prefetchList<P extends ListPath>(
     void client.query<Stored<Answer<P, "get">>>(query).catch(() => {});
 }
 
+// Reads what a screen not shown yet will ask for, unless its answer is held; false when that failed.
+export function readAhead(
+    client: QueryClient,
+    read: ReadOptions<unknown>,
+): Promise<boolean> {
+    return client
+        .query<Stored<unknown>>({ ...read, staleTime: Infinity })
+        .then(() => true)
+        .catch(() => false);
+}
+
 export function readListOnce<P extends ListPath>(
     client: QueryClient,
     owner: string,

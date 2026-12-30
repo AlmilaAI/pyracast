@@ -14,6 +14,7 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import {
     comparedQuarterHours,
+    saysOutage,
     type ComparisonDayData,
     type ComparisonInterval,
     type Performance,
@@ -21,6 +22,7 @@ import {
 import { useComparisonNames } from "./comparison-names";
 import { MissingCell } from "./comparison-scores";
 import { HourToggle } from "./hour-toggle";
+import { ZeroPrice } from "./zero-price";
 import "./comparison.css";
 
 type Clock = (value: Instant) => string;
@@ -67,13 +69,19 @@ function Interval({ row, clock }: { row: ComparisonInterval; clock: Clock }) {
         <>
             <time dateTime={row.start}>{clock(row.start)}</time>–
             <time dateTime={row.end}>{clock(row.end)}</time>
-            {row.outage && (
+            {saysOutage(row) && (
                 <span className="comparison-hour-difference">
                     {" "}
                     {t("outage")}
                 </span>
             )}
             {row.curtailed && <span className="fine"> {t("curtailed")}</span>}
+            {row.zero_price && (
+                <span className="comparison-hour-difference">
+                    {" "}
+                    <ZeroPrice />
+                </span>
+            )}
         </>
     );
 }

@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -10,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from pyracast import solar
 from pyracast.accounts.authorization import Authority
 from pyracast.errors import UNEXPECTED
 from pyracast.local_time import local_day_bounds
@@ -31,8 +33,11 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
-from pyracast.solar import TimeWindows, daylight_window
+from pyracast.solar import TimeWindows
 from pyracast.stored_data import stored_data
+
+# The sun over a place and day never changes. The bound holds a year of eleven plants.
+daylight_window = lru_cache(maxsize=4096)(solar.daylight_window)
 
 
 def _coverage(rows: list[Measurement], start: datetime, end: datetime) -> bool:
