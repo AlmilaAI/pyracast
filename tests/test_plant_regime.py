@@ -1358,6 +1358,49 @@ def test_slim_regime_correction_and_add_preserve_omitted_fields() -> None:
     assert rev8_row["field_sources"]["grid_level"] == "assumed"
 
 
+@pytest.mark.parametrize("operation", ["add", "correct"])
+def test_a_new_scheme_does_not_take_over_the_end_of_the_one_before(operation: str) -> None:
+    from pyracast.plants.regime import paid_market_price, plant_regime
+
+    system = make_system()
+    client = _client_for(system.member)
+    today = plant_today()
+    day1 = (today - timedelta(days=30)).isoformat()
+    ended = (today - timedelta(days=11)).isoformat()
+    day2 = (today - timedelta(days=10)).isoformat()
+    site = _create_site(
+        client,
+        system.tenant.pk,
+        licence_kind="licensed",
+        seller="self",
+        production_start=day1,
+        scheme="other",
+        scheme_ends_on=ended,
+    )
+    url = _regime_url(system.tenant.pk, site["id"], site["plant"]["id"])
+    payload = {
+        "operation": operation,
+        "revision": 1,
+        "licence_kind": "licensed",
+        "seller": "self",
+        "scheme": "yeka",
+        **({"first_day": day2} if operation == "add" else {"first_day": day1, "entry": 1}),
+    }
+
+    changed = client.post(url, payload, content_type="application/json")
+    assert changed.status_code == 200, changed.content
+    current = changed.json()["regime"]["rows"][0]
+    assert (current["scheme"], current["scheme_ends_on"]) == ("yeka", None)
+    assert "scheme_ends_on" not in current["field_sources"]
+    recorded = plant_regime(Plant.objects.get(pk=site["plant"]["id"]))
+    assert recorded is not None
+    assert paid_market_price(recorded[1], today) is False
+
+    retried = client.post(url, payload, content_type="application/json")
+    assert retried.status_code == 200, retried.content
+    assert retried.json()["regime"] == changed.json()["regime"]
+
+
 def test_slim_unlicensed_regime_keeps_omitted_fields_and_clears_on_kind_change() -> None:
     system = make_system()
     client = _client_for(system.member)

@@ -28,7 +28,8 @@ and location changes.
    start, grid level and consumer presence save as immutable dated `PlantRegime` revisions.
    Omitted API fields inherit from the corrected revision (or the row in force on `first_day`
    for adds, 409 if that row changed) only while valid in the new regime's `FIELD_SCOPES`
-   (out-of-scope fields are cleared, out-of-scope sent values refused); explicit `null` clears.
+   (out-of-scope fields are cleared, out-of-scope sent values refused) and a support end only
+   while the scheme stays the same; explicit `null` clears.
 4. **Display units (`display_units.py`):** API values stay in MW/MWh with `display_units`
    derived from today's licence row (kW/kWh for unlicensed, MW/MWh otherwise; licence `MWe`
    keeps its unit). All surfaces round half away from zero from shifted decimal text;
