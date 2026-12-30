@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -1562,6 +1563,13 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
     ]
     assert RECHECKED_NOT_CONFIRMED_NOTE in verified_meter_notes(MeterStatus.SETTLEMENT_RECHECKED)
     assert RECHECKED_NOT_CONFIRMED_NOTE not in verified_meter_notes(MeterStatus.FINAL_CONFIRMED)
+
+
+def test_the_browser_opens_the_page_that_is_rendered_here() -> None:
+    sheet = Path(__file__).parent / "fixtures/customer_proof_sheet.html"
+    pack = _settled_january_2027_pack(plan_closer=True)
+    page = render_customer_proof_html(customer_pack_payload(pack, plant_name="Örnek Ova GES"))
+    assert sheet.read_text(encoding="utf-8") == page
 
 
 def test_customer_page_shows_only_projected_figures_and_escapes_plant_name() -> None:

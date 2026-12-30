@@ -2,12 +2,12 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from email.headerregistry import Address
 
 from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils import translation
 
+from pyracast.mail.address import outreach_from_email
 from pyracast.outreach import mailbox
 from pyracast.outreach.models import (
     TRANSMITTED,
@@ -105,4 +105,4 @@ def with_refusal_token(content: str, token: str) -> str:
 
 
 def from_address(name: str) -> str:
-    return str(Address(display_name=name, addr_spec=mailbox.address()))
+    return outreach_from_email(name, mailbox.address())

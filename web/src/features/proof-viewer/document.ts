@@ -159,6 +159,8 @@ const TOKEN_RE=/^pyr_proof_[A-Za-z0-9_-]{43}$/;
 const QUERY_CRED_KEYS=new Set(["token","key","proof_token"]);
 const ALLOWED_TAGS=new Set(["main","header","section","footer","div","h1","h2","h3","p","strong","span","dl","dt","dd","ul","li","table","thead","tbody","tr","th","td","time"]);
 const ALLOWED_ATTRS=new Set(["class","lang","scope","datetime"]);
+const DRAWING_TAGS=new Set(["svg","g","rect","path"]);
+const DRAWING_ATTRS=new Set(["viewbox","width","height","fill","transform","d","aria-hidden","focusable"]);
 const VIEW_TIMEOUT_MS=15000;
 
 const statusEl=document.getElementById("pv-status");
@@ -260,11 +262,14 @@ if(root.getAttribute("lang")!=="tr"||!root.classList.contains("proof-sheet"))ret
 const nodes=[root,...Array.from(root.querySelectorAll("*"))];
 for(const el of nodes){
 const tag=el.tagName.toLowerCase();
-if(!ALLOWED_TAGS.has(tag))return false;
+const drawing=DRAWING_TAGS.has(tag);
+if(!drawing&&!ALLOWED_TAGS.has(tag))return false;
 for(const attr of Array.from(el.attributes)){
 const name=attr.name.toLowerCase();
-if(!ALLOWED_ATTRS.has(name))return false;
 const val=attr.value;
+if(drawing&&name==="xmlns"&&val==="http://www.w3.org/2000/svg")continue;
+if(drawing&&DRAWING_ATTRS.has(name)&&/^[a-zA-Z0-9 .,#()-]+$/.test(val))continue;
+if(!ALLOWED_ATTRS.has(name))return false;
 if(name==="class"&&!/^[a-zA-Z0-9 _-]+$/.test(val))return false;
 if(name==="lang"&&val!=="tr")return false;
 if(name==="scope"&&val!=="col"&&val!=="row")return false;

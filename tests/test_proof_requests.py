@@ -519,6 +519,11 @@ def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
         else:
             assert export.content.decode() == read_data["html"]
             assert "default-src 'none'" in export["Content-Security-Policy"]
+            exported_html = export.content.decode()
+            assert 'class="brand-mark"' in exported_html
+            assert 'aria-hidden="true"' in exported_html
+            assert "Pyracast" in exported_html
+            assert "Georgia" not in exported_html
         for item in (read, export):
             text = item.content.decode() + str(item.headers)
             for private in (

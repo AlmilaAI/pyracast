@@ -555,12 +555,21 @@ def test_a_decision_mail_lists_the_plant_its_workspace_and_the_plant_time_in_bot
     ]
     assert message.body == "\n\n".join(["Pyracast", *parts, f"{label}: {link}"])
     html = str(cast(EmailMultiAlternatives, message).alternatives[0][0])
-    assert re.findall(r"<h1[^>]*>(.*?)</h1>", html) == [escape(heading)]
+    approval_link = (
+        f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/?from=approval"
+    )
+    expected_h1 = (
+        f'<a href="{approval_link}" style="color:#172b36;text-decoration:underline;">'
+        f"{escape(heading)}</a>"
+        if decision == "approved"
+        else escape(heading)
+    )
+    assert re.findall(r"<h1[^>]*>(.*?)</h1>", html) == [expected_h1]
     shown = [escape(line).replace(": ", ":</strong> ", 1) for line in lines]
     assert_in_order(
         html,
         [
-            f">{escape(heading)}</h1>",
+            f">{expected_h1}</h1>",
             *([escape(sentence)] if sentence else []),
             *shown,
             *([escape(next_step)] if next_step else []),
@@ -580,8 +589,11 @@ def test_a_decision_mail_carries_no_list_header_and_links_the_plant_once_as_text
     wire = message.message()
     assert [name for name in ABSENT_HEADERS if wire[name] is not None] == []
     html = str(cast(EmailMultiAlternatives, message).alternatives[0][0])
+    approval_link = (
+        f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/?from=approval"
+    )
     target = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/settings/?view=reminders"
-    assert links(html) == [target]
+    assert links(html) == [approval_link, target]
     assert 'class="mail-button"' not in html
 
 

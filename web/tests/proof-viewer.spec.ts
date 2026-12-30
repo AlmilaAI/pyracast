@@ -1,29 +1,17 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "./support/test";
 
 const SAMPLE_TOKEN = "pyr_proof_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg0123456789";
 const SECOND_TOKEN = "pyr_proof_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
 
+// The page the server renders, pinned by tests/test_customer_proof_payload.py.
+const RENDERED_SHEET = readFileSync(
+    "../tests/fixtures/customer_proof_sheet.html",
+    "utf8",
+);
+
 function sampleSheetHtml(plantName: string): string {
-    return `<!doctype html>
-<html lang="tr">
-<head>
-<meta charset="utf-8">
-<style>
-body { margin: 0; color: #173b37; background: #edf2ee; }
-.proof-sheet { max-width: 54rem; margin: 2rem auto; background: white; padding: 1.5rem; overflow-wrap: anywhere; }
-.proof-sheet h1 { font-size: 1.8rem; }
-@media print { .proof-sheet { margin: 0; padding: 0; } }
-</style>
-</head>
-<body>
-<main class="proof-sheet" lang="tr">
-<header><p class="brand">Pyracast</p><h1>Tahminimiz ve ilk KGÜP'ünüz</h1><strong>${plantName}</strong><p class="period">1 Ocak 2027 – 31 Ocak 2027</p></header>
-<section class="result"><h2>Bu dönemde ilk KGÜP gerçekleşen üretime daha yakındı.</h2><p>Karşılaştırma özeti.</p></section>
-<section><h2>Saatlik ortalama mutlak hata</h2><dl class="facts"><div><dt>Pyracast tahmini</dt><dd>1,047 MWh</dd></div><div><dt>İlk üretim planı (KGÜP)</dt><dd>0,100 MWh</dd></div></dl></section>
-<footer>Türkiye saati (UTC+3) · Hazırlanma zamanı <time datetime="2027-02-16T07:30:00+00:00">16 Şubat 2027 10.30</time></footer>
-</main>
-</body>
-</html>`;
+    return RENDERED_SHEET.replaceAll("Örnek Ova GES", plantName);
 }
 
 function readyResponse(plantName = "Örnek Ova GES") {
@@ -103,6 +91,7 @@ test("viewer runs outside AppRoot, strips token from session history, mounts non
     const mountedMain = page.locator("main.proof-sheet[lang='tr']");
     await expect(mountedMain).toBeVisible();
     await expect(mountedMain).toContainText("1,047 MWh");
+    await expect(mountedMain.locator("svg.brand-mark")).toBeVisible();
     await expect(mountedMain).toContainText(
         "Uzun <script>x</script> Güneş Enerji Santrali A.Ş.",
     );

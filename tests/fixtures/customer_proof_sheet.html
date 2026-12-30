@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Tahminimiz ve ilk KGÜP&#x27;ünüz · Örnek Ova GES</title>
+  <style>
+    body { margin: 0; color: #173b37; background: #edf2ee; font: 1rem/1.55 system-ui, sans-serif; }
+    .proof-sheet, .proof-sheet * { box-sizing: border-box; }
+    .proof-sheet { max-width: 54rem; margin: 2rem auto; background: white; color: #173b37; font: 1rem/1.55 system-ui, sans-serif; padding: clamp(1.1rem, 4.5vw, 3rem); overflow-wrap: anywhere; }
+    .proof-sheet header { border-top: .35rem solid #09383a; padding-top: 1.1rem; }
+    .proof-sheet .brand { margin: 0; display: flex; align-items: center; gap: .45rem; font-weight: 700; letter-spacing: .02em; color: #09383a; }
+    .proof-sheet .brand-mark { width: 20px; height: 20px; flex: none; display: block; }
+    .proof-sheet h1, .proof-sheet h2, .proof-sheet h3 { text-wrap: balance; line-height: 1.2; color: #09383a; }
+    .proof-sheet h1 { margin: .9rem 0 .25rem; font-size: clamp(1.65rem, 4.5vw, 2.35rem); font-weight: 700; line-height: 1.15; }
+    .proof-sheet h2 { margin: 0 0 .7rem; font-size: 1.25rem; }
+    .proof-sheet h3 { margin: 0 0 .35rem; font-size: 1rem; }
+    .proof-sheet p { margin: .45rem 0; }
+    .proof-sheet section { margin-top: 1.5rem; }
+    .proof-sheet .period, .proof-sheet .muted, .proof-sheet footer { color: #4a655e; }
+    .proof-sheet .result { background: #eef5f0; border-left: .25rem solid #ffb545; padding: .95rem 1.2rem; }
+    .proof-sheet .result h2 { margin-bottom: .45rem; font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
+    .proof-sheet .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 1rem; }
+    .proof-sheet .facts div { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: .1rem; min-width: 0; }
+    .proof-sheet dt { font-weight: 600; }
+    .proof-sheet dd { margin: .15rem 0 0; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+    .proof-sheet .rule, .proof-sheet footer { border-top: 1px solid #cddbd1; padding-top: 1rem; }
+    .proof-sheet table { width: 100%; border-collapse: collapse; margin: .6rem 0; font-variant-numeric: tabular-nums; }
+    .proof-sheet td, .proof-sheet th { padding: .4rem .3rem; border-bottom: 1px solid #dbe4dd; text-align: right; }
+    .proof-sheet th:first-child { padding-left: 0; text-align: left; }
+    .proof-sheet tbody th { font-weight: 450; }
+    .proof-sheet .total th, .proof-sheet .total td { font-weight: 700; }
+    .proof-sheet .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.15rem; }
+    .proof-sheet .rankings > div { min-width: 0; }
+    .proof-sheet .rankings ul, .proof-sheet .notes { padding-left: 1.15rem; margin: .4rem 0; }
+    .proof-sheet .rankings li { margin-bottom: .3rem; }
+    .proof-sheet .measure { white-space: nowrap; }
+    .proof-sheet footer { margin-top: 1.35rem; font-size: .9rem; }
+    @media (max-width: 44rem) {
+      .proof-sheet { margin: 0; padding: 1rem; }
+      .proof-sheet .rankings { grid-template-columns: 1fr; gap: .85rem; }
+      .proof-sheet table { font-size: .92rem; }
+      .proof-sheet td, .proof-sheet th { padding: .35rem .2rem; }
+    }
+    @page { size: A4 portrait; margin: 8mm 10mm; }
+    @media print {
+      body { background: white; }
+      .proof-sheet { margin: 0; max-width: none; padding: 0; font-size: 8.5pt; line-height: 1.32; }
+      .proof-sheet header { border-top-width: 2.5pt; padding-top: 2mm; }
+      .proof-sheet .brand { font-size: 8.5pt; }
+      .proof-sheet h1 { margin: 1.2mm 0 .6mm; font-size: 15.5pt; line-height: 1.15; }
+      .proof-sheet .period { margin: .4mm 0 0; font-size: 8.2pt; }
+      .proof-sheet h2 { margin: 0 0 1.2mm; font-size: 10pt; }
+      .proof-sheet h3 { margin: 0 0 .5mm; font-size: 8.4pt; }
+      .proof-sheet p { margin: .9mm 0; }
+      .proof-sheet section { margin-top: 2.8mm; }
+      .proof-sheet .rule { padding-top: 2.1mm; }
+      .proof-sheet .result { padding: 1.8mm 2.8mm; border-left-width: 2.2pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .proof-sheet .result h2 { margin-bottom: .7mm; font-size: 10.5pt; line-height: 1.25; }
+      .proof-sheet .result p { margin: 0; }
+      .proof-sheet .facts { gap: 4mm; }
+      .proof-sheet dt { font-size: 8.2pt; }
+      .proof-sheet dd { margin-top: .3mm; font-size: 11.5pt; }
+      .proof-sheet table { margin: 1.2mm 0; font-size: 8.4pt; }
+      .proof-sheet th, .proof-sheet td { padding: .75mm 1.5mm; }
+      .proof-sheet .notes { margin: .6mm 0; padding-left: 4.8mm; display: flex; flex-wrap: wrap; gap: .3mm 5mm; }
+      .proof-sheet .notes li { margin: 0; }
+      .proof-sheet .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3.5mm; }
+      .proof-sheet .rankings p { font-size: 7.7pt; color: #4a655e; margin: 0 0 .7mm; }
+      .proof-sheet .rankings ul { margin: 0; padding-left: 4.8mm; }
+      .proof-sheet .rankings li { margin-bottom: .45mm; font-size: 7.9pt; }
+      .proof-sheet .method-notes { column-count: 2; column-gap: 5mm; font-size: 7.7pt; line-height: 1.28; }
+      .proof-sheet .method-notes p { margin: 0 0 1mm; break-inside: avoid; }
+      .proof-sheet .result, .proof-sheet table, .proof-sheet .rankings, .proof-sheet tr, .proof-sheet li { break-inside: avoid; }
+      .proof-sheet h2, .proof-sheet h3 { break-after: avoid; }
+      .proof-sheet footer { margin-top: 2.4mm; padding-top: 1.4mm; font-size: 7.6pt; }
+    }
+  </style>
+</head>
+<body>
+<main class="proof-sheet" lang="tr">
+  <header>
+    <p class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" class="brand-mark" aria-hidden="true" focusable="false"><rect width="128" height="128" fill="#09383A"/><g transform="translate(30.339999999999996 25.919999999999995) scale(0.68)"><path fill="#FFB545" d="M0 48a48 48 0 0 1 96 0Z"/><path fill="#F4F2E8" d="M0 58H99L86 72H21V112H0Z"/></g></svg>
+<span>Pyracast</span></p>
+    <h1>Tahminimiz ve ilk KGÜP&#x27;ünüz</h1>
+    <strong>Örnek Ova GES</strong>
+    <p class="period">1 Ocak 2027 – 31 Ocak 2027</p>
+  </header>
+  
+    <section class="result">
+      <h2>Bu dönemde ilk KGÜP, gerçekleşen üretime tahminimizden daha yakındı.</h2>
+      <p>Önceki gün 09.00&#x27;a kadar hazırladığımız tahmini ve EPİAŞ&#x27;ta yayımlanan ilk KGÜP&#x27;ü, aynı saatlerin uzlaştırma ölçümleriyle karşılaştırdık.</p>
+    </section>
+    <section>
+      <h2>Saatlik ortalama mutlak hata</h2>
+      <dl class="facts">
+        <div><dt>Pyracast tahmini</dt><dd>1,047 MWh</dd></div>
+        <div><dt>İlk üretim planı (KGÜP)</dt><dd>0,100 MWh</dd></div>
+      </dl>
+      <p>Dönemde beklenen 279 gündüz saatinin 275 saatini karşılaştırdık (%98,6). Günlük karşılaştırma için 31 günün 30 gününde yeterli veri vardı.</p>
+      
+        <ul class="notes"><li>KGÜP yok · 4 saat</li></ul>
+      
+      
+    </section>
+    <section class="rule">
+      <h2>Santraliniz tek başına uzlaştırılsaydı</h2>
+      
+        <p>İki ayrı hesap yaptık. Birinde Pyracast tahminini, diğerinde ilk KGÜP&#x27;ü hem satış miktarınız hem de son planınız kabul ettik. Dengeden sorumlu grup içindeki mahsuplaşmayı hesaba katmadık.</p>
+        <p><strong>Toplam, yalnızca hesaplayabildiğimiz 272 saati kapsıyor.</strong></p>
+        <table>
+          <thead><tr><th scope="col">Bedel (TL)</th><th scope="col">Pyracast tahmini</th><th scope="col">İlk KGÜP</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Dengesizlik</th><td>84.200,50</td><td>69.000,00</td></tr>
+            <tr><th scope="row">Sapma (KÜPST)</th><td>12.300,25</td><td>9.050,00</td></tr>
+            <tr class="total"><th scope="row">Ara toplam</th><td>96.500,75</td><td>78.050,00</td></tr>
+          </tbody>
+        </table>
+        <p>Tahmini maliyet farkı (Pyracast − ilk KGÜP) <strong>+18.450,75 TL</strong>.</p>
+        <p>Bu hesap gerçek satışınızı, KGÜP&#x27;ünüzün son hâlini, dengesizliğin grup içinde mahsuplaşmasını ve sözleşme koşullarınızı içermez. Aradaki fark, elde edeceğiniz tasarruf anlamına gelmez.</p>
+      
+      
+        <p>Bedeli hesaplanamayan saatler</p>
+        <ul class="notes"><li>Piyasa fiyatı yok · 2 saat</li><li>15 dakikalık uzlaştırma dönemi · 1 saat</li></ul>
+      
+      <p>2027 için kullandığımız bazı piyasa oranları henüz kesinleşmedi. Oranlar değişirse tahmini hata maliyeti de değişebilir.</p>
+      <p>YEKDEM veya YEKA desteği kaybını hesaplamadık.</p>
+    </section>
+    
+      <section class="rule">
+        <h2>Farkın öne çıktığı gün ve saatler</h2>
+        <div class="rankings">
+          
+          <div>
+            <h3>Tahmin hatasının en yüksek olduğu günler</h3>
+            <p>Saat başına ortalama mutlak hata</p>
+            <ul><li>4 Ocak 2027 · <span class="measure">2,400 MWh</span></li><li>12 Ocak 2027 · <span class="measure">2,400 MWh</span></li><li>23 Ocak 2027 · <span class="measure">2,400 MWh</span></li></ul>
+          </div>
+          <div>
+            <h3>Tahmin hatasının en yüksek olduğu saatler</h3>
+            <p>Saatlik mutlak hata</p>
+            <ul><li>4 Ocak 2027 08.00 · <span class="measure">2,400 MWh</span></li><li>4 Ocak 2027 09.00 · <span class="measure">2,400 MWh</span></li><li>4 Ocak 2027 10.00 · <span class="measure">2,400 MWh</span></li></ul>
+          </div>
+        </div>
+      </section>
+    
+    <section class="rule">
+      <h2>Veriler ve karşılaştırma yöntemi</h2>
+      <div class="method-notes">
+        <p><strong>Ölçüm</strong> · EPİAŞ Şeffaflık Platformu, uzlaştırmaya esas veriş miktarı (UEVM). Nihai bildirim tarihinden sonra okunan UEVM.</p>
+        <p><strong>İlk plan</strong> · EPİAŞ Şeffaflık Platformu, ilk KGÜP.</p>
+        <p>Tahminimizin üretimden bir gün önce saat 09.00&#x27;daki hâlini kullandık. İlk KGÜP aynı gün 15.30&#x27;a kadar bildirilebildiği için daha yeni bilgilere dayanabilir (DUY 69). Planınızı hazırlarken tahminimizden yararlandıysanız iki değer birbirinden bağımsız değildir.</p>
+        <p>Bu dönemdeki tahminlerin tamamı, üretimden bir gün önce 09.00&#x27;a kadar hazırdı. Hiçbirini sonradan hesaplamadık.</p>
+        <p>Karşılaştırmada yalnızca uzlaştırmaya esas veriş miktarını (UEVM) kullandık. UEVM&#x27;si eksik saatleri gerçek zamanlı üretimle tamamlamadık, karşılaştırmanın dışında bıraktık.</p><p>Uzlaştırma verisini yeniden okuduk. Nihai bildirimle eşleştiğini henüz doğrulamadık.</p>
+        <p>EPİAŞ ön uzlaştırma bildirimini üretim ayını izleyen ayın en geç 11&#x27;inde yapar. Nihai bildirim, izleyen ayın 15&#x27;inde yapılır (DUY 132/A). Ayın 15&#x27;i hafta sonuna veya resmî tatile denk gelirse nihai bildirim ilk iş gününe kalır.</p>
+        <p>Ölçümün son okunma zamanı <time datetime="2027-02-16T05:15:00+00:00">16 Şubat 2027 08.15</time>.</p>
+      </div>
+    </section>
+  
+  <footer>Türkiye saati (UTC+3) · Hazırlanma zamanı <time datetime="2027-02-16T07:30:00+00:00">16 Şubat 2027 10.30</time></footer>
+</main>
+</body>
+</html>

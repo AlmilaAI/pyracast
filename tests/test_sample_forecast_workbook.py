@@ -183,3 +183,11 @@ def test_static_sample_workbook_matches_forecast_workbook_and_24h_copy_fixture(
             assert workbook_by_hour[hour] == expected_rounded
         else:
             assert Decimal(str(expected_mwh)) == Decimal("0")
+
+    from zipfile import ZipFile
+
+    from pyracast.brand import mark_png
+
+    with ZipFile(BytesIO(static_bytes)) as zf:
+        assert zf.read("xl/media/image1.png") == mark_png()
+        assert "adec:decorative" in zf.read("xl/drawings/drawing1.xml").decode()

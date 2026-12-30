@@ -10,17 +10,18 @@
     body { margin: 0; color: #173b37; background: #edf2ee; font: 1rem/1.55 system-ui, sans-serif; }
     .proof-sheet, .proof-sheet * { box-sizing: border-box; }
     .proof-sheet { max-width: 54rem; margin: 2rem auto; background: white; color: #173b37; font: 1rem/1.55 system-ui, sans-serif; padding: clamp(1.1rem, 4.5vw, 3rem); overflow-wrap: anywhere; }
-    .proof-sheet header { border-top: .35rem solid #146653; padding-top: 1.1rem; }
-    .proof-sheet .brand { margin: 0; font-weight: 750; letter-spacing: .03em; color: #175f50; }
-    .proof-sheet h1, .proof-sheet h2, .proof-sheet h3 { text-wrap: balance; line-height: 1.2; color: #173b37; }
-    .proof-sheet h1 { margin: .9rem 0 .25rem; font: bold clamp(1.65rem, 4.5vw, 2.45rem)/1.15 Georgia, serif; }
+    .proof-sheet header { border-top: .35rem solid #09383a; padding-top: 1.1rem; }
+    .proof-sheet .brand { margin: 0; display: flex; align-items: center; gap: .45rem; font-weight: 700; letter-spacing: .02em; color: #09383a; }
+    .proof-sheet .brand-mark { width: 20px; height: 20px; flex: none; display: block; }
+    .proof-sheet h1, .proof-sheet h2, .proof-sheet h3 { text-wrap: balance; line-height: 1.2; color: #09383a; }
+    .proof-sheet h1 { margin: .9rem 0 .25rem; font-size: clamp(1.65rem, 4.5vw, 2.35rem); font-weight: 700; line-height: 1.15; }
     .proof-sheet h2 { margin: 0 0 .7rem; font-size: 1.25rem; }
     .proof-sheet h3 { margin: 0 0 .35rem; font-size: 1rem; }
     .proof-sheet p { margin: .45rem 0; }
     .proof-sheet section { margin-top: 1.5rem; }
     .proof-sheet .period, .proof-sheet .muted, .proof-sheet footer { color: #4a655e; }
-    .proof-sheet .result { background: #eef5f0; border-left: .25rem solid #30785e; padding: .95rem 1.2rem; }
-    .proof-sheet .result h2 { margin-bottom: .45rem; font: bold 1.25rem/1.35 Georgia, serif; }
+    .proof-sheet .result { background: #eef5f0; border-left: .25rem solid #ffb545; padding: .95rem 1.2rem; }
+    .proof-sheet .result h2 { margin-bottom: .45rem; font-size: 1.25rem; font-weight: 700; line-height: 1.35; }
     .proof-sheet .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 1rem; }
     .proof-sheet .facts div { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: .1rem; min-width: 0; }
     .proof-sheet dt { font-weight: 600; }
@@ -81,7 +82,7 @@
 <body>
 <main class="proof-sheet" lang="tr">
   <header>
-    <p class="brand">Pyracast</p>
+    <p class="brand">{% include "brand/mark.svg" %}<span>Pyracast</span></p>
     <h1>{{ proof.title }}</h1>
     {% if proof.plant_name %}<strong>{{ proof.plant_name }}</strong>{% endif %}
     {% if proof.period.label %}<p class="period">{{ proof.period.label }}</p>{% endif %}
