@@ -8,7 +8,7 @@
         "/app/w/[tenantId]/inbox": 731543,
         "/app/w/[tenantId]/members": 705217,
         "/app/w/[tenantId]/trash": 700299,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 766500
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 772000
     },
     "onDemand": {
         "PendingPlantSummary": 7854,
@@ -32,7 +32,7 @@
         "downloadOutageShareCard": 1585,
         "HourlyComparison": 6002,
         "ReturnHourTrialSection": 4520,
-        "FiledPlanDialog": 12337,
+        "FiledPlanDialog": 13490,
         "DayOutages": 2248,
         "ZeroPriceLine": 753,
         "LastMailNotice": 725,

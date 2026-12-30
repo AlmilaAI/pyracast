@@ -50,6 +50,7 @@ export type FiledPlanOpenInput = {
     locale: string;
     displayUnits: DisplayUnits;
     measurementBasis?: Vocabulary["MeasurementBasis"];
+    staleBasisMismatch?: boolean;
     forecast: Forecast;
     trial: { planText: string | null; choiceSummary: string } | null;
 };
@@ -75,7 +76,6 @@ export type FiledPlanSubmissionBuild =
     | {
           ok: true;
           body: FiledPlanConfirmInput;
-          totalMwh: number;
       }
     | {
           ok: false;
@@ -370,11 +370,7 @@ export function buildFiledPlanSubmission({
             : {}),
     };
 
-    const totalMwh = parsed.reduce(
-        (sum, item) => sum + Number(item.canonical),
-        0,
-    );
-    return { ok: true, body, totalMwh };
+    return { ok: true, body };
 }
 
 export function extractConflictCurrent(error: unknown): FiledPlanStatus | null {
@@ -400,11 +396,19 @@ export function extractConflictCurrent(error: unknown): FiledPlanStatus | null {
     return current as FiledPlanStatus;
 }
 
-export function statusMatchesSubmission(
+function sameInstant(
+    a: string | null | undefined,
+    b: string | null | undefined,
+): boolean {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return Date.parse(a) === Date.parse(b);
+}
+
+function hoursMatchBody(
     server: FiledPlanStatus,
     body: FiledPlanConfirmInput,
 ): boolean {
-    if (server.status !== "confirmed") return false;
     if (server.hours.length !== body.hours.length) return false;
     const byStart = new Map(
         server.hours.map((hour) => [
@@ -419,15 +423,49 @@ export function statusMatchesSubmission(
     );
 }
 
-export function sumValidDraftMwh(
+export function statusMatchesSubmission({
+    server,
+    body,
+    expectedBasis,
+}: {
+    server: FiledPlanStatus;
+    body: FiledPlanConfirmInput;
+    expectedBasis?: Vocabulary["MeasurementBasis"];
+}): boolean {
+    if (server.status !== "confirmed") return false;
+    const expectedRevision = body.expected_revision ?? 0;
+    if (server.revision <= expectedRevision) return false;
+    if (expectedBasis != null && server.measurement_basis !== expectedBasis) {
+        return false;
+    }
+    if (
+        body.declared_filed_at !== undefined &&
+        !sameInstant(server.declared_filed_at, body.declared_filed_at)
+    ) {
+        return false;
+    }
+    return hoursMatchBody(server, body);
+}
+
+export function formatDraftTotalMwh(
     values: readonly string[],
     locale: string,
-): number | null {
-    let total = 0;
+): string | null {
+    let microTotal = 0n;
     for (const raw of values) {
         const parsed = parseFiledPlanMwh(raw, locale);
         if (!parsed.ok) return null;
-        total += Number(parsed.canonical);
+        const [intPart = "0", fracPart = "000000"] =
+            parsed.normalized6.split(".");
+        microTotal += BigInt(intPart + fracPart);
     }
-    return total;
+    const digits = microTotal.toString().padStart(MAX_FRACTION_DIGITS + 1, "0");
+    const split = digits.length - MAX_FRACTION_DIGITS;
+    const literal =
+        `${digits.slice(0, split)}.${digits.slice(split)}` as Intl.StringNumericLiteral;
+    return new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 3,
+        maximumFractionDigits: 3,
+        roundingMode: "halfExpand",
+    }).format(literal);
 }

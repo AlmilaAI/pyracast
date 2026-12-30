@@ -40,6 +40,26 @@ export const comingVersion = (forecast: Forecast, retrying: boolean) =>
         retrying,
     });
 
+function sumExactDecimals(values: readonly number[]): number {
+    if (values.length <= 1) return values[0] ?? 0;
+    const parts = values.map((value) => {
+        const [mantissa = "0", expText = "0"] = value
+            .toExponential()
+            .split("e");
+        const [intPart = "0", frac = ""] = mantissa.split(".");
+        return {
+            digits: BigInt(intPart + frac),
+            scale: frac.length - Number(expText),
+        };
+    });
+    const maxScale = Math.max(0, ...parts.map((part) => part.scale));
+    let total = 0n;
+    for (const { digits, scale } of parts) {
+        total += digits * 10n ** BigInt(maxScale - scale);
+    }
+    return Number(`${total}e-${maxScale}`);
+}
+
 /** The day by the hour, recorded outages included, also for a plant forecast by the quarter-hour. */
 export function forecastHours(
     forecast: Forecast,
@@ -69,7 +89,7 @@ export function forecastHours(
                 startOf,
                 endOf: (row) => Date.parse(row.end),
                 valueOf: (row) => valueOf(row) ?? null,
-                sum: (values) => values.reduce((all, value) => all + value, 0),
+                sum: sumExactDecimals,
             }).total;
         return {
             start: new Date(hour.startMs).toISOString(),

@@ -1,14 +1,22 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useCallback, useState, type ReactNode } from "react";
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    type ReactNode,
+} from "react";
 import type { Forecast } from "@/lib/api";
-import type { Loaded } from "@/lib/api/query";
+import { useOwner, type Loaded } from "@/lib/api/query";
+import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { contactEmail } from "@/lib/public-metadata";
 import { ContactText } from "@/ui/contact-email";
 import { useExportPlant } from "@/ui/export-plant";
+import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { Performance } from "./comparison-figures";
 import {
     ForecastIntervals,
@@ -16,8 +24,17 @@ import {
 } from "./forecast-intervals";
 import { useForecastChanges } from "./forecast-changes";
 import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
+import { canShowFiledPlanAction } from "./panel/filed-plan-eligibility";
+import type {
+    FiledPlanOpenInput,
+    FiledPlanStatus,
+} from "./panel/filed-plan-model";
 import { ForecastChart } from "./panel/forecast-chart";
-import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
+import {
+    ForecastHeading,
+    ForecastSummary,
+    type FiledPlanAck,
+} from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import "./panel/return-hour-trial.module.css";
 import type {
@@ -38,6 +55,15 @@ const ReturnHourTrialSection = dynamic(
     () =>
         import("./panel/return-hour-trial").then(
             (module) => module.ReturnHourTrialSection,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
+
+const FiledPlanDialog = dynamic(
+    () =>
+        import("./panel/filed-plan-dialog").then(
+            (module) => module.FiledPlanDialog,
             sectionUnavailable,
         ),
     { loading: () => null },
@@ -214,6 +240,180 @@ function resolvePanelRows(
     };
 }
 
+function useFiledPlanController({
+    forecast,
+    displayForecast,
+    trialData,
+    readFailed,
+    live,
+    issued,
+    liveToday,
+    onReloadForecast,
+}: {
+    forecast: Forecast;
+    displayForecast: Forecast;
+    trialData: ReturnHourTrialData | null;
+    readFailed: boolean;
+    live: boolean;
+    issued: boolean;
+    liveToday?: string;
+    onReloadForecast?: () => Promise<Forecast>;
+}) {
+    const locale = useLocale();
+    const owner = useOwner();
+    const plant = useExportPlant();
+    const { keep, manage, propose } = useWorkspaceCapabilities();
+    const buttonRef = useRef<HTMLButtonElement>(null);
+    const mountedRef = useRef(true);
+    const refreshSeqRef = useRef(0);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
+    const today = liveToday ?? plantDay(plant.timezone);
+    const plantId = forecast.plant_id ?? plant.id;
+    const contextKey = `${owner}|${plant.tenantId}|${plant.regionId}|${plantId}|${forecast.date}`;
+    const forecastBasis = forecast.forecast_basis?.measurement_basis;
+    const basisStale = Boolean(
+        plant.measurementBasis &&
+        forecastBasis &&
+        plant.measurementBasis !== forecastBasis,
+    );
+    const showFiledPlan = canShowFiledPlanAction({
+        date: forecast.date,
+        live,
+        issued,
+        hasPlanDeadlines: forecast.plan_deadlines != null,
+        regimeRows: plant.regimeRows,
+        displayUnitsRegime: plant.displayUnits.regime,
+        keep,
+        manage,
+        propose,
+    });
+    const [openInput, setOpenInput] = useState<FiledPlanOpenInput | null>(null);
+    if (openInput && openInput.contextKey !== contextKey) setOpenInput(null);
+    const [savedAck, setSavedAck] = useState<{
+        contextKey: string;
+        date: string;
+        status: FiledPlanStatus["status"];
+        refreshState: "refreshing" | "ok" | "failed";
+        baseForecast: Forecast;
+    } | null>(null);
+    const activeAck = savedAck?.contextKey === contextKey ? savedAck : null;
+    const ack: FiledPlanAck | null = activeAck
+        ? {
+              date: activeAck.date,
+              status: activeAck.status,
+              refreshState:
+                  activeAck.refreshState === "failed" &&
+                  !readFailed &&
+                  forecast !== activeAck.baseForecast
+                      ? "ok"
+                      : activeAck.refreshState,
+          }
+        : null;
+    const isRecorded =
+        forecast.reference?.kind === "confirmed" || ack?.status === "confirmed";
+
+    function open() {
+        if (!showFiledPlan) return;
+        setOpenInput({
+            contextKey,
+            owner,
+            scope: {
+                tenant_id: plant.tenantId,
+                region_id: plant.regionId,
+                plant_id: plantId,
+            },
+            date: forecast.date,
+            today,
+            timezone: forecast.timezone,
+            locale,
+            displayUnits: plant.displayUnits,
+            measurementBasis: forecastBasis ?? plant.measurementBasis,
+            staleBasisMismatch: basisStale,
+            forecast: displayForecast,
+            trial: activeTrialSummary(trialData),
+        });
+    }
+
+    function refreshAfterSave(
+        ackContextKey: string,
+        ackDate: string,
+        ackStatus: FiledPlanStatus["status"],
+    ) {
+        const seq = ++refreshSeqRef.current;
+        setSavedAck({
+            contextKey: ackContextKey,
+            date: ackDate,
+            status: ackStatus,
+            refreshState: onReloadForecast ? "refreshing" : "ok",
+            baseForecast: forecast,
+        });
+        if (!onReloadForecast) return;
+        const finish = (refreshState: "ok" | "failed") => {
+            if (!mountedRef.current || refreshSeqRef.current !== seq) return;
+            setSavedAck((cur) =>
+                cur?.contextKey === ackContextKey
+                    ? { ...cur, refreshState }
+                    : cur,
+            );
+        };
+        void onReloadForecast().then(
+            () => finish("ok"),
+            () => finish("failed"),
+        );
+    }
+
+    function onSaved(saved: FiledPlanStatus) {
+        const snap = openInput;
+        setOpenInput(null);
+        buttonRef.current?.focus();
+        if (!snap || snap.contextKey !== contextKey) return;
+        refreshAfterSave(snap.contextKey, snap.date, saved.status);
+    }
+
+    const dialog = openInput && (
+        <FiledPlanDialog
+            key={openInput.contextKey}
+            openInput={openInput}
+            stillEligible={showFiledPlan && openInput.contextKey === contextKey}
+            basisStale={
+                basisStale ||
+                Boolean(
+                    forecastBasis &&
+                    openInput.measurementBasis &&
+                    forecastBasis !== openInput.measurementBasis,
+                )
+            }
+            onSaved={onSaved}
+            onClose={() => {
+                setOpenInput(null);
+                buttonRef.current?.focus();
+            }}
+        />
+    );
+
+    return {
+        showFiledPlan,
+        isRecorded,
+        buttonRef,
+        ack,
+        open,
+        retryRefresh: activeAck
+            ? () =>
+                  refreshAfterSave(
+                      activeAck.contextKey,
+                      activeAck.date,
+                      activeAck.status,
+                  )
+            : undefined,
+        dialog,
+    };
+}
+
 function ForecastPanelContent({
     day: shown,
     forecast,
@@ -259,102 +459,130 @@ function ForecastPanelContent({
         sentAt,
         panel?.hourGroups ?? panel?.rows ?? [],
         panel?.hasDaylightGap ?? false,
-        onRefresh,
+        onReloadForecast ?? onRefresh,
     );
-    if (!panel) {
+    const filedPlan = useFiledPlanController({
+        forecast,
+        displayForecast,
+        trialData,
+        readFailed,
+        live: changes.live,
+        issued: panel?.day.kind === "issued",
+        liveToday: changes.today,
+        onReloadForecast,
+    });
+
+    const body = (() => {
+        if (!panel) {
+            return (
+                <>
+                    {changes.line}
+                    <ForecastMissing
+                        forecast={forecast}
+                        afterTotal={afterTotal}
+                        pastDay={pastDay}
+                    />
+                </>
+            );
+        }
+        const { day, figure, isQuarter, allRows, hourGroups, rows } = panel;
+        const issued = day.kind === "issued";
+        const other = issued ? (displayForecast.other_figure ?? null) : null;
+        const otherName = trialData
+            ? t("trial")
+            : other && t(OTHER_FIGURE[other.assumption]);
+        const time = format.intervals(
+            forecast.timezone,
+            intervalTimeBounds(isQuarter, figure, allRows, rows, hourGroups),
+        );
+        const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
+
         return (
             <>
-                {changes.line}
-                <ForecastMissing
-                    forecast={forecast}
-                    afterTotal={afterTotal}
-                    pastDay={pastDay}
-                />
+                {issued && changes.line}
+                {day.kind === "issued" ? (
+                    <ForecastSummary
+                        forecast={displayForecast}
+                        retrying={retrying}
+                        refreshing={refreshing}
+                        readFailed={readFailed}
+                        productionFromFiles={productionFromFiles}
+                        result={forecastResult(displayForecast) ?? day.result}
+                        otherName={otherName}
+                        trial={activeTrialSummary(trialData)}
+                        trialPending={
+                            trialRetired
+                                ? false
+                                : (activeTrial?.pending ?? false)
+                        }
+                        liveToday={changes.today}
+                        pastDay={pastDay}
+                        onRefresh={onRefresh}
+                        onTrialConflict={
+                            trialAllowed ? onRetireTrial : undefined
+                        }
+                        showFiledPlan={filedPlan.showFiledPlan}
+                        isFiledPlanRecorded={filedPlan.isRecorded}
+                        filedPlanButtonRef={filedPlan.buttonRef}
+                        filedPlanAck={filedPlan.ack}
+                        onOpenFiledPlan={filedPlan.open}
+                        onRetryFiledPlanRefresh={filedPlan.retryRefresh}
+                    />
+                ) : (
+                    <RetrospectiveSummary
+                        forecast={forecast}
+                        value={day.value}
+                        rows={daylightIntervals(
+                            day.value.intervals ?? [],
+                            day.value.daylight,
+                        )}
+                        productionFromFiles={productionFromFiles}
+                        pastDay={pastDay}
+                    />
+                )}
+                {trialAllowed && (
+                    <ReturnHourTrialSection
+                        forecast={forecast}
+                        resolutionMinutes={isQuarter ? 15 : 60}
+                        refreshing={refreshing}
+                        retired={trialRetired}
+                        onRetire={onRetireTrial}
+                        onRefresh={onRefresh}
+                        onSnapshot={onTrialSnapshot}
+                    />
+                )}
+                {afterTotal}
+                {rows.length > 0 && (
+                    <ForecastChart
+                        rows={rows}
+                        outlined={day.kind === "retrospective"}
+                        quarter={isQuarter}
+                        otherName={otherName}
+                        time={time}
+                        timezone={forecast.timezone}
+                    />
+                )}
+                <PastDayHours state={pastDay}>
+                    {rows.length > 0 && (
+                        <ForecastIntervals
+                            changes={changes.table}
+                            rows={rows}
+                            hourGroups={hourGroups}
+                            resetKey={resetKey}
+                            otherName={otherName}
+                            label={t("hourly_values")}
+                            formatTime={time}
+                        />
+                    )}
+                </PastDayHours>
             </>
         );
-    }
-    const { day, figure, isQuarter, allRows, hourGroups, rows } = panel;
-    const issued = day.kind === "issued";
-    const other = issued ? (displayForecast.other_figure ?? null) : null;
-    const otherName = trialData
-        ? t("trial")
-        : other && t(OTHER_FIGURE[other.assumption]);
-    const time = format.intervals(
-        forecast.timezone,
-        intervalTimeBounds(isQuarter, figure, allRows, rows, hourGroups),
-    );
-    const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
+    })();
 
     return (
         <>
-            {issued && changes.line}
-            {day.kind === "issued" ? (
-                <ForecastSummary
-                    forecast={displayForecast}
-                    retrying={retrying}
-                    refreshing={refreshing}
-                    readFailed={readFailed}
-                    productionFromFiles={productionFromFiles}
-                    result={forecastResult(displayForecast) ?? day.result}
-                    otherName={otherName}
-                    trial={activeTrialSummary(trialData)}
-                    trialPending={
-                        trialRetired ? false : (activeTrial?.pending ?? false)
-                    }
-                    liveDay={changes.live}
-                    liveToday={changes.today}
-                    pastDay={pastDay}
-                    onRefresh={onRefresh}
-                    onReloadForecast={onReloadForecast}
-                    onTrialConflict={trialAllowed ? onRetireTrial : undefined}
-                />
-            ) : (
-                <RetrospectiveSummary
-                    forecast={forecast}
-                    value={day.value}
-                    rows={daylightIntervals(
-                        day.value.intervals ?? [],
-                        day.value.daylight,
-                    )}
-                    productionFromFiles={productionFromFiles}
-                    pastDay={pastDay}
-                />
-            )}
-            {trialAllowed && (
-                <ReturnHourTrialSection
-                    forecast={forecast}
-                    resolutionMinutes={isQuarter ? 15 : 60}
-                    refreshing={refreshing}
-                    retired={trialRetired}
-                    onRetire={onRetireTrial}
-                    onRefresh={onRefresh}
-                    onSnapshot={onTrialSnapshot}
-                />
-            )}
-            {afterTotal}
-            {rows.length > 0 && (
-                <ForecastChart
-                    rows={rows}
-                    outlined={day.kind === "retrospective"}
-                    quarter={isQuarter}
-                    otherName={otherName}
-                    time={time}
-                    timezone={forecast.timezone}
-                />
-            )}
-            <PastDayHours state={pastDay}>
-                {rows.length > 0 && (
-                    <ForecastIntervals
-                        changes={changes.table}
-                        rows={rows}
-                        hourGroups={hourGroups}
-                        resetKey={resetKey}
-                        otherName={otherName}
-                        label={t("hourly_values")}
-                        formatTime={time}
-                    />
-                )}
-            </PastDayHours>
+            {body}
+            {filedPlan.dialog}
         </>
     );
 }

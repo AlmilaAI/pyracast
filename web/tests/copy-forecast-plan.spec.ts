@@ -84,6 +84,15 @@ test("planColumn formats 24 hourly MWh values, night 0, outages, quarter sums an
     const kwh = planColumn(q, ws.unlicensed800KwUnits, "tr")!.split("\n");
     expect(kwh).toHaveLength(24);
     expect([kwh[0], kwh[7], kwh[12]]).toEqual(["0,000", "0,150", "0,450"]);
+    // Exact decimal addition avoids IEEE-754 half-way underflow (3 * 0.141 + 0.1415 = 0.5645 -> 0,565).
+    const boundary = dayForecast(
+        DAY,
+        (h, i) => (h === 12 ? (i === 3 ? 0.1415 : 0.141) : 0),
+        15,
+    );
+    expect(
+        planColumn(boundary, ws.licensed100MwUnits, "tr")!.split("\n")[12],
+    ).toBe("0,565");
 });
 
 test("planColumn returns null when a sunlit hour or quarter is missing or daylight is empty", () => {

@@ -1300,6 +1300,7 @@
         "srcTrialToday": "Dün bildirilen ilk KGÜP · Deneme: {choice} (MWh)",
         "srcSaved": "Kayıtlı ilk KGÜP (MWh)",
         "basisDiff": "Önceki kayıt farklı ölçüm noktasındaydı; değerler taşınmadı.",
+        "basisStale": "Santralin ölçüm noktası değişti; sayfayı yenileyin.",
         "hour": "{hour} (MWh)",
         "total": "Toplam: {total} MWh",
         "save": "Pyracast’a kaydet",

@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { roundedEnergy, scaleDecimal } from "@/lib/format/number";
 import {
@@ -77,21 +77,26 @@ function serverTimeNow({ asOf, sentAt }: { asOf: string; sentAt: number }) {
 }
 
 function useDeadlineClock(
+    scopeKey: string,
     asOf: string,
     sentAt: number,
     gates: Deadlines | null | undefined,
     expires: number,
-    refresh?: () => void,
+    refresh?: () => unknown,
 ) {
     // Include the whole request in elapsed time so a slow response cannot extend a deadline.
     // Keep the first request when polling returns the same snapshot.
     const [anchor, setAnchor] = useState({ asOf, sentAt });
     if (anchor.asOf !== asOf) setAnchor({ asOf, sentAt });
     const [now, setNow] = useState(() => serverTimeNow(anchor));
+    const crossedPlan = useRef<string | null>(null);
     const lastTime = useEffectEvent(() => now);
-    const reload = useEffectEvent(() => refresh?.());
+    const reload = useEffectEvent(() => {
+        void Promise.resolve(refresh?.()).catch(() => {});
+    });
     useEffect(() => {
-        const initial = Math.max(lastTime(), serverTimeNow(anchor));
+        const prior = lastTime();
+        const initial = Math.max(prior, serverTimeNow(anchor));
         const started = performance.now();
         const read = () => initial + (performance.now() - started);
         if (!gates) {
@@ -104,17 +109,27 @@ function useDeadlineClock(
         }
         const sale = Date.parse(gates.sale);
         const plan = Date.parse(gates.plan);
+        const anchorMs = Date.parse(anchor.asOf);
         const day = Date.parse(gates.day_start);
         const hour = 3600000;
         const lead = gates.revision_minutes * 60000;
+        const planKey = `${scopeKey}|${gates.plan}`;
         let timer: ReturnType<typeof setTimeout>;
-        let previous = initial;
+        let previous = prior;
         function tick() {
             clearTimeout(timer);
             if (document.hidden) return;
             const current = read();
             setNow(current);
-            if (previous < plan && current >= plan) reload();
+            if (
+                previous < plan &&
+                current >= plan &&
+                anchorMs < plan &&
+                crossedPlan.current !== planKey
+            ) {
+                crossedPlan.current = planKey;
+                reload();
+            }
             previous = current;
             const nextHour =
                 day + (Math.floor((current + lead - day) / hour) + 1) * hour;
@@ -133,8 +148,39 @@ function useDeadlineClock(
             clearTimeout(timer);
             document.removeEventListener("visibilitychange", tick);
         };
-    }, [anchor, gates, expires]);
+    }, [scopeKey, anchor, gates, expires]);
     return now;
+}
+
+function referenceColumn(kind: Reference["kind"]): HourChanges["column"] {
+    return kind === "confirmed" || kind === "published" ? "plan" : kind;
+}
+
+function resolveDeadlineLine(
+    gates: Deadlines,
+    hours: Hour[],
+    now: number,
+    closedThrough: number,
+    clock: (at: string | number) => string,
+    t: ReturnType<typeof useTranslations<"ForecastChanges">>,
+): string | undefined {
+    const lead = gates.revision_minutes * 60000;
+    if (now < Date.parse(gates.sale))
+        return t("sale", { time: clock(gates.sale) });
+    if (now < Date.parse(gates.plan))
+        return t("filing", { time: clock(gates.plan) });
+    if (now >= Date.parse(gates.day_start)) {
+        const first = hours.find(
+            (row) => Date.parse(row.start) > closedThrough,
+        );
+        if (first) {
+            return t("revision", {
+                hour: clock(first.start),
+                time: clock(Date.parse(first.start) - lead),
+            });
+        }
+    }
+    return undefined;
 }
 
 export function useForecastChanges(
@@ -142,7 +188,7 @@ export function useForecastChanges(
     sentAt: number,
     hours: Hour[],
     hasDaylightGap: boolean,
-    refresh?: () => void,
+    refresh?: () => unknown,
 ) {
     const locale = useLocale();
     const t = useTranslations("ForecastChanges");
@@ -156,6 +202,7 @@ export function useForecastChanges(
             ? Date.parse(fromPlantDay(shiftDay(forecast.date, 1), zone) ?? "")
             : 0;
     const now = useDeadlineClock(
+        `${forecast.plant_id ?? ""}|${forecast.date}`,
         forecast.as_of,
         sentAt,
         gates,
@@ -178,30 +225,19 @@ export function useForecastChanges(
     };
     let deadline: string | undefined;
     if (live && gates) {
-        const lead = gates.revision_minutes * 60000;
-        table.closedThrough = now + lead;
-        if (now < Date.parse(gates.sale))
-            deadline = t("sale", { time: clock(gates.sale) });
-        else if (now < Date.parse(gates.plan))
-            deadline = t("filing", { time: clock(gates.plan) });
-        else if (now >= Date.parse(gates.day_start)) {
-            const first = hours.find(
-                (row) => Date.parse(row.start) > table.closedThrough,
-            );
-            if (first)
-                deadline = t("revision", {
-                    hour: clock(first.start),
-                    time: clock(Date.parse(first.start) - lead),
-                });
-        }
+        table.closedThrough = now + gates.revision_minutes * 60000;
+        deadline = resolveDeadlineLine(
+            gates,
+            hours,
+            now,
+            table.closedThrough,
+            clock,
+            t,
+        );
     }
     let summary: string | undefined;
     if (reference && hours.length) {
         const refKind = reference.kind;
-        const column: HourChanges["column"] =
-            refKind === "confirmed" || refKind === "published"
-                ? "plan"
-                : refKind;
         const { differences, largest, count, missing } = compare(
             hours,
             reference,
@@ -209,7 +245,7 @@ export function useForecastChanges(
         );
         const time = clock(reference.at);
         if (largest) {
-            table.column = column;
+            table.column = referenceColumn(refKind);
             table.differences = differences;
             const amount = scaleDecimal(largest.delta, units.scale);
             const hour = clock(largest.start);

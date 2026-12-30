@@ -1300,8 +1300,9 @@ browserTest(
         // Draft edits survive a background poll and a 409 conflict.
         await dialog.getByLabel("12:00 (MWh)").fill("14,000");
 
-        // Trigger background poll while dialog is open.
-        await page.clock.fastForward(65_000);
+        // Trigger background poll while dialog is open (cadence.background is 120s).
+        await page.clock.fastForward(125_000);
+        await expect.poll(() => stalePollGate.release !== undefined).toBe(true);
         await expect(dialog.getByLabel("12:00 (MWh)")).toHaveValue("14,000");
 
         // Save -> 409 conflict retains draft and offers load current.
@@ -1549,5 +1550,389 @@ browserTest(
         await expect(dialog).toHaveCount(0);
         await expect(trigger).toBeFocused();
         expect(postCount).toBe(0);
+    },
+);
+
+browserTest(
+    "stops save when forecast_basis disagrees with cached plant basis",
+    async ({ page }) => {
+        await page.clock.setFixedTime(new Date(`${TODAY}T13:10:00Z`));
+        await ws.mockApi(page);
+        await page.route("**/api/session/", (r) =>
+            r.fulfill({
+                json: {
+                    ...ws.sessionIdentity(ws.firstAccount),
+                    language: "tr",
+                },
+            }),
+        );
+        // Cached /sites/ still says net_export, while live forecast_basis says ac_generation.
+        await page.route("**/api/tenants/1/sites/", (r) =>
+            r.fulfill({
+                json: ws.paged([
+                    makePlantSite({ measurementBasis: "net_export" }),
+                ]),
+            }),
+        );
+        const forecastWithNewBasis = {
+            ...makeForecast(TOMORROW, (h) =>
+                h < 7 || h > 16 ? null : h === 12 ? 15 : 0,
+            ),
+            forecast_basis: {
+                panel_capacity_mwp: 100,
+                limit_mw: 100,
+                limit_kind: null,
+                measurement_basis: "ac_generation" as const,
+                history_from: null,
+                history_through: null,
+                latest_usable_production_day: null,
+            },
+        };
+        await page.route("**/plants/21/forecast/**", (r) =>
+            r.fulfill({ json: forecastWithNewBasis }),
+        );
+        let posts = 0;
+        await page.route("**/plants/21/filed-plan/**", (route) => {
+            if (route.request().method() === "GET") {
+                return route.fulfill({
+                    json: confirmedStatus(TOMORROW, (h) =>
+                        h === 12 ? 12.3 : 0,
+                    ),
+                });
+            }
+            posts++;
+            return route.fulfill({ status: 500 });
+        });
+
+        await page.goto(`/app/w/1/plants/11/forecast/?date=${TOMORROW}`);
+        await page
+            .getByRole("button", { name: "Bildirdiğim ilk KGÜP", exact: true })
+            .click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText(/ölçüm noktası değişti/i)).toBeVisible();
+        await expect(
+            dialog.getByRole("button", { name: "Pyracast’a kaydet" }),
+        ).toHaveCount(0);
+        expect(posts).toBe(0);
+    },
+);
+
+browserTest(
+    "keeps unconfirmed state on 429 retry and never marks an unapplied old-basis revision as saved",
+    async ({ page }) => {
+        await page.clock.setFixedTime(new Date(`${TODAY}T13:10:00Z`));
+        await ws.mockApi(page);
+        await page.route("**/api/session/", (r) =>
+            r.fulfill({
+                json: {
+                    ...ws.sessionIdentity(ws.firstAccount),
+                    language: "tr",
+                },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (r) =>
+            r.fulfill({
+                json: ws.paged([
+                    makePlantSite({ measurementBasis: "net_export" }),
+                ]),
+            }),
+        );
+        await page.route("**/plants/21/forecast/**", (r) =>
+            r.fulfill({
+                json: makeForecast(TOMORROW, (h) =>
+                    h < 7 || h > 16 ? null : h === 12 ? 12.3 : 0,
+                ),
+            }),
+        );
+        let postCalls = 0;
+        const postBodies: Record<string, unknown>[] = [];
+        const oldBasisRecord = confirmedStatus(
+            TOMORROW,
+            (h) => (h === 12 ? 12.3 : 0),
+            {
+                revision: 1,
+                measurement_basis: "ac_generation",
+            },
+        );
+        await page.route("**/plants/21/filed-plan/**", (route) => {
+            if (route.request().method() === "GET") {
+                return route.fulfill({ json: oldBasisRecord });
+            }
+            postCalls++;
+            postBodies.push(
+                route.request().postDataJSON() as Record<string, unknown>,
+            );
+            if (postCalls === 1) {
+                return route.fulfill({ status: 502, body: "" });
+            }
+            if (postCalls === 2) {
+                return route.fulfill({
+                    status: 429,
+                    json: {
+                        code: "throttled",
+                        message: "Çok fazla istek.",
+                        retry_after: 5,
+                    },
+                });
+            }
+            return route.fulfill({
+                json: confirmedStatus(TOMORROW, (h) => (h === 12 ? 12.3 : 0), {
+                    revision: 2,
+                    outcome: "revised",
+                    measurement_basis: "net_export",
+                }),
+            });
+        });
+
+        await page.goto(`/app/w/1/plants/11/forecast/?date=${TOMORROW}`);
+        await page
+            .getByRole("button", { name: "Bildirdiğim ilk KGÜP", exact: true })
+            .click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByLabel("12:00 (MWh)")).toHaveValue("12,300");
+
+        // 1) First POST drops (502) -> unconfirmed, inputs locked.
+        await dialog
+            .getByRole("button", { name: "Pyracast’a kaydet", exact: true })
+            .click();
+        await expect(
+            dialog.getByText(/Yanıt alınamadı; kayıt işlenmiş olabilir/),
+        ).toBeVisible();
+        await expect(dialog.getByLabel("12:00 (MWh)")).toBeDisabled();
+
+        // 2) Retry gets 429 -> MUST stay unconfirmed with inputs locked!
+        await dialog
+            .getByRole("button", {
+                name: "Aynı kaydı tekrar dene",
+                exact: true,
+            })
+            .click();
+        await expect(dialog.getByText(/Çok fazla istek/)).toBeVisible();
+        await expect(dialog.getByLabel("12:00 (MWh)")).toBeDisabled();
+        await expect(
+            dialog.getByRole("button", {
+                name: "Aynı kaydı tekrar dene",
+                exact: true,
+            }),
+        ).toBeVisible();
+
+        // 3) Check current record returns old-basis revision 1 with same 12.3 MWh -> MUST NOT mark saved!
+        await dialog
+            .getByRole("button", {
+                name: "Güncel kaydı kontrol et",
+                exact: true,
+            })
+            .click();
+        await expect(dialog).toBeVisible();
+        await expect(page.getByText(/Kaydedildi: 15 Kasım 2026/)).toHaveCount(
+            0,
+        );
+
+        // 4) Resubmit now succeeds as revision 2 with identical payload.
+        await dialog
+            .getByRole("button", { name: "Pyracast’a kaydet", exact: true })
+            .click();
+        await expect(dialog).toHaveCount(0);
+        expect(postBodies).toHaveLength(3);
+        expect(postBodies[2]).toEqual(postBodies[0]);
+    },
+);
+
+browserTest(
+    "preserves edited draft and locks save when a poll returns missing forecast, and computes decimal draft total cleanly",
+    async ({ page }) => {
+        await page.clock.install({ time: new Date(`${TODAY}T13:10:00Z`) });
+        await ws.mockApi(page);
+        await page.route("**/api/session/", (r) =>
+            r.fulfill({
+                json: {
+                    ...ws.sessionIdentity(ws.firstAccount),
+                    language: "tr",
+                },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (r) =>
+            r.fulfill({ json: ws.paged([makePlantSite()]) }),
+        );
+        let turnOff = false;
+        await page.route("**/plants/21/forecast/**", (r) => {
+            if (turnOff) {
+                return r.fulfill({
+                    json: {
+                        ...makeForecast(TOMORROW, () => null),
+                        freshness: "missing",
+                        result: null,
+                        forecasts_off_since: TODAY,
+                    },
+                });
+            }
+            return r.fulfill({
+                json: makeForecast(TOMORROW, (h) =>
+                    h < 7 || h > 16 ? null : h === 12 ? 0.01 : 0,
+                ),
+            });
+        });
+        await page.route("**/plants/21/filed-plan/**", (r) =>
+            r.fulfill({ json: emptyStatus(TOMORROW) }),
+        );
+
+        await page.goto(`/app/w/1/plants/11/forecast/?date=${TOMORROW}`);
+        await page
+            .getByRole("button", { name: "Bildirdiğim ilk KGÜP", exact: true })
+            .click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+
+        // Decimal sum boundary: 0,010 + 0,0045 -> 0,015 MWh (never 0,014).
+        await dialog.getByLabel("13:00 (MWh)").fill("0,0045");
+        await expect(dialog.getByText("Toplam: 0,015 MWh")).toBeVisible();
+
+        // Edit hour 12 to 12,543210, then trigger poll returning forecasts off.
+        await dialog.getByLabel("12:00 (MWh)").fill("12,543210");
+        turnOff = true;
+        await page.clock.fastForward(125_000);
+
+        // Dialog MUST remain mounted with draft intact and Save locked!
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByLabel("12:00 (MWh)")).toHaveValue("12,543210");
+        await expect(
+            dialog.getByText("Bu gün için kayıt şu an yapılamıyor."),
+        ).toBeVisible();
+        await expect(
+            dialog.getByRole("button", {
+                name: "Pyracast’a kaydet",
+                exact: true,
+            }),
+        ).toBeDisabled();
+    },
+);
+
+browserTest(
+    "refreshes past 15:30 when an in-flight pre-close read crosses the deadline and surfaces a failed 15:30 refresh",
+    async ({ page }) => {
+        const hours = dayHours(TOMORROW);
+        await page.clock.install({ time: new Date(`${TODAY}T12:29:55Z`) });
+        await ws.mockApi(page);
+        await page.route("**/api/session/", (r) =>
+            r.fulfill({
+                json: {
+                    ...ws.sessionIdentity(ws.firstAccount),
+                    language: "tr",
+                },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (r) =>
+            r.fulfill({ json: ws.paged([makePlantSite()]) }),
+        );
+
+        let forecastCall = 0;
+        const preCloseGate: { release?: () => void } = {};
+        const sentRef: Forecast["reference"] = {
+            kind: "sent",
+            at: `${TODAY}T06:00:00Z`,
+            hours: hours.map((slot, idx) => ({
+                start: slot.starts_at,
+                energy_mwh: idx === 12 ? 10 : 0,
+                delta_mwh: idx === 12 ? 5 : 0,
+            })),
+        };
+        const confirmedRef: Forecast["reference"] = {
+            kind: "confirmed",
+            at: `${TODAY}T12:29:57Z`,
+            hours: hours.map((slot, idx) => ({
+                start: slot.starts_at,
+                energy_mwh: idx === 12 ? 15 : 0,
+                delta_mwh: 0,
+            })),
+        };
+        await page.route("**/plants/21/forecast/**", async (route) => {
+            forecastCall++;
+            if (forecastCall === 1) {
+                return route.fulfill({
+                    json: makeForecast(
+                        TOMORROW,
+                        (h) => (h < 7 || h > 16 ? null : h === 12 ? 15 : 0),
+                        { asOf: `${TODAY}T12:29:55Z`, reference: sentRef },
+                    ),
+                });
+            }
+            if (forecastCall === 2) {
+                // Post-save refresh starts at 12:29:57 and is still in flight across 12:30:00!
+                await new Promise<void>((resolve) => {
+                    preCloseGate.release = resolve;
+                });
+                return route.fulfill({
+                    json: makeForecast(
+                        TOMORROW,
+                        (h) => (h < 7 || h > 16 ? null : h === 12 ? 15 : 0),
+                        { asOf: `${TODAY}T12:29:58Z`, reference: sentRef },
+                    ),
+                });
+            }
+            if (forecastCall === 3) {
+                // First post-15:30 refresh fails -> failure MUST stay visible (not swallowed)!
+                return route.fulfill({
+                    status: 500,
+                    json: {
+                        code: "server_error",
+                        message: "Sunucu hatası",
+                    },
+                });
+            }
+            // Retry after 15:30 returns confirmed reference!
+            return route.fulfill({
+                json: makeForecast(
+                    TOMORROW,
+                    (h) => (h < 7 || h > 16 ? null : h === 12 ? 15 : 0),
+                    { asOf: `${TODAY}T12:30:02Z`, reference: confirmedRef },
+                ),
+            });
+        });
+        await page.route("**/plants/21/filed-plan/**", (route) => {
+            if (route.request().method() === "GET") {
+                return route.fulfill({ json: emptyStatus(TOMORROW) });
+            }
+            return route.fulfill({
+                json: confirmedStatus(TOMORROW, (h) => (h === 12 ? 15 : 0), {
+                    outcome: "recorded",
+                }),
+            });
+        });
+
+        await page.goto(`/app/w/1/plants/11/forecast/?date=${TOMORROW}`);
+        await expect(
+            page.getByText(/E-postadaki tahmine göre \(09:00\)/),
+        ).toBeVisible();
+
+        await page
+            .getByRole("button", { name: "Bildirdiğim ilk KGÜP", exact: true })
+            .click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        await dialog
+            .getByRole("button", { name: "Pyracast’a kaydet", exact: true })
+            .click();
+        await expect(dialog).toHaveCount(0);
+
+        // Wait until post-save pre-15:30 refresh is in flight, then cross 15:30 (12:30Z).
+        await expect.poll(() => preCloseGate.release !== undefined).toBe(true);
+        await page.clock.fastForward(6_000);
+        preCloseGate.release?.();
+
+        // 15:30 reload must have invalidated the pre-close read and surfaced its 500 failure visibly!
+        await expect.poll(() => forecastCall).toBe(3);
+        await expect(page.getByText(/Sunucu hatası/)).toBeVisible();
+
+        // Retry from the visible refresh error -> confirmed equality arrives immediately!
+        await page
+            .getByRole("button", { name: /Tekrar dene|Yenile|Güncelle/ })
+            .first()
+            .click();
+        await expect(
+            page.getByText("Kaydedilen ilk KGÜP ile aynı"),
+        ).toBeVisible();
+        await expect(page.getByText(/ekran güncellenemedi/i)).toHaveCount(0);
     },
 );

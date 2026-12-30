@@ -12,7 +12,6 @@ import {
 } from "react";
 import { api } from "@/lib/api/client";
 import { answerLost, ApiError, displayMessage } from "@/lib/api/errors";
-import { formatSummary } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import {
     submission,
@@ -25,9 +24,9 @@ import {
     buildFiledPlanSeed,
     buildFiledPlanSubmission,
     extractConflictCurrent,
+    formatDraftTotalMwh,
     hydrateFiledPlanFromStatus,
     statusMatchesSubmission,
-    sumValidDraftMwh,
     type FiledPlanConfirmInput,
     type FiledPlanHydrationMode,
     type FiledPlanOpenInput,
@@ -42,6 +41,7 @@ const filedPlanPath =
 
 type LoadState =
     | { status: "loading" }
+    | { status: "basis_stale" }
     | { status: "load_error"; message: string }
     | {
           status: "ready";
@@ -54,7 +54,11 @@ type LoadState =
 
 type SubmitState =
     | { status: "idle" }
-    | { status: "saving"; active: Submission }
+    | {
+          status: "saving";
+          active: Submission;
+          retryOf: FiledPlanConfirmInput | null;
+      }
     | { status: "checking"; active: Submission; body: FiledPlanConfirmInput }
     | { status: "error"; message: string }
     | { status: "conflict"; message: string; current: FiledPlanStatus | null }
@@ -84,14 +88,104 @@ function serverErrorText(error: unknown, fallback: string): string {
     return displayMessage(error, fallback);
 }
 
+function submitAlertMessage(
+    submitState: SubmitState,
+    t: ReturnType<typeof useTranslations<"FiledPlan">>,
+): string | null {
+    if (submitState.status === "error" || submitState.status === "conflict") {
+        return submitState.message;
+    }
+    if (submitState.status === "unconfirmed") {
+        return submitState.checkError
+            ? `${t("unconfirmed")} ${submitState.checkError}`
+            : t("unconfirmed");
+    }
+    return null;
+}
+
+function FiledPlanActions({
+    submitStatus,
+    busy,
+    canSave,
+    onLoadCurrent,
+    onCheckUnconfirmed,
+    onCancel,
+    t,
+}: {
+    submitStatus: SubmitState["status"];
+    busy: boolean;
+    canSave: boolean;
+    onLoadCurrent: () => void;
+    onCheckUnconfirmed: () => void;
+    onCancel: () => void;
+    t: ReturnType<typeof useTranslations<"FiledPlan">>;
+}) {
+    return (
+        <div className={styles.actions}>
+            {submitStatus === "conflict" ? (
+                <button
+                    key="load-current"
+                    type="button"
+                    className="button"
+                    disabled={busy}
+                    onClick={onLoadCurrent}
+                >
+                    {t("loadNow")}
+                </button>
+            ) : submitStatus === "unconfirmed" ? (
+                <>
+                    <button
+                        key="retry-save"
+                        type="submit"
+                        className="button"
+                        disabled={!canSave}
+                    >
+                        {t("retrySave")}
+                    </button>
+                    <button
+                        key="check-current"
+                        type="button"
+                        className="button secondary"
+                        disabled={busy}
+                        onClick={onCheckUnconfirmed}
+                    >
+                        {t("checkNow")}
+                    </button>
+                </>
+            ) : (
+                <button
+                    key="save"
+                    type="submit"
+                    className="button"
+                    aria-busy={busy}
+                    disabled={!canSave}
+                >
+                    {busy ? t("saving") : t("save")}
+                </button>
+            )}
+            <button
+                key="cancel"
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={onCancel}
+            >
+                {t("cancel")}
+            </button>
+        </div>
+    );
+}
+
 export function FiledPlanDialog({
     openInput,
     stillEligible,
+    basisStale = false,
     onSaved,
     onClose,
 }: {
     openInput: FiledPlanOpenInput;
     stillEligible: boolean;
+    basisStale?: boolean;
     onSaved: (status: FiledPlanStatus) => void;
     onClose: () => void;
 }) {
@@ -119,7 +213,11 @@ export function FiledPlanDialog({
     const loadSeq = useRef(0);
     const running = useRef(false);
 
-    const [load, setLoad] = useState<LoadState>({ status: "loading" });
+    const [load, setLoad] = useState<LoadState>(() =>
+        openInput.staleBasisMismatch
+            ? { status: "basis_stale" }
+            : { status: "loading" },
+    );
     const [values, setValues] = useState<string[]>(() =>
         snapshot.source.hours.map((hour) => hour.value),
     );
@@ -191,14 +289,15 @@ export function FiledPlanDialog({
     }, [applyServerStatus, snapshot.date, snapshot.scope, t]);
 
     useEffect(() => {
-        if (initialLoadStarted.current) return;
+        if (initialLoadStarted.current || openInput.staleBasisMismatch) return;
         initialLoadStarted.current = true;
         void fetchStatus();
-    }, [fetchStatus]);
+    }, [fetchStatus, openInput.staleBasisMismatch]);
 
     useEffect(() => {
         if (
             load.status === "load_error" ||
+            load.status === "basis_stale" ||
             submitState.status === "error" ||
             submitState.status === "conflict" ||
             submitState.status === "unconfirmed"
@@ -221,11 +320,14 @@ export function FiledPlanDialog({
         onClose();
     }
 
-    async function sendBody(body: FiledPlanConfirmInput) {
+    async function sendBody(
+        body: FiledPlanConfirmInput,
+        retryOf: FiledPlanConfirmInput | null = null,
+    ) {
         if (running.current || busy) return;
         const active = submission();
         running.current = true;
-        setSubmitState({ status: "saving", active });
+        setSubmitState({ status: "saving", active, retryOf });
         try {
             const saved = await api.post(filedPlanPath, {
                 path: snapshot.scope,
@@ -254,6 +356,14 @@ export function FiledPlanDialog({
                 });
                 return;
             }
+            if (retryOf !== null) {
+                setSubmitState({
+                    status: "unconfirmed",
+                    body: retryOf,
+                    checkError: serverErrorText(error, t("saveErr")),
+                });
+                return;
+            }
             setSubmitState({
                 status: "error",
                 message: serverErrorText(error, t("saveErr")),
@@ -270,12 +380,13 @@ export function FiledPlanDialog({
             busy ||
             running.current ||
             !stillEligible ||
+            basisStale ||
             submitState.status === "conflict"
         ) {
             return;
         }
         if (submitState.status === "unconfirmed") {
-            await sendBody(submitState.body);
+            await sendBody(submitState.body, submitState.body);
             return;
         }
         const built = buildFiledPlanSubmission({
@@ -309,16 +420,20 @@ export function FiledPlanDialog({
             });
             active.confirm();
             if (!mounted.current) return;
-            if (statusMatchesSubmission(current, pendingBody)) {
+            if (
+                statusMatchesSubmission({
+                    server: current,
+                    body: pendingBody,
+                    expectedBasis: snapshot.measurementBasis,
+                })
+            ) {
                 finishSaved(current);
                 return;
             }
+            const expectedRevision = pendingBody.expected_revision ?? 0;
             if (
-                current.revision !== pendingBody.expected_revision &&
-                !(
-                    pendingBody.expected_revision === 0 &&
-                    current.status === "none"
-                )
+                current.revision !== expectedRevision &&
+                !(expectedRevision === 0 && current.status === "none")
             ) {
                 setSubmitState({
                     status: "conflict",
@@ -361,34 +476,32 @@ export function FiledPlanDialog({
             })
           : t(isToday ? "srcForecastToday" : "srcForecast");
 
-    const draftTotal = useMemo(
+    const formattedTotal = useMemo(
         () =>
             load.status === "ready"
-                ? sumValidDraftMwh(values, snapshot.locale)
+                ? formatDraftTotalMwh(values, snapshot.locale)
                 : null,
         [load.status, snapshot.locale, values],
     );
-    const formattedTotal =
-        draftTotal === null
-            ? null
-            : formatSummary(snapshot.locale, draftTotal, {
-                  scale: 1,
-                  summary_decimals: 3,
-              });
 
-    const inputsLocked = busy || unconfirmed || !stillEligible;
+    const inputsLocked = busy || unconfirmed || !stillEligible || basisStale;
     const canSave =
         load.status === "ready" &&
         stillEligible &&
+        !basisStale &&
         !busy &&
         submitState.status !== "conflict";
+
+    const submitAlert = submitAlertMessage(submitState, t);
 
     return (
         <dialog
             ref={dialog}
             className={styles.dialog}
             aria-labelledby={`${id}-title`}
-            aria-describedby={`${id}-meta`}
+            aria-describedby={
+                load.status === "basis_stale" ? undefined : `${id}-meta`
+            }
             onCancel={(event) => {
                 event.preventDefault();
                 closeWhenIdle();
@@ -398,12 +511,34 @@ export function FiledPlanDialog({
             <h2 id={`${id}-title`}>
                 {t(isEdit ? "editTitle" : "title", { day: dayLabel })}
             </h2>
-            <p id={`${id}-meta`} className={styles.meta}>
-                {sourceLine}
-            </p>
+            {load.status !== "basis_stale" && (
+                <p id={`${id}-meta`} className={styles.meta}>
+                    {sourceLine}
+                </p>
+            )}
             {load.status === "loading" ? (
                 <>
                     <p role="status">{t("loading")}</p>
+                    <div className={styles.actions}>
+                        <button
+                            type="button"
+                            className="button secondary"
+                            onClick={closeWhenIdle}
+                        >
+                            {t("close")}
+                        </button>
+                    </div>
+                </>
+            ) : load.status === "basis_stale" ? (
+                <>
+                    <div
+                        ref={alertRef}
+                        tabIndex={-1}
+                        className={styles.alert}
+                        role="alert"
+                    >
+                        {t("basisStale")}
+                    </div>
                     <div className={styles.actions}>
                         <button
                             type="button"
@@ -446,7 +581,11 @@ export function FiledPlanDialog({
                     {load.mode === "basis_changed" && (
                         <Notice warning>{t("basisDiff")}</Notice>
                     )}
-                    {!stillEligible && <Notice>{t("unavailable")}</Notice>}
+                    {basisStale ? (
+                        <Notice warning>{t("basisStale")}</Notice>
+                    ) : (
+                        !stillEligible && <Notice>{t("unavailable")}</Notice>
+                    )}
                     <div className={styles.grid}>
                         {snapshot.source.hours.map((slot, index) => {
                             const hourText = format.clock(
@@ -519,92 +658,25 @@ export function FiledPlanDialog({
                             <span>{t("total", { total: formattedTotal })}</span>
                         </div>
                     )}
-                    {submitState.status === "error" && (
+                    {submitAlert && (
                         <div
                             ref={alertRef}
                             tabIndex={-1}
                             className={styles.alert}
                             role="alert"
                         >
-                            {submitState.message}
+                            {submitAlert}
                         </div>
                     )}
-                    {submitState.status === "conflict" && (
-                        <div
-                            ref={alertRef}
-                            tabIndex={-1}
-                            className={styles.alert}
-                            role="alert"
-                        >
-                            {submitState.message}
-                        </div>
-                    )}
-                    {submitState.status === "unconfirmed" && (
-                        <div
-                            ref={alertRef}
-                            tabIndex={-1}
-                            className={styles.alert}
-                            role="alert"
-                        >
-                            {submitState.checkError
-                                ? `${t("unconfirmed")} ${submitState.checkError}`
-                                : t("unconfirmed")}
-                        </div>
-                    )}
-                    <div className={styles.actions}>
-                        {submitState.status === "conflict" ? (
-                            <button
-                                key="load-current"
-                                type="button"
-                                className="button"
-                                disabled={busy}
-                                onClick={() => void handleLoadCurrent()}
-                            >
-                                {t("loadNow")}
-                            </button>
-                        ) : submitState.status === "unconfirmed" ? (
-                            <>
-                                <button
-                                    key="retry-save"
-                                    type="submit"
-                                    className="button"
-                                    disabled={!canSave}
-                                >
-                                    {t("retrySave")}
-                                </button>
-                                <button
-                                    key="check-current"
-                                    type="button"
-                                    className="button secondary"
-                                    disabled={busy}
-                                    onClick={() =>
-                                        void handleCheckUnconfirmed()
-                                    }
-                                >
-                                    {t("checkNow")}
-                                </button>
-                            </>
-                        ) : (
-                            <button
-                                key="save"
-                                type="submit"
-                                className="button"
-                                aria-busy={busy}
-                                disabled={!canSave}
-                            >
-                                {busy ? t("saving") : t("save")}
-                            </button>
-                        )}
-                        <button
-                            key="cancel"
-                            type="button"
-                            className="button secondary"
-                            disabled={busy}
-                            onClick={closeWhenIdle}
-                        >
-                            {t("cancel")}
-                        </button>
-                    </div>
+                    <FiledPlanActions
+                        submitStatus={submitState.status}
+                        busy={busy}
+                        canSave={canSave}
+                        onLoadCurrent={() => void handleLoadCurrent()}
+                        onCheckUnconfirmed={() => void handleCheckUnconfirmed()}
+                        onCancel={closeWhenIdle}
+                        t={t}
+                    />
                 </form>
             )}
         </dialog>

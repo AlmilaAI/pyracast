@@ -1300,6 +1300,7 @@
         "srcTrialToday": "First KGÜP filed yesterday · Trial: {choice} (MWh)",
         "srcSaved": "Recorded first KGÜP (MWh)",
         "basisDiff": "Previous record used another meter point; values were not carried over.",
+        "basisStale": "Plant meter point changed; reload the page.",
         "hour": "{hour} (MWh)",
         "total": "Total: {total} MWh",
         "save": "Save in Pyracast",
