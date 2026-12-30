@@ -1,7 +1,9 @@
 {
-    "leadPrefix": "Pyracast’i ",
-    "leadSuffix": " işletir.",
     "draftsTitle": "Bize yazın",
+    "copyAction": "E-postayı kopyala",
+    "copyCopied": "Kopyalandı.",
+    "copyFailed": "Kopyalanamadı. Adresi seçip kopyalayın.",
+    "copyManualLabel": "İletişim e-posta adresi",
     "drafts": [
         {
             "id": "talk",

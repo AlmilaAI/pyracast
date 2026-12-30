@@ -1021,6 +1021,32 @@ test("returning from 2027 at another hour reads that hour's own prices", async (
     await expect(total(page)).toHaveText(lira("1.392,46"));
 });
 
+test("imbalance desktop bill reserves visible space on both sides of the plus in #tutar", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(guide.path);
+    await expect(loss(page)).toHaveText(lira("1.884"));
+    await expect(page.locator("#tutar")).toContainText("192");
+    await expect(total(page)).toHaveText(lira("2.076"));
+    const spacing = await page.locator("#tutar").evaluate((bill) => {
+        const items = [...bill.children] as HTMLElement[];
+        const lossOut = items[0]!
+            .querySelector("output")!
+            .getBoundingClientRect();
+        const kupstOut = items[1]!
+            .querySelector("output")!
+            .getBoundingClientRect();
+        return {
+            gap: kupstOut.left - lossOut.right,
+        };
+    });
+    expect(
+        spacing.gap,
+        "real gap between 1.884 TL and 192 TL around +",
+    ).toBeGreaterThanOrEqual(28);
+});
+
 test("January prices distinguish an ambiguous shortage from balanced settlement", async ({
     page,
 }) => {
