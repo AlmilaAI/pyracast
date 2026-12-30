@@ -474,7 +474,7 @@
         "diff_same": "Aynı",
         "compared_coverage": "{days} gün · Karşılaştırılan {hours} saat",
         "calculated_afterwards_all": "Model tahmini.",
-        "calculated_afterwards_some": "{count} günde model tahmini, kalanında canlı tahmin.",
+        "calculated_afterwards_some": "{count} günde model tahmini, kalanında KGÜP tahmini.",
         "empty_nothing_to_compare": "Bu ayda karşılaştırılacak saat yok.",
         "empty_no_plan": "Bu ay için plan kaydı yok.",
         "excluded_title_plan": "Karşılaştırma dışındaki saatler",

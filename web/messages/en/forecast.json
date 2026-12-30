@@ -474,7 +474,7 @@
         "diff_same": "Same",
         "compared_coverage": "{days, plural, one {# day} other {# days}} · {hours, plural, one {# compared hour} other {# compared hours}}",
         "calculated_afterwards_all": "Model forecast.",
-        "calculated_afterwards_some": "Model forecast on {count, plural, one {# day} other {# days}}, live forecast on the rest.",
+        "calculated_afterwards_some": "Model forecast on {count, plural, one {# day} other {# days}}, KGÜP forecast on the rest.",
         "empty_nothing_to_compare": "No hours to compare in this month.",
         "empty_no_plan": "No production plan recorded for this month.",
         "excluded_title_plan": "Hours outside the comparison",
