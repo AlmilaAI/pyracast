@@ -21,6 +21,7 @@ from pyracast.market_rules.catalog import RULES
 from pyracast.market_rules.models import MarketDecision
 from pyracast.market_rules.preview import preview
 from pyracast.market_rules.publication import destination, published_revision
+from pyracast.market_rules.rates import first_unpriced_day
 from pyracast.market_rules.register import (
     Entry,
     history,
@@ -182,6 +183,7 @@ def _check(entries: list[Entry], proposal: Entry, today: date) -> dict[str, Any]
         "moved": bool(target and proposal.values and len(days) > 1),
         "days": [(day, list(changes(day))) for day in days],
         "past": days[0] < today,
+        "unpriced": first_unpriced_day(entries, proposal),
         "effect": None
         if source_only
         else preview(
@@ -328,7 +330,10 @@ class RatesPage:
         return self.write(group, form)
 
     def save(self, proposal: Entry) -> HttpResponse:
-        if self.request.POST.get("confirm") != "yes":
+        ticks = self.request.POST
+        if ticks.get("confirm") != "yes":
+            return HttpResponseBadRequest()
+        if ticks.get("unpriced") != "yes" and first_unpriced_day(self.entries, proposal):
             return HttpResponseBadRequest()
         if not has_console_passkey_proof(self.request):
             return self.site.demand_confirmation(self.request)

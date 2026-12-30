@@ -111,8 +111,7 @@ export function ReminderTiming({
                                   {
                                       value: "day" as const,
                                       label: t("updates.day"),
-                                      description:
-                                          noMore("day") ?? t("dayChanges"),
+                                      description: noMore("day"),
                                   },
                               ]
                             : []),

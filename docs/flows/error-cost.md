@@ -7,6 +7,9 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
 
 - `src/pyracast/plants/error_cost_month.py` — `plant_month_error_cost` calculation.
 - `src/pyracast/plants/error_cost_workbook.py` — downloadable Excel error-cost workbook.
+- `tests/fixtures/settlement_cases.json` — hours priced from the law, without our code. The server
+  (`tests/test_settlement_cases.py`) and the public calculators
+  (`web/tests/settlement-cases.spec.ts`) must both match every one; add new cases there.
 
 ## How it works
 
