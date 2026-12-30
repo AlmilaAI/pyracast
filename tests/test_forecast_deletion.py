@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -10,6 +10,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Tenant
 from pyracast.deletion_record import Counted, Deleted, deletion_of, deletion_records
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.local_time import local_day_bounds
@@ -22,6 +23,7 @@ from pyracast.method_forecasts.forecast_deletion import (
     delete_live_forecasts,
     estimate_deletion,
     live_deletion,
+    plant_name,
 )
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.other_versions import other_version_days
@@ -214,7 +216,7 @@ def remove_live(
     by: User,
     now: datetime,
     seen: str | None = None,
-    forget_mails: Callable[[Collection[int]], None] = forget_forecasts,
+    typed_name: str | None = None,
 ) -> RetrospectiveRequest | None:
     if seen is None:
         seen = live_deletion(
@@ -226,10 +228,11 @@ def remove_live(
         first,
         last,
         seen=seen,
+        typed_name=plant_name(plant) if typed_name is None else typed_name,
         asked_by=ASKED,
         now=now,
         named_in_open_mail=named_in_open_mail,
-        forget_mails=forget_mails,
+        forget_mails=forget_forecasts,
     )
 
 
@@ -414,6 +417,23 @@ def test_nothing_is_deleted_beside_an_open_calculation(ready: Morning) -> None:
     assert not MethodIssue.objects.filter(pk=round_.pk).exists()
 
 
+def test_the_typed_name_is_the_plants_when_its_live_forecasts_go(ready: Morning) -> None:
+    day = QUALIFYING[0]
+    round_ = live(ready, day)
+    typed = plant_name(ready.plant)
+    Plant.objects.filter(pk=ready.plant.pk).update(name="Renamed meanwhile")
+
+    def press(name: str) -> RetrospectiveRequest | None:
+        return remove_live(
+            ready.plant, day, day, by=ready.system.admin, now=ready.now, typed_name=name
+        )
+
+    assert press(typed) is None
+    assert MethodIssue.objects.get() == round_
+    assert not deletion_records().exists()
+    assert press("Renamed meanwhile") is not None
+
+
 def test_a_fault_in_the_middle_leaves_every_forecast(
     ready: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -434,7 +454,18 @@ def test_a_fault_in_the_middle_leaves_every_forecast(
     assert not RetrospectiveUnit.objects.exists()
 
 
-def test_only_a_platform_administrator_deletes_and_only_a_present_plant(ready: Morning) -> None:
+def _plant_in_the_bin(site: Morning) -> None:
+    Region.objects.filter(pk=site.plant.region_id).update(deleted_at=site.now)
+
+
+def _workspace_in_the_bin(site: Morning) -> None:
+    Tenant.objects.filter(pk=site.system.tenant.pk).update(deleted_at=site.now)
+
+
+@pytest.mark.parametrize("in_the_bin", [_plant_in_the_bin, _workspace_in_the_bin])
+def test_only_a_platform_administrator_deletes_and_only_a_present_plant(
+    ready: Morning, in_the_bin: Callable[[Morning], None]
+) -> None:
     last, middle, _first = QUALIFYING
     estimate(ready, last)
     live(ready, middle)
@@ -442,7 +473,7 @@ def test_only_a_platform_administrator_deletes_and_only_a_present_plant(ready: M
     for remove, day in ((remove_estimates, last), (remove_live, middle)):
         with pytest.raises(ForbiddenError):
             remove(ready.plant, day, day, by=ready.system.member, now=ready.now)
-    Region.objects.filter(pk=ready.plant.region_id).update(deleted_at=ready.now)
+    in_the_bin(ready)
     for remove, day in ((remove_estimates, last), (remove_live, middle)):
         with pytest.raises(DomainError) as refusal:
             remove(ready.plant, day, day, by=ready.system.admin, now=ready.now)

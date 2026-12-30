@@ -156,14 +156,19 @@ def live_deletion(
     )
 
 
+def plant_name(plant: Plant) -> str:
+    return plant.name or plant.region.name
+
+
 def _lock(access: Platform, region_id: int) -> tuple[User, Plant]:
-    """No calculation of the plant is open or ends while the lock is held."""
+    """No calculation of the plant is open or ends while the lock is held, and neither it nor its
+    workspace goes to the bin."""
     operator = lock_platform_operator(access.user.pk)
     if operator is None:
         raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
     found = _plant(region_id)
     plant = lock_plant_for_forecast(found.region.tenant_id, region_id, found.pk)
-    if plant is None:
+    if plant is None or plant.region.tenant.deleted_at is not None:
         raise DomainError(ErrorCode.NOT_FOUND, status=404)
     if RetrospectiveRequest.objects.filter(plant=plant, status=RequestStatus.OPEN).exists():
         raise ConflictError(ErrorCode.PENDING_REQUEST_LIMIT)
@@ -235,7 +240,7 @@ def _record(
             tenant_id=plant.region.tenant_id,
             workspace=plant.region.tenant.name,
             object_id=plant.pk,
-            name=plant.name or plant.region.name,
+            name=plant_name(plant),
             asked_by=asked_by,
             counts={counted: len(days)},
             first_day=days[0],
@@ -277,12 +282,13 @@ def delete_live_forecasts(
     last: date,
     *,
     seen: str,
+    typed_name: str,
     asked_by: str,
     now: datetime,
     named_in_open_mail: NamedInOpenMail,
     forget_mails: ForgetMails,
 ) -> RetrospectiveRequest | None:
-    """None, with nothing deleted, where the days are no longer what the page showed."""
+    """None, with nothing deleted, where the days or the name are no longer what the page showed."""
     unlocked = _plant(region_id)
     shown = live_deletion(unlocked, first, last, now=now, named_in_open_mail=named_in_open_mail)
     if not shown.days or shown.seen != seen:
@@ -292,7 +298,7 @@ def delete_live_forecasts(
     with transaction.atomic():
         operator, plant = _lock(access, region_id)
         found = live_deletion(plant, first, last, now=now, named_in_open_mail=named_in_open_mail)
-        if found.seen != seen:
+        if found.seen != seen or plant_name(plant) != typed_name:
             return None
         rows = _past(plant, MethodIssueOrigin.LIVE, now).filter(target_date__in=found.days)
         request = _keep_empty(

@@ -30,6 +30,7 @@ from pyracast.method_forecasts.forecast_deletion import (
     estimate_span,
     live_deletion,
     live_span,
+    plant_name,
 )
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import Period, selection_plant
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
 
 KEPT = {
-    Kept.ESTIMATE: gettext_lazy("Delete the estimate first"),
+    Kept.ESTIMATE: gettext_lazy("Delete the model forecast first"),
     Kept.FILED_PLAN: gettext_lazy("Confirmed as the filed plan"),
     Kept.OPEN_MAIL: gettext_lazy("An email with this forecast is still open"),
 }
@@ -83,7 +84,7 @@ def deletion_choices(region_id: int, now: datetime) -> list[dict[str, Any]]:
             auto_id="estimates_%s",
         )
         choices.append(
-            _choice(_("Delete past estimates"), "workspace_delete_estimates", region_id, form)
+            _choice(_("Delete model forecasts"), "workspace_delete_estimates", region_id, form)
         )
     if span := live_span(plant, now):
         form = PastDaysForm(period=_period(span), auto_id="live_%s")
@@ -111,8 +112,8 @@ def _estimate_context(found: EstimateDeletion) -> dict[str, Any]:
             % {"count": live}
         )
     head = ngettext(
-        "The estimate of %(count)s day is deleted",
-        "The estimates of %(count)s days are deleted",
+        "The model forecast of %(count)s day is deleted",
+        "The model forecasts of %(count)s days are deleted",
         count,
     ) % {"count": count}
     return {
@@ -121,8 +122,8 @@ def _estimate_context(found: EstimateDeletion) -> dict[str, Any]:
         "line": f"{head}; {', '.join(ends)}.",
         "note": _("Live forecasts are not deleted."),
         "button": ngettext(
-            "Delete the estimate of %(count)s day",
-            "Delete the estimates of %(count)s days",
+            "Delete the model forecast of %(count)s day",
+            "Delete the model forecasts of %(count)s days",
             count,
         )
         % {"count": count},
@@ -155,10 +156,6 @@ def _live_context(found: LiveDeletion) -> dict[str, Any]:
     return context
 
 
-def _name(plant: Plant) -> str:
-    return plant.name or plant.region.name
-
-
 def _page_url(region_id: int) -> str:
     return reverse("admin:workspace_retrospective", args=(region_id,))
 
@@ -183,7 +180,7 @@ class _Page:
             self.request,
             "plants",
             self.title,
-            {"region": plant.region, "plant_name": _name(plant), **context},
+            {"region": plant.region, "plant_name": plant_name(plant), **context},
             status=status,
             template="forecast_deletion",
         )
@@ -214,7 +211,7 @@ class _Page:
                 add_refusal(form, refusal)
             return refusal.status
         if deletion is None:
-            messages.warning(self.request, _("These days have changed since. Nothing was deleted."))
+            messages.warning(self.request, _("This page was out of date. Nothing was deleted."))
             return redirect(self.request.get_full_path())
         messages.success(
             self.request, _("Deleted. To calculate these days again, use “Only certain days”.")
@@ -242,7 +239,7 @@ def _open(
 def delete_estimates_page(
     request: HttpRequest, region_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
-    page = _open(request, region_id, site, _("Delete past estimates"), estimate_span)
+    page = _open(request, region_id, site, _("Delete model forecasts"), estimate_span)
     if isinstance(page, HttpResponse):
         return page
     now = timezone.now()
@@ -262,7 +259,7 @@ def delete_estimates_page(
         return answer
     found = estimate_deletion(page.plant, *page.range, now=now)
     if not found.days:
-        return page.choose_again(_("There is no estimate on these days."))
+        return page.choose_again(_("There is no model forecast on these days."))
     return page.respond({"form": form, **_estimate_context(found)}, answer)
 
 
@@ -288,13 +285,14 @@ def delete_live_forecasts_page(
             region_id,
             *page.range,
             seen=values["seen"],
+            typed_name=values["plant_name"],
             asked_by=values["asked_by"],
             now=now,
             named_in_open_mail=named_in_open_mail,
             forget_mails=forget_forecasts,
         )
 
-    form = LiveDeletionForm(form_data(request), name=_name(page.plant))
+    form = LiveDeletionForm(form_data(request), name=plant_name(page.plant))
     if isinstance(answer := page.press(form, delete), HttpResponse):
         return answer
     found = live_deletion(page.plant, *page.range, now=now, named_in_open_mail=named_in_open_mail)

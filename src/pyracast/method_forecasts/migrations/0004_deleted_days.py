@@ -19,7 +19,7 @@ REASONS = (
     ("delivery_protected", "Used by a forecast email"),
     ("superseded_inputs", "Plant records changed"),
     ("invalid_evidence", "Stored outage records invalid"),
-    ("deleted", "Estimate deleted"),
+    ("deleted", "Model forecast deleted"),
     ("live_deleted", "Live forecast deleted"),
 )
 

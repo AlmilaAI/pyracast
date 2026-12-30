@@ -1839,8 +1839,8 @@ msgstr "EPİAŞ üretim okumaları gecikti"
 msgid "Delete live forecasts"
 msgstr "Canlı tahminleri sil"
 
-msgid "Delete past estimates"
-msgstr "Geçmiş tahminleri sil"
+msgid "Delete model forecasts"
+msgstr "Model tahminlerini sil"
 
 msgid "Delete permanently"
 msgstr "Kalıcı olarak sil"
@@ -1854,20 +1854,20 @@ msgstr "Santrali sil"
 msgid "Delete the draft"
 msgstr "Taslağı sil"
 
-msgid "Delete the estimate first"
-msgstr "Önce sonradan hesaplanan tahmini silin"
-
-#, python-format
-msgid "Delete the estimate of %(count)s day"
-msgid_plural "Delete the estimates of %(count)s days"
-msgstr[0] "%(count)s günün tahminini sil"
-msgstr[1] "%(count)s günün tahminini sil"
-
 #, python-format
 msgid "Delete the live forecasts of %(count)s day"
 msgid_plural "Delete the live forecasts of %(count)s days"
 msgstr[0] "%(count)s günün canlı tahminlerini sil"
 msgstr[1] "%(count)s günün canlı tahminlerini sil"
+
+msgid "Delete the model forecast first"
+msgstr "Önce model tahminini silin"
+
+#, python-format
+msgid "Delete the model forecast of %(count)s day"
+msgid_plural "Delete the model forecasts of %(count)s days"
+msgstr[0] "%(count)s günün model tahminini sil"
+msgstr[1] "%(count)s günün model tahminini sil"
 
 msgid "Delete this plant"
 msgstr "Bu santrali sil"
@@ -2488,9 +2488,6 @@ msgstr "Hata"
 
 msgid "Estimate unavailable"
 msgstr "Tahmin hesaplanamıyor"
-
-msgid "Estimates deleted"
-msgstr "Tahminler silindi"
 
 msgid "Every requested day needs a verified UEVÇB mapping."
 msgstr "İstenen her gün için doğrulanmış bir UEVÇB eşlemesi gerekir."
@@ -3821,6 +3818,9 @@ msgstr "Model alanları"
 
 msgid "Model forecasts"
 msgstr "Model tahmini"
+
+msgid "Model forecasts deleted"
+msgstr "Model tahminleri silindi"
 
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
@@ -6938,12 +6938,6 @@ msgstr ""
 msgid "The end comes after the start, at most three years."
 msgstr "Bitiş başlangıçtan sonra ve en çok üç yıl içinde olmalı."
 
-#, python-format
-msgid "The estimate of %(count)s day is deleted"
-msgid_plural "The estimates of %(count)s days are deleted"
-msgstr[0] "%(count)s günün sonradan hesaplanan tahmini silinir"
-msgstr[1] "%(count)s günün sonradan hesaplanan tahmini silinir"
-
 msgid "The figures changed after you opened this page. Look at them again."
 msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 
@@ -7145,6 +7139,12 @@ msgstr ""
 
 msgid "The meter is missing from the directory."
 msgstr "Sayaç dizinde yok."
+
+#, python-format
+msgid "The model forecast of %(count)s day is deleted"
+msgid_plural "The model forecasts of %(count)s days are deleted"
+msgstr[0] "%(count)s günün model tahmini silinir"
+msgstr[1] "%(count)s günün model tahmini silinir"
 
 msgid "The morning update is waiting past its time."
 msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
@@ -7605,11 +7605,11 @@ msgstr "Bu dönemde belirgin bir fark yok."
 msgid "There is no entered value to remove."
 msgstr "Kaldırılacak girilen değer yok."
 
-msgid "There is no estimate on these days."
-msgstr "Bu günlerde silinecek tahmin yok."
-
 msgid "There is no live forecast on these days."
 msgstr "Bu günlerde canlı tahmin yok."
+
+msgid "There is no model forecast on these days."
+msgstr "Bu günlerde model tahmini yok."
 
 msgid "Thermal class"
 msgstr "Isıl sınıf"
@@ -7622,9 +7622,6 @@ msgstr "Bu firmalara gidecek"
 
 msgid "These days are not tried again automatically."
 msgstr "Bu günler kendiliğinden yeniden denenmez."
-
-msgid "These days have changed since. Nothing was deleted."
-msgstr "Bu günler bu arada değişti. Hiçbir şey silinmedi."
 
 msgid "These forecasts reach nobody of the firm."
 msgstr "Bu tahminler firmadan kimseye ulaşmıyor."
@@ -7875,6 +7872,9 @@ msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
 
 msgid "This page is out of date."
 msgstr "Bu sayfa güncel değil."
+
+msgid "This page was out of date. Nothing was deleted."
+msgstr "Bu sayfa eskimişti. Hiçbir şey silinmedi."
 
 #, python-format
 msgid ""

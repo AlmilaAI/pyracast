@@ -96,23 +96,23 @@ def test_past_estimates_go_with_one_press(series_reads: SeriesReads) -> None:
 
     english, _ = opened(client, url)
     assert (
-        "The estimates of 2 days are deleted; 1 day stays empty, 1 day shows its live forecast."
-        in english
+        "The model forecasts of 2 days are deleted; 1 day stays empty, "
+        "1 day shows its live forecast." in english
     )
     assert "Live forecasts are not deleted." in english
     turkish, seen = opened(client, url, "tr")
     assert (
-        "2 günün sonradan hesaplanan tahmini silinir; 1 gün boş kalır, "  # noqa: RUF001
+        "2 günün model tahmini silinir; 1 gün boş kalır, "  # noqa: RUF001
         "1 günde canlı tahmin görünür." in turkish  # noqa: RUF001
     )
-    assert "2 günün tahminini sil" in turkish
+    assert "2 günün model tahminini sil" in turkish
     assert MethodIssue.objects.count() == 3
 
     response = client.post(url, seen, follow=True)
     result = RetrospectiveRequest.objects.get()
     assert response.redirect_chain == [(f"{plant_page(facts)}?request={result.pk}", 302)]
     html = response.content.decode()
-    assert "Estimates deleted" in html
+    assert "Model forecasts deleted" in html
     assert "Deleted. To calculate these days again, use “Only certain days”." in html
     assert "Started by" not in html
     assert "All results" not in html
@@ -132,8 +132,8 @@ def test_a_press_after_the_days_changed_deletes_nothing(facts: PlantMethodFacts)
     _, seen = opened(client, url)
     estimate(facts, DAY - STEP)
     html = client.post(url, seen, follow=True).content.decode()
-    assert "These days have changed since. Nothing was deleted." in html
-    assert "The estimates of 3 days are deleted; 3 days stay empty." in html
+    assert "This page was out of date. Nothing was deleted." in html
+    assert "The model forecasts of 3 days are deleted; 3 days stay empty." in html
     assert client.post(url, {}).status_code == 400
     assert MethodIssue.objects.count() == 3
 
@@ -146,13 +146,13 @@ def test_days_that_cannot_be_deleted_are_refused(facts: PlantMethodFacts) -> Non
     live(facts, DAY)
     none = client.get(address(facts, ESTIMATES, DAY - STEP, DAY - STEP))
     assert none.status_code == 400
-    assert "There is no estimate on these days." in none.content.decode()
+    assert "There is no model forecast on these days." in none.content.decode()
     outside = client.get(address(facts, ESTIMATES, DAY - 30 * STEP, DAY))
     assert outside.status_code == 400
     assert "Choose a day between" in outside.content.decode()
     # The live forecast of a day that also has an estimate waits for the estimate to go.
     html, seen = opened(client, address(facts, LIVE, DAY, DAY))
-    assert "1 day stays. Delete the estimate first:" in html
+    assert "1 day stays. Delete the model forecast first:" in html
     assert not seen
 
 
@@ -230,4 +230,4 @@ def test_a_running_calculation_refuses_a_deletion(facts: PlantMethodFacts) -> No
     assert refused.status_code == 409
     assert "A calculation is running for this plant." in refused.content.decode()
     assert MethodIssue.objects.filter(pk=issue.pk).exists()
-    assert "Delete past estimates" not in client.get(plant_page(facts)).content.decode()
+    assert "Delete model forecasts" not in client.get(plant_page(facts)).content.decode()

@@ -163,7 +163,7 @@ class RetrospectiveRefusalReason(models.TextChoices):
     DELIVERY_PROTECTED = "delivery_protected", "Used by a forecast email"
     SUPERSEDED_INPUTS = "superseded_inputs", "Plant records changed"
     INVALID_EVIDENCE = "invalid_evidence", "Stored outage records invalid"
-    DELETED = "deleted", "Estimate deleted"
+    DELETED = "deleted", "Model forecast deleted"
     LIVE_DELETED = "live_deleted", "Live forecast deleted"
 
 

@@ -97,7 +97,7 @@ REASONS = {
     ),
     "method_error": ("Calculation error", "Hesaplama hatas\u0131"),
     "attempts_exhausted": ("Failed after 3 tries", "3 denemede hesaplanamad\u0131"),
-    "deleted": ("Estimates deleted", "Tahminler silindi"),
+    "deleted": ("Model forecasts deleted", "Model tahminleri silindi"),
     "live_deleted": ("Live forecasts deleted", "Canl\u0131 tahminler silindi"),
 }
 

@@ -22,7 +22,7 @@ REASONS = {
     "superseded_inputs": gettext_lazy("Plant records changed"),
     "invalid_evidence": gettext_lazy("Stored outage records invalid"),
     "method_error": gettext_lazy("Calculation error"),
-    "deleted": gettext_lazy("Estimates deleted"),
+    "deleted": gettext_lazy("Model forecasts deleted"),
     "live_deleted": gettext_lazy("Live forecasts deleted"),
 }
 
