@@ -75,6 +75,7 @@ from tests.support.market_prices import (
     direction_rows,
     marginal_price_rows,
     price_rows,
+    seed_balancing_history,
 )
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connected
@@ -1157,6 +1158,7 @@ def test_price_and_batch_edge_cases_never_spin_or_cross_morning_protection(
     from pyracast.method_forecasts.background_admission import CycleAdmission
     from pyracast.plants.models import PlantConfiguration
 
+    seed_balancing_history(YESTERDAY - DAY)
     # deliver_meter_period is a no-op without a meter store.
     monkeypatch.setattr(period_store, "store", None)
     acquisition.deliver_meter_period(1, now=MIDNIGHT)

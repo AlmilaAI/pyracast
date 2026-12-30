@@ -1,13 +1,16 @@
 import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
+from django.db import connections, transaction
 
 from pyracast.accounts.models import Tenant
 from pyracast.epias import (
@@ -19,9 +22,13 @@ from pyracast.epias import (
     EpiasError,
 )
 from pyracast.metering import official_schedules, period_store
+from pyracast.metering.balancing_history import window
 from pyracast.metering.directory_models import DirectoryRefresh
 from pyracast.metering.market_admission import grant, reserve
+from pyracast.metering.market_coverage import market_coverage
 from pyracast.metering.market_prices import (
+    PriceBatch,
+    _store,
     collect_market_price,
     day_ahead_prices,
     system_directions,
@@ -56,6 +63,7 @@ from tests.support.market_prices import (
     marginal_price_rows,
     price_row,
     price_rows,
+    seed_balancing_history,
 )
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connected, disconnect
@@ -75,6 +83,7 @@ class Market:
     """The transparency service, holding day-ahead prices, SMF and system directions."""
 
     def __init__(self, published_through: date, *, balancing_through: date | None = None) -> None:
+        self.sign_in_headers: dict[str, str] = {}
         self.published_through = published_through
         self.balancing_through = balancing_through
         self.prices: dict[tuple[date, int], object] = {}
@@ -97,7 +106,7 @@ class Market:
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
-            return httpx.Response(201, text=TICKET)
+            return httpx.Response(201, text=TICKET, headers=self.sign_in_headers)
         if request.headers.get("TGT") != TICKET:
             return httpx.Response(401)
         body = json.loads(request.content)
@@ -171,6 +180,11 @@ class Market:
 
 
 @pytest.fixture
+def balancing_held() -> None:
+    seed_balancing_history(YESTERDAY - timedelta(days=2))
+
+
+@pytest.fixture
 def plant_connected(monkeypatch: pytest.MonkeyPatch) -> None:
     connected(monkeypatch)
     # No meter reads wait for the account.
@@ -194,7 +208,7 @@ def missing_prices(moment: datetime) -> int:
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_tomorrow_is_collected_once_the_provisional_prices_are_final() -> None:
     market = Market(published_through=TODAY)
     market.prices[TOMORROW, 12] = 0
@@ -220,7 +234,7 @@ def test_tomorrow_is_collected_once_the_provisional_prices_are_final() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_a_late_day_waits_from_the_evening_until_the_morning_collection_has_ended() -> None:
     PlantConfiguration.objects.update(production_start=TODAY)
     market = Market(published_through=TODAY, balancing_through=YESTERDAY)
@@ -382,7 +396,7 @@ def test_an_unexpected_failure_is_raised_and_frees_the_account() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_history_reaches_the_first_production_day_and_then_rests() -> None:
     market = Market(published_through=TOMORROW)
     moment = at("14:02")
@@ -403,7 +417,7 @@ def test_history_reaches_the_first_production_day_and_then_rests() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_a_failed_history_read_waits_an_hour() -> None:
     market = Market(published_through=TOMORROW)
     assert market.visit(at("14:02")) is True
@@ -432,7 +446,7 @@ def test_a_failed_history_read_does_not_delay_the_next_final_prices() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_a_day_the_provider_leaves_out_does_not_hold_back_earlier_history() -> None:
     absent = date(2026, 10, 20)
 
@@ -457,7 +471,7 @@ def test_a_day_the_provider_leaves_out_does_not_hold_back_earlier_history() -> N
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_history_does_not_ask_for_days_before_the_market_opened() -> None:
     PlantConfiguration.objects.update(production_start=date(1990, 1, 1))
     market = Market(published_through=TOMORROW)
@@ -476,6 +490,7 @@ def test_history_does_not_ask_for_days_before_the_market_opened() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("balancing_held")
 def test_waiting_meter_reads_give_way_to_tomorrow_but_not_to_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -504,6 +519,7 @@ def test_waiting_meter_reads_give_way_to_tomorrow_but_not_to_history(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("balancing_held")
 def test_history_waits_for_customers_but_not_for_an_internal_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -549,7 +565,7 @@ def test_nothing_is_collected_without_a_connected_plant(monkeypatch: pytest.Monk
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_the_operator_sees_a_missing_day_from_15_00_until_it_is_collected() -> None:
     market = Market(published_through=TODAY)
     assert market.visit_all(at("14:02")) == [True, True]
@@ -1003,6 +1019,7 @@ def test_a_corrected_smf_or_direction_adds_a_publication_and_keeps_the_old_one()
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("balancing_held")
 def test_day_ahead_is_claimed_before_smf_and_smf_daily_ranks_below_directory_and_above_past_plans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1048,7 +1065,7 @@ def test_day_ahead_is_claimed_before_smf_and_smf_daily_ranks_below_directory_and
     )
     assert reserve(moment) == (PRICE, smf_feed.pk)
     assert collect_market_price(smf_feed.pk, now=moment, client=market.client())
-    # Once daily SMF is stored, SMF drops to history (priority 6) behind past plans.
+    # Once daily SMF is stored, SMF drops to history (priority 5) behind past plans.
     assert (reserve(moment + timedelta(minutes=1)) or ("",))[0] == PLAN
 
 
@@ -1067,58 +1084,324 @@ def _plan_snapshot(system: Any, plant: Any, target_date: date, *, revoked: bool 
     )
 
 
+MARCH = date(2025, 3, 3)
+JANUARY = (date(2025, 1, 1), date(2025, 1, 31))
+
+
+def test_history_window_includes_the_repeated_istanbul_hour_in_its_budget() -> None:
+    first, last = window(date(2014, 10, 1), date(2014, 10, 31))
+    assert (first, last) == (date(2014, 10, 2), date(2014, 10, 31))
+
+
+def _drain(market: Market, moment: datetime) -> list[bool]:
+    outcomes = []
+    while (answer := market.visit(moment)) is not None:
+        outcomes.append(answer)
+        moment += timedelta(seconds=10)
+    return outcomes
+
+
+def _march_market() -> Market:
+    market = Market(published_through=date(2025, 3, 6))
+    assert market.visit_all(at("09:21", MARCH)) == [True, True]
+    assert market.visit(at("09:22", MARCH)) is True
+    assert market.marginal_asked == [
+        (date(2025, 3, 1), date(2025, 3, 2)),
+        (date(2025, 2, 1), date(2025, 2, 28)),
+    ]
+    return market
+
+
 @pytest.mark.django_db(transaction=True)
-def test_smf_history_reaches_the_first_plan_day_and_follows_backfilled_plans(
+def test_smf_history_reaches_january_then_follows_only_earlier_active_plans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, _ = connected(monkeypatch)
     monkeypatch.setattr(period_store, "store", None)
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
-    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+    market = _march_market()
+    market.marginal_prices[JANUARY[0], 1] = 0
+    assert _drain(market, at("09:23", MARCH)) == [True]
+    assert market.marginal_asked[-1] == JANUARY
+    assert smf_values(JANUARY[0])[1] == 0
+    assert direction_values(JANUARY[0])[1] == "balanced"
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert feed.available_at == at("09:00", date(2025, 3, 4))
+    assert not collect_market_price(feed.pk, now=at("11:00", MARCH), client=market.client())
 
-    # Without any plan held, SMF reads only yesterday and the day before, ignoring production_start.
-    assert market.visit_all(at("09:21")) == [True, True]
-    assert market.marginal_asked == [(YESTERDAY - timedelta(days=1), YESTERDAY)]
-    assert market.direction_asked == [(YESTERDAY - timedelta(days=1), YESTERDAY)]
-    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
-    assert smf_feed.available_at == at("09:00", TOMORROW)
-
-    # A plan on a revoked mapping does not extend SMF history.
-    _plan_snapshot(system, plant, date(2026, 7, 1), revoked=True)
-    # A valid plan back to 2026-09-25 pulls SMF history back to that exact day.
-    first_plan = date(2026, 9, 25)
-    _plan_snapshot(system, plant, first_plan)
-    market.balancing_through = TODAY
-    moment = at("09:21", TOMORROW)
-    while market.visit(moment):
-        moment += timedelta(minutes=1)
-
-    assert market.marginal_asked[-1][0] == first_plan
+    _plan_snapshot(system, plant, date(2024, 7, 1), revoked=True)
+    _plan_snapshot(system, plant, date(2024, 12, 15))
+    _drain(market, at("09:21", date(2025, 3, 4)))
+    _plan_snapshot(system, plant, date(2024, 11, 14))
+    _drain(market, at("09:21", date(2025, 3, 5)))
+    assert market.marginal_asked[3:] == [
+        (date(2025, 3, 2), MARCH),
+        (date(2024, 12, 15), date(2024, 12, 31)),
+        (MARCH, date(2025, 3, 4)),
+        (date(2024, 11, 14), date(2024, 12, 14)),
+    ]
     assert market.direction_asked == market.marginal_asked
-    expected_days = (TODAY - first_plan).days + 1
-    assert (
-        MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).count() == expected_days * 24
-    )
-    assert SystemDirection.objects.count() == expected_days * 24
-
-    # When plan history back-fills earlier, SMF follows it on the next daily run.
-    earlier_plan = date(2026, 8, 20)
-    _plan_snapshot(system, plant, earlier_plan)
-    day_after = TOMORROW + timedelta(days=1)
-    market.published_through = day_after
-    market.balancing_through = TOMORROW
-    moment = at("09:21", day_after)
-    while market.visit(moment):
-        moment += timedelta(minutes=1)
-
-    assert market.marginal_asked[-1][0] == earlier_plan
-    total_days = (TOMORROW - earlier_plan).days + 1
-    assert MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).count() == total_days * 24
-    assert SystemDirection.objects.count() == total_days * 24
+    hours = (date(2025, 3, 5) - date(2024, 11, 14)).days * 24
+    assert MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).count() == hours
+    assert SystemDirection.objects.count() == hours
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
+def test_sparse_history_and_incomplete_hours_stay_named_without_retries(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    PlantConfiguration.objects.update(production_start=JANUARY[0])
+    market = Market(published_through=MARCH)
+    isolated = date(2025, 1, 9)
+    client = market.client()
+    _store(
+        PriceSeries.SYSTEM_MARGINAL,
+        PriceBatch(
+            client.system_marginal_prices(isolated, isolated),
+            client.system_directions(isolated, isolated),
+        ),
+        at("08:00", MARCH),
+    )
+
+    def omit_hours(rows: list[dict[str, object]]) -> None:
+        rows[:] = [
+            row
+            for row in rows
+            if row["date"] not in ("2025-01-01T23:00:00+03:00", "2025-01-31T00:00:00+03:00")
+        ]
+
+    market.direction_edit = omit_hours
+    with caplog.at_level("INFO", logger="pyracast.metering.balancing_history"):
+        _drain(market, at("09:21", MARCH))
+    assert market.direction_asked[-1] == JANUARY
+    assert "smf_days=31 direction_days=29" in caplog.text
+    assert "omitted=2025-01-01,2025-01-31" in caplog.text
+    [report] = market_coverage(JANUARY[0], JANUARY[0], today=MARCH)
+    assert report.missing_days == ["2025-01-01", "2025-01-31"]
+    assert report.smf_hours == report.direction_hours == report.complete_hours == 29 * 24
+    assert missing_prices(at("11:00", MARCH)) == 0
+    assert market.visit(at("11:00", MARCH)) is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.parametrize("recovered", [True, False])
+def test_first_unpaired_window_waits_for_one_daily_confirmation(recovered: bool) -> None:
+    market = _march_market()
+    market.direction_edit = list.clear
+    assert market.visit(at("09:23", MARCH)) is True
+    assert market.visit(at("11:00", MARCH)) is None
+    assert not smf_values(JANUARY[0])
+    market.direction_edit = lambda rows: None
+    tomorrow = at("09:21", date(2025, 3, 4))
+    assert market.visit_all(tomorrow) == [True, True]
+    assert market.marginal_asked[-1] == (date(2025, 3, 2), MARCH)
+    retry = tomorrow + timedelta(minutes=1)
+    if not recovered:
+
+        def timeout(_rows: list[dict[str, object]]) -> None:
+            raise httpx.ReadTimeout("direction timeout")
+
+        market.direction_edit = timeout
+        assert market.visit(retry) is False
+        assert market.visit(retry + timedelta(minutes=30)) is None
+        retry += timedelta(minutes=61)
+        market.direction_edit = lambda rows: None
+        market.marginal_edit = list.clear
+    assert _drain(market, retry) == [True]
+    assert len(direction_values(JANUARY[0])) == (24 if recovered else 0)
+    market.marginal_edit = lambda rows: None
+    _drain(market, at("09:21", date(2025, 3, 5)))
+    attempts = 2 if recovered else 3
+    assert market.direction_asked.count(JANUARY) == market.marginal_asked.count(JANUARY) == attempts
+    assert missing_prices(at("11:00", date(2025, 3, 5))) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.parametrize("status", [400, 422, 200])
+def test_history_block_keeps_daily_collection_running(
+    status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    market = _march_market()
+    market.direction_refusal = httpx.Response(status, json={"rows": []})
+    assert market.visit(at("09:23", MARCH)) is False
+    assert "market_history_blocked" in caplog.text
+    assert "endpoint=system_direction" in caplog.text
+    assert "first=2025-01-01 last=2025-01-31" in caplog.text
+    market.direction_refusal = None
+    assert market.visit(at("11:00", MARCH)) is None
+    _drain(market, at("09:21", date(2025, 3, 4)))
+    assert len(smf_values(MARCH)) == 24
+    assert market.marginal_asked.count(JANUARY) == 1
+    assert not smf_values(JANUARY[0])
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_history_error_body_defers_the_same_window_without_using_confirmation() -> None:
+    market = _march_market()
+    market.direction_refusal = httpx.Response(200, json={"errors": ["unavailable"]})
+    assert market.visit(at("09:23", MARCH)) is False
+    assert market.visit(at("11:00", MARCH)) is None
+    market.direction_refusal = None
+
+    def empty_history(rows: list[dict[str, object]]) -> None:
+        if len(rows) == 744:
+            rows.clear()
+
+    market.direction_edit = empty_history
+    _drain(market, at("09:21", date(2025, 3, 4)))
+    market.direction_edit = lambda rows: None
+    _drain(market, at("09:21", date(2025, 3, 5)))
+    assert market.marginal_asked.count(JANUARY) == 3
+    assert len(smf_values(JANUARY[0])) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_history_yields_on_sign_in_allowance_then_between_endpoints_and_lost_permit() -> None:
+    market = _march_market()
+    market.sign_in_headers = {
+        "RateLimit-Limit": "60;w=60",
+        "RateLimit-Remaining": "0",
+        "RateLimit-Reset": "30",
+    }
+    assert market.visit(at("09:23", MARCH)) is False
+    assert JANUARY not in market.marginal_asked
+    market.sign_in_headers = {}
+    day_ahead = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
+
+    def publish(_rows: list[dict[str, object]]) -> None:
+        MarketPriceFeed.objects.filter(pk=day_ahead.pk).update(available_at=at("09:29", MARCH))
+        MarketPrice.objects.filter(
+            series=PriceSeries.DAY_AHEAD, starts_at__gte=at("00:00", MARCH)
+        ).delete()
+
+    market.marginal_edit = publish
+    assert market.visit(at("09:29", MARCH)) is False
+    assert market.marginal_asked[-1] == JANUARY
+    assert JANUARY not in market.direction_asked
+    market.marginal_edit = lambda rows: None
+    assert market.visit(at("09:30", MARCH)) is True
+    market.direction_edit = lambda rows: grant(PRICE, day_ahead.pk, uuid4(), at("09:40", MARCH))
+    assert market.visit(at("09:35", MARCH)) is False
+    assert not smf_values(JANUARY[0])
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("09:41", MARCH)) is True
+    assert market.direction_asked[-2:] == [JANUARY, JANUARY]
+    assert len(smf_values(JANUARY[0])) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_rolled_back_and_concurrent_replies_cannot_consume_history(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    market = _march_market()
+    caplog.set_level("INFO", logger="pyracast.metering.balancing_history")
+    with transaction.atomic():
+        assert market.visit(at("09:23", MARCH))
+        assert len(smf_values(JANUARY[0])) == 24
+        transaction.set_rollback(True)
+    assert not smf_values(JANUARY[0])
+    assert not direction_values(JANUARY[0])
+    assert "market_history_range" not in caplog.text
+
+    sent, release = Event(), Event()
+
+    def wait_for_winner(rows: list[dict[str, object]]) -> None:
+        sent.set()
+        assert release.wait(20)
+        rows.clear()
+
+    def delayed_read() -> bool | None:
+        try:
+            return market.visit(at("09:24", MARCH))
+        finally:
+            connections.close_all()
+
+    market.direction_edit = wait_for_winner
+    winner = Market(published_through=MARCH)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        delayed = pool.submit(delayed_read)
+        try:
+            assert sent.wait(20)
+            assert winner.visit(at("09:24", MARCH)) is None
+            assert winner.visit(at("11:00", MARCH)) is True
+        finally:
+            release.set()
+        assert delayed.result(timeout=20) is False
+    assert market.direction_asked[-2:] == [JANUARY, JANUARY]
+    assert winner.direction_asked == [JANUARY]
+    assert len(direction_values(JANUARY[0])) == 24
+    assert caplog.text.count("market_history_range") == 1
+    assert winner.visit(at("12:01", MARCH)) is None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_first_operational_gap_stays_due_after_ageing_while_history_runs_in_background() -> None:
+    market = Market(published_through=date(2025, 5, 5))
+    missed = date(2025, 2, 1)
+
+    def omit_first(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if row["date"] != "2025-02-01T01:00:00+03:00"]
+
+    market.direction_edit = omit_first
+    moment = at("09:21", MARCH)
+    for _ in range(3):
+        assert market.visit(moment)
+        moment += timedelta(seconds=10)
+    turn = leading(moment)
+    assert turn is not None
+    assert turn.priority == 5
+    assert market.visit(moment)
+    assert market.direction_asked[-1] == JANUARY
+    assert missing_prices(at("10:00", MARCH)) == 1
+    assert market.visit(at("10:00", MARCH)) is None
+    assert market.visit(at("10:22", MARCH))
+    assert market.direction_asked[-1] == (missed, missed)
+    may = date(2025, 5, 4)
+    PlantConfiguration.objects.update(production_start=MARCH)
+    _drain(market, at("09:21", may))
+    assert missing_prices(at("10:00", may)) == 1
+    market.direction_edit = lambda rows: None
+    _drain(market, at("10:25", may))
+    assert len(direction_values(missed)) == 24
+    assert missing_prices(at("10:30", may)) == 0
+    assert market.marginal_asked.count(JANUARY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_missed_first_live_read_is_not_history_after_an_outage() -> None:
+    watch_market_prices(at("09:21", MARCH))
+    market = Market(published_through=date(2025, 5, 4))
+    may = date(2025, 5, 4)
+    missed = date(2025, 3, 1)
+
+    def omit_first(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if row["date"] != "2025-03-01T01:00:00+03:00"]
+
+    market.direction_edit = omit_first
+    _drain(market, at("09:21", may))
+    assert market.marginal_asked.index(
+        (date(2025, 1, 29), date(2025, 2, 28))
+    ) < market.marginal_asked.index((missed, date(2025, 3, 31)))
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert feed.settled_month == missed
+    assert missing_prices(at("10:00", may)) == 1
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("10:25", may))
+    assert market.direction_asked[-1] == (missed, missed)
+    assert len(direction_values(missed)) == 24
+    assert missing_prices(at("10:30", may)) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_smf_raises_no_false_alarm_in_the_morning_or_before_15_00() -> None:
     market = Market(published_through=TOMORROW, balancing_through=YESTERDAY - timedelta(days=1))
     assert market.visit_all(at("09:21")) == [True, True]
@@ -1327,14 +1610,23 @@ def test_the_review_day_does_not_re_read_an_unheld_previous_month() -> None:
     while market.visit(moment):
         moment += timedelta(minutes=1)
 
-    assert market.marginal_asked == [(date(2026, 11, 15), date(2026, 11, 16))]
+    # October is collected for the first time, without a second settlement read.
+    requested = [
+        first + timedelta(days=offset)
+        for first, last in market.marginal_asked
+        for offset in range((last - first).days + 1)
+    ]
+    assert sorted(requested) == [
+        JANUARY[0] + timedelta(days=i) for i in range((nov_17 - JANUARY[0]).days)
+    ]
+    assert market.direction_asked == market.marginal_asked
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
     assert smf_feed.settled_month == date(2026, 10, 1)
     assert missing_prices(at("15:00", nov_17)) == 0
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_day_ahead_rereads_during_price_hours_and_skips_reserved_future_feed() -> None:
     PlantConfiguration.objects.update(production_start=TODAY)
     market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
