@@ -506,7 +506,10 @@ def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
     assert unavailable("pyr_proof_" + "X" * 43) == before
     assert unavailable(token, VIEW + "?token=forbidden") == before
     read = view(token)
-    assert read.json()["proof"] == row.released_payload
+    read_data = read.json()
+    assert set(read_data) == {"expires_at", "proof", "html"}
+    assert read_data["proof"] == row.released_payload
+    assert '<main class="proof-sheet" lang="tr">' in read_data["html"]
     for ext in ("html", "json"):
         export = view(token, "/api/proofs/export/", format=ext)
         assert export.status_code == 200
@@ -514,6 +517,7 @@ def test_release_recomputes_the_exact_customer_page_and_serializes_rotation(
         if ext == "json":
             assert json.loads(export.content) == row.released_payload
         else:
+            assert export.content.decode() == read_data["html"]
             assert "default-src 'none'" in export["Content-Security-Policy"]
             exported_html = export.content.decode()
             assert 'class="brand-mark"' in exported_html

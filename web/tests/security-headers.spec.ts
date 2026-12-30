@@ -91,6 +91,35 @@ test("pages send the same-origin referrer policy", async ({ request }) => {
     }
 });
 
+test("proof request and viewer routes send private no-store, noindex and no-referrer on both slash variants", async ({
+    request,
+}) => {
+    for (const [address, expectedStatus, expectedLocation] of [
+        ["/app/proof/", 200, undefined],
+        ["/app/proof", 308, "/app/proof/"],
+        ["/proof-request/", 200, undefined],
+        ["/proof-request", 308, "/proof-request/"],
+        ["/tr/proof-request/", 200, undefined],
+        ["/tr/proof-request", 308, "/tr/proof-request/"],
+    ] as const) {
+        const response = await request.get(address, { maxRedirects: 0 });
+        expect(response.status(), address).toBe(expectedStatus);
+        const headers = response.headers();
+        expect(headers["referrer-policy"], address).toBe("no-referrer");
+        expect(headers["x-robots-tag"], address).toBe("noindex, nofollow");
+        expect(headers["cache-control"], address).toContain("private");
+        expect(headers["cache-control"], address).toContain("no-store");
+        if (expectedLocation) {
+            const loc = new URL(headers["location"] ?? "", "http://x");
+            expect(loc.pathname, address).toBe(expectedLocation);
+        } else {
+            expect(headers["content-security-policy"], address).toMatch(
+                /script-src 'self' 'nonce-[^']+' 'strict-dynamic'/,
+            );
+        }
+    }
+});
+
 const appFiles = [
     ["/app/manifest.webmanifest", "application/manifest+json"],
     ["/app/icons/any-192.png", "image/png"],
