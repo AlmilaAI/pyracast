@@ -405,9 +405,10 @@
         "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat 31.12.2026 13:00 biçiminde olmalı.",
         "sunrise": {
             "title": "Gün ışığı kontrolü",
-            "ok": "{day}: gün ışığına uyuyor ({rise}–{set}).",
-            "flip": "{day}: üretim gün ışığı dışında ({rise}–{set}). Diğer saat seçeneği bu güne daha iyi uyuyor.",
-            "shift": "{day}: üretim gün ışığı dışında ({rise}–{set}). Dosyanın saatini kontrol edin."
+            "ok": "Bu günün üretimi gün ışığına uyuyor.",
+            "outside": "Bu günün üretimi gün ışığı dışına taşıyor.",
+            "flip": "Bu günün üretimi gün ışığı dışına taşıyor. Diğer saat seçeneği daha iyi uyuyor.",
+            "shift": "Bu günün üretimi gün ışığı dışına taşıyor. Dosyanın saatini kontrol edin."
         }
     },
     "DataSource": {

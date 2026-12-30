@@ -2,7 +2,6 @@
 import { useTranslations } from "next-intl";
 import {
     useEffect,
-    useEffectEvent,
     useId,
     useLayoutEffect,
     useRef,
@@ -11,9 +10,9 @@ import {
 } from "react";
 import { useWorkspaceMembership } from "@/features/workspace/workspace-shell";
 import type { PlantScope } from "@/lib/api";
-import { api, type Answer } from "@/lib/api/client";
+import { api } from "@/lib/api/client";
 import { answerLost, ApiError, displayMessage } from "@/lib/api/errors";
-import { useApiQuery } from "@/lib/api/query";
+import { cadence, useApiQuery } from "@/lib/api/query";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { exportStem } from "@/lib/identity";
@@ -35,20 +34,6 @@ const HISTORY_PATH =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledgements/";
 const ACKNOWLEDGE_PATH =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledge/";
-
-type HistoryPage = Answer<typeof HISTORY_PATH, "get">;
-
-type UncertainEntry = {
-    pending: Promise<HistoryPage> | null;
-    failed: boolean;
-};
-
-// Survives closing and reopening the sheet while an aborted POST's verification read is pending or failed.
-const uncertainRevisions = new Map<string, UncertainEntry>();
-
-function uncertainKey(scope: PlantScope, outageId: number, revision: number) {
-    return `${scope.tenant_id}:${scope.region_id}:${scope.plant_id}:${outageId}:${revision}`;
-}
 
 function CheckIcon() {
     return (
@@ -386,20 +371,29 @@ function ReceiptFacts({
 }
 
 function resolveCurrentReceipt({
-    outageRevision,
+    outage,
     ackState,
     historyData,
+    historyFailed,
+    isPersonalMember,
 }: {
-    outageRevision: number;
+    outage: OutageCardRow;
     ackState: AckActionState;
     historyData?: {
         revision: number;
         acknowledgement_status: AcknowledgementStatus;
         results: readonly AcknowledgementRecord[];
     };
+    historyFailed: boolean;
+    isPersonalMember: boolean;
 }) {
+    const outageRevision = outage.revision;
+    // A lost answer drops the stored history, so history on hand was read after it and settles it.
+    const settled = ackState.status === "uncertain" && historyData;
     const scopedAck: AckActionState =
-        ackState.status !== "idle" && ackState.revision === outageRevision
+        ackState.status !== "idle" &&
+        ackState.revision === outageRevision &&
+        !settled
             ? ackState
             : { status: "idle" };
     const revisionMismatch = Boolean(
@@ -422,81 +416,32 @@ function resolveCurrentReceipt({
         : revisionMismatch
           ? "pending"
           : (historyData?.acknowledgement_status ?? "pending");
-    return { scopedAck, revisionMismatch, currentAck, status };
-}
-
-function isMountVerified(
-    entry: UncertainEntry | undefined,
-    history: {
-        answered: boolean;
-        fetching: boolean;
-        error?: string;
-        data?: { revision: number };
-    },
-    revision: number,
-): boolean {
-    return Boolean(
-        entry &&
-        !entry.pending &&
-        history.answered &&
-        !history.fetching &&
-        !history.error &&
-        history.data?.revision === revision,
-    );
-}
-
-function deriveReceiptFlags({
-    outageStatus,
-    scopedAck,
-    revisionMismatch,
-    status,
-    isPersonalMember,
-    refreshing,
-    entry,
-    mountVerified,
-    hasHistoryError,
-}: {
-    outageStatus: OutageCardRow["status"];
-    scopedAck: AckActionState;
-    revisionMismatch: boolean;
-    status: AcknowledgementStatus;
-    isPersonalMember: boolean;
-    refreshing: boolean;
-    entry: UncertainEntry | undefined;
-    mountVerified: boolean;
-    hasHistoryError: boolean;
-}) {
     const closedOutage =
-        outageStatus === "cancelled" ||
-        outageStatus === "resolved" ||
+        outage.status === "cancelled" ||
+        outage.status === "resolved" ||
         scopedAck.status === "closed";
     const showAckButton =
         isPersonalMember &&
         !closedOutage &&
         !revisionMismatch &&
         status !== "acknowledged";
-    const ackDisabled =
-        scopedAck.status === "sending" ||
-        scopedAck.status === "conflict" ||
-        scopedAck.status === "forbidden";
-    const stillUncertain = Boolean(entry) && !mountVerified;
-    const effectiveAck: AckActionState =
-        mountVerified && scopedAck.status === "uncertain"
-            ? { status: "idle" }
-            : scopedAck;
+    const sending = scopedAck.status === "sending";
+    const conflict = scopedAck.status === "conflict";
+    const ackDisabled = sending || conflict || scopedAck.status === "forbidden";
+    // A receipt once read stands; that nobody gave one needs a read that succeeded.
     const unverified =
-        refreshing ||
-        stillUncertain ||
-        hasHistoryError ||
-        effectiveAck.status === "uncertain" ||
-        effectiveAck.status === "conflict";
-    const shareBlocked =
-        scopedAck.status === "sending" || revisionMismatch || unverified;
+        conflict || (!currentAck && (!historyData || historyFailed));
+    const shareBlocked = sending || revisionMismatch || unverified;
     return {
+        scopedAck,
+        revisionMismatch,
+        currentAck,
+        status,
         closedOutage,
         showAckButton,
+        sending,
+        conflict,
         ackDisabled,
-        effectiveAck,
         unverified,
         shareBlocked,
     };
@@ -528,30 +473,20 @@ export function OutageReceiptSheet({
     const closeButtonRef = useRef<HTMLButtonElement>(null);
     const ackBannerRef = useRef<HTMLDivElement>(null);
     const mismatchReloadKeyRef = useRef<string | null>(null);
-    const mountedRef = useRef(true);
-    useEffect(() => {
-        mountedRef.current = true;
-        return () => {
-            mountedRef.current = false;
-        };
-    }, []);
-    const revKey = uncertainKey(scope, outage.id, outage.revision);
-    const [ackState, setAckState] = useState<AckActionState>(() =>
-        uncertainRevisions.has(revKey)
-            ? { status: "uncertain", revision: outage.revision, message: "" }
-            : { status: "idle" },
-    );
+    const [ackState, setAckState] = useState<AckActionState>({
+        status: "idle",
+    });
     const [copyState, setCopyState] = useState<CopyFeedback>("idle");
     const [cardState, setCardState] = useState<"idle" | "busy" | "failed">(
         "idle",
     );
-    const [refreshing, setRefreshing] = useState(() =>
-        Boolean(uncertainRevisions.get(revKey)?.pending),
+    // Each opening reads for itself: an answer kept from an earlier one could deny a receipt given since.
+    const [opening] = useState(() => crypto.randomUUID());
+    const history = useApiQuery(
+        HISTORY_PATH,
+        { path: { ...scope, incident_id: outage.id } },
+        { cacheKey: [opening], poll: cadence.live },
     );
-
-    const history = useApiQuery(HISTORY_PATH, {
-        path: { ...scope, incident_id: outage.id },
-    });
 
     useLayoutEffect(() => {
         const dialog = dialogRef.current;
@@ -560,12 +495,25 @@ export function OutageReceiptSheet({
         closeButtonRef.current?.focus();
     }, []);
 
-    const { scopedAck, revisionMismatch, currentAck, status } =
-        resolveCurrentReceipt({
-            outageRevision: outage.revision,
-            ackState,
-            historyData: history.data,
-        });
+    const {
+        scopedAck,
+        revisionMismatch,
+        currentAck,
+        status,
+        closedOutage,
+        showAckButton,
+        sending,
+        conflict,
+        ackDisabled,
+        unverified,
+        shareBlocked,
+    } = resolveCurrentReceipt({
+        outage,
+        ackState,
+        historyData: history.data,
+        historyFailed: Boolean(history.error),
+        isPersonalMember,
+    });
 
     useEffect(() => {
         if (!revisionMismatch || !history.data) return;
@@ -576,62 +524,11 @@ export function OutageReceiptSheet({
         onReload?.();
     }, [revisionMismatch, outage.id, outage.revision, history, onReload]);
 
-    function applyVerifiedHistory(
-        refreshed: HistoryPage,
-        expectedRevision: number,
-        key: string,
-        clearOnPending: boolean,
-    ) {
-        if (refreshed.revision !== expectedRevision) return;
-        uncertainRevisions.delete(key);
-        if (
-            refreshed.acknowledgement_status === "acknowledged" &&
-            refreshed.results[0]?.revision_acknowledged === expectedRevision
-        ) {
-            setAckState({
-                status: "confirmed",
-                revision: expectedRevision,
-                ack: refreshed.results[0],
-            });
-            queueMicrotask(() => ackBannerRef.current?.focus());
-            onReload?.();
-        } else if (clearOnPending) {
-            setAckState({ status: "idle" });
-        }
-    }
-
-    const onPendingSettled = useEffectEvent((refreshed: HistoryPage) =>
-        applyVerifiedHistory(refreshed, outage.revision, revKey, true),
-    );
-
-    const entry = uncertainRevisions.get(revKey);
-    const mountVerified = isMountVerified(entry, history, outage.revision);
-
+    const recovered = ackState.status === "uncertain" && currentAck !== null;
     useEffect(() => {
-        if (!entry?.pending) return;
-        let cancelled = false;
-        void entry.pending
-            .then(
-                (refreshed) => {
-                    if (!cancelled) onPendingSettled(refreshed);
-                },
-                () => {
-                    // Failed read keeps uncertainRevisions entry and surfaces history.error.
-                },
-            )
-            .finally(() => {
-                if (!cancelled) setRefreshing(false);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [revKey, entry]);
+        if (recovered) ackBannerRef.current?.focus();
+    }, [recovered]);
 
-    useEffect(() => {
-        if (mountVerified) uncertainRevisions.delete(revKey);
-    }, [mountVerified, revKey]);
-
-    const sending = scopedAck.status === "sending";
     const requestClose = () => {
         if (sending) return;
         const dialog = dialogRef.current;
@@ -652,24 +549,6 @@ export function OutageReceiptSheet({
         units,
         t("impactUnknown"),
     );
-    const {
-        closedOutage,
-        showAckButton,
-        ackDisabled,
-        effectiveAck,
-        unverified,
-        shareBlocked,
-    } = deriveReceiptFlags({
-        outageStatus: outage.status,
-        scopedAck,
-        revisionMismatch,
-        status,
-        isPersonalMember,
-        refreshing,
-        entry,
-        mountVerified,
-        hasHistoryError: Boolean(history.error),
-    });
     const receiptSummary = currentAck
         ? formatReceiptLine(currentAck, timezone, format, t)
         : closedOutage
@@ -678,49 +557,20 @@ export function OutageReceiptSheet({
             ? t("staleShort")
             : t("pendingShort");
 
-    function trackUncertainReload(
-        expectedRevision: number,
-        key: string,
-        clearOnPending: boolean,
-    ) {
-        const pending = history.reload();
-        uncertainRevisions.set(key, { pending, failed: false });
-        return pending.then(
-            (refreshed) => {
-                if (refreshed.revision === expectedRevision) {
-                    uncertainRevisions.delete(key);
-                } else {
-                    uncertainRevisions.set(key, {
-                        pending: null,
-                        failed: true,
-                    });
-                }
-                if (mountedRef.current) {
-                    applyVerifiedHistory(
-                        refreshed,
-                        expectedRevision,
-                        key,
-                        clearOnPending,
-                    );
-                }
-            },
-            () => {
-                uncertainRevisions.set(key, { pending: null, failed: true });
-            },
-        );
+    function readAgain() {
+        onReload?.();
+        history.discard();
     }
 
     async function handleAcknowledge() {
         if (!showAckButton || ackDisabled) return;
         const expectedRevision = outage.revision;
-        const key = uncertainKey(scope, outage.id, expectedRevision);
         setAckState({ status: "sending", revision: expectedRevision });
         try {
             const confirmed = await api.post(ACKNOWLEDGE_PATH, {
                 path: { ...scope, incident_id: outage.id },
                 body: { expected_revision: expectedRevision },
             });
-            uncertainRevisions.delete(key);
             setAckState({
                 status: "confirmed",
                 revision: expectedRevision,
@@ -736,14 +586,7 @@ export function OutageReceiptSheet({
                 t("ackFailed"),
             );
             setAckState(next);
-            if (next.status === "uncertain") {
-                setRefreshing(true);
-                try {
-                    await trackUncertainReload(expectedRevision, key, false);
-                } finally {
-                    setRefreshing(false);
-                }
-            }
+            if (next.status === "uncertain") readAgain();
         }
     }
 
@@ -794,19 +637,6 @@ export function OutageReceiptSheet({
         }
     }
 
-    async function handleRefreshAll() {
-        if (refreshing) return;
-        const expectedRevision = outage.revision;
-        const key = uncertainKey(scope, outage.id, expectedRevision);
-        setRefreshing(true);
-        onReload?.();
-        try {
-            await trackUncertainReload(expectedRevision, key, true);
-        } finally {
-            setRefreshing(false);
-        }
-    }
-
     return (
         <dialog
             ref={dialogRef}
@@ -844,13 +674,15 @@ export function OutageReceiptSheet({
                     {sending ? t("sendingAck") : ""}
                 </p>
 
-                {history.loading ? (
+                {history.loading && scopedAck.status === "idle" ? (
                     <SkeletonRows
                         variant="outage-row"
                         count={2}
                         label={t("loading")}
                     />
-                ) : history.error && !history.data ? (
+                ) : history.error &&
+                  !history.data &&
+                  scopedAck.status === "idle" ? (
                     <div className="notice error" role="alert">
                         <p>{history.error}</p>
                         <button
@@ -882,17 +714,22 @@ export function OutageReceiptSheet({
                         />
 
                         <AckErrorBanner
-                            ackState={effectiveAck}
-                            refreshing={refreshing}
-                            onRefresh={() => void handleRefreshAll()}
+                            ackState={scopedAck}
+                            refreshing={history.loading}
+                            onRefresh={() => {
+                                if (conflict) setAckState({ status: "idle" });
+                                readAgain();
+                            }}
                         />
 
-                        <RefreshErrorBanner
-                            error={history.error}
-                            refreshing={refreshing}
-                            retryLabel={common("retry")}
-                            onRetry={() => void handleRefreshAll()}
-                        />
+                        {scopedAck.status !== "uncertain" && (
+                            <RefreshErrorBanner
+                                error={history.error}
+                                refreshing={history.fetching}
+                                retryLabel={common("retry")}
+                                onRetry={history.retry}
+                            />
+                        )}
 
                         <div className="pyra-sheet-actions">
                             {showAckButton && (

@@ -1435,7 +1435,7 @@ test("outage receipt sheet marks revision author in EN/TR, carries author marker
     }
 });
 
-test("failed outage receipt refresh keeps sharing blocked and surfaces retry until verified", async ({
+test("failed outage receipt refresh keeps sharing blocked and offers one refresh until verified", async ({
     page,
 }) => {
     await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
@@ -1534,13 +1534,14 @@ test("failed outage receipt refresh keeps sharing blocked and surfaces retry unt
     await expect(copyBtn).toBeDisabled();
     await expect(pngBtn).toBeDisabled();
     await expect(sheet.locator('[data-ack-status="pending"]')).toHaveCount(0);
-    await expect(
-        sheet.getByText("Something went wrong. Try again."),
-    ).toBeVisible();
+    await expect(sheet.getByRole("alert")).toHaveCount(1);
+    await expect(sheet.getByRole("alert")).toContainText(
+        "Could not confirm whether the receipt was saved. Refresh to check.",
+    );
 
     // Once the refresh succeeds with the recorded acknowledgement, sheet confirms it and unlocks sharing.
     historyMode = "acked";
-    await sheet.getByRole("button", { name: "Try again" }).click();
+    await sheet.getByRole("button", { name: "Refresh list" }).click();
     await expect(
         sheet.locator('[data-ack-status="acknowledged"]'),
     ).toContainText("Deniz Kaya");
@@ -1548,243 +1549,185 @@ test("failed outage receipt refresh keeps sharing blocked and surfaces retry unt
     await expect(pngBtn).toBeEnabled();
 });
 
-test("outage receipt stays unverified across close and reopen while post-abort refresh is delayed or failing", async ({
+test("a reopened outage receipt claims and shares nothing until its own read answers", async ({
     page,
+    context,
 }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
-    const rows: OutageRow[] = [
-        makeOutageRow({
-            id: 206,
-            revision: 1,
-            title: "Delayed ack verification",
-            acknowledgement_status: "pending",
-            acknowledgement: null,
-        }),
-        makeOutageRow({
-            id: 207,
-            revision: 1,
-            title: "Delayed failing verification",
-            acknowledgement_status: "pending",
-            acknowledgement: null,
-        }),
-    ];
     await page.route("**/api/**/plants/*/outages/", (route) =>
         route.fulfill({
             json: answer("IncidentPage", {
-                ...paged(rows),
+                ...paged(
+                    [206, 207, 208].map((id) =>
+                        makeOutageRow({ id, revision: 1, title: `Trip ${id}` }),
+                    ),
+                ),
                 can_propose: false,
                 proposal_unavailable_reason: "admin_edits_directly",
             }),
         }),
     );
 
-    const makeHistory = (id: number, acked: boolean) => ({
-        ...paged(
-            acked
-                ? [
-                      {
-                          incident_id: id,
-                          revision_acknowledged: 1,
-                          acknowledged_at: "2027-01-05T08:00:00Z", // 11:00 Istanbul
-                          acknowledged_by: { name: "Deniz Kaya" },
-                          is_revision_author: false,
-                          estimated_impact_mwh: 4.5,
-                          kind: "inverter",
-                          title:
-                              id === 206
-                                  ? "Delayed ack verification"
-                                  : "Delayed failing verification",
-                          notes: "",
-                          effect: "plant_stopped",
-                          starts_at: "2027-01-05T07:00:00Z",
-                          ends_at: null,
-                          planned: false,
-                          stations_out: [],
-                          available_dc_mw: null,
-                          grid_limit_mw: null,
-                      },
-                  ]
-                : [],
-        ),
-        incident_id: id,
-        revision: 1,
-        acknowledgement_status: acked ? "acknowledged" : "pending",
-        acknowledgement_status_label: acked
-            ? "Seen"
-            : "No one has marked this seen yet",
-    });
-
-    // Case 1 (#206): POST aborts, automatic GET is held open while user closes and reopens the sheet, then resolves acknowledged.
-    let hold206 = false;
-    let release206: (() => void) | null = null;
-    const gate206 = new Promise<void>((resolve) => {
-        release206 = resolve;
-    });
+    let read: "pending" | "acknowledged" | "fail" = "pending";
+    let held: Promise<void> | null = null;
+    let release: () => void = () => {};
+    const hold = () => {
+        held = new Promise<void>((resolve) => {
+            release = () => {
+                held = null;
+                resolve();
+            };
+        });
+    };
     await page.route(
-        "**/api/**/plants/*/outages/206/acknowledgements/**",
+        "**/api/**/plants/*/outages/*/acknowledgements/**",
         async (route) => {
-            if (hold206) {
-                await gate206;
-                return route.fulfill({ json: makeHistory(206, true) });
-            }
-            return route.fulfill({ json: makeHistory(206, false) });
-        },
-    );
-    await page.route("**/api/**/plants/*/outages/206/acknowledge/", (route) => {
-        hold206 = true;
-        return route.abort("failed");
-    });
-
-    // Case 2 (#207): POST aborts, automatic GET is held open across close/reopen, then fails 503 and stays blocked until retry succeeds.
-    let mode207: "initial" | "hold-fail" | "fail" | "acked" = "initial";
-    let release207: (() => void) | null = null;
-    const gate207 = new Promise<void>((resolve) => {
-        release207 = resolve;
-    });
-    await page.route(
-        "**/api/**/plants/*/outages/207/acknowledgements/**",
-        async (route) => {
-            if (mode207 === "initial") {
-                return route.fulfill({ json: makeHistory(207, false) });
-            }
-            if (mode207 === "hold-fail") {
-                mode207 = "fail";
-                await gate207;
+            await held;
+            if (read === "fail") {
                 return route.fulfill({
                     status: 503,
                     json: { message: "Temporary outage service error" },
                 });
             }
-            if (mode207 === "fail") {
-                return route.fulfill({
-                    status: 503,
-                    json: { message: "Temporary outage service error" },
-                });
-            }
-            return route.fulfill({ json: makeHistory(207, true) });
+            const id = Number(
+                /\/outages\/(\d+)\//.exec(route.request().url())![1],
+            );
+            return route.fulfill({
+                json: {
+                    ...paged(
+                        read === "acknowledged"
+                            ? [
+                                  {
+                                      incident_id: id,
+                                      revision_acknowledged: 1,
+                                      acknowledged_at: "2027-01-05T08:00:00Z", // 11:00 Istanbul
+                                      acknowledged_by: { name: "Deniz Kaya" },
+                                      is_revision_author: false,
+                                      estimated_impact_mwh: 4.5,
+                                      kind: "inverter",
+                                      title: `Trip ${id}`,
+                                      notes: "",
+                                      effect: "plant_stopped",
+                                      starts_at: "2027-01-05T07:00:00Z",
+                                      ends_at: null,
+                                      planned: false,
+                                      stations_out: [],
+                                      available_dc_mw: null,
+                                      grid_limit_mw: null,
+                                  },
+                              ]
+                            : [],
+                    ),
+                    incident_id: id,
+                    revision: 1,
+                    acknowledgement_status: read,
+                    acknowledgement_status_label:
+                        read === "acknowledged"
+                            ? "Seen"
+                            : "No one has marked this seen yet",
+                },
+            });
         },
     );
-    await page.route("**/api/**/plants/*/outages/207/acknowledge/", (route) => {
-        mode207 = "hold-fail";
+    let lost: () => void = () => {};
+    await page.route("**/api/**/plants/*/outages/*/acknowledge/", (route) => {
+        lost();
         return route.abort("failed");
     });
+
+    const open = async (id: number) => {
+        await page
+            .locator(`button[data-opens="receipt"][data-outage="${id}"]`)
+            .click();
+        const sheet = page.locator(`dialog[data-outage-receipt-sheet="${id}"]`);
+        await expect(sheet).toBeVisible();
+        return {
+            sheet,
+            copy: sheet.getByRole("button", { name: "Copy handoff text" }),
+            seen: sheet.locator('[data-ack-status="acknowledged"]'),
+            markSeen: () =>
+                sheet
+                    .getByRole("button", { name: "Seen", exact: true })
+                    .click(),
+            close: async () => {
+                await sheet.getByRole("button", { name: "Close" }).click();
+                await expect(sheet).toHaveCount(0);
+            },
+            claimsNothing: async () => {
+                await expect(sheet).not.toContainText(
+                    "No one has marked this seen yet",
+                );
+                for (const name of ["Copy handoff text", "Summary PNG"])
+                    await expect(
+                        sheet.getByRole("button", { name, disabled: false }),
+                    ).toHaveCount(0);
+            },
+        };
+    };
 
     await page.goto(`${plantPath}/outages/`);
 
-    // --- Case 1 (#206) ---
-    await page
-        .locator('button[data-opens="receipt"][data-outage="206"]')
-        .click();
-    const sheet206 = page.locator('dialog[data-outage-receipt-sheet="206"]');
-    await expect(sheet206).toBeVisible();
-    await sheet206.getByRole("button", { name: "Seen", exact: true }).click();
+    // The server stored the receipt, its answer was lost and the read after it is slow.
+    let receipt = await open(206);
+    await expect(receipt.copy).toBeEnabled();
+    lost = () => {
+        read = "acknowledged";
+        hold();
+    };
+    await receipt.markSeen();
     await expect(
-        sheet206.getByRole("button", { name: "Refresh list" }),
+        receipt.sheet.getByText(
+            "Could not confirm whether the receipt was saved. Refresh to check.",
+        ),
     ).toBeVisible();
+    await receipt.claimsNothing();
+    await receipt.close();
+    receipt = await open(206);
+    await receipt.claimsNothing();
+    release();
+    await expect(receipt.seen).toContainText("Deniz Kaya · 5 Jan 2027, 11:00");
+    await expect(receipt.copy).toBeEnabled();
+    await receipt.close();
+
+    // The receipt never arrived and every read fails until the connection is back.
+    read = "pending";
+    receipt = await open(207);
+    await expect(receipt.copy).toBeEnabled();
+    lost = () => {
+        read = "fail";
+    };
+    await receipt.markSeen();
     await expect(
-        sheet206.getByRole("button", { name: "Copy handoff text" }),
-    ).toBeDisabled();
+        receipt.sheet.getByRole("button", { name: "Refresh list" }),
+    ).toBeEnabled();
+    await receipt.claimsNothing();
+    await receipt.close();
+    receipt = await open(207);
+    const again = receipt.sheet.getByRole("button", { name: "Try again" });
+    await expect(again).toBeVisible();
+    await receipt.claimsNothing();
+    read = "pending";
+    await again.click();
+    await receipt.copy.click();
     await expect(
-        sheet206.getByRole("button", { name: "Summary PNG" }),
-    ).toBeDisabled();
-    await expect(sheet206.locator('[data-ack-status="pending"]')).toHaveCount(
-        0,
+        receipt.sheet.getByRole("button", { name: "Copied" }),
+    ).toBeEnabled();
+    await expect(receipt.sheet.getByRole("alert")).toHaveCount(0);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+        "Receipt status: No one has marked this seen yet",
     );
-    const close206 = sheet206.getByRole("button", { name: "Close" });
-    await expect(close206).toBeEnabled();
+    await receipt.close();
 
-    // Close and reopen BEFORE releasing the delayed automatic history GET.
-    await close206.click();
-    await expect(sheet206).toHaveCount(0);
-    await page
-        .locator('button[data-opens="receipt"][data-outage="206"]')
-        .click();
-    await expect(sheet206).toBeVisible();
-    await expect(sheet206.locator('[data-ack-status="pending"]')).toHaveCount(
-        0,
-    );
-    await expect(sheet206).not.toContainText("No one has marked this seen yet");
-    await expect(
-        sheet206.getByRole("button", { name: "Copy handoff text" }),
-    ).toBeDisabled();
-    await expect(
-        sheet206.getByRole("button", { name: "Summary PNG" }),
-    ).toBeDisabled();
-    await expect(sheet206.getByRole("button", { name: "Close" })).toBeEnabled();
-
-    // Releasing the delayed GET immediately verifies the receipt and unlocks sharing.
-    release206!();
-    await expect(
-        sheet206.locator('[data-ack-status="acknowledged"]'),
-    ).toContainText("Deniz Kaya");
-    await expect(
-        sheet206.locator('[data-ack-status="acknowledged"]'),
-    ).toContainText("11:00");
-    await expect(
-        sheet206.getByRole("button", { name: "Copy handoff text" }),
-    ).toBeEnabled();
-    await expect(
-        sheet206.getByRole("button", { name: "Summary PNG" }),
-    ).toBeEnabled();
-    await sheet206.getByRole("button", { name: "Close" }).click();
-    await expect(sheet206).toHaveCount(0);
-
-    // --- Case 2 (#207) ---
-    await page
-        .locator('button[data-opens="receipt"][data-outage="207"]')
-        .click();
-    const sheet207 = page.locator('dialog[data-outage-receipt-sheet="207"]');
-    await expect(sheet207).toBeVisible();
-    await sheet207.getByRole("button", { name: "Seen", exact: true }).click();
-    await expect(
-        sheet207.getByRole("button", { name: "Refresh list" }),
-    ).toBeVisible();
-    await sheet207.getByRole("button", { name: "Close" }).click();
-    await expect(sheet207).toHaveCount(0);
-
-    // Reopen while delayed GET is still held, then let it fail with 503.
-    await page
-        .locator('button[data-opens="receipt"][data-outage="207"]')
-        .click();
-    await expect(sheet207).toBeVisible();
-    release207!();
-    await expect(
-        sheet207.getByRole("button", { name: "Refresh list" }),
-    ).toBeEnabled();
-    await expect(sheet207.locator('[data-ack-status="pending"]')).toHaveCount(
-        0,
-    );
-    await expect(sheet207).not.toContainText("No one has marked this seen yet");
-    await expect(
-        sheet207.getByRole("button", { name: "Copy handoff text" }),
-    ).toBeDisabled();
-    await expect(
-        sheet207.getByRole("button", { name: "Summary PNG" }),
-    ).toBeDisabled();
-    await expect(sheet207.getByRole("button", { name: "Close" })).toBeEnabled();
-
-    // Retrying while still failing keeps pending text hidden and share buttons disabled.
-    await sheet207.getByRole("button", { name: "Refresh list" }).click();
-    await expect(sheet207.locator('[data-ack-status="pending"]')).toHaveCount(
-        0,
-    );
-    await expect(
-        sheet207.getByRole("button", { name: "Copy handoff text" }),
-    ).toBeDisabled();
-    await expect(
-        sheet207.getByRole("button", { name: "Summary PNG" }),
-    ).toBeDisabled();
-
-    // Once retry succeeds with matching revision, verified receipt appears and sharing unlocks.
-    mode207 = "acked";
-    await sheet207.getByRole("button", { name: "Refresh list" }).click();
-    await expect(
-        sheet207.locator('[data-ack-status="acknowledged"]'),
-    ).toContainText("Deniz Kaya");
-    await expect(
-        sheet207.getByRole("button", { name: "Copy handoff text" }),
-    ).toBeEnabled();
-    await expect(
-        sheet207.getByRole("button", { name: "Summary PNG" }),
-    ).toBeEnabled();
+    // A colleague marked it seen between two openings.
+    receipt = await open(208);
+    await expect(receipt.copy).toBeEnabled();
+    await receipt.close();
+    read = "acknowledged";
+    hold();
+    receipt = await open(208);
+    await receipt.claimsNothing();
+    release();
+    await expect(receipt.seen).toContainText("Deniz Kaya");
+    await expect(receipt.copy).toBeEnabled();
 });

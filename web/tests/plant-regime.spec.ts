@@ -2350,7 +2350,9 @@ for (const lang of ["tr", "en"] as const) {
             tr ? "10 yıllık alım dönemi" : "10-year purchase period",
         );
         await expect(cards.nth(5)).not.toContainText(
-            tr ? "Lisanssız alım garantisi" : "Unlicensed surplus purchase",
+            tr
+                ? "Lisanssız ihtiyaç fazlası alımı"
+                : "Unlicensed surplus purchase",
         );
         await cards
             .nth(5)
@@ -2363,7 +2365,9 @@ for (const lang of ["tr", "en"] as const) {
             "[data-regime-saved-scheme]",
         );
         await expect(unlicensedSavedScheme).toContainText(
-            tr ? "Lisanssız alım garantisi" : "Unlicensed surplus purchase",
+            tr
+                ? "Lisanssız ihtiyaç fazlası alımı"
+                : "Unlicensed surplus purchase",
         );
         await expect(unlicensedSavedScheme).not.toContainText(
             tr ? "Bitiş" : "Ends",

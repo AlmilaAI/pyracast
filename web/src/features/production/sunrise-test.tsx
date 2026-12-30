@@ -39,8 +39,7 @@ export function SunriseTest({
     const set = format.clock(a.sunsetMs, job.timezone);
     const day = format.longDay(a.day);
     const msg = t(
-        `sunrise.${a.status === "aligned" ? "ok" : a.status === "wrong_edge" ? "flip" : "shift"}`,
-        { day, rise, set },
+        `sunrise.${a.status === "aligned" ? "ok" : a.status === "shifted" ? "shift" : onSelect ? "flip" : "outside"}`,
     );
     const r = f1(xOf(a.sunriseFrac));
     const s = f1(xOf(a.sunsetFrac));
@@ -124,6 +123,7 @@ export function SunriseTest({
                             data-tick-frac={frac.toFixed(4)}
                             style={{
                                 position: "absolute",
+                                whiteSpace: "nowrap",
                                 left: `${(2 + frac * 96).toFixed(2)}%`,
                                 transform:
                                     i === 0

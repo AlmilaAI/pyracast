@@ -405,9 +405,10 @@
         "no_times": "No date and time could be read in this file. Make sure you chose your production file, with date and time as 31.12.2026 13:00.",
         "sunrise": {
             "title": "Daylight check",
-            "ok": "{day}: fits daylight ({rise}–{set}).",
-            "flip": "{day}: output outside daylight ({rise}–{set}). The other time choice fits this day better.",
-            "shift": "{day}: output outside daylight ({rise}–{set}). Check the file's clock."
+            "ok": "This day's output fits daylight.",
+            "outside": "This day's output runs outside daylight.",
+            "flip": "This day's output runs outside daylight. The other time choice fits better.",
+            "shift": "This day's output runs outside daylight. Check the file's clock."
         }
     },
     "DataSource": {

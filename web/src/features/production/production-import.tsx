@@ -318,6 +318,7 @@ function EdgeReadings({
                     );
                     const boxStyle = {
                         display: "grid",
+                        alignContent: "start",
                         gap: "var(--space-0-5)",
                         minHeight: 44,
                         padding: "var(--space-2)",
