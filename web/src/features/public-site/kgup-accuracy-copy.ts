@@ -25,7 +25,7 @@ const tr = {
     ofOutputTotal: "Toplam üretime oranla",
     lowPriceStops: "Düşük fiyatta duruş",
     lowPriceStopsMeaning:
-        "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün KGÜP saatinden önce açıklanan kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor.",
+        "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor; bu fiyat piyasa takvimine göre 14:00'te, KGÜP saatinden önce açıklanır.",
     scope: "Santraller",
     scopeMeaning: (compared: number, all: number) =>
         `Saatlik üretimi yayımlanan ${all} lisanslı güneş santralinin ${compared} tanesi, toplayıcıların bildirdiği KGÜP'ler dahil. Kalan ${all - compared} santralde gerekli bilgi eksikti, inşaat sürüyordu ya da ilk KGÜP yoktu.`,
@@ -69,7 +69,7 @@ const en: typeof tr = {
     ofOutputTotal: "Of total output",
     lowPriceStops: "Stops at low prices",
     lowPriceStopsMeaning:
-        "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices, published before the KGÜP deadline, fall to that level, it forecasts zero for those hours.",
+        "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices fall to that level, it forecasts zero for those hours; by the market's timetable they are out at 14:00, before the KGÜP deadline.",
     scope: "Plants",
     scopeMeaning: (compared, all) =>
         `${compared} of the ${all} licensed solar plants with published hourly output, including plans filed by aggregators. The other ${all - compared} lacked necessary information, were under construction or had no first KGÜP.`,

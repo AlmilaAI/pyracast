@@ -20,7 +20,7 @@ Confirm unpublished aggregator deadlines before promising delivery.
 |---|---|---|
 | Business days, 11:00 / 17:00 | Collateral check: both 11:00, intraday 17:00 (last working day’s 17:00 covers weekends/holidays); letters 10:30 / 16:30. Trading deadlines apply daily | [EPİAŞ collateral](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
-| 13:30 / 14:00 | Prices: first / final | [EP] |
+| 13:30 / 14:00 | Prices: first / final, unless postponed | [EP] [DUY] 50(1), 65(2), 68(1) |
 | 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
 | **17:00** | Matching bilateral notices approved by last working day before delivery (31 Dec for 4 Jan 2027) | [2016] [EP] |

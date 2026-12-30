@@ -19,9 +19,9 @@ closed, and its figures are not in the repository.
    first KGÜP is the first plan filed for the plant, whoever filed it.
 2. The roster names every plant with its first day. Each plant-day of the export carries the facts
    of its forecast; method, period and the page's sentences follow from them, nobody types them.
-3. An hour counts when the sun is up by the method's own daylight rule and forecast, plan and output
-   all exist. Missing hours are counted in the evidence, never filled.
-4. The page divides sums from the file, so every percentage can be checked. The two groups follow
+3. An hour counts when the sun is up by the method's daylight rule and forecast, plan and output
+   exist. Missing hours are counted in the evidence, never filled.
+4. The page divides sums from the file, so percentages can be checked. The groups follow
    EPDK's final YEK list of the same year.
 5. Closed, both addresses answer 404 and nothing links to them. A missing or implausible file keeps them
    closed and the server logs one line. Open, the sitemap and the two method pages link to them.
@@ -32,11 +32,12 @@ closed, and its figures are not in the repository.
   that is not settled.
 - **Nobody drops out unseen:** it refuses an export without a plant or day of the roster and names
   them all.
-- **Two clocks:** the round is the hour of the weather; a low-price stop has its own, when the final
-  prices were out (14:00 or later). Both must lie before plans were due. Only a round after those
-  prices is called the last forecast before the KGÜP deadline.
-- **Five plants:** it refuses a group or month of fewer, too few for a sound figure. This hides
-  nothing: plans and output of single plants are public at EPİAŞ.
+- **Two clocks:** the round is the hour of the weather; a low-price stop has the hour of the final
+  prices: our receipt from 14:00 on or, through 2026, the [timetable](../MARKET.md#clock). Rows
+  say which. Both lie before plans were due. Only a round after those prices is called the
+  last forecast before the KGÜP deadline.
+- **Five plants:** it refuses a group or month of fewer, too few to be sound. Nothing is hidden:
+  plans and output of single plants are public at EPİAŞ.
 - **Public repository:** no export or evidence in git, and no real figure before the opening.
 - **All groups together:** a lead never stands without the other groups beside it at equal size.
 - **Not issued then:** no reader may take these for forecasts of the time.
