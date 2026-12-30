@@ -27,6 +27,10 @@ ahead; later refreshes incorporate newer weather, readings, capacity or outage e
 3. **Intraday refreshes (`refresh.py`):** after midnight only today renews (nearest open
    [gate](../MARKET.md#clock) first, no email); daytime runs renew today and (only with
    nothing lost) tomorrow until the last daylight plan deadline. Meter corrections still pass.
+   When the shown day uses the base for dual tracking or an out-of-range DC-to-cap ratio,
+   ignore centre arrivals and skip the bid wait. Hosted weather still counts. Updates
+   retain a ratio refusal only if every served fit excludes that day's whole plant before
+   outage losses. Missing centre runs alone remain retryable.
    Outage, stop-refusal or capacity commits assess today and tomorrow immediately; older days
    and recovery stay on dispatcher rounds (`forecast_update_reconcile.py`).
 4. **Selection:** `of_the_morning` (`present_version.py`) scores days, clears missing-tomorrow
