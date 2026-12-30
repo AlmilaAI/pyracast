@@ -446,7 +446,13 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
         assert ("KGÜP (MWh)" in headers) is expect_kgup_column
         labels, row = wb["Days"].values
         assert row[labels.index("Pyracast Error / production (%)")] == 37.5
-        assert row[labels.index("KGÜP Error / production (%)")] is None
+        plan_share = "KGÜP Error / production (%)"
+        facts = {str(label): value for label, value in wb["About"].values}
+        assert (plan_share in labels) is expect_kgup_column
+        assert (f"First {plan_share}" in facts) is expect_kgup_column
+        if expect_kgup_column:
+            assert row[labels.index(plan_share)] is None
+            assert facts[f"First {plan_share}"] is None
     finally:
         wb.close()
 

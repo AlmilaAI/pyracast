@@ -284,6 +284,49 @@ test("hourly intervals stay on one line on a phone", async ({ page }) => {
     expect(onOneLine).toEqual(onOneLine.map(() => true));
 });
 
+test("an unlinked plant shows only Pyracast in both partial months", async ({
+    page,
+}) => {
+    const base = methodComparison();
+    const dates = ["2026-10-31", "2026-11-01"] as const;
+    const days = dates.map((date) => ({
+        ...base.days![1]!,
+        date,
+        forecast_slot_at: null,
+        hours: [comparisonHour(date, 11, 12, 10)],
+    }));
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...base,
+        start_date: dates[0],
+        end_date: dates[1],
+        forecast_error_total_mwh: 4,
+        forecast_error_average_mwh: 2,
+        forecast_error_share: 0.2,
+        days,
+        months: days.map(({ date }) => ({
+            start_date: date,
+            end_date: date,
+            requested_days: 1,
+            compared_days: 1,
+            daylight_intervals: 1,
+            compared_intervals: 1,
+            forecast_error_share: 0.2,
+            plan_error_share: null,
+            plan_state: "none" as const,
+            lower_error: null,
+        })),
+    }));
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${dates[0]}&end=${dates[1]}`,
+    );
+    const months = page.locator(".comparison-months");
+    await expect(months.getByRole("columnheader")).toHaveText([
+        "Month",
+        "Pyracast",
+    ]);
+    await expect(months.getByRole("cell")).toHaveText(["20.0%", "20.0%"]);
+});
+
 test("comparison keeps the published forecast beside actual production", async ({
     page,
 }) => {
@@ -299,11 +342,10 @@ test("comparison keeps the published forecast beside actual production", async (
     await expect(list.getByRole("columnheader")).toHaveText([
         "Date",
         "Pyracast",
-        "KGÜP",
     ]);
     await expect(
         list.getByRole("row", { name: /^11 Nov/ }).locator("th,td"),
-    ).toHaveText(["11 Nov", "20.0%", /—/]);
+    ).toHaveText(["11 Nov", "20.0%"]);
     await expect(
         comparison.getByText(
             /Daily error rate|Absolute error as % of production|Closest to actual of recent forecasts/,
@@ -1340,7 +1382,7 @@ test("a provisional day before final ones is marked beside its date", async ({
             name: "9 Nov 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
-    for (const name of ["Date", "Pyracast", "KGÜP"])
+    for (const name of ["Date", "Pyracast"])
         await expect(
             comparison
                 .locator(".comparison-list-table")

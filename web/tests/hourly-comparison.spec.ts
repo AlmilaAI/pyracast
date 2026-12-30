@@ -311,7 +311,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBe(0);
         };
 
-        await checkTable(".comparison-list-table", 3);
+        await checkTable(".comparison-list-table", 2);
         await page
             .locator(".comparison-list-table tbody button")
             .first()

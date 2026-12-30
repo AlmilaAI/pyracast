@@ -88,10 +88,7 @@ for (const language of ["en", "tr"] as const) {
             copy.provisional,
         );
         await expect(
-            page
-                .locator(".comparison-error-card tbody tr")
-                .first()
-                .locator("td"),
+            page.locator(".comparison-error-card tbody td"),
         ).toHaveText(tr ? ["31,50", "%26,4"] : ["31.50", "26.4%"]);
         await expect(
             page.getByText(
@@ -803,18 +800,13 @@ for (const language of ["en", "tr"] as const) {
 
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
-        const scores = page
-            .locator(
-                ".comparison-range-overview .comparison-error-card tbody tr",
-            )
-            .first()
-            .locator("td");
+        const scores = page.locator(
+            ".comparison-range-overview .comparison-error-card tbody td",
+        );
         await expect(scores).toHaveText(tr ? ["50", "%3,1"] : ["50", "3.1%"]);
         await expect(
             page.locator(".comparison-list-table thead th"),
-        ).toHaveText(
-            tr ? ["Tarih", "Pyracast", "KGÜP"] : ["Date", "Pyracast", "KGÜP"],
-        );
+        ).toHaveText(tr ? ["Tarih", "Pyracast"] : ["Date", "Pyracast"]);
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);

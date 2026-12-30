@@ -1437,18 +1437,20 @@ def test_plan_only_workbook_counts_production_and_rounds_percentage_points(
     read = series_reads
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     read.meter(-1, 8)
-    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("9.004")))
+    official_day(read, mapping, -1, energy=dict.fromkeys(range(24), Decimal("6.996")))
     response = read.client.get(read.path("performance/export"), headers={"Accept-Language": "en"})
     assert response.status_code == 200
     book = load_workbook(BytesIO(response.content))
     try:
-        daily, _, about = book.worksheets
+        daily, hourly, about = book.worksheets
         header, labels, [row] = _days_table(daily)
         assert row[2:6] == (11, 88, None, 11.044)
         assert row[labels.index("Pyracast Error / production (%)")] is None
         plan = labels.index("KGÜP Error / production (%)")
         assert row[plan] == 12.6
         assert daily.cell(header + 1, plan + 1).number_format == "#,##0.0"
+        _, *hours = hourly.values
+        assert [hour[4:8] for hour in hours] == [(None, None, 6.996, -1.004)] * 11
         facts = _about_facts(about)
         assert facts["First KGÜP Error / production (%)"] == 12.6
         assert facts["Production in compared hours (MWh)"] == 88

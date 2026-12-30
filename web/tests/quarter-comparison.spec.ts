@@ -214,9 +214,7 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
         await expect(
             page.locator(".comparison-list-table thead th"),
-        ).toHaveText(
-            tr ? ["Tarih", "Pyracast", "KGÜP"] : ["Date", "Pyracast", "KGÜP"],
-        );
+        ).toHaveText(tr ? ["Tarih", "Pyracast"] : ["Date", "Pyracast"]);
         await expect(
             page.locator(".comparison-list").getByRole("heading"),
         ).toHaveText(tr ? "Hata / üretim" : "Error / production");

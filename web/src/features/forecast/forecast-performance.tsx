@@ -367,7 +367,6 @@ function ComparisonResults({
         selectedDay != null &&
         days.some((day) => day.date === selectedDay && day.hours.length > 0);
     const copiedDays = days.filter(planIsComparedForecast).length;
-    const everyPlanCopied = copiedDays > 0 && copiedDays === data.compared_days;
     const provisional = provisionalRange(days);
     const calculatedAfterwards = calculatedAfterwardsRange(days);
     const markEachDay = (range: MarkedRange) =>
@@ -404,7 +403,6 @@ function ComparisonResults({
                             headingLevel="h3"
                             intervalMinutes={data.comparison_interval_minutes}
                             source={data}
-                            sameAsCompared={everyPlanCopied}
                         />
                         {copiedDays > 0 && (
                             <p className="fine">

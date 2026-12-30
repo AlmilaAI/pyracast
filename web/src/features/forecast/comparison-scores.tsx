@@ -30,12 +30,10 @@ export function ErrorCard({
     headingLevel: Heading,
     intervalMinutes,
     source,
-    sameAsCompared = false,
 }: {
     headingLevel: "h3" | "h4";
     intervalMinutes: number;
     source: ErrorSource;
-    sameAsCompared?: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
@@ -51,7 +49,8 @@ export function ErrorCard({
         total: number | null,
         share: number | null,
     ) => {
-        const marked = !sameAsCompared && !same && source.lower_error === side;
+        const marked = !same && source.lower_error === side;
+        const late = side === "plan" && source.plan_state === "late";
         return (
             <tr className={marked ? "comparison-lower-error" : undefined}>
                 <th scope="row">
@@ -60,9 +59,9 @@ export function ErrorCard({
                         <span className="sr-only"> {t("lower_error")}</span>
                     )}
                 </th>
-                <td>
-                    {side === "plan" && source.plan_state === "late" ? (
-                        <span className="fine">{t("after_1530")}</span>
+                <td className={late ? "fine" : undefined}>
+                    {late ? (
+                        t("after_1530")
                     ) : total == null ? (
                         <MissingCell />
                     ) : (
@@ -104,19 +103,26 @@ export function ErrorCard({
                         forecast,
                         source.forecast_error_share,
                     )}
-                    {row(
-                        "plan",
-                        t("plant_plan"),
-                        plan,
-                        source.plan_error_share,
-                    )}
+                    {source.plan_state !== "none" &&
+                        row(
+                            "plan",
+                            t("plant_plan"),
+                            plan,
+                            source.plan_error_share,
+                        )}
                 </tbody>
             </table>
         </section>
     );
 }
 
-export function ShareCells({ source }: { source: Shares }) {
+export function ShareCells({
+    source,
+    showPlan,
+}: {
+    source: Shares;
+    showPlan: boolean;
+}) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const { forecast_error_share: forecast, plan_error_share: plan } = source;
@@ -149,7 +155,7 @@ export function ShareCells({ source }: { source: Shares }) {
     return (
         <>
             {cell("forecast", forecast)}
-            {cell("plan", plan)}
+            {showPlan && cell("plan", plan)}
         </>
     );
 }
@@ -189,6 +195,7 @@ export function ComparisonMonths({ data }: { data: Performance }) {
     const locale = useLocale();
     const coverage = useCoverage();
     if (!data.months?.length) return null;
+    const showPlan = data.plan_state !== "none";
     const month = new Intl.DateTimeFormat(locale, {
         month: "short",
         year: "numeric",
@@ -207,7 +214,7 @@ export function ComparisonMonths({ data }: { data: Performance }) {
                 <tr>
                     <th scope="col">{t("month")}</th>
                     <th scope="col">{t("pyracast")}</th>
-                    <th scope="col">{t("kgup")}</th>
+                    {showPlan && <th scope="col">{t("kgup")}</th>}
                 </tr>
             </thead>
             <tbody>
@@ -232,7 +239,7 @@ export function ComparisonMonths({ data }: { data: Performance }) {
                                     )}
                                 </div>
                             </th>
-                            <ShareCells source={score} />
+                            <ShareCells source={score} showPlan={showPlan} />
                         </tr>
                     );
                 })}

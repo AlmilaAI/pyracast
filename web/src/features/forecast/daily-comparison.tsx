@@ -72,6 +72,7 @@ export function DailyComparison({
         isSplit,
         SERVER_FALSE,
     );
+    const showPlan = data.plan_state !== "none";
     const days = data.days.toReversed();
     const openableDays = days.filter((day) => day.hours.length > 0);
     const explicitSelected = selectedDay
@@ -163,12 +164,12 @@ export function DailyComparison({
     function rowCells(day: ComparisonDayData) {
         if (!(day.score_intervals ?? day.compared_intervals)) {
             return (
-                <td colSpan={2} className="fine">
+                <td colSpan={showPlan ? 2 : 1} className="fine">
                     {reason(day.reason)}
                 </td>
             );
         }
-        return <ShareCells source={day} />;
+        return <ShareCells source={day} showPlan={showPlan} />;
     }
 
     return (
@@ -220,7 +221,7 @@ export function DailyComparison({
                             <tr>
                                 <th scope="col">{t("date")}</th>
                                 <th scope="col">{t("pyracast")}</th>
-                                <th scope="col">{t("kgup")}</th>
+                                {showPlan && <th scope="col">{t("kgup")}</th>}
                             </tr>
                         </thead>
                         <tbody>

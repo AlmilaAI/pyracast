@@ -200,9 +200,9 @@ def _about_facts(
                     _error_average_label(_("First KGÜP"), units, is_quarter=is_quarter),
                     plan_average,
                 ),
+                FactRow(_share_label(_("First KGÜP")), _percentage(data.plan_error_share)),
             )
         )
-    rows.append(FactRow(_share_label(_("First KGÜP")), _percentage(data.plan_error_share)))
     rows.append(
         FactRow(
             _compared_production_label(units, is_quarter=is_quarter),
@@ -301,7 +301,11 @@ def _day_columns(
         ),
         *plan_column,
         Column(_share_label("Pyracast"), ColumnKind.NUMBER, decimals=1),
-        Column(_share_label("KGÜP"), ColumnKind.NUMBER, decimals=1),
+        *(
+            (Column(_share_label("KGÜP"), ColumnKind.NUMBER, decimals=1),)
+            if show_plan_columns
+            else ()
+        ),
         Column(_("Provisional"), ColumnKind.TEXT),
         Column(_("Status"), ColumnKind.TEXT),
     )
@@ -331,7 +335,7 @@ def _day_rows(
             _scaled_decimal(units, day_row.forecast_error_total_mwh, decimals=decimals),
             *plan_cell,
             _percentage(day_row.forecast_error_share),
-            _percentage(day_row.plan_error_share),
+            *((_percentage(day_row.plan_error_share),) if show_plan_columns else ()),
             text(_("Yes") if day_row.provisional_production != "none" else None),
             text(
                 " · ".join(
@@ -403,9 +407,7 @@ def _interval_rows(
             plan_cells: tuple[CellValue, ...] = (
                 (
                     _scaled_decimal(units, hour.planned_energy_mwh, decimals=decimals),
-                    _scaled_decimal(units, hour.plan_error_mwh, decimals=decimals)
-                    if hour.scored
-                    else number(None),
+                    _scaled_decimal(units, hour.plan_error_mwh, decimals=decimals),
                 )
                 if show_plan_columns
                 else ()

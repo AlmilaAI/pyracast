@@ -2981,7 +2981,6 @@
                 "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "Pyracast Error / production (%)",
-                "KGÜP Error / production (%)",
                 "Provisional",
                 "Status"
               ],
@@ -2989,7 +2988,6 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
-                null,
                 null,
                 null,
                 null,
@@ -3055,10 +3053,6 @@
               ],
               [
                 "Pyracast Error / production (%)",
-                null
-              ],
-              [
-                "First KGÜP Error / production (%)",
                 null
               ],
               [
@@ -7146,7 +7140,6 @@
                 "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
                 "Pyracast Error / production (%)",
-                "KGÜP Error / production (%)",
                 "Provisional",
                 "Status"
               ],
@@ -7154,7 +7147,6 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
-                null,
                 null,
                 null,
                 null,
@@ -7220,10 +7212,6 @@
               ],
               [
                 "Pyracast Error / production (%)",
-                null
-              ],
-              [
-                "First KGÜP Error / production (%)",
                 null
               ],
               [
