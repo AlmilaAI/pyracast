@@ -44,17 +44,17 @@ export function Stage(props: StageProps) {
     return <Board key={link?.toString()} {...props} opened={openLink(link)} />;
 }
 
+function hasDay(gates: DatedGates, day: string) {
+    return gates.some((entry) => entry.day === day);
+}
+
 function hasDays(gates: DatedGates, today: string, tomorrow: string) {
-    return (
-        gates.some((entry) => entry.day === today) &&
-        gates.some((entry) => entry.day === tomorrow)
-    );
+    return hasDay(gates, today) && hasDay(gates, tomorrow);
 }
 
 function isGatesPayload(
     value: unknown,
-    today: string,
-    tomorrow: string,
+    requiredDays: readonly string[],
 ): value is { gates: DatedGates } {
     if (!value || typeof value !== "object" || !("gates" in value))
         return false;
@@ -62,22 +62,41 @@ function isGatesPayload(
     return (
         Array.isArray(gates) &&
         gates.every((entry) => Boolean(entry) && typeof entry === "object") &&
-        hasDays(gates as DatedGates, today, tomorrow)
+        requiredDays.every((day) => hasDay(gates as DatedGates, day))
     );
 }
 
-function useFreshGates(initial: DatedGates, now: Date) {
+function mergeGates(
+    previous: DatedGates,
+    incoming: DatedGates,
+    preserveDays: readonly string[],
+): DatedGates {
+    const byDay = new Map(incoming.map((entry) => [entry.day, entry]));
+    for (const day of preserveDays) {
+        if (byDay.has(day)) continue;
+        const kept = previous.find((entry) => entry.day === day);
+        if (kept) byDay.set(day, kept);
+    }
+    return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+function useFreshGates(initial: DatedGates, now: Date, pinnedDay?: string) {
     const [activeGates, setActiveGates] = useState(initial);
     const [failedDay, setFailedDay] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const today = plantDay("Europe/Istanbul", 0, now);
     const tomorrow = shiftDay(today, 1);
-    const missing = !hasDays(activeGates, today, tomorrow);
+    const missingPinned = Boolean(pinnedDay && !hasDay(activeGates, pinnedDay));
+    const missingLive = !hasDays(activeGates, today, tomorrow);
+    const targetDay = missingPinned ? pinnedDay! : missingLive ? today : null;
 
     useEffect(() => {
-        if (!missing) return;
+        if (!targetDay) return;
+        const required = targetDay === today ? [today, tomorrow] : [targetDay];
+        const preserve =
+            targetDay === today && pinnedDay ? [pinnedDay] : [today, tomorrow];
         const controller = new AbortController();
-        void fetch(`/kgup-gates.json?day=${encodeURIComponent(today)}`, {
+        void fetch(`/kgup-gates.json?day=${encodeURIComponent(targetDay)}`, {
             cache: "no-store",
             signal: controller.signal,
         })
@@ -86,20 +105,22 @@ function useFreshGates(initial: DatedGates, now: Date) {
                 return response.json() as Promise<unknown>;
             })
             .then((body) => {
-                if (!isGatesPayload(body, today, tomorrow))
+                if (!isGatesPayload(body, required))
                     throw new Error("missing day");
-                setActiveGates(body.gates);
+                setActiveGates((prev) =>
+                    mergeGates(prev, body.gates, preserve),
+                );
                 setFailedDay(null);
             })
             .catch(() => {
-                if (!controller.signal.aborted) setFailedDay(today);
+                if (!controller.signal.aborted) setFailedDay(targetDay);
             });
         return () => controller.abort();
-    }, [missing, today, tomorrow, attempt]);
+    }, [targetDay, today, tomorrow, pinnedDay, attempt]);
 
-    const status = !missing
+    const status = !targetDay
         ? "fresh"
-        : failedDay === today
+        : failedDay === targetDay
           ? "failed"
           : "loading";
     const retry = () => {
@@ -118,7 +139,11 @@ function Board({
     const [state, setState] = useState(opened);
     const clientEnabled = useClientEnabled();
     const now = useMinute(served);
-    const { activeGates, status, retry } = useFreshGates(gates, now);
+    const { activeGates, status, retry } = useFreshGates(
+        gates,
+        now,
+        state.example?.day,
+    );
     const view = viewOf(activeGates, now, state);
     const { day, hour, stale } = view;
     const change = (part: Partial<State>) =>
@@ -249,7 +274,8 @@ function Answer({
     resume: () => void;
 }) {
     const { example, automatic, tomorrow, hour, stale } = view;
-    const uncertain = stale || refreshStatus === "failed";
+    const loading = refreshStatus === "loading";
+    const uncertain = stale || (!example && refreshStatus === "failed");
     return (
         <div className={styles.ask}>
             <div className={styles.clock}>
@@ -276,11 +302,11 @@ function Answer({
                     data-stale="true"
                 >
                     <span>
-                        {refreshStatus === "failed"
-                            ? "Bu günün piyasa saatleri ve gün ışığı yenilenemedi."
-                            : "Güncel piyasa saatleri ve gün ışığı yükleniyor…"}
+                        {loading
+                            ? "Güncel piyasa saatleri ve gün ışığı yükleniyor…"
+                            : "Bu günün piyasa saatleri ve gün ışığı yenilenemedi."}
                     </span>
-                    {refreshStatus === "failed" && (
+                    {!loading && (
                         <button type="button" onClick={retry}>
                             Tekrar dene
                         </button>
@@ -290,9 +316,9 @@ function Answer({
             <p className={styles.answer} id="kalan">
                 {stale ? (
                     <span>
-                        {refreshStatus === "failed"
-                            ? "Güncel saatler alınamadığı için kalan süre gösterilmiyor."
-                            : "Güncel saatler yükleniyor…"}
+                        {loading
+                            ? "Güncel saatler yükleniyor…"
+                            : "Güncel saatler alınamadığı için kalan süre gösterilmiyor."}
                     </span>
                 ) : (
                     <>

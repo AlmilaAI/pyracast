@@ -66,7 +66,8 @@ export function Day({
                     />
                 </div>
                 <b className={styles.date} aria-hidden="true">
-                    {tomorrow ? "Yarın" : "Bugün"}, {formatDay("tr", day)}
+                    {view.today ? "Bugün, " : tomorrow ? "Yarın, " : ""}
+                    {formatDay("tr", day)}
                     {daylight ? ` · ${daylight.place}` : ""}
                 </b>
                 <ol className={styles.columns} aria-hidden="true">

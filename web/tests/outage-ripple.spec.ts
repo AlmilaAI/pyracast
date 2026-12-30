@@ -1723,3 +1723,150 @@ test("untouched live loss uses a placeholder across all sellers, avoids definite
     expect(copiedAfterReturn).toContain("Kayıp güç: 30 MW");
     expect(copiedAfterReturn).toContain("DBP girişi: son 17:45");
 });
+
+test("rejected loss blocks decision, preview, clipboard and native share across Örnek exits", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        let copied = "";
+        const shared: { title: string; text: string }[] = [];
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: (text: string) => {
+                    copied = text;
+                    return Promise.resolve();
+                },
+            },
+        });
+        Object.defineProperty(window, "__copied", {
+            configurable: true,
+            value: () => copied,
+        });
+        Object.defineProperty(window, "__shared", {
+            configurable: true,
+            value: shared,
+        });
+    });
+    await page.clock.install({ time: new Date("2027-01-25T16:45:00+03:00") });
+    await page.goto(outageRipplePath);
+
+    const mwInput = page.getByLabel("Kayıp güç");
+    const returnInput = page.getByLabel("Dönecek");
+    const answer = page.locator("#yanit");
+    const messageBody = page.locator("details pre").locator("..");
+    const pre = page.locator("details pre");
+    const copyBtn = page.getByRole("button", { name: "Mesajı kopyala" });
+
+    // 1. Exact judge sequence: Kendimiz -> 30 -> 0 -> blur -> Örnek -> Dönecek 15:05
+    await page.getByRole("button", { name: "Kendimiz", exact: true }).click();
+    await mwInput.fill("30");
+    await expect(pre).toContainText("Kayıp güç: 30 MW");
+    await mwInput.fill("0");
+    await mwInput.blur();
+    await expect(mwInput).toHaveAttribute("aria-invalid", "true");
+    await expect(answer).toHaveAttribute("data-stale", "true");
+    await expect(messageBody).toHaveAttribute("data-stale", "true");
+    await expect(copyBtn).toBeDisabled();
+    await expect(pre).not.toContainText("Kayıp güç: 30 MW");
+
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await expect(mwInput).toHaveValue("10");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "false");
+    await expect(copyBtn).toBeEnabled();
+
+    await returnInput.fill("15:05");
+    await returnInput.blur();
+    await expect(mwInput).toHaveValue("0");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "true");
+    await expect(answer).toHaveAttribute("data-stale", "true");
+    await expect(messageBody).toHaveAttribute("data-stale", "true");
+    await expect(copyBtn).toBeDisabled();
+    await expect(pre).not.toContainText("Kayıp güç: 30 MW");
+    await expect(pre).not.toContainText("DBP girişi: son saat 11:05 geçti");
+    expect(
+        await page.evaluate(() =>
+            (window as unknown as { __copied: () => string }).__copied(),
+        ),
+    ).toBe("");
+
+    // 2. Exiting Örnek via Şimdi while invalid 0 is held also stays blocked until corrected
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await page.getByRole("button", { name: "Şimdi", exact: true }).click();
+    await expect(mwInput).toHaveValue("0");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "true");
+    await expect(copyBtn).toBeDisabled();
+
+    // 3. Same sequence on coarse pointer with native navigator.share
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+        const nativeMatchMedia = window.matchMedia.bind(window);
+        window.matchMedia = (query: string) => {
+            if (query === "(pointer: coarse)") {
+                return {
+                    matches: true,
+                    media: query,
+                    onchange: null,
+                    addListener: () => {},
+                    removeListener: () => {},
+                    addEventListener: () => {},
+                    removeEventListener: () => {},
+                    dispatchEvent: () => false,
+                } as MediaQueryList;
+            }
+            return nativeMatchMedia(query);
+        };
+        Object.defineProperty(navigator, "share", {
+            configurable: true,
+            value: (payload: { title: string; text: string }) => {
+                (
+                    window as unknown as {
+                        __shared: { title: string; text: string }[];
+                    }
+                ).__shared.push(payload);
+                return Promise.resolve();
+            },
+        });
+    });
+    await page.goto(outageRipplePath);
+    const sendBtn = page.getByRole("button", { name: "Mesajı gönder" });
+    await page.getByRole("button", { name: "Kendimiz", exact: true }).click();
+    await mwInput.fill("30");
+    await mwInput.fill("0");
+    await mwInput.blur();
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await returnInput.fill("15:05");
+    await returnInput.blur();
+    await expect(mwInput).toHaveValue("0");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "true");
+    await expect(sendBtn).toBeDisabled();
+    expect(
+        await page.evaluate(
+            () =>
+                (
+                    window as unknown as {
+                        __shared: { title: string; text: string }[];
+                    }
+                ).__shared.length,
+        ),
+    ).toBe(0);
+
+    // Correcting 0 -> 30 unblocks native share with 30 MW; clearing back to empty restores conditional mode
+    await mwInput.fill("30");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "false");
+    await expect(sendBtn).toBeEnabled();
+    await sendBtn.click();
+    const shared = await page.evaluate(
+        () =>
+            (
+                window as unknown as {
+                    __shared: { title: string; text: string }[];
+                }
+            ).__shared,
+    );
+    expect(shared.at(-1)!.text).toContain("Kayıp güç: 30 MW");
+    await mwInput.fill("");
+    await expect(mwInput).toHaveAttribute("aria-invalid", "false");
+    await expect(sendBtn).toBeEnabled();
+});

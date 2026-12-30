@@ -66,12 +66,12 @@ function useOpenedMinute(served: number): Date {
 
 function CaseHeader({
     evaluation,
-    lossKnown,
+    lossMissing,
     enabled,
     onLoadExample,
 }: {
     evaluation: ReturnType<typeof evaluateOutage>;
-    lossKnown: boolean;
+    lossMissing: boolean;
     enabled: boolean;
     onLoadExample: () => void;
 }) {
@@ -85,7 +85,7 @@ function CaseHeader({
                     <>
                         {" "}
                         · {clock(evaluation.askedAt)} itibarıyla
-                        {!lossKnown && " · kayıp MW girilmedi"}
+                        {lossMissing && " · kayıp MW girilmedi"}
                     </>
                 )}
             </p>
@@ -161,13 +161,78 @@ function completeClock(raw: string): number | null {
         : null;
 }
 
+function parseUserMw(raw: string): {
+    lostMw: number | null;
+    problem?: string;
+} {
+    if (!raw.trim()) return { lostMw: null };
+    const parsed = readLossMw(raw);
+    return "problem" in parsed
+        ? { lostMw: null, problem: MW_PROBLEMS[parsed.problem] }
+        : { lostMw: parsed.value };
+}
+
+function deriveStageValues({
+    draft,
+    activeDraft,
+    userMwText,
+    startText,
+    returnText,
+    today,
+    yesterday,
+}: {
+    draft: StageDraft;
+    activeDraft: StageDraft;
+    userMwText: string;
+    startText: string;
+    returnText: string;
+    today: string;
+    yesterday: string;
+}) {
+    const parsedUserMw = parseUserMw(userMwText);
+    const isExample = activeDraft.isExample;
+    const shownMwText = isExample
+        ? formatInputNumber(DEFAULT_INPUT.lostMw)
+        : userMwText;
+    const shownStartText = draft.captured
+        ? startText
+        : clock(activeDraft.startClockMin);
+    const shownReturnText = draft.captured
+        ? returnText
+        : clock(activeDraft.returnClockMin);
+    const activeStartDay = isExample ? today : (activeDraft.startDay ?? today);
+    const startMin = isExample
+        ? activeDraft.startClockMin
+        : minuteOf(activeStartDay, activeDraft.startClockMin, today);
+    const effectiveLostMw = isExample
+        ? DEFAULT_INPUT.lostMw
+        : parsedUserMw.lostMw;
+    const mwProblem = isExample ? undefined : parsedUserMw.problem;
+    const extraStartDay =
+        !isExample && activeStartDay !== today && activeStartDay !== yesterday
+            ? activeStartDay
+            : null;
+    const lossMissing = !isExample && effectiveLostMw === null && !mwProblem;
+    return {
+        parsedUserMw,
+        shownMwText,
+        shownStartText,
+        shownReturnText,
+        activeStartDay,
+        startMin,
+        effectiveLostMw,
+        mwProblem,
+        selectValue: activeStartDay,
+        extraStartDay,
+        lossMissing,
+    };
+}
+
 type CopyState =
     { kind: "idle" } | { kind: "copied" } | { kind: "failed"; text: string };
 
 type StageDraft = {
     seller: Seller;
-    // User's entered live MW (null while untouched); preserved across Örnek → Şimdi.
-    userLostMw: number | null;
     startClockMin: number;
     // Absolute YYYY-MM-DD once captured/edited; null while showing Örnek or before client capture.
     startDay: string | null;
@@ -182,13 +247,11 @@ function liveDraftOf(
     day: string,
     clockMin: number,
     seller: Seller = DEFAULT_INPUT.seller,
-    userLostMw: number | null = null,
     captured = false,
 ): StageDraft {
     const win = liveWindow(day, clockMin);
     return {
         seller,
-        userLostMw,
         startClockMin: win.startClockMin,
         startDay: win.startDay,
         startDayChosen: false,
@@ -199,10 +262,9 @@ function liveDraftOf(
     };
 }
 
-function exampleDraftOf(seller: Seller, userLostMw: number | null): StageDraft {
+function exampleDraftOf(seller: Seller): StageDraft {
     return {
         seller,
-        userLostMw,
         startClockMin: DEFAULT_INPUT.startMin,
         startDay: null,
         startDayChosen: false,
@@ -365,6 +427,34 @@ function ValidationProblems({
     );
 }
 
+function MessageFold({
+    open,
+    stale,
+    text,
+    onToggle,
+}: {
+    open: boolean;
+    stale: boolean;
+    text: string;
+    onToggle: (open: boolean) => void;
+}) {
+    return (
+        <details
+            className={`${kit.fold} ${styles.messageFold}`}
+            open={open}
+            onToggle={(event) => {
+                const next = event.currentTarget.open;
+                if (next !== open) onToggle(next);
+            }}
+        >
+            <summary>Hazır mesaj</summary>
+            <div className={styles.messageBody} data-stale={stale}>
+                <pre className={styles.messagePreview}>{text}</pre>
+            </div>
+        </details>
+    );
+}
+
 export function OutageRippleStage({
     dated,
     served,
@@ -393,8 +483,8 @@ export function OutageRippleStage({
     const [draft, setDraft] = useState<StageDraft>(() =>
         liveDraftOf(openedDay, openedClockMin),
     );
+    // Single source of truth for the live loss field; preserved across Örnek visits and re-validated on every exit.
     const [userMwText, setUserMwText] = useState<string>("");
-    const [mwProblem, setMwProblem] = useState<string>();
     const [startText, setStartText] = useState<string>("");
     const [startProblem, setStartProblem] = useState<string>();
     const [returnText, setReturnText] = useState<string>("");
@@ -402,22 +492,28 @@ export function OutageRippleStage({
 
     const activeDraft = draft.captured
         ? draft
-        : liveDraftOf(
-              openedDay,
-              openedClockMin,
-              draft.seller,
-              draft.userLostMw,
-              false,
-          );
-    const shownMwText = activeDraft.isExample
-        ? formatInputNumber(DEFAULT_INPUT.lostMw)
-        : userMwText;
-    const shownStartText = draft.captured
-        ? startText
-        : clock(activeDraft.startClockMin);
-    const shownReturnText = draft.captured
-        ? returnText
-        : clock(activeDraft.returnClockMin);
+        : liveDraftOf(openedDay, openedClockMin, draft.seller, false);
+    const {
+        parsedUserMw,
+        shownMwText,
+        shownStartText,
+        shownReturnText,
+        activeStartDay,
+        startMin,
+        effectiveLostMw,
+        mwProblem,
+        selectValue,
+        extraStartDay,
+        lossMissing,
+    } = deriveStageValues({
+        draft,
+        activeDraft,
+        userMwText,
+        startText,
+        returnText,
+        today,
+        yesterday,
+    });
 
     const [copyState, setCopyState] = useState<CopyState>({ kind: "idle" });
     const copySeqRef = useRef(0);
@@ -436,57 +532,19 @@ export function OutageRippleStage({
     const [toggledOpen, setToggledOpen] = useState<boolean | null>(null);
     const messageOpen = toggledOpen ?? isDesktop;
 
-    const shownDay = today;
-    const effectiveRules = useMemo(
-        () => rulesForDay(dated, shownDay),
-        [dated, shownDay],
-    );
-    const activeStartDay = activeDraft.isExample
-        ? shownDay
-        : (activeDraft.startDay ?? today);
-    const startMin = activeDraft.isExample
-        ? activeDraft.startClockMin
-        : minuteOf(activeStartDay, activeDraft.startClockMin, shownDay);
-
-    const effectiveLostMw = activeDraft.isExample
-        ? DEFAULT_INPUT.lostMw
-        : activeDraft.userLostMw;
-
-    const evaluation = useMemo(
-        () =>
-            evaluateOutage(
-                {
-                    seller: activeDraft.seller,
-                    lostMw: effectiveLostMw,
-                    startMin,
-                    returnClockMin: activeDraft.returnClockMin,
-                    nowMin: activeDraft.isExample ? startMin : nowClockMin,
-                    returnDay: activeDraft.returnDay ?? undefined,
-                    isExample: activeDraft.isExample,
-                },
-                effectiveRules,
-            ),
-        [
-            activeDraft.isExample,
-            activeDraft.returnClockMin,
-            activeDraft.returnDay,
-            activeDraft.seller,
-            effectiveLostMw,
-            effectiveRules,
-            nowClockMin,
+    const effectiveRules = rulesForDay(dated, today);
+    const evaluation = evaluateOutage(
+        {
+            seller: activeDraft.seller,
+            lostMw: effectiveLostMw,
             startMin,
-        ],
+            returnClockMin: activeDraft.returnClockMin,
+            nowMin: activeDraft.isExample ? startMin : nowClockMin,
+            returnDay: activeDraft.returnDay ?? undefined,
+            isExample: activeDraft.isExample,
+        },
+        effectiveRules,
     );
-
-    const selectValue = activeDraft.isExample
-        ? today
-        : (activeDraft.startDay ?? today);
-    const extraStartDay =
-        !activeDraft.isExample &&
-        selectValue !== today &&
-        selectValue !== yesterday
-            ? selectValue
-            : null;
 
     const resetCopy = () => {
         copySeqRef.current += 1;
@@ -519,35 +577,13 @@ export function OutageRippleStage({
     };
 
     const handleMwChange = (raw: string) => {
-        resetCopy();
         setUserMwText(raw);
-        if (!raw.trim()) {
-            setMwProblem(undefined);
-            edit({ userLostMw: null });
-            return;
-        }
-        const parsed = readLossMw(raw);
-        if ("problem" in parsed) {
-            if (activeDraft.isExample) edit({});
-            setMwProblem(MW_PROBLEMS[parsed.problem]);
-            return;
-        }
-        setMwProblem(undefined);
-        edit({ userLostMw: parsed.value });
+        edit({});
     };
 
     const handleMwSettle = () => {
-        if (activeDraft.isExample || !userMwText.trim()) {
-            setMwProblem(undefined);
-            return;
-        }
-        const parsed = readLossMw(userMwText);
-        if ("problem" in parsed) {
-            setMwProblem(MW_PROBLEMS[parsed.problem]);
-        } else {
-            setMwProblem(undefined);
-            setUserMwText(formatInputNumber(parsed.value));
-        }
+        if (activeDraft.isExample || parsedUserMw.lostMw === null) return;
+        setUserMwText(formatInputNumber(parsedUserMw.lostMw));
     };
 
     const handleStartDayChange = (day: string) => {
@@ -666,27 +702,18 @@ export function OutageRippleStage({
         const win = liveWindow(currentDay, parsed);
         setStartProblem(undefined);
         setReturnProblem(undefined);
-        setMwProblem(undefined);
         setStartText(clock(win.startClockMin));
         setReturnText(clock(win.returnClockMin));
-        setUserMwText(
-            activeDraft.userLostMw === null
-                ? ""
-                : formatInputNumber(activeDraft.userLostMw),
-        );
-        setDraft((prev) =>
-            liveDraftOf(currentDay, parsed, prev.seller, prev.userLostMw, true),
-        );
+        setDraft((prev) => liveDraftOf(currentDay, parsed, prev.seller, true));
     };
 
     const loadExample = () => {
         resetCopy();
-        setMwProblem(undefined);
         setStartProblem(undefined);
         setReturnProblem(undefined);
         setStartText(clock(DEFAULT_INPUT.startMin));
         setReturnText(clock(DEFAULT_INPUT.returnClockMin));
-        setDraft((prev) => exampleDraftOf(prev.seller, prev.userLostMw));
+        setDraft((prev) => exampleDraftOf(prev.seller));
     };
 
     const setSeller = (seller: Seller) => {
@@ -764,7 +791,7 @@ export function OutageRippleStage({
             <div className={shared.ask}>
                 <CaseHeader
                     evaluation={evaluation}
-                    lossKnown={effectiveLostMw !== null}
+                    lossMissing={lossMissing}
                     enabled={enabled}
                     onLoadExample={loadExample}
                 />
@@ -908,23 +935,12 @@ export function OutageRippleStage({
                     onDragReturn={handleReturnDrag}
                 />
 
-                <details
-                    className={`${kit.fold} ${styles.messageFold}`}
+                <MessageFold
                     open={messageOpen}
-                    onToggle={(event) => {
-                        const open = event.currentTarget.open;
-                        if (open !== messageOpen) {
-                            setToggledOpen(open);
-                        }
-                    }}
-                >
-                    <summary>Hazır mesaj</summary>
-                    <div className={styles.messageBody} data-stale={stale}>
-                        <pre className={styles.messagePreview}>
-                            {evaluation.messageText}
-                        </pre>
-                    </div>
-                </details>
+                    stale={stale}
+                    text={evaluation.messageText}
+                    onToggle={setToggledOpen}
+                />
             </div>
         </form>
     );

@@ -134,6 +134,7 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
     return {
         plant,
         day,
+        today: day === today,
         tomorrow: day === tomorrow,
         daylight,
         stale,

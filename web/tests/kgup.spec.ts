@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readBundle } from "../src/lib/content/store";
+import { formatDay, plantDay, shiftDay } from "../src/lib/format/time";
 import { readCaseFragment } from "../src/features/public-site/instruments/case-fragment";
 import { konyaDaylight } from "../src/features/public-site/instruments/kgup/daylight";
 import {
@@ -693,14 +694,35 @@ test("KGÜP uses named Konya seasonal daylight without promising sunshine after 
     expect(s20).toBeLessThan(s12 * 0.35);
 });
 
-test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027, withholds sharing on 503, and recovers after tab expiry", async ({
+test("KGÜP forces server-independent expiry, withholds sharing on 503, keeps pinned examples across refreshes, and returns to live time", async ({
     page,
     context,
 }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const readClip = () => page.evaluate(() => navigator.clipboard.readText());
 
-    // 1. 25 Jan 2027 16:45 TRT with 503 failure: must NOT expose borrowed tomorrow 08:00 or allow sharing.
+    // Read the server's actual current Istanbul date so expiry is forced independently of the calendar.
+    const probe = await page.request.get(path);
+    const serverDateHeader = probe.headers()["date"];
+    expect(serverDateHeader).toBeTruthy();
+    const serverDay = plantDay(
+        "Europe/Istanbul",
+        0,
+        new Date(serverDateHeader!),
+    );
+    // Pick a winter date guaranteed outside the server's 3-day window (25 Jan 2027 unless server is near it).
+    const expiredDay =
+        serverDay >= "2027-01-22" && serverDay <= "2027-01-28"
+            ? "2027-02-08"
+            : "2027-01-25";
+    const expectedExpired = viewOf(
+        datedGates(rules, expiredDay, konyaDaylight),
+        istanbul(expiredDay, "16:45"),
+        start,
+    );
+    const expectedExpiredSpan = `${String(expectedExpired.hour).padStart(2, "0")}:00–${String((expectedExpired.hour + 1) % 24).padStart(2, "0")}:00`;
+
+    // 1. Expired browser date with 503 failure must NOT expose borrowed deadlines or allow sharing.
     let fail = true;
     await page.route("**/kgup-gates.json*", async (route) => {
         if (fail) {
@@ -709,33 +731,65 @@ test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027, 
             await route.continue();
         }
     });
-    await page.clock.install({ time: new Date("2027-01-25T13:45:00Z") });
+    await page.clock.install({ time: istanbul(expiredDay, "16:45") });
     await page.goto(path);
     const form = instrument(page);
     await expect(form.locator('[data-stale="true"]')).toBeVisible();
     await expect(form).toContainText("yenilenemedi");
     await expect(answer(page)).not.toContainText("08:00–09:00");
-    await expect(answer(page)).not.toContainText("18:00–19:00");
+    await expect(answer(page)).not.toContainText(expectedExpiredSpan);
     await expect(form.getByText("Paylaş", { exact: true })).toHaveCount(0);
     await expect(
         form.getByRole("button", { name: "Özeti kopyala" }),
     ).toHaveCount(0);
 
-    // Retry succeeds -> shows today 18:00–19:00 (sale 15 dk, plan 45 dk) and clipboard matches.
+    // Retry succeeds -> shows exact refreshed Konya day/hour and clipboard matches.
     fail = false;
     await form.getByRole("button", { name: "Tekrar dene" }).click();
     await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
-    await expect(form).toContainText("Bugün, 25 Ocak 2027 · Konya");
-    await expect(answer(page)).toContainText(
-        "18:00–19:00 için satış 15 dk, plan 45 dk açık.",
+    await expect(form).toContainText(
+        `Bugün, ${formatDay("tr", expiredDay)} · Konya`,
     );
+    await expect(answer(page)).toContainText(`${expectedExpiredSpan} için`);
     await form.getByText("Paylaş", { exact: true }).click();
     await form.getByRole("button", { name: "Özeti kopyala" }).click();
-    await expect
-        .poll(readClip)
-        .toContain("18:00–19:00 için satış 15 dk, plan 45 dk açık.");
+    await expect.poll(readClip).toContain(`${expectedExpiredSpan} için`);
 
-    // 2. Tab left open across +4 days (expires outside the 2-day fetched window):
+    // 2. Pin an example with ArrowRight on "Saat kaç olsun?", advance +24h and +96h:
+    //    - At +24h the pinned day is labelled by date (no false "Bugün,") and keeps its exact gates.
+    //    - At +96h the 200 refresh loads live days without wiping the pinned day or hanging on "yükleniyor…".
+    //    - Clicking "Şimdi'ye dön" immediately shows the refreshed live date.
+    const slider = form.getByRole("slider", { name: "Saat kaç olsun?" });
+    await slider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(
+        form.getByRole("button", { name: "Şimdi'ye dön" }),
+    ).toBeVisible();
+
+    await page.clock.fastForward(24 * 3_600_000);
+    await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
+    await expect(form).toContainText(`${formatDay("tr", expiredDay)} · Konya`);
+    await expect(form).not.toContainText(
+        `Bugün, ${formatDay("tr", expiredDay)}`,
+    );
+
+    const plus4Day = shiftDay(expiredDay, 4);
+    await page.clock.fastForward(72 * 3_600_000);
+    // Advance three extra minute ticks to verify it never hangs on "yükleniyor…"
+    await page.clock.fastForward(3 * 60_000);
+    await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
+    await expect(answer(page)).not.toContainText("yükleniyor");
+    await expect(form).toContainText(`${formatDay("tr", expiredDay)} · Konya`);
+
+    await form.getByRole("button", { name: "Şimdi'ye dön" }).click();
+    await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
+    await expect(form).toContainText(
+        `Bugün, ${formatDay("tr", plus4Day)} · Konya`,
+    );
+    await expect(form.getByText("Paylaş", { exact: true })).toBeVisible();
+
+    // 3. Tab left open across +4 more days with 503 failure -> withholds sharing until retry succeeds.
+    const plus8Day = shiftDay(expiredDay, 8);
     fail = true;
     await page.clock.fastForward(96 * 3_600_000);
     await expect(form.locator('[data-stale="true"]')).toBeVisible();
@@ -746,6 +800,8 @@ test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027, 
     fail = false;
     await form.getByRole("button", { name: "Tekrar dene" }).click();
     await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
-    await expect(form).toContainText("Bugün, 29 Ocak 2027 · Konya");
+    await expect(form).toContainText(
+        `Bugün, ${formatDay("tr", plus8Day)} · Konya`,
+    );
     await expect(form.getByText("Paylaş", { exact: true })).toBeVisible();
 });
