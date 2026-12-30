@@ -8,19 +8,20 @@
   <title>{{ proof.title }}{% if proof.plant_name %} · {{ proof.plant_name }}{% endif %}</title>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; color: #173b37; background: #edf2ee; font: 1rem/1.55 system-ui, sans-serif; }
+    body { margin: 0; color: #172f2a; background: #edf2ee; font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
     main { max-width: 54rem; margin: 2rem auto; background: white; padding: clamp(1.25rem, 5vw, 3.5rem); overflow-wrap: anywhere; }
-    header { border-top: .35rem solid #146653; padding-top: 1.25rem; }
-    .brand { margin: 0; font-weight: 750; letter-spacing: .03em; color: #175f50; }
-    h1, h2, h3 { text-wrap: balance; line-height: 1.2; }
-    h1 { margin: 1.1rem 0 .25rem; font: bold clamp(1.85rem, 5vw, 2.65rem)/1.15 Georgia, serif; }
+    header { border-top: .35rem solid #09383a; padding-top: 1.25rem; }
+    .brand { margin: 0; display: flex; align-items: center; gap: .45rem; font-weight: 700; letter-spacing: .02em; color: #09383a; }
+    .brand-mark { width: 20px; height: 20px; flex: none; display: block; }
+    h1, h2, h3 { text-wrap: balance; line-height: 1.2; color: #09383a; }
+    h1 { margin: 1.1rem 0 .25rem; font-size: clamp(1.75rem, 4.5vw, 2.35rem); font-weight: 700; line-height: 1.15; }
     h2 { margin: 0 0 .8rem; font-size: 1.3rem; }
     h3 { margin: 0 0 .4rem; font-size: 1rem; }
     p { margin: .5rem 0; }
     section { margin-top: 1.7rem; }
     .period, .muted, footer { color: #4a655e; }
-    .result { background: #eef5f0; border-left: .25rem solid #30785e; padding: 1rem 1.25rem; }
-    .result h2 { margin-bottom: .5rem; font: bold 1.3rem/1.4 Georgia, serif; }
+    .result { background: #eef5f0; border-left: .25rem solid #ffb545; padding: 1rem 1.25rem; }
+    .result h2 { margin-bottom: .5rem; font-size: 1.3rem; font-weight: 700; line-height: 1.35; }
     .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 1rem; }
     .facts div { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: .1rem; }
     dt { font-weight: 600; }
@@ -62,7 +63,7 @@
 <body>
 <main>
   <header>
-    <p class="brand">Pyracast</p>
+    <p class="brand">{% include "brand/mark.svg" %}<span>Pyracast</span></p>
     <h1>{{ proof.title }}</h1>
     {% if proof.plant_name %}<strong>{{ proof.plant_name }}</strong>{% endif %}
     {% if proof.period.label %}<p class="period">{{ proof.period.label }}</p>{% endif %}
