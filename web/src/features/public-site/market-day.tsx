@@ -68,6 +68,7 @@ function PlannedStop({ tr }: { tr: boolean }) {
                 {output.map((value, i) => (
                     <div className="chart-column" key={i}>
                         <div
+                            className="shown"
                             style={{
                                 height:
                                     (i === 6 || i === 7 ? 0 : value * 10) + "%",

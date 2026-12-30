@@ -93,12 +93,56 @@ function isCompleteBundle(value: unknown): value is ContentBundle {
     );
 }
 
+export const contentVersionHeader = "x-pyracast-content-version";
+const validVersion = /^[A-Za-z0-9._-]+$/;
+const maxRecentBundles = 4;
+
 let lastGood: {
     root: string;
     file: string;
     stamp: string;
     bundle: ContentBundle;
 } | null = null;
+
+const recentBundles = new Map<
+    string,
+    { file: string; stamp: string; bundle: ContentBundle }
+>();
+
+function loadReleaseBundle(
+    root: string,
+    dir: string,
+    version: string,
+): ContentBundle {
+    const file = path.join(dir, "bundle.json");
+    const st = statSync(file);
+    const stamp = `${st.mtimeMs}:${st.size}`;
+    const key = `${root}\0${version}`;
+    const cached = recentBundles.get(key);
+    if (cached && cached.file === file && cached.stamp === stamp)
+        return cached.bundle;
+    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!isCompleteBundle(parsed))
+        throw new Error(`Incompatible or incomplete content bundle at ${file}`);
+    const articles = parsed.articles.map((article) =>
+        article.meta.path === legacyKupstPath
+            ? { ...article, meta: { ...article.meta, path: kupstPath } }
+            : article,
+    );
+    const bundle: ContentBundle = {
+        ...parsed,
+        ruleData: guideRules(parsed.ruleData),
+        version,
+        articles,
+    };
+    recentBundles.delete(key);
+    recentBundles.set(key, { file, stamp, bundle });
+    if (recentBundles.size > maxRecentBundles) {
+        const oldest = recentBundles.keys().next().value;
+        if (oldest !== undefined) recentBundles.delete(oldest);
+    }
+    return bundle;
+}
 
 function readGuides(root: string): ContentBundle {
     try {
@@ -112,22 +156,7 @@ function readGuides(root: string): ContentBundle {
             lastGood.stamp === stamp
         )
             return lastGood.bundle;
-        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
-        if (!isCompleteBundle(parsed))
-            throw new Error(
-                `Incompatible or incomplete content bundle at ${file}`,
-            );
-        const articles = parsed.articles.map((article) =>
-            article.meta.path === legacyKupstPath
-                ? { ...article, meta: { ...article.meta, path: kupstPath } }
-                : article,
-        );
-        const bundle: ContentBundle = {
-            ...parsed,
-            ruleData: guideRules(parsed.ruleData),
-            version,
-            articles,
-        };
+        const bundle = loadReleaseBundle(root, dir, version);
         lastGood = { root, file, stamp, bundle };
         return bundle;
     } catch (error) {
@@ -138,8 +167,8 @@ function readGuides(root: string): ContentBundle {
 
 let combined:
     { guides: ContentBundle; stamp: string; bundle: ContentBundle } | undefined;
-export function readBundle(root: string = defaultContentRoot()): ContentBundle {
-    const guides = readGuides(root);
+
+function applyMarketRates(guides: ContentBundle): ContentBundle {
     const file = marketFile();
     if (!file) return guides;
     if (combined?.guides === guides && combined.stamp === file.stamp)
@@ -150,6 +179,36 @@ export function readBundle(root: string = defaultContentRoot()): ContentBundle {
     };
     combined = { guides, stamp: file.stamp, bundle };
     return bundle;
+}
+
+export function readBundle(root: string = defaultContentRoot()): ContentBundle {
+    return applyMarketRates(readGuides(root));
+}
+
+export function readBundleVersion(
+    version: string,
+    root: string = defaultContentRoot(),
+): ContentBundle {
+    if (validVersion.test(version) && version !== "." && version !== "..") {
+        const releasesDir = path.join(root, "releases");
+        const candidate = path.join(releasesDir, version);
+        try {
+            const realReleases = realpathSync(releasesDir);
+            const realCandidate = realpathSync(candidate);
+            if (
+                realCandidate.startsWith(`${realReleases}${path.sep}`) &&
+                existsSync(path.join(realCandidate, "bundle.json"))
+            )
+                return applyMarketRates(
+                    loadReleaseBundle(root, realCandidate, version),
+                );
+        } catch {
+            // Fall through to in-memory cache or current release.
+        }
+        const cached = recentBundles.get(`${root}\0${version}`);
+        if (cached) return applyMarketRates(cached.bundle);
+    }
+    return readBundle(root);
 }
 
 export function tryReadBundle(

@@ -210,7 +210,7 @@ test("actions take the brand's forest and petrol", async ({ page }) => {
     await expect(
         page
             .getByRole("banner")
-            .getByRole("link", { name: "Start free trial" }),
+            .getByRole("link", { name: "Create an account" }),
     ).toHaveCSS("background-color", "rgb(9, 56, 58)");
     await mockApi(page);
     await page.goto("/app/");

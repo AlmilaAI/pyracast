@@ -6,8 +6,8 @@ import { publicMetadata } from "@/lib/public-metadata";
 export const dynamic = "force-dynamic";
 export const metadata = publicMetadata("tr", "guideIndex");
 
-export default function Page() {
-    const bundle = requestBundle();
+export default async function Page() {
+    const bundle = await requestBundle();
     return (
         <GuideIndex
             articles={bundle.articles}

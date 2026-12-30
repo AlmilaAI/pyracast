@@ -23,6 +23,13 @@
         "oneView": "In one view.",
         "intro": "Forecasts, production and comparisons for every plant.",
         "builtForEnergy": "Built around your energy.",
+        "registerSteps": {
+            "heading": "Before your first forecast",
+            "step1": "Confirm your account",
+            "step2": "Add your plant",
+            "step3": "Plant review and approval",
+            "step4": "Upload production data or link a market code; the first forecast opens once production and weather data are ready"
+        },
         "access": "Account access",
         "signIn": "Sign in",
         "createAccount": "Create account",

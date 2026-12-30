@@ -447,11 +447,6 @@
 .band {
     padding: 5% 0;
 }
-.band,
-.res {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 2200px;
-}
 .pHead,
 .needs {
     display: grid;
@@ -496,9 +491,13 @@
 .res {
     border-top: 1px solid var(--rule);
 }
+.req {
+    display: grid;
+    gap: var(--space-7);
+}
 .res h2 {
     font-size: clamp(2rem, 2.6vw, 3.25rem);
-    margin-bottom: var(--space-7);
+    line-height: 1.12;
 }
 .needs {
     grid-template-columns: repeat(3, 1fr);
@@ -517,7 +516,6 @@
     color: var(--ink);
 }
 .res .offer {
-    margin-top: var(--space-6);
     font-weight: 550;
     color: var(--ink);
 }
@@ -529,13 +527,41 @@
     --muted: var(--green-139);
     color: var(--ink);
     background: var(--forest);
-    text-align: center;
+    padding: var(--space-10) 0;
 }
-.vision .wrap {
-    padding-top: var(--space-14);
+.visionHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-6);
 }
 .vision p {
-    margin-top: var(--space-4);
+    max-width: 34em;
+}
+.plans {
+    margin: var(--space-6) 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-5);
+}
+.plans li {
+    border-top: 1px solid var(--teal-708);
+    padding-top: var(--space-3);
+    font-size: 0.96rem;
+    line-height: 1.45;
+}
+.plans strong {
+    display: block;
+    color: var(--amber);
+    font-size: 1.08rem;
+    font-weight: 600;
+    margin-bottom: var(--space-1);
+}
+.plans span {
+    color: var(--green-139);
 }
 @media (max-width: 1360px) {
     .mnt button {
@@ -615,6 +641,10 @@
     .needs {
         grid-template-columns: 100%;
         gap: var(--space-6);
+    }
+    .plans {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-4);
     }
 }
 @media (max-width: 740px) {
@@ -768,6 +798,24 @@
     }
     .band .tools strong {
         margin-top: var(--space-4);
+    }
+    .vision {
+        padding: var(--space-5) 0;
+    }
+    .vision h2 {
+        font-size: 1.65rem;
+    }
+    .plans {
+        margin-top: var(--space-3);
+        gap: var(--space-3);
+    }
+    .plans li {
+        font-size: 0.86rem;
+        line-height: 1.35;
+        padding-top: var(--space-2);
+    }
+    .plans strong {
+        font-size: 0.94rem;
     }
 }
 @media (max-width: 370px) {
