@@ -682,7 +682,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(listRows.nth(0).locator("th .fine")).toHaveText(
             matchLabel,
         );
-        await expect(listRows.nth(1).locator("th .fine")).toHaveText(
+        // The other day's plan equals a forecast of another time, not the one in its row.
+        await expect(listRows.nth(1).locator("th")).not.toContainText(
             matchLabel,
         );
         await expect(listRows.nth(0).locator("td")).toHaveText(
