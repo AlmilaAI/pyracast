@@ -90,7 +90,7 @@ export function ErrorCard({
                     {marked && (
                         <span className="sr-only"> {t("lower_error")}</span>
                     )}
-                    <div className="comparison-maker">{t(maker)}</div>
+                    <span className="comparison-maker"> {t(maker)}</span>
                 </th>
                 <td>
                     {total == null ? (

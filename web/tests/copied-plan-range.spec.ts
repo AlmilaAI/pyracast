@@ -94,8 +94,8 @@ for (const { language, forecast, plan, allDays, someDays } of [
 
             await page.goto(address);
             await expect(overview.getByRole("rowheader")).toHaveText([
-                `${forecast}Pyracast`,
-                `${plan}${language === "tr" ? "Santral" : "Plant"}`,
+                `${forecast} Pyracast`,
+                `${plan} ${language === "tr" ? "Santral" : "Plant"}`,
             ]);
             await expect(marked).toHaveCount(0);
             await expect(overview.locator(".comparison-verdict")).toHaveCount(

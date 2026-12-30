@@ -19,7 +19,7 @@ const words = {
         live: "Forecast",
         days: "3 days · 3 hours",
         counted: (count: number) =>
-            `${count} ${count === 1 ? "day" : "days"} model forecast`,
+            `Model forecast on ${count} ${count === 1 ? "day" : "days"}`,
         provisional: "Partly provisional output",
         back: "Back to days",
     },
@@ -27,7 +27,7 @@ const words = {
         model: "Model tahmini",
         live: "Tahmin",
         days: "3 gün · 3 saat",
-        counted: (count: number) => `${count} gün model tahmini`,
+        counted: (count: number) => `${count} günde model tahmini`,
         provisional: "Kısmen geçici üretim",
         back: "Günlere dön",
     },

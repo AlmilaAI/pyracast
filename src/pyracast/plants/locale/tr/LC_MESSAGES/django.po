@@ -8,11 +8,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-msgid "%(count)d day model forecast"
-msgid_plural "%(count)d days model forecast"
-msgstr[0] "%(count)d gün model tahmini"
-msgstr[1] "%(count)d gün model tahmini"
-
 msgid "%(count)d hour"
 msgid_plural "%(count)d hours"
 msgstr[0] "%(count)d saat"
@@ -738,6 +733,11 @@ msgstr "Ölçüm noktası"
 
 msgid "Model forecast"
 msgstr "Model tahmini"
+
+msgid "Model forecast on %(count)d day"
+msgid_plural "Model forecast on %(count)d days"
+msgstr[0] "%(count)d günde model tahmini"
+msgstr[1] "%(count)d günde model tahmini"
 
 msgid "Model forecast on %(count)d day, live forecast on the rest."
 msgid_plural "Model forecast on %(count)d days, live forecast on the rest."

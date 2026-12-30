@@ -103,7 +103,7 @@ for (const { language, copy } of [
             daily: "Daily forecasts since 2 Dec",
             whole: "Whole record",
             wholeCoverage:
-                "Common hours · 3 days · 15 of 18 hours · 1 day model forecast",
+                "Common hours · 3 days · 15 of 18 hours · Model forecast on 1 day",
             dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
             rows: [/KGÜP forecast.*Pyracast/, /KGÜP.*Plant/],
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
@@ -117,7 +117,7 @@ for (const { language, copy } of [
             daily: "Günlük tahmin (2 Ara ve sonrası)",
             whole: "Tüm kayıt",
             wholeCoverage:
-                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 gün model tahmini",
+                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 günde model tahmini",
             dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
             rows: [/KGÜP tahmini.*Pyracast/, /KGÜP.*Santral/],
             stations:

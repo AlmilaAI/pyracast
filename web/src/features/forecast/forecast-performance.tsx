@@ -34,6 +34,7 @@ import { ComparisonPeriod } from "./comparison-period";
 import { ErrorCard, ComparisonMonths, useCoverage } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
 import { MarketChoiceControl, type MarketChoice } from "./market-choice";
+import "./comparison.css";
 
 function answerKey(data: Performance, forecastInterval: number) {
     return `${data.start_date}/${data.end_date}/${data.gate ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`;

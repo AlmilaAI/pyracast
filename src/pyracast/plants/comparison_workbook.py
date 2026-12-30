@@ -173,7 +173,9 @@ def _coverage_label(data: ComparisonResult, evidence: ScoreEvidence, *, is_quart
     model_days = evidence.calculated_afterwards_days
     if model_days and data.forecast_name != "model":
         notes.append(
-            ngettext("%(count)d day model forecast", "%(count)d days model forecast", model_days)
+            ngettext(
+                "Model forecast on %(count)d day", "Model forecast on %(count)d days", model_days
+            )
             % {"count": model_days}
         )
     if evidence.provisional != "none":

@@ -1184,6 +1184,14 @@ test("a January gap retains the published prices and both hourly deviation charg
     );
 });
 
+test("one plan-only hour is counted in the singular", async ({ page }) => {
+    await serveMonth(page, baseErrorCost({ no_forecast_hours: 1 }), "en");
+    await page.goto(errorCostUrl);
+    await expect(page.locator(".error-cost-excluded-list")).toContainText(
+        "Plan only for 1 hour without a forecast",
+    );
+});
+
 for (const language of ["en", "tr"] as const) {
     test(`unpublished plan keeps unpriced hours separate in ${language}`, async ({
         page,

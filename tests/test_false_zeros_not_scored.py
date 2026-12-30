@@ -179,7 +179,7 @@ def test_the_excel_file_shows_no_production_and_no_error_in_false_zeros(
         header, *rows = book["Hours"].iter_rows(values_only=True)
     finally:
         book.close()
-    actual = next(at for at, name in enumerate(header) if str(name).startswith("Output"))
+    actual = next(at for at, name in enumerate(header) if str(name).startswith("Output ("))
     empty = {row[1].hour for row in rows if isinstance(row[1], datetime) and row[actual] is None}
     assert empty == set(ZEROS)
 

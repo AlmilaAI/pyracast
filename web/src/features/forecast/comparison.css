@@ -1,0 +1,179 @@
+.market-choice {
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
+}
+.market-choice .button {
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    min-width: 0;
+    min-height: 46px;
+    padding: var(--space-1) var(--space-3);
+    border-radius: 0;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+}
+.market-choice .button:first-child {
+    border-start-start-radius: 10px;
+    border-end-start-radius: 10px;
+}
+.market-choice .button:last-child {
+    border-start-end-radius: 10px;
+    border-end-end-radius: 10px;
+}
+.market-choice .button + .button {
+    margin-inline-start: calc(-1 * var(--space-0-25));
+}
+.market-choice .button[aria-pressed="true"],
+.market-choice .button:focus-visible {
+    z-index: 1;
+}
+.market-choice small,
+.comparison-maker {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
+}
+.comparison-maker {
+    display: block;
+}
+.comparison-score {
+    grid-template-columns: fit-content(50%) 1fr;
+    align-items: baseline;
+}
+.comparison-score > :is(h3, h4) {
+    grid-area: 1/1;
+}
+.comparison-score > .fine {
+    grid-area: 1/2;
+    text-align: right;
+}
+.comparison-score > :is(table, p.comparison-verdict) {
+    grid-column: 1/-1;
+}
+.comparison-disclosure {
+    display: none;
+}
+.comparison-selectors {
+    display: contents;
+}
+.comparison-jumps {
+    gap: var(--space-1);
+}
+.button.comparison-jump,
+.button.comparison-disclosure {
+    justify-content: space-between;
+    text-align: left;
+    padding: var(--space-1) var(--space-2);
+}
+.button.comparison-jump {
+    flex: 1 1 16rem;
+    flex-wrap: wrap;
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+    min-height: 36px;
+}
+.comparison-jump strong,
+.comparison-verdict {
+    color: var(--teal-753);
+}
+.comparison-hours-section .fine[aria-hidden] {
+    float: right;
+    font-weight: 400;
+}
+@media (width < 600px) {
+    .comparison-period {
+        margin-bottom: var(--space-1);
+    }
+    .comparison-filters {
+        align-items: center;
+        gap: var(--space-2);
+    }
+    .comparison-disclosure {
+        display: flex;
+        flex: 1;
+    }
+    .comparison-selectors {
+        display: flex;
+        order: 1;
+        flex: 100%;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
+    .comparison-selectors > div {
+        flex: 1 1 100%;
+    }
+    .day-choice.market-choice .button {
+        flex-basis: 0;
+        padding-inline: var(--space-1);
+    }
+    .comparison-period[data-expanded="false"]
+        :is(.comparison-selectors, .comparison-editor) {
+        display: none;
+    }
+    .comparison-custom :is(.field, .button-group) {
+        flex-basis: 100%;
+        max-width: none;
+    }
+    .comparison-results,
+    .comparison-day,
+    .comparison-hours-section,
+    .comparison-range-overview,
+    .comparison-score,
+    .comparison-day-heading {
+        gap: var(--space-1);
+    }
+    .comparison-day-heading .archive-date-nav {
+        flex: 1 1 155px;
+        gap: var(--space-1);
+    }
+    .comparison-day-heading .button {
+        min-width: 36px;
+        min-height: 38px;
+    }
+    .comparison-day-heading > .button {
+        padding: var(--space-1);
+    }
+    .comparison-results :is(h3, h4),
+    .comparison-verdict {
+        font-size: 15px;
+    }
+    .comparison-score {
+        padding: var(--space-1) var(--space-2);
+    }
+    .comparison-error-card :is(th, td) {
+        padding-block: var(--space-0-5);
+    }
+    .comparison-maker {
+        display: inline;
+    }
+    .comparison-months,
+    .comparison-hours-section > .fine {
+        order: 1;
+    }
+    .comparison-hours-section > .table-scroll {
+        margin-top: 0;
+    }
+    .subnav:has(+ fieldset .comparison-period) {
+        margin-bottom: var(--space-2);
+    }
+    .comparison-filters .button {
+        min-height: 40px;
+        padding-block: var(--space-0-5);
+    }
+    .comparison-results .comparison-hours :is(th, td) {
+        padding-block: var(--space-1);
+        vertical-align: top;
+    }
+    .panel:has(> .comparison-period) {
+        padding: var(--space-2);
+        margin-top: 0;
+    }
+    .comparison-score > :is(h3, h4),
+    .comparison-hours-section > :is(h3, h4) {
+        font-size: 14px;
+    }
+}
