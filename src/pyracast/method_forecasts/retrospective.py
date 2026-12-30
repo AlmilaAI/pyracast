@@ -46,7 +46,6 @@ from pyracast.plants.present_version import (
     holding,
     of_a_later_version,
     of_another_version,
-    reserve,
 )
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
@@ -157,7 +156,8 @@ def too_early(
 
 def _first_day_to_renew(plant: Plant, today: date) -> date:
     first: date | None = (
-        MethodIssue.objects.filter(of_another_version() | reserve(), plant=plant)
+        MethodIssue.objects.replaceable()
+        .filter(of_another_version(), plant=plant)
         .order_by("target_date")
         .values_list("target_date", flat=True)
         .first()
@@ -249,8 +249,8 @@ def _new_unit(request: RetrospectiveRequest, assessment: SlotAssessment) -> Retr
         slot_at=assessment.slot.slot_at,
         available_at=request.created_at,
     )
-    if assessment.saved:
-        unit.outcome = UnitOutcome.ALREADY_THERE
+    if assessment.settled and assessment.ending is not None:
+        unit.outcome, unit.reason = assessment.ending
     else:
         unit.replaces_issue_id = assessment.source_issue_id
         unit.replacement_key = assessment.replacement_key
@@ -513,7 +513,7 @@ def _refused_keys(
             Q(
                 request__facts=selection.facts,
                 request__capacity=selection.capacity,
-                slot_at__in=[a.slot.slot_at for a in missing if a.state == SlotState.ABSENT],
+                slot_at__in=[a.slot.slot_at for a in missing if not a.replacement_key],
             )
             | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
         )
@@ -521,14 +521,20 @@ def _refused_keys(
     )
     if not faults:
         rows = rows.exclude(reason__in=FAULTS)
-    return {Slot(day, slot) for day, slot in rows.values_list("target_date", "slot_at").distinct()}
+    # A refused calculation does not keep a day's leftovers; a clearing that failed does.
+    to_clear = {item.slot for item in missing if item.only_to_clear}
+    return {
+        slot
+        for day, at, reason in rows.values_list("target_date", "slot_at", "reason").distinct()
+        if (slot := Slot(day, at)) not in to_clear or reason in FAULTS
+    }
 
 
 def _work(selection: Selection, slots: tuple[Slot, ...]) -> list[SlotAssessment]:
     assessments = classify_slots(
         selection.plant, selection.facts, selection.capacity, slots, selection.as_of
     )
-    return [assessment for assessment in assessments if not assessment.saved]
+    return [assessment for assessment in assessments if not assessment.settled]
 
 
 def _period_slots(period: Period) -> tuple[Slot, ...]:
@@ -693,20 +699,22 @@ def days_left_empty(selection: Selection, days: Collection[date]) -> dict[date, 
 
 
 def _days_to_renew(plant: Plant, days: list[SlotAssessment]) -> list[SlotAssessment]:
-    """A reserve goes as soon as its day is over. Days before the first of the present version, and
-    those of a version that was turned back from, wait for a platform administrator."""
+    """Days before the first of the present version, and those of a version that was turned back
+    from, wait for a platform administrator."""
     first = first_live_issue_day(plant)
+    if first is None:
+        return []
     of_later = set(
-        MethodIssue.objects.filter(of_a_later_version(), plant=plant).values_list(
-            "target_date", flat=True
-        )
+        MethodIssue.objects.replaceable()
+        .filter(of_a_later_version(), plant=plant)
+        .values_list("target_date", flat=True)
     )
     return [
         item
         for item in days
-        if (item.state == SlotState.OTHER_VERSION or item.stands)
+        if (item.state == SlotState.OTHER_VERSION or item.ending is not None)
         and item.slot.target_date not in of_later
-        and (item.reserve or (first is not None and item.slot.target_date >= first))
+        and item.slot.target_date >= first
     ]
 
 
@@ -774,13 +782,24 @@ class SelectionPreview:
     to_calculate: int
     saved: int
     refused_before: int
+    # Days whose live forecast cannot be shown and leaves no place for a calculated one.
+    stay_empty: int
 
 
 def selection_preview(selection: Selection, first: date, last: date) -> SelectionPreview:
-    slots = _requested_slots(selection.period, first, last, None)
-    missing = _work(selection, slots)
-    refused = _refused_keys(selection, missing) if missing else set()
-    return SelectionPreview(len(missing), len(slots) - len(missing), len(refused))
+    assessments = classify_slots(
+        selection.plant,
+        selection.facts,
+        selection.capacity,
+        _requested_slots(selection.period, first, last, None),
+        selection.as_of,
+    )
+    work = [item for item in assessments if not item.settled]
+    saved = sum(item.settled and item.stands for item in assessments)
+    refused = _refused_keys(selection, work) if work else set()
+    return SelectionPreview(
+        len(work), saved, len(refused), stay_empty=len(assessments) - len(work) - saved
+    )
 
 
 class ProgressCounts(TypedDict):

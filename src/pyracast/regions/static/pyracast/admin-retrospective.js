@@ -63,7 +63,7 @@
     function updateStartVisibility(form) {
         const size = form.querySelector(sizeSelector);
         const start = form.querySelector('button[type="submit"]');
-        start.hidden = size.dataset.selectionState === "saved";
+        start.hidden = ["saved", "empty"].includes(size.dataset.selectionState);
     }
 
     function parse(html) {

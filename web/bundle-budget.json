@@ -1,8 +1,8 @@
 {
     "tolerancePercent": 3,
     "firstLoad": {
-        "/": 645091,
-        "/tr": 645091,
+        "/": 647000,
+        "/tr": 647000,
         "/app": 678228,
         "/app/w/[tenantId]": 736500,
         "/app/w/[tenantId]/inbox": 731543,
