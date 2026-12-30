@@ -1722,29 +1722,13 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     await page.clock.setFixedTime(new Date("2026-12-29T09:30:00Z"));
     await page.goto("/tr/");
 
-    // #comparison is promoted directly below the hero (before PriceExample and #how MarketDay).
-    const sectionOrder = await page.evaluate(() => {
-        const opening = document.querySelector("[data-solar-opening]")!;
-        const comparison = document.getElementById("comparison")!;
-        const how = document.getElementById("how")!;
-        const price = document.querySelector(".solar-price")!;
-        return {
-            compAfterHero:
-                comparison.getBoundingClientRect().top >=
-                opening.getBoundingClientRect().bottom - 2,
-            compBeforePrice:
-                comparison.getBoundingClientRect().top <
-                price.getBoundingClientRect().top,
-            priceBeforeHow:
-                price.getBoundingClientRect().top <
-                how.getBoundingClientRect().top,
-        };
-    });
-    expect(sectionOrder).toEqual({
-        compAfterHero: true,
-        compBeforePrice: true,
-        priceBeforeHow: true,
-    });
+    const sections = page.locator(
+        "[data-solar-opening], #home-story, #comparison, #how",
+    );
+    await expect(sections).toHaveCount(4);
+    expect(
+        await sections.evaluateAll((nodes) => nodes.map((node) => node.id)),
+    ).toEqual(["", "home-story", "comparison", "how"]);
 
     // Autonomous operations vision and dusk Panorama remain intact.
     await expect(

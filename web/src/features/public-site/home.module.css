@@ -386,14 +386,12 @@
 .mnt [data-narrow] {
     display: none;
 }
-.mnt,
-.choices {
+.mnt {
     display: flex;
     align-items: stretch;
     gap: var(--space-1);
 }
-.mnt button,
-.choices button {
+.mnt button {
     border: 1px solid var(--green-225);
     border-radius: 5px;
     font-size: 0.9rem;
@@ -412,9 +410,6 @@
 .mnt button:focus-visible {
     outline-color: var(--amber);
 }
-.choices button {
-    padding: 0 var(--space-5);
-}
 .mnt [data-wide] {
     font-weight: 500;
 }
@@ -423,11 +418,6 @@
     font-size: max(0.75rem, 12px);
     font-weight: 400;
     color: var(--muted);
-}
-.choices [aria-pressed="true"] {
-    color: var(--cream);
-    background: var(--forest);
-    border-color: var(--forest);
 }
 .mnt [aria-pressed="true"] {
     color: var(--forest);
@@ -489,10 +479,6 @@
     height: 10px;
     border-radius: 50%;
     background: var(--amber);
-}
-:global(.solar-price) + .band .wrap {
-    border-top: 1px solid var(--teal-708);
-    padding-top: var(--space-8);
 }
 .band {
     background: var(--forest);
@@ -784,8 +770,7 @@
     .out > span {
         font-size: max(0.75rem, 12px);
     }
-    .mnt button,
-    .choices button {
+    .mnt button {
         padding: 0 var(--space-2);
         font-size: 0.8rem;
     }
@@ -808,10 +793,6 @@
     }
     .home h2 {
         font-size: 2.15rem;
-    }
-    .choices {
-        width: 100%;
-        flex-wrap: wrap;
     }
     .band .tools {
         display: block;
@@ -869,8 +850,7 @@
     .hero {
         --strip: 0px;
     }
-    .home .bar,
-    .home .choices {
+    .home .bar {
         display: none;
     }
     .hero:has(.canvas) .lead {

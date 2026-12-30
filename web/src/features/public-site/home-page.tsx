@@ -13,8 +13,7 @@ import { plantFinderCopy } from "./plant-finder-copy";
 import { operatorDetails } from "./legal-copy";
 import { SiteShell } from "./site-shell";
 import { ComparisonExample } from "./comparison-example";
-import { pricedDay } from "./hour-cost";
-import { PriceExample } from "./price-example";
+import { HomeStory } from "./home-story/home-story";
 import { MarketDay } from "./market-day";
 import { Opening } from "./opening";
 import countries from "./countries.json";
@@ -576,19 +575,6 @@ async function DecisionStrip({ language }: { language: PublicLanguage }) {
     );
 }
 
-async function HourCost() {
-    const bundle = await tryRequestBundle();
-    const day = pricedDay(bundle?.ruleData.rules ?? {});
-    const hasGuide = bundle?.articles.some(
-        ({ meta }) => meta.path === kupstPath,
-    );
-    return (
-        day && (
-            <PriceExample day={day} href={hasGuide ? kupstPath : undefined} />
-        )
-    );
-}
-
 export async function HomePage({ language }: { language: PublicLanguage }) {
     const copy = homeCopy[language];
     const tr = language === "tr";
@@ -646,6 +632,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         )
                     }
                 >
+                    <HomeStory language={language} />
                     <section id="comparison" className={styles.proof}>
                         <div className={styles.pHead}>
                             <h2>{copy.comparison}</h2>
@@ -659,7 +646,6 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                             </a>
                         </p>
                     </section>
-                    {tr && <HourCost />}
                     <MarketDay
                         tr={tr}
                         steps={copy.steps}
