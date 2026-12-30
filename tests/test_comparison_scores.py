@@ -467,8 +467,8 @@ def test_paired_period_keeps_the_other_days_own_evidence_in_excel(
         == 1
     )
     for language, yes, partial, afterwards in (
-        ("en", "Yes", "Partly provisional", "Calculated afterwards"),
-        ("tr", "Evet", "K\u0131smen geçici üretim", "Sonradan hesapland\u0131"),
+        ("en", "Yes", "Partly provisional", "Model forecast"),
+        ("tr", "Evet", "K\u0131smen geçici üretim", "Model tahmini"),
     ):
         response = read.client.get(
             read.path("performance/export"), query, headers={"Accept-Language": language}

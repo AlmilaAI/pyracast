@@ -425,6 +425,14 @@ for (const width of [320, 390, 768, 1440]) {
                     fullPage: true,
                 });
             }
+            if (width < 600) {
+                await page
+                    .getByRole("button", {
+                        name: tr ? /^Dönem ve tahmin/ : /^Period and forecast/,
+                    })
+                    .click();
+                await fits(page, "Comparison period", width === 390);
+            }
             await page
                 .getByLabel(tr ? "Tarih aralığı" : "Date range", {
                     exact: true,

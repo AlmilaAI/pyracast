@@ -584,8 +584,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
 @pytest.mark.parametrize(
     ("language", "titles", "kind", "afterwards"),
     [
-        ("en", ["Days", "Hours", "About"], "comparison", "Calculated afterwards"),
-        ("tr", ["Günler", "Saatler", "Bilgi"], "karsilastirma", "Sonradan hesapland\u0131"),
+        ("en", ["Days", "Hours", "About"], "comparison", "Model forecast"),
+        ("tr", ["Günler", "Saatler", "Bilgi"], "karsilastirma", "Model tahmini"),
     ],
 )
 def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
@@ -649,6 +649,14 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         assert about["B7"].value == "08:50"
         prepared_cell = about.cell(about.max_row, 2)
         assert isinstance(prepared_cell.value, datetime)
+        about_rows = dict(_rows(about)[1:])
+        assert about_rows[afterwards] == (
+            "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
+            "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+            if language == "tr"
+            else "What would our model have forecast that day? "
+            "Calculated with the previous day's weather forecasts."
+        )
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
         assert isinstance(daily.cell(header_row_num + 2, 2).value, datetime)
         assert hourly["A2"].is_date

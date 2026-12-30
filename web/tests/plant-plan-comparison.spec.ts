@@ -10,6 +10,8 @@ import { expect, test } from "./support/test";
 import { comparisonEvidence, missingPerformanceDay } from "./support/workspace";
 import type { Page } from "@playwright/test";
 
+test.use({ timezoneId: "Europe/Istanbul" });
+
 const comparison = `${plantPath}/production/?view=comparison`;
 const date = "2026-12-03";
 const previousDate = "2026-12-02";
@@ -543,15 +545,15 @@ for (const language of ["en", "tr"] as const) {
 
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "Ortak saatler · 2 günden 1 gün · 5 saat · Sonradan hesaplandı · Geçici üretim"
-                : "Common hours · 1 of 2 days · 5 hours · Calculated afterwards · Provisional production",
+                ? "Ortak saatler · 2 günden 1 gün · 5 saat · Model tahmini · Geçici üretim"
+                : "Common hours · 1 of 2 days · 5 hours · Model forecast · Provisional output",
         );
         const rows = page.locator(".comparison-list-table tbody tr");
         const missingRow = rows.last();
         const provisional = tr
             ? "Kısmen geçici üretim"
             : "Partly provisional output";
-        const afterwards = tr ? "Sonradan hesaplandı" : "Calculated afterwards";
+        const afterwards = tr ? "Model tahmini" : "Model forecast";
         await expect(rows.first().locator("th .fine")).toHaveCount(0);
         await expect(missingRow.locator("th .fine")).toHaveText([
             provisional,
@@ -631,12 +633,41 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
 
         await expect(page.locator(".comparison-coverage")).toContainText(
-            tr ? "Geçici üretim" : "Provisional production",
+            tr ? "Geçici üretim" : "Provisional output",
         );
         const rows = page.locator(".comparison-list-table tbody tr");
         await expect(rows.first().locator("th .fine")).toHaveCount(0);
         await expect(rows.last().locator("th .fine")).toHaveText(
             tr ? "Geçici" : "Provisional",
+        );
+    });
+
+    test(`a day without a score still says that its output is provisional in ${language}`, async ({
+        page,
+    }) => {
+        const unscored = {
+            ...missingPerformanceDay(date, "forecast_not_available"),
+            provisional_production: "all" as const,
+            hours: [comparisonHour(date, 12, null, 10, { provisional: true })],
+        };
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: date,
+            end_date: date,
+            requested_days: 1,
+            compared_days: 0,
+            compared_intervals: 0,
+            forecast_error_total_mwh: null,
+            forecast_error_average_mwh: null,
+            days: [unscored],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.goto(`${comparison}&start=${date}&end=${date}`);
+        await expect(
+            page.locator(".comparison-hours tbody td").first(),
+        ).toHaveText(tr ? "10,000" : "10.000");
+        await expect(page.locator(".comparison-day-heading")).toContainText(
+            tr ? "Geçici üretim" : "Provisional output",
         );
     });
 

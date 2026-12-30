@@ -67,24 +67,6 @@ async function assertNoLabelOverlap(page: Page) {
     expect(overlap).toBeNull();
 }
 
-async function waitForScrollSettle(page: Page) {
-    await expect
-        .poll(async () =>
-            page.evaluate(
-                () =>
-                    new Promise<boolean>((resolve) => {
-                        const y0 = window.scrollY;
-                        requestAnimationFrame(() =>
-                            requestAnimationFrame(() =>
-                                resolve(window.scrollY === y0),
-                            ),
-                        );
-                    }),
-            ),
-        )
-        .toBe(true);
-}
-
 test("self-consumption model satisfies conservation laws, peak scaling, ties, equal-starts cases and parsers", () => {
     // Default: 600 kW solar, 300 kW baseload, 200 kW x 3 h, dragged 08:00-11:00
     const def = evaluateSelfConsumption(DEFAULT_STATE);
@@ -459,7 +441,6 @@ test.describe("mobile 390x844 and 320x844 ergonomics and real CDP touch arbitrat
                     behavior: "instant",
                 }),
             );
-            await waitForScrollSettle(page);
             return page.evaluate(() => window.scrollY);
         }
         async function dispatchTouchSwipe(at: number, dx: number, dy: number) {
@@ -478,6 +459,8 @@ test.describe("mobile 390x844 and 320x844 ergonomics and real CDP touch arbitrat
                     ],
                 });
             }
+            // Chromium flings on lift unless the finger has rested for 80 ms, and scrollIntoView does not stop a fling.
+            await page.waitForTimeout(100);
             await cdp.send("Input.dispatchTouchEvent", {
                 type: "touchEnd",
                 touchPoints: [],

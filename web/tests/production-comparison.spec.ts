@@ -965,7 +965,7 @@ test("available forecast days and inline reasons appear in one table without day
     ).toBeVisible();
     await expect(comparison.getByText(/Days not compared/)).toHaveCount(0);
     await expect(comparison.locator(".comparison-coverage")).toHaveText(
-        "8 of 30 days · 8 hours · Provisional production",
+        "8 of 30 days · 8 hours · Provisional output",
     );
     await expect(
         comparison.getByRole("rowheader").filter({

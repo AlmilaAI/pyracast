@@ -14,20 +14,20 @@ const second = "2026-11-10";
 const range = `${plantPath}/production/?view=comparison&start=${first}&end=${methodDate}`;
 const words = {
     en: {
-        mark: "Calculated afterwards",
+        mark: "Model forecast",
         time: "Forecast time:",
         days: "3 days · 3 hours",
-        two: "2 days calculated afterwards",
-        one: "1 day calculated afterwards",
+        two: "Model forecast on 2 days",
+        one: "Model forecast on 1 day",
         provisional: "Partly provisional output",
         back: "Back to days",
     },
     tr: {
-        mark: "Sonradan hesaplandı",
+        mark: "Model tahmini",
         time: "Tahmin saati:",
         days: "3 gün · 3 saat",
-        two: "2 günün tahmini sonradan hesaplandı",
-        one: "1 günün tahmini sonradan hesaplandı",
+        two: "2 günde model tahmini",
+        one: "1 günde model tahmini",
         provisional: "Kısmen geçici üretim",
         back: "Günlere dön",
     },
