@@ -40,8 +40,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 QUARTER = timedelta(minutes=15)
 NOON = (10, 11, 12)
-# The forecast of the morning is right wherever the day's rule holds. The afternoon's is 1 MWh off
-# in every hour, but closer to the readings at noon that the rule leaves out.
+# The forecast of the morning is right in every hour that counts, the afternoon's 1 MWh off. The
+# afternoon's stands all the same where it was the last one before the plan was due.
 MORNING, AFTERNOON, AFTER_THE_PLAN = time(9, 50), time(12, 50), time(16, 20)
 
 
@@ -186,12 +186,12 @@ def _linked_day(read: SeriesReads, offset: int) -> None:
 
 
 DAYS = (
-    _day_by_quarters,
-    _limited_day,
-    _day_with_false_zeros,
-    _day_with_an_outage,
-    _licensed_day,
-    _linked_day,
+    (_day_by_quarters, AFTERNOON),
+    (_limited_day, AFTERNOON),
+    (_day_with_false_zeros, AFTERNOON),
+    (_day_with_an_outage, AFTERNOON),
+    (_licensed_day, MORNING),
+    (_linked_day, AFTERNOON),
 )
 
 
@@ -202,7 +202,7 @@ def test_forecast_and_comparison_name_the_same_forecast_for_every_kind_of_past_d
     Plant.objects.filter(pk=read.plant.pk).update(forecast_interval_minutes=15)
     read.plant.refresh_from_db()
     first = -len(DAYS)
-    for offset, prepare in enumerate(DAYS, first):
+    for offset, (prepare, _clock) in enumerate(DAYS, first):
         prepare(read, offset)
 
     compared = {
@@ -218,8 +218,6 @@ def test_forecast_and_comparison_name_the_same_forecast_for_every_kind_of_past_d
 
     assert compared == shown
     assert compared == {
-        local_day(offset): datetime.combine(local_day(offset - 1), MORNING, ISTANBUL).astimezone(
-            UTC
-        )
-        for offset in range(first, 0)
+        local_day(offset): datetime.combine(local_day(offset - 1), clock, ISTANBUL).astimezone(UTC)
+        for offset, (_prepare, clock) in enumerate(DAYS, first)
     }

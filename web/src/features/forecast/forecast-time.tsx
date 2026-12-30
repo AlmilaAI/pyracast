@@ -19,7 +19,7 @@ export function ForecastTimeControl({
                 value={value ?? ""}
                 onChange={(event) => onChoose(event.target.value)}
             >
-                <option value="">{t("automatic")}</option>
+                <option value="">{t("before_filing")}</option>
                 {choices.map((choice) => (
                     <option key={choice.value} value={choice.value}>
                         {choice.label}

@@ -28,10 +28,8 @@ rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
 4. Portfolio exports exist in two forms: `tomorrow-sheet.ts` builds a client-side tomorrow
    sheet across plants, while `portfolio-export-panel.tsx` downloads server-rendered
    `/api/tenants/<id>/portfolio.{csv,xlsx}` exports and manages `PortfolioFeedToken` feeds
-   ([production-values.md](production-values.md)). Pure client models
-   (`web/src/features/forecast/worst-interval.ts`,
-   `web/src/features/production/sunrise-test-model.ts`) derive display cues without extra
-   requests.
+   ([production-values.md](production-values.md)). [Comparison scores](comparison-scores.md) supply the
+   jump targets. `web/src/features/production/sunrise-test-model.ts` derives display cues locally.
 
 ## Must hold
 

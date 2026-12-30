@@ -9,6 +9,15 @@ export type ComparisonInterval = ComparisonDayData["hours"][number];
 export const planIsComparedForecast = (day: ComparisonDayData) =>
     day.plan_matches_forecast?.kind === "compared";
 
+export const scoredIntervals = (day: ComparisonDayData) =>
+    day.score_intervals ?? day.compared_intervals;
+
+/** Score evidence covers scored intervals only; a day without a score still shows its output. */
+export const dayProvisional = (day: ComparisonDayData) =>
+    scoredIntervals(day)
+        ? day.evidence.provisional
+        : day.provisional_production;
+
 /** The sum of the values, or null where one is missing: a missing reading is never zero. */
 const completeSum = (values: (number | null)[]) =>
     values.every((value) => value != null) ? sumMwh(values) : null;
@@ -39,7 +48,7 @@ function hourOf(
         planned_energy_mwh: total("planned_energy_mwh"),
         forecast_error_mwh:
             scored && actual != null && forecast != null
-                ? sumMwh([forecast, -actual])
+                ? sumMwh([actual, -forecast])
                 : null,
         plan_error_mwh: null,
         lower_error: null,
@@ -77,46 +86,4 @@ export function comparedQuarterHours(
         ),
         quarters: rows,
     }));
-}
-
-export type MarkedRange =
-    | { kind: "none" | "all" | "scattered" }
-    | { kind: "since" | "until"; date: string };
-
-/** Where the marked days lie: since a day up to the last one, or from the first one until a day. */
-function markedRange(
-    days: readonly ComparisonDayData[],
-    isMarked: (day: ComparisonDayData) => boolean,
-    direction: "since" | "until",
-): MarkedRange {
-    const ordered = direction === "since" ? days : days.toReversed();
-    const index = ordered.findIndex(isMarked);
-    const edge = ordered[index];
-    if (!edge) return { kind: "none" };
-    if (!ordered.slice(index).every(isMarked)) return { kind: "scattered" };
-    return index === 0 ? { kind: "all" } : { kind: direction, date: edge.date };
-}
-
-const isProvisional = (day: ComparisonDayData) =>
-    day.provisional_production !== "none";
-
-export function provisionalRange(
-    days: readonly ComparisonDayData[],
-): MarkedRange {
-    const produced = days.filter(
-        (day) =>
-            isProvisional(day) ||
-            day.hours.some((hour) => hour.actual_energy_mwh != null),
-    );
-    return markedRange(produced, isProvisional, "since");
-}
-
-export function calculatedAfterwardsRange(
-    days: readonly ComparisonDayData[],
-): MarkedRange {
-    return markedRange(
-        days.filter((day) => day.forecast_slot_at != null),
-        (day) => day.forecast_calculated_afterwards,
-        "until",
-    );
 }

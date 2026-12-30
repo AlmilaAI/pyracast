@@ -10,7 +10,6 @@ export type ForecastRequest = {
     date: string;
     forecastInterval: number;
     forecastId?: number;
-    best?: boolean;
 };
 
 export type ForecastQuery = ForecastRequest & { poll: PollCadence<Forecast> };
@@ -20,7 +19,6 @@ export function forecastRequest({
     date,
     forecastInterval,
     forecastId,
-    best,
 }: ForecastRequest) {
     return {
         options: {
@@ -28,7 +26,6 @@ export function forecastRequest({
             query: {
                 date,
                 forecast_id: forecastId,
-                selection_mode: best ? ("best" as const) : undefined,
             },
         },
         cacheKey: [forecastInterval],

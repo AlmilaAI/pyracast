@@ -103,10 +103,9 @@ def test_default_comparison_uses_yesterday_in_the_plant_timezone(
         ("partial", -3),
         ("damaged", -3),
         ("zero", -2),
-        ("different_time", -3),
     ],
 )
-def test_undated_comparison_returns_the_latest_day_scored_at_the_requested_time(
+def test_undated_comparison_returns_the_latest_scored_day(
     series_reads: SeriesReads, newer: str, expected: int
 ) -> None:
     read = series_reads
@@ -119,24 +118,21 @@ def test_undated_comparison_returns_the_latest_day_scored_at_the_requested_time(
         read.issue(-2, issued_at=new_slot, partial=newer == "partial", damage=newer == "damaged")
     if newer != "no_meter":
         read.meter(-2, energy_mwh=0 if newer == "zero" else 20)
-    query = {"forecast_time": "08:50"} if newer == "different_time" else {}
 
     with CaptureQueriesContext(connection) as undated_queries:
-        response = read.client.get(read.path("performance"), query)
+        response = read.client.get(read.path("performance"))
     day = local_day(expected).isoformat()
     assert response.status_code == 200, response.content
     answer = response.json()
     assert (answer["start_date"], answer["end_date"]) == (day, day)
     assert (answer["requested_days"], answer["compared_days"]) == (1, 1)
-    assert answer["forecast_times"] == ["08:50" if expected == -3 else "09:50"]
-    dated = read.read("performance", start_date=day, end_date=day, **query)
+    dated = read.read("performance", start_date=day, end_date=day)
     assert answer == dated
     with CaptureQueriesContext(connection) as week_queries:
         read.read(
             "performance",
             start_date=local_day(-7).isoformat(),
             end_date=local_day(-1).isoformat(),
-            **query,
         )
     assert len(undated_queries) <= len(week_queries)
 
@@ -177,24 +173,6 @@ def test_undated_comparison_falls_back_to_yesterday_when_only_an_older_day_match
     yesterday = local_day(-1).isoformat()
     assert (answer["start_date"], answer["end_date"]) == (yesterday, yesterday)
     assert (answer["requested_days"], answer["compared_days"]) == (1, 0)
-
-
-def test_undated_comparison_validates_forecast_time_on_the_fallback_day(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    day = local_day(-1).isoformat()
-    zone = ZoneInfo(read.system.region.timezone)
-    read.issue(-2, issued_at=datetime.combine(local_day(-3), time(8, 50), zone))
-    read.meter(-1)
-    query = {"forecast_time": "08:50"}
-
-    undated = read.client.get(read.path("performance"), query)
-    dated = read.client.get(read.path("performance"), query | {"start_date": day, "end_date": day})
-
-    assert undated.status_code == dated.status_code == 400
-    assert undated.json() == dated.json()
-    assert set(undated.json()["fields"]) == {"forecast_time"}
 
 
 @pytest.mark.parametrize(
