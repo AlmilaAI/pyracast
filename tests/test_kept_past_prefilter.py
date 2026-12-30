@@ -76,6 +76,7 @@ class _StubPrepared:
     inverter_ac: tuple[InverterAcInService, ...] = ()
     panel_dc: tuple[PanelDcInService, ...] = ()
     recorded: Calculation | None = None
+    read_through: date | None = None
     weather_selection: _StubSelection = _StubSelection()
 
     def plant_for(self, day: date) -> tuple[PlantFacts, tuple[InverterAcInService, ...]]:

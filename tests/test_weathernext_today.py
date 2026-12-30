@@ -24,7 +24,7 @@ from pyracast.method_forecasts.centre_weather import read_source
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.inputs import prepare, recorded_call, recorded_inputs_match
-from pyracast.method_forecasts.issue import compute_rows
+from pyracast.method_forecasts.issue import row_that_knows_yesterday
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.refresh_reads import refresh_plans
 from pyracast.method_forecasts.retrospective import day_ahead_slot
@@ -1116,8 +1116,11 @@ def test_midnight_forecasts_publish_tomorrow_first_and_only_once(
     site = recorded_call(today).site
     config = plant.current_configuration
     assert config is not None
-    full = prepare(site, ready, {}, target_days=(TODAY,), meter_known_by=ready)
-    (alone,) = compute_rows(site, config, full, lambda: 0.0, label=ready)
+    last = TODAY - timedelta(days=1)
+    assert today.diagnostics["yesterday"] == {"day": last.isoformat(), "used": True, "why": None}
+    full = prepare(site, ready, {}, target_days=(TODAY,), meter_known_by=ready, read_through=last)
+    alone = row_that_knows_yesterday(site, config, full, lambda: 0.0, label=ready)
+    assert isinstance(alone, MethodIssue)
     assert today.payloads == alone.payloads
     assert today.inputs["history_sha256"] == alone.inputs["history_sha256"]
     history = read_source(Source.WEATHERNEXT, SITE, TODAY, TOMORROW, known_at=ready)

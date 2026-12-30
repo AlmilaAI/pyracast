@@ -106,7 +106,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_background", send_background)
     monkeypatch.setattr(command, "reconcile", reconcile)
     outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)
-    check_stops = MagicMock()
+    enter_stops, check_stops = MagicMock(), MagicMock()
+    monkeypatch.setattr(command, "enter_price_stops", enter_stops)
     monkeypatch.setattr(command, "check_open_stops", check_stops)
     monkeypatch.setattr(command, "settle_unseen_stop_questions", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", publish_outages)
@@ -153,6 +154,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         },
         admission=admission,
     )
+    enter_stops.assert_called_once_with(moment)
     check_stops.assert_called_once_with(moment)
     publish_outages.assert_called_once_with(outage_actor, now=moment)
 

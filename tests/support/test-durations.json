@@ -562,6 +562,7 @@
   "tests/test_portfolio_exports.py": 21.376,
   "tests/test_portfolio_feed_tokens.py": 4.769,
   "tests/test_pre_exclusion_meter_pin.py": 25.899,
+  "tests/test_price_stop_calls.py": 25.0,
   "tests/test_private_site_geometry.py": 1.523,
   "tests/test_probe_origin.py": 0.356,
   "tests/test_probe_origin_pull.py": 1.193,
@@ -835,6 +836,5 @@
   "tests/test_workspace_trial_roles.py": 1.12,
   "tests/test_workspaces.py": 4.419,
   "tests/test_xlsx.py": 0.182,
-  "tests/test_zero_price_hours.py": 26.358,
   "tests/test_zone_outline.py": 1.167
 }

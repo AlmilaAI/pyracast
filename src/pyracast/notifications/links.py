@@ -27,10 +27,6 @@ def production_upload_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/production/#production-import")
 
 
-def stop_hours_url(outages_address: str, day: date) -> str:
-    return f"{outages_address}#stop-hours-{day.isoformat()}"
-
-
 def production_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/production/")
 

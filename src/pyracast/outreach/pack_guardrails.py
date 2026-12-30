@@ -138,6 +138,7 @@ def detect_unverified_zero_runs(
             if (
                 hour.actual_mwh != Decimal(0)
                 or hour.declared_stop
+                or hour.called_stop
                 or hour.false_zero
                 or hour.curtailed
                 or hour.dispatch

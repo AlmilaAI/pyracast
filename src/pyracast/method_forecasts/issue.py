@@ -60,6 +60,7 @@ from .inputs import (
     ordinary_history,
 )
 from .payloads import day_diagnostics, figures
+from .yesterday import Refusal, YesterdayRefusedError, judgement
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,8 @@ def _whole_plant_day(calculation: Calculation, prepared: PreparedCall, day: date
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
         old_readings=calculation.old_readings,
+        lag=calculation.lag_on(day),
+        accept=judgement(full, day),
         **({"keep": work.made} if work and work.keep else {}),
     )
 
@@ -161,15 +164,22 @@ def at_the_age_of_the_readings(
         return calculation
     if prepared.days and day in prepared.days.applied:
         return prepared.days.applied[day][0]
+    knowing = replace(calculation, read_through=prepared.read_through)
     old = old_readings(
-        _full(prepared).record_for(day), day, last_readable(prepared, day), prepared.unlearnt_hours
+        _full(prepared).record_for(day),
+        day,
+        last_readable(prepared, day),
+        prepared.unlearnt_hours,
+        knowing.lag_on(day),
     )
-    return replace(calculation, old_readings=old)
+    return replace(knowing, old_readings=old)
 
 
 def last_readable(prepared: PreparedCall, day: date) -> date:
     # Two days before the day after tomorrow is today, whose readings are still to come.
-    return last_meter_day(prepared.slot_at, prepared.plant.timezone, day)
+    return last_meter_day(
+        prepared.slot_at, prepared.plant.timezone, day, read_through=prepared.read_through
+    )
 
 
 def forecast(
@@ -664,3 +674,33 @@ def compute_rows(
     for row in rows:
         row.diagnostics |= issuance.notes(row)
     return sorted(rows, key=lambda row: row.target_date)
+
+
+def row_that_knows_yesterday(
+    site: WeatherSite,
+    configuration: PlantConfiguration,
+    prepared: PreparedCall,
+    elapsed: Callable[[], float],
+    *,
+    label: datetime,
+) -> MethodIssue | Refusal:
+    """The present correction alone answers. Without a row the forecast that knows no reading of
+    yesterday stands, by whichever calculation gives it; a fault here must not cost it."""
+    issuance = _Issuance(site, configuration, prepared, elapsed, label, MethodIssueOrigin.LIVE)
+    present, (day,) = SERVED[0], prepared.target_days
+    if issuance.counted_days(present, (day,)).get(day, 0) < MIN_METER_DAYS:
+        return Refusal.NO_FORECAST
+    if not issuance.centres_read(present, day):
+        return Refusal.FAILED
+    try:
+        (row,) = issuance.rows(at_the_age_of_the_readings(present, prepared, day), (day,))
+    except OperationalError:
+        raise
+    except YesterdayRefusedError as refused:
+        return refused.why
+    except WithheldError:
+        return Refusal.WITHHELD
+    except Exception as error:
+        issuance.log_failure(present.version, error)
+        return Refusal.FAILED
+    return row if row.status == MethodIssueStatus.ISSUED else Refusal.WITHHELD

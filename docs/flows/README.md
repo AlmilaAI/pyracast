@@ -25,7 +25,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How do operators delete plants and workspaces? | [console-deletion](console-deletion.md) |
 | | How are outages recorded, reconciled and acknowledged? | [outage-management](outage-management.md) |
 | | How are unrecorded full stops detected and handled? | [full-stops](full-stops.md) |
-| | When is a plant asked about zero-price hours? | [zero-price-hours](zero-price-hours.md) |
+| | When does the system enter a stop at low prices? | [low-price-stops](low-price-stops.md) |
 | Measurements | How are meter readings entered, imported and exported? | [production-values](production-values.md) |
 | | How are EPİAŞ meters, plans and prices collected? | [epias-collection](epias-collection.md) |
 | Forecasts | How and when are forecasts issued and refreshed? | [forecast-issuance](forecast-issuance.md) |

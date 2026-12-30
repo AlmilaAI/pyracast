@@ -24,6 +24,7 @@ from pyracast.plants.display_units import (
     DisplayUnitsPayload,
     round_energy_decimal,
 )
+from pyracast.plants.incident_forecasts import stands_for_price
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.models import Plant
 from pyracast.plants.report_identity import export_stem, mail_plant_name
@@ -94,6 +95,8 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
         update_as_of=update_as_of,
         other=cast(dict[str, Any] | None, outlook.get("other_figure")),
     )
+    if scenario is not None and stands_for_price(scenario):
+        row["price_stop"] = True
     row["grid_limits"] = [
         item
         for item in cast(list[dict[str, object]], outlook.get("day_outages") or [])

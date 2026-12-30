@@ -129,6 +129,8 @@ class PackHour:
     false_zero: bool
     clock_shifted: bool
     left_out_reason: str | None
+    # Standing for a low price as the system forecast; nobody reported it.
+    called_stop: bool = False
 
     @property
     def paired_with_plan(self) -> bool:

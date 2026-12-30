@@ -1044,6 +1044,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/price-stops/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["tenants_regions_plants_outages_price_stops_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/panel-care/": {
         parameters: {
             query?: never;
@@ -1984,6 +2000,7 @@ export interface components {
             available_dc_mw: number | null;
             /** Format: double */
             grid_limit_mw?: number;
+            low_price?: boolean;
         };
         /**
          * @description * `configuration_unavailable` - Configuration Unavailable
@@ -3048,6 +3065,8 @@ export interface components {
             readonly acknowledgement:
                 | components["schemas"]["IncidentListAcknowledgementOutput"]
                 | null;
+            readonly price_call:
+                components["schemas"]["PriceCallOutput"] | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -3097,7 +3116,7 @@ export interface components {
             other_in_service_dc_mw?: {
                 [key: string]: number | null;
             };
-            zero_price_hours?: components["schemas"]["ZeroPriceHoursOutput"];
+            price_stops?: components["schemas"]["PriceStopsOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };
         IncidentRequestInput: {
@@ -4339,6 +4358,11 @@ export interface components {
             /** @default false */
             return_hours_available?: boolean;
             day_outages?: components["schemas"]["DayOutageOutput"][];
+            /**
+             * @description Final prices may still zero hours in which the plant is known to stand.
+             * @default false
+             */
+            price_awaited?: boolean;
             retrospective?:
                 components["schemas"]["RetrospectiveValueOutput"] | null;
             figure_stamp?: string | null;
@@ -4515,6 +4539,19 @@ export interface components {
          * @enum {string}
          */
         PreparedMessageKindEnum: "current" | "saved_complete" | "unavailable";
+        /** @description Final prices of the hours of a stop that the system entered, in TL/MWh. */
+        PriceCallOutput: {
+            /** Format: double */
+            readonly lowest_price: number;
+            /** Format: double */
+            readonly highest_price: number;
+        };
+        PriceStopsInput: {
+            automatic: boolean;
+        };
+        PriceStopsOutput: {
+            automatic: boolean;
+        };
         /**
          * @description * `settled` - settled
          *     * `provisional` - provisional
@@ -5895,6 +5932,8 @@ export interface components {
             readonly acknowledgement:
                 | components["schemas"]["IncidentListAcknowledgementOutput"]
                 | null;
+            readonly price_call:
+                components["schemas"]["PriceCallOutput"] | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
             change_follow_up?:
@@ -6040,11 +6079,6 @@ export interface components {
          * @enum {string}
          */
         ZeroExportDeviceEnum: "no" | "yes" | "not_sure";
-        ZeroPriceHoursOutput: {
-            periods: components["schemas"]["PeriodInput"][];
-            /** Format: double */
-            energy_mwh: number;
-        };
     };
     responses: never;
     parameters: never;
@@ -11456,6 +11490,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IncidentConflict"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_outages_price_stops_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceStopsInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceStopsOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Use the content type specified for this request. */

@@ -439,6 +439,9 @@ export function ForecastSummary({
                     </Tag>
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {forecast.price_awaited && (
+                    <Tag tone="neutral">{t("priceAwaited")}</Tag>
+                )}
                 {!version.updating && refreshState === "calculating" && (
                     <Tag tone="neutral">{t("refreshCalculating")}</Tag>
                 )}

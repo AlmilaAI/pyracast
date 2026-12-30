@@ -18,7 +18,6 @@ import type {
     Outage,
     OutageChange,
     OutageRow,
-    Period,
     Stale,
 } from "./model";
 import styles from "./outage-editor.module.css";
@@ -32,7 +31,6 @@ import { useStatedStations } from "./station-choice";
 export function OutageEditor({
     outage,
     foundStop,
-    stopHours,
     stale,
     outages,
     onShowRecord,
@@ -45,7 +43,6 @@ export function OutageEditor({
 }: OutageFormState & {
     outage?: Outage;
     foundStop?: FoundStop;
-    stopHours?: Period[];
     stale: Stale | null;
     outages: readonly OutageRow[];
     onShowRecord: (id: number) => void;
@@ -152,7 +149,6 @@ export function OutageEditor({
                             title: candidates("recordTitle"),
                         }
                     }
-                    stopHours={stopHours}
                     timezone={timezone}
                     outages={outages}
                     onShowRecord={onShowRecord}

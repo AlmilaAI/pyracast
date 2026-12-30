@@ -53,6 +53,7 @@ from pyracast.incidents.models import (
     OutageCandidateEvidence,
     PartialLossContradiction,
     PlantIncident,
+    PriceStopSetting,
     StopDecision,
 )
 from pyracast.metering.code_state import acceptance_matches, is_bin_reservation
@@ -577,6 +578,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantCapacityStation.objects.filter(row__capacity__plant=plant), budget)
     _delete(PlantCapacityRow.objects.filter(capacity__plant=plant), budget)
     _delete(PlantCapacity.objects.filter(plant=plant), budget)
+    _delete(PriceStopSetting.objects.filter(plant=plant), budget)
     _delete(PlantRegimeRow.objects.filter(plant=plant), budget)
     _delete(PlantRegime.objects.filter(plant=plant), budget)
     _delete(PlantRegimeEvidence.objects.filter(plant=plant), budget)

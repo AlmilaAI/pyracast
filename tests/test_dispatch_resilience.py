@@ -28,6 +28,7 @@ def no_restore_hold(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(command, "enter_price_stops", MagicMock())
     monkeypatch.setattr(command, "check_open_stops", MagicMock())
     monkeypatch.setattr(command, "settle_unseen_stop_questions", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", MagicMock(return_value=0))
