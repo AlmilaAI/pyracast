@@ -354,8 +354,11 @@ def _clock_groups(
 def histories(
     data: Inputs, ptf: dict[date, Prices], first: date, dates: set[date], as_of: datetime
 ) -> dict[date, History]:
-    start, end = max(data.meter.since, midnight(first)), midnight(max(dates) + DAY)
-    if not data.rows or end <= start:
+    # Clock shifts and false zeros follow the meter across changes in pay.
+    # Only the price fit starts over at the payment boundary.
+    start, end = data.meter.since, midnight(max(dates) + DAY)
+    fit_start = max(start, midnight(first))
+    if not data.rows or end <= fit_start:
         return {}
     plant_id = data.configurations[-1].plant_id
     physical = tuple(
@@ -390,7 +393,8 @@ def histories(
         usable = [
             r
             for r in reliable
-            if not overlaps_any(blocked, r.starts_at, r.ends_at)
+            if r.starts_at >= fit_start
+            and not overlaps_any(blocked, r.starts_at, r.ends_at)
             and not overlaps_any(false, r.starts_at, r.ends_at)
         ]
         stream = History(readings(data, ptf, usable))

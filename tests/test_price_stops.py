@@ -492,6 +492,21 @@ def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
     assert not malformed.prices.hours
 
 
+def market_from(owner: System, plant: Plant, start: date, now: datetime) -> None:
+    from pyracast.plants.models import RegimeOrigin
+    from pyracast.plants.regime import RegimeRow, record_regime
+
+    before = RegimeRow(1, date(2026, 10, 1), "licensed", "self", scheme="other")
+    record_regime(
+        plant,
+        [before, replace(before, entry=2, first_day=start, scheme="market")],
+        actor=owner.member,
+        revision=2,
+        recorded_at=now,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+
+
 @pytest.mark.parametrize(("shifted", "recover"), [(True, False), (False, False), (True, True)])
 def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
     market: None, monkeypatch: pytest.MonkeyPatch, shifted: bool, recover: bool
@@ -543,6 +558,21 @@ def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
     assert preview.evidence.first_output == MONDAY.date() - 20 * DAY
     assert preview.evidence.cheap_count == (0 if shifted else 2)
     assert bool(preview.changes) is not shifted
+
+    market_from(owner, plant, date(2026, 12, 1), now)
+    acquisition(source, day=MONDAY.date() - 2 * DAY, values=early if shifted else settled)
+    november, december = delivery(plant, -14), delivery(plant, 3)
+    with read_snapshot():
+        with CaptureQueriesContext(connection) as single:
+            (alone,) = price_stop_forecasts(plant, [december], as_of=now)
+        with CaptureQueriesContext(connection) as batch:
+            prior, together = price_stop_forecasts(plant, [november, december], as_of=now)
+        assert len(single) == len(batch)
+        assert alone == together
+        assert price_stop_forecasts(plant, [december, november], as_of=now) == (alone, prior)
+    assert alone.evidence.first_output == (None if shifted else MONDAY.date() - 2 * DAY)
+    assert alone.evidence.cheap_count == (0 if shifted else 2)
+    assert alone.effective[12].mwh == (1 if shifted else 0)
 
 
 def test_first_connection_separates_manual_history_and_restores_provider(
@@ -710,3 +740,18 @@ def test_partial_grid_output_closes_refused_zeros(
     assert result.evidence.stop_dates == (MONDAY.date() + 2 * DAY, MONDAY.date() + 3 * DAY)
     assert result.evidence.cheap_count == 2
     assert result.changes
+
+    # The grid-limited production resolved the meter question before the pay change.
+    # No positive output or cheap votes from that earlier spell may enter the fit.
+    market_from(owner, plant, MONDAY.date() + 2 * DAY, now)
+    before, after = delivery(plant, 1), delivery(plant, 5)
+    with read_snapshot():
+        (alone,) = price_stop_forecasts(plant, [after], as_of=now, mode=Limit(Decimal(0)))
+        _, together = price_stop_forecasts(
+            plant, [before, after], as_of=now, mode=Limit(Decimal(0))
+        )
+    assert alone == together
+    assert alone.evidence.first_output is None
+    assert alone.evidence.cheap_count == 0
+    assert alone.evidence.last_output == MONDAY.date() + 3 * DAY
+    assert alone.changes
