@@ -754,7 +754,7 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
         .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(mobileFigureSize).toBeGreaterThanOrEqual(16);
 
-    const scheduleLabel = page.getByText("15:30 next day's KGÜP");
+    const scheduleLabel = page.getByText("15:30 next-day KGÜP");
     const sunsetLabel = page
         .locator("span", { hasText: /Sunset\s+\d{2}:\d{2}/ })
         .first();
@@ -1994,12 +1994,15 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
             strip.locator("[data-solar-summary] [data-wide]"),
         ).toBeHidden();
         // The curve is tomorrow's, so its gates belong to the day after it.
-        await expect(
-            strip.getByText("12:30 ertesi günün teklifi"),
-        ).toBeVisible();
-        await expect(
-            strip.getByText("15:30 ertesi günün KGÜP'ü"),
-        ).toBeVisible();
+        const bid = strip.getByText("12:30 ertesi gün teklifi");
+        const plan = strip.getByText("15:30 ertesi gün KGÜP'ü");
+        await expect(bid).toBeVisible();
+        await expect(plan).toBeVisible();
+        const [bidBox, planBox] = [
+            await bid.boundingBox(),
+            await plan.boundingBox(),
+        ];
+        expect(bidBox!.x + bidBox!.width).toBeLessThanOrEqual(planBox!.x);
         const previewLayout = await strip.evaluate((root) => {
             const fig = root.querySelector("strong .figure") as HTMLElement;
             const liveBtn = root.querySelector("[data-live]") as HTMLElement;

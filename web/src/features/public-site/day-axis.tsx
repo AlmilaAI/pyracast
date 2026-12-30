@@ -313,8 +313,8 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
 
     const marks = turkey
         ? ([
-              [750, tr ? "12:30 ertesi günün teklifi" : "12:30 next day's bid"],
-              [930, tr ? "15:30 ertesi günün KGÜP'ü" : "15:30 next day's KGÜP"],
+              [750, tr ? "12:30 ertesi gün teklifi" : "12:30 next-day bid"],
+              [930, tr ? "15:30 ertesi gün KGÜP'ü" : "15:30 next-day KGÜP"],
           ] as const)
         : [];
     const hasSunTimes = day.rise > 0 && day.set < 1439;
