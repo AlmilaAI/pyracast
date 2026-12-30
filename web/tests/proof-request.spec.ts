@@ -38,7 +38,7 @@ test("proof request stays outside AppRoot, switches language cleanly, and explai
     await page.goto("/proof-request/");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.locator("main header")).toContainText(
-        "We compare our day-ahead forecast and your first generation schedule (KGÜP) published on EPİAŞ with your actual production, on one page.",
+        "Compare our KGÜP forecast and your KGÜP (production plan) as published by EPİAŞ with output for the same hours on one page.",
     );
     await expect(page.locator("main header")).toContainText(
         "The first comparisons cover January 2027 and are prepared once settlement is final, on 16 February 2027 at the earliest.",
@@ -61,7 +61,7 @@ test("proof request stays outside AppRoot, switches language cleanly, and explai
     await expect(page).toHaveURL(/\/tr\/proof-request\/$/);
     await expect(page.locator("html")).toHaveAttribute("lang", "tr");
     await expect(page.locator("main header")).toContainText(
-        "Gün öncesi tahminimizi ve EPİAŞ'ta yayımlanan ilk KGÜP'ünüzü, gerçekleşen üretiminizle tek sayfada karşılaştırırız.",
+        "KGÜP tahminini ve EPİAŞ’ın yayımladığı KGÜP’ünüzü aynı saatlerin üretimiyle tek sayfada karşılaştırırız.",
     );
     await expect(page.locator("main header")).toContainText(
         "İlk karşılaştırmalar Ocak 2027 içindir ve uzlaştırma kesinleşince, en erken 16 Şubat 2027'de hazırlanır.",
