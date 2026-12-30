@@ -1,6 +1,7 @@
 """The console pages that delete plants and workspaces, bring them back, and list what is gone."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -26,8 +27,9 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     active_workspace,
 )
-from pyracast.accounts.processes import confirmation
+from pyracast.accounts.processes import confirmation, end_confirmations
 from pyracast.accounts.security import CONFIRMATION, has_passkey_evidence
+from pyracast.accounts.session_cookie import persist_early
 from pyracast.deletion_record import (
     Counted,
     Deleted,
@@ -162,9 +164,9 @@ def _phrase(name: str, number: int) -> str:
 
 def deleted_plants(tenant: Tenant) -> list[dict[str, Any]]:
     now = timezone.now()
-    regions = with_restore_facts(
-        Region.objects.filter(tenant=tenant, deleted_at__isnull=False)
-    ).order_by("-deleted_at", "pk")
+    regions = with_restore_facts(Region.objects.trashed().filter(tenant=tenant)).order_by(
+        "-deleted_at", "pk"
+    )
     rows = []
     for region in regions:
         name, number = _named(region)
@@ -259,6 +261,18 @@ def plant_restore(request: HttpRequest, region_id: int) -> HttpResponse:
     return redirect("admin:workspace_plant", region_id=region.pk)
 
 
+@contextmanager
+def final_act(request: HttpRequest) -> Iterator[None]:
+    """The transaction of one act that cannot be undone. It needs a passkey confirmation of its
+    own and uses it up, so the next act asks again; one that fails leaves it unused."""
+    with confirmation(request):
+        if not has_passkey_evidence(request, within=CONFIRMATION):
+            raise ValidationError(_("Confirm with your passkey, then press the button again."))
+        yield
+        end_confirmations(request, cast(User, request.user))
+        persist_early(request)
+
+
 def _final_page(
     request: HttpRequest,
     site: PlatformAdminSite,
@@ -269,9 +283,7 @@ def _final_page(
     tenant: Tenant = context["tenant"]
 
     def erase() -> HttpResponse:
-        with confirmation(request):
-            if not has_passkey_evidence(request, within=CONFIRMATION):
-                raise ValidationError(_("Confirm with your passkey, then press the button again."))
+        with final_act(request):
             begun = purge()
         if begun:
             messages.success(
