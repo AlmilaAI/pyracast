@@ -278,9 +278,7 @@ test("Forecast names the latest KGÜP update for the next visible hour in Turkis
     );
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
-        page.getByText(
-            "11:00 için KGÜP güncellemesi: en geç 10:30",
-        ),
+        page.getByText("11:00 için KGÜP güncellemesi: en geç 10:30"),
     ).toBeVisible();
 });
 
