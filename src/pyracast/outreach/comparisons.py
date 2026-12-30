@@ -2,6 +2,7 @@ import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import cast
 
 from django.db import OperationalError
 from django.db.models import Exists, OuterRef, QuerySet
@@ -102,10 +103,8 @@ def compare_plant(plant: Plant, now: datetime) -> Compared:
 
 def lost_a_day(comparison: Comparison) -> bool:
     """Whether forecasts under a stored comparison were deleted: its figures then speak of a record
-    that nobody can look up any more."""
-    if comparison.plant_id is None:
-        return False
-    plant, compared_at = comparison.plant_id, comparison.created_at
+    that nobody can look up any more. Call it once `belongs_to` found the plant."""
+    plant, compared_at = cast(int, comparison.plant_id), comparison.created_at
     return deleted_since(plant, record_start(compared_at), compared_at) or bool(
         deleted_from_the_record(plant, compared_at)
     )
