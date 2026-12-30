@@ -3654,3 +3654,25 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, clos
     );
     expect(missingFirstProd).not.toContain("00:15–01:15");
 });
+
+test("the service worker never serves saved plants or cached notices for /app/proof or /app/proof/", async () => {
+    const worker = savedWorker(copy());
+    for (const pathname of ["/app/proof", "/app/proof/"]) {
+        const nav = await worker.navigate({
+            url: `${ORIGIN}${pathname}`,
+            mode: "navigate",
+        });
+        expect(nav.answer, `navigate ${pathname}`).toBeUndefined();
+        for (const display of ["tab", "installed"] as const) {
+            const savedReq = await worker.navigate({
+                url: `${ORIGIN}${pathname}`,
+                mode: "same-origin",
+                display,
+            });
+            expect(
+                savedReq.answer,
+                `display=${display} ${pathname}`,
+            ).toBeUndefined();
+        }
+    }
+});

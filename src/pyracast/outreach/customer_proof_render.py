@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 
 from django.template.loader import render_to_string
 from django.utils.translation import override
@@ -15,7 +16,9 @@ def render_customer_proof_html(payload: CustomerProofPayload) -> str:
     if payload["status"] == "ready":
         basis = payload["source_basis"]
         metrics = payload["metrics"]
+        delta = payload["costs"]["forecast_minus_plan_tl"]
         context.update(
+            cost_delta_sign="+" if delta is not None and Decimal(delta) > 0 else "",
             meter_read_at=format_tr_datetime(datetime.fromisoformat(basis["meter_last_read_at"])),
             strongest_days=[
                 (format_tr_date(date.fromisoformat(row["day"])), row["lead_mwh"])

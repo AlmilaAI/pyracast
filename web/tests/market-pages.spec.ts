@@ -13,6 +13,7 @@ import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
 import { forecastFilePath } from "../src/lib/forecast-file-metadata";
 import { methodologyPath } from "../src/lib/methodology-metadata";
+import { proofRequestPath } from "../src/lib/proof-request-metadata";
 import { timestampAlignmentPath } from "../src/lib/timestamp-alignment-metadata";
 import {
     marketPages,
@@ -431,6 +432,7 @@ test("every link between public pages has a target", async ({ page }) => {
         ...languages.flatMap((language) =>
             publicPages.map((name) => publicPath(language, name)),
         ),
+        ...languages.map((language) => proofRequestPath(language)),
         eu15Path,
         methodologyPath,
         timestampAlignmentPath,

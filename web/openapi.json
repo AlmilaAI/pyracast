@@ -19440,9 +19440,12 @@
                     "proof": {
                         "type": "object",
                         "additionalProperties": {}
+                    },
+                    "html": {
+                        "type": "string"
                     }
                 },
-                "required": ["expires_at", "proof"]
+                "required": ["expires_at", "html", "proof"]
             },
             "ProofRequestCreateInput": {
                 "type": "object",
