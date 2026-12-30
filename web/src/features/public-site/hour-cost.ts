@@ -18,7 +18,7 @@ export function pricedDay(rules: MarketRuleBook) {
     );
     if (!deviation || settlement.some((rule) => !rule)) return null;
 
-    const columns = hours.map(({ hour, direction, ...price }, index) => {
+    const columns = hours.flatMap(({ hour, direction, ...price }, index) => {
         const soldMwh = roundMwh(output[hour]!.fixed);
         const cost = (change: number, revise = false) => {
             const producedMwh = roundMwh(soldMwh + change);
@@ -33,6 +33,7 @@ export function pricedDay(rules: MarketRuleBook) {
                 },
                 settlement[index]!,
             );
+            if (netLoss === null) return null;
             const { amount } = kupstOfHour(
                 { ...price, planMwh, producedMwh },
                 deviation,
@@ -40,19 +41,20 @@ export function pricedDay(rules: MarketRuleBook) {
             return { change, loss: netLoss, charge: amount };
         };
         const outage = hour >= 11 && hour < 14 ? -roundMwh(soldMwh / 4) : 0;
+        const short = cost(-1),
+            extra = cost(1),
+            cloudCost = cost(cloud[hour] ?? 0),
+            fault = cost(outage);
+        // The fault starts at 11.00, after that hour's KGÜP gate closed.
+        const revised = cost(outage, hour > 11);
+        if (!short || !extra || !cloudCost || !fault || !revised) return [];
         return {
             hour,
             soldMwh,
-            costs: {
-                short: cost(-1),
-                extra: cost(1),
-                cloud: cost(cloud[hour] ?? 0),
-                fault: cost(outage),
-                // The fault starts at 11.00, after that hour's KGÜP gate closed.
-                revised: cost(outage, hour > 11),
-            },
+            costs: { short, extra, cloud: cloudCost, fault, revised },
         };
     });
+    if (columns.length !== hours.length) return null;
     const scale = Math.max(
         ...columns.flatMap(({ costs }) =>
             Object.values(costs).map(({ loss, charge }) => loss + charge),

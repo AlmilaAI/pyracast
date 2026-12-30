@@ -1009,6 +1009,9 @@ msgstr "Geri takip"
 msgid "Balancing group limit"
 msgstr "Dengeleme grubu sınırı"
 
+msgid "Balancing offer ceiling (SMF)"
+msgstr "Dengeleme güç piyasası teklif tavanı (SMF)"
+
 msgid "Bcc"
 msgstr "Gizli"
 
@@ -1708,6 +1711,9 @@ msgstr "Yanıtın tarihi"
 
 msgid "Day"
 msgstr "Gün"
+
+msgid "Day-ahead price ceiling (PTF)"
+msgstr "Gün öncesi tavan fiyatı (PTF)"
 
 msgid ""
 "Days of these plants are missing until EPİAŞ gives an answer that can be "
@@ -3543,6 +3549,9 @@ msgstr "Piyasa verisi geçici olarak kullanılamıyor."
 msgid "Market directory evidence is being refreshed. Try again shortly."
 msgstr "Piyasa dizini kanıtı yenileniyor. Kısa süre sonra tekrar deneyin."
 
+msgid "Market price outside limits, review required"
+msgstr "Piyasa fiyatı sınır dışında, kontrol gerekiyor"
+
 msgid "Market rates"
 msgstr "Piyasa oranları"
 
@@ -3560,9 +3569,6 @@ msgstr "EPİAŞ'ta eşleşti (müşteri onayı bekleniyor)"
 
 msgid "Matched market proposal"
 msgstr "Eşleşen piyasa önerisi"
-
-msgid "Maximum offer price"
-msgstr "Azami teklif fiyatı"
 
 msgid "Mean absolute error in daylight compared with KGÜP (production plan)."
 msgstr "Gündüz saatlerinde KGÜP ile tahminin ortalama mutlak hatası."
@@ -4390,9 +4396,6 @@ msgstr "Sizi bağlayan teklifler"
 msgid "Official EPİAŞ UEVÇB catalog reference"
 msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
 
-msgid "Official Gazette link"
-msgstr "Resmî Gazete bağlantısı"
-
 msgid ""
 "Official catalogue or unit schedule collection hit an unresolved provider, "
 "revision, or schema error. Review affected scopes in Operations."
@@ -4416,6 +4419,9 @@ msgstr "Resmî plan toplama olayları"
 
 msgid "Official schedules (KGÜP)"
 msgstr "Resmî planlar (KGÜP)"
+
+msgid "Official source link"
+msgstr "Resmî kaynak bağlantısı"
 
 msgid "Oldest due"
 msgstr "En eski bekleyen"
@@ -4798,8 +4804,10 @@ msgstr ""
 msgid "Paste a pair such as 41.0082, 28.9784 into either field."
 msgstr "41,0082; 28,9784 gibi bir çifti iki alandan birine yapıştırın."
 
-msgid "Paste the decision link from resmigazete.gov.tr."
-msgstr "Kararın resmigazete.gov.tr adresindeki bağlantısını yapıştırın."
+msgid "Paste an HTTPS decision link from the Official Gazette, EPDK or EPİAŞ."
+msgstr ""
+"Resmî Gazete, EPDK veya EPİAŞ sitesindeki kararın HTTPS bağlantısını "
+"yapıştırın."
 
 msgid "Pause the forecast email of the plants listed above"
 msgstr "Yukarıdaki santrallerin tahmin e-postasını duraklat"
@@ -8054,6 +8062,9 @@ msgstr "Doğrulanmamış koşullar — kayan sınır etkin"
 msgid "Update preview"
 msgstr "Önizlemeyi güncelle"
 
+msgid "Update source link"
+msgstr "Kaynak bağlantısını güncelle"
+
 msgid "Update time"
 msgstr "Güncelleme saati"
 
@@ -8418,6 +8429,9 @@ msgstr "Ne olacak"
 
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
+
+msgid "Which ceiling applies to the shortage is unclear"
+msgstr "Açığa hangi tavanın uygulanacağı belirsiz"
 
 msgid "Which company first?"
 msgstr "Önce hangi firma?"

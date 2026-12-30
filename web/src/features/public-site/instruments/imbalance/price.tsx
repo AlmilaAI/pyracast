@@ -4,6 +4,7 @@ import { decimal, energy, energyPrice, percent } from "@/lib/content/figures";
 import { imbalanceOfHour } from "@/lib/imbalance";
 import { Article } from "../article";
 import { Ruler } from "../ruler";
+import { priceHandle } from "../money-scale";
 import shared from "../stage.module.css";
 import { useCase } from "./case";
 import { amountOf, baseOf, lira } from "./texts";
@@ -11,29 +12,37 @@ import { amountOf, baseOf, lira } from "./texts";
 export function Price() {
     const { view, act, opened } = useCase();
     const { settlement, rules, read, priced, seller } = view;
-    if ((!priced && !view.needsDirection) || !seller) return null;
+    if (view.stale || (!priced && !view.needsDirection) || !seller) return null;
     const { dayAheadPrice: ptf, systemMarginalPrice: smf } = read;
     const short = settlement.kind !== "positive";
     // One MWh on the same side, so that the prices stand without a miss too.
-    const { pricingCase, basePrice, unitPrice, netLoss } = imbalanceOfHour(
+    const probe = imbalanceOfHour(
         { ...read, soldMwh: 1, producedMwh: short ? 0 : 2, inGroup: false },
         rules,
     );
-    const owed = pricingCase === "positiveLowPrice";
-    const settled = owed ? -unitPrice : unitPrice;
+    const ready = probe.netLoss !== null && priced;
+    const owed = probe.pricingCase === "positiveLowPrice";
+    const settled =
+        probe.netLoss === null
+            ? null
+            : owed
+              ? -probe.unitPrice
+              : probe.unitPrice;
     const factor = short ? rules.k : rules.l;
-    const base = {
-        none: undefined,
-        negativeStandard: undefined,
-        positiveStandard: undefined,
-        negativeCeiling: rules.ceilingStep,
-        negativeFloor: rules.lowPriceThreshold,
-        positiveLowPrice: rules.lowPriceBase,
-    }[pricingCase];
-    const ceiling = rules.priceCeiling.value;
-    const step = ceiling / 180;
-    // Whole steps from zero keep the dragged price round.
-    const domain = [-8 * step, 202 * step] as const;
+    const base =
+        probe.netLoss === null
+            ? undefined
+            : {
+                  none: undefined,
+                  negativeStandard: undefined,
+                  positiveStandard: undefined,
+                  negativeCeiling: rules.ceilingStep,
+                  negativeFloor: rules.lowPriceThreshold,
+                  positiveLowPrice: rules.lowPriceBase,
+              }[probe.pricingCase];
+    const ceiling = rules.balancingPriceCeiling.value;
+    const top = Math.max(ceiling, rules.priceCeiling.value, settled ?? ptf);
+    const domain = [Math.min(-top / 20, settled ?? ptf), top * 1.05] as const;
     return (
         <div
             className={shared.sum}
@@ -42,11 +51,13 @@ export function Price() {
             key={opened}
         >
             <div>
-                <p>
-                    {baseOf(pricingCase, basePrice === ptf)}{" "}
-                    {base && <Article rule={base} />}
-                    <strong>{energyPrice(basePrice)}</strong>
-                </p>
+                {ready && (
+                    <p>
+                        {baseOf(probe.pricingCase, probe.basePrice === ptf)}{" "}
+                        {base && <Article rule={base} />}
+                        <strong>{energyPrice(probe.basePrice)}</strong>
+                    </p>
+                )}
                 <Ruler
                     domain={domain}
                     marks={[
@@ -60,26 +71,34 @@ export function Price() {
                             },
                         },
                     ]}
-                    handle={{
-                        at: smf,
-                        name: "SMF (TL/MWh), sürükleyin",
-                        step,
-                        label: {
-                            text: `SMF ${decimal(smf)}`,
-                            lane: "below",
-                            strong: true,
-                        },
-                        valueText: `${energyPrice(smf)}, dengesizlik ${amountOf(view.loss)}`,
-                        onChange: (value) =>
-                            act({
-                                type: "pull",
-                                field: "systemMarginalPrice",
-                                value: Math.min(ceiling, Math.max(0, value)),
-                            }),
-                    }}
+                    handle={
+                        smf > ceiling
+                            ? undefined
+                            : {
+                                  ...priceHandle(
+                                      rules.priceFloor.value,
+                                      ceiling,
+                                  ),
+                                  at: smf,
+                                  name: "SMF (TL/MWh), sürükleyin",
+                                  label: {
+                                      text: `SMF ${decimal(smf)}`,
+                                      lane: "below",
+                                      strong: true,
+                                  },
+                                  valueText: `${energyPrice(smf)}, dengesizlik ${amountOf(view.loss)}`,
+                                  onChange: (value) =>
+                                      act({
+                                          type: "pull",
+                                          field: "systemMarginalPrice",
+                                          value,
+                                      }),
+                              }
+                    }
                 />
+                {smf > ceiling && <p>Dengede SMF = PTF · {energyPrice(smf)}</p>}
             </div>
-            {priced && (
+            {ready && settled !== null && (
                 <>
                     <div>
                         <p>
@@ -104,7 +123,7 @@ export function Price() {
                                     to: Math.max(ptf, settled),
                                     look: "charged",
                                     label: {
-                                        text: `${lira(netLoss)} fark`,
+                                        text: `${lira(probe.netLoss)} fark`,
                                         lane: "above",
                                         strong: true,
                                     },
@@ -143,7 +162,7 @@ export function Price() {
                     )}
                     <output className={shared.formula}>
                         <span>{energy(settlement.billedMwh)}</span> ×{" "}
-                        <span>{energyPrice(netLoss)}</span> ={" "}
+                        <span>{energyPrice(probe.netLoss)}</span> ={" "}
                         <strong>{amountOf(view.loss)}</strong>
                     </output>
                 </>

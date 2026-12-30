@@ -101,9 +101,11 @@ test("the solar figures stay the same on 1 January 2027, as the guide says", () 
     for (const kind of plantKinds)
         for (const manyFaults of [false, true]) {
             const values = [lastOf2026, firstOf2027].map((day) =>
-                Object.values(
+                Object.entries(
                     kupstRules(marketRules, kind, manyFaults, day)!,
-                ).map(({ value }) => value),
+                ).flatMap(([key, rule]) =>
+                    "value" in rule ? [[key, rule.value]] : [],
+                ),
             );
             expect(values[0], kind).toEqual(values[1]);
         }
@@ -222,12 +224,15 @@ const typed = (values: string[]) => {
 test("an hour is read in the ways a Turkish spreadsheet writes numbers", () => {
     expect(
         readHour(typed(["10,5", "0.8", "2.500,75", "−10"]), "licensed"),
+    ).toEqual({ problems: { systemMarginalPrice: "priceOutOfRange" } });
+    expect(
+        readHour(typed(["10,5", "0.8", "2.500,75", "10"]), "licensed"),
     ).toEqual({
         hour: {
             planMwh: 10.5,
             producedMwh: 0.8,
             dayAheadPrice: 2500.75,
-            systemMarginalPrice: -10,
+            systemMarginalPrice: 10,
         },
     });
     expect(

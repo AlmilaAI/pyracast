@@ -18,6 +18,7 @@ import {
 import { compileArticle } from "./compile";
 import { scanMediaDir } from "./media";
 import { guideRules, marketRates, withRates } from "@/lib/content/market-file";
+import { freshRegister } from "./fresh-register";
 import { parseRuleData } from "./rules-schema";
 import { resolveReleaseDir } from "@/lib/content/store";
 import { plantDay } from "@/lib/format/time";
@@ -86,16 +87,16 @@ export const loadRuleDataFrom = (
     );
 
 function localRates() {
-    const root =
-        process.env.PYRACAST_MARKET_RULES_DIR ??
-        path.resolve(
-            process.cwd(),
-            path.basename(process.cwd()) === "web"
-                ? "../src/pyracast/market_rules/migrations"
-                : "src/pyracast/market_rules/migrations",
+    const root = process.env.PYRACAST_MARKET_RULES_DIR;
+    if (root)
+        return marketRates(
+            JSON.parse(readFileSync(path.join(root, "TR.json"), "utf8")),
         );
+    const cwd = process.cwd();
     return marketRates(
-        JSON.parse(readFileSync(path.join(root, "TR.json"), "utf8")),
+        freshRegister(
+            path.basename(cwd) === "web" ? cwd : path.join(cwd, "web"),
+        ),
     );
 }
 

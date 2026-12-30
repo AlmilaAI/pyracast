@@ -1726,6 +1726,7 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
         ]) {
             await page.setViewportSize(viewport);
             await page.goto("/app/?signup=1");
+            // The launch card shares .auth-page and leaves once the form is ready.
             const story = page.locator(".auth-story");
             await expect(
                 story.getByRole("heading", { name: heading, exact: true }),
@@ -1736,6 +1737,7 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
                 .locator(".auth-page")
                 .evaluate((el) => getComputedStyle(el).fontFamily);
             expect(fontFamily).toMatch(/\bDM\b/);
+
             const steps = story.locator(".auth-steps li");
             await expect(steps).toHaveCount(4);
             await expect(steps.nth(2)).toHaveText(
