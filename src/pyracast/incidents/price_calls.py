@@ -1,0 +1,115 @@
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Any, Self
+
+from django.db.models import F, Q
+
+from pyracast.incidents.evidence import (
+    PRICE_CALL,
+    decode_instant,
+    decode_moment,
+    decode_recorded,
+)
+from pyracast.incidents.models import (
+    WHOLE_PLANT_EFFECTS,
+    IncidentKind,
+    IncidentRevision,
+    PlantIncident,
+    PriceStopSetting,
+)
+from pyracast.plants.intervals import Span, merge_spans, overlaps_any
+from pyracast.stored_data import decoding
+
+_HOUR = timedelta(hours=1)
+
+
+@dataclass(frozen=True, slots=True)
+class PriceCall:
+    """Hours in which the system expects a plant to stand, with the reason as a revision keeps it.
+
+    `prices` holds the final price of each hour in TL/MWh by its start, in order.
+    """
+
+    rule: str
+    limit: Decimal
+    pay: Mapping[str, Any]
+    prices: tuple[tuple[datetime, Decimal], ...]
+
+    @property
+    def starts_at(self) -> datetime:
+        return self.prices[0][0]
+
+    @property
+    def ends_at(self) -> datetime:
+        return self.prices[-1][0] + _HOUR
+
+    def runs(self, left_out: Sequence[Span] = ()) -> list[Self]:
+        """One call for every unbroken run of the hours outside the given spans."""
+        runs: list[list[tuple[datetime, Decimal]]] = []
+        for start, price in self.prices:
+            if overlaps_any(left_out, start, start + _HOUR):
+                continue
+            if runs and runs[-1][-1][0] + _HOUR == start:
+                runs[-1].append((start, price))
+            else:
+                runs.append([(start, price)])
+        return [replace(self, prices=tuple(run)) for run in runs]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "rule": self.rule,
+            "limit": str(self.limit),
+            "pay": dict(self.pay),
+            "prices": [[start.isoformat(), str(price)] for start, price in self.prices],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
+        return cls(
+            data["rule"],
+            Decimal(data["limit"]),
+            data["pay"],
+            tuple((decode_instant(start), Decimal(price)) for start, price in data["prices"]),
+        )
+
+
+def price_calls_of(rows: Iterable[PlantIncident]) -> dict[int, PriceCall]:
+    """The reason of each stop that the system entered, by outage."""
+    pks = [row.pk for row in rows if row.automatic]
+    calls = {}
+    for revision in IncidentRevision.objects.filter(
+        incident__in=pks, revision=F("incident__revision")
+    ):
+        with decoding("incident_revision", revision.pk):
+            calls[revision.incident_id] = PriceCall.from_dict(decode_recorded(revision)[PRICE_CALL])
+    return calls
+
+
+def enters_price_stops(plant_id: int) -> bool:
+    """A person has not switched off that the system enters the stops of the plant."""
+    return not PriceStopSetting.objects.filter(plant_id=plant_id, automatic=False).exists()
+
+
+def hours_people_decided(plant_id: int, start: datetime, end: datetime) -> list[Span]:
+    """The spans between two instants that the system leaves alone: planned by a person, or held
+    by any version of a price stop that a person changed or removed."""
+    rows = PlantIncident.objects.filter(plant_id=plant_id, automatic=False)
+    planned = rows.filter(
+        Q(cancelled_at__isnull=True) | Q(kind=IncidentKind.PRICE),
+        planned=True,
+        effect__in=WHOLE_PLANT_EFFECTS,
+        starts_at__lt=end,
+        ends_at__gt=start,
+    ).values_list("starts_at", "ends_at")
+    spans = [(begin, finish) for begin, finish in planned if finish is not None]
+    for revision in IncidentRevision.objects.filter(
+        incident__in=rows.filter(created_by__isnull=True)
+    ):
+        with decoding("incident_revision", revision.pk):
+            data = decode_recorded(revision)
+            begin, finish = decode_instant(data["starts_at"]), decode_moment(data["ends_at"])
+        if begin < end and (finish is None or finish > start):
+            spans.append((begin, finish or end))
+    return merge_spans(spans)

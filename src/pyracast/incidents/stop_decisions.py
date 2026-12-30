@@ -30,6 +30,7 @@ from pyracast.outage_engine.stops import (
     find_stops,
     silenced,
 )
+from pyracast.plants.intervals import merge_spans
 from pyracast.plants.models import Plant
 from pyracast.plants.regime import latest_regime, paid_market_price, regime_rows
 from pyracast.plants.stop_checks import (
@@ -42,6 +43,9 @@ from pyracast.regions.customer_order import customer_regions, region_ids
 DAY = timedelta(days=1)
 # Older stops, which a file of past production brings, no longer change a plan.
 RECENT = timedelta(days=7)
+# TL/MWh. A stop for the price may outlast the hours the system expected; at a dearer hour the
+# plant would have run.
+DEAR_PRICE = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,12 +279,18 @@ def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judge
     first, last = measured.readings[0].starts_at, measured.readings[-1].ends_at
     recorded = _recorded_spans(plant_id, first, last, now)
     left = find_stops(silenced(measured.readings, recorded))
+    whole = find_stops(measured.readings) if recorded else ()
+    called = _called_spans(plant_id, first, last) if recorded else []
+    for_the_price = [stop.span for stop in whole if _touches(stop, called)]
     # Only hours that are proven without the recorded ones are worth another question.
-    asking_more = [stop.span for stop in left if stop.proof is Proof.PROVEN]
+    asking_more = [
+        stop.span
+        for stop in left
+        if stop.proof is Proof.PROVEN
+        and not (_touches(stop, for_the_price) and _priced_at_most(stop, DEAR_PRICE))
+    ]
     explained = [
-        stop
-        for stop in (find_stops(measured.readings) if recorded else ())
-        if _touches(stop, recorded) and not _touches(stop, asking_more)
+        stop for stop in whole if _touches(stop, recorded) and not _touches(stop, asking_more)
     ]
 
     def verdict(stop: Stop) -> StopVerdict:
@@ -327,6 +337,32 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
         .values_list("starts_at", Coalesce("ends_at", now))
     )
     return [(start, end) for start, end in records if start < end]
+
+
+def _called_spans(plant_id: int, first: datetime, last: datetime) -> list[Span]:
+    """Hours in which the system expected the plant to stand for the price."""
+    rows = PlantIncident.objects.filter(
+        plant_id=plant_id,
+        automatic=True,
+        cancelled_at__isnull=True,
+        starts_at__lt=last,
+        ends_at__gt=first,
+    ).values_list("starts_at", "ends_at")
+    return [(start, end) for start, end in rows if end is not None]
+
+
+def _priced_at_most(stop: Stop, limit: int) -> bool:
+    days = {reading.starts_at.astimezone(MARKET_ZONE).date() for reading in stop.standing}
+    cheap = merge_spans(
+        (price.starts_at, price.starts_at + timedelta(hours=1))
+        for day in days
+        for price in day_ahead_prices(day)
+        if price.price <= limit
+    )
+    return all(
+        any(start <= reading.starts_at and reading.ends_at <= end for start, end in cheap)
+        for reading in stop.standing
+    )
 
 
 def _stood_for_the_price(plant_id: int, stop: Stop) -> bool:

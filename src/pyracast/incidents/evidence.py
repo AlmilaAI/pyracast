@@ -20,6 +20,9 @@ from pyracast.incidents.models import (
 from pyracast.outage_engine.stops import Span
 from pyracast.stored_data import DamagedStoredDataError, decoding
 
+# In the snapshot of a revision: why the system expects this stop, see `price_calls`.
+PRICE_CALL = "price_call"
+
 
 @dataclass(frozen=True, slots=True)
 class ProvenStop:
@@ -27,6 +30,8 @@ class ProvenStop:
     # The start of each reading that proves it.
     proven: tuple[datetime, ...]
     decided_at: datetime
+    # An outage on record explains all of it.
+    recorded: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,9 @@ class IncidentEvidence:
     cancelled_at: datetime | None
     planned: bool = False
     grid_limit_mw: float | None = None
+    # Entered by the system for the price: a forecast of a stop, which stays when the plant ran.
+    called: bool = False
+    read_by_learning: bool = False
 
     @property
     def stops_plant(self) -> bool:
@@ -203,6 +211,9 @@ def _decode_evidence(
         cancelled_at=decode_moment(data["cancelled_at"]),
         # Snapshots recorded before planned stops hold only observations.
         planned=_flag(data.get("planned", False)),
+        # A revision holds the facts of the call, the scenario of a forecast only the mark.
+        called=PRICE_CALL in data or _flag(data.get("called", False)),
+        read_by_learning=_flag(data.get("read_by_learning", False)),
     )
 
 
@@ -445,6 +456,7 @@ def proven_stops(
             (row.starts_at, row.ends_at),
             tuple(datetime.fromisoformat(moment) for moment in row.evidence["proven"]),
             row.decided_at,
+            row.verdict == StopVerdict.RECORDED,
         )
         for row in rows
     ]

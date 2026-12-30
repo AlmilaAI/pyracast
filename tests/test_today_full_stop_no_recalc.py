@@ -1,14 +1,22 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from django.conf import LazySettings
+from django.db import transaction
 
+from pyracast.incidents.evidence import PRICE_CALL
+from pyracast.incidents.models import IncidentRevision, PlantIncident
+from pyracast.incidents.operations import settle_price_calls
+from pyracast.incidents.price_calls import PriceCall
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
-from pyracast.plants.incident_forecasts import overlay_records
-from pyracast.plants.method_outlook import overlay_method_figure
+from pyracast.method_forecasts.other_figure import current_outage_figure
+from pyracast.method_forecasts.runtime import lock_plant_for_forecast
+from pyracast.plants.incident_forecasts import known_outages, overlay_records
+from pyracast.plants.method_outlook import overlay_method_figure, result_to_act_on
 from pyracast.plants.models import (
     ForecastUpdateState,
     MethodIssue,
@@ -174,3 +182,79 @@ def test_partial_outage_touching_today_still_calculates(
     check_at = recorded_at + timedelta(minutes=1)
     assessment = assess_plant_calls(rp.plant, check_at)
     assert {call.call_key.call_scope for call in assessment.due} == {"today", "ahead"}
+
+
+def test_a_price_stop_of_the_system_leaves_every_round_as_issued_and_can_be_taken_out(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    rp = _seed(monkeypatch, settings)
+    tomorrow = LIVE_SLOT.date() + timedelta(days=1)
+    start, end = local_day_bounds(tomorrow, ZONE)
+    hour = timedelta(hours=1)
+    entered = LIVE_SLOT + timedelta(hours=2)
+    prices = tuple((start + index * hour, Decimal(0)) for index in (10, 11))
+
+    def rounds() -> list[tuple[object, ...]]:
+        return list(MethodIssue.objects.filter(plant=rp.plant).order_by("pk").values_list())
+
+    def figures(issue: MethodIssue, cut: datetime) -> list[list[float]]:
+        """A round's hours with every stop known at the cut, then without the system's own."""
+        known = known_outages(rp.plant.pk, start, end, cut)
+        return [
+            [row["energy_mwh"] for row in result_to_act_on(normal, scenario)["intervals"]]
+            for stops in (known.stops, tuple(row for row in known.stops if not row.called))
+            for normal, _, scenario in [
+                overlay_method_figure(
+                    rp.plant,
+                    issue,
+                    60,
+                    cut,
+                    stops,
+                    replay=current_outage_figure,
+                    losses=known.losses,
+                )
+            ]
+        ]
+
+    issued = rounds()
+    first = rp.issue_on(tomorrow)
+    [full, same] = figures(first, entered)
+    assert full == same
+    assert min(full[10:15]) > 0
+
+    rp.at(entered)
+    with transaction.atomic():
+        plant = lock_plant_for_forecast(rp.system.tenant.pk, rp.system.region.pk, rp.plant.pk)
+        assert plant is not None
+        call = PriceCall("rule", Decimal(10), {"scheme": "market"}, prices)
+        assert settle_price_calls(plant, (start, end), call)
+    rp.outage(start + 14 * hour, start + 15 * hour, recorded_at=entered + hour)
+    checked = entered + 2 * hour
+    rp.at(checked)
+    reconcile_forecast_updates(checked)
+    assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+
+    # A round calculated while the stop is on record holds the same hours as the one before it.
+    slot = LIVE_SLOT + timedelta(days=1)
+    rp.morning(slot)
+    second = MethodIssue.objects.get(plant=rp.plant, target_date=tomorrow, slot_at=slot)
+    assert rounds()[: len(issued)] == issued
+    cut = slot + hour
+    for issue in (first, second):
+        assert figures(issue, cut) == [
+            [0 if index in (10, 11, 14) else value for index, value in enumerate(full)],
+            [0 if index == 14 else value for index, value in enumerate(full)],
+        ]
+    assert figures(first, entered - timedelta(microseconds=1)) == [full, full]
+
+    # The record alone tells the system's part and when it was written.
+    [revision] = IncidentRevision.objects.filter(snapshot__has_key=PRICE_CALL)
+    assert (revision.actor, revision.created_at) == (None, entered)
+    [called] = [row for row in known_outages(rp.plant.pk, start, end, cut).stops if row.called]
+    assert called.revision_id == revision.pk
+
+    # What the firm says afterwards does not reach back over the cut.
+    rp.cancel(PlantIncident.objects.get(automatic=True), cut + hour)
+    assert figures(first, cut)[0][10:12] == [0, 0]
+    assert figures(first, cut + hour)[0][10:12] == full[10:12]

@@ -34,7 +34,8 @@ def known_by_day(
     production: Mapping[date, NativeProductionDay],
 ) -> tuple[dict[date, Overlays], KnownOutages]:
     """Full stops, unknown-effect records and partial losses over `days`. Where `production` is
-    read, a planned stop covers only the hours in which the plant did not produce."""
+    read, a planned stop covers only the hours in which the plant did not produce; one that the
+    system expected keeps all of them."""
     zone = plant.region.timezone
     start = local_day_bounds(min(days), zone)[0]
     end = local_day_bounds(max(days), zone)[1]
@@ -62,7 +63,7 @@ def answered_outages(
     known_at: datetime,
     production: Mapping[date, NativeProductionDay],
 ) -> KnownOutages:
-    if not any(row.planned for row in known.stops):
+    if not any(row.planned and not row.called for row in known.stops):
         return known
     today = plant_today(plant, known_at)
     zone = plant.region.timezone
@@ -73,12 +74,15 @@ def answered_outages(
         [current] = native_production_days(plant, today, today, known_at).days
         production = {**production, today: current}
     stops = meter_outages(plant.pk, known.stops, known_at, zone).answered_by(
-        (slot.starts_at, slot.ends_at, slot.effective["energy_mwh"])
-        for day in production.values()
-        for slot in day.slots
-        if slot.ends_at <= known_at
-        and slot.effective is not None
-        and slot.effective["quality"] != "invalid"
+        (
+            (slot.starts_at, slot.ends_at, slot.effective["energy_mwh"])
+            for day in production.values()
+            for slot in day.slots
+            if slot.ends_at <= known_at
+            and slot.effective is not None
+            and slot.effective["quality"] != "invalid"
+        ),
+        keep_called=True,
     )
     return KnownOutages(stops, known.losses, known.orders)
 

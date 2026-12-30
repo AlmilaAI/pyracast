@@ -1137,6 +1137,9 @@ msgstr "Devre dışı istasyonlar"
 msgid "Stepped"
 msgstr "Eşikli"
 
+msgid "Stops at low prices switched"
+msgstr "Düşük fiyatta duruş ayarı değiştirildi"
+
 msgid "Storage is behind the measured meter."
 msgstr "Ölçülen sayacın arkasında depolama bulunuyor."
 

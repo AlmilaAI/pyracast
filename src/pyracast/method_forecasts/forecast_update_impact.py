@@ -117,6 +117,7 @@ def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
         declared_configuration_id=row.declared_configuration_id,
         cancelled_at=row.cancelled_at,
         planned=row.planned,
+        called=row.automatic,
     )
 
 

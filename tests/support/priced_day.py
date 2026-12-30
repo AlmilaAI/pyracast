@@ -1,14 +1,15 @@
-from collections.abc import Collection
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+
+from django.db import transaction
 
 from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.operations import create_incidents
+from pyracast.incidents.operations import create_incidents, settle_price_calls
+from pyracast.incidents.price_calls import PriceCall
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import MarketPrice, PriceSeries
-from pyracast.plants.models import MethodIssue
+from pyracast.plants.models import MethodIssue, Plant
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.updated_forecast_mail import Morning
@@ -16,26 +17,10 @@ from tests.support.updated_forecast_mail import Morning
 HOUR = timedelta(hours=1)
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 PRODUCING = range(7, 18)
-LUNCH_PAID = frozenset({9, 10, 11, 13, 14, 15, 16, 17})
 
 
 def at(clock: str) -> datetime:
     return datetime.combine(TODAY, time.fromisoformat(clock), TIMEZONE)
-
-
-def publish_prices(
-    zero_priced: Collection[int], *, publication: int = 1, other: int = 2500
-) -> None:
-    MarketPrice.objects.bulk_create(
-        MarketPrice(
-            series=PriceSeries.DAY_AHEAD,
-            starts_at=MIDNIGHT + hour * HOUR,
-            publication=publication,
-            price=Decimal(0 if hour in zero_priced else other),
-            first_seen_at=at("14:02"),
-        )
-        for hour in range(24)
-    )
 
 
 def publish_forecast(
@@ -76,3 +61,18 @@ def plan_stop(
         stations_out=[],
         available_dc_mw=None,
     )
+
+
+def call_stop(plant: Morning, clock: str, *periods: tuple[int, int]) -> None:
+    """The system's stop at zero prices tomorrow in these hours, or none any more."""
+    plant.at(at(clock))
+    hours = [hour for first, last in periods for hour in range(first, last)]
+    call = PriceCall(
+        "rule",
+        Decimal(50),
+        {"scheme": "market"},
+        tuple((MIDNIGHT + hour * HOUR, Decimal(0)) for hour in hours),
+    )
+    with transaction.atomic():
+        row = Plant.objects.select_related("region").get(pk=plant.facts.plant_id)
+        settle_price_calls(row, (MIDNIGHT, MIDNIGHT + 24 * HOUR), call if hours else None)

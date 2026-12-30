@@ -164,9 +164,6 @@ msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
 msgid "Add EIC code"
 msgstr "EIC kodunu ekle"
 
-msgid "Add planned outage"
-msgstr "Planlı kesinti ekle"
-
 msgid "Add your EIC code; we fetch your production from the market meter."
 msgstr "EIC kodunuzu ekleyin; üretiminizi piyasa sayacınızdan biz alırız."
 
@@ -394,6 +391,9 @@ msgstr "Planlı tam kesinti dahil."
 msgid "Includes the recorded full outage."
 msgstr "Kayıtlı tam kesinti dahil."
 
+msgid "Includes the stop at low prices."
+msgstr "Düşük fiyatta duruş dahil."
+
 #, python-format
 msgid "Inverter station %(numbers)s"
 msgid_plural "Inverter stations %(numbers)s"
@@ -582,6 +582,9 @@ msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
+msgid "The Forecast column includes the stop at low prices."
+msgstr "Tahmin sütunu düşük fiyatta duruşu içerir."
+
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
@@ -702,17 +705,6 @@ msgid ""
 msgstr ""
 "Santral dün %(time)s sonrasında akşama kadar üretmedi. Üretim yeniden "
 "başladı mı?"
-
-msgid "The price is zero in %(count)d hours tomorrow"
-msgstr "Yarın %(count)d saatte fiyat sıfır"
-
-#, python-format
-msgid ""
-"The price is zero tomorrow %(hours)s; %(energy)s is expected. If the plant "
-"will stop, add a planned outage; otherwise the forecast stays the same."
-msgstr ""
-"Yarın %(hours)s saatlerinde fiyat sıfır; %(energy)s bekleniyor. Santral "
-"duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez."
 
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."

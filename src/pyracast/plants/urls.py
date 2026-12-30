@@ -9,6 +9,7 @@ from pyracast.incidents.api import (
     CancelView,
     IncidentsView,
     IncidentView,
+    PriceStopsView,
     ResolveView,
     StillOpenView,
 )
@@ -80,6 +81,7 @@ urlpatterns = [
         OutageCandidateTakeBackView.as_view(),
     ),
     path("<int:plant_id>/outages/", IncidentsView.as_view()),
+    path("<int:plant_id>/outages/price-stops/", PriceStopsView.as_view()),
     path("<int:plant_id>/outages/<int:incident_id>/", IncidentView.as_view()),
     path("<int:plant_id>/outages/<int:incident_id>/resolve/", ResolveView.as_view()),
     path("<int:plant_id>/outages/<int:incident_id>/cancel/", CancelView.as_view()),

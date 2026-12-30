@@ -24,7 +24,7 @@ from pyracast.notifications.formats import (
     subject_day,
     utc_offset,
 )
-from pyracast.notifications.links import forecast_day_url, stop_hours_url
+from pyracast.notifications.links import forecast_day_url
 from pyracast.notifications.models import PreparedMessageFormat
 from pyracast.notifications.presentation import (
     Figure,
@@ -51,10 +51,6 @@ from pyracast.notifications.report_notes import (
     update_status_line,
 )
 from pyracast.notifications.workbook import build_workbook
-from pyracast.notifications.zero_price_question import (
-    question_action,
-    question_advice,
-)
 from pyracast.plants.display_units import DisplayUnits, round_energy_decimal
 from pyracast.plants.report_identity import MailIdentity
 
@@ -178,11 +174,12 @@ def _previous_total(
 def _notes(day: ReportDay, shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     notes = [line.replace(NBSP, space) for line in grid_lines(day, units)]
     if shown.outage == "included":
-        notes.append(
-            _("Includes the planned full outage.")
-            if shown.outage_planned
-            else _("Includes the recorded full outage.")
-        )
+        if shown.price_stop:
+            notes.append(_("Includes the stop at low prices."))
+        elif shown.outage_planned:
+            notes.append(_("Includes the planned full outage."))
+        else:
+            notes.append(_("Includes the recorded full outage."))
     if day.other and day.other.day.total is not None:
         energy = _amount(day.other.day.total, units, space)
         notes.append(f"{other_figure_name(day.other.assumption)}: {energy}")
@@ -456,17 +453,6 @@ EMPTY_LOSS_PROMPT: Mapping[str, object] = {
 }
 
 
-def _zero_price_question(report: ForecastReport, mail: ForecastMail) -> dict[str, object]:
-    question = report.zero_price_hours
-    if question is None:
-        return {}
-    return {
-        "zero_price_advice": question_advice(question, report.display_units, report.timezone),
-        "zero_price_action": question_action(),
-        "zero_price_url": stop_hours_url(mail.outages_url, question.day),
-    }
-
-
 def format_open_loss_prompt(
     prompts: tuple[OpenLossPrompt, ...],
     units: DisplayUnits,
@@ -727,7 +713,6 @@ def _render_report_bodies(
         resolved_loss_prompt = _outage_lines([*back_in_service, *asked], mail)
     template_context = {
         **resolved_loss_prompt,
-        **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
         "update_details": report.update_details,
         "warnings": [

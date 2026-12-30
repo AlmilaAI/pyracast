@@ -7,7 +7,6 @@ from math import fsum
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from pyracast.change_requests.zero_price_hours import ZeroPriceHours
 from pyracast.incidents.evidence import decode_moment
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import (
@@ -75,6 +74,7 @@ class ReportDay:
     intervals: tuple[ReportInterval, ...]
     quarter_intervals: tuple[ReportInterval, ...] = ()
     outage_status: str | None = None
+    price_stop: bool = False
     outage_unknown: bool = False
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     update_status: str = ""
@@ -119,7 +119,6 @@ class ForecastReport(MailIdentity):
     later_mail_by: datetime | None = None
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
-    zero_price_hours: ZeroPriceHours | None = None
     today_provisional: bool = False
     outages_unchecked_since: datetime | None = None
     missing_forecast: Step | None = None
@@ -175,6 +174,7 @@ class Figure:
     gap: Literal["", "incomplete", "missing"]
     outage: Literal["", "included", "excluded", "unknown"]
     outage_planned: bool = False
+    price_stop: bool = False
     outage_unknown: bool = False
 
     @property
@@ -196,6 +196,7 @@ def figure(day: ReportDay) -> Figure:
         "",
         "included",
         outage_planned=day.outage_status == "planned",
+        price_stop=day.price_stop,
         outage_unknown=day.outage_unknown,
     )
 
@@ -493,6 +494,7 @@ def _day(
     other: Mapping[str, Any] | None = None,
     grid_limits: Sequence[Mapping[str, Any]] = (),
     return_hours: Mapping[str, Any] | None = None,
+    price_stop: bool = False,
 ) -> ReportDay:
     return replace(
         day_from_payloads(
@@ -527,6 +529,7 @@ def _day(
             for item in grid_limits
         ),
         return_hours=_return_hour_states(return_hours),
+        price_stop=price_stop,
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         update_status=update_status,
         update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
@@ -602,6 +605,7 @@ def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
             other=row.get("other"),
             return_hours=row.get("return_hours"),
             grid_limits=row.get("grid_limits", ()),
+            price_stop=row.get("price_stop") is True,
         )
         for row in context["days"]
     )
@@ -655,9 +659,6 @@ def present_report(
         ),
         stale=stale,
         resolution_minutes=report_interval,
-        zero_price_hours=ZeroPriceHours.from_dict(question)
-        if isinstance(question := context.get("zero_price_hours"), Mapping)
-        else None,
         today_provisional=context.get("today_provisional") is True,
         outages_unchecked_since=datetime.fromisoformat(unchecked)
         if isinstance(unchecked := context.get(OUTAGES_UNCHECKED_SINCE), str)
