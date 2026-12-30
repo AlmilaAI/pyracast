@@ -534,7 +534,7 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
             yes,
             "Partly provisional" if language == "en" else "K\u0131smen geçici üretim",
             None,
-            None,
+            yes,
         ]
         assert answer["evidence"]["provisional"] == "some"
         assert days[-1]["evidence"]["provisional"] == "none"

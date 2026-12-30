@@ -9,6 +9,15 @@ export type ComparisonInterval = ComparisonDayData["hours"][number];
 export const planIsComparedForecast = (day: ComparisonDayData) =>
     day.plan_matches_forecast?.kind === "compared";
 
+export const scoredIntervals = (day: ComparisonDayData) =>
+    day.score_intervals ?? day.compared_intervals;
+
+/** Score evidence covers scored intervals only; a day without a score still shows its output. */
+export const dayProvisional = (day: ComparisonDayData) =>
+    scoredIntervals(day)
+        ? day.evidence.provisional
+        : day.provisional_production;
+
 /** The sum of the values, or null where one is missing: a missing reading is never zero. */
 const completeSum = (values: (number | null)[]) =>
     values.every((value) => value != null) ? sumMwh(values) : null;

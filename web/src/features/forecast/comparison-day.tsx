@@ -8,7 +8,11 @@ import { useFormat } from "@/lib/format/use-format";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { DayArrows } from "@/ui/day-nav";
 import { Notice, Tag } from "@/ui/ui";
-import type { ComparisonDayData } from "./comparison-figures";
+import {
+    dayProvisional,
+    scoredIntervals,
+    type ComparisonDayData,
+} from "./comparison-figures";
 import { useComparisonReason } from "./comparison-reason";
 import { ErrorCard } from "./comparison-scores";
 import { AssumedPlantState } from "./panel/forecast-basis";
@@ -70,15 +74,12 @@ export function ComparisonDay({
     const reason = useComparisonReason();
     const headingLevel = single ? "h3" : "h4";
     const reasonText = day.compared_intervals === 0 ? reason(day.reason) : "";
-    const scored = day.score_intervals ?? day.compared_intervals;
+    const scored = scoredIntervals(day);
     const coverage = t(
         intervalMinutes === 15 ? "compared_quarters" : "compared_hours",
         { compared: scored, total: day.hours.length },
     );
-    // Score evidence covers scored hours only; a day without a score still shows its output.
-    const provisional = scored
-        ? day.evidence.provisional
-        : day.provisional_production;
+    const provisional = dayProvisional(day);
     const title = (
         <h3
             ref={heading}
