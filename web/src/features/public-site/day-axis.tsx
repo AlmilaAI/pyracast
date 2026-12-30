@@ -88,19 +88,18 @@ function useReading(
         [shownDate, tr],
     );
     const total = fmtNum(day.total[mode], 1, tr);
+    const clearSky = tr ? "açık hava" : "clear sky";
     const wideSummary =
         `${dateLabel} · ${ex}, ` +
         (night && !dark
             ? tr
                 ? `açık havada ${total} MWh`
                 : `${total} MWh in clear sky`
-            : tr
-              ? "açık hava"
-              : "clear sky");
+            : clearSky);
     const narrowSummary =
         dark || scrubbingTomorrow
             ? `${live ? "10 MW" : previewPrefix} · ${time}`
-            : `${previewPrefix} · ${ex}`;
+            : `${previewPrefix} · 10 MW, ${clearSky}`;
     const equatorWord = south
         ? tr
             ? "kuzey"
@@ -484,18 +483,17 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                             {value ? (
                                 <>
                                     <span
-                                        data-wide=""
+                                        data-name=""
                                         aria-hidden={gain > 0 || undefined}
                                     >
-                                        {tr
-                                            ? "Yatay takipçi"
-                                            : "Horizontal tracker"}
-                                    </span>
-                                    <span
-                                        data-narrow=""
-                                        aria-hidden={gain > 0 || undefined}
-                                    >
-                                        {tr ? "Takipçi" : "Tracker"}
+                                        <span data-wide="">
+                                            {tr
+                                                ? "Yatay takipçi"
+                                                : "Horizontal tracker"}
+                                        </span>
+                                        <span data-narrow="">
+                                            {tr ? "Takipçi" : "Tracker"}
+                                        </span>
                                     </span>
                                     {gain > 0 && (
                                         <>
@@ -516,12 +514,12 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                                     )}
                                 </>
                             ) : (
-                                <>
-                                    <span>{tr ? "Sabit" : "Fixed"}</span>
+                                <span data-name="">
+                                    {tr ? "Sabit" : "Fixed"}
                                     <span data-wide="">
                                         {`, 30° ${equatorWord}`}
                                     </span>
-                                </>
+                                </span>
                             )}
                         </button>
                     ))}

@@ -88,7 +88,7 @@
 .bar {
     background: var(--solar-strip, var(--forest));
     border-bottom: 1px solid var(--rule);
-    height: var(--strip);
+    min-height: var(--strip);
     display: grid;
 }
 .row {
@@ -568,10 +568,17 @@
         font-size: 0.75rem;
     }
     .mnt button {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        padding-block: var(--space-1-5);
         line-height: 1.15;
     }
+    .mnt:not(:has([data-lead])) button {
+        justify-content: center;
+    }
     .mnt [data-lead] {
-        display: block;
         margin-inline-start: 0;
     }
 }
@@ -632,14 +639,18 @@
     .hero {
         --strip: 192px;
     }
+    .bar {
+        padding-block: var(--space-2);
+    }
     .row {
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: 44px 96px 20px;
+        grid-template-rows: minmax(44px, auto) 96px minmax(20px, auto);
         row-gap: var(--space-2);
         font-size: 0.86rem;
     }
     .rd {
         gap: var(--space-1);
+        flex-wrap: wrap;
     }
     .rd [data-place] {
         max-width: clamp(72px, 21vw, 11em);
@@ -657,6 +668,7 @@
     .mnt {
         grid-column: 2;
         grid-row: 1;
+        align-self: start;
     }
     .rd button,
     .mnt button {
@@ -727,7 +739,7 @@
     }
     .mnt button {
         flex: 0 0 auto;
-        padding: 0 var(--space-2);
+        padding: var(--space-1-75) var(--space-2);
         font-size: max(0.8125rem, 13px);
         line-height: 1.12;
     }
@@ -763,7 +775,7 @@
     }
     .mnt button,
     .rd button {
-        padding: 0 var(--space-1-5);
+        padding-inline: var(--space-1-5);
     }
     .rd {
         gap: var(--space-1);

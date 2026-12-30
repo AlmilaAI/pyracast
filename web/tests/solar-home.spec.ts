@@ -1955,7 +1955,7 @@ test("normal-motion dusk polarity crossing switches ink and veil on the exact sa
     }
 });
 
-test("phone 320-390px evening preview and live night keep single-line MWh, non-overlapping controls, wrapped physics, and sunset/dawn/midnight coherence", async ({
+test("phone 320-390px evening preview and live night keep single-line MWh, non-overlapping controls, and sunset/dawn/midnight coherence", async ({
     page,
 }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1967,13 +1967,13 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
         const strip = page.locator("[data-solar-strip]");
         await expect(strip).toBeVisible();
 
-        // Evening preview on phone: short summary "Yarın · örnek 10 MW", single-line MWh, non-overlapping pill vs Sabit.
+        // Evening preview on phone: short clear-sky summary, single-line MWh, non-overlapping pill vs Sabit.
         await expect(
             strip.locator("[data-solar-summary] [data-narrow]"),
         ).toBeVisible();
         await expect(
             strip.locator("[data-solar-summary] [data-narrow]"),
-        ).toHaveText("Yarın · örnek 10 MW");
+        ).toHaveText("Yarın · 10 MW, açık hava");
         await expect(
             strip.locator("[data-solar-summary] [data-wide]"),
         ).toBeHidden();
@@ -2433,9 +2433,70 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
         return (hi! + 0.05) / (lo! + 0.05);
     };
 
-    for (const [path, expectedName, leadText, fixedName] of [
-        ["/tr/", "Yatay takipçi, yılda %16 fazla", "yılda +%16", /^Sabit/],
-        ["/", "Horizontal tracker, 16% more a year", "+16% a year", /^Fixed/],
+    const readStripMetrics = (strip: ReturnType<typeof page.locator>) =>
+        strip.evaluate((root) => {
+            const parseRgb = (css: string): [number, number, number] => {
+                const m = css.match(/\d+/g)!.map(Number);
+                return [m[0]!, m[1]!, m[2]!];
+            };
+            const firstLineRect = (btn: HTMLButtonElement) => {
+                const nameEl =
+                    btn.querySelector("[data-name]") ??
+                    [...btn.children].find((c) => {
+                        const s = getComputedStyle(c);
+                        return (
+                            s.display !== "none" &&
+                            s.position !== "absolute" &&
+                            !c.hasAttribute("data-lead")
+                        );
+                    })!;
+                const range = document.createRange();
+                range.selectNodeContents(nameEl);
+                const r = range.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom };
+            };
+            const buttons = root.querySelectorAll<HTMLButtonElement>(
+                "[data-solar-mount] button",
+            );
+            const [tBtn, fBtn] = [buttons[0]!, buttons[1]!];
+            const leadEl = tBtn.querySelector("[data-lead]") as HTMLElement;
+            const fig = root.querySelector("strong .figure") as HTMLElement;
+            const liveBtn = root.querySelector("[data-live]") as HTMLElement;
+            const tBox = tBtn.getBoundingClientRect();
+            const fBox = fBtn.getBoundingClientRect();
+            const figRange = document.createRange();
+            figRange.selectNodeContents(fig);
+            return {
+                scrollWidth: document.documentElement.scrollWidth,
+                tBox: { top: tBox.top, height: tBox.height, left: tBox.left },
+                fBox: { top: fBox.top, height: fBox.height },
+                tLine: firstLineRect(tBtn),
+                fLine: firstLineRect(fBtn),
+                btnFontSize: parseFloat(getComputedStyle(tBtn).fontSize),
+                leadFontSize: parseFloat(getComputedStyle(leadEl).fontSize),
+                figLines: figRange.getClientRects().length,
+                gapToMount: tBox.left - liveBtn.getBoundingClientRect().right,
+                tBg: parseRgb(getComputedStyle(tBtn).backgroundColor),
+                stripBg: parseRgb(getComputedStyle(root).backgroundColor),
+                leadColor: parseRgb(getComputedStyle(leadEl).color),
+            };
+        });
+
+    for (const [path, expectedName, leadText, clearSky, fixedName] of [
+        [
+            "/tr/",
+            "Yatay takipçi, yılda %16 fazla",
+            "yılda +%16",
+            "açık hava",
+            /^Sabit/,
+        ],
+        [
+            "/",
+            "Horizontal tracker, 16% more a year",
+            "+16% a year",
+            "clear sky",
+            /^Fixed/,
+        ],
     ] as const) {
         await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
         for (const [width, height] of [
@@ -2456,6 +2517,13 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
             await expect(strip.locator("[data-physics-readout]")).toHaveCount(
                 0,
             );
+            await expect(
+                strip.locator(
+                    width <= 740
+                        ? "[data-solar-summary] [data-narrow]"
+                        : "[data-solar-summary] [data-wide]",
+                ),
+            ).toContainText(clearSky);
 
             const trackerBtn = strip
                 .locator("[data-solar-mount] button")
@@ -2467,56 +2535,7 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
             await expect(lead).toBeVisible();
             await expect(lead).toHaveText(leadText);
 
-            const metrics = await strip.evaluate((root) => {
-                const parseRgb = (css: string): [number, number, number] => {
-                    const m = css.match(/\d+/g)!.map(Number);
-                    return [m[0]!, m[1]!, m[2]!];
-                };
-                const buttons = root.querySelectorAll<HTMLButtonElement>(
-                    "[data-solar-mount] button",
-                );
-                const [tBtn, fBtn] = [buttons[0]!, buttons[1]!];
-                const leadEl = tBtn.querySelector("[data-lead]") as HTMLElement;
-                const fig = root.querySelector("strong .figure") as HTMLElement;
-                const liveBtn = root.querySelector(
-                    "[data-live]",
-                ) as HTMLElement;
-                const stripBg = parseRgb(
-                    getComputedStyle(root).backgroundColor,
-                );
-                const tBg = parseRgb(getComputedStyle(tBtn).backgroundColor);
-                const leadColor = parseRgb(getComputedStyle(leadEl).color);
-                const tBox = tBtn.getBoundingClientRect();
-                const fBox = fBtn.getBoundingClientRect();
-                return {
-                    scrollWidth: document.documentElement.scrollWidth,
-                    tBox: {
-                        top: tBox.top,
-                        height: tBox.height,
-                        width: tBox.width,
-                        left: tBox.left,
-                    },
-                    fBox: {
-                        top: fBox.top,
-                        height: fBox.height,
-                        width: fBox.width,
-                        left: fBox.left,
-                    },
-                    btnFontSize: parseFloat(getComputedStyle(tBtn).fontSize),
-                    leadFontSize: parseFloat(getComputedStyle(leadEl).fontSize),
-                    figLines: (() => {
-                        const range = document.createRange();
-                        range.selectNodeContents(fig);
-                        return range.getClientRects().length;
-                    })(),
-                    gapToMount:
-                        tBox.left - liveBtn.getBoundingClientRect().right,
-                    tBg,
-                    stripBg,
-                    leadColor,
-                };
-            });
-
+            const metrics = await readStripMetrics(strip);
             expect(metrics.scrollWidth, `${path} ${width}px overflow`).toBe(
                 width,
             );
@@ -2536,6 +2555,10 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
                 Math.abs(metrics.tBox.top - metrics.fBox.top),
                 `${path} ${width}px aligned button row`,
             ).toBeLessThanOrEqual(0.5);
+            expect(
+                Math.abs(metrics.tLine.bottom - metrics.fLine.bottom),
+                `${path} ${width}px shared first-line baseline`,
+            ).toBeLessThanOrEqual(0.5);
             expect(metrics.figLines, `${path} ${width}px single-line MWh`).toBe(
                 1,
             );
@@ -2554,33 +2577,7 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
             await expect(
                 strip.getByRole("button", { name: fixedName }),
             ).toHaveAttribute("aria-pressed", "true");
-            const afterToggle = await strip.evaluate((root) => {
-                const parseRgb = (css: string): [number, number, number] => {
-                    const m = css.match(/\d+/g)!.map(Number);
-                    return [m[0]!, m[1]!, m[2]!];
-                };
-                const buttons = root.querySelectorAll<HTMLButtonElement>(
-                    "[data-solar-mount] button",
-                );
-                const [tBtn, fBtn] = [buttons[0]!, buttons[1]!];
-                const leadEl = tBtn.querySelector("[data-lead]") as HTMLElement;
-                const tBox = tBtn.getBoundingClientRect();
-                const fBox = fBtn.getBoundingClientRect();
-                return {
-                    tBox: {
-                        top: tBox.top,
-                        height: tBox.height,
-                        left: tBox.left,
-                    },
-                    fBox: {
-                        top: fBox.top,
-                        height: fBox.height,
-                        left: fBox.left,
-                    },
-                    stripBg: parseRgb(getComputedStyle(root).backgroundColor),
-                    leadColor: parseRgb(getComputedStyle(leadEl).color),
-                };
-            });
+            const afterToggle = await readStripMetrics(strip);
             expect(
                 Math.abs(afterToggle.tBox.height - metrics.tBox.height),
                 `${path} ${width}px no height jump`,
@@ -2607,25 +2604,9 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
                 await expect(
                     strip.locator("[data-physics-readout]"),
                 ).toHaveCount(0);
-                const darkLead = await strip.evaluate((root) => {
-                    const parseRgb = (
-                        css: string,
-                    ): [number, number, number] => {
-                        const m = css.match(/\d+/g)!.map(Number);
-                        return [m[0]!, m[1]!, m[2]!];
-                    };
-                    const leadEl = root.querySelector(
-                        "[data-lead]",
-                    ) as HTMLElement;
-                    return {
-                        stripBg: parseRgb(
-                            getComputedStyle(root).backgroundColor,
-                        ),
-                        leadColor: parseRgb(getComputedStyle(leadEl).color),
-                    };
-                });
+                const dark = await readStripMetrics(strip);
                 expect(
-                    contrastRatio(darkLead.leadColor, darkLead.stripBg),
+                    contrastRatio(dark.leadColor, dark.stripBg),
                     `${path} ${width}px dark polarity lead contrast`,
                 ).toBeGreaterThanOrEqual(4.5);
             }
@@ -2646,4 +2627,94 @@ test("hero strip omits the explanation line and shows the tracker yearly lead ac
         await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
         await expect(strip.locator("[data-lead]")).toHaveText("+39% a year");
     }
+});
+
+test("320px phone keeps province retry visible without overlapping mount buttons in preview and live night", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Kahramanmaras",
+    });
+    await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+    await page.setViewportSize({ width: 320, height: 700 });
+
+    await page.route("**/_next/static/chunks/*.js*", async (route) => {
+        const res = await route.fetch();
+        const body = await res.text();
+        if (body.includes("36.99") && body.includes("35.33")) {
+            await route.abort("failed");
+            return;
+        }
+        await route.fulfill({ response: res, body });
+    });
+
+    await page.goto("/tr/");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
+    await page.evaluate(() => document.fonts.ready);
+
+    const nonHubPlant = plants.find(
+        (p) =>
+            ![
+                "Konya",
+                "Şanlıurfa",
+                "Kayseri",
+                "Antalya",
+                "İzmir",
+                "Ankara",
+                "İstanbul",
+                "Van",
+            ].includes(p.province),
+    )!;
+    const finder = page.getByRole("combobox").first();
+    await finder.fill(nonHubPlant.eic);
+    await page.getByRole("option").first().click();
+
+    const strip = page.locator("[data-solar-strip]");
+    const retryBtn = strip.locator("[data-retry-place]");
+    await expect(retryBtn).toBeVisible();
+    // Repeated failure keeps the retry control visible.
+    await retryBtn.click();
+    await expect(retryBtn).toBeVisible();
+
+    const checkNoOverlap = async (label: string) => {
+        const layout = await strip.evaluate((root) => {
+            const mount = root
+                .querySelector("[data-solar-mount]")!
+                .getBoundingClientRect();
+            const axis = root
+                .querySelector("input[type='range']")!
+                .parentElement!.getBoundingClientRect();
+            const controls = [
+                ...root.querySelectorAll<HTMLElement>(
+                    "[data-place], [data-retry-place], [data-live]",
+                ),
+            ].map((el) => el.getBoundingClientRect());
+            const overlaps = (a: DOMRect, b: DOMRect) =>
+                a.left < b.right - 0.5 &&
+                a.right > b.left + 0.5 &&
+                a.top < b.bottom - 0.5 &&
+                a.bottom > b.top + 0.5;
+            return {
+                scrollWidth: document.documentElement.scrollWidth,
+                mountOverlap: controls.some((r) => overlaps(r, mount)),
+                axisOverlap: controls.some((r) => overlaps(r, axis)),
+            };
+        });
+        expect(layout.scrollWidth, `${label} overflow`).toBe(320);
+        expect(layout.mountOverlap, `${label} mount overlap`).toBe(false);
+        expect(layout.axisOverlap, `${label} axis overlap`).toBe(false);
+    };
+
+    await checkNoOverlap("320px retry preview");
+    await strip.locator("[data-live]").click();
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-polarity",
+        "dark",
+    );
+    await checkNoOverlap("320px retry live night");
 });
