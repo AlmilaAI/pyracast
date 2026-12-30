@@ -4,8 +4,8 @@ description: "1 Ocak 2027'de GES'ler için değişenler: gün öncesinde 7.500, 
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-30"
-checked: "2026-12-30"
+updated: "2026-12-31"
+checked: "2026-12-31"
 sources:
   - fines2027Notice
   - transparencyRegulation
@@ -28,6 +28,8 @@ sources:
   - sktt2027Decision
   - unlicensedAfterTenYearsDecree
   - unlicensed2026SaleDecision
+  - unlicensed2027SaleDecision
+  - unlicensedFees2027Decision
   - nettingDecision
   - nettingAmendmentDecember2026
   - meterInspectionAmendment
@@ -77,7 +79,7 @@ next:
 | Grup sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} |
 | Depolamasız lisanslı GES toleransı | {rule:kupst.tolerance.licensed} | {rule:kupst.tolerance.licensed} |
 | {rule:balancing.quarterHour@2028-01-01} uzlaştırma | Yok | {from:balancing.quarterHour} tarihine ertelendi |
-| 10 yılı dolan lisanssız, ayrı sayaç noktası | Fazlanın tamamı satılır | Limit belli değil |
+| 10 yılı dolan lisanssız, ayrı sayaç noktası | Fazlanın tamamı satılır | 2027 boyunca fazlanın tamamı satılır |
 
 ## Arızayı {rule:dbp.reportWindow@2027-01-01} içinde açıklayın {% #ariza-bildirimi %}
 
@@ -111,7 +113,7 @@ Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasa
 
 Bu saatlerde plandan sapma toleransı aşarsa KÜPST de PTF ile SMF'nin yükseğinden hesaplanır.
 
-{% source doc="priceLimits2027Decision" article="madde 1 (geçici madde 1/5) ve EPİAŞ'ın teklif duyurusu" /%}
+{% source doc="priceLimits2027Decision" article="madde 1–2 (geçici madde 1/5)" /%}
 {% source doc="priceLimitsDecision" article="madde 1 (geçici madde 1/5)" /%}
 {% source doc="consolidatedDuy" article="madde 70/4, 109 ve 110/1–2" /%}
 {% source rule="market.dayAheadOfferClose" /%}
@@ -152,13 +154,25 @@ Tüketim yerinizde 2026 veya 2027 yıllık tüketimi {rule:consumer.eligibleLimi
 
 Konutlarda Son Kaynak Tedarik Tarifesi yıllık sınırı {rule:sktt.residentialLimit@2026-12-31} yerine {rule:sktt.residentialLimit@2027-01-01} oluyor. Çatısında GES olan evler de bu sınıra tabidir. İkili anlaşmanız yoksa sınıra ilk kez ulaştığınız ayı izleyen üçüncü ayın başında yüksek tüketim tarifesine geçersiniz. 2026 tüketiminiz de hesaba katılır. Ticarethane ve sanayide sınır {rule:sktt.otherLimit@2027-01-01} olarak kalıyor.
 
-On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyor. 30 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
+On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa 2027'de de ihtiyaç fazlasının tamamını satabilirsiniz.
+
+2027'nin yıllık işletim bedelini iki ayrı yere, temmuz ve aralık aylarının son iş gününe kadar ödersiniz. Yalnız santralin işletmede olduğu aylar sayılır.
+
+| Kurulu güç (üst sınır dâhil) | Şebeke işletmecisine | Görevli tedarik şirketine |
+| --- | ---: | ---: |
+| 50 kW'a kadar | 0 TL | 0 TL |
+| 50–250 kW | 12.039 TL | 8.610 TL |
+| 250 kW–5 MW | 24.077 TL | 17.220 TL |
+| 5 MW üzeri | 48.151 TL | 34.438 TL |
 
 {% source rule="kupst.tolerance.unlicensedTransmission" /%}
 {% source rule="consumer.eligibleLimit" /%}
 {% source rule="sktt.residentialLimit" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1 (b)" /%}
 {% source doc="unlicensed2026SaleDecision" article="karar metni" /%}
+{% source doc="unlicensed2027SaleDecision" article="karar metni" /%}
+{% source doc="unlicensedFees2027Decision" article="15217-6 ve 15217-7 sayılı kararlar" /%}
+{% source doc="unlicensedRegulation" article="madde 36/2" /%}
 {% source doc="nettingDecision" article="madde 5, 6/3 (a) ve 7" /%}
 {% source doc="nettingAmendmentDecember2026" article="madde 2–3" /%}
 
@@ -215,10 +229,10 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 - Toplayıcıdaki santral: arızayı kimin, kime, kaç dakikada haber vereceğini yazılı belirleyin.
 - DSG üyesi: aşan kısmın size nasıl yansıtıldığını sözleşmenizden kontrol edin.
 - Dağıtıma bağlı, {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.
-- Herkes: 2027 tarifelerini ve lisanssız satış limitini Resmî Gazete'den izleyin.
+- Dağıtıma bağlı santral: 2027 dağıtım tarifesini Resmî Gazete'den izleyin.
 
 ---
 
-2027 uygulaması için son kontrol tarihi: 30 Aralık 2026. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
+2027 uygulaması için son kontrol tarihi: 31 Aralık 2026. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
 
 [Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)

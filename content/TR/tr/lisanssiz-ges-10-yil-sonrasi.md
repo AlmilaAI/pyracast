@@ -6,11 +6,12 @@ description: "10 yıllık YEKDEM bitince lisanssız GES ne kazanır? LÜ-2 eksi 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-29"
-checked: "2026-12-29"
+updated: "2026-12-31"
+checked: "2026-12-31"
 sources:
   - unlicensedAfterTenYearsDecree
   - unlicensed2026SaleDecision
+  - unlicensed2027SaleDecision
   - unlicensedAfterTenYearsDistributionDecision
   - tariffsApril2026Decision
   - yekdemDecree7189
@@ -122,13 +123,14 @@ Tabloda dağıtıma bağlı bir santralin 1 MWh satışını vergiler hariç hes
 
 Üretimle tüketimi aynı noktada ölçüyorsanız mahsuplaşmadan kalan fazlanın tamamını satabilirsiniz. Ölçüm noktaları farklıysa satış sınırını EPDK belirler. Sınırı aşan kısım için ödeme alamazsınız.
 
-EPDK 2026'da fazlanın tamamını satmanıza izin verdi. 2027 kararı henüz çıkmadı. Tüketiminiz sıfırsa, depodan şebekeye elektrik verirseniz veya acil yük atma talimatına uymazsanız ödeme kesilebilir.
+EPDK 2026'da olduğu gibi 2027'de de fazlanın tamamını satmanıza izin verdi. Tüketiminiz sıfırsa, depodan şebekeye elektrik verirseniz veya acil yük atma talimatına uymazsanız ödeme kesilebilir.
 
 {% source rule="unlicensed.afterTenYearsYekShare" /%}
 {% source rule="unlicensed.distributionExportLu2" /%}
 {% source doc="epiasYekdemDecember2026" article="Aralık 2026 fiyat tablosu" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1–3" /%}
 {% source doc="unlicensed2026SaleDecision" article="14671 sayılı karar" /%}
+{% source doc="unlicensed2027SaleDecision" article="15199 sayılı karar" /%}
 {% source doc="unlicensedAfterTenYearsDistributionDecision" article="14681 sayılı karar" /%}
 {% source doc="unlicensedRegulation" article="madde 24/1, 28/9, ek madde 3/2 ve ek madde 4" /%}
 
@@ -236,10 +238,9 @@ Karar vermeden önce EPDK'nın açıklayacağı bedelle hesabı yeniden yapın.
 
 ## 2027 başında hangi rakamlara bakmalı? {% #2027-takibi %}
 
-29 Aralık 2026'da Resmî Gazete'yi ve EPİAŞ'ın duyurularını kontrol ettik. 2027 için beklediğimiz dört belge henüz yayımlanmamıştı.
+31 Aralık 2026 tarihli Resmî Gazete'yi ve EPİAŞ'ın duyurularını kontrol ettik. 2027 için beklediğimiz üç belge henüz yayımlanmamıştı.
 
 - **Ulusal dağıtım tarifesi.** Yeni tarifede LÜ-2 ile Tek Terimli Üretici bedelini karşılaştırın. Mevcut tarifede LÜ-2 {rule:unlicensed.distributionExportLu2}, Tek Terimli Üretici bedeli ise {rule:licensed.distributionExportSingleTerm}. OSB ve endüstri bölgeleri için 15143 sayılı kararlar ayrıca yayımlandı.
-- **Satış sınırı.** Üretim ve tüketim için ölçüm noktalarınız farklıysa 2027 kararına bakın. 14671 sayılı karar yalnızca 2026'yı kapsıyor. EPDK sınır koyarsa aşan kısım için ödeme alamazsınız.
 - **Lisans başvurusu.** EPDK'nın 7599 sayılı Kanun uyarınca vereceği kararda MW başına bedeli ve güç birimini kontrol edin. Lisans süresine ve başvuru tarihlerine de bakın.
 - **Ocak 2027 YEKDEM fiyatı.** Yeni tablo çıkınca 11415 sayılı Karar'a göre satış tavanınızı yeniden hesaplayın.
 
@@ -247,7 +248,6 @@ Karar vermeden önce EPDK'nın açıklayacağı bedelle hesabı yeniden yapın.
 
 Dağıtıma bağlı lisanssız santralinizin işletmedeki elektriksel kurulu gücü **{rule:unlicensed.scadaThreshold} ve üzeri** mi? Acil durumlarda uzaktan açma ve kapama için SCADA entegrasyonunu {before:unlicensed.scadaPenaltyStart} gününe kadar tamamlayın.
 
-{% source doc="unlicensed2026SaleDecision" article="14671 sayılı karar" /%}
 {% source doc="tariffsApril2026Decision" article="14461 sayılı karar, s. 46–47" /%}
 {% source doc="regionalDistribution2027" article="15143 sayılı kararlar" /%}
 {% source doc="law7599" article="madde 8" /%}
@@ -255,6 +255,6 @@ Dağıtıma bağlı lisanssız santralinizin işletmedeki elektriksel kurulu gü
 
 ---
 
-Rehberi en son 29 Aralık 2026'da kontrol ettik. Dağıtıma bağlı tesislerin hesabında 4 Nisan 2026 tarihli ulusal tarifeyi kullandık. Güneş YEKDEM fiyatını EPİAŞ'ın Aralık 2026 tablosundan aldık. Vergileri hesaba katmadık. Resmî yükümlülükleriniz ve olası uyuşmazlıklarda mevzuatın yürürlükteki metnine bakın.
+Rehberi en son 31 Aralık 2026'da kontrol ettik. Dağıtıma bağlı tesislerin hesabında 4 Nisan 2026 tarihli ulusal tarifeyi kullandık. Güneş YEKDEM fiyatını EPİAŞ'ın Aralık 2026 tablosundan aldık. Vergileri hesaba katmadık. Resmî yükümlülükleriniz ve olası uyuşmazlıklarda mevzuatın yürürlükteki metnine bakın.
 
 [Pyracast, santralinizin saatlik üretim tahminini gün öncesi teklifinizi vermeden önce sizinle paylaşır.](/tr/)
