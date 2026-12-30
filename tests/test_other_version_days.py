@@ -30,7 +30,7 @@ def stored(
     day: date,
     version: str,
     *,
-    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
+    origin: MethodIssueOrigin = MethodIssueOrigin.RETROSPECTIVE,
     days_ahead: int = 1,
     reserve: bool = False,
 ) -> MethodIssue:
@@ -48,44 +48,35 @@ def stored(
     )
 
 
-@pytest.mark.parametrize("origin", [MethodIssueOrigin.LIVE, MethodIssueOrigin.RETROSPECTIVE])
-def test_a_past_day_of_another_version_is_left(
-    facts: PlantMethodFacts, origin: MethodIssueOrigin
-) -> None:
-    stored(facts, DAY, "open-blend-v6", origin=origin)
-    stored(facts, TODAY - STEP, "open-blend-v6", origin=origin)
+def test_a_past_day_calculated_by_another_version_is_left(facts: PlantMethodFacts) -> None:
+    stored(facts, DAY, "open-blend-v6")
+    stored(facts, TODAY - STEP, "open-blend-v6")
     assert other_version_days([facts.plant_id]) == {facts.plant_id: {DAY, TODAY - STEP}}
 
 
+def test_a_day_issued_live_is_not_left(facts: PlantMethodFacts) -> None:
+    stored(facts, DAY, "open-blend-v6", origin=MethodIssueOrigin.LIVE)
+    stored(facts, DAY - STEP, VERSION, origin=MethodIssueOrigin.LIVE, reserve=True)
+    assert other_version_days([facts.plant_id]) == {facts.plant_id: frozenset()}
+
+
 def test_a_leftover_beside_the_present_version_is_left(facts: PlantMethodFacts) -> None:
-    stored(facts, DAY, VERSION)
+    stored(facts, DAY, VERSION, origin=MethodIssueOrigin.LIVE)
     stored(facts, DAY, "open-blend-v6", days_ahead=2)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: {DAY}}
 
 
 def test_today_and_later_days_do_not_count(facts: PlantMethodFacts) -> None:
-    stored(facts, TODAY, "open-blend-v6")
-    stored(facts, TODAY + STEP, "open-blend-v6")
+    for day in (TODAY, TODAY + STEP):
+        stored(facts, day, "open-blend-v6", origin=MethodIssueOrigin.SHADOW)
     stored(facts, DAY - STEP, VERSION)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: frozenset()}
 
 
 def test_a_row_that_nobody_is_shown_is_left_too(facts: PlantMethodFacts) -> None:
     stored(facts, DAY, "open-blend-v6", origin=MethodIssueOrigin.SHADOW)
-    stored(facts, DAY - STEP, VERSION, origin=MethodIssueOrigin.SHADOW, reserve=True)
+    stored(facts, DAY - STEP, VERSION, origin=MethodIssueOrigin.SHADOW)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: {DAY}}
-
-
-def test_a_reserve_counts_until_a_full_forecast_holds_its_day(facts: PlantMethodFacts) -> None:
-    alone, early, live, calculated = (DAY - offset * STEP for offset in range(4))
-    for day in (alone, early):
-        stored(facts, day, VERSION, reserve=True)
-    stored(facts, early, VERSION, days_ahead=2)
-    for day in (live, calculated):
-        stored(facts, day, VERSION, days_ahead=2, reserve=True)
-    stored(facts, live, VERSION)
-    stored(facts, calculated, VERSION, origin=MethodIssueOrigin.RETROSPECTIVE)
-    assert other_version_days([facts.plant_id]) == {facts.plant_id: {alone, early}}
 
 
 def test_only_the_plants_asked_for_are_read(facts: PlantMethodFacts) -> None:

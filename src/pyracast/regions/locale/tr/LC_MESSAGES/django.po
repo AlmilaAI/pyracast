@@ -3833,6 +3833,9 @@ msgstr "Bugün gidecek müşteri e-postası yok."
 msgid "No data"
 msgstr "Veri yok"
 
+msgid "No day is left to renew."
+msgstr "Yenilenecek gün kalmadı."
+
 msgid "No day is waiting to be tried again."
 msgstr "Yeniden denenecek gün yok."
 
@@ -3855,9 +3858,6 @@ msgstr ""
 
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
-
-msgid "No forecast of an earlier method is left."
-msgstr "Eski yöntemden tahmin kalmadı."
 
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
@@ -3952,8 +3952,8 @@ msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 msgid "No plant can be compared yet."
 msgstr "Henüz karşılaştırılabilecek santral yok."
 
-msgid "No plant has a forecast of an earlier method."
-msgstr "Hiçbir santralde eski yöntemden tahmin yok."
+msgid "No plant has a day to renew."
+msgstr "Yenilenecek günü olan santral yok."
 
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."

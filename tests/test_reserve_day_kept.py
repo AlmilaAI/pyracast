@@ -1,4 +1,4 @@
-"""A morning on which version 7 failed, until its day is renewed, by the real versions."""
+"""A morning on which version 7 failed, and its day once it is over, by the real versions."""
 
 from collections.abc import Callable
 from dataclasses import replace
@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from pyracast.method_forecasts import calculation
@@ -58,67 +59,62 @@ def reserve_morning(
         reserve = MethodIssue.objects.get(target_date=TOMORROW)
         assert (reserve.version, reserve.status) == (OPEN_BLEND_V6, "issued")
         assert reserve.diagnostics[RESERVE_FOR] == PRESENT_VERSION
-        assert other_version_days([plant.pk]) == {plant.pk: {TOMORROW}}
-        return plant
+        assert other_version_days([plant.pk]) == {plant.pk: frozenset()}
+        return Plant.objects.select_related("region", "current_configuration").get(pk=plant.pk)
 
     return morning
 
 
-def _renewed(request: RetrospectiveRequest) -> MethodIssue:
+def _pressed(plant: Plant) -> tuple[str, str]:
+    now = timezone.now()
+    selection = read_selection(plant, now)
+    assert selection is not None
+    assert selection.period is not None
+    request = start_retrospective(
+        User.objects.get(is_superuser=True),
+        plant.region_id,
+        TOMORROW,
+        TOMORROW,
+        selection.period.times,
+        expected_facts=selection.facts.pk,
+        expected_capacity=selection.capacity.pk,
+        now=now,
+    )
     unit = request.units.get()
-    assert unit.target_date == TOMORROW
     RETROSPECTIVE_UNIT.deliver(unit.pk)
     unit.refresh_from_db()
-    assert (unit.outcome, unit.reason) == ("replaced", "")
-    row = MethodIssue.objects.get(target_date=TOMORROW)
-    assert (row.version, row.origin, row.status) == (PRESENT_VERSION, "retrospective", "issued")
-    assert row.inputs["calculation"]["corrected"]
-    assert RESERVE_FOR not in row.diagnostics
-    assert other_version_days([request.plant_id]) == {request.plant_id: frozenset()}
-    return row
+    return unit.outcome, unit.reason
 
 
-def test_the_day_of_a_failed_morning_is_put_right_alone_when_it_is_over(
+def test_the_day_of_a_failed_morning_keeps_the_forecast_that_stood_in(
     reserve_morning: Callable[[int], Plant],
 ) -> None:
     plant = reserve_morning(SHORT_RECORD)
     reserve = MethodIssue.objects.get(target_date=TOMORROW)
     after = MethodIssue.objects.get(target_date=AFTER)
-    since = reserve.issued_at
-    sent_mail(plant.region, since, TODAY, tomorrow=reserve)
-    sent_mail(plant.region, since, TOMORROW, today=reserve, tomorrow=after)
-
-    reconcile(timezone.now())
-
-    renewed = _renewed(RetrospectiveRequest.objects.get(plant=plant, origin="automatic"))
-    assert renewed.steps != reserve.steps
-    mails: Any = NotificationDelivery.objects.order_by("scheduled_for").values_list(
-        "status", "method_issue", "today_issue"
+    sent_mail(plant.region, reserve.issued_at, TODAY, tomorrow=reserve)
+    sent_mail(plant.region, reserve.issued_at, TOMORROW, today=reserve, tomorrow=after)
+    tables: tuple[QuerySet[Any], ...] = (
+        MethodIssue.objects.all(),
+        NotificationDelivery.objects.all(),
     )
-    assert list(mails) == [("sent", None, None), ("sent", after.pk, None)]
+    before = [list(rows.order_by("pk").values()) for rows in tables]
+
     reconcile(timezone.now())
-    assert RetrospectiveRequest.objects.count() == 1
+    assert not RetrospectiveRequest.objects.exists()
+    selection = read_selection(plant, timezone.now())
+    assert selection is not None
+    assert selection.period is None
+    assert [list(rows.order_by("pk").values()) for rows in tables] == before
 
 
-def test_a_press_renews_a_day_of_a_long_record_by_the_present_version(
+def test_a_day_of_a_long_record_without_a_forecast_is_calculated_by_the_present_version(
     reserve_morning: Callable[[int], Plant],
 ) -> None:
-    plant = Plant.objects.select_related("region", "current_configuration").get(
-        pk=reserve_morning(LONG_RECORD).pk
-    )
-    now = timezone.now()
-    selection = read_selection(plant, now)
-    assert selection is not None
-    assert selection.period is not None
-    _renewed(
-        start_retrospective(
-            User.objects.get(is_superuser=True),
-            plant.region_id,
-            TOMORROW,
-            TOMORROW,
-            selection.period.times,
-            expected_facts=selection.facts.pk,
-            expected_capacity=selection.capacity.pk,
-            now=now,
-        )
-    )
+    plant = reserve_morning(LONG_RECORD)
+    MethodIssue.objects.filter(target_date=TOMORROW).delete()
+    assert _pressed(plant) == ("computed", "")
+    row = MethodIssue.objects.get(target_date=TOMORROW)
+    assert (row.version, row.origin, row.status) == (PRESENT_VERSION, "retrospective", "issued")
+    assert row.inputs["calculation"]["corrected"]
+    assert RESERVE_FOR not in row.diagnostics

@@ -1192,6 +1192,11 @@ class MethodIssueQuerySet[M: MethodIssue = MethodIssue, Row = M](models.QuerySet
     def customer_visible(self) -> Self:
         return self.filter(origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.RETROSPECTIVE))
 
+    def replaceable(self) -> Self:
+        """What a later calculation of a day may take away. What was issued live cannot be made
+        again and stays."""
+        return self.exclude(origin=MethodIssueOrigin.LIVE)
+
 
 # In the diagnostics of an issue: the versions that failed for its day before the one that made it.
 FAILED_VERSIONS = "failed_versions"

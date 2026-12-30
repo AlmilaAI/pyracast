@@ -46,7 +46,6 @@ from pyracast.plants.present_version import (
     holding,
     of_a_later_version,
     of_another_version,
-    reserve,
 )
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
@@ -157,7 +156,8 @@ def too_early(
 
 def _first_day_to_renew(plant: Plant, today: date) -> date:
     first: date | None = (
-        MethodIssue.objects.filter(of_another_version() | reserve(), plant=plant)
+        MethodIssue.objects.replaceable()
+        .filter(of_another_version(), plant=plant)
         .order_by("target_date")
         .values_list("target_date", flat=True)
         .first()
@@ -693,20 +693,22 @@ def days_left_empty(selection: Selection, days: Collection[date]) -> dict[date, 
 
 
 def _days_to_renew(plant: Plant, days: list[SlotAssessment]) -> list[SlotAssessment]:
-    """A reserve goes as soon as its day is over. Days before the first of the present version, and
-    those of a version that was turned back from, wait for a platform administrator."""
+    """Days before the first of the present version, and those of a version that was turned back
+    from, wait for a platform administrator."""
     first = first_live_issue_day(plant)
+    if first is None:
+        return []
     of_later = set(
-        MethodIssue.objects.filter(of_a_later_version(), plant=plant).values_list(
-            "target_date", flat=True
-        )
+        MethodIssue.objects.replaceable()
+        .filter(of_a_later_version(), plant=plant)
+        .values_list("target_date", flat=True)
     )
     return [
         item
         for item in days
         if (item.state == SlotState.OTHER_VERSION or item.stands)
         and item.slot.target_date not in of_later
-        and (item.reserve or (first is not None and item.slot.target_date >= first))
+        and item.slot.target_date >= first
     ]
 
 

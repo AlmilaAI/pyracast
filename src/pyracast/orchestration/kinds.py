@@ -40,7 +40,6 @@ from pyracast.method_forecasts.slots import open_method_slots
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.method_forecasts.weather_requests import centre_run_meter
-from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.plants.models import (
@@ -176,7 +175,7 @@ KEPT_PAST = JobKind("prepare_forecast_past", BACKGROUND_QUEUE, deliver_past, pri
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit",
     BACKGROUND_QUEUE,
-    partial(deliver_retrospective_unit, forget_mails=forget_forecasts),
+    deliver_retrospective_unit,
     priority=80,
 )
 PRODUCTION_IMPORT = JobKind(
