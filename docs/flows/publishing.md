@@ -36,7 +36,9 @@ corrections append decisions and never overwrite history.
    `content/rules/TR/rules.json`, `content/withdrawn.json` or `indexnow-key.txt` (authoring
    reference: `content/README.md`), and never commit the compiled bundle.
 2. `.github/workflows/content.yml` checks out the validator commit deployed in production,
-   rejects edits outside `content/`, and passes the compiled bundle to `publish`.
+   rejects edits outside `content/`, and passes the compiled bundle to `publish`. The branch runs
+   its own copy of this file: after a change on `main` is deployed, bring that exact version over
+   in a pull request against `content`; the check accepts no other version.
 3. `scripts/publish_content.py` publishes `content-<run_number>` and updates `manifest.json`
    on the `content-live` release.
 4. `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync` on the host,
