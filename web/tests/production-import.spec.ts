@@ -44,6 +44,9 @@ for (const language of ["en", "tr"] as const) {
                 review: {
                     questions:
                         version === 1 ? ["column", "timestamp_edge"] : [],
+                    ...(version > 1
+                        ? { column: "Generation", timestamp_edge: "start" }
+                        : {}),
                     column_options: ["Generation", "Temperature"].map(
                         (column) => ({
                             column,
@@ -235,8 +238,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 review.getByText(
                     tr
-                        ? "Üretim saatleri yerel gün ışığından 45 dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin."
-                        : "Production times are shifted by 45 minutes from local daylight. Check the times before confirming.",
+                        ? "Üretim saatleri yerel gün ışığından +45 dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin."
+                        : "Production times are shifted by +45 minutes from local daylight. Check the times before confirming.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -247,7 +250,12 @@ for (const language of ["en", "tr"] as const) {
                         : "Daylight hours fit the other time choice better. Check your selection before confirming.",
                     { exact: true },
                 ),
-            ).toBeVisible();
+            ).toHaveCount(0);
+            await expect(
+                review.getByTestId("timestamp-edge-readings"),
+            ).toContainText(
+                tr ? "Gün ışığına daha yakın" : "Closer to daylight",
+            );
             await expect(
                 review.getByText("Europe/Istanbul", { exact: true }),
             ).toHaveCount(0);
@@ -1365,4 +1373,496 @@ test("refused rows download recovers from errors and works when browser storage 
     expect((await download).suggestedFilename()).toMatch(
         /^pyracast-.+-refused-rows\.xlsx$/,
     );
+});
+
+for (const lang of ["tr", "en"] as const) {
+    test(`chartless mismatch shows side-by-side readings, one-tap recalculates with remaining offset, blocks double-tap/stale confirm, and keeps counts unbroken (${lang})`, async ({
+        page,
+    }) => {
+        const tr = lang === "tr";
+        await signIn(page, { language: lang });
+        await serveProduction(page, [{ can_edit: true }]);
+
+        let version = 2;
+        let status: "review" | "analysing" | "queued" | "refused" = "review";
+        let edge: "start" | "end" = "start";
+        let offsetMinutes: number | undefined = 45;
+        let offsetPeriods:
+            { first_day: string; last_day: string }[] | undefined = undefined;
+        let warnings: string[] = [
+            "sun_offset_warning",
+            "timestamp_edge_sun_mismatch",
+        ];
+        let refusalCode: string | undefined = undefined;
+        const postedAnswers: Record<string, unknown>[] = [];
+        const postedConfirms: Record<string, unknown>[] = [];
+        let staleNext = false;
+        let answerGate: Promise<void> | null = null;
+        let releaseAnswers: () => void = () => {};
+
+        const buildJob = () => ({
+            id: 41,
+            status,
+            file_name: "meter.xlsx",
+            file_unit: "kW",
+            interval_minutes: 15,
+            measurement_basis: "net_export",
+            timezone: "Europe/Istanbul",
+            display_units: unlicensed800KwUnits,
+            review_version: version,
+            has_refused_rows: false,
+            progress: { days_done: 0, days_total: 365, written: 0 },
+            review: {
+                questions: [],
+                column: "Generation",
+                timestamp_edge: edge,
+                column_options: [
+                    {
+                        column: "Generation",
+                        fits_capacity: true,
+                        unit_choices: ["kW", "kWh"],
+                        inferred_unit: "kW",
+                        example_producing_row: {
+                            raw: "12:00",
+                            start: "12:00–12:15",
+                            end: "11:45–12:00",
+                            value: "400",
+                        },
+                    },
+                ],
+                period: {
+                    first_day: "2026-01-01",
+                    last_day: "2026-12-31",
+                    days: 365,
+                },
+                writable: edge === "start" ? 1234 : 1240,
+                unchanged: 0,
+                displaced_typed: 0,
+                displaced_imported: 0,
+                displaced_earlier_entered: 0,
+                displaced_meter: 0,
+                ...(offsetMinutes !== undefined
+                    ? { offset_minutes: offsetMinutes }
+                    : {}),
+                ...(offsetPeriods ? { offset_periods: offsetPeriods } : {}),
+                ...(refusalCode ? { refusal_code: refusalCode } : {}),
+                findings: {
+                    above_capacity: {
+                        count: 12,
+                        days: 5,
+                        first_days: ["2026-05-04", "2026-05-07", "2026-05-09"],
+                    },
+                },
+                samples: [
+                    {
+                        raw: "400",
+                        energy_mwh: 0.1,
+                        start: edge === "start" ? "12:00" : "11:45",
+                        end: edge === "start" ? "12:15" : "12:00",
+                    },
+                ],
+                warnings,
+            },
+        });
+
+        await page.route("**/production/imports/**", async (route) => {
+            const url = route.request().url();
+            if (url.endsWith("/answers/")) {
+                const body = route.request().postDataJSON() as Record<
+                    string,
+                    unknown
+                >;
+                postedAnswers.push(body);
+                if (staleNext) {
+                    staleNext = false;
+                    return route.fulfill({
+                        status: 409,
+                        json: {
+                            code: "production_import_stale_review",
+                            message: "Stale review",
+                        },
+                    });
+                }
+                if (answerGate) {
+                    const pending = answerGate;
+                    answerGate = null;
+                    await pending;
+                }
+                edge = body.timestamp_edge as "start" | "end";
+                version += 1;
+                status = "analysing";
+                return route.fulfill({ json: buildJob() });
+            }
+            if (url.endsWith("/confirm/")) {
+                const body = route.request().postDataJSON() as Record<
+                    string,
+                    unknown
+                >;
+                postedConfirms.push(body);
+                status = "queued";
+                return route.fulfill({ json: buildJob() });
+            }
+            if (status === "analysing") {
+                status = "review";
+                offsetMinutes = 30;
+                warnings = [];
+            }
+            return route.fulfill({
+                json: {
+                    active: status === "refused" ? null : buildJob(),
+                    latest: status === "refused" ? buildJob() : null,
+                },
+            });
+        });
+
+        for (const width of [320, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            await openPlant(page, tr ? "Üretim" : "Production");
+            const counts = page.locator(".import-counts dd");
+            await expect(counts.first()).toBeVisible();
+            const lineCounts = await counts.evaluateAll((nodes) =>
+                nodes.map((node) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return {
+                        text: node.textContent?.trim(),
+                        rects: range.getClientRects().length,
+                    };
+                }),
+            );
+            expect(lineCounts.length).toBeGreaterThanOrEqual(2);
+            for (const entry of lineCounts) {
+                expect(entry.rects).toBe(1);
+            }
+            const overflow = await page.evaluate(
+                () => document.documentElement.scrollWidth - window.innerWidth,
+            );
+            expect(overflow).toBeLessThanOrEqual(0);
+        }
+
+        // Chartless review still shows two readings with raw stamp, value + unit, selected & better alternative.
+        await expect(page.getByTestId("sunrise-test")).toHaveCount(0);
+        const readings = page.getByTestId("timestamp-edge-readings");
+        await expect(readings).toBeVisible();
+        await expect(readings).toContainText("12:00");
+        await expect(readings).toContainText("400 kW");
+        await expect(readings).toContainText("12:00–12:15");
+        await expect(readings).toContainText("11:45–12:00");
+        const startBtn = readings.getByRole("button", { name: /12:00–12:15/ });
+        const endBtn = readings.getByRole("button", { name: /11:45–12:00/ });
+        await expect(startBtn).toHaveAttribute("aria-pressed", "true");
+        await expect(startBtn).toContainText(tr ? "Seçili" : "Selected");
+        await expect(endBtn).toContainText(
+            tr ? "Gün ışığına daha yakın" : "Closer to daylight",
+        );
+
+        // Single offset/warning block above the choices (no duplicate mismatch banner or repeated offset line).
+        await expect(page.getByTestId("import-daylight-offset")).toHaveCount(1);
+        await expect(page.getByTestId("import-daylight-offset")).toContainText(
+            "+45",
+        );
+        await expect(
+            page.locator("#production-import .import-review > .notice"),
+        ).toHaveCount(1);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin."
+                    : "Daylight hours fit the other time choice better. Check your selection before confirming.",
+                { exact: true },
+            ),
+        ).toHaveCount(0);
+        await expect(
+            page.locator("#production-import .import-sample").first(),
+        ).toContainText("12:00–12:15");
+
+        // At 390 px in both TR and EN, the two interval choices sit side by side on one row with non-overlapping bounds.
+        const startBox390 = await startBtn.boundingBox();
+        const endBox390 = await endBtn.boundingBox();
+        expect(startBox390).not.toBeNull();
+        expect(endBox390).not.toBeNull();
+        expect(Math.abs(startBox390!.y - endBox390!.y)).toBeLessThanOrEqual(1);
+        expect(startBox390!.x + startBox390!.width).toBeLessThanOrEqual(
+            endBox390!.x,
+        );
+        expect(endBox390!.x + endBox390!.width).toBeLessThanOrEqual(390);
+
+        // At 200% enlarged text, choices still reflow cleanly without overlap or horizontal overflow.
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "200%";
+        });
+        const startBoxZoom = await startBtn.boundingBox();
+        const endBoxZoom = await endBtn.boundingBox();
+        expect(startBoxZoom).not.toBeNull();
+        expect(endBoxZoom).not.toBeNull();
+        const zoomNoOverlap =
+            startBoxZoom!.x + startBoxZoom!.width <= endBoxZoom!.x ||
+            startBoxZoom!.y + startBoxZoom!.height <= endBoxZoom!.y;
+        expect(zoomNoOverlap).toBe(true);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth - window.innerWidth,
+            ),
+        ).toBeLessThanOrEqual(0);
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "";
+        });
+
+        // One tap on the other range posts only timestamp_edge + review_version; double-tap sends only once.
+        answerGate = new Promise<void>((resolve) => {
+            releaseAnswers = resolve;
+        });
+        await endBtn.click();
+        await expect.poll(() => postedAnswers.length).toBe(1);
+        await expect(endBtn).toBeDisabled();
+        await endBtn.click({ force: true });
+        expect(postedAnswers).toEqual([
+            { review_version: 2, timestamp_edge: "end" },
+        ]);
+        releaseAnswers();
+
+        // After server reply: refreshed selection, matching sample interval, unbroken counts, and remaining +30 min offset; no auto-confirm.
+        await expect(
+            page.getByTestId("timestamp-edge-readings").getByRole("button", {
+                name: /11:45–12:00/,
+            }),
+        ).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 });
+        const refreshedSample = page
+            .locator("#production-import .import-sample")
+            .first();
+        await expect(refreshedSample).toContainText("11:45–12:00");
+        await expect(refreshedSample).not.toContainText("12:00–12:15");
+        await expect(page.getByTestId("import-daylight-offset")).toContainText(
+            "+30",
+        );
+        const postSwitchRects = await page
+            .locator(".import-counts dd")
+            .evaluateAll((nodes) =>
+                nodes.map((node) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return range.getClientRects().length;
+                }),
+            );
+        for (const rects of postSwitchRects) expect(rects).toBe(1);
+        expect(postedConfirms).toEqual([]);
+
+        // 409 stale review disables confirm on the old version until a fresh version arrives.
+        staleNext = true;
+        await page
+            .getByTestId("timestamp-edge-readings")
+            .getByRole("button", { name: /12:00–12:15/ })
+            .click();
+        await expect(
+            page.locator("#production-import .notice.error"),
+        ).toBeVisible();
+        const confirmBtn = page.getByRole("button", {
+            name: tr ? "Yüklemeyi onayla" : "Confirm upload",
+            exact: true,
+        });
+        await expect(confirmBtn).toBeDisabled();
+
+        // Fresh version arrives with 0 offset and period qualifier -> confirm re-enables and confirms fresh version.
+        version = 4;
+        offsetMinutes = 0;
+        offsetPeriods = [{ first_day: "2026-05-01", last_day: "2026-05-31" }];
+        await page.reload();
+        await expect(page.getByTestId("import-daylight-offset")).toContainText(
+            "0",
+        );
+        await expect(page.getByTestId("import-daylight-offset")).toContainText(
+            tr ? "Mayıs 2026" : "May 2026",
+        );
+        await expect(confirmBtn).toBeEnabled();
+        await confirmBtn.click();
+        await expect
+            .poll(() => postedConfirms)
+            .toEqual([{ review_version: 4 }]);
+
+        // Terminal sun_offset_exceeded refusal shows refusal message and never enables confirmation.
+        status = "refused";
+        offsetMinutes = 60;
+        offsetPeriods = undefined;
+        refusalCode = "sun_offset_exceeded";
+        await page.reload();
+        await expect(page.locator("#import-status")).toContainText("60");
+        await expect(confirmBtn).toHaveCount(0);
+    });
+}
+
+test("late GET cannot revert fresh review version, network failure locks confirm until verified, and 409 scopes lock to job id", async ({
+    page,
+}) => {
+    await signIn(page, { language: "en" });
+    await serveProduction(page, []);
+
+    const makeReview = (
+        id: number,
+        review_version: number,
+        edge: "start" | "end",
+        offset: number,
+        status = "review",
+    ) => ({
+        id,
+        status,
+        file_name: `meter-${id}.xlsx`,
+        file_unit: "kW",
+        interval_minutes: 15,
+        measurement_basis: "net_export",
+        timezone: "Europe/Istanbul",
+        display_units: unlicensed800KwUnits,
+        review_version,
+        has_refused_rows: false,
+        finished_at: null,
+        stop_reason: "",
+        progress: {},
+        review: {
+            questions: [],
+            column: "Generation",
+            timestamp_edge: edge,
+            column_options: [
+                {
+                    column: "Generation",
+                    fits_capacity: true,
+                    unit_choices: ["kW"],
+                    inferred_unit: "kW",
+                    example_producing_row: {
+                        raw: "12:00",
+                        start: "12:00–12:15",
+                        end: "11:45–12:00",
+                        value: "400",
+                    },
+                },
+            ],
+            period: {
+                first_day: "2026-01-01",
+                last_day: "2026-12-31",
+                days: 365,
+            },
+            writable: 96,
+            unchanged: 0,
+            displaced_typed: 0,
+            displaced_imported: 0,
+            displaced_earlier_entered: 0,
+            displaced_meter: 0,
+            refused: 0,
+            offset_minutes: offset,
+            findings: {},
+            samples: [],
+            warnings: edge === "start" ? ["timestamp_edge_sun_mismatch"] : [],
+        },
+    });
+
+    let active = makeReview(10, 2, "start", 45);
+    let holdNextGet = false;
+    let releaseHeldGet: () => void = () => {};
+    let heldGetStarted = false;
+    let failNextAnswers: "network" | "stale" | null = null;
+    let nextGetJob: ReturnType<typeof makeReview> | null = null;
+    const confirmed: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    await page.route("**/production/imports/**", async (route) => {
+        const url = route.request().url();
+        if (url.endsWith("/answers/")) {
+            if (failNextAnswers === "network") {
+                failNextAnswers = null;
+                return route.abort("failed");
+            }
+            if (failNextAnswers === "stale") {
+                failNextAnswers = null;
+                if (nextGetJob) {
+                    active = nextGetJob;
+                    nextGetJob = null;
+                }
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "production_import_stale_review",
+                        message: "Stale review",
+                    },
+                });
+            }
+            active = makeReview(10, 3, "end", 30);
+            return route.fulfill({ json: active });
+        }
+        if (url.endsWith("/confirm/")) {
+            confirmed.push({
+                url,
+                body: route.request().postDataJSON() as Record<string, unknown>,
+            });
+            active = makeReview(
+                active.id,
+                active.review_version,
+                "end",
+                0,
+                "queued",
+            );
+            return route.fulfill({ json: active });
+        }
+        if (holdNextGet) {
+            holdNextGet = false;
+            const snapshot = active;
+            heldGetStarted = true;
+            await new Promise<void>((resolve) => {
+                releaseHeldGet = resolve;
+            });
+            return route.fulfill({ json: { active: snapshot, latest: null } });
+        }
+        return route.fulfill({ json: { active, latest: null } });
+    });
+
+    await openPlant(page, "Production");
+    const readings = page.getByTestId("timestamp-edge-readings");
+    const endBtn = readings.getByRole("button", { name: /11:45–12:00/ });
+    const startBtn = readings.getByRole("button", { name: /12:00–12:15/ });
+    const confirmBtn = page.getByRole("button", {
+        name: "Confirm upload",
+        exact: true,
+    });
+    await expect(startBtn).toHaveAttribute("aria-pressed", "true");
+
+    // 1. Start a delayed GET carrying version 2 via reconnect refetch, then succeed with answers/ returning version 3, then finish delayed GET.
+    await page.waitForTimeout(2100);
+    holdNextGet = true;
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("offline"));
+        window.dispatchEvent(new Event("online"));
+    });
+    await expect.poll(() => heldGetStarted).toBe(true);
+
+    await endBtn.click();
+    await expect(endBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("import-daylight-offset")).toContainText(
+        "+30",
+    );
+
+    releaseHeldGet();
+    await page.waitForTimeout(150);
+    await expect(endBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("import-daylight-offset")).toContainText(
+        "+30",
+    );
+
+    // 2. Network error on answers/ holds confirmation disabled while post-error reload is in flight.
+    failNextAnswers = "network";
+    holdNextGet = true;
+    heldGetStarted = false;
+    await startBtn.click();
+    await expect.poll(() => heldGetStarted).toBe(true);
+    await expect(confirmBtn).toBeDisabled();
+    releaseHeldGet();
+    await expect(confirmBtn).toBeEnabled();
+
+    // 3. 409 on job 10 version 3 must NOT lock a replacement job 11 that also starts at version 3.
+    failNextAnswers = "stale";
+    nextGetJob = makeReview(11, 3, "end", 0);
+    await startBtn.click();
+    await expect(page.locator("#production-import")).toContainText(
+        "meter-11.xlsx",
+    );
+    await expect(confirmBtn).toBeEnabled();
+    await confirmBtn.click();
+    await expect.poll(() => confirmed.length).toBe(1);
+    expect(confirmed[0]?.url).toContain("/imports/11/confirm/");
+    expect(confirmed[0]?.body).toEqual({ review_version: 3 });
 });

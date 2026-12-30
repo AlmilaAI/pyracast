@@ -921,7 +921,9 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
         await expect(
             page.getByText(
-                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+                tr
+                    ? "Henüz üretim verisi yok. İnceleme sürerken üretim dosyanızı yükleyebilirsiniz."
+                    : "No production data yet. You can upload your production file while the plant is under review.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -2239,7 +2241,9 @@ for (const lang of ["en", "tr"] as const) {
         );
         await expect(
             page.getByText(
-                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+                tr
+                    ? "Henüz üretim verisi yok. İnceleme sürerken üretim dosyanızı yükleyebilirsiniz."
+                    : "No production data yet. You can upload your production file while the plant is under review.",
                 { exact: true },
             ),
         ).toBeVisible();

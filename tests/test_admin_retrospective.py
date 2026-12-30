@@ -28,6 +28,7 @@ from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.method_forecasts.status import retrospective_lines
 from pyracast.plants.models import (
+    MethodIssueOrigin,
     MountingType,
     Plant,
     PlantMethodFacts,
@@ -1084,6 +1085,41 @@ def test_preview_counts_the_work_that_start_records(monkeypatch: pytest.MonkeyPa
     assert request.units.filter(outcome="").count() == 1
     monkeypatch.setattr(time, "time", lambda: sign_in + CONSOLE_PROOF.seconds())
     assert client.get(url, selection).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("language", "alone", "with_work"),
+    [
+        (
+            "en",
+            "1 day stays empty: its live forecast cannot be used.",
+            "To calculate: 1 · {} · about",
+        ),
+        (
+            "tr",
+            "1 gün boş kal\u0131r: canl\u0131 tahmini kullan\u0131lam\u0131yor.",
+            "Hesaplanacak: 1 · {} · yaklaş\u0131k",
+        ),
+    ],
+)
+def test_a_day_whose_live_forecast_failed_is_not_called_saved(
+    monkeypatch: pytest.MonkeyPatch, language: str, alone: str, with_work: str
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    held_issue(facts, origin=MethodIssueOrigin.LIVE, issued_at=SLOT, status="too_few_members")
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_retrospective_preview", args=(system.region.pk,))
+    beside = with_work.format(alone.removesuffix("."))
+    for first, line in ((DAY, alone), (DAY - timedelta(days=1), beside)):
+        answer = client.get(url, body(first, DAY, facts=facts), HTTP_ACCEPT_LANGUAGE=language)
+        assert line in answer.content.decode()
+    started = client.post(page_url(system.region.pk), body(DAY, DAY, facts=facts))
+    request = RetrospectiveRequest.objects.get()
+    assert request.status == "finished"
+    assert request.units.get().reason == "too_few_members"
+    html = client.get(started["Location"]).content.decode()
+    assert "already saved" not in html
+    assert "Too little weather data" in html
 
 
 @pytest.mark.parametrize("case", ["all_saved", "invalid", "trashed"])

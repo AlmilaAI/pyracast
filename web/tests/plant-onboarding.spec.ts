@@ -1,7 +1,17 @@
+import { validIsoCalendarDay } from "@/ui/date-echo";
 import { test, expect } from "./support/test";
-import { mockApi, paged, plant, region } from "./support/workspace";
+import {
+    accountWith,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
 import { errorBody } from "./support/errors";
 import { readsApplied, trackReads } from "./support/session";
+import { serveProduction } from "./support/plant-screens";
 
 const sites = "/api/tenants/1/sites/";
 
@@ -918,5 +928,162 @@ for (const [language, copy] of [
             licence_choice: "licensed",
             seller: "self",
         });
+    });
+}
+
+for (const lang of ["tr", "en"] as const) {
+    test(`native date inputs echo calendar day in words without timezone drift across Field, DayNav, IntervalEditor, export dialogs and outage time (${lang})`, async ({
+        page,
+    }) => {
+        expect(validIsoCalendarDay("2026-11-09")).toBe("2026-11-09");
+        expect(validIsoCalendarDay("2026-11-09T00:15")).toBe("2026-11-09");
+        expect(validIsoCalendarDay("2026-02-30")).toBeNull();
+        expect(validIsoCalendarDay("")).toBeNull();
+        const tr = lang === "tr";
+        await page.clock.setFixedTime(new Date("2026-11-10T07:20:00Z"));
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: lang });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language: lang },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({
+                        id: 1,
+                        name: "Sunfield Energy",
+                        role: "admin",
+                    }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        plant: {
+                            ...plant,
+                            parameters: {
+                                ...plant.parameters,
+                                production_start: "2025-10-01",
+                            },
+                        },
+                    },
+                ]),
+            }),
+        );
+        await serveProduction(page, [
+            { can_edit: true },
+            { can_edit: true },
+            { effective: null, can_edit: true },
+        ]);
+        await page.route("**/api/tenants/1/feed-tokens/", (route) =>
+            route.fulfill({ json: paged([]) }),
+        );
+
+        // 1. Settings Field (uncontrolled defaultValue="2025-10-01"): echoes 1 Ekim 2025 / 1 October 2025, updates on edit, clears cleanly.
+        await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+        const startField = page.getByLabel(
+            tr ? "Üretime başlama tarihi" : "Production start date",
+            { exact: true },
+        );
+        await expect(startField).toBeVisible();
+        const startDescId = await startField.getAttribute("aria-describedby");
+        expect(startDescId).toBeTruthy();
+        await expect(page.locator(`#${startDescId}`)).toHaveText(
+            tr ? "1 Ekim 2025" : "1 October 2025",
+        );
+        await startField.fill("2026-11-09");
+        await expect(page.locator(`#${startDescId}`)).toHaveText(
+            tr ? "9 Kasım 2026" : "9 November 2026",
+        );
+        await startField.fill("");
+        await expect(
+            page.locator(".field-date-echo", {
+                hasText: tr ? "9 Kasım 2026" : "9 November 2026",
+            }),
+        ).toHaveCount(0);
+
+        // 2. Production DayNav + IntervalEditor: echoes 2026-11-09 -> 9 Kasım 2026 / 9 November 2026.
+        await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
+        const dayInput = page.getByLabel(tr ? "Gün" : "Day", { exact: true });
+        await expect(dayInput).toHaveValue("2026-11-09");
+        const dayDescId = await dayInput.getAttribute("aria-describedby");
+        expect(dayDescId).toBeTruthy();
+        await expect(page.locator(`#${dayDescId}`)).toHaveText(
+            tr ? "9 Kasım 2026" : "9 November 2026",
+        );
+        await page.getByRole("button", { name: /09:00–09:30/ }).click();
+        await expect(
+            page.getByLabel(
+                tr
+                    ? "9 Kasım 2026 · 09:00–09:30 · Üretim (MWh)"
+                    : "Actual production for 09:00–09:30 (MWh) · 9 November 2026",
+                { exact: true },
+            ),
+        ).toBeVisible();
+
+        // 3. Plant export dialog custom dates preserve label and echo date.
+        await page
+            .getByRole("button", {
+                name: tr ? "Verileri indir" : "Export data",
+                exact: true,
+            })
+            .click();
+        await page
+            .getByRole("radio", { name: tr ? "Özel tarih" : "Own dates" })
+            .check();
+        const exportStart = page.getByLabel(
+            tr ? "Başlangıç tarihi" : "Start date",
+            { exact: true },
+        );
+        await exportStart.fill("2025-10-01");
+        const exportDesc = await exportStart.getAttribute("aria-describedby");
+        expect(exportDesc).toBeTruthy();
+        await expect(page.locator(`#${exportDesc!.split(" ")[0]}`)).toHaveText(
+            tr ? "1 Ekim 2025" : "1 October 2025",
+        );
+        await page
+            .getByRole("button", { name: tr ? "Kapat" : "Close", exact: true })
+            .click();
+
+        // 4. Portfolio export panel date echoes delivery day.
+        await page.goto("/app/w/1/");
+        await page.locator("[data-portfolio-exports-toggle]").click();
+        const deliveryInput = page.getByLabel(
+            tr ? "Teslimat günü" : "Delivery day",
+            { exact: true },
+        );
+        await deliveryInput.fill("2026-11-09");
+        const deliveryDesc =
+            await deliveryInput.getAttribute("aria-describedby");
+        expect(deliveryDesc).toBeTruthy();
+        await expect(
+            page.locator(`#${deliveryDesc!.split(" ")[0]}`),
+        ).toHaveText(tr ? "9 Kasım 2026" : "9 November 2026");
+
+        // 5. Outage datetime-local field echoes calendar day without timezone conversion.
+        await page.goto("/app/w/1/plants/11/outages/");
+        await page
+            .getByRole("button", {
+                name: tr ? "Kesinti bildir" : "Report outage",
+                exact: true,
+            })
+            .click();
+        const outageStart = page.locator('input[name="starts_at"]');
+        await outageStart.fill("2026-11-09T00:15");
+        const outageDesc = await outageStart.getAttribute("aria-describedby");
+        expect(outageDesc).toBeTruthy();
+        await expect(
+            page.locator(
+                outageDesc!
+                    .split(" ")
+                    .map((id) => `#${id}`)
+                    .join(", "),
+            ),
+        ).toContainText([tr ? "9 Kasım 2026" : "9 November 2026"]);
     });
 }

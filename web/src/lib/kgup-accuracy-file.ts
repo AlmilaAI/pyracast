@@ -1,0 +1,136 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+export type AccuracySums = {
+    plants: number;
+    output_wh: number;
+    model_error_wh: number;
+    plan_error_wh: number;
+    model_error_shares: number;
+    plan_error_shares: number;
+};
+
+type Period<Sums> = {
+    first_day: string;
+    last_day: string;
+    yekdem: Sums;
+    other: Sums;
+};
+
+/** What scripts/kgup_accuracy.py writes. */
+export type AccuracyFile = {
+    calculated_on: string;
+    after_prices: boolean;
+    low_price_stops: boolean;
+    learned_from_settled_output: boolean;
+    recorded_outages: boolean;
+    weather_arrival_proven: boolean;
+    yek_list_year: number;
+    plants_with_public_output: number;
+    total: Period<AccuracySums & { model_closer: number }>;
+    months: (Period<AccuracySums> & { month: string })[];
+};
+
+type Check = (value: unknown) => boolean;
+
+/** Wants a check for every field of the type, so that none is added without one. */
+const has =
+    <T>(fields: Record<keyof T, Check>): Check =>
+    (value) =>
+        typeof value === "object" &&
+        value !== null &&
+        Object.entries<Check>(fields).every(([name, holds]) =>
+            holds((value as Record<string, unknown>)[name]),
+        );
+const flag: Check = (value) => typeof value === "boolean";
+const whole: Check = (value) =>
+    Number.isSafeInteger(value) && Number(value) >= 0;
+const day: Check = (value) =>
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    // A 31 June would pass as 1 July.
+    new Date(Date.parse(value) || 0).toISOString().startsWith(value);
+const month: Check = (value) => day(`${String(value)}-01`);
+
+const sums = {
+    plants: whole,
+    output_wh: whole,
+    model_error_wh: whole,
+    plan_error_wh: whole,
+    model_error_shares: Number.isFinite,
+    plan_error_shares: Number.isFinite,
+};
+const period = { first_day: day, last_day: day };
+const monthly = has<AccuracyFile["months"][number]>({
+    ...period,
+    month,
+    yekdem: has<AccuracySums>(sums),
+    other: has<AccuracySums>(sums),
+});
+type TotalSums = AccuracyFile["total"]["yekdem"];
+const totalSums = has<TotalSums>({ ...sums, model_closer: whole });
+const complete = has<AccuracyFile>({
+    calculated_on: day,
+    after_prices: flag,
+    low_price_stops: flag,
+    learned_from_settled_output: flag,
+    recorded_outages: flag,
+    weather_arrival_proven: flag,
+    yek_list_year: whole,
+    plants_with_public_output: whole,
+    total: has<AccuracyFile["total"]>({
+        ...period,
+        yekdem: totalSums,
+        other: totalSums,
+    }),
+    months: (value) => Array.isArray(value) && value.every(monthly),
+});
+
+// An error as large as the AC power in every hour is a share of one for each plant.
+const plausibleSums = ({ plants, ...sums }: AccuracySums) =>
+    plants >= 5 &&
+    [sums.model_error_shares, sums.plan_error_shares].every(
+        (share) => share > 0 && share <= plants,
+    );
+
+/** What no true file breaks; that its sums agree is up to the script that writes it. */
+function plausible({ calculated_on, total, months }: AccuracyFile): boolean {
+    const ends = months.flatMap((part) => [part.first_day, part.last_day]);
+    const days = [total.first_day, ...ends, total.last_day, calculated_on];
+    return (
+        months.length > 0 &&
+        days.every((day, index) => index === 0 || days[index - 1]! <= day) &&
+        months.every((part) => part.first_day.startsWith(part.month)) &&
+        [total, ...months]
+            .flatMap(({ yekdem, other }) => [yekdem, other])
+            .every(plausibleSums) &&
+        [total.yekdem, total.other].every(
+            (sums) => sums.model_closer <= sums.plants,
+        )
+    );
+}
+
+export function isAccuracyFile(value: unknown): value is AccuracyFile {
+    return complete(value) && plausible(value as AccuracyFile);
+}
+
+function read(): AccuracyFile | null {
+    const file = process.env.PYRACAST_KGUP_ACCURACY;
+    if (!file) return null;
+    try {
+        const content: unknown = JSON.parse(
+            readFileSync(path.resolve(file), "utf8"),
+        );
+        if (isAccuracyFile(content)) return content;
+        throw new Error(`${file} does not hold the accuracy figures`);
+    } catch (error) {
+        console.error(`The KGÜP accuracy page stays closed. ${String(error)}`);
+        return null;
+    }
+}
+
+// Proxy, pages and sitemap are bundled apart; one process reads the file once for all of them.
+const shared = globalThis as { kgupAccuracy?: { file: AccuracyFile | null } };
+
+/** Null while the page is closed. Everything that shows, links or lists the page asks here. */
+export const kgupAccuracyFile = (shared.kgupAccuracy ??= { file: read() }).file;

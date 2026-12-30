@@ -71,6 +71,8 @@ function fragment(
         </section>`;
 }
 
+const emptyDay = "1 day stays empty: its live forecast cannot be used.";
+
 function preview(state: string, text: string) {
     return `<div data-retrospective-selection>
         <p><a href="?first_day=2026-04-04&amp;last_day=2026-11-30" data-retrospective-whole-period>Whole period (4 Apr 2026 – 30 Nov 2026)</a></p>
@@ -131,6 +133,8 @@ async function withCalculationPage(
                 response.end(
                     preview("saved", "All selected results are already saved."),
                 );
+            } else if (day === "2026-11-26") {
+                response.end(preview("empty", emptyDay));
             } else {
                 response.end(
                     preview(
@@ -709,8 +713,12 @@ test("the read-only preview updates the selection size and hides a start with no
         await expect(size).toBeEmpty();
         await expect(start).toBeVisible();
         await expect(start).toBeEnabled();
+        await first.fill("2026-11-26");
+        await expect(size).toHaveText(emptyDay);
+        await expect(start).toBeHidden();
         await first.fill("2026-11-29");
         await expect(size).toContainText("To calculate: 3");
+        await expect(start).toBeVisible();
         await expect(start).toHaveAccessibleDescription(
             "To calculate: 3 · about 2 minutes; live work can extend this.",
         );

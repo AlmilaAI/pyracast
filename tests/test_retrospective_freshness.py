@@ -26,19 +26,18 @@ def _capture_stored_sql(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         self._result_cache = []
 
     monkeypatch.setattr(QuerySet, "_fetch_all", fake_fetch)
-    retrospective_freshness._stored(Plant(pk=7), (Slot(DAY, SLOT), Slot(NEXT_DAY, SLOT)))
+    retrospective_freshness._stored(Plant(pk=7), (Slot(DAY, SLOT), Slot(NEXT_DAY, SLOT)), NOW)
     return compiled
 
 
-def test_stored_query_omits_stages_and_preserves_reserve_and_input_pins(
+def test_stored_query_omits_stages_and_preserves_input_pins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     queries = _capture_stored_sql(monkeypatch)
-    assert len(queries) == 3
+    assert len(queries) == 4
 
-    estimates_sql = queries[1]
+    estimates_sql = queries[2]
     assert '"stages"' not in estimates_sql
-    assert '"diagnostics" ? reserve_for' in estimates_sql
     assert '"inputs" ? meter_known_by' in estimates_sql
     assert '"inputs" ->' in estimates_sql
     assert all('"stages"' not in sql for sql in queries)
@@ -103,8 +102,6 @@ def test_stored_meter_cutoff_distinguishes_missing_key_from_json_null() -> None:
         false_zeros=[],
         measurement_basis="net_export",
         version=present_version.PRESENT_VERSION,
-        reserve=False,
-        calculated=True,
     )
     json_null = retrospective_freshness._Stored(
         pk=2,
@@ -119,8 +116,6 @@ def test_stored_meter_cutoff_distinguishes_missing_key_from_json_null() -> None:
         false_zeros=[],
         measurement_basis="net_export",
         version=present_version.PRESENT_VERSION,
-        reserve=False,
-        calculated=True,
     )
 
     assert missing_key.meter_known_by == NOW
@@ -128,23 +123,16 @@ def test_stored_meter_cutoff_distinguishes_missing_key_from_json_null() -> None:
 
 
 @pytest.mark.parametrize(
-    ("version", "reserve", "calculated", "up_to_date", "expected"),
+    ("version", "up_to_date", "expected"),
     [
-        (present_version.PRESENT_VERSION, False, True, True, SlotState.CURRENT),
-        (present_version.PRESENT_VERSION, False, True, False, SlotState.STALE),
-        ("open-blend-v6", False, True, True, SlotState.OTHER_VERSION),
-        ("open-blend-v6", False, True, False, SlotState.STALE),
-        (present_version.PRESENT_VERSION, True, False, False, SlotState.OTHER_VERSION),
-        (present_version.PRESENT_VERSION, True, True, True, SlotState.OTHER_VERSION),
-        (present_version.PRESENT_VERSION, True, True, False, SlotState.STALE),
+        (present_version.PRESENT_VERSION, True, SlotState.CURRENT),
+        (present_version.PRESENT_VERSION, False, SlotState.STALE),
+        ("open-blend-v6", True, SlotState.OTHER_VERSION),
+        ("open-blend-v6", False, SlotState.STALE),
     ],
 )
-def test_source_state_preserves_version_reserve_and_calculated_distinctions(
-    version: str,
-    reserve: bool,
-    calculated: bool,
-    up_to_date: bool,
-    expected: SlotState,
+def test_an_outdated_estimate_is_stale_whichever_version_made_it(
+    version: str, up_to_date: bool, expected: SlotState
 ) -> None:
     row = retrospective_freshness._Stored(
         pk=1,
@@ -159,7 +147,5 @@ def test_source_state_preserves_version_reserve_and_calculated_distinctions(
         false_zeros=[],
         measurement_basis="net_export",
         version=version,
-        reserve=reserve,
-        calculated=calculated,
     )
     assert _source_state(row, up_to_date=up_to_date) == expected

@@ -656,7 +656,7 @@
   "tests/test_replay_scores.py": 0.046,
   "tests/test_report_identity.py": 0.04,
   "tests/test_reported_stop.py": 9.775,
-  "tests/test_reserve_day_renewed.py": 26.329,
+  "tests/test_reserve_day_kept.py": 26.329,
   "tests/test_restore_hold.py": 24.934,
   "tests/test_restore_hold_lift.py": 7.235,
   "tests/test_retention_sweeps.py": 1.992,
