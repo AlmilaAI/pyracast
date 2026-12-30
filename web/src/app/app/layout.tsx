@@ -5,6 +5,8 @@ import { Suspense, type ReactNode } from "react";
 import { AppRoot } from "@/features/session/app-root";
 import { WorkerRegistration } from "@/lib/worker-registration";
 import { appWindowColour } from "@/styles/tokens";
+// Signed-in views only: public pages do not load these rules.
+import "@/features/forecast/error-cost.css";
 
 const appName = "Pyracast";
 

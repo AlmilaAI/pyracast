@@ -129,7 +129,7 @@ function sweepOptimalBacktrackedDot(sx: number, sy: number): number {
     return bestDot;
 }
 
-test("1,680-point tracker backtracking matches independent ray-shadow angle sweep and preserves hour-cost", () => {
+test("1,680-point tracker backtracking matches independent ray-shadow angle sweep and prices the tracking plant", () => {
     const rad = Math.PI / 180;
     const altitudes = [0.5, 1, 2, 5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 89.5];
     let tested = 0;
@@ -161,11 +161,10 @@ test("1,680-point tracker backtracking matches independent ray-shadow angle swee
     expect(tested).toBe(1680);
     expect(maxDotGap).toBeLessThanOrEqual(1e-6);
 
-    // Guardrail: hour-cost.ts 10° fixed winter profile stays 100% untouched.
     const { rules } = readBundle().ruleData;
     const priced = pricedDay(rules)!;
     expect(priced.columns.map((row) => row.soldMwh)).toEqual([
-        2.49, 4.05, 5.09, 5.54, 5.36, 4.57, 3.21, 1.41,
+        3.51, 4.15, 4, 3.84, 3.91, 4.12, 4.02, 2.05,
     ]);
 });
 

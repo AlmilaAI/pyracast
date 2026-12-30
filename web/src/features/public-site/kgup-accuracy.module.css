@@ -1,0 +1,344 @@
+.page {
+    max-width: 1240px;
+    padding: var(--space-4) var(--space-5) var(--space-12);
+    margin: 0 auto;
+    overflow-wrap: anywhere;
+}
+
+.page > header > p {
+    margin-bottom: var(--space-2);
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.page h1 em {
+    font:
+        italic 450 1em/1 News,
+        serif;
+}
+
+.page.page h2 {
+    font-size: 1.3rem;
+    line-height: 1.3;
+    letter-spacing: -0.025em;
+}
+
+.page h2 > span {
+    display: inline-block;
+}
+
+.page > section {
+    display: grid;
+    gap: var(--space-4);
+    padding-top: var(--space-5);
+    margin-top: var(--space-5);
+    border-top: 1px solid var(--rule);
+}
+
+/* Figures and what they mean share one type size: nothing here sets another. */
+.result {
+    font-size: 1rem;
+    line-height: 1.45;
+}
+
+.result dl {
+    display: grid;
+    gap: var(--space-3) var(--space-10);
+    margin: 0;
+}
+
+.result dt {
+    font-weight: 700;
+}
+
+.result dd {
+    margin: 0;
+}
+
+.page table {
+    min-width: 0;
+    font-size: inherit;
+}
+
+.page caption {
+    padding: var(--space-1) 0;
+    font-size: inherit;
+    font-variant-numeric: normal;
+    text-align: start;
+    color: inherit;
+}
+
+.page :is(th, td) {
+    padding: var(--space-1-5) 0 var(--space-1-5) var(--space-3);
+    border: 0 solid var(--rule);
+    border-top-width: 1px;
+    font-size: inherit;
+    font-weight: 400;
+    text-align: end;
+    vertical-align: bottom;
+    white-space: normal;
+    color: inherit;
+    background: none;
+}
+
+.page td {
+    white-space: nowrap;
+}
+
+.page th,
+.page td {
+    overflow-wrap: normal;
+}
+
+.page :is(tbody th, thead tr:first-child > :first-child) {
+    padding-left: 0;
+    text-align: start;
+}
+
+.totals :is(th, td) {
+    width: 25%;
+}
+
+.totals :is(th, td):first-child {
+    width: 18%;
+}
+
+.totals :is(th, td):last-child {
+    width: 32%;
+}
+
+.page .totals tbody :is(th, td) {
+    vertical-align: top;
+}
+
+.totals :is(th, td) > span {
+    display: block;
+}
+
+.totals th {
+    font-variant-numeric: normal;
+}
+
+.totals thead :is(th, td) {
+    border-top: 0;
+}
+
+.page .action {
+    place-self: start;
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    padding: var(--space-2) var(--space-5);
+    border-radius: 6px;
+    font-weight: 600;
+    color: var(--paper);
+    background: var(--ink);
+}
+
+.monthly fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-6);
+    min-width: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+}
+
+.monthly legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.monthly label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.monthly input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--ink);
+}
+
+.monthly input:focus-visible {
+    outline: 3px solid var(--amber-684);
+    outline-offset: 3px;
+}
+
+.monthly > section {
+    display: grid;
+    gap: var(--space-4) var(--space-10);
+    align-items: start;
+}
+
+.monthly table {
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+
+.monthly thead th {
+    font-weight: 600;
+}
+
+.monthly :is(th, td) {
+    padding-left: var(--space-1-5);
+}
+
+.chart {
+    max-width: 640px;
+    margin: 0;
+}
+
+.chart > svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.chart figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-5);
+    font-size: 0.9rem;
+}
+
+.chart figcaption > :first-child {
+    flex-basis: 100%;
+}
+
+.key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.grid {
+    stroke: var(--rule);
+    stroke-width: 1;
+}
+
+.axis {
+    fill: var(--muted);
+    font-size: 11px;
+}
+
+.modelLine,
+.planLine {
+    fill: none;
+    stroke: var(--teal-753);
+    stroke-width: 2;
+    stroke-linejoin: round;
+}
+
+.planLine {
+    stroke: var(--amber-684);
+    stroke-dasharray: 5 4;
+}
+
+.modelMark {
+    fill: var(--teal-753);
+    stroke: var(--paper);
+    stroke-width: 1.5;
+}
+
+.planMark {
+    fill: var(--paper);
+    stroke: var(--amber-684);
+    stroke-width: 2;
+}
+
+/* Without this the page simply shows all three groups, as it does on paper. */
+@media screen {
+    @supports selector(:has(*)) {
+        .monthly:has(input[value="yekdem"]:checked)
+            > section:not([data-group="yekdem"]),
+        .monthly:has(input[value="other"]:checked)
+            > section:not([data-group="other"]),
+        .monthly:has(input[value="all"]:checked)
+            > section:not([data-group="all"]) {
+            display: none;
+        }
+    }
+}
+
+@media (max-width: 22rem) {
+    .totals :is(th, td) {
+        padding-left: var(--space-1-5);
+    }
+
+    .monthly table {
+        font-size: 0.75rem;
+    }
+
+    .monthly :is(th, td) {
+        padding-left: var(--space-0-75);
+    }
+}
+
+@media (min-width: 44rem) {
+    .monthly table {
+        font-size: 0.9rem;
+    }
+
+    .result dl {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 58rem) {
+    .page {
+        padding: var(--space-6) var(--space-12) var(--space-12);
+    }
+
+    .result {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        grid-template-rows: auto auto 1fr;
+    }
+
+    .page > .result {
+        column-gap: var(--space-12);
+    }
+
+    .result > h2,
+    .result > dl:last-child {
+        grid-column: 1 / -1;
+    }
+
+    .totals {
+        grid-row: span 2;
+    }
+
+    .result .meanings {
+        grid-template-columns: none;
+        align-content: start;
+    }
+
+    .monthly > section {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    }
+
+    .monthly h3 {
+        grid-column: 1 / -1;
+    }
+}
+
+@media print {
+    .page {
+        padding: 0;
+    }
+
+    .page .action,
+    .monthly fieldset {
+        display: none;
+    }
+
+    .monthly > section,
+    .totals {
+        break-inside: avoid;
+    }
+}
