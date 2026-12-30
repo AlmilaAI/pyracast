@@ -85,6 +85,8 @@ def _reason_label(reason: NotCalculatedReason | None) -> str | None:
         "grid_outage": _("Instructed energy unknown"),
         "missing_output": _("Production missing"),
         "missing_plan": _("Plan missing"),
+        "ambiguous_ceiling": _("Which ceiling applies to the shortage is unclear"),
+        "price_out_of_range": _("Market price outside limits, review required"),
         "missing_price": _("Price pending"),
     }
     return labels[reason]

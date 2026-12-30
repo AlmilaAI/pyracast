@@ -22,6 +22,7 @@ from pyracast.error_cost import (
     Direction,
     HourPrices,
     ImbalanceTerms,
+    PriceLimits,
     PriceSteps,
     deviation_cost,
     imbalance_cost,
@@ -76,19 +77,24 @@ pytestmark = pytest.mark.django_db(transaction=True)
 STEPPED_2026_SHORT = ImbalanceTerms(
     Decimal("0.06"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_2026_SURPLUS = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.06"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_2026_BALANCED = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
-PLAIN_2025 = ImbalanceTerms(Decimal("0.03"), Decimal("0.03"), None)
+PLAIN_2025 = ImbalanceTerms(
+    Decimal("0.03"), Decimal("0.03"), None, PriceLimits(Decimal(0), Decimal(3400), Decimal(3400))
+)
 DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
 DEV_2025 = DeviationTerms(Decimal("0.10"), Decimal("0.03"), Decimal("750"))
 
@@ -294,8 +300,17 @@ def _seed_day_data(
         ("9", "8", "2000", "1500", Direction.SURPLUS, PLAIN_2025, DEV_2025, "545", "12"),
         # cases.json 2025-zero-price: plain -> imb 0, dev 4.5
         ("9", "8", "0", "0", Direction.SURPLUS, PLAIN_2025, DEV_2025, "0", "4.5"),
-        # Negative imbalance cost (gain) when price is negative
-        ("7", "8", "-100", "-100", Direction.BALANCED, PLAIN_2025, DEV_2025, "-3", "4.5"),
+        (
+            "7",
+            "8",
+            "-100",
+            "-100",
+            Direction.BALANCED,
+            PLAIN_2025,
+            DEV_2025,
+            "price_out_of_range",
+            "4.5",
+        ),
     ],
 )
 def test_pure_error_cost_formulas_match_law_cases(
@@ -310,7 +325,9 @@ def test_pure_error_cost_formulas_match_law_cases(
     exp_kupst: str,
 ) -> None:
     prices = HourPrices(Decimal(ptf), Decimal(smf), direction)
-    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == Decimal(exp_imb)
+    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == (
+        exp_imb if exp_imb == "price_out_of_range" else Decimal(exp_imb)
+    )
     assert deviation_cost(Decimal(output), Decimal(ref), prices, dev_terms) == Decimal(exp_kupst)
 
 
@@ -786,6 +803,54 @@ def test_tenancy_viewer_access_and_ineligible_plants(series_reads: SeriesReads) 
     )
     assert read.client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 404
     assert read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("forecast", "ptf", "reason"),
+    [(True, 7500, "ambiguous_ceiling"), (False, 8000, "price_out_of_range")],
+)
+def test_unpublished_january_keeps_price_gaps_without_any_compared_hour(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    forecast: bool,
+    ptf: int,
+    reason: str,
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from tests.support.job_states import await_official_schedule_publication
+
+    read = series_reads
+    _seed_licensed_regime(read)
+    now = datetime(2027, 1, 3, 10, tzinfo=UTC)
+    monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: now)
+    day = date(2027, 1, 1)
+    offset = (day - local_day(0)).days
+    _seed_market_day(day, ptf=Decimal(ptf), smf=Decimal(6000), direction=BalanceDirection.SURPLUS)
+    read.meter(offset, energy_mwh=7)
+    if forecast:
+        slot = datetime.combine(date(2026, 12, 31), time(8, 40), MARKET_ZONE).astimezone(UTC)
+        read.issue(offset, slot_at=slot, issued_at=slot, power_mw=8)
+    job = OfficialScheduleJob.objects.create(
+        mapping=official_mapping(read, MeasurementBasis.AC_GENERATION, first_offset=offset - 5),
+        target_date=day,
+        available_at=datetime.combine(day, time(16), MARKET_ZONE).astimezone(UTC),
+    )
+    await_official_schedule_publication(job, now=now, partial=False, competing=(), expect_next=None)
+    body = read.read("error-cost", month="2027-01")
+    hours = body["days"][0]["hours"]
+    assert hours
+    assert all(hour["reason"] == reason for hour in hours)
+    assert body["plan_mode"] == "unpublished_2027"
+    assert body["compared_hours"] == 0
+    assert body["compared_forecast"] is None
+    if forecast:
+        assert hours[0]["forecast_kupst_tl"] == "135.00"
+        response = read.client.get(read.path("error-cost/export"), {"month": "2027-01"})
+        sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
+        assert any(
+            "Which ceiling applies to the shortage is unclear" in row and 135 in row
+            for row in sheet.values
+        )
 
 
 def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(

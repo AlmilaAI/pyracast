@@ -143,6 +143,8 @@ LEFT_OUT_LABELS: dict[str, str] = {
     "late_forecast": "KGÜP bildirim süresine yetişmeyen tahmin",
     "recalculated_forecast": "Model tahmini",
     "unverified_meter": "Ölçüm doğrulanamadı",
+    "ambiguous_ceiling": "Açık için hangi tavanın uygulanacağı belirsiz",
+    "price_out_of_range": "Piyasa fiyatı sınır dışında, kontrol gerekiyor",
     "missing_price": "Piyasa fiyatı yok",
     "missing_direction": "Sistem yönü bilinmiyor",
     "rate_missing": "Piyasa oranı bilinmiyor",
