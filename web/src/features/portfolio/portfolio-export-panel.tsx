@@ -137,9 +137,8 @@ function SecretDialog({
     }, []);
 
     const closeDialog = () => {
-        const dialog = dialogRef.current;
-        if (dialog?.open) dialog.close();
-        else onClose();
+        dialogRef.current?.close();
+        onClose();
     };
 
     return (
@@ -152,7 +151,6 @@ function SecretDialog({
                 event.preventDefault();
                 closeDialog();
             }}
-            onClose={onClose}
         >
             <div className="pe-dialog-body">
                 <h2 ref={titleRef} tabIndex={-1} id={`${id}-title`}>

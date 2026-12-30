@@ -623,6 +623,17 @@ test("confirms rotate and revoke via native dialogs, handles 404/409/429 errors,
     await expect(secretDialog.locator("[data-feed-secret-value]")).toHaveText(
         ROTATED_SECRET,
     );
+    // The browser queues the close event after hiding the dialog.
+    await secretDialog.evaluate((dialog) => {
+        dialog.addEventListener(
+            "close",
+            (event) => event.stopImmediatePropagation(),
+            {
+                capture: true,
+                once: true,
+            },
+        );
+    });
     await secretDialog
         .getByRole("button", { name: "Done", exact: true })
         .click();
