@@ -39,12 +39,12 @@ export function templateSheet(month: string, language: Language): Sheet {
 export function costSheet(result: Result, language: Language): Sheet {
     const tr = language === "tr";
     const t = labels(language);
-    const { period, plant, faultThreshold } = result;
+    const { month, plant, faultThreshold } = result;
     const facts: [string, SheetCell][] = [
-        [tr ? "Dönem" : "Period", period],
+        [tr ? "Dönem" : "Period", month],
         [tr ? "Saat dilimi" : "Time zone", t.time],
         [tr ? "Santral" : "Plant", t[plant.kind]],
-        [t.output, t.outputBasis(period)],
+        [t.output, t.outputBasis(month)],
         [tr ? "Kapsam" : "Scope", t.scope(plant.kind === "storage")],
         [tr ? "Kaynak" : "Source", t.source(result.checked)],
         [tr ? "Uzlaştırma" : "Settlement", t.settlement(result.settled)],
@@ -69,9 +69,8 @@ export function costSheet(result: Result, language: Language): Sheet {
             ]);
         }
     }
-    add(period, result.summary);
-    if (result.days.length > 1)
-        for (const { day, summary } of result.days) add(day, summary);
+    add(month, result.summary);
+    for (const { day, summary } of result.days) add(day, summary);
     return {
         name: tr ? "Saatler" : "Hours",
         columns: [

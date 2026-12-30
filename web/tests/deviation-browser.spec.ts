@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { readBundle } from "../src/lib/content/store";
 import { deviationPath } from "../src/lib/deviation-metadata";
 import { daysInMonth, type PriceRow } from "../src/lib/market-month";
+import { shiftDay } from "../src/lib/format/time";
 import { workbookBlob } from "../src/lib/workbook";
 import { accessibilityViolations } from "./support/accessibility";
 import { productionServer } from "./support/server";
@@ -834,6 +835,67 @@ test("prices keep their age while another month is open", async ({ page }) => {
     mode = "corrected";
     await month.selectOption("2026-11");
     await expect(output).toHaveText("296 TL");
+});
+
+test("a page left open follows the server into the next month", async ({
+    page,
+}) => {
+    let servedAt = instant.toISOString();
+    let running = "";
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        const data = market(month, undefined, servedAt);
+        if (month === running)
+            data.rows.splice(-2, 2, ["1000", null, null], ["1000", null, null]);
+        return route.fulfill({ json: data });
+    });
+    await page.goto(deviationPath.en);
+    const month = page.getByRole("combobox", { name: "Month" });
+    const newest = month.locator("option").first();
+    running = (await newest.getAttribute("value"))!;
+    const next = shiftDay(running + "-28", 5).slice(0, 7);
+    const midnight = Date.parse(next + "-01T00:00+03:00");
+    servedAt = new Date(midnight - 10 * 60_000).toISOString();
+    await month.selectOption(running);
+    await expect(page.getByText(/^Total of \d+ hours$/)).toBeVisible();
+    await expect(page.getByText(/left out/)).toHaveCount(0);
+
+    // Past midnight in Istanbul: the ended month has gaps, the new one takes files.
+    servedAt = new Date(midnight + 5 * 60_000).toISOString();
+    await page.clock.fastForward(16 * 60_000);
+    await expect(page.getByText("2 hours left out")).toBeVisible();
+    await expect(newest).toHaveAttribute("value", next);
+    await openCsv(page, `${next}-01 14:00;2;3;1\n`);
+    await expect(month).toHaveValue(next);
+    await expect(page.getByText("1 hour read")).toBeVisible();
+});
+
+test("a wrong file leaves the question about a waiting paste in sight", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        return route.fulfill({ json: market(month) });
+    });
+    await page.goto(deviationPath.en);
+    await page.getByRole("combobox", { name: "Month" }).selectOption("2026-11");
+    await openPaste(page);
+    const rows = Array<string>(720).fill("2;2;1");
+    rows[0] = "12.500;2;1";
+    await pasteRows(page, rows);
+    const question = page.getByRole("checkbox", {
+        name: "“.” is the decimal separator",
+    });
+    await expect(question).toBeVisible();
+    await openCsv(page, "01.11.2026 14:00;a;3;1\n");
+    await expect(page.locator('main p[role="alert"]')).toHaveText(
+        "Row 2, column 2: “a” is not a number.",
+    );
+    await expect(question).toBeVisible();
+    await question.focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByText("November 2026, 720 hours read")).toBeVisible();
+    await expect(page.locator('main p[role="alert"]')).toHaveCount(0);
 });
 
 test("the costliest hour is reachable however small its energy", async ({

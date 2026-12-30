@@ -276,14 +276,10 @@ function priceHour(
 
 export function calculate(
     market: MarketMonth,
-    period: string,
     plant: Plant,
     values: Map<number, Energy>,
     currentMonth?: string,
 ) {
-    if (period.slice(0, 7) !== market.month) throw new Error("Period mismatch");
-    const offset =
-        period.length === 7 ? 0 : (Number(period.slice(-2)) - 1) * 24;
     let lastPublished = market.rows.length - 1;
     if (currentMonth && market.month === currentMonth) {
         lastPublished = -1;
@@ -295,8 +291,7 @@ export function calculate(
             }
         }
     }
-    const hours = Array.from({ length: expected(period) }, (_, i) => {
-        const index = i + offset;
+    const hours = Array.from({ length: expected(market.month) }, (_, index) => {
         const day =
             market.month +
             "-" +
@@ -306,7 +301,7 @@ export function calculate(
             day,
             index,
             plant,
-            values.get(i) ?? [null, null, null],
+            values.get(index) ?? [null, null, null],
             index > lastPublished,
         );
     });
@@ -357,14 +352,13 @@ export function calculate(
         (hour) => !hour.unpublished && hour.gaps.length > 0,
     );
     return {
-        period,
+        month: market.month,
         plant,
         faultThreshold:
             ruleOn(market.rules, "kupst.manyFaults", market.month + "-01")
                 ?.value ?? null,
         checked: market.checked,
         settled: market.settled,
-        provisional: imbalanceProvisional || kupstProvisional,
         imbalanceProvisional,
         kupstProvisional,
         hours,

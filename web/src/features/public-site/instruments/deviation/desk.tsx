@@ -5,6 +5,7 @@ import type { Language } from "@/i18n/language";
 import { kupstRules } from "@/lib/kupst";
 import {
     daysInMonth,
+    monthsThrough,
     type MarketMonth,
     type ServedMarketMonth,
 } from "@/lib/market-month";
@@ -30,7 +31,13 @@ import {
     type Plant,
     type Result,
 } from "./model";
-import { useMonths, type Issue, type Outcome, type OwnFigures } from "./months";
+import {
+    faultOf,
+    questionOf,
+    useMonths,
+    type Outcome,
+    type OwnFigures,
+} from "./months";
 import { costliestHourOf, PicturePanel, topDayOf } from "./picture";
 import styles from "./page.module.css";
 
@@ -307,7 +314,8 @@ function OwnCard({
     movedByFile,
     text,
     reading,
-    issue,
+    separator,
+    fault,
     downloadError,
     dragOver,
     busyTemplate,
@@ -329,7 +337,8 @@ function OwnCard({
     movedByFile: boolean;
     text: string;
     reading: boolean;
-    issue: Issue | null;
+    separator: string | undefined;
+    fault: string | null;
     downloadError: string | null;
     dragOver: boolean;
     busyTemplate: boolean;
@@ -357,7 +366,7 @@ function OwnCard({
             {reading && (
                 <p className={styles.quiet}>{tr ? "Okunuyor…" : "Reading…"}</p>
             )}
-            {issue && "separator" in issue && (
+            {separator && (
                 <label className={styles.confirm}>
                     <input
                         type="checkbox"
@@ -365,11 +374,11 @@ function OwnCard({
                         onChange={onConfirmSeparator}
                     />
                     {tr
-                        ? `“${issue.separator}” ondalık ayırıcıdır`
-                        : `“${issue.separator}” is the decimal separator`}
+                        ? `“${separator}” ondalık ayırıcıdır`
+                        : `“${separator}” is the decimal separator`}
                 </label>
             )}
-            {[issue && "message" in issue && issue.message, downloadError].map(
+            {[fault, downloadError].map(
                 (message) =>
                     message && (
                         <p key={message} className={styles.err} role="alert">
@@ -832,15 +841,13 @@ function AnswerSection({
 
 export function Desk({
     language,
-    current,
+    current: currentAtLoad,
     initialMonth,
-    months,
     initialMarket,
 }: {
     language: Language;
     current: string;
     initialMonth: string;
-    months: readonly string[];
     initialMarket: ServedMarketMonth | null;
 }) {
     const tr = language === "tr";
@@ -875,8 +882,13 @@ export function Desk({
         [language],
     );
 
-    const { state, shown, dispatch } = useMonths(initialMonth, initialMarket);
-    const { month } = state;
+    const { state, shown, dispatch } = useMonths(
+        currentAtLoad,
+        initialMonth,
+        initialMarket,
+    );
+    const { month, current } = state;
+    const months = useMemo(() => monthsThrough(current), [current]);
     const { own, prices } = shown;
     const market = prices.status === "ready" ? prices.market : null;
     const [busyExport, setBusyExport] = useState(false);
@@ -894,9 +906,8 @@ export function Desk({
     );
 
     const result = useMemo(
-        () =>
-            market ? calculate(market, month, plant, values, current) : null,
-        [market, month, plant, values, current],
+        () => (market ? calculate(market, plant, values, current) : null),
+        [market, plant, values, current],
     );
 
     useEffect(() => {
@@ -1018,8 +1029,8 @@ export function Desk({
                 saveFile(
                     blob,
                     tr
-                        ? `pyracast-sapma-${snapshot.period}.xlsx`
-                        : `pyracast-deviation-${snapshot.period}.xlsx`,
+                        ? `pyracast-sapma-${snapshot.month}.xlsx`
+                        : `pyracast-deviation-${snapshot.month}.xlsx`,
                 );
         } catch {
             dispatch({
@@ -1117,7 +1128,8 @@ export function Desk({
                         movedByFile={state.movedByFile}
                         text={shown.text}
                         reading={state.reading !== null}
-                        issue={shown.fileIssue ?? shown.textIssue}
+                        separator={questionOf(shown)?.separator}
+                        fault={faultOf(shown)}
                         downloadError={shown.downloadError}
                         dragOver={dragOver}
                         busyTemplate={busyTemplate}

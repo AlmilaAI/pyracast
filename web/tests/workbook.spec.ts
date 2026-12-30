@@ -644,7 +644,6 @@ for (const language of ["en", "tr"] as const)
                 rows,
                 rules: readBundle().ruleData.rules,
             },
-            "2027-01-01",
             assumedPlant,
             new Map([
                 [0, ["2", "3", "1"]],
@@ -694,7 +693,11 @@ for (const language of ["en", "tr"] as const)
             language === "tr" ? "SMF yayımlanmadı" : "SMF not published",
         ]);
         const facts = await sheetRows(bytes, 2);
-        expect(facts.at(-1)![1]).toBe(148);
+        expect(
+            facts.flatMap(([label, value]) =>
+                value === 148 ? [String(label).split(" · ")[0]] : [],
+            ),
+        ).toEqual(["2027-01", "2027-01-01"]);
         expect(facts.flat()).toContain(
             language === "tr"
                 ? "Dengesizlik hesabı kesinleşmedi"

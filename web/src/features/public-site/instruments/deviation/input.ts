@@ -19,9 +19,8 @@ const headerAliases: Record<"tr" | "en", readonly (readonly string[])[]> = {
         ["output"],
     ],
 };
-export const netOutput = (period: string) => period.slice(0, 7) >= "2026-11";
-export const expected = (period: string) =>
-    period.length === 10 ? 24 : daysInMonth(period) * 24;
+export const netOutput = (month: string) => month >= "2026-11";
+export const expected = (month: string) => daysInMonth(month) * 24;
 export type Issue =
     | "size"
     | "quotes"
@@ -188,34 +187,20 @@ type IndexedRow = { row: number; line: Cell[]; index: number };
 function collectKeyedRows(
     grid: Grid,
     header: number,
-    period: string,
     availableMonths?: readonly string[],
 ) {
     const rows: IndexedRow[] = [];
     const seen = new Set<number>();
-    let detected: string | undefined;
+    let targetMonth: string | undefined;
     for (let i = header; i < grid.length; i++) {
         const line = grid[i]!;
         const row = i + 1;
         if (isBlankRow(line)) continue;
         if (line.length > 4) throw new InputError("width", row, 5);
         const stamp = parseTimestamp(line[0], row);
-        if (period.length === 10) {
-            if (stamp.day !== period)
-                throw new InputError(
-                    "timestamp",
-                    row,
-                    1,
-                    String(line[0] ?? "").trim(),
-                );
-        } else {
-            detected ??= stamp.month;
-            if (stamp.month !== detected)
-                throw new InputError("months", row, 1);
-        }
-        const index =
-            (period.length === 7 ? (Number(stamp.day.slice(8)) - 1) * 24 : 0) +
-            stamp.hour;
+        targetMonth ??= stamp.month;
+        if (stamp.month !== targetMonth) throw new InputError("months", row, 1);
+        const index = (Number(stamp.day.slice(8)) - 1) * 24 + stamp.hour;
         if (seen.has(index))
             throw new InputError(
                 "duplicate",
@@ -226,8 +211,7 @@ function collectKeyedRows(
         seen.add(index);
         rows.push({ row, line, index });
     }
-    if (!rows.length) throw new InputError("empty");
-    const targetMonth = detected ?? period.slice(0, 7);
+    if (!targetMonth) throw new InputError("empty");
     if (availableMonths && !availableMonths.includes(targetMonth))
         throw new InputError("unavailable", undefined, undefined, targetMonth);
     return { rows, targetMonth };
@@ -277,7 +261,7 @@ function parseCellNumber(
 
 export function parseGrid(
     grid: Grid,
-    period: string,
+    month: string,
     availableMonths?: readonly string[],
 ) {
     const width = Math.max(0, ...grid.map((row) => row.length));
@@ -287,10 +271,10 @@ export function parseGrid(
     const header = headerLength(grid[0] ?? [], width);
     const keyed = width === 4;
     const { rows, targetMonth } = keyed
-        ? collectKeyedRows(grid, header, period, availableMonths)
+        ? collectKeyedRows(grid, header, availableMonths)
         : {
               rows: collectPositionalRows(grid, header),
-              targetMonth: period.slice(0, 7),
+              targetMonth: month,
           };
     const values = new Map<number, Energy>();
     const state: { separator?: string; ambiguous?: string } = {};
@@ -319,7 +303,7 @@ export function parseGrid(
         values.set(index, energy);
     }
 
-    const count = expected(period.length === 10 ? period : targetMonth);
+    const count = expected(targetMonth);
     if (!keyed && values.size !== count)
         throw new InputError(
             "length",

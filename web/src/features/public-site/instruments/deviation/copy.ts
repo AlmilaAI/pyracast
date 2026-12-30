@@ -168,8 +168,8 @@ export function labels(language: Language) {
         gaps: tr ? "Eksik" : "Missing",
         unpublished: tr ? "Henüz yayımlanmadı" : "Not published yet",
         time: tr ? "Türkiye saati (UTC+3)" : "Türkiye time (UTC+3)",
-        outputBasis: (period: string) =>
-            netOutput(period)
+        outputBasis: (month: string) =>
+            netOutput(month)
                 ? tr
                     ? "Şebekeye verdiğiniz eksi çektiğiniz enerji."
                     : "Energy fed in less energy drawn."

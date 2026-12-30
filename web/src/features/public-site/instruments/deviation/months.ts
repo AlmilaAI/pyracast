@@ -3,7 +3,7 @@ import {
     daysInMonth,
     fresh,
     freshnessMs,
-    type MarketMonth,
+    runningMonth,
     type ServedMarketMonth,
 } from "@/lib/market-month";
 import type { Energy } from "./input";
@@ -17,12 +17,13 @@ type Figures = {
 };
 export type OwnFigures = Figures & { plant: Plant };
 // Why an entry waits: a fault, or a decimal mark only the user can confirm.
-export type Issue =
-    { message: string } | { figures: Figures; separator: string };
+type Fault = { message: string };
+type Question = { figures: Figures; separator: string };
+type Issue = Fault | Question;
 export type Outcome = { accepted: Figures } | { issue: Issue };
 
 // Expiry is monotonic, so prices age at the same pace whichever month is open.
-type VerifiedPrices = { market: MarketMonth; expiresAt: number };
+type VerifiedPrices = { market: ServedMarketMonth; expiresAt: number };
 type Prices =
     | { status: "loading" }
     | { status: "failed" }
@@ -41,6 +42,8 @@ type MonthState = {
 
 type State = {
     month: string;
+    // The running month in Türkiye by the server's clock; a tab left open moves on with it.
+    current: string;
     movedByFile: boolean;
     // The only file being read. Any later entry or change of month overtakes it.
     reading: File | null;
@@ -74,6 +77,18 @@ const untouched: MonthState = {
 
 const monthOf = (state: State, month: string) =>
     state.months[month] ?? untouched;
+
+const isQuestion = (issue: Issue | null): issue is Question =>
+    issue !== null && "separator" in issue;
+
+// A question stays in sight until it is answered, also beside a later file's fault.
+export const questionOf = ({ fileIssue, textIssue }: MonthState) =>
+    [fileIssue, textIssue].find(isQuestion);
+
+export function faultOf({ fileIssue, textIssue }: MonthState) {
+    const latest = fileIssue ?? textIssue;
+    return latest && "message" in latest ? latest.message : null;
+}
 
 function change(state: State, month: string, part: Partial<MonthState>): State {
     return {
@@ -140,12 +155,13 @@ function reduce(state: State, action: Action): State {
                       reading: null,
                   };
         case "separatorConfirmed": {
-            const issue = shown.fileIssue ?? shown.textIssue;
-            if (!issue || !("figures" in issue)) return state;
-            const settled = shown.fileIssue
-                ? { fileIssue: null }
-                : { text: "", textIssue: null };
-            return accept(change(state, month, settled), issue.figures);
+            const question = questionOf(shown);
+            if (!question) return state;
+            const settled =
+                question === shown.fileIssue
+                    ? { fileIssue: null }
+                    : { text: "", textIssue: null, fileIssue: null };
+            return accept(change(state, month, settled), question.figures);
         }
         case "figuresRemoved":
             return {
@@ -167,14 +183,19 @@ function reduce(state: State, action: Action): State {
             });
         case "download":
             return change(state, action.month, { downloadError: action.error });
-        case "pricesRead":
-            return change(state, action.month, {
-                prices: {
-                    status: "ready",
-                    market: action.market,
-                    expiresAt: action.expiresAt,
-                },
-            });
+        case "pricesRead": {
+            const running = runningMonth(new Date(action.market.servedAt));
+            return {
+                ...change(state, action.month, {
+                    prices: {
+                        status: "ready",
+                        market: action.market,
+                        expiresAt: action.expiresAt,
+                    },
+                }),
+                current: running > state.current ? running : state.current,
+            };
+        }
         case "pricesFailed":
             // Verified prices stay with their date until newer ones arrive.
             return monthOf(state, action.month).prices.status === "ready"
@@ -215,11 +236,13 @@ async function readPrices(
 }
 
 export function useMonths(
+    current: string,
     initialMonth: string,
     initialMarket: ServedMarketMonth | null,
 ) {
     const [state, dispatch] = useReducer(reduce, null, (): State => ({
         month: initialMonth,
+        current,
         movedByFile: false,
         reading: null,
         months: initialMarket

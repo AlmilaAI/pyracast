@@ -1,24 +1,16 @@
 import type { Language } from "@/i18n/language";
 import { readMarketMonth } from "@/lib/content/market-month";
 import { deviationPath } from "@/lib/deviation-metadata";
-import { plantDay, shiftDay } from "@/lib/format/time";
-import type { ServedMarketMonth } from "@/lib/market-month";
+import {
+    monthsThrough,
+    runningMonth,
+    type ServedMarketMonth,
+} from "@/lib/market-month";
 import { expected } from "./instruments/deviation/input";
 import { exampleValues } from "./instruments/deviation/example";
 import { assumedPlant, calculate } from "./instruments/deviation/model";
 import { Desk } from "./instruments/deviation/desk";
 import { SiteShell } from "./site-shell";
-
-function availableMonths(current: string) {
-    const list: string[] = [];
-    for (
-        let m = current;
-        m >= "2025-01";
-        m = shiftDay(m + "-01", -1).slice(0, 7)
-    )
-        list.push(m);
-    return list;
-}
 
 function latestCompleteMonth(
     completed: readonly string[],
@@ -27,12 +19,7 @@ function latestCompleteMonth(
     for (const month of completed) {
         const market = readMarketMonth(month, now);
         if (!market) continue;
-        const result = calculate(
-            market,
-            month,
-            assumedPlant,
-            exampleValues(month),
-        );
+        const result = calculate(market, assumedPlant, exampleValues(month));
         if (result.summary.priced === expected(month)) return market;
     }
     return null;
@@ -40,9 +27,8 @@ function latestCompleteMonth(
 
 export function DeviationPage({ language }: { language: Language }) {
     const now = new Date();
-    const current = plantDay("Europe/Istanbul", 0, now).slice(0, 7);
-    const months = availableMonths(current);
-    const completed = months.slice(1);
+    const current = runningMonth(now);
+    const completed = monthsThrough(current).slice(1);
     const initialMarket = latestCompleteMonth(completed, now);
     const initialMonth = initialMarket?.month ?? completed[0] ?? current;
 
@@ -80,7 +66,6 @@ export function DeviationPage({ language }: { language: Language }) {
                     language={language}
                     current={current}
                     initialMonth={initialMonth}
-                    months={months}
                     initialMarket={initialMarket}
                 />
             </SiteShell>

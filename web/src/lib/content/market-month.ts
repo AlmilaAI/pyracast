@@ -3,11 +3,12 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { marketFile } from "./market-file";
-import { plantDay } from "@/lib/format/time";
 import { systemDirections } from "@/lib/imbalance";
 import {
     daysInMonth,
+    firstMonth,
     fresh,
+    runningMonth,
     type MarketMonth,
     type ServedMarketMonth,
 } from "@/lib/market-month";
@@ -51,8 +52,8 @@ export function readMarketMonth(
 ): ServedMarketMonth | null {
     if (
         !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
-        month < "2025-01" ||
-        month > plantDay("Europe/Istanbul", 0, now).slice(0, 7)
+        month < firstMonth ||
+        month > runningMonth(now)
     )
         return null;
     try {
@@ -131,8 +132,8 @@ export function monthResponse(month: string, now = new Date()) {
     const headers = { "Cache-Control": "private, no-store" };
     if (
         !/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ||
-        month < "2025-01" ||
-        month > plantDay("Europe/Istanbul", 0, now).slice(0, 7)
+        month < firstMonth ||
+        month > runningMonth(now)
     )
         return new Response(null, { status: 404, headers });
     const data = readMarketMonth(month, now);
