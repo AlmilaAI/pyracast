@@ -909,7 +909,12 @@ def test_copy_helpers_cover_all_variants() -> None:
     assert "tamamında" in trial_delivery_sentence(30, 30, 0, 0)
     assert "2 gün geç" in trial_delivery_sentence(30, 27, 2, 1)
     assert "3 gün için model tahmini var." in recalculated_note(3)
+    assert "Bu tahminleri hata hesabına katmadık." in recalculated_note(3)
+    assert "Bu günleri" not in recalculated_note(3)
     assert "Modelimiz o gün çalışsaydı ne tahmin ederdi?" in recalculated_note(3)
+    assert recalculated_note(3, include_count=False).startswith(
+        "Model tahminlerini hata hesabına katmadık."
+    )
     from pyracast.outreach.pack_copy import missed_days_note
 
     assert "2 gün" in missed_days_note(2)
@@ -1976,6 +1981,7 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     )
     ev_html = render_evidence_html(ev_pack)
     assert "1 gün için model tahmini var." in ev_html
+    assert "Bu tahminleri hata hesabına katmadık." in ev_html
     assert "Modelimiz o gün çalışsaydı ne tahmin ederdi?" in ev_html
     assert "15:30" in ev_html
     assert "09.00" not in ev_html
@@ -1983,6 +1989,7 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     ev_wb = openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
     ev_summary = {row[0]: row[1] for row in ev_wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert ev_summary["Piyasa oranları"] == "Henüz kesinleşmedi"
+    assert ev_summary["Model tahmini olan gün sayısı"] == 1
 
     tr_pack = TrialPack(
         tenant_id=1,
@@ -2032,7 +2039,11 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
         costs=ev_pack.costs,
         hours=ev_pack.hours,
     )
-    assert "MWp panel gücü" in render_trial_html(tr_pack)
+    tr_html = render_trial_html(tr_pack)
+    assert "MWp panel gücü" in tr_html
+    assert "1 gün için model tahmini var." not in tr_html
+    assert "Model tahminlerini hata hesabına katmadık." in tr_html
+    assert "Modelimiz o gün çalışsaydı ne tahmin ederdi?" in tr_html
     partial = replace(
         tr_pack,
         hours=(

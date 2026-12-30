@@ -198,7 +198,7 @@ def evidence_pack_workbook(pack: EvidencePack) -> bytes:
             ),
         ),
         FactRow("KGÜP", text(FIRST_KGUP_PLAN_SOURCE)),
-        FactRow("Model tahmini gün sayısı", integer(pack.provenance.recalculated_days)),
+        FactRow("Model tahmini olan gün sayısı", integer(pack.provenance.recalculated_days)),
         *(
             (FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)),)
             if pack.provenance.recalculated_days > 0
@@ -243,7 +243,7 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
         FactRow("Zamanında (gün)", integer(tr.on_time_days)),
         FactRow("Geç (gün)", integer(tr.late_days)),
         FactRow("Kullanılabilir tahmin yok (gün)", integer(tr.missed_days)),
-        FactRow("Model tahmini gün sayısı", integer(tr.recalculated_days)),
+        FactRow("Model tahmini olan gün sayısı", integer(tr.recalculated_days)),
         *(
             (FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)),)
             if tr.recalculated_days > 0

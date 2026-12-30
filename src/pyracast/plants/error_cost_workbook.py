@@ -335,8 +335,8 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
             _("Model forecast.")
             if data.calculated_afterwards_days == data.compared_days
             else ngettext(
-                "Model forecast on %(count)d day, KGÜP forecast on the rest.",
-                "Model forecast on %(count)d days, KGÜP forecast on the rest.",
+                "Model forecast on %(count)d day, live forecast on the rest.",
+                "Model forecast on %(count)d days, live forecast on the rest.",
                 data.calculated_afterwards_days,
             )
             % {"count": data.calculated_afterwards_days}
@@ -457,6 +457,21 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
         if data.compared_hours > 0:
             rows.extend(_compared_about_facts(data, show_plan=show_plan))
         rows.extend(_excluded_about_facts(data))
+
+    if not (data.compared_hours > 0 and data.calculated_afterwards_days > 0) and any(
+        d.forecast_calculated_afterwards for d in data.days
+    ):
+        rows.append(
+            FactRow(
+                _("Model forecast"),
+                text(
+                    _(
+                        "What would our model have forecast that day? "
+                        "Calculated with the previous day's weather forecasts."
+                    )
+                ),
+            )
+        )
 
     rows.append(FactRow(_("Who is billed"), text(_billing_text(data.billing_segments))))
 

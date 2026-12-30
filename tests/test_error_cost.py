@@ -1288,7 +1288,7 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
     wb_mixed_en = openpyxl.load_workbook(io.BytesIO(error_cost_workbook(mixed_res)), data_only=True)
     assert (
         str(_about_map(wb_mixed_en)["Forecast note"])
-        == "Model forecast on 12 days, KGÜP forecast on the rest. "
+        == "Model forecast on 12 days, live forecast on the rest. "
         "What would our model have forecast that day? "
         "Calculated with the previous day's weather forecasts."
     )
@@ -1300,9 +1300,25 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         str(row[0]): row[1] for row in wb_mixed_tr["Bilgi"].iter_rows(min_row=2, values_only=True)
     }
     assert (
-        str(about_mixed_tr["Tahmin notu"]) == "12 günde model tahmini, kalanında KGÜP tahmini. "  # noqa: RUF001 -- Turkish copy.
+        str(about_mixed_tr["Tahmin notu"]) == "12 günde model tahmini, kalanında canlı tahmin. "  # noqa: RUF001 -- Turkish copy.
         "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
         "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+    )
+
+    unpriced_model_res = replace(
+        res_2027,
+        compared_hours=0,
+        compared_days=0,
+        calculated_afterwards_days=0,
+        days=tuple(replace(d, forecast_calculated_afterwards=True) for d in res_2027.days),
+    )
+    wb_unpriced = openpyxl.load_workbook(
+        io.BytesIO(error_cost_workbook(unpriced_model_res)), data_only=True
+    )
+    assert (
+        str(_about_map(wb_unpriced)["Model forecast"])
+        == "What would our model have forecast that day? "
+        "Calculated with the previous day's weather forecasts."
     )
 
     # 2028-01 export (quarter-hour unsupported)
