@@ -86,6 +86,22 @@ def test_seed_and_daily_costs(monkeypatch: pytest.MonkeyPatch) -> None:
     assert preview.preview(new, on_day(lines, date(2028, 1, 1)), "imbalance", DAY) is None
 
 
+def test_preview_refuses_out_of_range_prices_and_missing_direction_rates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rates = on_day(timeline(history()), DAY)
+    high = HourPrices(Decimal("4500.01"), Decimal(4500), Direction.SURPLUS)
+    monkeypatch.setattr(preview, "month_prices", lambda start, stop: [high])
+    for group in ("kupst", "imbalance"):
+        assert preview.preview(rates, rates, group, DAY) == "price_out_of_range"
+
+    valid = HourPrices(Decimal(4500), Decimal(4000), Direction.SURPLUS)
+    monkeypatch.setattr(preview, "month_prices", lambda start, stop: [valid])
+    missing = rates.copy()
+    del missing["imbalance.l.surplus"]
+    assert preview.preview(rates, missing, "imbalance", DAY) is None
+
+
 def test_publication_is_private_atomic_and_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -510,6 +526,7 @@ def test_delivery_changes_inheritance_and_reversed_caps() -> None:
     backdate.values.clear()
     backdate.values.update({floor: Decimal(6000)})
     assert not valid_prices([backdate, *history()])
+    assert not day_rates(timeline([backdate, *history()]), first).complete
     backdate.values.clear()
     backdate.values.update({floor: Decimal(5200)})
     assert not valid_prices([backdate, *history()])
@@ -586,6 +603,10 @@ def test_source_only_confirmation_preserves_rates_and_undo_republishes(
     source = history()[0]
     assert source.decision.title.startswith("15201 ")
     data = {"revision": revision(), "source": source.decision.pk}
+    assert client.post(path, {**data, "source": 0, "gazette_url": URL}).status_code == 400
+    unchanged = client.post(path, {**data, "gazette_url": source.decision.gazette_url})
+    assert unchanged.status_code == 302
+    assert revision() == source.decision.pk
     for url in [
         "epdk.gov.tr/a",
         "http://epdk.gov.tr/a",

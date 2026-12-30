@@ -2652,9 +2652,12 @@ def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
 
 
 @pytest.mark.django_db
-def test_one_ambiguous_shortage_excludes_both_references_from_the_pack() -> None:
+@pytest.mark.parametrize(("forecast", "plan"), [("8", "10"), ("10", "8"), ("10", "11")])
+def test_one_ambiguous_shortage_excludes_both_references_from_the_pack(
+    forecast: str, plan: str
+) -> None:
     day = date(2027, 1, 1)
-    hour = _make_hour(day, 9, actual="9", forecast="8", plan="10")
+    hour = _make_hour(day, 9, actual="9", forecast=forecast, plan=plan)
     result = evaluate_paired_costs(
         [hour],
         timezone_name=MARKET_ZONE.key,

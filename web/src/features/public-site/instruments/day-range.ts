@@ -17,7 +17,7 @@ export function hourlyDays(
         start: required
             .filter((id) => id !== "balancing.quarterHour")
             .flatMap((id) => rules[id]?.[0].validFrom ?? [])
-            .sort()
+            .sort((a, b) => a.localeCompare(b))
             .at(-1)!,
         end: quarterHour && shiftDay(quarterHour.validFrom, -1),
     };

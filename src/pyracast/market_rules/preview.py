@@ -71,13 +71,14 @@ def example(rates: dict[str, Entry], prices: HourPrices, group: str) -> tuple[De
         return cost, cost
     _, terms_by_direction, _ = resolve_imbalance_terms(rates, direction=prices.direction)
     terms_imbalance = terms_by_direction[prices.direction]
-    short = imbalance_cost(Decimal(8), Decimal(10), prices, terms_imbalance)
-    long = imbalance_cost(Decimal(12), Decimal(10), prices, terms_imbalance)
-    if isinstance(short, str):
-        raise UnpricedError(short)
-    if isinstance(long, str):
-        raise UnpricedError(long)
-    return short, long
+
+    def cost_at(output: int) -> Decimal:
+        result = imbalance_cost(Decimal(output), Decimal(10), prices, terms_imbalance)
+        if isinstance(result, str):
+            raise UnpricedError(result)
+        return result
+
+    return cost_at(8), cost_at(12)
 
 
 def preview(
