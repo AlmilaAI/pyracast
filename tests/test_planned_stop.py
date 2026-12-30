@@ -393,7 +393,7 @@ def test_only_planned_hours_in_which_the_plant_stood_still_leave_the_error(
     read = series_reads
     start = stop_yesterday(read, at)
     read.meter(-1, by_hour={10: 0, 11: 0.5}, energy_mwh=20)
-    read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+    read.issue(-1, issued_at=start - 10 * HOUR, power_mw=40)
 
     configuration = read.plant.current_configuration
     assert configuration is not None
@@ -408,7 +408,7 @@ def test_only_planned_hours_in_which_the_plant_stood_still_leave_the_error(
     for index in (12, 13):
         assert hours[index]["scored"]
         assert hours[index]["forecast_energy_mwh"] == 40
-        assert hours[index]["forecast_error_mwh"] == hours[index]["forecast_energy_mwh"] - 20
+        assert hours[index]["forecast_error_mwh"] == 20 - hours[index]["forecast_energy_mwh"]
     measured = select_measurements(configuration, start, start + 24 * HOUR, NOW)[0]
     usable = {int((row.starts_at - start) / HOUR) for row in measured if row.quality == "valid"}
     assert set(range(24)) - usable == {10, 11}
@@ -420,7 +420,7 @@ def test_every_past_view_and_the_accuracy_reports_agree_on_the_hours_that_stood_
     read = series_reads
     start = stop_yesterday(read, at)
     read.meter(-1, by_hour={10: 0, 11: 0.5}, energy_mwh=20)
-    read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+    read.issue(-1, issued_at=start - 10 * HOUR, power_mw=40)
     read.issue(1, power_mw=40)
     still = {start + 10 * HOUR, start + 11 * HOUR}
 
@@ -452,22 +452,25 @@ def test_every_past_view_and_the_accuracy_reports_agree_on_the_hours_that_stood_
     }
 
 
-def test_a_plan_that_did_not_happen_leaves_the_best_forecast_to_all_hours(
+def test_a_plan_that_did_not_happen_leaves_the_standing_forecast_to_all_hours(
     series_reads: SeriesReads, at: Clock
 ) -> None:
     read = series_reads
     start = stop_yesterday(read, at)
     read.meter(-1, energy_mwh=20)
     usual = dict.fromkeys(range(24), 20.0)
-    closer = read.issue(-1, issued_at=start - 5 * HOUR, by_hour=usual)
-    read.issue(-1, issued_at=start - 4 * HOUR, by_hour=usual | dict.fromkeys(range(10, 14), 60.0))
+    read.issue(-1, issued_at=start - 11 * HOUR, by_hour=usual)
+    standing = read.issue(
+        -1, issued_at=start - 10 * HOUR, by_hour=usual | dict.fromkeys(range(10, 14), 60.0)
+    )
 
     chosen = chosen_days(read.plant, local_day(-1), local_day(-1), now=NOW)[local_day(-1)].issue
 
     assert chosen is not None
-    assert chosen.pk == closer.pk
+    assert chosen.pk == standing.pk
     [day] = read.compare(-1, -1)
     assert not any(hour["outage"] for hour in day["hours"])
+    assert day["forecast_error_total_mwh"] == 4 * 40
 
 
 def test_a_planned_hour_that_produced_in_one_quarter_counts_as_a_whole(
@@ -495,7 +498,7 @@ def test_a_planned_hour_that_produced_in_one_quarter_counts_as_a_whole(
         )
         for index in range(96)
     )
-    issue = read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+    issue = read.issue(-1, issued_at=start - 10 * HOUR, power_mw=40)
     assert issue.payloads is not None
     hourly = issue.payloads["60"]
     quarters = [
@@ -552,7 +555,7 @@ def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
         available_dc_mw=10,
     )
     read.meter(-1, by_hour={10: 0}, energy_mwh=5)
-    issue = read.issue(-1, issued_at=start - 5 * HOUR, power_mw=7)
+    issue = read.issue(-1, issued_at=start - 10 * HOUR, power_mw=7)
     revision = IncidentRevision.objects.get(incident=panels).pk
     stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
 

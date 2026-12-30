@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 from django.db.models import (
     BooleanField,
     Case,
-    F,
     OuterRef,
     Q,
     QuerySet,
@@ -198,8 +197,7 @@ def eligible_live_issues(plant: Plant, *, today: date) -> QuerySet[MethodIssue]:
     return cast(
         QuerySet[MethodIssue],
         rows.filter(
-            (Q(target_date__gte=today) & issue_at_current_location())
-            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
+            (Q(target_date__gte=today) & issue_at_current_location()) | Q(target_date__lt=today)
         ).annotate(
             is_newest_forward=Case(
                 When(Q(target_date__gte=today) & Q(pk=newest_forward), then=Value(True)),

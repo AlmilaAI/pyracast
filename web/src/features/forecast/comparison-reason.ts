@@ -1,8 +1,10 @@
 import { useCodeLabel } from "@/ui/vocabulary";
-import type { ComparisonDayData } from "./comparison-figures";
+import type { ComparisonDayData, Performance } from "./comparison-figures";
 
 export function useComparisonReason() {
     const reasonLabel = useCodeLabel("ForecastPerformance.reasons");
-    return (reason: ComparisonDayData["reason"]) =>
-        reason ? reasonLabel(reason, "") : "";
+    return (
+        reason: ComparisonDayData["reason"],
+        name: Performance["forecast_name"] = "forecast",
+    ) => (reason ? reasonLabel(reason, "", { name }) : "");
 }

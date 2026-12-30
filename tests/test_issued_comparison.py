@@ -9,14 +9,13 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.local_time import local_day_bounds
-from pyracast.plants import performance
 from pyracast.plants.issued_forecasts import recalculated_issues
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueStatus,
     ProductionObservation,
 )
-from pyracast.plants.performance import ComparisonResult, production_comparison
+from pyracast.plants.performance import production_comparison
 from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
@@ -139,7 +138,6 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
 
     automatic = _comparison(read, first=-4)
     estimated, damaged, live, after_live = automatic["days"]
-    assert automatic["forecast_times"] == ["09:50", "09:40", "08:40"]
     assert automatic["compared_days"] == 3
     assert automatic["compared_intervals"] == sum(
         len(day["hours"]) for day in (estimated, live, after_live)
@@ -164,17 +162,6 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     assert damaged["reason"] == "invalid_forecast_data"
     assert estimated.keys() == live.keys()
     assert all("rule" not in day and "issue" not in day for day in automatic["days"])
-
-    by_time = _comparison(read, first=-4, forecast_time="08:40")
-    assert by_time["forecast_time"] == "08:40"
-    assert by_time["compared_days"] == 2
-    assert by_time["days"][0] == estimated
-    assert by_time["days"][3] == after_live
-    assert by_time["days"][2]["reason"] == "no_forecast_at_time"
-
-    other_time = _comparison(read, first=-4, forecast_time="09:40")
-    assert other_time["compared_days"] == 0
-    assert other_time["days"][0]["reason"] == "no_forecast_at_time"
 
 
 def _first_forecast_date(read: SeriesReads) -> str | None:
@@ -341,35 +328,20 @@ def test_comparison_excludes_an_incomplete_forecast_missing_a_scored_hour(
 
 
 @pytest.mark.parametrize("period", [10, 365])
-@pytest.mark.parametrize("chosen", [None, "09:50"], ids=["automatic", "update-time"])
 def test_comparison_fetches_issued_options_and_picks_once_per_range(
-    series_reads: SeriesReads, period: int, chosen: str | None, monkeypatch: pytest.MonkeyPatch
+    series_reads: SeriesReads, period: int
 ) -> None:
     for offset in range(-4, 0):
         _meter_day(series_reads, offset, 20)
         for clock in (time(8, 50), time(9, 50), time(9, 50, 30)):
             slot = datetime.combine(local_day(offset - 1), clock, ZONE)
             _issue(series_reads, offset, slot, 22, delay=7)
-    comparison_queries = CaptureQueriesContext(connection)
-
-    def measure(*args: Any, **kwargs: Any) -> ComparisonResult:
-        with comparison_queries:
-            return production_comparison(*args, **kwargs)
-
-    if chosen is None:
-        with comparison_queries:
-            result = production_comparison(
-                series_reads.plant,
-                start_date=local_day(-period),
-                end_date=local_day(-1),
-            )
-        queries = comparison_queries
-        compared_intervals = result.compared_intervals
-    else:
-        monkeypatch.setattr(performance, "production_comparison", measure)
-        with CaptureQueriesContext(connection) as queries:
-            api_result = _comparison(series_reads, first=-period, forecast_time=chosen)
-        compared_intervals = api_result["compared_intervals"]
+    with CaptureQueriesContext(connection) as queries:
+        result = production_comparison(
+            series_reads.plant,
+            start_date=local_day(-period),
+            end_date=local_day(-1),
+        )
     assert (
         sum(
             'FROM "plants_methodissue"' in query["sql"]
@@ -378,8 +350,8 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
         )
         == 3
     )
-    assert len(comparison_queries) <= 8
-    assert compared_intervals > 0
+    assert len(queries) <= 8
+    assert result.compared_intervals > 0
 
 
 def _daylight_intervals(
@@ -434,12 +406,12 @@ def test_comparison_returns_daylight_errors_for_the_scored_forecast(
             assert row["outage"] is True
             assert row["scored"] is True
             assert row["forecast_energy_mwh"] == 0.0
-            assert row["forecast_error_mwh"] == -actual
+            assert row["forecast_error_mwh"] == actual
         else:
             assert row["outage"] is False
             assert row["scored"] is True
             assert row["forecast_energy_mwh"] == interval["energy_mwh"] == pytest.approx(power_mw)
-            assert row["forecast_error_mwh"] == pytest.approx(power_mw - actual)
+            assert row["forecast_error_mwh"] == pytest.approx(actual - power_mw)
     if not outage:
         assert answer["compared_intervals"] == len(intervals)
         assert answer["forecast_error_average_mwh"] == round(power_mw - 4 + 4 / len(intervals), 2)
@@ -519,31 +491,22 @@ def test_comparison_weights_each_compared_hour_equally(series_reads: SeriesReads
     assert answer["forecast_error_average_mwh"] != pytest.approx((1 + last_error / last_count) / 2)
 
 
-def test_comparison_uses_the_hours_of_each_selected_update(
+def test_comparison_uses_the_hours_of_the_forecast_that_stood(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
-    earlier, latest, tomorrow = offered_issues
-    # 26, 22 and 33 MWh over the 11 daylight hours, shown at the plant's hourly decimals.
-    hourly = {earlier: 2.364, latest: 2.0, tomorrow: 3.0}
-    for clock, issues in ((None, (latest, tomorrow)), ("08:50", (earlier, None))):
-        answer = (
-            _comparison(series_reads)
-            if clock is None
-            else _comparison(series_reads, forecast_time=clock)
-        )
-        for day, issue in zip(answer["days"], issues, strict=True):
-            if issue is None:
-                assert day["reason"] == "no_forecast_at_time"
-                assert all(row["forecast_energy_mwh"] is None for row in day["hours"])
-                continue
-            assert datetime.fromisoformat(day["forecast_slot_at"]) == issue.slot_at
-            assert issue.payloads is not None
-            offset = (issue.target_date - local_day(0)).days
-            expected = _daylight_intervals(series_reads, offset, issue.payloads["60"]["intervals"])
-            assert [
-                (datetime.fromisoformat(row["start"]), row["forecast_energy_mwh"])
-                for row in day["hours"]
-            ] == [(datetime.fromisoformat(row["start"]), hourly[issue]) for row in expected]
+    _, *standing = offered_issues
+    # 22 and 33 MWh over the 11 daylight hours, shown at the plant's hourly decimals.
+    for day, issue, hourly in zip(
+        _comparison(series_reads)["days"], standing, (2.0, 3.0), strict=True
+    ):
+        assert datetime.fromisoformat(day["forecast_slot_at"]) == issue.slot_at
+        assert issue.payloads is not None
+        offset = (issue.target_date - local_day(0)).days
+        expected = _daylight_intervals(series_reads, offset, issue.payloads["60"]["intervals"])
+        assert [
+            (datetime.fromisoformat(row["start"]), row["forecast_energy_mwh"])
+            for row in day["hours"]
+        ] == [(datetime.fromisoformat(row["start"]), hourly) for row in expected]
 
 
 def test_comparison_omits_forecast_for_a_damaged_forecast(series_reads: SeriesReads) -> None:
@@ -559,7 +522,7 @@ def test_comparison_omits_forecast_for_a_damaged_forecast(series_reads: SeriesRe
     assert all(hour["actual_energy_mwh"] is None for hour in missing["hours"])
 
 
-def test_automatic_comparison_scores_the_closest_day_ahead_forecast(
+def test_comparison_scores_the_standing_day_ahead_forecast(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
     _, latest, tomorrow = offered_issues
@@ -577,16 +540,16 @@ def test_automatic_comparison_scores_the_closest_day_ahead_forecast(
 @pytest.mark.parametrize(
     ("measured", "older", "newer", "expected"),
     [
-        (20, 20, 22, 0),
+        (20, 20, 22, 1),
         (None, 21, 40, 1),
         (20, 20, 20.000000001, 1),
-        (0, 1, 40, 0),
+        (0, 1, 40, 1),
         (20, None, None, None),
         (20, None, 55, 1),
     ],
     ids=["older-closer", "no-meter", "watt-hour-tie", "zero-meter", "older-only", "one-day-ahead"],
 )
-def test_automatic_comparison_scores_the_forecast_shown_for_the_day(
+def test_comparison_scores_the_forecast_shown_for_the_day(
     series_reads: SeriesReads,
     measured: float | None,
     older: float | None,
@@ -658,7 +621,7 @@ def test_automatic_scores_a_valid_issue_when_an_older_issue_has_a_negative_total
     )
 
 
-def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pick(
+def test_comparison_scores_daily_and_hourly_figures_of_each_days_standing_forecast(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -671,22 +634,22 @@ def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pic
         read.issue(offset, slot_at=slot, issued_at=slot, power_mw=power)
 
     result = _comparison(read, first=-3)
-    closest, single, partial_day = result["days"]
+    latest, single, partial_day = result["days"]
     assert result["compared_days"] == 3
     assert result["compared_intervals"] == 11 + 11 + 10
-    assert result["forecast_error_total_mwh"] == pytest.approx(11 + 33 + 10)
-    assert result["forecast_error_average_mwh"] == round((11 + 33 + 10) / 32, 2)
-    for offset, day in zip((-3, -2, -1), (closest, single, partial_day), strict=True):
+    assert result["forecast_error_total_mwh"] == pytest.approx(55 + 33 + 40)
+    assert result["forecast_error_average_mwh"] == round((55 + 33 + 40) / 32, 2)
+    for offset, day in zip((-3, -2, -1), (latest, single, partial_day), strict=True):
         forecast = read.forecast(offset)
         assert datetime.fromisoformat(day["forecast_slot_at"]) == datetime.fromisoformat(
             forecast["issue"]["slot_at"]
         )
     assert [
         (datetime.fromisoformat(hour["start"]).astimezone(ZONE).hour, hour["forecast_energy_mwh"])
-        for hour in closest["hours"]
-    ] == [(hour, 2) for hour in range(7, 18)]
+        for hour in latest["hours"]
+    ] == [(hour, 6) for hour in range(7, 18)]
     assert partial_day["reason"] is None
-    assert datetime.fromisoformat(partial_day["forecast_slot_at"]) == _slot(-2, 8)
+    assert datetime.fromisoformat(partial_day["forecast_slot_at"]) == _slot(-2, 9)
 
 
 @pytest.mark.parametrize(
@@ -782,7 +745,7 @@ def test_comparison_scores_the_forecast_with_the_recorded_full_outage(
         assert row["outage"] is True
         assert row["scored"] is True
         assert row["forecast_energy_mwh"] == 0.0
-        assert row["forecast_error_mwh"] == -0.833
+        assert row["forecast_error_mwh"] == 0.833
 
 
 def _comparison(read: SeriesReads, first: int = -2, **query: str) -> dict[str, Any]:
@@ -792,99 +755,3 @@ def _comparison(read: SeriesReads, first: int = -2, **query: str) -> dict[str, A
         end_date=local_day(-1).isoformat(),
         **query,
     )
-
-
-def test_comparison_offers_only_day_before_update_times_in_the_plant_timezone(
-    series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
-) -> None:
-    read = series_reads
-    _issue(read, -2, _slot(-4, 7), 20)
-    cutoff = _slot(-2, 6, 0)
-    for minute, clock in enumerate((10, 11)):
-        read.issue(
-            -2,
-            slot_at=_slot(-3, clock),
-            issued_at=cutoff + timedelta(minutes=minute),
-            cutoff_at=cutoff,
-        )
-    read.retrospective(-2, time(12, 50))
-
-    answer = _comparison(read)
-    assert answer["forecast_times"] == ["09:50", "08:50"]
-    assert answer["forecast_time"] is None
-
-
-def test_comparison_does_not_offer_update_times_for_saved_forecasts(
-    series_reads: SeriesReads,
-) -> None:
-    answer = _comparison(series_reads)
-    assert answer["forecast_times"] == []
-    assert answer["forecast_time"] is None
-
-
-def test_a_chosen_time_skips_saved_forecasts_without_reading_their_issuances(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    read.meter(-2)
-    read.meter(-1)
-    read.issue(-1, issued_at=_slot(-2, 9))
-
-    answer = _comparison(read, forecast_time="09:50")
-
-    saved, method = answer["days"]
-    assert answer["compared_days"] == 1
-    assert saved["reason"] == "no_forecast_at_time"
-    assert all(row["forecast_energy_mwh"] is None for row in saved["hours"])
-    assert method["reason"] is None
-
-
-def test_comparison_at_one_time_keeps_the_pick_when_production_changes(
-    series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
-) -> None:
-    earlier, _, _ = offered_issues
-    answer = _comparison(series_reads, forecast_time="08:50")
-    assert answer["forecast_time"] == "08:50"
-    assert answer["forecast_times"] == ["09:50", "08:50"]
-    assert answer["compared_days"] == 1
-    compared, missing = answer["days"]
-    assert datetime.fromisoformat(compared["forecast_slot_at"]) == earlier.slot_at
-    assert sum(hour["forecast_energy_mwh"] for hour in compared["hours"]) == pytest.approx(
-        26, abs=0.02
-    )
-    assert compared["forecast_error_total_mwh"] == pytest.approx(6)
-    assert missing["reason"] == "no_forecast_at_time"
-
-    ProductionObservation.objects.filter(plant=series_reads.plant).delete()
-    _meter_daylight(series_reads, -2, 26)
-
-    compared, missing = series_reads.compare(-2, -1, forecast_time="08:50")
-    assert datetime.fromisoformat(compared["forecast_slot_at"]) == earlier.slot_at
-    assert compared["forecast_error_total_mwh"] == pytest.approx(0, abs=1e-6)
-    assert missing["reason"] == "production_not_in_yet"
-
-
-@pytest.mark.parametrize("language", ["en", "tr"])
-@pytest.mark.parametrize("value", ["07:00", "8:50", "08:50:00", "25:00", "", ["07:00", "08:50"]])
-def test_comparison_refuses_a_time_the_range_cannot_use(
-    series_reads: SeriesReads,
-    offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue],
-    language: str,
-    value: str | list[str],
-) -> None:
-    response = series_reads.client.get(
-        series_reads.path("performance"),
-        {
-            "start_date": local_day(-2).isoformat(),
-            "end_date": local_day(-1).isoformat(),
-            "forecast_time": value,
-        },
-        HTTP_ACCEPT_LANGUAGE=language,
-    )
-    assert response.status_code == 400
-    assert response.json()["fields"] == {
-        "forecast_time": {
-            "en": "Choose one of this range's forecast times.",
-            "tr": "Bu tarih aral\u0131ğ\u0131n\u0131n tahmin saatlerinden birini seçin.",
-        }[language]
-    }

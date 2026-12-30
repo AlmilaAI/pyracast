@@ -524,9 +524,7 @@ export function selectedFigureQuery(forecast: Forecast, resolution: 15 | 60) {
         resolution_minutes: resolution,
         ...(selection?.mode === "manual" && selection.forecast_id != null
             ? { forecast_id: selection.forecast_id }
-            : selection?.mode === "best"
-              ? { selection_mode: "best" as const }
-              : {}),
+            : {}),
         ...(forecast.figure_stamp
             ? { expected_stamp: forecast.figure_stamp }
             : {}),

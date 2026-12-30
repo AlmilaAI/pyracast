@@ -342,8 +342,13 @@ def test_concurrent_stop_changing_sibling_day_fingerprint_discards_publish_and_r
     # Next delivery commits with the updated day_fingerprint for FIRST + 1.
     deliver_forecast_update(state.pk, bypass_admission=True)
     day2 = FIRST + timedelta(days=1)
-    due_after = assess_plant_calls(rp.plant, run_at + timedelta(minutes=1)).due
-    assert not due_after
+    # Only the own round of the day before is still to come, and its delivery ends the queue.
+    after = run_at + timedelta(minutes=1)
+    [still_due] = assess_plant_calls(rp.plant, after).due
+    assert still_due.call_key.call_scope == "today"
+    daylight_state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="today")
+    deliver_forecast_update(daylight_state.pk, bypass_admission=True)
+    assert not assess_plant_calls(rp.plant, after).due
     ver_day2 = MethodIssueVersion.objects.get(issue=rp.issue_on(day2), version_number=1)
     assert ver_day2.call_fingerprint == call_fp_before
 
@@ -1023,9 +1028,13 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
         plant=rp.plant, slot_at=LIVE_SLOT, call_scope="ahead"
     )
     assert fwd_state.lane == ForecastUpdateLane.FORWARD
-    assert bg_state.lane == ForecastUpdateLane.BACKGROUND
+    # The past day's own round judges its later hours, so it waits like the earlier one.
+    daylight_state = ForecastUpdateState.objects.get(
+        plant=rp.plant, slot_at=LIVE_SLOT, call_scope="today"
+    )
+    assert bg_state.lane == daylight_state.lane == ForecastUpdateLane.BACKGROUND
     assert fwd_state.due_since == activation_at
-    assert bg_state.due_since == activation_at
+    assert bg_state.due_since == daylight_state.due_since == activation_at
     assert health_count("overdue_forecast_updates", first_cycle) == 0
     assert health_count("overdue_forecast_updates", activation_at + timedelta(minutes=29)) == 0
     assert health_count("overdue_forecast_updates", activation_at + timedelta(minutes=31)) == 1
@@ -1047,9 +1056,13 @@ def test_fresh_catch_up_of_old_revision_is_overdue_only_after_threshold_from_act
         == 1
     )
 
-    rp.at(activation_at + timedelta(minutes=6))
-    deliver_forecast_update(bg_state.pk, bypass_admission=True)
+    served_at = activation_at + timedelta(minutes=6)
+    rp.at(served_at)
+    for past_state in (bg_state, daylight_state):
+        deliver_forecast_update(past_state.pk, bypass_admission=True)
     assert not ForecastUpdateState.objects.filter(plant=rp.plant).exists()
+    assert not assess_plant_calls(rp.plant, served_at).due
+    assert health_count("overdue_forecast_updates", activation_at + timedelta(hours=25)) == 0
 
     restored = _seed_plant(monkeypatch, settings, label="basis_restore_age", seed_weather=False)
     restored.morning(LIVE_SLOT)

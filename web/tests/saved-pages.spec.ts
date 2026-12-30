@@ -511,7 +511,7 @@ test("a past day shows only a forecast checked after the plant's midnight", asyn
     expect(bars(archived, "energy")).toBe(2);
 
     const pinned = await savedPage(
-        `${address}&forecast=best`,
+        `${address}&forecast=12`,
         copyWithIssue(previous, "archived"),
         localClock(afterMidnight),
     );
@@ -559,12 +559,12 @@ test("the saved plant zone governs the ended day and its update time", async () 
     expect(defaultDay).toContain('<h2><time datetime="2026-11-12">');
 });
 
-test("only valid forecast choices hold back the saved Automatic forecast", async () => {
+test("only valid forecast choices hold back the saved default forecast", async () => {
     const date = "2026-11-11";
     const address = plantAddress("forecast", date);
     for (const choice of [
         "",
-        "zero",
+        "best",
         "0",
         "-1",
         "01",
