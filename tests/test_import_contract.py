@@ -15,6 +15,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
 # Lower layers never import higher ones; the allowlists below only shrink.
 LAYERS: tuple[tuple[str, ...], ...] = (
     (
+        "brand",
         "collection_window",
         "contact_details",
         "eic",

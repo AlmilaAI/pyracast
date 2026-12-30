@@ -15,6 +15,10 @@ def plant_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/forecast/")
 
 
+def approval_plant_url(region: Region) -> str:
+    return f"{plant_url(region)}?from=approval"
+
+
 def outages_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/outages/")
 
