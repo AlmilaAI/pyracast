@@ -1022,7 +1022,7 @@ def test_a_later_round_alone_does_not_hold_a_day_and_renewal_fills_it(ready: Mor
     total = after["page"]["retrospective"]["daylight"]["energy_mwh"]
     assert after["saved"]["total_mwh"] == pytest.approx(total)
     assert after["workbook_forecast_sum"] == pytest.approx(total)
-    assert after["workbook_times"] == ["Calculated afterwards"]
+    assert after["workbook_times"] == ["Model forecast"]
     assert after["old_days"] == frozenset()
     plans_nothing(site)
 

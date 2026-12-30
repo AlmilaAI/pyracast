@@ -336,7 +336,18 @@ test("mixed full-stop and unknown-impact outages keep full-stop zeros when compl
         page
             .getByRole("table", { name: "Hourly values" })
             .locator(".interval-value"),
-    ).toHaveText(["4.000", "5.000", "6.000", "7.000"]);
+    ).toHaveText([
+        "—",
+        "—",
+        "4.000",
+        "5.000",
+        "—",
+        "6.000",
+        "—",
+        "7.000",
+        "—",
+        "—",
+    ]);
     await expect(
         page.locator("section.panel").getByRole("status"),
     ).toContainText(
@@ -370,7 +381,18 @@ test("mixed full-stop and unknown-impact outages keep full-stop zeros when compl
         page
             .getByRole("table", { name: "Hourly values" })
             .locator(".interval-value"),
-    ).toHaveText(["4.000", "0.000", "6.000", "7.000"]);
+    ).toHaveText([
+        "—",
+        "—",
+        "4.000",
+        "0.000",
+        "—",
+        "6.000",
+        "—",
+        "7.000",
+        "—",
+        "—",
+    ]);
     await expect(
         page.locator("section.panel").getByRole("status"),
     ).toContainText(

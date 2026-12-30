@@ -2,10 +2,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import chain
 from typing import Literal
 
 from pyracast.error_cost import DeviationTerms, Direction, ImbalanceTerms, PriceLimits, PriceSteps
-from pyracast.market_rules.register import Entry, on_day
+from pyracast.market_rules.register import Entry, on_day, timeline
 
 _DIRECTION_CODE: dict[Direction, str] = {
     Direction.SHORT: "deficit",
@@ -39,8 +40,8 @@ class DayRates:
     def complete(self) -> bool:
         return (
             not self.quarter_hour
-            and self.formula is not None
-            and bool(self.imbalance_terms)
+            and self.imbalance_terms is not None
+            and self.imbalance_terms.keys() == set(Direction)
             and self.deviation_terms is not None
         )
 
@@ -178,6 +179,16 @@ def day_rates(lines: dict[str, list[Entry]], day: date) -> DayRates:
         many_faults_coefficient=many_faults_coeff,
         used_entries={code: rates[code] for code in used_codes if code in rates},
     )
+
+
+def first_unpriced_day(entries: list[Entry], proposal: Entry) -> date | None:
+    """First day whose costs can be calculated now but not once the proposal is recorded."""
+    before, after = timeline(entries), timeline([proposal, *entries])
+    versions = chain(*before.values(), *after.values())
+    for day in sorted({entry.decision.first_day for entry in versions}):
+        if day_rates(before, day).complete and not day_rates(after, day).complete:
+            return day
+    return None
 
 
 def licensed_tolerance(lines: dict[str, list[Entry]], day: date) -> Decimal:

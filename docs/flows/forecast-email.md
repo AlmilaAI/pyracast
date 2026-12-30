@@ -1,20 +1,19 @@
 # Forecast email
 
-Scheduling, composing, updating and stopping daily customer forecast emails. Delivery
-at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work).
+See [at-most-once delivery](../ARCHITECTURE.md#background-work).
 
 ## Where
 
 - `src/pyracast/notifications/` — `send_window.py`, `regular_plan.py`, `first_schedule.py`
   (slots, windows, initial schedule); `update_assessment.py`, `update_delivery.py`,
   `delivery_ends.py`; `jobs.py`, `email_replacement.py`.
-- `src/pyracast/retention.py` — post-delivery cleanup of rendered bytes and recipient addresses.
+- `src/pyracast/retention.py` — post-delivery cleanup.
 - Related: [zero-price-hours.md](zero-price-hours.md) (one-shot zero-price question emails).
 
 ## Settings
 
-- Daily delivery runs at 09:00 or a later half hour; updates run until plan filing, all day or
-  never. Moving delivery earlier sends today's unsent mail immediately (`regular_plan.py`).
+- Delivery starts at 09:00 or a later half hour. Significant changes trigger updates until
+  filing, all day or never. Moving delivery earlier sends today's unsent mail immediately (`regular_plan.py`).
 - First approval opens Settings and auto-starts delivery only for eligible ordinary plants with
   no prior saved delivery-off setting (`first_schedule.py`; default recipient is creator or
   workspace admin; Bcc wins To/Cc/Bcc conflicts). Internal workspaces and plants with no
@@ -42,9 +41,11 @@ at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work)
 
 ## Must hold
 
-- **Send-time authorization and recipient narrowing:** every delivery rechecks current-location
-  approval, delivery-enabled status, recipient authorization and the recipient limit at send
-  time (over-limit lists skip). Update emails send only to still-authorized recipients of the
+- Warn before figures in preview, both bodies and workbook totals. Give tomorrow's saved
+  slot in plant time if known. Name tomorrow when slots differ. Report recalculation
+  failures separately.
+- **At send time** recheck current-location approval, delivery settings and recipient
+  authorization. Skip over-limit lists. Update emails send only to still-authorized recipients of the
   original email; retries never widen the recipient set, and changed roles downgrade to Bcc
   when needed.
 - **Retries and restore safety:** retry only proven-unsent mail until cutoff, refusal or

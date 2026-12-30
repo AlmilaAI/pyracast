@@ -126,5 +126,6 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     assert (note in message.body) is not own_issue
     assert ("Last update:" in message.body) is not own_issue
     sheet = attached_sheet(message)
-    assert sheet["C7"].value == 120
-    assert (note in [cell.value for cell in sheet["A"]]) is not own_issue
+    assert sheet["C7" if own_issue else "C8"].value == 120
+    assert (sheet["A6"].value == note) is not own_issue
+    assert [cell.value for cell in sheet["A"]].count(note) == (0 if own_issue else 1)

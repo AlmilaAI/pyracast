@@ -23,7 +23,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
     ],
 )
 @pytest.mark.parametrize("updates", ["different", "shared", "today-only"])
-def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow_first(
+def test_email_and_workbook_put_tomorrow_first_and_label_only_the_saved_slot(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     language: str,
     today_label: str,
@@ -57,6 +57,12 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
                 if language == "en"
                 else "Tahmin güncellenemedi."
             )
+            if updates == "different":
+                expected_stale = (
+                    "Tomorrow\u2019s forecast could not be updated."
+                    if language == "en"
+                    else "Yar\u0131n\u0131n tahmini güncellenemedi."
+                )
             assert expected_stale in body
             assert "08:50" in body
         else:

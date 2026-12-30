@@ -172,7 +172,7 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
             "That choice happens after production is known",
         );
         await expect(page.locator("#live-vs-replay")).toContainText(
-            "day calculated afterwards",
+            "Model forecast: What would our model have forecast that day?",
         );
         await expect(page.locator("#live-vs-replay")).toContainText(
             "history can change when someone corrects an outage",
@@ -210,7 +210,7 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
             "99.3% (0.07 MW)",
         );
         await expect(page.locator("main")).toContainText(
-            "We label these estimates separately. They never fill gaps in a live sales comparison.",
+            "We label model forecasts separately, and they never fill gaps in a live sales comparison.",
         );
 
         await expect(

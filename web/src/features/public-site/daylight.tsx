@@ -162,7 +162,10 @@ function useSolarClock(
     }
 
     const fixed =
-        (clock[0] === 2 || clock[0] === 3) && clock[1] >= date ? clock : null;
+        (clock[0] === 2 || clock[0] === 3) &&
+        (clock[1] === date || clock[1] === tomorrowDate)
+            ? clock
+            : null;
     const activeDate = fixed ? fixed[1] : hasPreview ? previewDate : date;
 
     function seek(minute: number | null) {
@@ -276,12 +279,7 @@ function useSolarClock(
         plant,
     ]);
 
-    const day =
-        activeDate === tomorrowDate
-            ? tomorrow
-            : activeDate === date
-              ? today
-              : solarDay(place, activeDate);
+    const day = activeDate === tomorrowDate ? tomorrow : today;
     const skyDay = clock[0] === 1 ? today : day;
     const minute = fixed
         ? fixed[2]

@@ -112,9 +112,13 @@
   </section>
   {% endif %}
   {% if past and not source_only %}<p class="rate-alert">{% translate "Past months will change too." %}</p>{% endif %}
+  {% if unpriced %}<div class="rate-alert">
+    <strong>{% blocktranslate with day=unpriced|date:"j F Y" %}First day without an error cost: {{ day }}{% endblocktranslate %}</strong>
+    {% if passkey %}<label class="rate-end"><input type="checkbox" name="unpriced" value="yes" form="save-decision" required> {% translate "This is intended." %}</label>{% endif %}
+  </div>{% endif %}
   {% if not passkey %}<a class="text-link" href="{% url 'admin:workspace_passkeys' %}">{% translate "Add a passkey in the console to make changes." %}</a>
   {% else %}
-  <form class="form" method="post">{% csrf_token %}
+  <form class="form" id="save-decision" method="post">{% csrf_token %}
     <input type="hidden" name="ticket" value="{{ ticket }}">
     <label class="rate-end"><input type="checkbox" name="confirm" value="yes" required> {% translate "I checked the first day, source and rates." %}</label>
     <div class="rate-actions">
