@@ -123,23 +123,23 @@ def test_a_range_of_copied_plans_names_no_closer_side(
     said, days = _file(read, _range(-2))
     scale = 1000 if unit == "kWh" else 1
     forecast, plan = copied
-    assert said[f"Pyracast hourly error, total ({unit})"] == pytest.approx(
+    assert said[f"KGÜP forecast hourly error, total ({unit})"] == pytest.approx(
         16 * (forecast - 10) * scale
     )
-    assert said[f"First KGÜP hourly error, total ({unit})"] == float(16 * (plan - 10) * scale)
+    assert said[f"KGÜP hourly error, total ({unit})"] == float(16 * (plan - 10) * scale)
     assert f"Pyracast and first KGÜP hourly error, total ({unit})" not in said
     assert said["KGÜP"] == (
         "The first version filed for the day. "
         "KGÜP matches the rounded Pyracast forecast on 2 of 2 days."
     )
-    assert said[f"Production in compared hours ({unit})"] == 160 * scale
+    assert said[f"Output in compared hours ({unit})"] == 160 * scale
     assert [day["Status"] for day in days] == [
         "Same when rounded",
         "Same when rounded",
     ]
-    assert [day[f"Production in compared hours ({unit})"] for day in days] == [80 * scale] * 2
+    assert [day[f"Output in compared hours ({unit})"] for day in days] == [80 * scale] * 2
     for day in days:
-        assert day[f"Pyracast hourly error, total ({unit})"] == pytest.approx(
+        assert day[f"KGÜP forecast hourly error, total ({unit})"] == pytest.approx(
             8 * (forecast - 10) * scale
         )
         assert day[f"KGÜP hourly error, total ({unit})"] == float(8 * (plan - 10) * scale)
@@ -181,7 +181,7 @@ def test_the_closer_side_rests_on_the_days_with_a_plan_of_their_own(
         "The first version filed for the day. "
         "KGÜP matches the rounded Pyracast forecast on 2 of 3 days."
     )
-    assert said["First KGÜP hourly error, total (MWh)"] == pytest.approx(totals["plan"], abs=0.005)
+    assert said["KGÜP hourly error, total (MWh)"] == pytest.approx(totals["plan"], abs=0.005)
     assert [day["Status"] for day in days] == [
         "Same when rounded",
         "Same when rounded",
@@ -217,10 +217,14 @@ def test_one_copied_day_keeps_both_errors_alone_and_in_a_range(series_reads: Ser
     assert answer["lower_error"] is None
     for query in (_range(-3, -2), _range(-2, -2)):
         said, days = _file(read, query, "tr")
-        assert said["Pyracast saatlik hata, toplam (MWh)"] == 32.032
-        assert said["İlk KGÜP saatlik hata, toplam (MWh)"] == 32
-        assert said["Pyracast Hata / üretim (%)"] == days[-1]["Pyracast Hata / üretim (%)"] == 50.1
-        assert said["İlk KGÜP Hata / üretim (%)"] == days[-1]["KGÜP Hata / üretim (%)"] == 50
+        assert said["KGÜP tahmini saatlik hata, toplam (MWh)"] == 32.032
+        assert said["KGÜP saatlik hata, toplam (MWh)"] == 32
+        assert (
+            said["KGÜP tahmini Hata / üretim (%)"]
+            == days[-1]["KGÜP tahmini Hata / üretim (%)"]
+            == 50.1
+        )
+        assert said["KGÜP Hata / üretim (%)"] == days[-1]["KGÜP Hata / üretim (%)"] == 50
         assert days[-1]["Durum"] == "Yuvarlan\u0131nca ayn\u0131"
         assert said["KGÜP"] == (
             "Gün için girilen ilk sürüm. "
@@ -229,15 +233,11 @@ def test_one_copied_day_keeps_both_errors_alone_and_in_a_range(series_reads: Ser
         )
         said, days = _file(read, query)
         assert (
-            said["Pyracast Error / production (%)"]
-            == days[-1]["Pyracast Error / production (%)"]
+            said["KGÜP forecast Error / output (%)"]
+            == days[-1]["KGÜP forecast Error / output (%)"]
             == 50.1
         )
-        assert (
-            said["First KGÜP Error / production (%)"]
-            == days[-1]["KGÜP Error / production (%)"]
-            == 50
-        )
+        assert said["KGÜP Error / output (%)"] == days[-1]["KGÜP Error / output (%)"] == 50
         assert days[-1]["Status"] == "Same when rounded"
         assert said["KGÜP"] == (
             "The first version filed for the day. "
@@ -257,7 +257,7 @@ def test_a_plan_equal_to_another_forecast_of_ours_keeps_the_closer_side(
     assert [day["plan_matches_forecast"]["kind"] for day in answer["days"]] == ["other"] * 2
     assert answer["lower_error"] == "forecast"
     said, days = _file(read, _range(-2))
-    assert "First KGÜP hourly error, total (MWh)" in said
+    assert "KGÜP hourly error, total (MWh)" in said
     assert [day["Status"] for day in days] == [None, None]
 
 
@@ -318,7 +318,7 @@ def test_the_file_counts_each_hour_left_out_under_one_cause(
     else:
         assert said["Not counted"] == (f"{left_out} hours (curtailment 3, missing data {missing})")
         assert said["Prepared on"] == datetime(2026, 11, 9)
-        production = "Production in compared hours (MWh)"
+        production = "Output in compared hours (MWh)"
     assert said[production] == 10 * (5 + 7 + 8)
     assert [day[production] for day in days[1:]] == [50, 70, 80, None]
 
@@ -330,8 +330,8 @@ def test_the_file_of_a_plant_without_a_plan_names_only_the_causes_that_occur(
     read.meter(-1, 0, by_hour=dict.fromkeys(SUNNY, 10))
     _forecast(read, -1, 11, hours=SUNNY, clock=time(9, 50))
     said, [day] = _file(read, _range(-1))
-    assert said["Production in compared hours (MWh)"] == 80
-    assert day["Production in compared hours (MWh)"] == 80
+    assert said["Output in compared hours (MWh)"] == 80
+    assert day["Output in compared hours (MWh)"] == 80
     assert not {"KGÜP", "Not counted"} & said.keys()
 
     ProductionObservation.objects.filter(

@@ -84,7 +84,7 @@ def _about_facts(sheet: Worksheet) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("language", "interval_minutes", "error", "total", "average", "forecast_time", "production"),
+    ("language", "interval_minutes", "error", "total", "average", "forecast", "production"),
     [
         (
             "tr",
@@ -92,7 +92,7 @@ def _about_facts(sheet: Worksheet) -> dict[str, Any]:
             "saatlik hata",
             "toplam",
             "ortalama",
-            "Tahmin saati",
+            "Tahmin",
             "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim",
         ),
         (
@@ -101,7 +101,7 @@ def _about_facts(sheet: Worksheet) -> dict[str, Any]:
             "15 dakikal\u0131k hata",
             "toplam",
             "ortalama",
-            "Tahmin saati",
+            "Tahmin",
             "Karş\u0131laşt\u0131r\u0131lan çeyrek saatlerde üretim",
         ),
         (
@@ -110,8 +110,8 @@ def _about_facts(sheet: Worksheet) -> dict[str, Any]:
             "hourly error",
             "total",
             "average",
-            "Forecast time",
-            "Production in compared hours",
+            "Forecast",
+            "Output in compared hours",
         ),
         (
             "en",
@@ -119,18 +119,18 @@ def _about_facts(sheet: Worksheet) -> dict[str, Any]:
             "15-minute error",
             "total",
             "average",
-            "Forecast time",
-            "Production in compared quarter hours",
+            "Forecast",
+            "Output in compared quarter hours",
         ),
     ],
 )
-def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
+def test_summary_names_each_error_and_the_market_choice_only_when_offered(
     language: str,
     interval_minutes: int,
     error: str,
     total: str,
     average: str,
-    forecast_time: str,
+    forecast: str,
     production: str,
 ) -> None:
     start = datetime(2026, 11, 11, 9, tzinfo=UTC)
@@ -159,6 +159,7 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
     result = replace(
         single_day,
         days=(replace(single_day.days[0], plan_state="paired"),),
+        beside="plan",
         plan_state="paired",
         plan_error_total_mwh=Decimal(0),
         plan_error_average_mwh=Decimal(0),
@@ -178,13 +179,18 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
     automatic = summary(result)
     assert [label for label in automatic if error in label] == [
         f"{name} {error}, {figure} (MWh)"
-        for name in ("Pyracast", "\u0130lk KGÜP" if language == "tr" else "First KGÜP")
+        for name in (forecast, "KGÜP")
         for figure in (total, average)
     ]
-    assert automatic[f"Pyracast {error}, {average} (MWh)"] == pytest.approx(1 / 3, abs=1e-12)
+    assert automatic[f"{forecast} {error}, {average} (MWh)"] == pytest.approx(1 / 3, abs=1e-12)
     assert automatic[f"{production} (MWh)"] == 1
-    assert not {forecast_time, "Unit", "Birim"} & automatic.keys()
-    assert summary(replace(result, forecast_time="09:50"))[forecast_time] == "09:50"
+    assert not {forecast, "Unit", "Birim"} & automatic.keys()
+    chosen = summary(replace(result, gate="sale", gates=("sale", "plan")))[forecast]
+    assert chosen == (
+        "GÖP tahmini (önceki gün 12:30'a kadar)"
+        if language == "tr"
+        else "Day-ahead forecast (until 12:30 the day before)"
+    )
 
 
 @pytest.fixture(params=["MWh", "kWh"])
@@ -408,7 +414,7 @@ def test_unlicensed_kwh_workbook_scales_full_precision_decimal_cells() -> None:
     try:
         assert wb.sheetnames == ["Days", "Hours", "About"]
         _days_sheet, hours_sheet, about_sheet = wb.worksheets
-        assert "Pyracast hourly error, total (kWh)" in _about_facts(about_sheet)
+        assert "Forecast hourly error, total (kWh)" in _about_facts(about_sheet)
         assert hours_sheet["D2"].value == pytest.approx(200.4)
         assert hours_sheet["E2"].value == pytest.approx(250.8)
         assert hours_sheet["F2"].value == pytest.approx(50.4)
@@ -473,9 +479,9 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Tahmin saati",
                 "Karş\u0131laşt\u0131r\u0131lan saat",
                 "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim (MWh)",
-                "Pyracast saatlik hata, toplam (MWh)",
+                "Tahmin saatlik hata, toplam (MWh)",
                 "KGÜP saatlik hata, toplam (MWh)",
-                "Pyracast Hata / üretim (%)",
+                "Tahmin Hata / üretim (%)",
                 "KGÜP Hata / üretim (%)",
                 "Geçici",
                 "Durum",
@@ -484,11 +490,11 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Tarih",
                 "Başlang\u0131ç",
                 "Bitiş",
-                "Gerçekleşen (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast \u2212 gerçekleşen (MWh)",
+                "Üretim (MWh)",
+                "Tahmin (MWh)",
+                "Tahmin \u2212 üretim (MWh)",
                 "KGÜP (MWh)",
-                "KGÜP \u2212 gerçekleşen (MWh)",
+                "KGÜP \u2212 üretim (MWh)",
                 "Durum",
                 "Geçici",
                 "Tahmin saati",
@@ -498,11 +504,11 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Production in compared hours (MWh)",
-                "Pyracast hourly error, total (MWh)",
+                "Output in compared hours (MWh)",
+                "Forecast hourly error, total (MWh)",
                 "KGÜP hourly error, total (MWh)",
-                "Pyracast Error / production (%)",
-                "KGÜP Error / production (%)",
+                "Forecast Error / output (%)",
+                "KGÜP Error / output (%)",
                 "Provisional",
                 "Status",
             )
@@ -510,11 +516,11 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Date",
                 "Start",
                 "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast \u2212 actual (MWh)",
+                "Output (MWh)",
+                "Forecast (MWh)",
+                "Forecast \u2212 output (MWh)",
                 "KGÜP (MWh)",
-                "KGÜP \u2212 actual (MWh)",
+                "KGÜP \u2212 output (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time",
@@ -568,8 +574,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
 @pytest.mark.parametrize(
     ("language", "titles", "kind", "afterwards"),
     [
-        ("en", ["Days", "Hours", "About"], "comparison", "Calculated afterwards"),
-        ("tr", ["Günler", "Saatler", "Bilgi"], "karsilastirma", "Sonradan hesapland\u0131"),
+        ("en", ["Days", "Hours", "About"], "comparison", "Model forecast"),
+        ("tr", ["Günler", "Saatler", "Bilgi"], "karsilastirma", "Model tahmini"),
     ],
 )
 def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
@@ -585,7 +591,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     read.plant.save(update_fields=["name"])
     slot = datetime.combine(local_day(-3), time(8, 50), ZONE)
     read.issue(-2, slot_at=slot, issued_at=slot, power_mw=8)
-    late_slot = slot.replace(hour=9)
+    late_slot = slot.replace(hour=16)
     read.issue(-2, slot_at=late_slot, issued_at=late_slot, power_mw=2)
     read.meter(-2, 4, by_hour={12: 0, 13: 10})
     read.retrospective(-3, time(8, 50), power_mw=5)
@@ -593,7 +599,6 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     query = {
         "start_date": local_day(-3).isoformat(),
         "end_date": local_day(-1).isoformat(),
-        "forecast_time": "08:50",
     }
     [estimated, day, missing] = read.read("performance", **query)["days"]
 
@@ -630,7 +635,6 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         assert about["B6"].value == (
             "Türkiye saati (UTC+3)" if language == "tr" else "Türkiye time (UTC+3)"
         )
-        assert about["B7"].value == "08:50"
         prepared_cell = about.cell(about.max_row, 2)
         assert isinstance(prepared_cell.value, datetime)
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
@@ -875,6 +879,7 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
     [
         {"start_date": "2026-11-06"},
         {"forecast_time": "08:50"},
+        {"gate": "day"},
         {"kind": "daily"},
         {"plan_mode": "automatic"},
         {"plan_source": "company"},
@@ -1257,12 +1262,10 @@ def test_a_quarter_hour_plant_copies_its_plan_from_the_hours_of_the_forecast(
     assert answer["forecast_error_total_mwh"] < answer["plan_error_total_mwh"]
     assert answer["lower_error"] is None
     copied = summary()
-    assert copied["Pyracast Error / production (%)"] == pytest.approx(
+    assert copied["Forecast Error / output (%)"] == pytest.approx(
         answer["forecast_error_share"] * 100
     )
-    assert copied["First KGÜP Error / production (%)"] == pytest.approx(
-        answer["plan_error_share"] * 100
-    )
+    assert copied["KGÜP Error / output (%)"] == pytest.approx(answer["plan_error_share"] * 100)
     assert copied["Not counted"] == "1 hour (missing data 1)"
 
 
@@ -1329,7 +1332,7 @@ def test_quarter_comparison_and_export_enforce_roles_and_confidentiality(
     assert foreign.get(read.path("performance/export"), query).status_code in (403, 404)
 
 
-def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_plan() -> None:
+def test_comparison_workbook_covers_outage_status_missing_plan_and_partial_copied_plan() -> None:
     day1 = date(2026, 9, 28)
     day2 = date(2026, 9, 29)
     start1 = datetime(2026, 9, 28, 7, tzinfo=UTC)
@@ -1368,27 +1371,19 @@ def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_p
         hours=(outage_hour,),
         forecast_slot_at=start1 - HOUR,
     )
-    late = replace(base, plan_state="late", days=(replace(base.days[0], plan_state="late"),))
-    with translation.override("en"):
-        late_wb = load_workbook(BytesIO(comparison_workbook(late)))
-    try:
-        hours_sheet, about_sheet = late_wb["Hours"], late_wb["About"]
-        assert hours_sheet["G2"].value == "Outage"
-        facts = _about_facts(about_sheet)
-        assert facts["First KGÜP hourly error, total (MWh)"] == "After 15:30"
-        assert facts["First KGÜP hourly error, average (MWh)"] == "After 15:30"
-    finally:
-        late_wb.close()
-
     missing_plan = replace(
-        base, plan_state="missing", days=(replace(base.days[0], plan_state="missing"),)
+        base,
+        beside="plan",
+        plan_state="missing",
+        days=(replace(base.days[0], plan_state="missing"),),
     )
     with translation.override("en"):
         missing_wb = load_workbook(BytesIO(comparison_workbook(missing_plan)))
     try:
+        assert missing_wb["Hours"]["I2"].value == "Outage"
         missing_facts = _about_facts(missing_wb["About"])
-        assert missing_facts["First KGÜP hourly error, total (MWh)"] is None
-        assert missing_facts["First KGÜP hourly error, average (MWh)"] is None
+        assert missing_facts["KGÜP hourly error, total (MWh)"] is None
+        assert missing_facts["KGÜP hourly error, average (MWh)"] is None
     finally:
         missing_wb.close()
 
@@ -1414,6 +1409,7 @@ def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_p
         counted_days=(day1_row, day2_row),
         daylight_intervals=2,
         compared_intervals=2,
+        beside="plan",
         plan_state="paired",
         plan_error_total_mwh=Decimal("0.2"),
         plan_error_average_mwh=Decimal("0.1"),
@@ -1446,14 +1442,14 @@ def test_plan_only_workbook_counts_production_and_rounds_percentage_points(
         daily, hourly, about = book.worksheets
         header, labels, [row] = _days_table(daily)
         assert row[2:6] == (11, 88, None, 11.044)
-        assert row[labels.index("Pyracast Error / production (%)")] is None
-        plan = labels.index("KGÜP Error / production (%)")
+        assert row[labels.index("Forecast Error / output (%)")] is None
+        plan = labels.index("KGÜP Error / output (%)")
         assert row[plan] == 12.6
         assert daily.cell(header + 1, plan + 1).number_format == "#,##0.0"
         _, *hours = hourly.values
         assert [hour[4:8] for hour in hours] == [(None, None, 6.996, -1.004)] * 11
         facts = _about_facts(about)
-        assert facts["First KGÜP Error / production (%)"] == 12.6
-        assert facts["Production in compared hours (MWh)"] == 88
+        assert facts["KGÜP Error / output (%)"] == 12.6
+        assert facts["Output in compared hours (MWh)"] == 88
     finally:
         book.close()

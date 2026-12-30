@@ -96,7 +96,7 @@ def issued_answers(site: CapacitySite, closest: MethodIssue) -> list[bytes]:
         ("forecast", {"date": tomorrow, "resolution_minutes": "60"}),
         ("days", {}),
         ("performance", {"start_date": day, "end_date": day}),
-        ("forecast", {"date": day, "selection_mode": "best"}),
+        ("forecast", {"date": day}),
     ]
     answers = []
     for endpoint, query in queries:
@@ -115,7 +115,7 @@ def issued_answers(site: CapacitySite, closest: MethodIssue) -> list[bytes]:
     ) == pytest.approx(22)
     selected = json.loads(answers[4])
     assert selected["selection"]["forecast_id"] == closest.pk
-    assert selected["selection"]["rule"] == "closest_to_production"
+    assert selected["selection"]["rule"] == "before_deadline"
     assert selected["result"]["daylight"]["energy_mwh"] == pytest.approx(22)
     saved = next(row for row in json.loads(answers[2])["forecast"] if row["date"] == day)
     assert datetime.fromisoformat(saved["issue"]["slot_at"]) == closest.slot_at

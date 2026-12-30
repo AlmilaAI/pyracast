@@ -255,7 +255,6 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
         known_by=known_by,
         today=local_day(0),
         include_retrospective=True,
-        retrospective_only=True,
     ).by_day
     assert day_only_shadow not in retro_options
     retro_ids = {opt.forecast_id for opts in retro_options.values() for opt in opts}

@@ -18,11 +18,17 @@ from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanRead, compatible_plan_hours_by_day
 
 type ComparisonSide = Literal["forecast", "plan"]
-type PlanComparisonState = Literal["none", "paired", "missing", "late"]
+type PlanComparisonState = Literal["none", "paired", "missing"]
 type PlanMatchKind = Literal["compared", "other"]
 COMPARISON_SIDES: tuple[str, ...] = get_args(ComparisonSide.__value__)
 PLAN_COMPARISON_STATES: tuple[str, ...] = get_args(PlanComparisonState.__value__)
 PLAN_MATCH_KINDS: tuple[str, ...] = get_args(PlanMatchKind.__value__)
+# What a forecast is called: by the market decision it stood for, or by how it was made.
+type ForecastName = Literal["sale", "plan", "intraday", "model", "forecast"]
+FORECAST_NAMES: tuple[str, ...] = get_args(ForecastName.__value__)
+# What the second column holds: the plan as filed, or our own forecast that stood when it was due.
+type Beside = Literal["plan", "plan_forecast"]
+BESIDE: tuple[str, ...] = get_args(Beside.__value__)
 
 MIN_POSITIVE_PLAN_HOURS = 4
 MAX_PLAN_DECIMALS = 3

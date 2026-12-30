@@ -2,7 +2,6 @@ from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
@@ -108,10 +107,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.comparison_figure import comparison_figure, issued_hourly_forecast
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.issue_choice import (
-    chosen_days,
-    scored_day_actuals,
-)
+from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import _version_rows, issue_options
 from pyracast.plants.method_outlook import display_changed
 from pyracast.plants.models import (
@@ -131,7 +127,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.performance import production_comparison
 from pyracast.plants.plant_days import _forecast_day
-from pyracast.plants.production import NativeProductionDay, NativeSlot
 from pyracast.platform_admin.operations_page import operations_context
 from pyracast.platform_admin.records import MethodIssueVersionAdmin
 from pyracast.regions.models import Region, RegionStatus
@@ -1238,77 +1233,9 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
     )
     assert comp.days[1].forecast_slot_at == issue2.slot_at
 
-    # Direct scored_day_actuals edge branches.
-    empty_prod = NativeProductionDay(day, (), None, False, ())
-    assert (
-        scored_day_actuals(
-            empty_prod, (), zone_name=read.system.region.timezone, resolution_minutes=60
-        )
-        == {}
-    )
-
-    invalid_slot = NativeSlot(
-        start + 9 * HOUR,
-        start + 10 * HOUR,
-        {"energy_mwh": None, "quality": "invalid", "source": "meter"},
-    )
-    all_bad_prod = NativeProductionDay(
-        day,
-        ((start + 8 * HOUR, start + 9 * HOUR), (start + 9 * HOUR, start + 10 * HOUR)),
-        None,
-        False,
-        (invalid_slot,),
-    )
-    assert (
-        scored_day_actuals(
-            all_bad_prod, (), zone_name=read.system.region.timezone, resolution_minutes=60
-        )
-        == {}
-    )
-
-    valid_slot = NativeSlot(
-        start + 9 * HOUR,
-        start + 10 * HOUR,
-        {"energy_mwh": 20.0, "quality": "valid", "source": "meter"},
-    )
-    good_prod = NativeProductionDay(
-        day, ((start + 9 * HOUR, start + 10 * HOUR),), 20.0, False, (valid_slot,)
-    )
-    zone_name = read.system.region.timezone
-    k9 = ((start + 9 * HOUR).astimezone(UTC), (start + 10 * HOUR).astimezone(UTC))
-    assert scored_day_actuals(good_prod, (), zone_name=zone_name, resolution_minutes=60) == {
-        k9: Decimal("20.0")
-    }
-    assert (
-        scored_day_actuals(
-            good_prod,
-            ((start + 9 * HOUR, start + 10 * HOUR),),
-            zone_name=zone_name,
-            resolution_minutes=60,
-        )
-        == {}
-    )
-    assert scored_day_actuals(
-        good_prod,
-        (),
-        zone_name=zone_name,
-        resolution_minutes=60,
-        compatible_plan_intervals={k9},
-    ) == {k9: Decimal("20.0")}
-    # Non-overlapping compatible_plan_intervals falls back to all valid non-outage actuals.
-    k12 = ((start + 12 * HOUR).astimezone(UTC), (start + 13 * HOUR).astimezone(UTC))
-    assert scored_day_actuals(
-        good_prod,
-        (),
-        zone_name=zone_name,
-        resolution_minutes=60,
-        compatible_plan_intervals={k12},
-    ) == {k9: Decimal("20.0")}
-
     # 4. _version_rows empty ids, MethodIssueVersionAdmin.get_queryset, and _forecast_day.
     assert _version_rows(read.plant.pk, [], timezone.now()) == {}
 
-    # Retrospective issue alongside live version on past day exercises _resolve_past_day_versions.
     read.retrospective(-1, timezone.now().time().replace(hour=6, minute=0, second=0, microsecond=0))
     MethodIssueVersion.objects.create(
         issue=issue1,

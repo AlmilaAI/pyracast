@@ -247,7 +247,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         day_headers = [str(cell or "") for cell in days_rows[header_idx]]
         data_rows = [row for row in days_rows[header_idx + 1 :] if row and row[0] is not None]
         assert len(data_rows) == 2
-        pyracast_err_col = day_headers.index("Pyracast hourly error, total (MWh)")
+        pyracast_err_col = day_headers.index("Forecast hourly error, total (MWh)")
         plan_err_col = day_headers.index("KGÜP hourly error, total (MWh)")
         count_col = day_headers.index("Compared hours")
         forecast_time_col = day_headers.index("Forecast time")
@@ -263,9 +263,9 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
 
         hourly_sheet = wb["Hours"]
         hourly_headers = [str(cell.value or "") for cell in hourly_sheet[1]]
-        pyracast_col = hourly_headers.index("Pyracast (MWh)")
-        pyracast_diff_col = hourly_headers.index("Pyracast \u2212 actual (MWh)")
-        plan_diff_col = hourly_headers.index("KGÜP \u2212 actual (MWh)")
+        pyracast_col = hourly_headers.index("Forecast (MWh)")
+        pyracast_diff_col = hourly_headers.index("Forecast \u2212 output (MWh)")
+        plan_diff_col = hourly_headers.index("KGÜP \u2212 output (MWh)")
         status_col = hourly_headers.index("Status")
         hourly_rows = list(hourly_sheet.iter_rows(min_row=2, values_only=True))
         versioned_daylight = [
@@ -663,7 +663,7 @@ def test_official_kgup_link_span_and_licensed_15m_plan_day_hourly_rule(
     ).time() == time(9, 50)
 
 
-def test_fixed_forecast_time_before_and_after_1530_in_api_and_workbook(
+def test_a_later_correction_judges_the_round_that_stood_at_filing_in_api_and_workbook(
     series_reads: SeriesReads,
 ) -> None:
     version_model = apps.get_model("plants", "MethodIssueVersion")
@@ -712,49 +712,24 @@ def test_fixed_forecast_time_before_and_after_1530_in_api_and_workbook(
     )
     read.issue(-1, issued_at=datetime.combine(local_day(-2), time(17, 50), zone), power_mw=20.5)
 
-    # (a) forecast_times includes both 17:50 and 09:50
-    auto = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
-    assert auto["forecast_times"] == ["17:50", "09:50"]
-
-    # (b) fixed 09:50 stays paired after the post-filing correction
-    fixed_0950 = read.read(
-        "performance", start_date=day.isoformat(), end_date=day.isoformat(), forecast_time="09:50"
-    )
-    assert fixed_0950["plan_state"] == "paired"
-    assert fixed_0950["days"][0]["hours"][0]["forecast_energy_mwh"] == pytest.approx(21.0)
-
-    # (c) fixed 17:50 returns plan_state="late", omits KGÜP values, and workbook shows "After 15:30"
-    fixed_1750 = read.read(
-        "performance", start_date=day.isoformat(), end_date=day.isoformat(), forecast_time="17:50"
-    )
-    assert fixed_1750["plan_state"] == "late"
-    assert fixed_1750["days"][0]["plan_state"] == "late"
-    assert fixed_1750["plan_error_total_mwh"] is None
-    assert all(h["planned_energy_mwh"] is None for h in fixed_1750["days"][0]["hours"])
+    shown = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
+    [compared] = shown["days"]
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == issue_0950.slot_at
+    assert compared["plan_state"] == shown["plan_state"] == "paired"
+    assert compared["hours"][0]["forecast_energy_mwh"] == pytest.approx(21.0)
+    assert compared["hours"][0]["planned_energy_mwh"] == 24
 
     export = read.client.get(
         read.path("performance/export"),
-        {"start_date": day.isoformat(), "end_date": day.isoformat(), "forecast_time": "17:50"},
+        {"start_date": day.isoformat(), "end_date": day.isoformat()},
         headers={"Accept-Language": "en"},
     )
     assert export.status_code == 200
     wb = load_workbook(BytesIO(export.content))
     try:
         assert wb.sheetnames == ["Days", "Hours", "About"]
-        about_values = [
-            cell
-            for row in wb["About"].iter_rows(values_only=True)
-            for cell in row
-            if cell is not None
-        ]
-        assert "After 15:30" in about_values
-        hours_values = [
-            cell
-            for row in wb["Hours"].iter_rows(values_only=True)
-            for cell in row
-            if cell is not None
-        ]
-        assert 24 not in hours_values
-        assert 24.0 not in hours_values
+        title, first, *_ = wb["Hours"].iter_rows(values_only=True)
+        assert first[title.index("KGÜP forecast (MWh)")] == pytest.approx(21.0)
+        assert first[title.index("KGÜP (MWh)")] == 24
     finally:
         wb.close()

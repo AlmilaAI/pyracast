@@ -179,10 +179,9 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
     assert stale["stale_reason"] == "collection_overdue"
 
 
-@pytest.mark.parametrize("mode", ["auto", "best"])
-def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mode: str) -> None:
+def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads) -> None:
     response = series_reads.client.get(
-        series_reads.path("forecast"), {"date": local_day(3).isoformat(), "selection_mode": mode}
+        series_reads.path("forecast"), {"date": local_day(3).isoformat()}
     )
     assert response.status_code == 400
     assert response.json()["code"] == "date_out_of_range"

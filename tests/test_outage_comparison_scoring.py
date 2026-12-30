@@ -91,8 +91,8 @@ def test_partly_stopped_hourly_day_scores_stopped_hours_and_keeps_daily_in_force
     try:
         hourly_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hourly_sheet[1]]
-        fc_col = headers.index("Pyracast (MWh)")
-        diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        fc_col = headers.index("Forecast (MWh)")
+        diff_col = headers.index("Forecast \u2212 output (MWh)")
         status_col = headers.index("Status")
         outage_rows = [
             row
@@ -592,8 +592,8 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     try:
         hours_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hours_sheet[1]]
-        fc_col = headers.index("Pyracast (MWh)")
-        diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        fc_col = headers.index("Forecast (MWh)")
+        diff_col = headers.index("Forecast \u2212 output (MWh)")
         status_col = headers.index("Status")
         outage_rows = [
             row
@@ -709,7 +709,7 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_score(
         hours_sheet = wb["Hours"]
         headers = [str(cell.value or "") for cell in hours_sheet[1]]
         start_col = headers.index("Start")
-        fc_diff_col = headers.index("Pyracast \u2212 actual (MWh)")
+        fc_diff_col = headers.index("Forecast \u2212 output (MWh)")
         day2_diffs = [
             abs(Decimal(str(row[fc_diff_col])))
             for row in hours_sheet.iter_rows(min_row=2, values_only=True)
@@ -805,7 +805,7 @@ def test_disjoint_pending_hours_leave_the_common_morning_comparable(
     OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).exclude(
         interval_start=start + 11 * HOUR
     ).delete()
-    [disjoint] = read.compare(-1, -1, forecast_time="08:00")
+    [disjoint] = read.compare(-1, -1)
     assert disjoint["plan_state"] == "missing"
     assert disjoint["forecast_error_share"] == 0
     assert disjoint["plan_error_share"] is None

@@ -326,8 +326,8 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         }
         assert compared == {local_day(-2), local_day(-1)}
         start_column = hourly_header.index("Start")
-        forecast_column = hourly_header.index("Pyracast \u2212 actual (MWh)")
-        plan_column = hourly_header.index("KGÜP \u2212 actual (MWh)")
+        forecast_column = hourly_header.index("KGÜP forecast \u2212 output (MWh)")
+        plan_column = hourly_header.index("KGÜP \u2212 output (MWh)")
         paired = [
             (
                 start_cell.date(),
@@ -1250,7 +1250,7 @@ def test_incomplete_forecast_excluded_watt_hour_tie_and_no_fallback_across_1530(
     for offset in (-4, -5):
         [day_out] = read.compare(offset, offset)
         assert day_out["forecast_slot_at"] is None
-        assert day_out["reason"] == "no_forecast_before_1530"
+        assert day_out["reason"] == "forecast_not_available"
         online = read.forecast(offset)
         assert online["result"] is None
         assert online["retrospective"] is None
@@ -1521,27 +1521,11 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     delayed_slot = datetime.combine(local_day(-2), time(13, 50), MARKET_ZONE)
     delayed_issued = datetime.combine(local_day(-2), time(15, 40), MARKET_ZONE)
     read.issue(-1, slot_at=delayed_slot, issued_at=delayed_issued, power_mw=9.0)
-    at_1350 = read.read("performance", **_range_query(-1, -1), forecast_time="13:50")
-    assert at_1350["days"][0]["reason"] == "no_forecast_before_1530"
+    delayed = read.read("performance", **_range_query(-1, -1))
+    assert delayed["days"][0]["reason"] == "forecast_not_available"
     assert read.read("days")["forecast"]
 
-    # Workbook export at forecast_time >= 15:30 writes "After 15:30" for KGÜP summary rows.
-    late_slot = datetime.combine(local_day(-2), time(16, 0), MARKET_ZONE)
-    read.issue(-1, slot_at=late_slot, issued_at=late_slot, power_mw=9.0)
-    late_export = read.client.get(
-        read.path("performance/export"),
-        {**_range_query(-1, -1), "forecast_time": "16:00"},
-        headers={"Accept-Language": "en"},
-    )
-    assert late_export.status_code == 200
-    wb = load_workbook(BytesIO(late_export.content))
-    try:
-        summary_values = [wb["About"].cell(r, 2).value for r in range(1, wb["About"].max_row + 1)]
-        assert "After 15:30" in summary_values
-    finally:
-        wb.close()
-
-    # Fixed forecast_time where the picked forecast has empty intervals -> invalid_forecast_data.
+    # A forecast that stood with empty intervals -> invalid_forecast_data.
     read.meter(-2, 10.0)
     corrupt_slot = datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE)
     corrupt = read.issue(-2, slot_at=corrupt_slot, issued_at=corrupt_slot, power_mw=9.0)
@@ -1549,8 +1533,8 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     bad_payloads = deepcopy(corrupt.payloads)
     bad_payloads["60"]["intervals"] = []
     stored_again(corrupt, payloads=bad_payloads)
-    at_0950 = read.read("performance", **_range_query(-2, -2), forecast_time="09:50")
-    assert at_0950["days"][0]["reason"] == "invalid_forecast_data"
+    unreadable = read.read("performance", **_range_query(-2, -2))
+    assert unreadable["days"][0]["reason"] == "invalid_forecast_data"
 
 
 def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(

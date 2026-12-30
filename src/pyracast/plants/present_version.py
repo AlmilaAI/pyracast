@@ -45,6 +45,11 @@ def reserve() -> Q:
     return Q(diagnostics__has_key=RESERVE_FOR)
 
 
+def present_forecast() -> Q:
+    """A full forecast of the present version."""
+    return ~of_another_version() & ~reserve()
+
+
 def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
     local_slot = Func(
         F("plant__region__timezone"),
@@ -53,8 +58,7 @@ def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
         output_field=DateTimeField(),
     )
     return issues.alias(local_slot=local_slot).filter(
-        ~of_another_version(),
-        ~reserve(),
+        present_forecast(),
         of_the_morning(),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,

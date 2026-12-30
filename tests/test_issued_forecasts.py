@@ -428,7 +428,6 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
             known_by=NOW,
             today=today,
             include_retrospective=True,
-            retrospective_only=True,
         ).by_day
     )
     assert past_live in day_ahead_issues(

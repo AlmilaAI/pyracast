@@ -208,10 +208,9 @@ def test_the_newest_update_defines_the_estimate_even_when_an_older_one_matches_p
     assert previous["retrospective"]["energy_mwh"] == pytest.approx(22)
 
 
-def test_an_estimate_is_only_available_in_automatic(
+def test_an_estimate_cannot_be_picked_by_its_id(
     series_reads: SeriesReads, stored_days: dict[int, MethodIssue]
 ) -> None:
-    best = series_reads.forecast(-4, selection_mode="best")
     automatic = series_reads.forecast(-4, selection_mode="auto")
     assert automatic["selection"] is None
     response = series_reads.client.get(
@@ -220,9 +219,6 @@ def test_an_estimate_is_only_available_in_automatic(
     )
     assert response.status_code == 400, response.content
     assert set(response.json()["fields"]) == {"forecast_id"}
-    assert best != automatic
-    assert_missing_issued_forecast(best)
-    assert best["retrospective"] is None
     assert automatic["retrospective"] is not None
 
 
@@ -366,7 +362,6 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
         (0, {}, 2),
         (1, {}, 2),
         (-2, {"forecast_id": issued_id}, 2),
-        (-4, {"selection_mode": "best"}, 1),
     ):
         with CaptureQueriesContext(connection) as queries:
             series_reads.forecast(offset, **query)

@@ -8,6 +8,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "%(count)d day model forecast"
+msgid_plural "%(count)d days model forecast"
+msgstr[0] "%(count)d gün model tahmini"
+msgstr[1] "%(count)d gün model tahmini"
+
 msgid "%(count)d hour"
 msgid_plural "%(count)d hours"
 msgstr[0] "%(count)d saat"
@@ -57,6 +62,9 @@ msgstr "%(name)s saatlik hata, ortalama (%(unit)s)"
 msgid "%(name)s hourly error, total (%(unit)s)"
 msgstr "%(name)s saatlik hata, toplam (%(unit)s)"
 
+msgid "%(name)s − output (%(unit)s)"
+msgstr "%(name)s − üretim (%(unit)s)"
+
 msgid "15 minutes"
 msgstr "15 dakika"
 
@@ -100,9 +108,6 @@ msgstr "Gerçekleşen (%(unit)s)"
 
 msgid "After 10-year purchase period (ended %(date)s)"
 msgstr "10 yıllık alım dönemi sonrası (%(date)s tarihinde bitti)"
-
-msgid "After 15:30"
-msgstr "15:30 sonrası"
 
 msgid "Aggregator"
 msgstr "Toplayıcı"
@@ -253,6 +258,9 @@ msgstr "Günlük toplam (MWh)"
 
 msgid "Data unusable"
 msgstr "Veri kullanılamıyor"
+
+msgid "Day-ahead forecast"
+msgstr "GÖP tahmini"
 
 msgid "Days"
 msgstr "Günler"
@@ -412,7 +420,7 @@ msgstr "Yalnızca bitmiş aralıklar için değer girin."
 msgid "Error"
 msgstr "Hata"
 
-msgid "Error / production"
+msgid "Error / output"
 msgstr "Hata / üretim"
 
 msgid "Estimated calculation with provisional output."
@@ -448,12 +456,12 @@ msgstr "Arıza bildirimleri"
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
 
-msgid "First KGÜP"
-msgstr "İlk KGÜP"
-
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
+
+msgid "Forecast"
+msgstr "Tahmin"
 
 msgid "Forecast (MWh)"
 msgstr "Tahmin (MWh)"
@@ -571,6 +579,9 @@ msgstr "Talimat miktarı bilinmiyor"
 msgid "Insulated"
 msgstr "Yalıtımlı"
 
+msgid "Intraday forecast"
+msgstr "GİP tahmini"
+
 msgid "Intraday trades, own consumption and instructions are not included."
 msgstr "Gün içi alım satımınız, iç tüketiminiz ve talimatlar hesaba girmedi."
 
@@ -616,6 +627,9 @@ msgstr ""
 msgid "KGÜP (%(unit)s)"
 msgstr "KGÜP (%(unit)s)"
 
+msgid "KGÜP forecast"
+msgstr "KGÜP tahmini"
+
 msgid ""
 "KGÜP matches the rounded Pyracast forecast on %(copied)d of %(days)d days."
 msgstr ""
@@ -624,9 +638,6 @@ msgstr ""
 
 msgid "KGÜP matches the rounded Pyracast forecast on the only day compared."
 msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış Pyracast tahminiyle aynı."
-
-msgid "KGÜP − actual (%(unit)s)"
-msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
 msgid "Known forecast subtotal (MWh)"
 msgstr "Bilinen tahmin ara toplamı (MWh)"
@@ -701,6 +712,9 @@ msgstr "Bu dönemin oranı henüz açıklanmadı."
 msgid "Measurement basis"
 msgstr "Ölçüm noktası"
 
+msgid "Model forecast"
+msgstr "Model tahmini"
+
 msgid "Month"
 msgstr "Ay"
 
@@ -728,12 +742,6 @@ msgstr "Henüz belge kaydı yapılmadı."
 
 msgid "No forecast"
 msgstr "Tahmin yok"
-
-msgid "No forecast at this time"
-msgstr "Bu saatte tahmin yok"
-
-msgid "No forecast before 15:30"
-msgstr "15:30 öncesi tahmin yok"
 
 msgid "No outage"
 msgstr "Kesinti yok"
@@ -836,6 +844,15 @@ msgstr "Kesinti başlangıcı"
 
 msgid "Outage status"
 msgstr "Kesinti durumu"
+
+msgid "Output (%(unit)s)"
+msgstr "Üretim (%(unit)s)"
+
+msgid "Output in compared hours (%(unit)s)"
+msgstr "Karşılaştırılan saatlerde üretim (%(unit)s)"
+
+msgid "Output in compared quarter hours (%(unit)s)"
+msgstr "Karşılaştırılan çeyrek saatlerde üretim (%(unit)s)"
 
 msgid "PTF (TL/MWh)"
 msgstr "PTF (TL/MWh)"
@@ -987,12 +1004,6 @@ msgstr "Üretim (%(unit)s)"
 msgid "Production changed"
 msgstr "Üretim değişti"
 
-msgid "Production in compared hours (%(unit)s)"
-msgstr "Karşılaştırılan saatlerde üretim (%(unit)s)"
-
-msgid "Production in compared quarter hours (%(unit)s)"
-msgstr "Karşılaştırılan çeyrek saatlerde üretim (%(unit)s)"
-
 msgid "Production missing"
 msgstr "Üretim eksik"
 
@@ -1019,9 +1030,6 @@ msgstr "Pyracast KÜPST (TL)"
 
 msgid "Pyracast imbalance (TL)"
 msgstr "Pyracast dengesizliği (TL)"
-
-msgid "Pyracast − actual (%(unit)s)"
-msgstr "Pyracast − gerçekleşen (%(unit)s)"
 
 msgid "Quarter-hour period"
 msgstr "Çeyrek saatlik dönem"
@@ -1363,6 +1371,15 @@ msgstr "veri eksik %(count)d"
 msgctxt "workbook filename"
 msgid "portfolio-forecast"
 msgstr "portfoy-tahmini"
+
+msgid "until 1 hour before each hour"
+msgstr "her saatin 1 saat öncesine kadar"
+
+msgid "until 12:30 the day before"
+msgstr "önceki gün 12:30'a kadar"
+
+msgid "until 15:30 the day before"
+msgstr "önceki gün 15:30'a kadar"
 
 msgid "your aggregator"
 msgstr "toplayıcınız"

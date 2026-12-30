@@ -27,7 +27,8 @@ from pyracast.plants.issued_forecasts import (
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import plan_submission_deadline
-from pyracast.plants.present_version import of_another_version, reserve
+from pyracast.plants.present_version import present_forecast
+from pyracast.plants.standing_forecast import rounds_before
 
 type Status = Literal[
     "live_on_time",
@@ -64,16 +65,17 @@ class _Round:
 
 
 def _rounds(issues: Sequence[MethodIssue]) -> dict[date, list[_Round]]:
-    eligible: defaultdict[date, list[_Round]] = defaultdict(list)
-    late: dict[date, list[_Round]] = {}
+    of_day: defaultdict[date, list[MethodIssue]] = defaultdict(list)
     for issue in issues:
-        day, shown = issue.target_date, issue.issued_at
-        if shown < plan_submission_deadline(day):
-            eligible[day].append(_Round(issue.pk, shown))
-        elif shown.astimezone(MARKET_ZONE).date() < day:
-            late.setdefault(day, [_Round(issue.pk, shown, late=True)])
-    # Only classify a late round when the desk had no pre-filing publication.
-    return late | dict(eligible)
+        of_day[issue.target_date].append(issue)
+    rounds: dict[date, list[_Round]] = {}
+    for day, rows in of_day.items():
+        if stood := list(rounds_before(rows, plan_submission_deadline(day))):
+            rounds[day] = [_Round(row.pk, row.issued_at) for row in stood]
+        # Only classify a late round when the desk had no pre-filing publication.
+        elif late := next(rounds_before(rows, local_day_bounds(day, MARKET_ZONE.key)[0]), None):
+            rounds[day] = [_Round(late.pk, late.issued_at, late=True)]
+    return rounds
 
 
 def _standing(
@@ -229,15 +231,11 @@ def _issued_day(
 def kgup_forecast_days(
     plant: Plant, first: date, last: date, now: datetime, *, check_copies: bool = False
 ) -> dict[date, KgupDay]:
-    issues = [
-        row
-        for row in live_issue_rounds(plant.pk, first, last, known_by=now)
-        .filter(~of_another_version(), ~reserve())
+    issues = list(
+        live_issue_rounds(plant.pk, first, last, known_by=now)
+        .filter(present_forecast())
         .only("target_date", "reference_at", "slot_at", "issued_at")
-        if row.reference_at.astimezone(MARKET_ZONE).date()
-        == row.slot_at.astimezone(MARKET_ZONE).date()
-        == row.target_date - timedelta(days=1)
-    ]
+    )
     standing = _standing(plant.pk, _rounds(issues), now, check_copies)
     recalculated = set(
         MethodIssue.objects.filter(

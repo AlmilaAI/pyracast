@@ -362,12 +362,12 @@ def test_automatic_kgup_pairs_pre_1530_forecasts_and_excludes_after_1530(
     assert late_only_day["plan_error_share"] == 0.955
     assert late_only_day["score_intervals"] == 11
     assert not any(hour["scored"] for hour in late_only_day["hours"])
-    assert late_only_day["reason"] == "no_forecast_before_1530"
+    assert late_only_day["reason"] == "forecast_not_available"
     assert answer["plan_state"] == "paired"
     assert answer["compared_days"] == 4
 
 
-def test_automatic_kgup_keeps_daylight_rows_and_respects_fixed_forecast_times(
+def test_kgup_comparison_keeps_daylight_rows_and_the_forecast_that_stood_at_filing(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -398,13 +398,6 @@ def test_automatic_kgup_keeps_daylight_rows_and_respects_fixed_forecast_times(
         8.0,
         9.0,
     )
-
-    at_late = read.read("performance", forecast_time="16:00")
-    assert at_late["plan_state"] == "late"
-    assert at_late["plan_error_share"] is None
-    assert at_late["forecast_error_share"] == 0.222
-    assert at_late["days"][0]["plan_state"] == "late"
-    assert all(h["planned_energy_mwh"] is None for h in at_late["days"][0]["hours"])
 
 
 @pytest.mark.parametrize(
@@ -445,8 +438,8 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
         headers = [str(cell.value or "") for cell in wb["Hours"][1]]
         assert ("KGÜP (MWh)" in headers) is expect_kgup_column
         labels, row = wb["Days"].values
-        assert row[labels.index("Pyracast Error / production (%)")] == 37.5
-        plan_share = "KGÜP Error / production (%)"
+        assert row[labels.index("Forecast Error / output (%)")] == 37.5
+        plan_share = "KGÜP Error / output (%)"
         facts = {str(label): value for label, value in wb["About"].values}
         assert (plan_share in labels) is expect_kgup_column
         assert (f"First {plan_share}" in facts) is expect_kgup_column
@@ -959,14 +952,6 @@ def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_
     assert day_paired["plan_state"] == "paired"
     assert day_paired["plan_matches_forecast"] == {"kind": "other", "forecast_time": "15:00"}
     assert day_paired["lower_error"] == "forecast"
-    [manual] = read.read(
-        "performance",
-        start_date=local_day(-1).isoformat(),
-        end_date=local_day(-1).isoformat(),
-        forecast_time="09:50",
-    )["days"]
-    assert manual["hours"][0]["forecast_energy_mwh"] == 20
-    assert manual["plan_matches_forecast"] == {"kind": "other", "forecast_time": "15:00"}
 
 
 @pytest.mark.parametrize(

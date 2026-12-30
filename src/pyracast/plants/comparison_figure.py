@@ -113,6 +113,35 @@ def comparison_figure(
     )
 
 
+def of_hours(parts: Sequence[tuple[Figure, frozenset[datetime] | None]]) -> Figure:
+    """The figure of a day whose hours are judged by one forecast each. What is true of a single
+    forecast, such as its time, is left out of a day that has several."""
+    if len(parts) == 1 and parts[0][1] is None:
+        return parts[0][0]
+    intervals = sorted(
+        (
+            interval
+            for figure, hours in parts
+            for interval in figure.intervals
+            if hours is None or _hour_of(interval) in hours
+        ),
+        key=lambda interval: datetime.fromisoformat(interval["start"]),
+    )
+    return Figure(
+        None,
+        intervals=tuple(intervals),
+        resolution_minutes=parts[0][0].resolution_minutes,
+        has_unknown_outage=any(figure.has_unknown_outage for figure, _ in parts),
+        updating=any(figure.updating for figure, _ in parts),
+        adjusted=any(figure.adjusted for figure, _ in parts),
+    )
+
+
+def _hour_of(interval: Mapping[str, Any]) -> datetime:
+    start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
+    return start.replace(minute=0, second=0, microsecond=0)
+
+
 def usable_hourly_figure(
     intervals: Sequence[Mapping[str, Any]],
 ) -> dict[tuple[datetime, datetime], float]:

@@ -753,16 +753,21 @@ def test_trial_must_start_before_the_filing_decision(
 
 
 @pytest.mark.parametrize("meter", [20, 40])
-def test_only_automatic_comparison_follows_the_meter(series_reads: SeriesReads, meter: int) -> None:
+def test_comparison_and_the_sales_report_name_one_round_whatever_the_meter_says(
+    series_reads: SeriesReads, meter: int
+) -> None:
     read = series_reads
     day = local_day(-1)
-    early = _published_issue(read, -1, power_mw=20)
+    _published_issue(read, -1, power_mw=20)
     latest = _published_issue(
         read, -1, slot_at=_local(-2, time(14)), issued_at=_local(-2, time(14)), power_mw=40
     )
     read.meter(-1, meter)
-    expected = early if meter == 20 else latest
-    assert datetime.fromisoformat(read.compare(-1, -1)[0]["forecast_slot_at"]) == expected.slot_at
+    _published_issue(
+        read, -1, slot_at=_local(-2, time(15, 30)), issued_at=_local(-2, time(15, 30)), power_mw=30
+    )
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == latest.slot_at
     chosen = kgup_forecast_days(read.plant, day, day, NOW)[day]
     assert chosen.selected is not None
     assert chosen.selected.forecast_id == latest.pk

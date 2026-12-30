@@ -28,7 +28,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
 )
-from pyracast.plants.plan_source import OfficialPlanRead, files_plan
+from pyracast.plants.plan_source import files_plan
 from pyracast.plants.plant_export import MAX_AHEAD_DAYS
 from pyracast.plants.production import plant_today
 from pyracast.regions.delivery import last_shown_day
@@ -262,7 +262,6 @@ def record_filed_plan(
     target_date: date,
     expected_revision: int | None,
     declaration: Declaration | None,
-    official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay | None = None,
     availability_clock: Clock | None = None,
 ) -> FiledPlanStatus:
@@ -295,7 +294,6 @@ def record_filed_plan(
             forecast_id=copied.forecast_id,
             figure_stamp=copied.figure_stamp,
             copied_at=min(now, copied.copied_at),
-            official_plan_read=official_plan_read,
             replay=replay,
         )
     if outcome == "unchanged":
