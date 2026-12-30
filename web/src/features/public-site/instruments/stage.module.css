@@ -237,6 +237,15 @@
     margin-top: calc(-1 * var(--space-2));
     color: var(--ink);
 }
+.next {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--article-link);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 @media (scripting: none) {
     .cases {
         display: none;
