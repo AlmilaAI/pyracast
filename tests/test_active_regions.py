@@ -15,8 +15,13 @@ from tests.support.plant_operations import make_plant
 
 ROOT = Path(__file__).resolve().parents[1]
 LOOKUP = re.compile(r"deleted_at__|__deleted_at\b")
-# The region queryset defines what is active; the trash writes, lists and purges the column.
-OWNERS = {"src/pyracast/regions/models.py", "src/pyracast/trash.py"}
+# The region queryset and `active_workspace` define what is active; the trash writes, lists and
+# purges the column.
+OWNERS = {
+    "src/pyracast/accounts/models.py",
+    "src/pyracast/regions/models.py",
+    "src/pyracast/trash.py",
+}
 
 
 def test_soft_delete_lookups_are_written_only_by_their_owners() -> None:

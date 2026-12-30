@@ -6,7 +6,14 @@ from itertools import groupby
 
 from pyracast.deletion_record import LiveScore
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence,
+    every_false_zeros,
+    plant_incident_revisions,
+    select_incidents,
+    select_incidents_from_revisions,
+)
+from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.market_rules.rates import licensed_tolerance
 from pyracast.market_rules.register import history as market_rule_history
@@ -137,6 +144,24 @@ def _false_zeros(
 class SpanCandidates:
     by_day: Mapping[date, Sequence[LiveIssue]]
     recalculated: frozenset[date]
+    outages: Mapping[int, Sequence[IncidentRevision]]
+
+    def with_called_stops(
+        self, figure: Mapping[datetime, float], day: date, known_at: datetime
+    ) -> dict[datetime, float]:
+        """Zero where the system told by then that the plant would stand for the price, also when
+        it ran after all."""
+        called = [
+            row
+            for row in select_incidents_from_revisions(
+                self.outages, *local_day_bounds(day, MARKET_ZONE.key), known_at
+            )
+            if row.called
+        ]
+        return {
+            hour: 0.0 if any(row.overlaps(hour, hour + HOUR) for row in called) else value
+            for hour, value in figure.items()
+        }
 
 
 def span_candidates(plant_id: int, first: date, last: date, now: datetime) -> SpanCandidates:
@@ -155,7 +180,7 @@ def span_candidates(plant_id: int, first: date, last: date, now: datetime) -> Sp
             issued_at__lte=now,
         ).values_list("target_date", flat=True)
     )
-    return SpanCandidates(by_day, recalculated)
+    return SpanCandidates(by_day, recalculated, plant_incident_revisions(plant_id, now))
 
 
 def _forecast_at_decision(
@@ -185,7 +210,11 @@ def _forecast_at_decision(
         return DecisionDay(evidence, None, "provisional_forecast")
     figure = issued_hourly_forecast(issue, context="day_ahead_accuracy", version=version)
     return DecisionDay(
-        replace(evidence, issue=counted_issue(issue), forecast=by_hour_start(figure)),
+        replace(
+            evidence,
+            issue=counted_issue(issue),
+            forecast=span.with_called_stops(by_hour_start(figure), day, limit),
+        ),
         issue.issued_at if version is None else version.committed_at,
     )
 

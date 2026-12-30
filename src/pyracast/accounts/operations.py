@@ -17,6 +17,7 @@ from pyracast.accounts.authorization import (
     WorkspaceAccess,
     authorize,
     authorize_under_lock,
+    lock_live_workspace,
     lock_platform_operator,
     record_support_change,
     require_platform_admin,
@@ -130,7 +131,7 @@ def reassign_workspace_admin(
     """False when the chosen member already administers the workspace; that is checked before
     the stale check, so a repeated submit is reported once and not refused."""
     require_platform_admin(actor)
-    Tenant.objects.select_for_update().get(pk=tenant_id)
+    lock_live_workspace(tenant_id)
     membership = Membership.objects.filter(
         tenant_id=tenant_id, user_id=user_id, user__is_active=True
     ).first()
@@ -204,7 +205,7 @@ def set_workspace_designation(
             ErrorCode.SUPPORT_READ_ONLY,
             _("End the active support visit before changing workspace type."),
         )
-    tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+    tenant = lock_live_workspace(tenant_id)
     if tenant.designation_revision != expected_revision:
         raise ConflictError(
             ErrorCode.CONFLICT,

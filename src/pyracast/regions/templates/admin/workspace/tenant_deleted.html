@@ -10,9 +10,10 @@
     <div><dt>{% translate "Members" %}</dt><dd>{{ members }}</dd></div>
   </dl>
   {% if not leaving %}
+    {% if kept %}<p class="callout callout--warn">{{ kept }}</p>{% endif %}
     <div class="support-workspace-entry form-actions">
       {% if restorable %}<form method="post" action="{% url 'admin:workspace_tenant_restore' tenant.pk %}">{% csrf_token %}<button type="submit" class="btn btn--primary">{% translate "Restore workspace" %}</button></form>{% endif %}
-      <a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_deletion_final' tenant.pk %}">{% translate "Delete permanently now" %}</a>
+      {% if not kept %}<a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_deletion_final' tenant.pk %}">{% translate "Delete permanently now" %}</a>{% endif %}
     </div>
   {% endif %}
 {% endblock %}

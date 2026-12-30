@@ -13,6 +13,7 @@ from django.utils.translation import gettext_lazy
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.local_time import local_day_bounds
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
     COVERED_UNTIL,
@@ -37,6 +38,7 @@ from pyracast.outreach.refusals import mail_outcome
 from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
+from pyracast.regions.zones import ISTANBUL_ZONE
 
 # What a mail says fills most of its row; a list of offers needs none of it.
 MAIL_BODY = ("mail__message", "mail__text", "mail__html")
@@ -215,6 +217,11 @@ def accepted_offers_of_company(tenant_id: int, day: date) -> list[Offer]:
         state=OfferState.ACCEPTED, covered_to__gte=day, mail__tenant_id=tenant_id
     )
     return list(covering.select_related("mail", "plant").order_by("pk"))
+
+
+def ends_at(offer: Offer) -> datetime:
+    """The midnight after the last day an accepted offer covers."""
+    return local_day_bounds(offer.covered_until, ISTANBUL_ZONE)[1]
 
 
 def running_offer_text(offer: Offer) -> str:

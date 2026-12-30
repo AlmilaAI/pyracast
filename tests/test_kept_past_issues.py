@@ -200,7 +200,7 @@ def test_figures_from_the_kept_past_equal_the_full_calculation(
         prepared_row.lease_expires_at,
         prepared_row.finished_at,
     ) == (None, None, None, NIGHT)
-    assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 8
+    assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 10
     # Without weather for the days ahead no forecast can judge the pasts yet.
     assert not kept_past.approved(plant.pk)
 
@@ -328,7 +328,7 @@ def test_preparation_stops_for_live_work_and_goes_on_later(
         assert row.due_at == NIGHT
     monkeypatch.setattr(timezone, "now", lambda: NIGHT)
     _prepare_again(row)
-    assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 8
+    assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 10
 
 
 def test_a_record_too_short_for_the_weather_centres_is_not_kept(

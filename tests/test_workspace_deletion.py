@@ -1,8 +1,9 @@
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from functools import partial
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -28,27 +29,34 @@ from pyracast.accounts.models import (
     Tenant,
     WorkspaceInvitation,
     WorkspaceRole,
+    WorkspaceTrialRoles,
 )
+from pyracast.accounts.operations import reassign_workspace_admin, set_workspace_designation
+from pyracast.accounts.trial_roles import TrialRolesChange, change_workspace_trial_roles
 from pyracast.background.failures import ItemsFailedError
 from pyracast.deletion_record import Counted, Deleted, deletion_of, deletion_records
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
-from pyracast.outreach.models import Offer, OfferState
+from pyracast.outreach.call_records import CallRecordChange, change_workspace_call_record
+from pyracast.outreach.models import Offer, OfferState, WorkspaceCallRecord
+from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.plants.models import Plant, ProductionObservation
-from pyracast.regions.models import RETENTION, AuditEvent, Region
+from pyracast.platform_admin.tenants import WorkspaceRenameForm
+from pyracast.purge_warning import warn_before_purge
+from pyracast.regions.models import RETENTION, AuditEvent, Region, purge_due_of
 from pyracast.trash import postpone_purges, purge_expired, purge_now, restore_region, trash_region
 from pyracast.workspace_deletion import (
     delete_workspace,
+    purge_bin,
     purge_workspace_now,
-    purge_workspaces,
     restore_workspace,
 )
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
 from tests.support.errors import raises_code
-from tests.support.offers import sent_offer
+from tests.support.offers import answer, sent_offer
 from tests.support.plant_operations import make_plant
-from tests.support.support_visits import open_path
+from tests.support.support_visits import open_path, support_headers
 from tests.support.trash_operations import revised_observation, sibling_plant
 from tests.support.workspace_screens import client_for
 
@@ -71,9 +79,8 @@ def deleted_at(model: type[Region | Tenant], pk: int) -> datetime | None:
 
 
 def purge_all(now: datetime) -> None:
-    purge_workspaces(now)
-    purge_expired(now)
-    purge_workspaces(now)
+    for _cycle in range(2):
+        purge_bin(now)
 
 
 def invited(system: System) -> tuple[User, str]:
@@ -96,16 +103,18 @@ def test_a_workspace_comes_back_whole_in_one_act(monkeypatch: pytest.MonkeyPatch
     trash_region(Member(system.member), system.tenant.pk, earlier.region_id)
     clock.at = NOW + 2 * DAY
 
-    assert delete_workspace(operator_of(system), system.tenant.pk, asked_by="Phone, the owner")
+    deleted = delete_workspace(operator_of(system), system.tenant.pk, asked_by="Phone, the owner")
 
+    assert deleted
     together = {plant.region_id, second.region_id}
     assert {deleted_at(Region, pk) for pk in together} == {clock.at}
     assert deleted_at(Tenant, system.tenant.pk) == clock.at
     assert deleted_at(Region, earlier.region_id) == NOW
 
     clock.at = NOW + 20 * DAY
-    assert restore_workspace(operator_of(system), system.tenant.pk)
+    restored = restore_workspace(operator_of(system), system.tenant.pk)
 
+    assert restored
     assert {deleted_at(Region, pk) for pk in together} == {None}
     assert deleted_at(Tenant, system.tenant.pk) is None
     assert deleted_at(Region, earlier.region_id) == NOW
@@ -117,13 +126,15 @@ def test_a_second_press_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None
     clock = Clock(monkeypatch)
     delete = partial(delete_workspace, operator_of(system), system.tenant.pk)
 
-    assert behind_open_transaction(delete, delete, expect_waiter="blocks") == (True, False)
+    pressed = behind_open_transaction(delete, delete, expect_waiter="blocks")
     clock.at = NOW + DAY
-    assert not delete()
+    pressed_later = delete()
+    assert (pressed, pressed_later) == ((True, False), False)
     assert deleted_at(Tenant, system.tenant.pk) == NOW
 
     restore = partial(restore_workspace, operator_of(system), system.tenant.pk)
-    assert behind_open_transaction(restore, restore, expect_waiter="blocks") == (True, False)
+    pressed = behind_open_transaction(restore, restore, expect_waiter="blocks")
+    assert pressed == (True, False)
 
 
 def test_members_lose_a_deleted_workspace_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,25 +178,110 @@ def test_members_lose_a_deleted_workspace_at_once(monkeypatch: pytest.MonkeyPatc
     assert Client().get(feed, **bearer).status_code == 401
 
 
-def enter(client: Client, tenant: Tenant) -> int:
-    return client.post(open_path(tenant), {"reason": "Checks a report"}).status_code
-
-
 def test_a_support_visit_ends_with_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _plant = make_plant(monkeypatch)
     client, visitor = verified_admin()
-
-    # Opened at the same moment: the deletion waits for it and ends it.
-    behind_open_transaction(
-        lambda: enter(client, system.tenant),
-        lambda: delete_workspace(operator_of(system), system.tenant.pk),
-    )
     visits = SupportVisit.objects.filter(user=visitor, tenant_id=system.tenant.pk)
-    assert visits.exists()
-    assert not visits.filter(closed_at__isnull=True).exists()
 
-    enter(client, system.tenant)
+    def enter() -> int:
+        return client.post(open_path(system.tenant), {"reason": "Checks a report"}).status_code
+
+    # Opened at the same moment, after the deletion ended the visits it saw.
+    entered, _deleted = behind_open_transaction(
+        enter,
+        lambda: delete_workspace(operator_of(system), system.tenant.pk),
+        expect_waiter="blocks",
+    )
+    visit = visits.get()
+    seen = support_headers(client, visit)
+    members = f"/api/tenants/{system.tenant.pk}/members/"
+
+    def reached() -> tuple[int, int, object]:
+        listed = client.get("/api/tenants/", headers=seen).json()["results"]
+        session = client.get("/api/session/").json()["support"]
+        return len(listed), client.get(members, headers=seen).status_code, session
+
+    assert entered == 303
+    assert reached() == (0, 403, None)
+    assert enter() == 404
+
+    restore_workspace(operator_of(system), system.tenant.pk)
+
+    assert reached() == (0, 403, None)
     assert not visits.filter(closed_at__isnull=True).exists()
+    assert enter() == 303
+    # Another press of a page that is out of date.
+    restore_workspace(operator_of(system), system.tenant.pk)
+    assert visits.filter(closed_at__isnull=True).count() == 1
+
+
+def test_a_visit_nobody_used_since_the_deletion_ends_with_the_restore(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _plant = make_plant(monkeypatch)
+    client, visitor = verified_admin()
+    behind_open_transaction(
+        lambda: client.post(open_path(system.tenant), {"reason": "Checks a report"}),
+        lambda: delete_workspace(operator_of(system), system.tenant.pk),
+        expect_waiter="blocks",
+    )
+
+    restore_workspace(operator_of(system), system.tenant.pk)
+
+    visit = SupportVisit.objects.get(user=visitor)
+    assert visit.closed_at is not None
+    listed = client.get("/api/tenants/", headers=support_headers(client, visit)).json()
+    assert listed["results"] == []
+
+
+@pytest.mark.parametrize("change", ["name", "type", "administrator", "roles", "calls"])
+def test_no_change_slips_past_the_deletion(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    system, _plant = make_plant(monkeypatch)
+    tenant = system.tenant
+    viewer = User.objects.create(username="viewer")
+    Membership.objects.create(user=viewer, tenant=tenant, role=WorkspaceRole.VIEWER)
+    operator = operator_of(system)
+    rename = WorkspaceRenameForm(
+        {"name": "Another name", "expected_name": tenant.name},
+        instance=Tenant.objects.get(pk=tenant.pk),
+    )
+    assert rename.is_valid()
+    changes: dict[str, Callable[[], object]] = {
+        "name": lambda: rename.apply(system.admin),
+        "type": lambda: set_workspace_designation(
+            operator, tenant.pk, is_internal=True, expected_revision=1
+        ),
+        "administrator": lambda: reassign_workspace_admin(
+            system.admin, tenant.pk, viewer.pk, expected_admin_id=system.member.pk
+        ),
+        "roles": lambda: change_workspace_trial_roles(
+            operator, tenant.pk, change=TrialRolesChange(kgup_filer_label="Us"), expected_revision=0
+        ),
+        "calls": lambda: change_workspace_call_record(
+            operator, tenant.pk, change=CallRecordChange(do_not_call=True), expected_revision=0
+        ),
+    }
+
+    def refused() -> bool:
+        try:
+            changes[change]()
+        except DomainError:
+            return True
+        return False
+
+    outcome = behind_open_transaction(
+        lambda: delete_workspace(operator, tenant.pk), refused, expect_waiter="blocks"
+    )
+
+    assert outcome == (True, True)
+    restore_workspace(operator, tenant.pk)
+    assert Tenant.objects.values_list("name", "is_internal").get(pk=tenant.pk) == (
+        tenant.name,
+        False,
+    )
+    assert Membership.objects.get(user=viewer).role == WorkspaceRole.VIEWER
+    assert not WorkspaceTrialRoles.objects.exists()
+    assert not WorkspaceCallRecord.objects.exists()
 
 
 def test_an_invitation_does_not_open_a_deleted_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,7 +318,8 @@ def test_no_feed_token_slips_past_the_deletion(monkeypatch: pytest.MonkeyPatch) 
         return True
 
     delete = partial(delete_workspace, operator_of(system), system.tenant.pk)
-    assert behind_open_transaction(delete, mint, expect_waiter="blocks") == (True, False)
+    outcome = behind_open_transaction(delete, mint, expect_waiter="blocks")
+    assert outcome == (True, False)
     assert not PortfolioFeedToken.objects.filter(revoked_at__isnull=True).exists()
 
 
@@ -247,6 +344,104 @@ def test_a_running_offer_refuses_our_deletion(monkeypatch: pytest.MonkeyPatch, a
     assert offer.number in str(refused.value.message)
     assert deleted_at(Tenant, system.tenant.pk) is None
     assert Region.objects.get(pk=plant.region_id).purge_started_at is None
+
+
+@pytest.mark.parametrize("kind", ["workspace", "plant"])
+def test_an_offer_accepted_in_the_bin_keeps_what_it_covers(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    offer = sent_offer(plant, system.admin, NOW - 5 * DAY)
+    clock = Clock(monkeypatch)
+    if kind == "workspace":
+        delete_workspace(operator_of(system), system.tenant.pk)
+    else:
+        trash_region(operator_of(system), system.tenant.pk, plant.region_id)
+    answer(system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date())
+    last_day = Offer.objects.get(pk=offer.pk).covered_until
+    system.member.email = "member@example.test"
+    system.member.save(update_fields=("email",))
+    EmailAddress.objects.create(
+        user=system.member, email=system.member.email, verified=True, primary=True
+    )
+
+    def warned() -> int:
+        return warn_before_purge(clock.at)
+
+    clock.at = NOW + RETENTION - DAY
+    first_warning = warned()
+    clock.at = NOW + RETENTION
+    purge_all(clock.at)
+
+    region = Region.objects.get(pk=plant.region_id)
+    assert region.purge_started_at is None
+    until = purge_due_of(region)
+    assert until.astimezone(ZoneInfo("Europe/Istanbul")) == datetime.combine(
+        last_day + DAY, time.min, ZoneInfo("Europe/Istanbul")
+    )
+    if kind == "workspace":
+        assert purge_due_of(Tenant.objects.get(pk=system.tenant.pk)) == until
+    clock.at = until - DAY
+    purge_all(clock.at)
+    assert Region.objects.filter(pk=plant.region_id).exists()
+    # The members of a deleted workspace hear nothing; those of a plant in the bin, each time.
+    assert (first_warning, warned()) == ((0, 0) if kind == "workspace" else (1, 1))
+    clock.at = until
+    purge_all(clock.at)
+    assert not Region.objects.filter(pk=plant.region_id).exists()
+    assert Tenant.objects.filter(pk=system.tenant.pk).exists() == (kind == "plant")
+
+
+def test_a_firm_that_deleted_its_own_plant_is_not_held_by_an_offer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    sent_offer(plant, system.admin, NOW - 40 * DAY, state=OfferState.ACCEPTED)
+    clock = Clock(monkeypatch)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+
+    clock.at = NOW + RETENTION
+    purge_all(clock.at)
+
+    assert not Region.objects.filter(pk=plant.region_id).exists()
+
+
+def test_a_restore_at_the_last_moment_wins_over_the_purge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    delete_workspace(operator_of(system), system.tenant.pk)
+
+    behind_open_transaction(
+        lambda: restore_workspace(operator_of(system), system.tenant.pk),
+        lambda: purge_bin(NOW + RETENTION),
+        expect_waiter="blocks",
+    )
+
+    assert deleted_at(Tenant, system.tenant.pk) is None
+    assert Region.objects.get(pk=plant.region_id).purge_started_at is None
+    assert not deletion_records().exists()
+
+
+def test_plants_leave_only_with_their_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    earlier = sibling_plant(system)
+    clock = Clock(monkeypatch)
+    trash_region(Member(system.member), system.tenant.pk, earlier.region_id)
+    clock.at = NOW + DAY
+    delete_workspace(operator_of(system), system.tenant.pk)
+
+    # The workspace's own turn failed in this cycle, or has not come yet.
+    clock.at = NOW + DAY + RETENTION
+    purged = purge_expired(clock.at)
+
+    assert purged == {"regions": 1, "plants": 1}
+    assert list(Region.objects.filter(tenant=system.tenant)) == [plant.region]
+    with transaction.atomic():
+        postpone_purges(clock.at)
+    restored = restore_workspace(operator_of(system), system.tenant.pk)
+    assert restored
+    assert deleted_at(Region, plant.region_id) is None
 
 
 def test_a_workspace_leaves_for_good_and_its_record_stays(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -298,11 +493,11 @@ def test_an_empty_workspace_goes_the_same_way(monkeypatch: pytest.MonkeyPatch) -
     Membership.objects.create(user=system.member, tenant=empty, role=WorkspaceRole.ADMIN)
     delete_workspace(operator_of(system), empty.pk)
 
-    assert not purge_workspace_now(
-        operator_of(system), empty.pk, asked_by="The owner", seen=NOW + DAY
-    )
-    assert purge_workspace_now(operator_of(system), empty.pk, asked_by="The owner", seen=NOW)
-    assert not purge_workspace_now(operator_of(system), empty.pk, asked_by="Again", seen=NOW)
+    purge = partial(purge_workspace_now, operator_of(system), empty.pk)
+    another_deletion = purge(asked_by="The owner", seen=NOW + DAY)
+    begun = purge(asked_by="The owner", seen=NOW)
+    again = purge(asked_by="Again", seen=NOW)
+    assert (another_deletion, begun, again) == (False, True, False)
     with raises_code(ErrorCode.TRASH_RETENTION_EXPIRED):
         restore_workspace(operator_of(system), empty.pk)
     purge_all(NOW)
@@ -316,8 +511,9 @@ def test_a_purge_that_breaks_goes_on_with_one_record(monkeypatch: pytest.MonkeyP
     system, plant = make_plant(monkeypatch)
     revised_observation(system, plant, 3)
     trash_region(Member(system.member), system.tenant.pk, plant.region_id)
-    assert purge_now(operator_of(system), plant.region_id, asked_by="The owner", seen=NOW)
-    assert not purge_now(operator_of(system), plant.region_id, asked_by="Again", seen=NOW)
+    begun = purge_now(operator_of(system), plant.region_id, asked_by="The owner", seen=NOW)
+    again = purge_now(operator_of(system), plant.region_id, asked_by="Again", seen=NOW)
+    assert (begun, again) == (True, False)
 
     delete, calls = trash._delete, [0]
 
@@ -341,6 +537,53 @@ def test_a_purge_that_breaks_goes_on_with_one_record(monkeypatch: pytest.MonkeyP
     assert not Region.objects.filter(pk=plant.region_id).exists()
     (entry,) = deletion_records()
     assert (entry.user, deletion_of(entry).asked_by) == (system.admin, "The owner")
+
+
+def test_a_plant_restored_at_the_same_moment_is_not_deleted_for_good(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+
+    _restored, begun = behind_open_transaction(
+        lambda: restore_region(Member(system.member), system.tenant.pk, plant.region_id),
+        lambda: purge_now(operator_of(system), plant.region_id, asked_by="The owner", seen=NOW),
+        expect_waiter="blocks",
+    )
+
+    assert not begun
+    assert not deletion_records().exists()
+
+
+def test_a_plant_that_was_already_leaving_has_one_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    sibling_plant(system)
+    trash_region(operator_of(system), system.tenant.pk, plant.region_id)
+    purge_now(operator_of(system), plant.region_id, asked_by="The first caller", seen=NOW)
+    delete_workspace(operator_of(system), system.tenant.pk)
+    purge_workspace_now(operator_of(system), system.tenant.pk, asked_by="The owner", seen=NOW)
+
+    records = [deletion_of(entry) for entry in deletion_records()]
+    (own,) = (
+        record for record in records if (record.kind, record.object_id) == (Deleted.PLANT, plant.pk)
+    )
+    assert own.asked_by == "The first caller"
+    assert len(records) == 3
+
+
+def test_a_score_that_fails_does_not_stop_the_deletion(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+
+    def failing(*_args: object) -> None:
+        raise RuntimeError("no score")
+
+    monkeypatch.setattr(trash, "live_score", failing)
+    purge_expired(NOW + RETENTION)
+
+    assert not Region.objects.filter(pk=plant.region_id).exists()
+    (entry,) = deletion_records()
+    assert deletion_of(entry).live_score is None
 
 
 def test_a_plant_its_firm_deleted_leaves_a_record_too(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -368,9 +611,10 @@ def test_a_plant_we_deleted_keeps_who_asked_away_from_the_workspace(
 
 
 def test_only_an_operator_deletes_a_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, _plant = make_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     stranger = Platform(system.member)
     acts: tuple[Callable[[], bool], ...] = (
+        partial(purge_now, stranger, plant.region_id, asked_by="x", seen=NOW),
         partial(delete_workspace, stranger, system.tenant.pk),
         partial(restore_workspace, stranger, system.tenant.pk),
         partial(purge_workspace_now, stranger, system.tenant.pk, asked_by="x", seen=NOW),
@@ -390,10 +634,11 @@ def test_a_database_restore_postpones_a_workspace_with_its_plants(
     clock.at = NOW + 40 * DAY
 
     with transaction.atomic():
-        assert postpone_purges(clock.at) == [plant.region_id]
+        postponed = postpone_purges(clock.at)
     purge_all(clock.at)
+    restored = restore_workspace(operator_of(system), system.tenant.pk)
 
-    assert restore_workspace(operator_of(system), system.tenant.pk)
+    assert (postponed, restored) == ([plant.region_id], True)
     assert deleted_at(Region, plant.region_id) is None
 
 

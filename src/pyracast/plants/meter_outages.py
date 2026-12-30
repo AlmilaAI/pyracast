@@ -22,9 +22,14 @@ class MeterOutages:
     capacity: tuple[Row, ...]
     zone: ZoneInfo
 
-    def answered_by(self, readings: Iterable[Reading]) -> tuple[IncidentEvidence, ...]:
+    def answered_by(
+        self, readings: Iterable[Reading], *, keep_called: bool = False
+    ) -> tuple[IncidentEvidence, ...]:
         """The outages with each planned stop cut to the plant hours that did not produce. An hour
-        without a reading wholly inside the plan keeps the plan."""
+        without a reading wholly inside the plan keeps the plan.
+
+        A stop that the system expected is a forecast: `keep_called` leaves it whole where a
+        forecast is shown or scored, so that a wrong one counts as one."""
         if not self._planned:
             return self.incidents
         known = tuple(
@@ -34,7 +39,11 @@ class MeterOutages:
         return tuple(
             part
             for row in self.incidents
-            for part in (self._still_parts(row, known) if row.planned else (row,))
+            for part in (
+                self._still_parts(row, known)
+                if row.planned and not (keep_called and row.called)
+                else (row,)
+            )
         )
 
     def judged_span(self, start: datetime, end: datetime) -> tuple[datetime, datetime]:

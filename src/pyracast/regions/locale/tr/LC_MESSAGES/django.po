@@ -6815,6 +6815,9 @@ msgstr ""
 msgid "The company is not in the list"
 msgstr "Firma listede yok"
 
+msgid "The company itself"
+msgstr "Firmanın kendisi"
+
 msgid "The company's full legal name"
 msgstr "Firmanın tam unvanı"
 

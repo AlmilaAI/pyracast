@@ -27,7 +27,6 @@ from pyracast.accounts.models import (
     WorkspaceRole,
     active_workspace,
 )
-from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastReasonActor,
@@ -44,28 +43,17 @@ from pyracast.notifications.first_email import (
 from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     approval_plant_url,
-    outages_url,
     plant_code_url,
     plant_url,
     production_url,
     reminders_url,
-    stop_hours_url,
     technical_details_url,
     workspace_url,
 )
 from pyracast.notifications.models import ReminderSchedule
-from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.overview import region_files_plan
-from pyracast.notifications.recipients import effective_recipients, recipient_key, recipient_keys
+from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.regular_plan import sending_since
-from pyracast.notifications.zero_price_question import (
-    asked_plants,
-    question_action,
-    question_advice,
-    question_headline,
-    question_recipients,
-)
-from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.method_outlook import SETTLED_RECORD_DAYS
 from pyracast.plants.models import Plant
 from pyracast.regions.models import (
@@ -74,7 +62,6 @@ from pyracast.regions.models import (
     Region,
     RegionStatus,
     active_region,
-    approved_at_current_revision,
     purge_due_of,
 )
 from pyracast.regions.review import REVIEW_DECISIONS
@@ -463,23 +450,6 @@ def _purge_warning(mail: OutboundMail) -> EventMessage | None:
     )
 
 
-def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
-    now = timezone.now()
-    plant = asked_plants().filter(pk=int(mail.context["subject_id"])).first()
-    question = zero_price_hours(plant, now, by_mail=True) if plant else None
-    if plant is None or question is None:
-        return None
-    region = plant.region
-    units = plant_display_units(plant, today=now.astimezone(ZoneInfo(region.timezone)).date())
-    return EventMessage(
-        region.tenant_id,
-        f"{plant.name}: {question_headline(question)}",
-        question_advice(question, units, region.timezone),
-        (Step("", question_action(), stop_hours_url(outages_url(region), question.day)),),
-        _plant_details(region),
-    )
-
-
 def awaited_step(schedule: ReminderSchedule, now: datetime) -> Step | None:
     """The step of the workspace administrator that the plant's first email waits for."""
     if sending_since(schedule, now) is None:
@@ -564,31 +534,15 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED: partial(_role, assigned=True),
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: partial(_role, assigned=False),
     OutboundMailKind.PURGE_WARNING: _purge_warning,
-    OutboundMailKind.ZERO_PRICE_HOURS: _zero_price_hours,
+    # Nothing writes this one any more; what still waits ends unsent.
+    OutboundMailKind.ZERO_PRICE_HOURS: lambda _mail: None,
     OutboundMailKind.FIRST_EMAIL_STEP: _first_email_step,
     OutboundMailKind.FORECAST_RECIPIENT_STOPPED: _forecast_recipient_stopped,
     OutboundMailKind.FORECAST_STOP_CONFIRMATION: _forecast_recipient_stopped,
 }
 
 
-def _receives_forecast(mail: OutboundMail) -> bool:
-    schedule = (
-        ReminderSchedule.objects.filter(
-            approved_at_current_revision("region__"),
-            region__plant=int(mail.context["subject_id"]),
-            enabled=True,
-        )
-        .select_related("region__tenant")
-        .first()
-    )
-    return schedule is not None and recipient_key(mail.recipient) in recipient_keys(
-        question_recipients(schedule, recipient_limit())
-    )
-
-
 def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
-    if mail.kind == OutboundMailKind.ZERO_PRICE_HOURS:
-        return _receives_forecast(mail)
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
         return mail.recipient in {user.email for user in administrators_to_ask(tenant_id)}
     if mail.kind in (

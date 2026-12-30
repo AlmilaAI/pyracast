@@ -27,7 +27,6 @@ from pyracast.notifications.outbox import (
 )
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.step_request import ask_for_first_steps
-from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach.waiting_mail import tell_what_waits
 
@@ -74,11 +73,6 @@ def publish_outbound_mail(actor: Actor[[int], None], eligible: Q | None = None) 
     return publish_due_mail(actor.send, now, eligible=eligible)
 
 
-def _ask_about_zero_prices(now: datetime) -> int:
-    ask_about_zero_prices(now)
-    return 0
-
-
 def _tell_what_waits(now: datetime) -> int:
     tell_what_waits(now)
     return 0
@@ -102,7 +96,6 @@ def dispatch_notifications(
             phase="notification",
         ),
         partial(publish_outbound_mail, mail_actor),
-        partial(_ask_about_zero_prices, now),
         partial(_tell_what_waits, now),
         partial(_ask_for_first_steps, now),
     )

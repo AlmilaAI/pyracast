@@ -735,7 +735,7 @@ def plan_tomorrow(
         morning.system.region.pk,
         morning.facts.plant_id,
         periods=[(start + hours[0] * HOUR, start + hours[1] * HOUR)],
-        kind="price",
+        kind="maintenance",
         title="",
         notes="",
         effect="plant_stopped",

@@ -67,7 +67,7 @@ def test_dispatch_runs_method_notifications_retention_metering_in_order(
     broker = Mock()
     monkeypatch.setattr(dispatcher, "make_broker", lambda: broker)
     stub_actors(monkeypatch)
-    monkeypatch.setattr(dispatcher, "purge_expired", lambda now: calls.append("purge"))
+    monkeypatch.setattr(dispatcher, "purge_bin", lambda now: calls.append("purge"))
 
     def sweep(_cutoff: datetime, _limit: int) -> int:
         calls.append("sweep")

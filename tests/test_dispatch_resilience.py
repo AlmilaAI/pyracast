@@ -28,6 +28,7 @@ def no_restore_hold(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(command, "enter_price_stops", MagicMock())
     monkeypatch.setattr(command, "check_open_stops", MagicMock())
     monkeypatch.setattr(command, "settle_unseen_stop_questions", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", MagicMock(return_value=0))
@@ -50,7 +51,7 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 @pytest.mark.parametrize(
     "failed_phase",
     [
-        "purge_expired",
+        "purge_bin",
         "dispatch_access_probe",
         "dispatch_epias",
     ],
@@ -64,8 +65,7 @@ def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
     monkeypatch.setattr(command, "RETENTION", ())
     operations = {}
     for name in (
-        "purge_workspaces",
-        "purge_expired",
+        "purge_bin",
         "dispatch_access_probe",
         "dispatch_method_issues",
         "dispatch_notifications",
@@ -99,8 +99,7 @@ def test_dispatch_monitoring_failure_does_not_skip_other_phases(
     monkeypatch.setattr(command, "dispatch_notifications", notifications)
     monkeypatch.setattr(command, "RETENTION", ())
     for name in (
-        "purge_workspaces",
-        "purge_expired",
+        "purge_bin",
         "warn_before_purge",
         "publish_outbound_mail",
         "dispatch_epias",
@@ -121,8 +120,7 @@ def test_dispatch_loop_recovers_after_a_failed_cycle(
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "RETENTION", ())
     for name in (
-        "purge_workspaces",
-        "purge_expired",
+        "purge_bin",
         "warn_before_purge",
         "publish_outbound_mail",
         "dispatch_notifications",
@@ -205,8 +203,7 @@ def test_phase_records_duration_and_published_count(
         command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome(published=4))
     )
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=1))
-    monkeypatch.setattr(command, "purge_workspaces", MagicMock())
-    monkeypatch.setattr(command, "purge_expired", MagicMock(return_value={"plants": 4}))
+    monkeypatch.setattr(command, "purge_bin", MagicMock(return_value={"plants": 4}))
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     monkeypatch.setattr(command, "RETENTION", ())
     monkeypatch.setattr(command, "dispatch_epias", MagicMock(return_value=0))
@@ -245,8 +242,7 @@ def test_a_retention_sweep_runs_beside_retention_steps_whose_items_failed(
     for name in ("dispatch_notifications", "dispatch_epias"):
         monkeypatch.setattr(command, name, MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome()))
-    monkeypatch.setattr(command, "purge_workspaces", MagicMock())
-    monkeypatch.setattr(command, "purge_expired", MagicMock(side_effect=ItemsFailedError(1)))
+    monkeypatch.setattr(command, "purge_bin", MagicMock(side_effect=ItemsFailedError(1)))
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     sweep = MagicMock(return_value=0)
     monkeypatch.setattr(

@@ -230,14 +230,14 @@ class StandingPlant:
             recorded_at=timezone.now(),
         )
 
-    def prices(self, day: date, zero: Iterable[int]) -> None:
+    def prices(self, day: date, zero: Iterable[int], *, other: int = 2000) -> None:
         free = set(zero)
         MarketPrice.objects.bulk_create(
             MarketPrice(
                 series="day_ahead",
                 starts_at=self.at(day, hour),
                 publication=1,
-                price=0 if hour in free else 2000,
+                price=0 if hour in free else other,
                 first_seen_at=self.at(day - DAY, 14),
             )
             for hour in range(24)

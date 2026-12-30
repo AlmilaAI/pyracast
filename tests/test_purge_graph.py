@@ -12,7 +12,9 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.conf import LazySettings
+from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection, models, transaction
 from django.db.models import QuerySet
 from django.test import Client
@@ -25,6 +27,7 @@ from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
+from pyracast.deletion_record import deletion_records
 from pyracast.epias import EpiasClient, EpiasPlant
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
@@ -172,6 +175,7 @@ FOREIGN_KEYS = {
     ("incidents.OutageCandidateEvidence", "candidate"): ORDERED,
     ("incidents.PlantIncident", "declared_configuration"): ORDERED,
     ("incidents.PlantIncident", "plant"): ORDERED,
+    ("incidents.PriceStopSetting", "plant"): ORDERED,
     ("metering.EpiasCollectionJob", "configuration"): ORDERED,
     ("metering.EpiasCollectionJob", "connection"): ORDERED,
     ("metering.EpiasCollectionJob", "plant"): ORDERED,
@@ -387,7 +391,8 @@ def _recording(
 def test_every_purge_statement_keeps_the_stated_references_consistent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.incidents.models import OpenLossAnswer
+    from pyracast.incidents.models import OpenLossAnswer, PriceStopSetting
+    from pyracast.incidents.operations import set_price_stops
     from tests.support.filed_plans import record_for
     from tests.support.method_email import TODAY, TOMORROW
     from tests.support.method_email import issue as held_issue
@@ -444,6 +449,9 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     )
     record_for(plant, system.member)
     record_for(plant, system.member, revision=1)
+    set_price_stops(
+        Member(system.member), system.tenant.pk, system.region.pk, plant.pk, automatic=False
+    )
     revised_observation(system, plant, 2)
     holder = member(system, "holder@example.com")
     schedule = group(system, ["holder@example.com", "external@example.com"])
@@ -490,6 +498,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
     assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
     assert not KeptPast.objects.filter(plant_id=plant.pk).exists()
+    assert not PriceStopSetting.objects.filter(plant_id=plant.pk).exists()
     assert not MethodCheck.objects.filter(pk=check.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()
     assert not type(unit).objects.filter(pk=unit.pk).exists()
@@ -1141,7 +1150,34 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert not ProductionObservation.objects.filter(plant_id=plant.pk).exists()
     after = database_fingerprint()
     assert protected.items() <= after.items()
-    assert after.keys() <= baseline.keys()
+    # The one new row is the record of the deletion, which names the plant and its firm.
+    record = LogEntry.objects.filter(pk__in=deletion_records().values("pk")).values().get()
+    assert after.keys() - baseline.keys() == {(LogEntry._meta.db_table, str(record["id"]))}
+    assert record == {
+        "id": record["id"],
+        "action_time": record["action_time"],
+        "user_id": system.member.pk,
+        "content_type_id": ContentType.objects.get_for_model(Plant).pk,
+        "object_id": str(plant.pk),
+        "object_repr": markers[1],
+        "action_flag": DELETION,
+        "change_message": record["change_message"],
+    }
+    kept = json.loads(record["change_message"])
+    assert kept.keys() == {
+        "deleted",
+        "tenant_id",
+        "workspace",
+        "asked_by",
+        "counts",
+        "first_day",
+        "last_day",
+        "live_score",
+        "do_not_call",
+    }
+    assert (kept["workspace"], kept["asked_by"]) == (system.tenant.name, "")
+    assert all(marker not in record["change_message"] for marker in markers)
+    assert system.member.get_username() not in record["change_message"]
     stored = _retained_data(include_directory=False, include_feed=False)
     public_and_private = _retained_data()
     assert CODE in public_and_private

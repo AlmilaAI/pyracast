@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import isfinite
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,7 @@ from pyracast.incidents.capacity_in_service import (
     is_whole_plant_hour,
 )
 from pyracast.incidents.capacity_timeline import PartialOutage
+from pyracast.incidents.evidence import PRICE_CALL
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
     EQUIPMENT_EFFECTS,
@@ -37,6 +38,7 @@ from pyracast.incidents.models import (
     OutageEffect,
     PartialLossContradiction,
     PlantIncident,
+    PriceStopSetting,
 )
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
@@ -47,6 +49,7 @@ from pyracast.incidents.open_losses import (
     meter_may_move,
     return_is_awaited,
 )
+from pyracast.incidents.price_calls import PriceCall, hours_people_decided, price_calls_of
 from pyracast.incidents.stop_decisions import whole_plant_record_changed
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
@@ -57,6 +60,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
+from pyracast.plants.intervals import Span
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -70,7 +74,12 @@ class StaleIncidentError(ConflictError):
         self.current = current
 
 
-def _snapshot(row: PlantIncident, *, stated_at: datetime | None = None) -> dict[str, object]:
+def _snapshot(
+    row: PlantIncident,
+    *,
+    stated_at: datetime | None = None,
+    price_call: PriceCall | None = None,
+) -> dict[str, object]:
     return {
         "kind": row.kind,
         "title": row.title,
@@ -85,7 +94,9 @@ def _snapshot(row: PlantIncident, *, stated_at: datetime | None = None) -> dict[
         "grid_limit_mw": row.grid_limit_mw,
         "declared_configuration_id": row.declared_configuration_id,
         "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
+        **({"read_by_learning": True} if row.read_by_learning else {}),
         **({"stated_at": stated_at.isoformat()} if stated_at is not None else {}),
+        **({PRICE_CALL: price_call.as_dict()} if price_call is not None else {}),
     }
 
 
@@ -315,6 +326,7 @@ FORECAST_AFFECTING_INCIDENT_FIELDS = (
     "stations_out",
     "available_dc_mw",
     "grid_limit_mw",
+    "read_by_learning",
 )
 
 
@@ -325,7 +337,11 @@ def _write(
     *,
     stated_at: datetime | None = None,
     wake: bool = True,
+    price_call: PriceCall | None = None,
 ) -> PlantIncident:
+    if actor is not None:
+        row.automatic = row.read_by_learning = False
+        _displace_price_calls(plant, row)
     previous = (
         PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
             pk=row.pk, plant_id=row.plant_id
@@ -339,7 +355,7 @@ def _write(
     revision = IncidentRevision.objects.create(
         incident=row,
         revision=row.revision,
-        snapshot=_snapshot(row, stated_at=stated_at),
+        snapshot=_snapshot(row, stated_at=stated_at, price_call=price_call),
         actor=actor,
     )
     now = timezone.now()
@@ -402,10 +418,11 @@ def whole_plant_outages_from(row: PlantIncident) -> QuerySet[PlantIncident]:
 
 
 def _refuse_overlap(plant: Plant, row: PlantIncident, *, field: str = "starts_at") -> None:
-    """A plan and an observation may cover the same hours: neither is evidence of the other."""
+    """A plan and an observation may cover the same hours: neither is evidence of the other. The
+    system's price stops give way when the plan is saved."""
     if row.effect not in WHOLE_PLANT_EFFECTS:
         return
-    others = whole_plant_outages_from(row).filter(planned=row.planned)
+    others = whole_plant_outages_from(row).filter(planned=row.planned, automatic=False)
     if row.ends_at is not None:
         others = others.filter(starts_at__lt=row.ends_at)
     other = others.order_by("starts_at", "pk").first()
@@ -491,6 +508,124 @@ def prepare_incident(
     _refuse_overlap(plant, row)
     _check_partial(plant, row)
     return row
+
+
+def _enter_price_call(
+    plant: Plant, call: PriceCall, *, stated_at: datetime | None = None
+) -> PlantIncident:
+    values = {
+        "kind": IncidentKind.PRICE,
+        "title": "",
+        "notes": "",
+        "starts_at": call.starts_at,
+        "ends_at": call.ends_at,
+        "effect": OutageEffect.PLANT_STOPPED,
+        "stations_out": [],
+        "available_dc_mw": None,
+    }
+    row = prepare_incident(None, plant, values=values, stated_at=stated_at)
+    row.automatic = True
+    return _write(plant, row, None, stated_at=stated_at, price_call=call)
+
+
+def _revise_price_call(
+    plant: Plant, row: PlantIncident, call: PriceCall, *, cancel: bool = False
+) -> None:
+    row.revision += 1
+    row.updated_by = None
+    if cancel:
+        row.cancelled_at = timezone.now()
+    _write(plant, row, None, price_call=call)
+
+
+def _held_price_calls(
+    plant: Plant, start: datetime, end: datetime
+) -> list[tuple[PlantIncident, PriceCall]]:
+    rows = list(
+        PlantIncident.objects.select_for_update()
+        .filter(
+            plant=plant,
+            automatic=True,
+            cancelled_at__isnull=True,
+            starts_at__lt=end,
+            ends_at__gt=start,
+        )
+        .order_by("starts_at", "pk")
+    )
+    calls = price_calls_of(rows)
+    return [(row, calls[row.pk]) for row in rows]
+
+
+def _displace_price_calls(plant: Plant, row: PlantIncident) -> None:
+    """A person's plan takes its hours from the system's price stops, which keep the others."""
+    if row.cancelled_at is not None or not row.planned or row.ends_at is None:
+        return
+    for held, call in _held_price_calls(plant, row.starts_at, row.ends_at):
+        if held.pk == row.pk:
+            continue
+        _revise_price_call(plant, held, call, cancel=True)
+        for rest in call.runs([(row.starts_at, row.ends_at)]):
+            # Hours that are over by now were foretold like the others.
+            _enter_price_call(plant, rest, stated_at=min(held.created_at, held.starts_at))
+
+
+def settle_price_calls(
+    plant: Plant,
+    period: Span,
+    call: PriceCall | None,
+    *,
+    stated_at: datetime | None = None,
+) -> bool:
+    """Whether the system's price stops of a period had to change to be those of `call`, one for
+    each unbroken run of the hours that no person decided. The caller holds the plant lock."""
+    wanted = {
+        (run.starts_at, run.ends_at): run
+        for run in (call.runs(hours_people_decided(plant.pk, *period)) if call else ())
+    }
+    changed = False
+    for row, held in _held_price_calls(plant, *period):
+        run = wanted.pop((row.starts_at, cast(datetime, row.ends_at)), None)
+        if run != held:
+            changed = True
+            _revise_price_call(plant, row, run or held, cancel=run is None)
+    for run in wanted.values():
+        changed = True
+        _enter_price_call(plant, run, stated_at=stated_at)
+    if changed:
+        request_forward_forecast_update(plant.pk)
+    return changed
+
+
+def hide_price_calls(plant: Plant, *, hidden: bool) -> None:
+    """Keep the hours of the system's price stops from the learning, or give them back to it. The
+    caller holds the plant lock."""
+    rows = list(
+        PlantIncident.objects.select_for_update()
+        .filter(plant=plant, automatic=True, cancelled_at__isnull=True, read_by_learning=hidden)
+        .order_by("pk")
+    )
+    calls = price_calls_of(rows)
+    for row in rows:
+        row.read_by_learning = not hidden
+        _revise_price_call(plant, row, calls[row.pk])
+    request_forward_forecast_update(plant.pk)
+
+
+def set_price_stops(
+    access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id: int, *, automatic: bool
+) -> None:
+    """Switched off, the stops of the days to come go at once and none is entered any more."""
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        plant = lock_incident_plant(tenant_id, region_id, plant_id)
+        now = timezone.now()
+        PriceStopSetting.objects.update_or_create(
+            plant=plant,
+            defaults={"automatic": automatic, "changed_at": now, "changed_by": actor},
+        )
+        if not automatic:
+            _, midnight = local_day_bounds(plant_today(plant, now), plant.region.timezone)
+            settle_price_calls(plant, (midnight, midnight + timedelta(days=PLANNING_DAYS)), None)
 
 
 type ImpactCheck = Callable[[Plant, PlantIncident], None]

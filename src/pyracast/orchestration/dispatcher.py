@@ -56,6 +56,7 @@ from pyracast.method_forecasts.background_admission import (
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
+from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
 from pyracast.notifications.outbox import requested_mail
@@ -93,9 +94,8 @@ from pyracast.outreach.runtime import publish_outreach_mail
 from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
 from pyracast.shutdown import ShutdownRequest
-from pyracast.trash import purge_expired
 from pyracast.weather_centres.collection import dispatch_centre_run
-from pyracast.workspace_deletion import purge_workspaces
+from pyracast.workspace_deletion import purge_bin
 
 logger = logging.getLogger(__name__)
 structured_logger = structlog.stdlib.get_logger(__name__)
@@ -146,8 +146,7 @@ def _retention() -> PhaseOutcome:
     now = timezone.now()
     run_steps(
         (
-            ("workspaces", partial(purge_workspaces, now)),
-            ("trash", partial(purge_expired, now)),
+            ("trash", partial(purge_bin, now)),
             ("purge_warnings", partial(warn_before_purge, now)),
             *((entry.rows, partial(entry.run, now)) for entry in RETENTION),
         ),
@@ -263,18 +262,17 @@ def dispatch_epias(
 def _outages(judge: Actor[[int], None], now: datetime) -> PhaseOutcome:
     published = 0
     failure = ""
-    try:
-        check_open_stops(now)
-    except Exception as error:
-        failure = type(error).__name__
-        log_failure(logger, "open_stop_checks_failed", error)
-        close_old_connections()
-    try:
-        settle_unseen_stop_questions(now)
-    except Exception as error:
-        failure = failure or type(error).__name__
-        log_failure(logger, "stop_question_settling_failed", error)
-        close_old_connections()
+    for event, step in (
+        ("price_stops_failed", enter_price_stops),
+        ("open_stop_checks_failed", check_open_stops),
+        ("stop_question_settling_failed", settle_unseen_stop_questions),
+    ):
+        try:
+            step(now)
+        except Exception as error:
+            failure = failure or type(error).__name__
+            log_failure(logger, event, error)
+            close_old_connections()
     try:
         published = dispatch_stop_judgements(judge, now=now)
     except Exception as error:

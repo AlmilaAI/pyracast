@@ -100,6 +100,7 @@ BACK_EDGES: dict[tuple[str, str], str] = {
         "platform_admin.navigation",
     ): "a provider sign-in keeps a console return checked by the console's own validator",
     ("plants.incident_forecasts", "incidents.evidence"): "plant analytics read incidents",
+    ("plants.incident_forecasts", "incidents.models"): "plant analytics read incidents",
     ("plants.incident_policy", "incidents.evidence"): "plant analytics read incidents",
     (
         "plants.approval",

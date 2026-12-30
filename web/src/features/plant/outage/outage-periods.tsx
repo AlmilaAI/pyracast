@@ -3,7 +3,6 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { DisplayError } from "@/lib/api/errors";
 import { fromPlantDay, plantDay, toPlantInput } from "@/lib/format/time";
-import { useFormat } from "@/lib/format/use-format";
 import {
     addDays,
     dayAfter,
@@ -12,7 +11,6 @@ import {
     MS_PER_HOUR,
     wholeDayCount,
 } from "@/lib/outage-days";
-import { clockPeriods } from "@/lib/outages";
 import type { Period } from "./model";
 import { EndFields, statedEnd, toInstant, type EndChoice } from "./outage-end";
 import {
@@ -273,7 +271,6 @@ export function OutagePeriods({
     partial,
     grid,
     several,
-    leftOut = [],
     backdated,
 }: {
     state: PeriodState;
@@ -281,12 +278,10 @@ export function OutagePeriods({
     grid?: boolean;
     // Whether one press may record several stops ahead.
     several: boolean;
-    leftOut?: readonly Period[];
     backdated: boolean;
 }) {
     const t = useTranslations("Outages");
-    const format = useFormat();
-    const { timezone, entries } = state;
+    const { entries } = state;
     const shown = several ? entries : entries.slice(0, 1);
     const last = shown.at(-1);
     const next = last && currentPeriod(last, state).ends_at;
@@ -304,15 +299,6 @@ export function OutagePeriods({
                     backdated={backdated}
                 />
             ))}
-            {leftOut.length > 0 && (
-                <p className="field-hint">
-                    {t("proposeSeparately", {
-                        hours: clockPeriods([...leftOut], (at) =>
-                            format.clock(at, timezone),
-                        ),
-                    })}
-                </p>
-            )}
             {several && (
                 <div className={`button-group ${styles.periods}`}>
                     {next && shown.length < MOST_PERIODS && (

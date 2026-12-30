@@ -91,7 +91,7 @@ def test_the_retention_phase_runs_every_sweep_with_its_cutoff_and_batch_despite_
         return run
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    monkeypatch.setattr(dispatcher, "purge_expired", MagicMock())
+    monkeypatch.setattr(dispatcher, "purge_bin", MagicMock())
     monkeypatch.setattr(dispatcher, "warn_before_purge", MagicMock())
     monkeypatch.setattr(
         dispatcher,
@@ -124,7 +124,7 @@ def test_a_failed_trash_purge_leaves_the_later_retention_steps_running(
     warn = MagicMock()
     failed_sweep = MagicMock(side_effect=ValueError("private sweep detail"))
     later_sweep = MagicMock(return_value=0)
-    monkeypatch.setattr(dispatcher, "purge_expired", MagicMock(side_effect=RuntimeError("trash")))
+    monkeypatch.setattr(dispatcher, "purge_bin", MagicMock(side_effect=RuntimeError("trash")))
     monkeypatch.setattr(dispatcher, "warn_before_purge", warn)
     monkeypatch.setattr(
         dispatcher,
