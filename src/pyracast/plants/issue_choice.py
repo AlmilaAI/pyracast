@@ -38,7 +38,6 @@ from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
     issue_options,
     issues_by_id,
-    morning_cutoff,
     versions_by_id,
 )
 from pyracast.plants.method_outlook import MorningForecast, OutageReplay
@@ -543,7 +542,7 @@ def chosen_days(
         day: MorningForecast(
             issues[early.forecast_id],
             versions[early.version_id] if early.version_id is not None else None,
-            morning_cutoff(day, now),
+            early.committed_at or early.fetched_at,
             found.has_incidents,
         )
         for day, early in found.morning.items()

@@ -1,11 +1,10 @@
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Subquery
 from django.db.models.functions import Coalesce, JSONObject
 
 from pyracast.epias import TIMEZONE
@@ -42,22 +41,43 @@ class Reference:
     at: datetime
     hours: Mapping[datetime, Decimal | None]
 
-    def against(self, figure: Mapping[str, Any]) -> dict[str, object]:
-        current = _hours(figure)
+    def against(
+        self, current: Mapping[datetime, Decimal | None], daylight: set[datetime]
+    ) -> dict[str, object] | None:
+        # Matching zeros at night say nothing about a day with no comparable daylight hour.
+        comparable = False
         rows = []
-        for start in sorted(self.hours.keys() | current.keys()):
+        for start in sorted(self.hours.keys() | current.keys() | daylight):
             prior = self.hours.get(start)
             latest = current.get(start)
+            delta = latest - prior if latest is not None and prior is not None else None
+            if delta is not None and (start in daylight or latest or prior):
+                comparable = True
             rows.append(
                 {
                     "start": start,
                     "energy_mwh": prior,
-                    "delta_mwh": latest - prior
-                    if latest is not None and prior is not None
-                    else None,
+                    "delta_mwh": delta,
                 }
             )
+        if not comparable:
+            return None
         return {"kind": self.kind, "at": self.at, "hours": rows}
+
+
+def _daylight_hours(day: date, zone: str, figure: Mapping[str, Any]) -> set[datetime]:
+    start, end = local_day_bounds(day, zone)
+    hour = timedelta(hours=1)
+    windows = [
+        (decode_instant(row["start"]), decode_instant(row["end"]))
+        for row in figure.get("daylight", {}).get("windows", ())
+    ]
+    hours = set()
+    while start < end:
+        if any(start < stop and start + hour > begin for begin, stop in windows):
+            hours.add(start)
+        start += hour
+    return hours
 
 
 def _hours(figure: Mapping[str, Any]) -> dict[datetime, Decimal | None]:
@@ -69,7 +89,7 @@ def _hours(figure: Mapping[str, Any]) -> dict[datetime, Decimal | None]:
 
 def _mail(
     plant: Plant, day: date, now: datetime, issue_ids: Collection[int], *, today: bool
-) -> Subquery:
+) -> ArraySubquery:
     issue = "today_issue" if today else "method_issue"
     side = "today" if today else "tomorrow"
 
@@ -87,17 +107,18 @@ def _mail(
             f"{payload}__date": day.isoformat(),
             f"{side}_served_minutes__isnull": False,
         },
-    ).order_by("-sent_at", "-pk")
-    return Subquery(
+    ).order_by()
+    return ArraySubquery(
         sent.values(
             pin=JSONObject(
                 at="sent_at",
+                delivery="pk",
                 report=payload,
                 issue=issue,
                 version=f"{issue}_version",
                 minutes=f"{side}_served_minutes",
             )
-        )[:1]
+        )
     )
 
 
@@ -167,22 +188,21 @@ def _morning(plant: Plant, source: MorningForecast) -> Reference | None:
     known = KnownOutages(losses=())
     if source.has_incidents:
         start, end = local_day_bounds(issue.target_date, plant.region.timezone)
-        known = known_outages(plant.pk, start, end, source.cutoff)
-    normal, public, scenario = overlay_method_figure(
+        known = known_outages(plant.pk, start, end, source.ready_at)
+    normal, _, scenario = overlay_method_figure(
         plant,
         issue,
         60,
-        source.cutoff,
+        source.ready_at,
         known.stops,
         version=version,
         replay=current_outage_figure,
         losses=known.losses,
     )
-    ready = version.committed_at if version else public.issued_at
-    return Reference("morning", ready, _hours(result_to_act_on(normal, scenario)))
+    return Reference("morning", source.ready_at, _hours(result_to_act_on(normal, scenario)))
 
 
-def _reference(
+def _references(
     plant: Plant,
     day: date,
     now: datetime,
@@ -191,26 +211,36 @@ def _reference(
     morning: MorningForecast | None,
     *,
     plan: bool,
-) -> Reference | None:
+) -> Iterator[Reference]:
     pins = _pins(plant, day, now, basis, issue_ids, plan=plan)
     for kind in ("confirmed", "published"):
         hours = pins.get(kind)
         if hours and len({row.get("snapshot") for row in hours}) == 1:
-            return Reference(
+            yield Reference(
                 kind,
                 decode_instant(hours[0]["at"]),
                 {decode_instant(row["start"]): Decimal(str(row["energy_mwh"])) for row in hours},
             )
-    mails = [pins[key] for key in ("today", "ahead") if pins.get(key)]
-    try:
-        if mails:
-            pin = max(mails, key=lambda row: decode_instant(row["at"]))
-            with decoding("method_issue", pin["issue"]):
-                return _emailed(day, plant.region.timezone, pin)
-        return _morning(plant, morning) if morning else None
-    except DamagedStoredDataError as damage:
-        log_fault("plant", plant.pk, day, "forecast_reference", damage)
-        return None
+    mails = [*pins.get("today", ()), *pins["ahead"]]
+    for pin in sorted(
+        mails, key=lambda row: (decode_instant(row["at"]), row["delivery"]), reverse=True
+    ):
+        try:
+            with decoding("notification_delivery", pin["delivery"]):
+                sent = _emailed(day, plant.region.timezone, pin)
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant.pk, day, "forecast_reference", damage)
+            continue
+        if sent:
+            yield sent
+    if morning:
+        try:
+            early = _morning(plant, morning)
+        except DamagedStoredDataError as damage:
+            log_fault("plant", plant.pk, day, "forecast_reference", damage)
+            return
+        if early:
+            yield early
 
 
 def forecast_comparison(
@@ -228,7 +258,9 @@ def forecast_comparison(
     config = plant.current_configuration
     reference = None
     if config and figure:
-        selected = _reference(
+        current = _hours(figure)
+        daylight = _daylight_hours(day, plant.region.timezone, figure)
+        for candidate in _references(
             plant,
             day,
             now,
@@ -236,9 +268,10 @@ def forecast_comparison(
             issue_ids,
             morning,
             plan=filing and now >= deadline,
-        )
-        if selected:
-            reference = selected.against(figure)
+        ):
+            reference = candidate.against(current, daylight)
+            if reference is not None:
+                break
     return {
         "plan_deadlines": {
             "sale": gate_window(MarketGate.SALE, day).deadline,

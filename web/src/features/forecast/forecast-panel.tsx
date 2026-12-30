@@ -174,21 +174,20 @@ function resolvePanelRows({
 }) {
     const intervals: Interval[] = figure.intervals ?? [];
     const allRows = issued ? forecastIntervals(displayForecast) : intervals;
-    // A positive filing outside daylight may reveal an hour shift.
     const prior = forecast.reference?.hours ?? [];
+    const gaps = prior
+        .filter((row) => row.delta_mwh == null)
+        .map((row) => ({
+            start: row.start,
+            end: new Date(Date.parse(row.start) + 3600000).toISOString(),
+        }));
+    if (forecast.reference)
+        gaps.push(...allRows.filter((row) => row.energy_mwh == null));
+    const daylightGaps = daylightIntervals(gaps, figure.daylight);
     const referenceHours = new Set(
-        daylightIntervals(
-            prior
-                .filter((row) => row.delta_mwh == null)
-                .map((row) => ({
-                    start: row.start,
-                    end: new Date(
-                        Date.parse(row.start) + 3600000,
-                    ).toISOString(),
-                })),
-            figure.daylight,
-        ).map((row) => Date.parse(row.start)),
+        daylightGaps.map((row) => Date.parse(row.start)),
     );
+    // A positive filing outside daylight may reveal an hour shift.
     for (const row of prior) {
         if ((row.energy_mwh ?? 0) > 0)
             referenceHours.add(Date.parse(row.start));
@@ -209,7 +208,12 @@ function resolvePanelRows({
     const rows = hourGroups
         ? hourGroups.flatMap((group) => group.rows)
         : chartIntervals(allRows, intervals, referenceHours);
-    return { allRows, hourGroups, rows };
+    return {
+        allRows,
+        hourGroups,
+        rows,
+        hasDaylightGap: daylightGaps.length > 0,
+    };
 }
 
 function ForecastPanelContent({
@@ -251,14 +255,19 @@ function ForecastPanelContent({
     const trialData = trialRetired ? null : (activeTrial?.data ?? null);
     const displayForecast = applyTrialForecast(forecast, trialData);
     const issued = day.kind === "issued";
-    const { allRows, hourGroups, rows } = resolvePanelRows({
+    const { allRows, hourGroups, rows, hasDaylightGap } = resolvePanelRows({
         issued,
         figure,
         forecast,
         displayForecast,
         isQuarter,
     });
-    const changes = useForecastChanges(forecast, hourGroups ?? rows, onRefresh);
+    const changes = useForecastChanges(
+        forecast,
+        hourGroups ?? rows,
+        hasDaylightGap,
+        onRefresh,
+    );
     const other = issued ? (displayForecast.other_figure ?? null) : null;
     const otherName = trialData
         ? t("trial")

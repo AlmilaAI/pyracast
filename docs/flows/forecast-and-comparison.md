@@ -26,16 +26,17 @@ The selection code lives in `src/pyracast/plants/`.
 `src/pyracast/notifications/forecast_reference.py` selects one same-day, same-basis
 reference. From the [plan deadline](../MARKET.md#clock), filing plants prefer an active
 confirmation, then the published first KGÜP (`src/pyracast/metering/official_schedules.py`,
-collected from delivery day). Otherwise use the last successfully sent forecast, including
-updates and today's column, then the morning issue at cutoff. Read the [frozen mail
-report](forecast-email.md#must-hold) with its original version and outage adjustments.
-Label email by send time and morning by readiness time. Omit provisional comparisons.
+collected from delivery day). Otherwise try [frozen reports](forecast-email.md#must-hold)
+from successful deliveries in reverse send order, including updates and today's column.
+Skip damaged reports and references with no comparable daylight or nonzero hour.
+Fall back to the morning issue and version available by cutoff, applying only outages
+known at its displayed ready time. Omit provisional comparisons.
 
 `web/src/features/forecast/forecast-changes.tsx` counts changed hours and shows the largest
 signed difference. Compare complete hours including four-quarter totals. Keep positive
-plan hours outside daylight. Never fill gaps from another source or infer equality from
-partial coverage. Only filing plants see the next market deadline. Aggregators can
-close earlier.
+plan hours outside daylight and missing hours at both daylight edges. Never fill gaps
+from another source or infer equality from partial coverage. Only filing plants see
+the next market deadline. Aggregators can close earlier.
 
 ## Must hold
 

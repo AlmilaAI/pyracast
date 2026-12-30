@@ -130,6 +130,7 @@ function useDeadlineClock(
 export function useForecastChanges(
     forecast: Forecast,
     hours: Hour[],
+    hasDaylightGap: boolean,
     refresh?: () => void,
 ) {
     const locale = useLocale();
@@ -203,7 +204,8 @@ export function useForecastChanges(
                     format.recorded(Math.abs(amount)),
                 unit: units.energy,
             });
-        } else if (!missing) summary = t(`${kind}Same`, { time });
+        } else if (!missing && !hasDaylightGap)
+            summary = t(`${kind}Same`, { time });
     }
     const line = (summary || deadline) && (
         <div className="forecast-changes">

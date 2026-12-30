@@ -344,7 +344,87 @@ test("Forecast does not claim equality when the morning lacks the first daylight
     await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
 });
 
+test("Forecast does not claim equality when the current day omits an entire daylight row", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en" });
+    const day = comparisonDay("morning", false);
+    const intervals = day.result.intervals;
+    const daylight = {
+        windows: [{ start: intervals[0]!.start, end: intervals.at(-1)!.end }],
+    };
+    intervals.pop();
+    Object.assign(day.reference.hours.at(-1)!, {
+        energy_mwh: null,
+        delta_mwh: null,
+    });
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({
+            json: {
+                ...day,
+                result: {
+                    ...day.result,
+                    intervals,
+                    daylight,
+                    complete: false,
+                    energy_mwh: null,
+                },
+            },
+        }),
+    );
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
+    await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
+});
+
 for (const quarter of [false, true]) {
+    for (const edge of ["first", "last"]) {
+        test(`Forecast keeps a shared gap at the ${edge} daylight hour in ${quarter ? 15 : 60} minute mode`, async ({
+            page,
+        }) => {
+            await setupWorkspace(page, { language: "en" });
+            const day = comparisonDay("morning", false, quarter);
+            const rows = day.result.intervals;
+            const daylight = {
+                windows: [{ start: rows[0]!.start, end: rows.at(-1)!.end }],
+            };
+            const count = quarter ? 4 : 1;
+            const first = edge === "first";
+            for (const row of first ? rows.slice(0, count) : rows.slice(-count))
+                Object.assign(row, {
+                    energy_mwh: null,
+                    mean_power_mw: null,
+                    complete: false,
+                });
+            day.reference.hours.splice(first ? 0 : -1, 1);
+            await page.route("**/plants/21/forecast/?**", (route) =>
+                route.fulfill({
+                    json: {
+                        ...day,
+                        result: {
+                            ...day.result,
+                            daylight,
+                            complete: false,
+                            energy_mwh: null,
+                        },
+                    },
+                }),
+            );
+            await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+            await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
+            await expect(
+                page.getByText(/Same as the morning forecast/),
+            ).toHaveCount(0);
+            const table = page.getByRole("table", { name: "Hourly values" });
+            await expect(
+                table
+                    .getByRole("row")
+                    .filter({ hasText: first ? "09:00" : "17:00" })
+                    .last(),
+            ).toContainText("—");
+        });
+    }
+
     test(`Forecast keeps a plan mismatch before sunrise in ${quarter ? 15 : 60} minute mode`, async ({
         page,
     }) => {

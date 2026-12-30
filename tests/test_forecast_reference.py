@@ -15,6 +15,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
+from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
@@ -241,11 +242,14 @@ def test_morning_keeps_the_version_ready_at_the_cutoff(morning: Morning) -> None
     assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 40.5
 
 
-def test_morning_keeps_the_stop_known_before_its_cancellation(morning: Morning) -> None:
+@pytest.mark.parametrize(("recorded", "expected"), [(READY - MINUTE, 0), (SLOT - MINUTE, 50)])
+def test_morning_uses_only_stops_known_at_the_displayed_time(
+    morning: Morning, recorded: datetime, expected: int
+) -> None:
     morning.publish(READY)
-    stop = morning.outage(SLOT - MINUTE, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
+    stop = morning.outage(recorded, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
     morning.cancel(stop, CHANGE)
-    assert reference(morning, CHANGE, "morning", READY)[9] == 0
+    assert reference(morning, CHANGE, "morning", READY)[9] == expected
     assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
 
 
@@ -272,4 +276,85 @@ def test_unusable_sent_report_leaves_the_live_forecast_intact(
     NotificationDelivery.objects.filter(pk=sent.pk).update(prepared_message=sent.prepared_message)
     data = page(morning, CHANGE)
     assert data["result"]["intervals"][9]["energy_mwh"] == 50
+    assert reference(morning, CHANGE, "morning", READY)[9] == 50
+
+
+def publish_with_gap(site: Morning, at: datetime, hour: int) -> None:
+    row = site.publish(at)
+    assert row.payloads
+    payload = row.payloads["60"]
+    payload["intervals"][hour].update(energy_mwh=None, mean_power_mw=None, complete=False)
+    payload["daylight"].update(energy_mwh=None, coverage_fraction=0.5, complete=False)
+    payload.update(energy_mwh=None, complete=False)
+    stored_again(row)
+
+
+@pytest.mark.parametrize("hour", [9, 10])
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_shared_daylight_gap_stays_in_the_comparison(
+    morning: Morning, hour: int, minutes: int
+) -> None:
+    morning.outage(
+        READY - MINUTE,
+        since=MIDNIGHT + hour * HOUR,
+        until=MIDNIGHT + (hour + 1) * HOUR,
+        effect="reduced_capacity",
+    )
+    morning.publish(READY)
+    morning.publish(CHANGE, quarters=minutes == 15)
+    data = page(morning, CHANGE, minutes)
+    steps = 60 // minutes
+    intervals = data["result"]["intervals"][hour * steps : (hour + 1) * steps]
+    assert [item["energy_mwh"] for item in intervals] == [None] * steps
+    rows = {
+        datetime.fromisoformat(item["start"]).astimezone(TIMEZONE).hour: item
+        for item in data["reference"]["hours"]
+    }
+    assert rows[hour]["energy_mwh"] is None
+    assert rows[hour]["delta_mwh"] is None
+    other_hour = 10 if hour == 9 else 9
+    assert rows[other_hour]["delta_mwh"] == 0
+
+
+def test_disjoint_sent_hours_fall_back_to_the_whole_morning(morning: Morning) -> None:
+    morning.configure(SLOT - HOUR, send_time=time(12))
+    morning.publish(READY, power=40)
+    publish_with_gap(morning, CHANGE, 10)
+    sent = morning.sent(SLOT + 3 * HOUR)
+    assert sent.prepared_message
+    sent_rows = sent.prepared_message["report_context"]["days"][1]["normal"]["intervals"]
+    assert [item["energy_mwh"] for item in sent_rows[9:11]] == [50, None]
+    at = SLOT + 4 * HOUR
+    publish_with_gap(morning, at, 9)
+    hours = reference(morning, at, "morning", READY)
+    assert (hours[9], hours[10]) == (40, 40)
+
+
+def test_rejected_update_falls_back_to_the_previous_sent_report(morning: Morning) -> None:
+    update = morning.change()
+    morning.at(DUE)
+    assert process_notification(update.pk, DUE)
+    update.refresh_from_db()
+    assert update.prepared_message
+    del update.prepared_message["report_context"]["days"][1]["normal"]
+    NotificationDelivery.objects.filter(pk=update.pk).update(
+        prepared_message=update.prepared_message
+    )
+    assert reference(morning, DUE + SECOND, "sent", SLOT)[9] == 50
+
+
+def test_only_matching_night_zeros_do_not_make_a_reference(morning: Morning) -> None:
+    publish_with_gap(morning, READY, 10)
+    publish_with_gap(morning, CHANGE, 9)
+    assert page(morning, CHANGE)["reference"] is None
+
+
+def test_damaged_morning_does_not_hide_the_current_forecast(morning: Morning) -> None:
+    early = morning.publish(READY)
+    assert early.steps
+    early.steps[0]["power_mw"] = None
+    stored_again(early)
+    morning.publish(CHANGE, power=45)
+    data = page(morning, CHANGE)
+    assert data["result"]["intervals"][9]["energy_mwh"] == 45
     assert data["reference"] is None

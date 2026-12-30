@@ -64,7 +64,7 @@ class Issue:
 class MorningForecast:
     issue: MethodIssue
     version: MethodIssueVersion | None
-    cutoff: datetime
+    ready_at: datetime
     has_incidents: bool
 
 
