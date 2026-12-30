@@ -425,6 +425,11 @@ test("search discovery contains only public canonical pages", async ({
             loc: `https://pyracast.app${trialPaths.tr}`,
             lastmod: trialUpdated,
         },
+        { loc: "https://pyracast.app/deviation-cost/", lastmod: undefined },
+        {
+            loc: "https://pyracast.app/tr/hesapla/sapma-maliyeti/",
+            lastmod: undefined,
+        },
         ...Object.values(marketPages).map(({ path, updated }) => ({
             loc: `https://pyracast.app${path}`,
             lastmod:

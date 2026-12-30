@@ -573,7 +573,8 @@ def _displace_price_calls(plant: Plant, row: PlantIncident) -> None:
         if held.pk == row.pk or held.planned != row.planned:
             continue
         _revise_price_call(plant, held, call, cancel=True)
-        stated_at = min(now, held.starts_at) if held.planned else None
+        # Hours that are over by now were foretold like the others.
+        stated_at = min(held.created_at, held.starts_at) if held.planned else None
         for rest in call.runs([span]):
             _enter_price_call(plant, rest, stated_at=stated_at)
 
@@ -670,8 +671,7 @@ def hide_price_calls(plant: Plant, *, hidden: bool) -> None:
     for row in rows:
         row.read_by_learning = not hidden
         _revise_price_call(plant, row, calls[row.pk])
-    if rows:
-        request_forward_forecast_update(plant.pk)
+    request_forward_forecast_update(plant.pk)
 
 
 def set_price_stops(

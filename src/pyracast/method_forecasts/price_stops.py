@@ -163,9 +163,7 @@ DEFAULT = Auto()
 
 
 @contextmanager
-def _snapshot(as_of: datetime) -> Iterator[None]:
-    if as_of.utcoffset() is None:
-        raise ValueError("Expected an aware cutoff")
+def _snapshot() -> Iterator[None]:
     if not connection.in_atomic_block:
         with read_snapshot():
             yield
@@ -188,7 +186,7 @@ def price_stop_calls(
     What the plant did counts through two days before each day. A day before the present meter,
     basis and location has no answer.
     """
-    with _snapshot(as_of):
+    with _snapshot():
         data = inputs(plant, as_of)
         terms = {day: term for day in days if (term := _term(data, day)) is not None}
         return _calls(data, terms, as_of, mode) if terms else {}
@@ -206,7 +204,7 @@ class PastStops:
 
 def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
     """The days through `last` on which the market paid the plant, from its present meter on."""
-    with _snapshot(as_of):
+    with _snapshot():
         data = inputs(plant, as_of)
         first = data.terms[0].effective
         days = (first + offset * DAY for offset in range((last - first).days + 1))
