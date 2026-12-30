@@ -2,13 +2,14 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import partial
 
 from django.db import transaction
 from django.db.models import Exists, Max, OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.failures import BACK_OFF, Deferrals, isolate
+from pyracast.background.failures import BACK_OFF, Deferrals, isolate, run_steps
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import IncidentRevision, PlantIncident, PriceStopSetting
 from pyracast.incidents.operations import hide_price_calls, settle_price_calls
@@ -69,8 +70,19 @@ _failed = Deferrals(BACK_OFF)
 
 def enter_price_stops(now: datetime) -> None:
     """Keep tomorrow's stops at low prices as the final prices and the plants' habits tell them."""
+    run_steps(
+        (("hide_past_stops", partial(_hide_past, now)), ("enter_stops", partial(_enter, now))),
+        logger=logger,
+        phase="price_stops",
+    )
+
+
+def _hide_past(now: datetime) -> None:
+    _each(_wrongly_hidden_or_read(now.astimezone(TIMEZONE).date() + DAY), now, _hide)
+
+
+def _enter(now: datetime) -> None:
     day = now.astimezone(TIMEZONE).date() + DAY
-    _each(_wrongly_hidden_or_read(day), now, _hide)
     newest_price = _newest_price(day)
     if newest_price is None:
         _settled.clear()

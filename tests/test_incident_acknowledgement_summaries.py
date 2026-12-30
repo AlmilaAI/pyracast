@@ -45,13 +45,25 @@ def _incident(pk: int, revision: int) -> PlantIncident:
 
 
 def _ack(
-    incident: PlantIncident, rev: int, *, first_name: str, last_name: str
+    incident: PlantIncident,
+    rev: int,
+    *,
+    first_name: str,
+    last_name: str,
+    actor_id: int | None = 1,
+    acknowledged_by_id: int = 2,
 ) -> IncidentAcknowledgement:
-    actor = User(username=f"user-{incident.pk}-{rev}", first_name=first_name, last_name=last_name)
-    revision = IncidentRevision(incident=incident, revision=rev)
+    actor = User(
+        id=acknowledged_by_id,
+        username=f"user-{incident.pk}-{rev}",
+        first_name=first_name,
+        last_name=last_name,
+    )
+    revision = IncidentRevision(incident=incident, revision=rev, actor_id=actor_id)
     ack = IncidentAcknowledgement(
         revision=revision,
         acknowledged_by=actor,
+        acknowledged_by_id=acknowledged_by_id,
         acknowledged_at=datetime(2027, 1, 5, 7, 24, tzinfo=UTC),
     )
     return ack
@@ -124,6 +136,7 @@ def test_incident_list_serializer_exposes_only_current_revision_receipt() -> Non
         "open_loss_states": {},
         "plant_timezone": "Europe/Istanbul",
         "acknowledgements": summaries,
+        "price_calls": {},
     }
 
     pending_data = IncidentListOutput(pending_row, context=context).data
@@ -141,6 +154,48 @@ def test_incident_list_serializer_exposes_only_current_revision_receipt() -> Non
         "revision_acknowledged": 2,
         "acknowledged_by": {"name": "Deniz Kaya"},
         "acknowledged_at": "2027-01-05T07:24:00Z",
+        "is_revision_author": False,
+    }
+
+    author_row = _incident(4, 1)
+    author_status, author_ack, author_rev = acknowledgement_status_for(
+        author_row,
+        _ack(author_row, 1, first_name="Deniz", last_name="Kaya", actor_id=7, acknowledged_by_id=7),
+    )
+    system_row = _incident(5, 1)
+    system_status, system_ack, system_rev = acknowledgement_status_for(
+        system_row,
+        _ack(
+            system_row,
+            1,
+            first_name="Deniz",
+            last_name="Kaya",
+            actor_id=None,
+            acknowledged_by_id=7,
+        ),
+    )
+    extra_context = {
+        **context,
+        "acknowledgements": {
+            author_row.pk: OutageAcknowledgementSummary(
+                author_row, author_status, author_ack, author_rev
+            ),
+            system_row.pk: OutageAcknowledgementSummary(
+                system_row, system_status, system_ack, system_rev
+            ),
+        },
+    }
+    assert IncidentListOutput(author_row, context=extra_context).data["acknowledgement"] == {
+        "revision_acknowledged": 1,
+        "acknowledged_by": {"name": "Deniz Kaya"},
+        "acknowledged_at": "2027-01-05T07:24:00Z",
+        "is_revision_author": True,
+    }
+    assert IncidentListOutput(system_row, context=extra_context).data["acknowledgement"] == {
+        "revision_acknowledged": 1,
+        "acknowledged_by": {"name": "Deniz Kaya"},
+        "acknowledged_at": "2027-01-05T07:24:00Z",
+        "is_revision_author": False,
     }
 
     still_open_data = StillOpenOutput(acked_row, context=context).data

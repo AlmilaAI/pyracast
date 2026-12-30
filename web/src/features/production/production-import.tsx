@@ -52,7 +52,7 @@ const findings = [
 type Action =
     | { kind: "idle" | "uploading" | "posting" | "downloading" }
     | { kind: "error"; text: string }
-    | { kind: "stale" };
+    | { kind: "stale"; jobId: number; version: number };
 
 function useReasons() {
     const locale = useLocale();
@@ -89,6 +89,7 @@ function timeShift(
 ) {
     return {
         minutes: Math.abs(offset_minutes ?? 0),
+        offset: formatSignedOffset(offset_minutes ?? 0, format),
         periods:
             offset_periods
                 ?.map(
@@ -231,6 +232,129 @@ function FoundSensors({
     );
 }
 
+function formatSignedOffset(
+    minutes: number,
+    format: ReturnType<typeof useFormat>,
+): string {
+    return minutes === 0 ? "0" : format.signed(minutes, 0);
+}
+
+function EdgeReadings({
+    example,
+    unit,
+    savedEdge,
+    mismatch,
+    write,
+    disabled,
+    onSwitch,
+}: {
+    example:
+        | NonNullable<Review["column_options"]>[number]["example_producing_row"]
+        | undefined;
+    unit: string | undefined;
+    savedEdge: TimestampEdge;
+    mismatch: boolean;
+    write: boolean;
+    disabled: boolean;
+    onSwitch: (next: TimestampEdge) => void;
+}) {
+    const t = useTranslations("ProductionImport");
+    const hasExample = Boolean(example?.raw && example.start && example.end);
+    const reading = example?.value
+        ? ` (${unit ? `${example.value} ${unit}` : example.value})`
+        : "";
+    const question =
+        hasExample && example?.raw
+            ? t("edge_example_question", { raw: example.raw, reading })
+            : t("edge");
+    const betterEdge: TimestampEdge | null = mismatch
+        ? savedEdge === "start"
+            ? "end"
+            : "start"
+        : null;
+    return (
+        <div
+            className="import-panel"
+            data-testid="timestamp-edge-readings"
+            style={{ background: "var(--white)" }}
+        >
+            <strong>{question}</strong>
+            <div
+                style={{
+                    display: "grid",
+                    gap: "var(--space-2)",
+                    gridTemplateColumns:
+                        "repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr))",
+                }}
+            >
+                {(["start", "end"] as const).map((key) => {
+                    const selected = savedEdge === key;
+                    const recommended = betterEdge === key;
+                    const range = hasExample ? example?.[key] : undefined;
+                    const note = selected
+                        ? t("edge_selected")
+                        : recommended
+                          ? t("edge_closer")
+                          : null;
+                    const body = (
+                        <>
+                            {range && (
+                                <strong style={{ overflowWrap: "anywhere" }}>
+                                    {range}
+                                </strong>
+                            )}
+                            <span className="fine">{t(key)}</span>
+                            {note && (
+                                <b
+                                    style={{
+                                        fontSize: 12,
+                                        color: `var(${recommended ? "--amber-755" : "--forest"})`,
+                                    }}
+                                >
+                                    {note}
+                                </b>
+                            )}
+                        </>
+                    );
+                    const boxStyle = {
+                        display: "grid",
+                        alignContent: "start",
+                        gap: "var(--space-0-5)",
+                        minHeight: 44,
+                        padding: "var(--space-2)",
+                        border: `1px solid var(${selected ? "--forest" : recommended ? "--amber-684" : "--line"})`,
+                        borderRadius: 10,
+                        background: `var(${selected ? "--teal-65" : "--surface"})`,
+                        textAlign: "left" as const,
+                        opacity: write && disabled ? 0.6 : undefined,
+                        cursor: write && !disabled ? "pointer" : "default",
+                    };
+                    return write ? (
+                        <button
+                            key={key}
+                            type="button"
+                            style={boxStyle}
+                            aria-pressed={selected}
+                            disabled={disabled}
+                            onClick={() => !selected && onSwitch(key)}
+                        >
+                            {body}
+                        </button>
+                    ) : (
+                        <div
+                            key={key}
+                            style={boxStyle}
+                            data-selected={selected || undefined}
+                        >
+                            {body}
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
 function ReviewImport({
     job,
     disabled,
@@ -273,7 +397,11 @@ function ReviewImport({
     });
     const column = pick
         ? columns.find((c) => c.column === answers.column)
-        : (columns.find((c) => c.column === review.column) ?? columns[0]);
+        : review.column
+          ? columns.find((c) => c.column === review.column)
+          : columns.length === 1
+            ? columns[0]
+            : undefined;
     const edge = questions.includes("timestamp_edge");
     const pickLight = questions.includes("light_column");
     const sensors = review.sensors ?? [];
@@ -300,19 +428,17 @@ function ReviewImport({
             : undefined;
     const selectedEdge = edge ? answers.timestamp_edge : savedEdge;
     const daylightSample = review.daylight_sample;
-    const onSelectEdge =
-        daylightSample &&
-        !daylightSample.explicit &&
-        write &&
-        (edge || (savedEdge && !questions.length))
-            ? (next: TimestampEdge) =>
-                  edge
-                      ? set({ timestamp_edge: next })
-                      : next !== savedEdge &&
-                        submit({
-                            review_version: job.review_version,
-                            timestamp_edge: next,
-                        })
+    const explicitBounds = Boolean(daylightSample?.explicit);
+    const showResolvedEdgeReadings = Boolean(
+        !asking && savedEdge && !explicitBounds,
+    );
+    const hasMismatch = warnings.includes("timestamp_edge_sun_mismatch");
+    const hasServerOffset =
+        typeof review.offset_minutes === "number" &&
+        Number.isFinite(review.offset_minutes);
+    const sunriseSelect =
+        daylightSample && !explicitBounds && write && edge
+            ? (next: TimestampEdge) => set({ timestamp_edge: next })
             : undefined;
     return (
         <section aria-label={t("heading")} className="import-review">
@@ -360,18 +486,56 @@ function ReviewImport({
                     </strong>
                 </div>
             ))}
-            {warnings.map((key) => (
-                <p className="notice" key={key}>
-                    {t(key, timeShift(review, format))}
+            {warnings
+                .filter(
+                    (key) =>
+                        !(
+                            showResolvedEdgeReadings &&
+                            savedEdge &&
+                            key === "timestamp_edge_sun_mismatch"
+                        ),
+                )
+                .map((key) => (
+                    <p
+                        className="notice"
+                        key={key}
+                        data-testid={
+                            key === "sun_offset_warning" && hasServerOffset
+                                ? "import-daylight-offset"
+                                : undefined
+                        }
+                    >
+                        {t(key, timeShift(review, format))}
+                    </p>
+                ))}
+            {hasServerOffset && !warnings.includes("sun_offset_warning") && (
+                <p className="fine" data-testid="import-daylight-offset">
+                    {t("daylight_offset", timeShift(review, format))}
                 </p>
-            ))}
+            )}
+            {showResolvedEdgeReadings && savedEdge && (
+                <EdgeReadings
+                    example={example}
+                    unit={unit}
+                    savedEdge={savedEdge}
+                    mismatch={hasMismatch}
+                    write={write}
+                    disabled={locked}
+                    onSwitch={(next) =>
+                        submit({
+                            review_version: job.review_version,
+                            timestamp_edge: next,
+                        })
+                    }
+                />
+            )}
             {daylightSample && (
                 <SunriseTest
                     sample={daylightSample}
                     job={job}
                     edge={selectedEdge}
                     disabled={locked}
-                    onSelect={onSelectEdge}
+                    onSelect={sunriseSelect}
                 />
             )}
             <dl className="import-counts">
@@ -646,8 +810,15 @@ export function ProductionImport({
     const [hidden, setHidden] = useState(() => stored(storageKey));
     const picker = useRef<HTMLInputElement>(null);
     const reveal = useRef(0);
+    const inFlight = useRef(false);
     const [action, setAction] = useState<Action>({ kind: "idle" });
-    const reading = useApiQuery(importsPath, { path: scope });
+    const [verifying, setVerifying] = useState(false);
+    const working = BUSY.has(action.kind);
+    const reading = useApiQuery(
+        importsPath,
+        { path: scope },
+        { pauseAutomaticRefresh: working || verifying },
+    );
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
@@ -657,8 +828,9 @@ export function ProductionImport({
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
-    const working = BUSY.has(action.kind);
-    const polling = Boolean(active && !reviewing && !held && !working);
+    const polling = Boolean(
+        active && !reviewing && !held && !working && !verifying,
+    );
     useEffect(() => {
         if (!reading.loading && !historyLoading)
             focusFragmentTarget("production-import");
@@ -679,11 +851,18 @@ export function ProductionImport({
             changed();
         previous.current = active?.id ?? null;
     }, [active, latest]);
-    function report(error: unknown) {
+    async function report(
+        error: unknown,
+        staleTarget?: { jobId: number; version: number },
+    ) {
         const code = error instanceof ApiError ? error.code : null;
         setAction(
-            code === "production_import_stale_review"
-                ? { kind: "stale" }
+            code === "production_import_stale_review" && staleTarget
+                ? {
+                      kind: "stale",
+                      jobId: staleTarget.jobId,
+                      version: staleTarget.version,
+                  }
                 : {
                       kind: "error",
                       text:
@@ -692,12 +871,30 @@ export function ProductionImport({
                               : displayMessage(error, t("failed")),
                   },
         );
-        reading.retry();
+        setVerifying(true);
+        try {
+            await reading.reload();
+        } catch {
+            // reading.error keeps confirmation disabled until a fresh read succeeds.
+        } finally {
+            setVerifying(false);
+        }
     }
-    async function apply(request: Promise<Job>, uploading = false) {
+    async function apply(
+        request: () => Promise<Job>,
+        {
+            uploading = false,
+            staleTarget,
+        }: {
+            uploading?: boolean;
+            staleTarget?: { jobId: number; version: number };
+        } = {},
+    ) {
+        if (inFlight.current) return;
+        inFlight.current = true;
         setAction({ kind: uploading ? "uploading" : "posting" });
         try {
-            const result = await request;
+            const result = await request();
             if (OPEN.has(result.status))
                 reading.replace({ active: result, latest: latest ?? null });
             else {
@@ -707,7 +904,9 @@ export function ProductionImport({
             setAction({ kind: "idle" });
             if (awaitsApproval) onChanged();
         } catch (error) {
-            report(error);
+            await report(error, staleTarget);
+        } finally {
+            inFlight.current = false;
         }
     }
     function upload(file: File) {
@@ -725,7 +924,9 @@ export function ProductionImport({
         const body = new FormData();
         body.append("file", file);
         reveal.current = 1;
-        void apply(api.post(importsPath, { path: scope, body }), true);
+        void apply(() => api.post(importsPath, { path: scope, body }), {
+            uploading: true,
+        });
     }
     async function download(job_id: number) {
         setAction({ kind: "downloading" });
@@ -737,7 +938,7 @@ export function ProductionImport({
             saveFile(blob, plantFilename(plant.name, t("file")));
             setAction({ kind: "idle" });
         } catch (error) {
-            report(error);
+            void report(error);
         }
     }
     const path = job?.id ? { ...scope, job_id: job.id } : null;
@@ -762,7 +963,9 @@ export function ProductionImport({
                     running={running}
                     disabled={working}
                     cancel={() =>
-                        void apply(api.post(`${jobPath}cancel/`, { path }))
+                        void apply(() =>
+                            api.post(`${jobPath}cancel/`, { path }),
+                        )
                     }
                 />
             )}
@@ -823,7 +1026,10 @@ export function ProductionImport({
                 </div>
             )}
             {(action.kind === "error" ||
-                (action.kind === "stale" && reviewing)) && (
+                (action.kind === "stale" &&
+                    reviewing &&
+                    action.jobId === job?.id &&
+                    action.version === job?.review_version)) && (
                 <p role="alert" className="notice error">
                     {action.kind === "stale" ? t("stale") : action.text}
                 </p>
@@ -860,33 +1066,54 @@ export function ProductionImport({
                                 key={`${job.id}-${job.review_version}`}
                                 job={job}
                                 write={write}
-                                disabled={working || Boolean(reading.error)}
+                                disabled={
+                                    working ||
+                                    verifying ||
+                                    Boolean(reading.error) ||
+                                    (action.kind === "stale" &&
+                                        action.jobId === job.id &&
+                                        action.version === job.review_version)
+                                }
                                 submit={(answers) =>
                                     void apply(
-                                        api.post(
-                                            answers
-                                                ? `${jobPath}answers/`
-                                                : `${jobPath}confirm/`,
-                                            {
-                                                path,
-                                                body: answers ?? {
-                                                    review_version:
-                                                        job.review_version,
+                                        () =>
+                                            api.post(
+                                                answers
+                                                    ? `${jobPath}answers/`
+                                                    : `${jobPath}confirm/`,
+                                                {
+                                                    path,
+                                                    body: answers ?? {
+                                                        review_version:
+                                                            job.review_version,
+                                                    },
                                                 },
+                                            ),
+                                        {
+                                            staleTarget: {
+                                                jobId: job.id,
+                                                version: job.review_version,
                                             },
-                                        ),
+                                        },
                                     )
                                 }
                                 addSensorsOnly={() =>
                                     void apply(
-                                        api.post(`${jobPath}confirm/`, {
-                                            path,
-                                            body: {
-                                                review_version:
-                                                    job.review_version,
-                                                sensors_only: true,
+                                        () =>
+                                            api.post(`${jobPath}confirm/`, {
+                                                path,
+                                                body: {
+                                                    review_version:
+                                                        job.review_version,
+                                                    sensors_only: true,
+                                                },
+                                            }),
+                                        {
+                                            staleTarget: {
+                                                jobId: job.id,
+                                                version: job.review_version,
                                             },
-                                        }),
+                                        },
                                     )
                                 }
                             >

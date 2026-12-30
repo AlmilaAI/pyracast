@@ -96,6 +96,7 @@ API_ROUTES = sorted(
         (PLANT + "outage-candidates/<int:candidate_id>/reject/", ("POST",)),
         (PLANT + "outage-candidates/<int:candidate_id>/take-back/", ("POST",)),
         (PLANT + "outages/", ("GET", "POST")),
+        (PLANT + "outages/price-stops/", ("PUT",)),
         (PLANT + "outages/<int:incident_id>/", ("PUT",)),
         (PLANT + "outages/<int:incident_id>/cancel/", ("POST",)),
         (PLANT + "outages/<int:incident_id>/resolve/", ("POST",)),

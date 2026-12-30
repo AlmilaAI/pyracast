@@ -27,6 +27,7 @@ from pyracast.incidents import operations
 from pyracast.incidents.acknowledgements import (
     AcknowledgementStatus,
     OutageAcknowledgementSummary,
+    is_revision_author,
     outage_acknowledgement_summaries,
 )
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
@@ -343,6 +344,7 @@ class IncidentListAcknowledgementOutput(serializers.Serializer[dict[str, Any]]):
     revision_acknowledged = serializers.IntegerField()
     acknowledged_by = AcknowledgedByOutput()
     acknowledged_at = serializers.DateTimeField()
+    is_revision_author = serializers.BooleanField()
 
 
 class PriceCallOutput(serializers.Serializer[PriceCall]):
@@ -402,6 +404,7 @@ class IncidentListOutput(IncidentOutput):
                 "revision_acknowledged": ack.revision.revision,
                 "acknowledged_by": {"name": shown_actor(ack.acknowledged_by)},
                 "acknowledged_at": ack.acknowledged_at,
+                "is_revision_author": is_revision_author(ack),
             }
         ).data
 

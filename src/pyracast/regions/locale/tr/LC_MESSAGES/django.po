@@ -3924,6 +3924,9 @@ msgstr ""
 msgid "No observations found."
 msgstr "Gözlem bulunamadı."
 
+msgid "No one has marked this seen yet"
+msgstr "Henüz kimse ‘Gördüm’ demedi"
+
 msgid "No open market collection incidents."
 msgstr "Açık piyasa toplama sorunu yok."
 
@@ -4230,9 +4233,6 @@ msgstr "Henüz okunmadı"
 
 msgid "Not scheduled"
 msgstr "Planlanmadı"
-
-msgid "Not seen yet"
-msgstr "Henüz görülmedi"
 
 msgid "Not sent"
 msgstr "Gönderilmedi"

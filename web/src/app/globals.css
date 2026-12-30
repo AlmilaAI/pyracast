@@ -124,23 +124,6 @@ textarea:focus-visible,
 .release-notice-action:focus-visible {
     outline-offset: -3px;
 }
-@media (max-width: 1100px) {
-    .release-notice {
-        padding-inline: var(--space-6);
-    }
-}
-@media (max-width: 900px) {
-    html:has(.release-notice) {
-        scroll-padding-top: var(--space-14);
-    }
-    .release-notice {
-        position: sticky;
-        top: 0;
-        z-index: 20;
-        justify-content: space-between;
-        padding-inline: var(--space-4);
-    }
-}
 .support-shell {
     min-height: 100dvh;
 }
@@ -778,7 +761,8 @@ details + .toolbar {
 .field-hint {
     color: var(--muted);
 }
-.field-equivalent {
+.field-equivalent,
+.field-date-echo {
     color: var(--ink);
     font-weight: 500;
 }
@@ -1091,9 +1075,20 @@ button.capacity-row:hover {
     margin-bottom: var(--space-4-5);
 }
 .forecast-controls .field {
+    position: relative;
     flex: 1 1 150px;
     max-width: 240px;
     margin: 0;
+}
+@media (width >= 600px) {
+    .forecast-controls:has(.field-date-echo) {
+        row-gap: var(--space-6);
+        padding-bottom: var(--space-5);
+    }
+    .forecast-controls .field-date-echo {
+        position: absolute;
+        top: 100%;
+    }
 }
 .forecast-controls > .fine {
     flex-basis: 100%;
@@ -1103,11 +1098,6 @@ button.capacity-row:hover {
     display: flex;
     min-width: 0;
     width: min(240px, 100%);
-}
-@media (width < 600px) {
-    .forecast-time {
-        width: 100%;
-    }
 }
 .forecast-time > .field {
     width: 100%;
@@ -1381,7 +1371,7 @@ button.capacity-row:hover {
 }
 .archive-date-nav {
     display: flex;
-    align-items: stretch;
+    align-items: start;
     gap: var(--space-2);
     flex: 0 1 360px;
     min-width: 0;
@@ -1393,6 +1383,7 @@ button.capacity-row:hover {
 }
 .archive-date-nav > .button {
     flex: 0 0 44px;
+    min-height: 44px;
     padding: var(--space-2-5);
 }
 .section-heading .button-group > details {
@@ -1778,12 +1769,22 @@ details details {
 }
 .import-counts > div,
 .import-sample {
-    display: flex;
-    justify-content: space-between;
     gap: var(--space-2);
     padding-block: var(--space-2);
     border-bottom: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
+}
+.import-counts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: start;
+}
+.import-counts dd {
+    text-align: right;
+}
+.import-sample {
+    display: flex;
+    justify-content: space-between;
 }
 .import-sample {
     flex-wrap: wrap;
@@ -2097,14 +2098,6 @@ details details {
 }
 .trash-meta {
     margin: var(--space-1-25) 0 0;
-}
-@media (max-width: 600px) {
-    .trash-item {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    .trash-item .button {
-        max-width: 100%;
-    }
 }
 .sr-only,
 .comparison-period[data-applied-custom]
@@ -2673,6 +2666,9 @@ details details {
     }
 }
 @media (max-width: 1100px) {
+    .release-notice {
+        padding-inline: var(--space-6);
+    }
     .sidebar {
         width: 220px;
         padding: var(--space-6) var(--space-3-5) var(--space-4);
@@ -2702,27 +2698,47 @@ details details {
     }
 }
 @media (max-width: 900px) {
-    .sidebar .workspace-switcher {
-        grid-column: 2;
-        grid-row: 1;
-        align-self: center;
-        min-width: 0;
+    html:has(.release-notice) {
+        scroll-padding-top: var(--space-14);
+    }
+    .release-notice {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        justify-content: space-between;
+        padding-inline: var(--space-4);
     }
     .sidebar {
         position: static;
-        inset: 0 0 auto;
         width: 100%;
-        padding: var(--space-2-5) var(--space-3-5) var(--space-2);
+        padding: var(--space-0-75) var(--space-2-5);
         display: grid;
-        grid-template-columns: auto minmax(0, 1fr) 44px;
-        gap: var(--space-2);
+        grid-template-columns: auto minmax(0, 1fr) 44px 44px;
+        row-gap: var(--space-1);
+        column-gap: var(--space-1-5);
         border-right: 0;
         border-bottom: 1px solid var(--line);
     }
+    .sidebar .sidebar-brand,
+    .sidebar .workspace-switcher,
+    .user-box {
+        grid-row: 1;
+        align-self: center;
+    }
+    .sidebar .sidebar-brand {
+        grid-column: 1;
+        width: 24px;
+        height: 26px;
+        overflow: hidden;
+    }
     .sidebar .brand {
+        display: block;
         width: 133px;
         height: 26px;
-        align-self: center;
+    }
+    .sidebar .workspace-switcher {
+        grid-column: 2;
+        min-width: 0;
     }
     .workspace-label,
     .sidebar .avatar,
@@ -2730,11 +2746,13 @@ details details {
         display: none;
     }
     .tenant-select {
-        align-self: center;
+        width: 100%;
     }
     .tenant-select select {
-        padding: var(--space-2) var(--space-1-25);
-        font-size: 12px;
+        min-height: 44px;
+        padding: 0 var(--space-2);
+        font-size: 13px;
+        text-overflow: ellipsis;
     }
     .sidebar nav {
         grid-column: 1/-1;
@@ -2746,29 +2764,37 @@ details details {
     .sidebar nav button,
     .sidebar nav a {
         flex: 1 1 auto;
+        min-width: 0;
         justify-content: center;
+        flex-wrap: wrap;
         text-align: center;
-        padding: var(--space-1-5) var(--space-1-75);
-        font-size: 13px;
-        line-height: 1.2;
+        padding: var(--space-0-75) var(--space-1-25);
+        font-size: 12px;
+        line-height: 1.15;
         min-height: 44px;
+        overflow-wrap: break-word;
+    }
+    .sidebar nav .inbox-badge {
+        margin-left: var(--space-1);
+        padding: var(--space-0-25) var(--space-1-25);
+        font-size: 11px;
     }
     .user-box {
-        grid-column: 3;
-        grid-row: 1;
+        grid-column: 4;
         margin: 0;
         padding: 0;
         border: 0;
     }
     .user-box button {
         width: 44px;
+        min-height: 44px;
     }
     .main-wrap,
     .support-confirmation {
         margin: 0;
     }
     .main-wrap {
-        min-height: calc(100dvh - 110px);
+        min-height: calc(100dvh - 100px);
     }
     main#main {
         padding: var(--space-5) var(--space-4) var(--space-9);
@@ -2900,19 +2926,6 @@ details details {
     .auth-story > a {
         margin: 0;
     }
-    .sidebar {
-        padding: var(--space-3) var(--space-4) var(--space-2-5);
-    }
-    .tenant-select select {
-        padding: var(--space-2-5) var(--space-3);
-        font-size: 14px;
-    }
-    .sidebar nav {
-        grid-row: 2;
-    }
-    .user-box {
-        grid-column: 3;
-    }
     .tabs {
         gap: var(--space-1-5);
         flex-wrap: nowrap;
@@ -2939,6 +2952,13 @@ details details {
     .forecast-controls > .archive-date-nav,
     .forecast-controls > .forecast-time {
         grid-column: 1 / -1;
+        width: 100%;
+    }
+    .trash-item {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .trash-item .button {
+        max-width: 100%;
     }
     .day-choice .button {
         flex: 1;
@@ -2983,10 +3003,9 @@ details details {
 }
 @media (max-width: 360px) {
     .sidebar {
-        padding-inline: var(--space-2-5);
-        gap: var(--space-1-5);
+        padding-inline: var(--space-2);
+        column-gap: var(--space-1);
     }
-    .sidebar .brand,
     .auth-story .brand {
         width: 123px;
         height: 24px;
@@ -3105,15 +3124,6 @@ details details {
 .invitation-banner p,
 .invitation-details p {
     margin: var(--space-1) 0;
-}
-@media (max-width: 480px) {
-    .member-list .workspace-member {
-        flex-direction: column;
-        gap: var(--space-1);
-    }
-    .member-list .member-remove {
-        flex-basis: auto;
-    }
 }
 .button.danger {
     background: var(--red-616);
@@ -3259,6 +3269,13 @@ details details {
     overflow-wrap: anywhere;
 }
 @media (max-width: 480px) {
+    .member-list .workspace-member {
+        flex-direction: column;
+        gap: var(--space-1);
+    }
+    .member-list .member-remove {
+        flex-basis: auto;
+    }
     .mfa-qr-frame {
         padding: var(--space-2);
     }

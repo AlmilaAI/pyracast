@@ -7,7 +7,6 @@ import { DbpNoticeNote } from "./dbp-notice";
 import type { ApprovalLink } from "./loss-placement";
 import type { PlantScope } from "@/lib/api";
 import { DisplayError } from "@/lib/api/errors";
-import { formatClock } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { TextAreaField, formText, type Submitted } from "@/ui/form";
@@ -49,6 +48,7 @@ function OutageReceiptLine({
     timezone: string;
 }) {
     const receipt = useTranslations("OutageReceipt");
+    const format = useFormat();
     const summary = outageCardReceipt(outage);
     if (summary.kind === "none") return null;
     if (summary.kind === "acknowledged") {
@@ -56,10 +56,15 @@ function OutageReceiptLine({
             <p
                 className="fine outage-receipt-line"
                 data-outage-receipt-status="acknowledged"
+                data-revision-author={
+                    summary.isRevisionAuthor ? "true" : undefined
+                }
             >
                 {receipt("cardSeen", {
-                    name: summary.name,
-                    time: formatClock(summary.acknowledgedAt, timezone),
+                    name: summary.isRevisionAuthor
+                        ? `${summary.name} (${receipt("revisionAuthor")})`
+                        : summary.name,
+                    time: format.time(summary.acknowledgedAt, timezone),
                 })}
             </p>
         );
@@ -164,7 +169,9 @@ function PriceCallLine({
 }) {
     const t = useTranslations("PriceStops");
     const format = useFormat();
-    const prices = [...new Set([lowest, highest])].map(format.recorded);
+    const prices = [...new Set([lowest, highest])].map((price) =>
+        format.recorded(price),
+    );
     return (
         <span className="fine">
             {t("price", { prices: prices.join("\u2013") })} · {t("automatic")}
@@ -231,7 +238,7 @@ export function OutageCard({
     onClose: () => void;
     onDiscard: () => void;
     onSubmit: Submit;
-    onReload?: () => void;
+    onReload: () => void;
 }) {
     const { timezone, controls } = form;
     const t = useTranslations("Outages");

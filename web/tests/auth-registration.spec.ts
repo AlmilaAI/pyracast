@@ -59,7 +59,7 @@ test("signup entry opens registration with public information links", async ({
     ).toBeVisible();
 });
 
-test("signup steps distinguish licensed EIC from unlicensed Excel/CSV and omit school from Microsoft hint", async ({
+test("signup steps distinguish a licensed code from an unlicensed file and omit school from Microsoft hint", async ({
     page,
 }) => {
     for (const viewport of [
@@ -70,13 +70,13 @@ test("signup steps distinguish licensed EIC from unlicensed Excel/CSV and omit s
         for (const [lang, expectedStep, forbidden, expectedHint] of [
             [
                 "tr",
-                /Lisanslı santrallerde EIC kodunu bağlayın; lisanssızda saatlik üretim veya şebekeye verilen enerjiyi Excel ya da CSV olarak yükleyin/,
+                /Lisanslı santralde EIC kodunu bağlayın, lisanssızda saatlik üretim dosyanızı yükleyin; bunu inceleme sürerken de yapabilirsiniz/,
                 /okul/i,
                 "Outlook, Microsoft 365 veya iş hesabınızı kullanın.",
             ],
             [
                 "en",
-                /Link an EIC code for licensed plants, or upload hourly production or grid-export readings in Excel or CSV for unlicensed plants/,
+                /Link the EIC code of a licensed plant, or upload the hourly production file of an unlicensed one; you can also do this while the review is running/,
                 /school/i,
                 "Use your Outlook, Microsoft 365 or work account.",
             ],
@@ -1799,6 +1799,11 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
 
             const steps = story.locator(".auth-steps li");
             await expect(steps).toHaveCount(4);
+            await expect(steps.nth(2)).toHaveText(
+                lang === "tr"
+                    ? "Santral incelemesi ve onayı"
+                    : "Plant review and approval",
+            );
             const stepsText = await story.innerText();
             expect(stepsText).not.toMatch(inventedTimePattern);
 
