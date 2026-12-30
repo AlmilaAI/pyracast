@@ -266,7 +266,7 @@ test("Forecast keeps the two day-ahead deadlines while no forecast is ready", as
     await expect(line).toHaveCount(0);
 });
 
-test("Forecast names the standard KGÜP cutoff for the next visible hour in Turkish", async ({
+test("Forecast names the latest KGÜP update for the next visible hour in Turkish", async ({
     page,
 }) => {
     await setupWorkspace(page);
@@ -279,7 +279,7 @@ test("Forecast names the standard KGÜP cutoff for the next visible hour in Turk
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
         page.getByText(
-            "11:00 için standart KGÜP revizyon süresi 10:30’da biter",
+            "11:00 için KGÜP güncellemesi: en geç 10:30",
         ),
     ).toBeVisible();
 });
@@ -306,11 +306,11 @@ test("Forecast keeps a single live deadline through the two closings and midnigh
     await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
     await page.clock.fastForward("08:31:00");
     await expect(
-        page.getByText(/Standard KGÜP revision cutoff for 09:00 is 08:30/),
+        page.getByText(/KGÜP update for 09:00: by 08:30 at the latest/),
     ).toBeVisible();
     await page.clock.fastForward("08:30:00");
     await expect(
-        page.getByText(/Standard KGÜP revision cutoff for 10:00 is 09:30/),
+        page.getByText(/KGÜP update for 10:00: by 09:30 at the latest/),
     ).toBeVisible();
 });
 
@@ -361,7 +361,7 @@ test("Forecast closes a revision hour while a slow response is in flight", async
         page.getByText(/Against the first production plan/),
     ).toBeVisible();
     expect(await page.locator(".forecast-changes").innerText()).toMatch(
-        /Standard KGÜP revision cutoff for 12:00 is 11:30/,
+        /KGÜP update for 12:00: by 11:30 at the latest/,
     );
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(
@@ -399,14 +399,14 @@ test("Forecast advances the revision cutoff from server time despite a slow devi
     );
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
-        page.getByText(/Standard KGÜP revision cutoff for 12:00 is 11:30/),
+        page.getByText(/KGÜP update for 12:00: by 11:30 at the latest/),
     ).toBeVisible();
     const table = page.getByRole("table", { name: "Hourly values" });
     const closed = table.getByRole("row").filter({ hasText: "11:00–12:00" });
     await expect(closed).toHaveAttribute("data-closed", "true");
     await page.clock.fastForward("01:00:00");
     await expect(
-        page.getByText(/Standard KGÜP revision cutoff for 13:00 is 12:30/),
+        page.getByText(/KGÜP update for 13:00: by 12:30 at the latest/),
     ).toBeVisible();
     await expect(
         table.getByRole("row").filter({ hasText: "12:00–13:00" }),
