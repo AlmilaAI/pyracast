@@ -1,19 +1,19 @@
 import logging
 from collections.abc import Set
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from math import ceil
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import CharField, DateField, DateTimeField, Func, OuterRef, Subquery, Value
 from django.db.models.functions import Cast, Coalesce, Concat, TruncDate
 
-from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
+from pyracast.accounts.fairness import advance_discovery_cursor
 from pyracast.accounts.models import ServiceCursor
 from pyracast.epias import TIMEZONE, EpiasCall, EpiasError, kgup_day_bounds, response_changed
 from pyracast.metering.market_calendar import PRICE_HOURS, newest_balancing_day
-from pyracast.metering.market_price_models import MarketPrice, PriceSeries
+from pyracast.metering.market_price_models import PriceSeries
 
 logger = logging.getLogger(__name__)
 DAY = timedelta(days=1)
@@ -22,14 +22,24 @@ HISTORY_CHUNK_DAYS = 31
 
 def balancing_gap(first: date, last: date) -> date | None:
     # Only complete pairs commit, so publication one at midnight identifies a held day.
-    days = (last - offset * DAY for offset in range((last - first).days + 1))
-    starts = {kgup_day_bounds(day)[0]: day for day in days}
-    held = set(
-        MarketPrice.objects.filter(
-            series=PriceSeries.SYSTEM_MARGINAL, publication=1, starts_at__in=starts
-        ).values_list("starts_at", flat=True)
-    )
-    return next((day for stamp, day in starts.items() if stamp not in held), None)
+    if last < first:
+        return None
+    # The unique scalar lookup avoids hashing the entire price series for a long interval.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT %s::date - min(days.n)
+            FROM generate_series(0, %s) AS days(n)
+            WHERE (
+                SELECT p.starts_at FROM metering_marketprice p
+                WHERE p.series = %s AND p.publication = 1
+                  AND p.starts_at = ((%s::date - days.n)::timestamp AT TIME ZONE %s)
+            ) IS NULL
+            """,
+            [last, (last - first).days, PriceSeries.SYSTEM_MARGINAL, last, TIMEZONE.key],
+        )
+        row: tuple[date | None] = cursor.fetchone()
+        return row[0]
 
 
 def operational_midnight() -> Func:
@@ -68,33 +78,64 @@ def window(first: date, last: date) -> tuple[date, date]:
     return first, last
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class BalancingHistory:
-    feed_id: int
+    prefix: str
+    values: dict[str, int]
+    changes: dict[str, int] = field(default_factory=dict)
 
-    def _scope(self, name: str) -> str:
-        return f"smf:{self.feed_id}:{name}"
+    @classmethod
+    def load(cls, feed_id: int) -> BalancingHistory:
+        prefix = f"smf:{feed_id}:"
+        rows = ServiceCursor.objects.filter(workspace_id=0, scope__startswith=prefix)
+        return cls(
+            prefix,
+            {
+                scope.removeprefix(prefix): value
+                for scope, value in rows.values_list("scope", "last_item_id")
+            },
+        )
+
+    def save(self, now: datetime) -> None:
+        for name, value in self.changes.items():
+            advance_discovery_cursor(self.prefix + name, value, now)
 
     def _day(self, name: str) -> date | None:
-        value = read_discovery_cursor(self._scope(name))
+        value = self.changes.get(name, self.values.get(name))
         return date.fromordinal(value) if value else None
 
-    def _save(self, name: str, day: date, now: datetime) -> None:
-        advance_discovery_cursor(self._scope(name), day.toordinal(), now)
+    def _set_day(self, name: str, day: date) -> None:
+        self.changes[name] = day.toordinal()
 
     def operational_start(self) -> date | None:
         return self._day("operational")
 
-    def start(self, first: date, now: datetime) -> None:
-        self._save("operational", first, now)
-        self._save("before", first, now)
+    def start(self, first: date) -> None:
+        self._set_day("operational", first)
+        self._set_day("before", first)
 
     def repair_after(self) -> datetime | None:
-        value = read_discovery_cursor(self._scope("repair"))
+        value = self.changes.get("repair", self.values.get("repair"))
         return datetime.fromtimestamp(value, TIMEZONE) if value else None
 
-    def defer_repair(self, until: datetime, now: datetime) -> None:
-        advance_discovery_cursor(self._scope("repair"), ceil(until.timestamp()), now)
+    def defer_repair(self, first: date, until: datetime, now: datetime) -> None:
+        # Keep sweeping earlier windows without postponing the first retry.
+        retry = self.repair_after()
+        self.changes["repair"] = ceil((retry if retry and retry > now else until).timestamp())
+        self._set_day("repair_before", first)
+
+    def repair_through(self, last: date, now: datetime) -> date:
+        retry = self.repair_after()
+        if retry and retry > now and (before := self._day("repair_before")):
+            return min(last, before - DAY)
+        return last
+
+    def recent_gap(self, first: date, newest: date, now: datetime) -> date | None:
+        gap = balancing_gap(first, newest)
+        if gap is None or gap >= newest - DAY:
+            return gap
+        through = self.repair_through(newest, now)
+        return balancing_gap(first, through) if gap > through else gap
 
     def next_window(self, floor: date, now: datetime) -> tuple[date, date] | None:
         before = self._day("before")
@@ -109,8 +150,8 @@ class BalancingHistory:
         return window(floor, before - DAY)
 
     def _defer(self, first: date, now: datetime) -> None:
-        self._save("pending", first, now)
-        self._save("resume", newest_balancing_day(now) + DAY, now)
+        self._set_day("pending", first)
+        self._set_day("resume", newest_balancing_day(now) + DAY)
 
     def failed(self, first: date, last: date, error: Exception, now: datetime) -> None:
         if not isinstance(error, EpiasError) or error.call not in (
@@ -119,8 +160,8 @@ class BalancingHistory:
         ):
             return
         if response_changed(error) or (not error.retryable and error.http_status in (400, 422)):
-            self._save("blocked", first, now)
-            self._save("pending", first, now)
+            self._set_day("blocked", first)
+            self._set_day("pending", first)
             event = "market_history_blocked"
         elif error.received and str(error) == "epias_request_failed":
             self._defer(first, now)
@@ -145,10 +186,10 @@ class BalancingHistory:
         paired = prices & directions
         confirm = not paired and self._day("confirmation") is None
         if confirm:
-            self._save("confirmation", first, now)
+            self._set_day("confirmation", first)
             self._defer(first, now)
         else:
-            self._save("before", first, now)
+            self._set_day("before", first)
         days = (first + offset * DAY for offset in range((last - first).days + 1))
         omitted = ",".join(day.isoformat() for day in days if day not in paired)
         transaction.on_commit(

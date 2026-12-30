@@ -12,7 +12,7 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE, kgup_day_bounds
 from pyracast.metering import period_store
-from pyracast.metering.balancing_history import BalancingHistory, balancing_gap
+from pyracast.metering.balancing_history import BalancingHistory
 from pyracast.metering.collection_models import Coverage
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_calendar import (
@@ -396,16 +396,11 @@ def _missing_earlier_day_ahead(newest: date) -> bool:
 def _price_candidate(feed: MarketPriceFeed, now: datetime) -> Candidate | None:
     if feed.series == PriceSeries.SYSTEM_MARGINAL:
         newest = newest_balancing_day(now)
-        history = BalancingHistory(feed.pk)
+        history = BalancingHistory.load(feed.pk)
         start = history.operational_start() or first_price_day(feed.series, newest)
         recent_first = max(start, recent_balancing_start(now))
-        gap = balancing_gap(recent_first, newest)
-        if gap is not None:
-            retry = history.repair_after()
-            if gap >= prior_day(newest, 1) or not retry or retry <= now:
-                return Candidate(
-                    PRICE, feed.pk, HISTORY, feed.available_at, served_at=feed.answered_at
-                )
+        if history.recent_gap(recent_first, newest, now) is not None:
+            return Candidate(PRICE, feed.pk, HISTORY, feed.available_at, served_at=feed.answered_at)
         return Candidate(PRICE, feed.pk, 5, feed.available_at, served_at=feed.answered_at)
     newest = published_price_day(feed.series, now)
     if not MarketPrice.objects.filter(

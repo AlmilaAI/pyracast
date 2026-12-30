@@ -1181,6 +1181,7 @@ def test_price_and_batch_edge_cases_never_spin_or_cross_morning_protection(
 
     # Missing today day-ahead after 20:00 gets a future deadline (not past 20:00).
     at_2030 = _ist(NIGHT_DAY, "20:30")
+    _install_clock(monkeypatch, _SimClock(at_2030))
     watch_market_prices(at_2030)
     da_feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)

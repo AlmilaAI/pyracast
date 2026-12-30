@@ -12,7 +12,7 @@ import httpx
 import pytest
 from django.db import connections, transaction
 
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.models import ServiceCursor, Tenant
 from pyracast.epias import (
     AUTH_URL,
     BALANCING_URL,
@@ -1376,6 +1376,77 @@ def test_first_operational_gap_stays_due_after_ageing_while_history_runs_in_back
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
+def test_deferred_recent_repair_leaves_turns_for_other_recent_and_older_gaps() -> None:
+    watch_market_prices(at("09:21", MARCH))
+    today = date(2025, 5, 31)
+    market = Market(published_through=today)
+
+    def omit(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if row["date"] != "2025-05-28T01:00:00+03:00"]
+
+    market.direction_edit = omit
+    _drain(market, at("09:21", today))
+    assert len(direction_values(date(2025, 4, 2))) == 24
+    assert len(direction_values(date(2025, 3, 1))) == 24
+    assert market.marginal_asked.count((date(2025, 4, 28), date(2025, 5, 28))) == 1
+    assert missing_prices(at("10:00", today)) == 1
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("10:25", today))
+    assert missing_prices(at("10:30", today)) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_revoked_extension_preserves_hourly_repair_wakeup(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    market = _march_market()
+    assert market.visit(at("09:23", MARCH))
+    _plan_snapshot(system, plant, date(2024, 12, 1))
+    today = date(2025, 3, 10)
+    market.published_through = today
+
+    def omit(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if row["date"] != "2025-03-07T01:00:00+03:00"]
+
+    market.direction_edit = omit
+    assert market.visit_all(at("09:21", today)) == [True, True]
+    assert market.visit(at("09:22", today))
+    plant.officialschedulemapping_set.update(revoked_at=at("09:23", today))
+    assert market.visit(at("09:24", today)) is False
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("10:00", today)) is None
+    assert market.visit(at("10:25", today))
+    assert len(smf_values(date(2025, 3, 7))) == 24
+    assert market.marginal_asked.count(JANUARY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_preheld_live_pair_does_not_commit_a_boundary_on_a_lost_lease() -> None:
+    market = Market(published_through=MARCH)
+    assert market.visit(at("09:21", MARCH))
+    days = date(2025, 3, 1), date(2025, 3, 2)
+    client = market.client()
+    _store(
+        PriceSeries.SYSTEM_MARGINAL,
+        PriceBatch(client.system_marginal_prices(*days), client.system_directions(*days)),
+        at("09:21", MARCH),
+    )
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    cursors = ServiceCursor.objects.filter(scope__startswith=f"smf:{feed.pk}:", workspace_id=0)
+    market.direction_edit = lambda rows: grant(PRICE, feed.pk, uuid4(), at("09:30", MARCH))
+    assert market.visit(at("09:22", MARCH)) is False
+    assert not cursors.exists()
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("09:31", MARCH))
+    assert (
+        cursors.get(scope=f"smf:{feed.pk}:operational").last_item_id == date(2025, 2, 1).toordinal()
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
 def test_missed_first_live_read_is_not_history_after_an_outage() -> None:
     watch_market_prices(at("09:21", MARCH))
     market = Market(published_through=date(2025, 5, 4))
@@ -1387,9 +1458,13 @@ def test_missed_first_live_read_is_not_history_after_an_outage() -> None:
 
     market.direction_edit = omit_first
     _drain(market, at("09:21", may))
-    assert market.marginal_asked.index(
-        (date(2025, 1, 29), date(2025, 2, 28))
-    ) < market.marginal_asked.index((missed, date(2025, 3, 31)))
+    assert market.marginal_asked == [
+        (date(2025, 5, 2), date(2025, 5, 3)),
+        (date(2025, 4, 1), date(2025, 5, 1)),
+        (date(2025, 1, 29), date(2025, 2, 28)),
+        (date(2025, 1, 1), date(2025, 1, 28)),
+        (missed, date(2025, 3, 31)),
+    ]
     feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
     assert feed.settled_month == missed
     assert missing_prices(at("10:00", may)) == 1

@@ -222,6 +222,7 @@ class Claim:
     series: str
     token: UUID
     wanted: Wanted
+    history: BalancingHistory | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,39 +271,37 @@ def _held_days(series: str, first: date, last: date) -> set[date]:
 
 
 def _balancing_days(
-    feed: MarketPriceFeed, newest: date, floor: date, now: datetime
+    feed: MarketPriceFeed, newest: date, floor: date, now: datetime, history: BalancingHistory
 ) -> Wanted | None:
-    history = BalancingHistory(feed.pk)
     start = history.operational_start()
     recent_start = max(start or floor, recent_balancing_start(now))
-    gap = balancing_gap(recent_start, newest)
+    gap = history.recent_gap(recent_start, newest, now)
     if gap and gap >= newest - DAY:
         return Wanted(newest - DAY, gap)
     if start is None:
-        # Both callers hold the account and feed locks. On a new feed this is
-        # the transaction that stored the two live days.
+        # Freeze the contiguous tail before the first history reply can extend it.
         last_gap = gap or balancing_gap(floor, recent_start - DAY)
         tail = last_gap + DAY if last_gap else floor
         start = max(floor, min(tail, _first_live_day(feed), recent_balancing_start(now)))
-        history.start(start, now)
+        history.start(start)
     if (month := _month_to_settle(feed, now)) is not None:
         return Wanted(*calendar_month(month), settled_month=month)
-    if gap and ((retry := history.repair_after()) is None or retry <= now):
+    if gap:
         return Wanted(*window(recent_start, gap), repair=True)
     if bounds := history.next_window(floor, now):
         return Wanted(*bounds, history=True)
-    if gap or start >= recent_start:
-        return None
-    if older := balancing_gap(start, recent_start - DAY):
-        return Wanted(*window(start, older))
+    if older := balancing_gap(start, history.repair_through(recent_start - DAY, now)):
+        return Wanted(*window(start, older), repair=True)
     return None
 
 
-def _wanted_days(feed: MarketPriceFeed, now: datetime) -> Wanted | None:
+def _wanted_days(
+    feed: MarketPriceFeed, now: datetime, history: BalancingHistory | None
+) -> Wanted | None:
     newest = published_price_day(feed.series, now)
     first = first_price_day(feed.series, newest)
-    if feed.series == PriceSeries.SYSTEM_MARGINAL:
-        return _balancing_days(feed, newest, first, now)
+    if history is not None:
+        return _balancing_days(feed, newest, first, now, history)
     stored = _held_days(feed.series, first, newest)
     recent = next((day for day in _days_back(newest, newest - DAY) if day not in stored), None)
     if recent is not None:
@@ -319,16 +318,18 @@ def _wanted_days(feed: MarketPriceFeed, now: datetime) -> Wanted | None:
     return Wanted(max(first, gap - (HISTORY_CHUNK_DAYS - 1) * DAY), gap)
 
 
+def _idle_until(series: str, now: datetime, history: BalancingHistory | None) -> datetime:
+    publication = _next_publication(series, now)
+    retry = history.repair_after() if history else None
+    return min(publication, retry) if retry and retry > now else publication
+
+
 def _next_check(
     claim: Claim, feed: MarketPriceFeed, now: datetime, error: Exception | None
 ) -> datetime:
     newest = published_price_day(feed.series, now)
-    wanted = _wanted_days(feed, now)
-    next_final = _next_publication(feed.series, now)
+    wanted = _wanted_days(feed, now, claim.history)
     if wanted is None:
-        if feed.series == PriceSeries.SYSTEM_MARGINAL:
-            retry = BalancingHistory(feed.pk).repair_after()
-            return min(next_final, retry) if retry and retry > now else next_final
         if (
             feed.series == PriceSeries.DAY_AHEAD
             and not price_hours_open(now)
@@ -339,7 +340,7 @@ def _next_check(
             ).exists()
         ):
             return datetime.combine(newest_priced_day(now), time(0), TIMEZONE)
-        return next_final
+        return _idle_until(feed.series, now, claim.history)
     if error is None and (
         wanted.last != claim.wanted.last or wanted.settled_month != claim.wanted.settled_month
     ):
@@ -348,7 +349,7 @@ def _next_check(
     yielded = isinstance(error, EpiasError) and str(error) == "market_account_unavailable"
     if yielded or (wanted.last == newest and not refused):
         return now + RETRY
-    return min(now + SLOW_RETRY, next_final)
+    return min(now + SLOW_RETRY, _next_publication(feed.series, now))
 
 
 def _claim(
@@ -372,16 +373,21 @@ def _claim(
         if feed is None:
             return None
         newest = published_price_day(feed.series, now)
-        wanted = _wanted_days(feed, now)
+        history = (
+            BalancingHistory.load(feed.pk) if feed.series == PriceSeries.SYSTEM_MARGINAL else None
+        )
+        wanted = _wanted_days(feed, now, history)
         if wanted is None:
-            if not price_hours_open(now) or feed.series == PriceSeries.SYSTEM_MARGINAL:
-                feed.available_at = _next_publication(feed.series, now)
+            if not price_hours_open(now) or history is not None:
+                if history is not None:
+                    history.save(now)
+                feed.available_at = _idle_until(feed.series, now, history)
                 feed.save(update_fields=("available_at",))
                 return None
             wanted = Wanted(newest - DAY, newest)
         token = uuid4()
         market_admission.grant(PRICE, feed_id, token, now + ACTORS[PRICE].lease)
-        return Claim(feed_id, feed.series, token, wanted)
+        return Claim(feed_id, feed.series, token, wanted, history)
 
 
 def _store_prices(
@@ -437,12 +443,12 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
         return _FinishResult(False)
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
     wanted = claim.wanted
-    history = BalancingHistory(feed.pk)
+    history = claim.history
     if isinstance(result, Exception):
-        if wanted.history:
+        if history and wanted.history:
             history.failed(wanted.first, wanted.last, result, now)
     else:
-        if feed.series == PriceSeries.SYSTEM_MARGINAL:
+        if history is not None:
             complete = result.prices.keys() & result.directions.keys()
             if wanted.history:
                 history.answered(
@@ -453,13 +459,27 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
                 directions={day: result.directions[day] for day in complete},
             )
         _store(feed.series, result, now)
-        if wanted.repair and balancing_gap(wanted.first, wanted.last):
-            history.defer_repair(now + SLOW_RETRY, now)
+        if history and wanted.repair and balancing_gap(wanted.first, wanted.last):
+            history.defer_repair(wanted.first, now + SLOW_RETRY, now)
         if wanted.settled_month is not None and result.prices.keys() >= _held_days(
             feed.series, wanted.first, wanted.last
         ):
             feed.settled_month = wanted.settled_month
+        elif (wanted.history or wanted.repair) and feed.settled_month is not None:
+            # All previously held months due for review precede repairs and history.
+            # A first read after notification already includes the settlement revision.
+            eligible = newest_settled_month(clock.entered.astimezone(TIMEZONE).date())
+            feed.settled_month = max(
+                (
+                    day.replace(day=1)
+                    for day in result.prices
+                    if feed.settled_month < day.replace(day=1) <= eligible
+                ),
+                default=feed.settled_month,
+            )
     feed.available_at = _next_check(claim, feed, now, error)
+    if history is not None:
+        history.save(now)
     feed.answered_at = now if error is None else None
     feed.save(update_fields=("available_at", "answered_at", "settled_month"))
     return _FinishResult(error is None, deferred=error is not None)
