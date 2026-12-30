@@ -49,9 +49,9 @@ One orchestrator decides, lands and releases. Before coding: close knowledge gap
 
 Model roles (effort `medium`, `high` or at most `xhigh`; never `max`):
 - **Gemini Helium**: mechanical tasks, lookups, log reading.
-- **Gemini Neon**: planning, building, research, browser work.
-- **GPT Astra 6.3** (`gpt-6.3-astra`, `high`–`xhigh`): key decisions, architecture/design, all normal/hard reviews, algorithms, statistics, concurrency.
+- **Gemini Neon**: builds simple packages; planning, research, browser work.
+- **GPT Astra 6.3** (`gpt-6.3-astra`, `high`–`xhigh`): plans, advises and reviews, builds nothing: key decisions, architecture, all normal/hard reviews, algorithms, statistics, concurrency.
 - **GPT Sol 6.2** (`gpt-6.2-sol`): very simple tasks only.
-- **Claude Opus 5.6**: hardest decisions, product/design ideas, final Turkish copy.
+- **Claude Opus 5.6 / Sonnet** subagents: build hard and ordinary packages; Opus also takes hardest decisions, product/design ideas, final Turkish copy.
 
 Rules: nobody reviews their own change; none reviews a change twice; treat findings as leads while the orchestrator decides on the final diff. Rehearse migrations, mail changes and bulk production data changes on a masked copy with rollback. Keep handoff notes as one short current page. If a model limit is spent, continue with another model.
