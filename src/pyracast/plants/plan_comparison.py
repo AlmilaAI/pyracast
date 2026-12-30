@@ -36,8 +36,10 @@ class PlanForecastMatch:
     forecast_time: str | None = None
 
 
-def error_share(error_total: Decimal | None, actual_total: Decimal) -> Decimal | None:
-    if error_total is None or actual_total <= 0:
+def error_share(
+    error_total: Decimal | None, actual_total: Decimal, *, floor: Decimal
+) -> Decimal | None:
+    if error_total is None or actual_total <= floor:
         return None
     return error_total / actual_total
 

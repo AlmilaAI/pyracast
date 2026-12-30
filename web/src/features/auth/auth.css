@@ -1,3 +1,38 @@
+.auth-page {
+    font-family: DM, Arial, sans-serif;
+}
+.auth-steps-heading {
+    margin: 0 0 var(--space-5);
+    color: var(--cream);
+    font-size: clamp(24px, 2.5vw, 32px);
+    font-weight: 550;
+    line-height: 1.15;
+    letter-spacing: -0.035em;
+}
+.auth-steps {
+    counter-reset: auth-step;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-3-5);
+}
+.auth-steps li {
+    counter-increment: auth-step;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-3);
+    color: var(--cream);
+    font-size: 16px;
+    line-height: 1.45;
+}
+.auth-steps li::before {
+    content: counter(auth-step);
+    color: var(--amber);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
 .auth-sub {
     margin: 0 0 var(--space-1);
     color: var(--muted);
@@ -98,6 +133,25 @@
     font-weight: 600;
 }
 @media (max-width: 600px) {
+    .auth-story[data-registration] {
+        padding: var(--space-2) var(--space-5) var(--space-5);
+    }
+    .auth-story[data-registration] > .auth-steps-wrap {
+        display: block;
+        margin-top: var(--space-3);
+    }
+    .auth-steps-heading {
+        margin-bottom: var(--space-3);
+        font-size: 18px;
+    }
+    .auth-steps {
+        gap: var(--space-2);
+    }
+    .auth-steps li {
+        gap: var(--space-2);
+        font-size: 14px;
+        line-height: 1.4;
+    }
     .auth-layout .language-control {
         width: 100%;
         margin: 0;

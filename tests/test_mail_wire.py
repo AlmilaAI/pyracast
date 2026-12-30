@@ -208,3 +208,75 @@ def test_check_mail_test_mail_is_valid_on_the_wire(smtp_wire: tuple[Script, Tran
     (transaction,) = script.transactions
     assert transaction.recipients == ["operator@example.com"]
     assert f"Content-Type: {XLSX}".encode() in transaction.data.split(b"\r\n")
+
+
+@pytest.mark.parametrize(
+    ("name", "expected_display"),
+    [
+        ("Çağlar Şahin", "Çağlar Şahin - Pyracast"),
+        ("Deniz Kaya", "Deniz Kaya - Pyracast"),
+        ("", "Pyracast"),
+        ("   ", "Pyracast"),
+        ("Pyracast", "Pyracast"),
+        ("pyracast", "Pyracast"),
+        ("Deniz Kaya - Pyracast", "Deniz Kaya - Pyracast"),
+        ("Pyracast Satış", "Pyracast Satış"),  # noqa: RUF001 -- Turkish copy.
+    ],
+)
+def test_outreach_from_header_parses_cleanly_on_the_wire(
+    transmit: Transmit, name: str, expected_display: str
+) -> None:
+    from email.utils import parseaddr
+
+    from pyracast.mail.address import outreach_from_email
+
+    outreach = EmailMultiAlternatives(
+        "Deneme",
+        "Merhaba",
+        outreach_from_email(name, "info@pyracast.app"),
+        ["firm@example.com"],
+        reply_to=["reply@example.com"],
+    )
+    outreach.attach_alternative("<p>Merhaba</p>", "text/html")
+    parsed_outreach = parsed(transmit(outreach))
+    assert parseaddr(str(parsed_outreach["From"])) == (expected_display, "info@pyracast.app")
+    assert str(parsed_outreach["Reply-To"]) == "reply@example.com"
+
+
+def test_plain_only_operational_mail_carries_pyracast_from_on_the_wire(
+    transmit: Transmit,
+) -> None:
+    from email.utils import parseaddr
+
+    from pyracast.mail.address import operational_from_email
+
+    plain_only = EmailMultiAlternatives(
+        "Plain failure",
+        "Forecast unavailable.",
+        operational_from_email("info@pyracast.app"),
+        ["operator@example.com"],
+    )
+    parsed_plain = parsed(transmit(plain_only))
+    assert parseaddr(str(parsed_plain["From"])) == ("Pyracast", "info@pyracast.app")
+    assert parsed_plain.get_content_type() == "text/plain"
+
+
+@pytest.mark.parametrize(
+    ("kind_name", "context"),
+    [("PASSWORD_CHANGED", {}), ("LOGIN_CODE", {"code": "123456"})],
+)
+def test_allauth_rendered_mail_carries_pyracast_from_on_the_wire(
+    transmit: Transmit, kind_name: str, context: dict[str, str]
+) -> None:
+    from email.utils import parseaddr
+
+    from pyracast.accounts.adapters import AccountAdapter
+    from pyracast.accounts.models import OutboundMailKind
+    from pyracast.mail.address import operational_from_email
+
+    with override_settings(DEFAULT_FROM_EMAIL=operational_from_email("info@pyracast.app")):
+        account_mail = AccountAdapter().render_mail(
+            OutboundMailKind[kind_name], "operator@example.com", context
+        )
+    parsed_account = parsed(transmit(account_mail))
+    assert parseaddr(str(parsed_account["From"])) == ("Pyracast", "info@pyracast.app")

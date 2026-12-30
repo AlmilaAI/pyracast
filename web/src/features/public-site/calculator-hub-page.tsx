@@ -90,8 +90,8 @@ function CalculatorHubData() {
     );
 }
 
-export function CalculatorHubPage() {
-    const bundle = tryRequestBundle();
+export async function CalculatorHubPage() {
+    const bundle = await tryRequestBundle();
     const rules = bundle?.ruleData.rules ?? null;
     const today = plantDay("Europe/Istanbul");
     const served = Math.floor(new Date().getTime() / 60_000);
@@ -124,7 +124,6 @@ export function CalculatorHubPage() {
                 language="tr"
                 page="calculatorHub"
                 currentPath={calculatorHubPath}
-                languageHref={`${publicPath("en", "home")}?language=en`}
                 adaptiveSurface={false}
             >
                 <main

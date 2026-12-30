@@ -836,22 +836,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/market-clock/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tenants_regions_plants_forecast_market_clock_retrieve"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/return-hours/": {
         parameters: {
             query?: never;
@@ -1761,22 +1745,6 @@ export interface components {
             in_market_unit: boolean | null;
         };
         /**
-         * @description * `weather_update` - weather_update
-         *     * `outage_edit` - outage_edit
-         *     * `export_limit` - export_limit
-         *     * `both` - both
-         *     * `unchanged` - unchanged
-         *     * `missing_morning` - missing_morning
-         * @enum {string}
-         */
-        CauseEnum:
-            | "weather_update"
-            | "outage_edit"
-            | "export_limit"
-            | "both"
-            | "unchanged"
-            | "missing_morning";
-        /**
          * @description * `required` - required
          *     * `possible` - possible
          * @enum {string}
@@ -2663,6 +2631,21 @@ export interface components {
             after_approval: boolean | null;
             progress: components["schemas"]["HistoryProgressOutput"] | null;
         };
+        ForecastReferenceOutput: {
+            kind: components["schemas"]["ForecastReferenceOutputKindEnum"];
+            /** Format: date-time */
+            at: string;
+            hours: components["schemas"]["ReferenceHourOutput"][];
+        };
+        /**
+         * @description * `morning` - morning
+         *     * `sent` - sent
+         *     * `confirmed` - confirmed
+         *     * `published` - published
+         * @enum {string}
+         */
+        ForecastReferenceOutputKindEnum:
+            "morning" | "sent" | "confirmed" | "published";
         /** @description Which forecast the answer shows: chosen automatically by `rule`, or by the reader. */
         ForecastSelectionOutput: {
             mode: components["schemas"]["SelectionModeEnum"];
@@ -3344,90 +3327,6 @@ export interface components {
         MailRefusalPreviewInput: {
             token: string;
         };
-        MarketClockGateOutput: {
-            /** Format: date-time */
-            closes_at: string;
-            open: boolean;
-        };
-        MarketClockGatesOutput: {
-            timezone: string;
-            standard_schedule: boolean;
-            gop: components["schemas"]["MarketClockGateOutput"];
-            kgup: components["schemas"]["MarketClockGateOutput"];
-            last_plan_update: components["schemas"]["MarketClockGateOutput"];
-        };
-        MarketClockHourOutput: {
-            /** Format: date-time */
-            start: string;
-            /** Format: date-time */
-            end: string;
-            /** Format: double */
-            morning_mwh: number | null;
-            /** Format: double */
-            latest_mwh: number | null;
-            /** Format: double */
-            delta_mwh: number | null;
-            cause:
-                | (
-                      | components["schemas"]["CauseEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            /** Format: date-time */
-            plan_update_closes_at: string;
-            plan_update_open: boolean;
-        };
-        MarketClockOutput: {
-            plant_id: number;
-            /** Format: date */
-            date: string;
-            timezone: string;
-            /** Format: date-time */
-            as_of: string;
-            measurement_basis:
-                | (
-                      | components["schemas"]["MeasurementBasisEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            display_units: components["schemas"]["DisplayUnitsOutput"];
-            unavailable_reason:
-                | (
-                      | components["schemas"]["MarketClockOutputUnavailableReasonEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            /** Format: date */
-            forecasts_off_since: string | null;
-            morning: components["schemas"]["MarketClockSnapshotOutput"] | null;
-            latest: components["schemas"]["MarketClockSnapshotOutput"] | null;
-            cause:
-                | (
-                      | components["schemas"]["CauseEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            gates: components["schemas"]["MarketClockGatesOutput"] | null;
-            hours: components["schemas"]["MarketClockHourOutput"][];
-        };
-        /**
-         * @description * `configuration_unavailable` - configuration_unavailable
-         *     * `forecast_unavailable` - forecast_unavailable
-         *     * `forecasts_off` - forecasts_off
-         * @enum {string}
-         */
-        MarketClockOutputUnavailableReasonEnum:
-            | "configuration_unavailable"
-            | "forecast_unavailable"
-            | "forecasts_off";
-        MarketClockSnapshotOutput: {
-            /** Format: date-time */
-            issued_at: string;
-            /** Format: date-time */
-            updated_at: string | null;
-            provisional_record_days: number | null;
-            outage_adjusted: boolean;
-        };
         MarketCodeOutput: {
             code: string;
             registered_name: string;
@@ -4052,6 +3951,8 @@ export interface components {
             /** Format: double */
             forecast_error_share: number | null;
             /** Format: double */
+            plan_error_share: number | null;
+            /** Format: double */
             plan_error_total_mwh: number | null;
             /** Format: double */
             plan_error_average_mwh: number | null;
@@ -4063,6 +3964,7 @@ export interface components {
                 | null;
             plan_matches_forecast:
                 components["schemas"]["PlanForecastMatchOutput"] | null;
+            score_intervals: number;
             hours: components["schemas"]["PerformanceHour"][];
         };
         /**
@@ -4113,17 +4015,53 @@ export interface components {
             curtailed: boolean;
             scored: boolean;
         };
+        PerformanceMonth: {
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date: string;
+            requested_days: number;
+            compared_days: number;
+            daylight_intervals: number;
+            compared_intervals: number;
+            plan_state: components["schemas"]["PlanComparisonStateEnum"];
+            /** Format: double */
+            forecast_error_share: number | null;
+            /** Format: double */
+            plan_error_share: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+        };
         PerformanceOutput: {
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date: string;
+            requested_days: number;
+            compared_days: number;
+            daylight_intervals: number;
+            compared_intervals: number;
+            plan_state: components["schemas"]["PlanComparisonStateEnum"];
+            /** Format: double */
+            forecast_error_share: number | null;
+            /** Format: double */
+            plan_error_share: number | null;
+            lower_error:
+                | (
+                      | components["schemas"]["ComparisonSideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             tenant_id: number;
             workspace_name: string;
             region_id: number;
             plant_id: number;
             configuration_id: number | null;
             timezone: string;
-            /** Format: date */
-            start_date: string;
-            /** Format: date */
-            end_date: string;
             /** Format: date */
             first_forecast_date: string | null;
             /** Format: date */
@@ -4133,29 +4071,17 @@ export interface components {
             forecast_times: string[];
             forecast_time: string | null;
             comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
-            requested_days: number;
-            compared_days: number;
-            daylight_intervals: number;
-            compared_intervals: number;
-            plan_state: components["schemas"]["PlanComparisonStateEnum"];
             all_provisional: boolean;
             /** Format: double */
             forecast_error_total_mwh: number | null;
             /** Format: double */
             forecast_error_average_mwh: number | null;
             /** Format: double */
-            forecast_error_share: number | null;
-            /** Format: double */
             plan_error_total_mwh: number | null;
             /** Format: double */
             plan_error_average_mwh: number | null;
-            lower_error:
-                | (
-                      | components["schemas"]["ComparisonSideEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
+            months: components["schemas"]["PerformanceMonth"][];
             days: components["schemas"]["PerformanceDay"][];
         };
         PeriodInput: {
@@ -4172,6 +4098,15 @@ export interface components {
          * @enum {string}
          */
         PlanComparisonStateEnum: "none" | "paired" | "missing" | "late";
+        PlanDeadlinesOutput: {
+            /** Format: date-time */
+            sale: string;
+            /** Format: date-time */
+            plan: string;
+            /** Format: date-time */
+            day_start: string;
+            revision_minutes: number;
+        };
         PlanForecastMatchOutput: {
             kind: components["schemas"]["PlanForecastMatchOutputKindEnum"];
             forecast_time: string | null;
@@ -4295,6 +4230,9 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            reference?: components["schemas"]["ForecastReferenceOutput"] | null;
+            plan_deadlines?:
+                components["schemas"]["PlanDeadlinesOutput"] | null;
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -5035,6 +4973,14 @@ export interface components {
          * @enum {string}
          */
         RecipientRoleEnum: "to" | "cc" | "bcc";
+        ReferenceHourOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: double */
+            energy_mwh: number | null;
+            /** Format: double */
+            delta_mwh: number | null;
+        };
         /**
          * @description * `none` - none
          *     * `calculating` - calculating
@@ -10249,85 +10195,6 @@ export interface operations {
                 };
             };
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Too many requests; Retry-After gives the seconds to wait. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_regions_plants_forecast_market_clock_retrieve: {
-        parameters: {
-            query?: {
-                date?: string;
-            };
-            header?: never;
-            path: {
-                plant_id: number;
-                region_id: number;
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MarketClockOutput"];
-                };
-            };
-            /** @description The request input was refused. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The addressed item or page does not exist. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1778,11 +1778,6 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
         unknown=INVALID,
     ),
-    (PLANT + "forecast/market-clock/", "GET"): read(
-        PLANT_SLOTS,
-        Outcome(200),
-        build=query(lambda _pair, _values: {"date": local_day(1).isoformat()}),
-    ),
     (PLANT + "forecast/return-hours/", "GET"): read(
         {**PLANT_SLOTS, "query:forecast_id": lambda objects: objects.issue.pk},
         Outcome(200),
@@ -2275,7 +2270,6 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         "GET",
         _query({"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION}),
     ),
-    (PLANT + "forecast/market-clock/", "GET", "query:date"): TIME,
     **_noted(
         PLANT + "forecast/return-hours/",
         "GET",
@@ -4172,7 +4166,15 @@ class Comparison:
     def workbook(self, content: bytes) -> dict[str, str]:
         # Compare every package part, including literal cells, formats and document properties.
         with ZipFile(BytesIO(content)) as archive:
-            return {name: self.text(archive.read(name).decode()) for name in archive.namelist()}
+            return {
+                name: (
+                    b64encode(raw).decode("ascii")
+                    if name.startswith("xl/media/")
+                    else self.text(raw.decode())
+                )
+                for name in archive.namelist()
+                for raw in (archive.read(name),)
+            }
 
     def text(self, text: str) -> str:
         def identifier(match: re.Match[str]) -> str:

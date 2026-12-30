@@ -284,6 +284,49 @@ test("hourly intervals stay on one line on a phone", async ({ page }) => {
     expect(onOneLine).toEqual(onOneLine.map(() => true));
 });
 
+test("an unlinked plant shows only Pyracast in both partial months", async ({
+    page,
+}) => {
+    const base = methodComparison();
+    const dates = ["2026-10-31", "2026-11-01"] as const;
+    const days = dates.map((date) => ({
+        ...base.days![1]!,
+        date,
+        forecast_slot_at: null,
+        hours: [comparisonHour(date, 11, 12, 10)],
+    }));
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...base,
+        start_date: dates[0],
+        end_date: dates[1],
+        forecast_error_total_mwh: 4,
+        forecast_error_average_mwh: 2,
+        forecast_error_share: 0.2,
+        days,
+        months: days.map(({ date }) => ({
+            start_date: date,
+            end_date: date,
+            requested_days: 1,
+            compared_days: 1,
+            daylight_intervals: 1,
+            compared_intervals: 1,
+            forecast_error_share: 0.2,
+            plan_error_share: null,
+            plan_state: "none" as const,
+            lower_error: null,
+        })),
+    }));
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${dates[0]}&end=${dates[1]}`,
+    );
+    const months = page.locator(".comparison-months");
+    await expect(months.getByRole("columnheader")).toHaveText([
+        "Month",
+        "Pyracast",
+    ]);
+    await expect(months.getByRole("cell")).toHaveText(["20.0%", "20.0%"]);
+});
+
 test("comparison keeps the published forecast beside actual production", async ({
     page,
 }) => {
@@ -296,10 +339,13 @@ test("comparison keeps the published forecast beside actual production", async (
     const comparison = await openComparison(page);
     const list = comparison.locator(".comparison-list-table");
     await expect(list.locator("tbody tr")).toHaveCount(2);
-    await expect(list.getByRole("columnheader")).toHaveText(["Date", "Error"]);
+    await expect(list.getByRole("columnheader")).toHaveText([
+        "Date",
+        "Pyracast",
+    ]);
     await expect(
         list.getByRole("row", { name: /^11 Nov/ }).locator("th,td"),
-    ).toHaveText(["11 Nov", "2.00"]);
+    ).toHaveText(["11 Nov", "20.0%"]);
     await expect(
         comparison.getByText(
             /Daily error rate|Absolute error as % of production|Closest to actual of recent forecasts/,
@@ -420,7 +466,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(start).toHaveCount(0);
         await expect(
-            comparison.locator(".comparison-error-summary"),
+            comparison.locator(".comparison-error-card tbody tr").first(),
         ).toContainText(tr ? "2,00" : "2.00");
         const download = comparison.getByRole("button", {
             name: tr ? "Excel indir" : "Download Excel",
@@ -908,7 +954,7 @@ test("available forecast days and inline reasons appear in one table without day
     await expect(
         comparison.getByRole("heading", {
             level: 3,
-            name: "Hourly error",
+            name: "Hourly error (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1326,7 +1372,7 @@ test("a provisional day before final ones is marked beside its date", async ({
     await expect(
         comparison.getByRole("heading", {
             level: 3,
-            name: "Hourly error",
+            name: "Hourly error (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1336,7 +1382,7 @@ test("a provisional day before final ones is marked beside its date", async ({
             name: "9 Nov 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
-    for (const name of ["Date", "Error"])
+    for (const name of ["Date", "Pyracast"])
         await expect(
             comparison
                 .locator(".comparison-list-table")
@@ -1458,7 +1504,7 @@ test("one compared hour leads the results and can be downloaded", async ({
         `${plantPath}/production/?view=comparison&start=${date}&end=${date}`,
     );
     await expect(page.locator(".comparison-score")).toContainText(
-        "Hourly error",
+        "Hourly error (MWh)",
     );
     await expect(
         page.getByRole("button", { name: "Download Excel", exact: true }),
@@ -1650,4 +1696,182 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
         "Forecast",
         "Without an outage",
     ]);
+});
+
+test("approval landing opens Comparison when scored history exists and Back does not loop", async ({
+    page,
+}) => {
+    let performanceReads = 0;
+    const data = comparisonWithPlan(1);
+    await mockHourlyComparison(page, "en", "admin", () => {
+        performanceReads += 1;
+        return data;
+    });
+    await page.goto("/app/w/1/");
+    await expect(
+        page.getByRole("link", { name: /East array|Antalya solar park/ }),
+    ).toBeVisible();
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.getByRole("heading", { name: "Comparison", exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/production/`);
+    expect(new URL(page.url()).searchParams.get("view")).toBe("comparison");
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+    expect(performanceReads).toBe(1);
+
+    await page.goBack();
+    await expect(
+        page.getByRole("link", { name: /East array|Antalya solar park/ }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/app/w/1/");
+});
+
+test("approval landing falls back to Forecast when no compared intervals exist or API fails", async ({
+    page,
+}) => {
+    const empty = {
+        ...hourlyComparison(),
+        compared_days: 0,
+        compared_intervals: 0,
+        plan_state: "none" as const,
+        forecast_error_total_mwh: null,
+        forecast_error_average_mwh: null,
+        forecast_error_share: null,
+        days: [missingPerformanceDay(methodDate)],
+    };
+    await mockHourlyComparison(page, "en", "admin", () => empty);
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.getByRole("heading", { level: 2, name: "Production forecast" }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/forecast/`);
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+
+    await page.route("**/performance/**", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Comparison service is busy."),
+        }),
+    );
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.getByRole("heading", { level: 2, name: "Production forecast" }),
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+});
+
+test("approval landing keeps ReviewNotice when approval was withdrawn", async ({
+    page,
+}) => {
+    const { paged, plant, region } = await import("./support/workspace");
+    let performanceReads = 0;
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    status: "suspended",
+                    review_reason: "Meter mismatch",
+                    plant,
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/performance/**", (route) => {
+        performanceReads += 1;
+        return route.fulfill({
+            json: answer("PerformanceOutput", comparisonWithPlan(1)),
+        });
+    });
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(page.getByText("Meter mismatch")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/forecast/`);
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+    expect(performanceReads).toBe(0);
+});
+
+test("approval landing survives sign-in and opens Comparison", async ({
+    page,
+}) => {
+    const account: { current: typeof firstAccount | null } = { current: null };
+    await mockApi(page, { account });
+    await page.route("**/performance/**", (route) =>
+        route.fulfill({
+            json: answer("PerformanceOutput", comparisonWithPlan(1)),
+        }),
+    );
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.locator("form").getByRole("button", { name: "Sign in" }),
+    ).toBeVisible();
+    await page.route("**/api/auth/browser/v1/auth/login", (route) => {
+        account.current = firstAccount;
+        return route.fallback();
+    });
+    await page
+        .getByLabel("Email", { exact: true })
+        .fill(firstAccount.user.email);
+    await page
+        .getByLabel("Password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await page.locator("form").getByRole("button", { name: "Sign in" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Comparison", exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/production/`);
+    expect(new URL(page.url()).searchParams.get("view")).toBe("comparison");
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+});
+
+test("approval landing does not override navigation to Settings while performance is pending", async ({
+    page,
+}) => {
+    let releasePerformance!: () => void;
+    const performanceBlocked = new Promise<void>(
+        (resolve) => (releasePerformance = resolve),
+    );
+    let performanceStarted!: () => void;
+    const performanceRequested = new Promise<void>(
+        (resolve) => (performanceStarted = resolve),
+    );
+    let holdChunks = false;
+    const heldChunks: Array<() => void> = [];
+    await mockApi(page);
+    await page.route("**/performance/**", async (route) => {
+        performanceStarted();
+        await performanceBlocked;
+        return route.fulfill({
+            json: answer("PerformanceOutput", comparisonWithPlan(1)),
+        });
+    });
+    await page.route("**/_next/static/chunks/**", async (route) => {
+        if (holdChunks) {
+            await new Promise<void>((resolve) => heldChunks.push(resolve));
+        }
+        return route.continue();
+    });
+
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await performanceRequested;
+    holdChunks = true;
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect
+        .poll(() => new URL(page.url()).pathname)
+        .toBe(`${plantPath}/settings/`);
+
+    const performanceDone = page.waitForResponse("**/performance/**");
+    releasePerformance();
+    await performanceDone;
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/settings/`);
+
+    holdChunks = false;
+    for (const release of heldChunks.splice(0)) release();
+    await expect(
+        page.getByRole("button", { name: "Settings", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/settings/`);
+    expect(new URL(page.url()).searchParams.has("view")).toBe(false);
 });

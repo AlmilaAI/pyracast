@@ -570,3 +570,77 @@ def test_document_controls_and_lookup_cell_writer_guards() -> None:
     wb = load_workbook(BytesIO(two_col), data_only=False)
     assert wb["TwoCol"]["A4"].value == "Full outage"
     assert wb["TwoCol"]["B4"].value == "Start of day"
+
+
+def test_brand_mark_assets_match_app_icon_and_embed_only_in_document_sheets() -> None:
+    from pathlib import Path
+    from zipfile import ZipFile
+
+    from pyracast.brand import MARK_PNG_PIXELS, mark_png, mark_svg
+
+    icon_path = Path(__file__).resolve().parents[1] / "web" / "src" / "app" / "icon.svg"
+    icon_text = icon_path.read_text(encoding="utf-8").strip()
+    derived_svg = mark_svg()
+    assert 'aria-hidden="true"' in derived_svg
+    assert 'focusable="false"' in derived_svg
+    assert icon_text[icon_text.index(">") + 1 : icon_text.rindex("</svg>")] in derived_svg
+    png = mark_png()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert int.from_bytes(png[16:20], "big") == MARK_PNG_PIXELS
+    assert int.from_bytes(png[20:24], "big") == MARK_PNG_PIXELS
+
+    # DocumentSheet with sections embeds the decorative PNG inside the spacer row.
+    with_sections = render(
+        Workbook(
+            constant_memory=False,
+            sheets=(
+                DocumentSheet(
+                    name="Doc",
+                    title="Title",
+                    subtitles=("Sub 1", "Sub 2"),
+                    sections=(
+                        DocumentSection(
+                            heading="Section",
+                            blocks=(
+                                DocumentBlock(
+                                    columns=(DocumentColumn("A"),),
+                                    rows=((TextCell("x"),),),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    with ZipFile(BytesIO(with_sections)) as zf:
+        assert zf.read("xl/media/image1.png") == png
+        drawing = zf.read("xl/drawings/drawing1.xml").decode()
+        assert "<xdr:row>3</xdr:row>" in drawing
+        assert "adec:decorative" in drawing
+
+    # Empty DocumentSheet (no controls, no sections) omits the drawing.
+    empty_doc = render(
+        Workbook(
+            constant_memory=False,
+            sheets=(DocumentSheet(name="Empty", title="Title", subtitles=(), sections=()),),
+        )
+    )
+    with ZipFile(BytesIO(empty_doc)) as zf:
+        assert not any(name.startswith("xl/media/") for name in zf.namelist())
+
+    # TableSheet and FactsSheet do not embed drawings.
+    non_doc = render(
+        Workbook(
+            sheets=(
+                FactsSheet(name="Facts", header=("K", "V"), facts=(FactRow("A", text("1")),)),
+                TableSheet(
+                    name="Table",
+                    columns=(Column("Col", ColumnKind.TEXT),),
+                    rows=((text("1"),),),
+                ),
+            )
+        )
+    )
+    with ZipFile(BytesIO(non_doc)) as zf:
+        assert not any(name.startswith("xl/media/") for name in zf.namelist())

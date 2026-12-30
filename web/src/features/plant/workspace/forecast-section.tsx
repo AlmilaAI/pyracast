@@ -1,10 +1,9 @@
 "use client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { Forecast, PlantScope } from "@/lib/api";
 import { sectionUnavailable } from "@/lib/on-demand";
-import { SkeletonRows } from "@/ui/skeleton";
 import { LossQuestions } from "../loss-questions";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
@@ -28,15 +27,6 @@ import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
 import styles from "./forecast-section.module.css";
-
-const MarketClockDelta = dynamic(
-    () =>
-        import("@/features/forecast/market-clock-delta").then(
-            (module) => module.MarketClockDelta,
-            sectionUnavailable,
-        ),
-    { loading: () => <SkeletonRows variant="clock-delta" /> },
-);
 
 const ZeroPriceLine = dynamic(
     () =>
@@ -83,8 +73,6 @@ export function ForecastSection({
     const t = useTranslations("PlantWorkspace");
     const choice = useTranslations("DataSource");
     const format = useFormat();
-    const clockPanelId = useId();
-    const [clockOpen, setClockOpen] = useState(false);
     const today = plantDay(timezone);
     const bounds = dateBounds(today);
     const inRange = clampDate(date, bounds) === date;
@@ -209,31 +197,6 @@ export function ForecastSection({
             forecast: next < today && best ? "best" : undefined,
         });
     }
-    const clockDisclosure = (
-        <>
-            <div className={isPast ? "mc-toggle" : "mc-toggle-top"}>
-                <button
-                    type="button"
-                    className="button secondary"
-                    data-market-clock-toggle=""
-                    aria-expanded={clockOpen}
-                    aria-controls={clockOpen ? clockPanelId : undefined}
-                    onClick={() => setClockOpen((open) => !open)}
-                >
-                    {t("marketClockDelta")}
-                </button>
-            </div>
-            {clockOpen && (
-                <div id={clockPanelId}>
-                    <MarketClockDelta
-                        scope={scope}
-                        date={date}
-                        timezone={timezone}
-                    />
-                </div>
-            )}
-        </>
-    );
     return (
         <>
             <div className="forecast-controls">
@@ -264,8 +227,8 @@ export function ForecastSection({
                 </Notice>
             ) : (
                 <>
-                    {isPast ? (
-                        <div className="mc-toggle-top">
+                    {isPast && (
+                        <div className={styles.comparisonLink}>
                             <AppLink
                                 className="button secondary"
                                 href={routes.plant(
@@ -282,8 +245,6 @@ export function ForecastSection({
                                 {t("openComparison")}
                             </AppLink>
                         </div>
-                    ) : (
-                        clockDisclosure
                     )}
                     <ForecastWithLosses
                         ask={date >= today}
@@ -301,7 +262,6 @@ export function ForecastSection({
                                   : shown
                         }
                     />
-                    {isPast && clockDisclosure}
                 </>
             )}
         </>

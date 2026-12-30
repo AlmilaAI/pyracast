@@ -44,6 +44,10 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
         assert isinstance(attachment[1], bytes)
         with ZipFile(BytesIO(attachment[1])) as archive:
             for name in archive.namelist():
-                content = archive.read(name).decode("utf-8").casefold()
+                raw = archive.read(name)
+                if name.startswith("xl/media/"):
+                    assert b"solcast" not in raw.lower()
+                    continue
+                content = raw.decode("utf-8").casefold()
                 assert "solcast" not in content
     assert attached_sheet(message)["C6"].value == "Forecast (MWh)"

@@ -29,8 +29,7 @@ rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
    sheet across plants, while `portfolio-export-panel.tsx` downloads server-rendered
    `/api/tenants/<id>/portfolio.{csv,xlsx}` exports and manages `PortfolioFeedToken` feeds
    ([production-values.md](production-values.md)). Pure client models
-   (`web/src/features/forecast/market-clock-model.ts`,
-   `web/src/features/forecast/worst-interval.ts`,
+   (`web/src/features/forecast/worst-interval.ts`,
    `web/src/features/production/sunrise-test-model.ts`) derive display cues without extra
    requests.
 

@@ -281,9 +281,15 @@ too_large() {
 [[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
 [[ $(too_large 2621441 /api/auth/browser/v1/config) == 413 ]]
 [[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
+[[ $(too_large 2621441 /api/csp-reports/) == 413 ]]
+[[ $(<"$temporary/too-large") == '{"code": "request_too_large", "message": "Something went wrong. Try again."}' ]]
 [[ $(too_large 2621441 /admin/login/) == 413 ]]
 [[ $(too_large 1048577 /health/ready/) == 413 ]]
 [[ $(too_large 1048577 /) == 413 ]]
+# A report that the narrow rate admits reaches the application.
+[[ $("${tls_curl[@]}" --output /dev/null --write-out '%{http_code}' \
+  --header 'Content-Type: application/csp-report' --data '{"csp-report": {}}' \
+  https://localhost:18443/api/csp-reports/) == 204 ]]
 # Concurrent bodies spill to /tmp under the memory target, leaving the gateway running.
 gateway_id=$("${compose[@]}" ps --quiet gateway)
 head -c 2621440 /dev/zero > "$temporary/body"
@@ -363,7 +369,7 @@ assert "HTTP_CF_CONNECTING_IP" not in request.META
 # Each router keeps its own rate and in-flight budget for each client, keyed by the edge's address;
 # a held request is one whose body never arrives.
 "${compose[@]}" exec -T --env "SMOKE_CA=$(cat "$temporary/ca.pem")" \
-  --env RATE_AVERAGE=20 --env RATE_BURST=100 --env SIGN_IN_AVERAGE=0.5 --env SIGN_IN_BURST=20 --env IN_FLIGHT=32 header-probe python - <<'PY'
+  --env RATE_AVERAGE=20 --env RATE_BURST=100 --env NARROW_AVERAGE=0.5 --env NARROW_BURST=20 --env IN_FLIGHT=32 header-probe python - <<'PY'
 import http.client
 import os
 import socket
@@ -376,9 +382,11 @@ ROUTERS = {
     'api': '/api/session/',
     'api_production_import': '/api/tenants/1/regions/1/plants/1/production/imports/',
     'authentication': '/api/auth/browser/v1/config',
+    'api_browser_reports': '/api/csp-reports/',
     'admin': '/admin',
     'frontend': '/robots.txt',
 }
+NARROW = {'authentication', 'api_browser_reports'}
 
 def connect():
     connection = http.client.HTTPSConnection('localhost', 8443, timeout=10)
@@ -419,7 +427,7 @@ def admitted_before_refusal(path, client):
     return admitted, time.monotonic() - started
 
 for router, path in ROUTERS.items():
-    prefix = 'SIGN_IN' if router == 'authentication' else 'RATE'
+    prefix = 'NARROW' if router in NARROW else 'RATE'
     burst, average = int(os.environ[f'{prefix}_BURST']), float(os.environ[f'{prefix}_AVERAGE'])
     admitted, elapsed = admitted_before_refusal(path, '198.51.100.21')
     assert burst <= admitted <= burst + average * elapsed + 1, (router, admitted, elapsed)
@@ -438,8 +446,8 @@ def eventually(path, client, refused):
         time.sleep(0.1)
     return status
 
-# The authentication router's rate refuses one client before its in-flight budget fills.
-held_paths = [path for router, path in ROUTERS.items() if router != 'authentication']
+# The narrow rate refuses one client before its in-flight budget fills.
+held_paths = [path for router, path in ROUTERS.items() if router not in NARROW]
 holding = []
 for path in held_paths:
     assert statuses(path, '198.51.100.25', 1) != [429], path

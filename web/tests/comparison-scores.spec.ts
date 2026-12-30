@@ -20,9 +20,9 @@ test.use({ hasTouch: true });
 const comparison = `${plantPath}/production/?view=comparison`;
 const labels = {
     en: {
-        errorTitle: "Hourly error",
+        errorTitle: "Hourly error (MWh)",
         hours: "Hours (MWh)",
-        days: "Average hourly error (MWh)",
+        days: "Error / production",
         back: "Back to days",
         waiting: "Production not in yet",
         noForecast: "No forecast",
@@ -37,9 +37,9 @@ const labels = {
         lowerError: "lower error",
     },
     tr: {
-        errorTitle: "Saatlik hata",
+        errorTitle: "Saatlik hata (MWh)",
         hours: "Saatler (MWh)",
-        days: "Ortalama saatlik hata (MWh)",
+        days: "Hata / üretim",
         back: "Günlere dön",
         waiting: "Üretim henüz gelmedi",
         noForecast: "Tahmin yok",
@@ -87,12 +87,9 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator(".comparison-day-heading")).toContainText(
             copy.provisional,
         );
-        await expect(page.locator(".comparison-error-card")).toHaveCount(0);
-        await expect(page.locator(".comparison-error-summary")).toHaveText(
-            tr
-                ? "Ortalama 3,50 MWh · üretime göre %26,4"
-                : "Average 3.50 MWh · 26.4% of production",
-        );
+        await expect(
+            page.locator(".comparison-error-card tbody td"),
+        ).toHaveText(tr ? ["31,50", "%26,4"] : ["31.50", "26.4%"]);
         await expect(
             page.getByText(
                 /Day total|Gün toplamı|Days not compared|Karşılaştırılamayan günler|means no value|değer olmadığını gösterir|\bMW\b|\bkW\b/,
@@ -195,6 +192,8 @@ for (const language of ["en", "tr"] as const) {
                         compared_intervals: 2,
                         forecast_error_total_mwh: 4,
                         forecast_error_average_mwh: 2,
+                        forecast_error_share: 0.075,
+                        plan_error_share: 0.15,
                         plan_error_total_mwh: 6,
                         plan_error_average_mwh: 3,
                         lower_error: "forecast" as const,
@@ -245,8 +244,8 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "7 günden 6 gün · 12 saat · 11 Kasım 2026 tarihinden beri üretim geçici"
-                : "6 of 7 days · 12 hours · production provisional since 11 Nov 2026",
+                ? "Ortak saatler · 7 günden 6 gün · 12 saat · 11 Kasım 2026 tarihinden beri üretim geçici"
+                : "Common hours · 6 of 7 days · 12 hours · production provisional since 11 Nov 2026",
         );
         await expect(
             page.locator(".comparison-list-table tbody"),
@@ -372,6 +371,8 @@ for (const language of ["en", "tr"] as const) {
                 compared_intervals: 3,
                 forecast_error_total_mwh: 3,
                 forecast_error_average_mwh: 1,
+                forecast_error_share: 0.075,
+                plan_error_share: 0.15,
                 plan_error_total_mwh: 6,
                 plan_error_average_mwh: 2,
                 lower_error: "forecast" as const,
@@ -400,6 +401,8 @@ for (const language of ["en", "tr"] as const) {
                 all_provisional: false,
                 forecast_error_total_mwh: 3,
                 forecast_error_average_mwh: 1,
+                forecast_error_share: 0.075,
+                plan_error_share: 0.15,
                 plan_error_total_mwh: 6,
                 plan_error_average_mwh: 2,
                 lower_error: "forecast" as const,
@@ -425,14 +428,14 @@ for (const language of ["en", "tr"] as const) {
                 copy.lowerError,
             );
             await expect(fcRow.locator("td")).toHaveText(
-                tr ? ["3,00", "1,00"] : ["3.00", "1.00"],
+                tr ? ["3,00", "%7,5"] : ["3.00", "7.5%"],
             );
             await expect(planRow).not.toHaveClass(/comparison-lower-error/);
             await expect(planRow.locator("td")).toHaveText(
-                tr ? ["6,00", "2,00"] : ["6.00", "2.00"],
+                tr ? ["6,00", "%15,0"] : ["6.00", "15.0%"],
             );
 
-            // The day's row repeats the averages of its card and names the hours they rest on; a full-outage day shows Outage/Kesinti.
+            // The day's row repeats the shares of its card and names the hours they rest on; a full-outage day shows Outage/Kesinti.
             const listRows = page.locator(".comparison-list-table tbody tr");
             await expect(listRows.nth(0).locator("th .fine")).toHaveText(
                 tr
@@ -441,9 +444,9 @@ for (const language of ["en", "tr"] as const) {
             );
             await expect(
                 listRows.nth(0).locator("td").nth(0).locator("strong"),
-            ).toContainText(tr ? "1,00" : "1.00");
+            ).toContainText(tr ? "%7,5" : "7.5%");
             await expect(listRows.nth(0).locator("td").nth(1)).toHaveText(
-                tr ? "2,00" : "2.00",
+                tr ? "%15,0" : "15.0%",
             );
             await expect(listRows.nth(1).locator("td")).toHaveText(
                 tr ? "Tahmin güncelleniyor" : "Forecast updating",
@@ -456,8 +459,8 @@ for (const language of ["en", "tr"] as const) {
                 page.locator(".comparison-day .comparison-error-card tbody td"),
             ).toHaveText(
                 tr
-                    ? ["3,00", "1,00", "6,00", "2,00"]
-                    : ["3.00", "1.00", "6.00", "2.00"],
+                    ? ["3,00", "%7,5", "6,00", "%15,0"]
+                    : ["3.00", "7.5%", "6.00", "15.0%"],
             );
 
             // Open hourly table: one muted note explains small numbers; no repeated Fark/Difference in rows;
@@ -700,7 +703,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(list).toHaveCount(30);
     });
 
-    test(`no-plan error card shows average with share, omits share on zero production, and collapses never-produced ranges in ${language}`, async ({
+    test(`no-plan error card shows total with share, marks missing share on zero production, and collapses never-produced ranges in ${language}`, async ({
         page,
     }) => {
         let mode: "with-share" | "zero-production" | "never-produced" =
@@ -797,15 +800,13 @@ for (const language of ["en", "tr"] as const) {
 
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
-        await expect(page.locator(".comparison-error-card")).toHaveCount(0);
-        await expect(page.locator(".comparison-error-summary")).toHaveText(
-            tr
-                ? "Ortalama 5 kWh · üretime göre %3,1"
-                : "Average 5 kWh · 3.1% of production",
+        const scores = page.locator(
+            ".comparison-range-overview .comparison-error-card tbody td",
         );
+        await expect(scores).toHaveText(tr ? ["50", "%3,1"] : ["50", "3.1%"]);
         await expect(
             page.locator(".comparison-list-table thead th"),
-        ).toHaveText(tr ? ["Tarih", "Hata"] : ["Date", "Error"]);
+        ).toHaveText(tr ? ["Tarih", "Pyracast"] : ["Date", "Pyracast"]);
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);
@@ -813,9 +814,8 @@ for (const language of ["en", "tr"] as const) {
 
         mode = "zero-production";
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
-        await expect(page.locator(".comparison-error-summary")).toHaveText(
-            tr ? "Ortalama 5 kWh" : "Average 5 kWh",
-        );
+        await expect(scores.first()).toHaveText("50");
+        await expect(scores.last()).toContainText("—");
 
         mode = "never-produced";
         await page.goto(`${comparison}&start=2026-11-01&end=${methodDate}`);

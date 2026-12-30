@@ -44,7 +44,10 @@ export function PlantSite({
     const { tenant } = useWorkspace();
     const section = plantSectionOf(usePathname());
     useEffect(() => prepareSection(section), [section]);
-    const address = plantAddress(section, useSearchParams());
+    const searchParams = useSearchParams();
+    const address = plantAddress(section, searchParams);
+    const approvalLanding =
+        section === "forecast" && searchParams.get("from") === "approval";
     const client = useQueryClient();
     const owner = useOwner();
     const sites = useApiList(
@@ -104,6 +107,7 @@ export function PlantSite({
                     timezone={site.timezone}
                     section={section}
                     address={address}
+                    approvalLanding={approvalLanding}
                 />
                 {children}
             </>
