@@ -146,6 +146,7 @@ export function useForecastChanges(
 ) {
     const locale = useLocale();
     const t = useTranslations("ForecastChanges");
+    const filedPlan = useTranslations("FiledPlan");
     const units = usePlantUnits();
     const format = useFormat();
     const gates = forecast.plan_deadlines;
@@ -196,10 +197,11 @@ export function useForecastChanges(
     }
     let summary: string | undefined;
     if (reference && hours.length) {
-        const kind =
-            reference.kind === "confirmed" || reference.kind === "published"
+        const refKind = reference.kind;
+        const column: HourChanges["column"] =
+            refKind === "confirmed" || refKind === "published"
                 ? "plan"
-                : reference.kind;
+                : refKind;
         const { differences, largest, count, missing } = compare(
             hours,
             reference,
@@ -207,11 +209,11 @@ export function useForecastChanges(
         );
         const time = clock(reference.at);
         if (largest) {
-            table.column = kind;
+            table.column = column;
             table.differences = differences;
             const amount = scaleDecimal(largest.delta, units.scale);
             const hour = clock(largest.start);
-            summary = t(`${kind}Changed`, {
+            const params = {
                 time,
                 count,
                 hour:
@@ -220,9 +222,21 @@ export function useForecastChanges(
                     (amount < 0 ? "−" : "+") +
                     format.recorded(Math.abs(amount)),
                 unit: units.energy,
-            });
-        } else if (!missing && !hasDaylightGap)
-            summary = t(`${kind}Same`, { time });
+            };
+            summary =
+                refKind === "confirmed"
+                    ? filedPlan("confirmedDiff", params)
+                    : refKind === "published"
+                      ? filedPlan("publishedDiff", params)
+                      : t(`${refKind}Changed`, params);
+        } else if (!missing && !hasDaylightGap) {
+            summary =
+                refKind === "confirmed"
+                    ? filedPlan("confirmedEq")
+                    : refKind === "published"
+                      ? filedPlan("publishedEq")
+                      : t(`${refKind}Same`, { time });
+        }
     }
     const line = (summary || deadline) && (
         <div className="forecast-changes">
@@ -230,5 +244,5 @@ export function useForecastChanges(
             {deadline && <span>{deadline}</span>}
         </div>
     );
-    return { line, table };
+    return { line, table, live, today };
 }

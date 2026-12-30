@@ -225,6 +225,7 @@ function ForecastPanelContent({
     afterTotal,
     pastDay,
     onRefresh,
+    onReloadForecast,
     trialAllowed,
     trialRetired,
     activeTrial,
@@ -241,6 +242,7 @@ function ForecastPanelContent({
     afterTotal?: ReactNode;
     pastDay: ReturnType<typeof resolvePastDayComparison>;
     onRefresh?: () => void;
+    onReloadForecast?: () => Promise<Forecast>;
     trialAllowed: boolean;
     trialRetired: boolean;
     activeTrial: ReturnHourTrialSnapshot | null;
@@ -299,8 +301,11 @@ function ForecastPanelContent({
                     trialPending={
                         trialRetired ? false : (activeTrial?.pending ?? false)
                     }
+                    liveDay={changes.live}
+                    liveToday={changes.today}
                     pastDay={pastDay}
                     onRefresh={onRefresh}
+                    onReloadForecast={onReloadForecast}
                     onTrialConflict={trialAllowed ? onRetireTrial : undefined}
                 />
             ) : (
@@ -364,6 +369,7 @@ export function ForecastPanel({
     afterTotal,
     comparison,
     onRefresh,
+    onReloadForecast,
 }: {
     forecast: Forecast;
     sentAt: number;
@@ -374,6 +380,7 @@ export function ForecastPanel({
     afterTotal?: ReactNode;
     comparison?: Loaded<Performance>;
     onRefresh?: () => void;
+    onReloadForecast?: () => Promise<Forecast>;
 }) {
     const plant = useExportPlant();
     const day = shownDay(forecast);
@@ -413,6 +420,7 @@ export function ForecastPanel({
             afterTotal={afterTotal}
             pastDay={pastDay}
             onRefresh={onRefresh}
+            onReloadForecast={onReloadForecast}
             trialAllowed={trialAllowed}
             trialRetired={trialRetired}
             activeTrial={activeTrial}

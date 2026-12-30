@@ -581,3 +581,67 @@ def test_forecast_from_another_plant_is_rejected_at_insert(
             method_issue=foreign,
         )
     assert getattr(error.value.__cause__, "sqlstate", None) == "23514"
+
+
+def test_support_visit_reads_but_cannot_record_or_retract_even_when_editing(
+    desk: tuple[System, Plant],
+) -> None:
+    from tests.support.support_visits import editing_on, operator_in_visit, support_headers
+
+    system, plant = desk
+    path = filed_url(plant)
+    retract = path + "retract/"
+    client, visit = operator_in_visit(system.tenant)
+
+    for enable_editing in (False, True):
+        if enable_editing:
+            editing_on(client, visit)
+        headers = support_headers(client, visit)
+        read = client.get(path, {"date": DAY.isoformat()}, headers=headers)
+        assert read.status_code == 200, read.content
+        assert read.json()["status"] == "none"
+        for url, body in ((path, declaration()), (retract, withdrawal(1))):
+            refusal = client.post(url, body, content_type="application/json", headers=headers)
+            assert refusal.status_code == 403, refusal.content
+            assert refusal.json()["code"] == "permission_denied"
+    assert not plant.filed_plan_confirmations.exists()
+
+
+def test_today_after_noon_records_and_corrects_all_hours_including_elapsed(
+    desk: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, time
+
+    from pyracast.epias import TIMEZONE
+
+    system, plant = desk
+    today = NOW.astimezone(TIMEZONE).date()
+    after_noon = datetime.combine(today, time(13, 30), TIMEZONE)
+    monkeypatch.setattr(timezone, "now", lambda: after_noon)
+
+    viewer = User.objects.create(username="today-viewer")
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = signed_in(viewer)
+    admin_client = signed_in(system.member)
+    path = filed_url(plant)
+
+    body = declaration("0", day=today, revision=0)
+    body["hours"][9]["energy_mwh"] = "12.500"
+    body["hours"][12]["energy_mwh"] = "28.000"
+    saved = submit(viewer_client, path, body)
+    assert (saved["status"], saved["outcome"], saved["revision"]) == ("confirmed", "recorded", 1)
+    assert saved["declared_filed_at"] is None
+    assert len(saved["hours"]) == 24
+    assert saved["hours"][9]["energy_mwh"] == 12.5
+    assert saved["hours"][12]["energy_mwh"] == 28.0
+
+    revised_body = declaration("0", day=today, revision=1)
+    revised_body["hours"][9]["energy_mwh"] = "12.500"
+    revised_body["hours"][12]["energy_mwh"] = "27.800"
+    revised = submit(admin_client, path, revised_body)
+    assert (revised["status"], revised["outcome"], revised["revision"]) == (
+        "confirmed",
+        "revised",
+        2,
+    )
+    assert revised["hours"][12]["energy_mwh"] == 27.8

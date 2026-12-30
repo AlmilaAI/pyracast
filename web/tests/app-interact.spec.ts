@@ -137,7 +137,7 @@ async function setupWorkspace(
 }
 
 function comparisonDay(
-    kind: "sent" | "morning" | "confirmed",
+    kind: "sent" | "morning" | "confirmed" | "published",
     moved: boolean,
     quarter = false,
     date = TARGET_DAY,
@@ -371,7 +371,7 @@ test("Forecast closes a revision hour while a slow response is in flight", async
     });
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
-        page.getByText(/Against the first production plan/),
+        page.getByText(/Against your recorded first KGÜP/),
     ).toBeVisible();
     expect(await page.locator(".forecast-changes").innerText()).toMatch(
         /KGÜP update for 12:00: by 11:30 at the latest/,
@@ -394,7 +394,7 @@ test("Forecast respects a closed filing deadline when the device is two minutes 
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
-        page.getByText(/Against the first production plan/),
+        page.getByText(/Against your recorded first KGÜP/),
     ).toBeVisible();
     await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
 });
@@ -442,7 +442,7 @@ test("Forecast shows the first plan in the same table and leaves past days to Co
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
-        page.getByText(/İlk üretim planına .*2 saat farklı/),
+        page.getByText(/Kaydedilen ilk KGÜP’e göre.*2 saat farklı/),
     ).toBeVisible();
     await expect(
         page.getByRole("columnheader", { name: /İlk KGÜP/ }),
@@ -451,9 +451,51 @@ test("Forecast shows the first plan in the same table and leaves past days to Co
     await expect(
         page.getByRole("link", { name: "Karşılaştırmada aç", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(/İlk üretim planına/)).toHaveCount(0);
+    await expect(page.getByText(/Kaydedilen ilk KGÜP’e göre/)).toHaveCount(0);
     expect(oldRequests).toBe(0);
 });
+
+for (const [language, kind, moved, expected] of [
+    ["tr", "confirmed", true, /Kaydedilen ilk KGÜP’e göre: 2 saat farklı/],
+    ["tr", "confirmed", false, /^Kaydedilen ilk KGÜP ile aynı$/],
+    ["tr", "published", true, /Yayımlanan ilk KGÜP’e göre: 2 saat farklı/],
+    ["tr", "published", false, /^Yayımlanan ilk KGÜP ile aynı$/],
+    [
+        "en",
+        "confirmed",
+        true,
+        /Against your recorded first KGÜP: 2 hours differ/,
+    ],
+    ["en", "confirmed", false, /^Same as your recorded first KGÜP$/],
+    [
+        "en",
+        "published",
+        true,
+        /Against the published first KGÜP: 2 hours differ/,
+    ],
+    ["en", "published", false, /^Same as the published first KGÜP$/],
+] as const) {
+    test(`Forecast distinguishes ${kind} first KGÜP (${language}, ${moved ? "changed" : "equal"})`, async ({
+        page,
+    }) => {
+        await setupWorkspace(page, { language });
+        await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+        await page.route("**/plants/21/forecast/?**", (route) =>
+            route.fulfill({ json: comparisonDay(kind, moved) }),
+        );
+        await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+        await expect(page.locator(".forecast-changes strong")).toHaveText(
+            expected,
+        );
+        if (moved) {
+            await expect(
+                page.getByRole("columnheader", {
+                    name: language === "tr" ? /İlk KGÜP/ : /First KGÜP/,
+                }),
+            ).toBeVisible();
+        }
+    });
+}
 
 test("Forecast keeps a lost daylight hour and a small site's kWh change", async ({
     page,

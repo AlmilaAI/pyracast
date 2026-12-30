@@ -50,6 +50,7 @@ export function PlantForecast({
                                 afterTotal={afterTotal}
                                 comparison={comparison}
                                 onRefresh={resource.retry}
+                                onReloadForecast={resource.reload}
                             />
                         </>
                     )}

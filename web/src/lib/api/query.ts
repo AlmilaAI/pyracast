@@ -177,6 +177,7 @@ export async function reload<T>(
     queryKey: QueryKey,
 ): Promise<T> {
     const filters = { queryKey, exact: true };
+    await client.cancelQueries(filters);
     const query = client.getQueryCache().find<Stored<T>>(filters);
     const written = query?.state.dataUpdateCount;
     await client.refetchQueries(filters, { throwOnError: true });

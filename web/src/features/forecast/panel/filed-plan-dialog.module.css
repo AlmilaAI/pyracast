@@ -1,0 +1,100 @@
+.dialog {
+    box-sizing: border-box;
+    width: min(36rem, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: var(--space-4) var(--space-5);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--white);
+    color: var(--ink);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+}
+
+.dialog h2 {
+    margin: 0 0 var(--space-1);
+    font-size: 17px;
+}
+
+.meta {
+    margin: 0 0 var(--space-3);
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2) var(--space-4);
+    max-height: min(50dvh, 26rem);
+    overflow-y: auto;
+    padding: var(--space-1) 0;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+}
+
+.hourLabel {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    font-variant-numeric: tabular-nums;
+}
+
+.fieldError {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: 12px;
+}
+
+.alert {
+    margin: var(--space-3) 0 0;
+    color: var(--danger-ink);
+    font-size: 14px;
+}
+
+.alert:focus {
+    outline: 2px solid var(--danger-ink);
+    outline-offset: 2px;
+}
+
+.summaryRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    margin-top: var(--space-3);
+}
+
+@media (max-width: 520px) {
+    .dialog {
+        padding: var(--space-3) var(--space-4);
+    }
+
+    .grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -432,3 +432,108 @@ def test_quarters_and_hours_compare_the_same_local_hours(morning: Morning, zone:
     ]
     assert changed == [(time(9), 1), (time(10), 2)]
     assert quarters["reference"] == hourly["reference"]
+
+
+def test_hand_check_example_delay_fallback_correction_and_unchanged_outputs(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db import transaction
+
+    from pyracast.plants.filed_plan import publish_filed_plan_availability
+    from tests.support.filed_plans import declaration
+
+    plant = morning.facts.plant
+    actor = morning.system.member
+    client = signed_in(actor)
+    path = filed_url(plant)
+
+    morning.publish(READY, power=27.8746)
+    delivery = morning.sent()
+    before_mail_payload = delivery.prepared_message
+    before_forecast = page(morning, CLOSE)
+    before_intervals = before_forecast["result"]["intervals"]
+
+    # Published first KGÜP arrives at 00:05 with 28.000 MWh at 09:00.
+    at = MIDNIGHT + 5 * MINUTE
+    morning.at(at)
+    mapping = automatic_mapping(morning.system, plant, TOMORROW, at)
+    config = plant.current_configuration
+    assert config
+    record_basis(
+        OfficialScheduleBasis.objects.create(
+            mapping=mapping,
+            starts_on=TOMORROW,
+            confirmed_by=morning.system.admin,
+            measurement_basis=config.measurement_basis,
+            confirmed_at=at,
+        )
+    )
+    snapshot = stored_snapshot(mapping, TOMORROW, at)
+    OfficialScheduleHour.objects.bulk_create(
+        OfficialScheduleHour(
+            snapshot=snapshot,
+            interval_start=MIDNIGHT + i * HOUR,
+            planned_mwh=Decimal("28.000") if i == 9 else Decimal("0.000"),
+        )
+        for i in range(24)
+    )
+    assert reference(morning, at + SECOND, "published", at)[9] == 28.0
+
+    perf_path = path.replace("filed-plan/", "performance/")
+    perf_params = {"start_date": TOMORROW.isoformat(), "end_date": TOMORROW.isoformat()}
+    day_after = MIDNIGHT + 25 * HOUR
+    morning.at(day_after)
+    before_perf = client.get(perf_path, perf_params)
+    assert before_perf.status_code == 200, before_perf.content
+    before_scores = before_perf.json()
+
+    # Publication delay: confirmation saved without on_commit publication falls back to published.
+    body = declaration("0", day=TOMORROW, revision=0)
+    body["hours"][9]["energy_mwh"] = "28.000"
+    with monkeypatch.context() as delayed:
+        delayed.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
+        morning.at(at + 2 * SECOND)
+        res = client.post(path, body, content_type="application/json")
+        assert res.status_code == 200, res.content
+    assert reference(morning, at + 3 * SECOND, "published", at)[9] == 28.0
+
+    # Once published, confirmation wins: 27.8746 displays 27.875 vs 28.000 -> delta -0.125 MWh.
+    assert publish_filed_plan_availability(plant.pk, clock=lambda: at + 4 * SECOND) == 1
+    confirmed_page = page(morning, at + 5 * SECOND)
+    assert confirmed_page["reference"]["kind"] == "confirmed"
+    h9 = next(
+        row
+        for row in confirmed_page["reference"]["hours"]
+        if datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour == 9
+    )
+    assert h9["energy_mwh"] == 28.0
+    assert round(Decimal("27.8746"), 3) - Decimal("28.000") == Decimal("-0.125")
+    assert h9["delta_mwh"] == pytest.approx(-0.1254, abs=1e-6)
+
+    # Correction to 27.800 (revision 2) takes precedence over revision 1 and published -> +0.075.
+    corrected_body = declaration("0", day=TOMORROW, revision=1)
+    corrected_body["hours"][9]["energy_mwh"] = "27.800"
+    morning.at(at + 6 * SECOND)
+    res2 = client.post(path, corrected_body, content_type="application/json")
+    assert res2.status_code == 200, res2.content
+    assert res2.json()["revision"] == 2
+
+    corrected_page = page(morning, at + 7 * SECOND)
+    assert corrected_page["reference"]["kind"] == "confirmed"
+    h9_after = next(
+        row
+        for row in corrected_page["reference"]["hours"]
+        if datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour == 9
+    )
+    assert h9_after["energy_mwh"] == 27.8
+    assert round(Decimal("27.8746"), 3) - Decimal("27.800") == Decimal("0.075")
+    assert h9_after["delta_mwh"] == pytest.approx(0.0746, abs=1e-6)
+
+    # Forecast values, official comparison scores and daily mail stay unchanged.
+    assert corrected_page["result"]["intervals"] == before_intervals
+    morning.at(day_after)
+    after_perf = client.get(perf_path, perf_params)
+    assert after_perf.status_code == 200, after_perf.content
+    assert after_perf.json() == before_scores
+    delivery.refresh_from_db()
+    assert delivery.prepared_message == before_mail_payload

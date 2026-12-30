@@ -224,6 +224,7 @@ export function PlantWorkspace({
                     timezone,
                     displayUnits: currentPlant.display_units,
                     unlicensed,
+                    regimeRows: currentPlant.regime?.rows ?? null,
                     measurementBasis:
                         configuration?.measurement_basis ??
                         currentPlant.parameters?.measurement_basis,

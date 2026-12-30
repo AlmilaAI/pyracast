@@ -1,10 +1,17 @@
 "use client";
 import { createContext, useContext } from "react";
 import type { PlantRef } from "@/lib/exports";
+import type { components } from "@/lib/schema";
 import type { Vocabulary } from "@/lib/vocabulary";
+
+export type PlantRegimeSummary = Pick<
+    components["schemas"]["RegimeRowOutput"],
+    "first_day" | "licence_kind"
+>;
 
 export type PlantContext = PlantRef & {
     unlicensed?: boolean;
+    regimeRows?: readonly PlantRegimeSummary[] | null;
     measurementBasis?: Vocabulary["MeasurementBasis"];
     needsUnlicensedFile?: boolean;
 };

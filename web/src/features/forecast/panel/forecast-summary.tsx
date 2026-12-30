@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { useOwner } from "@/lib/api/query";
 import { useOffline } from "@/lib/connection";
 import { forecastExportFilename } from "@/lib/exports";
 import { sectionUnavailable } from "@/lib/on-demand";
@@ -49,6 +50,16 @@ const ProductionAbovePower = dynamic(
         ),
     { loading: () => null },
 );
+const FiledPlanDialog = dynamic(
+    () =>
+        import("./filed-plan-dialog").then(
+            (module) => module.FiledPlanDialog,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
+);
+import { canShowFiledPlanAction } from "./filed-plan-eligibility";
+import type { FiledPlanOpenInput, FiledPlanStatus } from "./filed-plan-model";
 import {
     dayFigure,
     selectedFigureQuery,
@@ -208,8 +219,11 @@ export function ForecastSummary({
     otherName,
     trial = null,
     trialPending = false,
+    liveDay = false,
+    liveToday,
     pastDay,
     onRefresh,
+    onReloadForecast,
     onTrialConflict,
 }: {
     forecast: Forecast;
@@ -221,16 +235,30 @@ export function ForecastSummary({
     otherName: string | null;
     trial?: ActiveTrialSummary | null;
     trialPending?: boolean;
+    liveDay?: boolean;
+    liveToday?: string;
     pastDay?: PastDayComparison;
     onRefresh?: () => void;
+    onReloadForecast?: () => Promise<Forecast>;
     onTrialConflict?: () => void;
 }) {
     const t = useTranslations("Forecast");
+    const tFiled = useTranslations("FiledPlan");
     const freshness = useTranslations("Enums.Freshness");
     const locale = useLocale();
     const format = useFormat();
+    const owner = useOwner();
     const plant = useExportPlant();
-    const { manage } = useWorkspaceCapabilities();
+    const { keep, manage, propose } = useWorkspaceCapabilities();
+    const filedPlanButtonRef = useRef<HTMLButtonElement>(null);
+    const mountedRef = useRef(true);
+    const refreshSeqRef = useRef(0);
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
     const figure = dayFigure(result);
     const scenario = forecast.outage_scenario ?? null;
     const stopped = stoppedDay(forecast) !== null;
@@ -238,10 +266,38 @@ export function ForecastSummary({
         stopped && figure.energy === 0 ? null : forecast.assumed_state;
     const other = forecast.other_figure ?? null;
     const otherFigure = dayFigure(other?.result);
-    const today = plantDay(plant.timezone);
+    const today = liveToday ?? plantDay(plant.timezone);
     const isPast = forecast.date < today;
+    const plantId = forecast.plant_id ?? plant.id;
+    const contextKey = `${owner}|${plant.tenantId}|${plant.regionId}|${plantId}|${forecast.date}`;
     const showCopyPlan =
         forecast.date > today && plant.displayUnits.regime !== "unlicensed";
+    const showFiledPlan = canShowFiledPlanAction({
+        date: forecast.date,
+        live: liveDay,
+        issued: true,
+        hasPlanDeadlines: forecast.plan_deadlines != null,
+        regimeRows: plant.regimeRows,
+        displayUnitsRegime: plant.displayUnits.regime,
+        keep,
+        manage,
+        propose,
+    });
+    const [openFiledPlan, setOpenFiledPlan] =
+        useState<FiledPlanOpenInput | null>(null);
+    if (openFiledPlan && openFiledPlan.contextKey !== contextKey) {
+        setOpenFiledPlan(null);
+    }
+    const [savedAck, setSavedAck] = useState<{
+        contextKey: string;
+        date: string;
+        status: FiledPlanStatus["status"];
+        refreshState: "refreshing" | "ok" | "failed";
+    } | null>(null);
+    const activeAck = savedAck?.contextKey === contextKey ? savedAck : null;
+    const isRecorded =
+        forecast.reference?.kind === "confirmed" ||
+        activeAck?.status === "confirmed";
     const plan = showCopyPlan
         ? trial
             ? trial.planText
@@ -310,6 +366,62 @@ export function ForecastSummary({
             mark("failed");
         }
     }
+    function openFiledPlanDialog() {
+        if (!showFiledPlan || exportsWaiting || trialPending) return;
+        setOpenFiledPlan({
+            contextKey,
+            owner,
+            scope: {
+                tenant_id: plant.tenantId,
+                region_id: plant.regionId,
+                plant_id: plantId,
+            },
+            date: forecast.date,
+            today,
+            timezone: forecast.timezone,
+            locale,
+            displayUnits: plant.displayUnits,
+            measurementBasis: plant.measurementBasis,
+            forecast,
+            trial,
+        });
+    }
+
+    function refreshForecastAfterSave(
+        ackContextKey: string,
+        ackDate: string,
+        ackStatus: FiledPlanStatus["status"],
+    ) {
+        const seq = ++refreshSeqRef.current;
+        setSavedAck({
+            contextKey: ackContextKey,
+            date: ackDate,
+            status: ackStatus,
+            refreshState: onReloadForecast ? "refreshing" : "ok",
+        });
+        if (!onReloadForecast) return;
+        const finish = (refreshState: "ok" | "failed") => {
+            if (!mountedRef.current || refreshSeqRef.current !== seq) return;
+            setSavedAck((cur) =>
+                cur?.contextKey === ackContextKey
+                    ? { ...cur, refreshState }
+                    : cur,
+            );
+        };
+        void onReloadForecast().then(
+            () => finish("ok"),
+            () => finish("failed"),
+        );
+    }
+
+    function handleFiledPlanSaved(saved: FiledPlanStatus) {
+        const snap = openFiledPlan;
+        setOpenFiledPlan(null);
+        filedPlanButtonRef.current?.focus();
+        if (!snap || snap.contextKey !== contextKey) return;
+        refreshForecastAfterSave(snap.contextKey, snap.date, saved.status);
+    }
+
     const { totals, labelled, notice } = summaryTotals({
         figure,
         label: t(otherName ? "forecast" : "estimated_energy"),
@@ -344,6 +456,17 @@ export function ForecastSummary({
                                 )}
                             </button>
                         )}
+                        {showFiledPlan && (
+                            <button
+                                ref={filedPlanButtonRef}
+                                type="button"
+                                className="button secondary"
+                                disabled={exportsWaiting || trialPending}
+                                onClick={openFiledPlanDialog}
+                            >
+                                {tFiled(isRecorded ? "correct" : "record")}
+                            </button>
+                        )}
                         <ForecastExport
                             forecast={forecast}
                             result={result}
@@ -375,6 +498,51 @@ export function ForecastSummary({
                         )}
                     </Notice>
                 ))}
+            {activeAck?.status === "confirmed" &&
+                (activeAck.refreshState === "failed" ? (
+                    <Notice warning>
+                        <p>
+                            {tFiled("refreshErr", {
+                                day: format.day(activeAck.date),
+                            })}
+                        </p>
+                        <div className="button-group">
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() =>
+                                    refreshForecastAfterSave(
+                                        activeAck.contextKey,
+                                        activeAck.date,
+                                        activeAck.status,
+                                    )
+                                }
+                            >
+                                {tFiled("refresh")}
+                            </button>
+                        </div>
+                    </Notice>
+                ) : (
+                    <Notice>
+                        {tFiled("saved", {
+                            day: format.day(activeAck.date),
+                        })}
+                    </Notice>
+                ))}
+            {openFiledPlan && (
+                <FiledPlanDialog
+                    key={openFiledPlan.contextKey}
+                    openInput={openFiledPlan}
+                    stillEligible={
+                        showFiledPlan && openFiledPlan.contextKey === contextKey
+                    }
+                    onSaved={handleFiledPlanSaved}
+                    onClose={() => {
+                        setOpenFiledPlan(null);
+                        filedPlanButtonRef.current?.focus();
+                    }}
+                />
+            )}
             <DayTotals totals={totals} labelled={labelled}>
                 {dataLine && <span className="fine">{dataLine}</span>}
                 {time.kind === "updated" && (

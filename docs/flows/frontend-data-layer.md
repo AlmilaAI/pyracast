@@ -15,6 +15,8 @@ rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
   server-side portfolio CSV/XLSX downloads (`sendDownload`) and Power Query feed-token UI.
 - `web/src/features/workspace/quick-switcher.tsx`, `quick-switcher-model.ts` — workspace/plant
   quick switcher over cached lists.
+- `web/src/features/forecast/panel/filed-plan-dialog.tsx`, `filed-plan-model.ts` — lazy
+  Forecast dialog for recording or correcting a plant's first KGÜP in Pyracast.
 
 ## How it works
 
@@ -51,3 +53,9 @@ rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#authentication-and-sessions).
 - **Client tomorrow-sheet honesty:** leave any hour's sum blank when one plant lacks a figure,
   span the same first/last hours as [forecast-email.md](forecast-email.md), and wait for
   superseded figures or label both the column and total "previous forecast".
+- **Forecast filed-plan recording:** never poll `filed-plan/` on page load; freeze the visible
+  forecast or trial on open, read fresh `GET filed-plan/?date=…` once, submit with
+  `expected_revision` (retaining draft on `409` and retrying only the identical payload when
+  unconfirmed), and cancel any older in-flight forecast poll before reloading the single
+  Forecast query. Reference precedence and filing eligibility remain in
+  [forecast-and-comparison.md](forecast-and-comparison.md).

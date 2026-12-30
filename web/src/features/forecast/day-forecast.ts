@@ -81,27 +81,69 @@ export function forecastHours(
     });
 }
 
-/** 24 hourly MWh values (`00:00`–`23:00` plant time) to paste into a plan, or null when a sunlit hour is missing. */
-export function planColumn(
+export type PlanHourSeed = {
+    start: string;
+    end: string;
+    sunlit: boolean;
+    value: string;
+    canonical: string | null;
+};
+
+/** Hourly MWh units matching Copy: scale 1000 adds three decimal places in MWh. */
+export function planMwhPolicy({
+    scale,
+    hourly_decimals: decimals,
+}: HourlyPolicy): HourlyPolicy {
+    return {
+        scale: 1,
+        hourly_decimals: Math.min(6, scale === 1000 ? decimals + 3 : decimals),
+    };
+}
+
+/** Complete outage-adjusted local hours in MWh rounded once as for Copy; known dark gaps become zero, missing daylight stays blank. */
+export function planHours(
     forecast: Forecast,
-    { scale, hourly_decimals: decimals }: HourlyPolicy,
+    policy: HourlyPolicy,
     locale: string,
-): string | null {
+): PlanHourSeed[] {
     const hours = forecastHours(forecast, true);
-    if (!hours.length) return null;
+    if (!hours.length) return [];
     const sunlit = new Set(
         forecast.result?.daylight?.windows?.length
             ? daylightIntervals(hours, forecast.result.daylight)
             : hours,
     );
-    const units: HourlyPolicy = {
-        scale: 1,
-        hourly_decimals: scale === 1000 ? decimals + 3 : decimals,
-    };
-    const lines: string[] = [];
-    for (const hour of hours) {
-        if (hour.energy_mwh === null && sunlit.has(hour)) return null;
-        lines.push(formatEditableHourly(locale, hour.energy_mwh ?? 0, units));
-    }
-    return lines.join("\n");
+    const units = planMwhPolicy(policy);
+    return hours.map((hour) => {
+        const isSunlit = sunlit.has(hour);
+        if (hour.energy_mwh === null && isSunlit) {
+            return {
+                start: hour.start,
+                end: hour.end,
+                sunlit: true,
+                value: "",
+                canonical: null,
+            };
+        }
+        const mwh = hour.energy_mwh ?? 0;
+        return {
+            start: hour.start,
+            end: hour.end,
+            sunlit: isSunlit,
+            value: formatEditableHourly(locale, mwh, units),
+            canonical: formatEditableHourly("en", mwh, units),
+        };
+    });
+}
+
+/** 24 hourly MWh values (`00:00`–`23:00` plant time) to paste into a plan, or null when a sunlit hour is missing. */
+export function planColumn(
+    forecast: Forecast,
+    policy: HourlyPolicy,
+    locale: string,
+): string | null {
+    const hours = planHours(forecast, policy, locale);
+    if (!hours.length || hours.some((hour) => hour.canonical === null))
+        return null;
+    return hours.map((hour) => hour.value).join("\n");
 }
