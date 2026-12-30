@@ -708,6 +708,10 @@ def all_workbooks(
         path = work_dir / f"{kind.replace(':', '_')}.xlsx"
         path.write_bytes(builder())
         entries.append((kind, path.name, path, profile))
+    for language, sample_path in BLIND_TRIAL_SAMPLES:
+        entries.append(
+            (f"static:blind_trial:{language}", sample_path.name, sample_path, BLIND_TRIAL_PROFILE)
+        )
     return entries, run_sdk_validator([e[2] for e in entries], work_dir / "validator")
 
 
@@ -942,8 +946,7 @@ BLIND_TRIAL_PROFILE = Profile(
 )
 
 
-def test_published_blind_trial_workbooks_match_generator_and_pass_gate(tmp_path: Path) -> None:
-    paths: list[Path] = []
+def test_published_blind_trial_workbooks_match_generator_and_pass_gate() -> None:
     for language, sample_path in BLIND_TRIAL_SAMPLES:
         assert sample_path.is_file(), f"Missing published blind-trial file: {sample_path}"
         published = sample_path.read_bytes()
@@ -958,7 +961,6 @@ def test_published_blind_trial_workbooks_match_generator_and_pass_gate(tmp_path:
             allow_formulas=True,
         )
         assert "text_cells_are_text" in evaluate_own_rules(published, return_hour_only)
-        paths.append(sample_path)
 
     # Disallowed formulas (volatile / IFERROR) and missing caches fail the trial profile.
     en_bytes = BLIND_TRIAL_SAMPLES[0][1].read_bytes()
@@ -982,6 +984,3 @@ def test_published_blind_trial_workbooks_match_generator_and_pass_gate(tmp_path:
         },
     )
     assert "text_cells_are_text" in evaluate_own_rules(missing_cache, BLIND_TRIAL_PROFILE)
-
-    sdk_errors = run_sdk_validator(paths, tmp_path / "validator")
-    assert all(not errs for errs in sdk_errors.values()), sdk_errors

@@ -76,8 +76,13 @@ ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"^COUNTIF\({_TRIAL_DAY_RANGE},{_TRIAL_STR}\)$"),
     re.compile(rf"^COUNTIF\({_TRIAL_HOUR_RANGE},{_TRIAL_STR}\)$"),
     re.compile(rf"^(?:COUNTIF\({_TRIAL_HOUR_RANGE},{_TRIAL_STR}\)(?:\+(?=COUNTIF))?){{4}}$"),
-    re.compile(rf"^SUMIFS\({_TRIAL_DAY_RANGE},{_TRIAL_DAY_RANGE},{_TRIAL_STR}\)$"),
-    re.compile(rf'^IF\([BC]16>0,SUM\({_TRIAL_DAY_RANGE}\),"—"\)$'),
+    re.compile(
+        rf"^SUMIFS\({_TRIAL_DAY_RANGE},{_TRIAL_DAY_RANGE},{_TRIAL_STR}\)"
+        rf"\+SUMIFS\({_TRIAL_DAY_RANGE},{_TRIAL_DAY_RANGE},{_TRIAL_STR}\)$"
+    ),
+    re.compile(
+        rf'^IF\([BC]16>0,(?:ROUND\(SUM\({_TRIAL_DAY_RANGE}\),6\)|SUM\({_TRIAL_DAY_RANGE}\)),"—"\)$'
+    ),
     re.compile(r'^IF\((?P<c>[BC])16>0,(?P=c)18/(?P=c)16,"—"\)$'),
     re.compile(r'^IF\(AND\(ISNUMBER\((?P<c>[BC])17\),(?P=c)17>0\),100\*(?P=c)18/(?P=c)17,"—"\)$'),
     re.compile(
@@ -86,16 +91,20 @@ ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     # Days: chronological delivery date and expected daylight hours.
     re.compile(
-        rf"^IF\(AND\(ISNUMBER\({_TRIAL_SHEET}!\$B\$5\),{_TRIAL_SHEET}!\$B\$5>=1,"
+        rf"^IF\(ISNUMBER\({_TRIAL_SHEET}!\$B\$5\),IF\(AND\({_TRIAL_SHEET}!\$B\$5>=1,"
         rf"ABS\({_TRIAL_SHEET}!\$B\$5-ROUND\({_TRIAL_SHEET}!\$B\$5,0\)\)<0\.0001\),"
-        rf'ROUND\({_TRIAL_SHEET}!\$B\$5,0\)\+A\d+-1,"—"\)$'
+        rf'ROUND\({_TRIAL_SHEET}!\$B\$5,0\)\+A\d+-1,"—"\),"—"\)$'
     ),
     re.compile(
         r'^IF\(AND\(C(?P<r>\d+)="",D(?P=r)=""\),"—",'
-        r"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\),C(?P=r)>=0,C(?P=r)<1,"
-        r"D(?P=r)>=0,D(?P=r)<1,ABS\(C(?P=r)\*24-ROUND\(C(?P=r)\*24,0\)\)<0\.001,"
+        r"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\)\),"
+        r"IF\(AND\(C(?P=r)>=0,D(?P=r)>=0,"
+        r"ABS\(C(?P=r)\*24-ROUND\(C(?P=r)\*24,0\)\)<0\.001,"
         r"ABS\(D(?P=r)\*24-ROUND\(D(?P=r)\*24,0\)\)<0\.001,"
-        rf"ROUND\(D(?P=r)\*24,0\)>=ROUND\(C(?P=r)\*24,0\)\),ROUND\(\(D(?P=r)-C(?P=r)\)\*24,0\)\+1,{_TRIAL_STR}\)\)$"
+        r"OR\(C(?P=r)<1,AND\(ISNUMBER\(B(?P=r)\),INT\(ROUND\(C(?P=r)\*24,0\)/24\)=B(?P=r)\)\),"
+        r"OR\(D(?P=r)<1,AND\(ISNUMBER\(B(?P=r)\),INT\(ROUND\(D(?P=r)\*24,0\)/24\)=B(?P=r)\)\),"
+        r"MOD\(ROUND\(D(?P=r)\*24,0\),24\)>=MOD\(ROUND\(C(?P=r)\*24,0\),24\)\),"
+        rf"MOD\(ROUND\(D(?P=r)\*24,0\),24\)-MOD\(ROUND\(C(?P=r)\*24,0\),24\)\+1,{_TRIAL_STR}\),{_TRIAL_STR}\)\)$"
     ),
     # Days: Buyer and Pyracast delivery status.
     re.compile(
@@ -104,21 +113,24 @@ ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
         rf"IF\(TRIM\((?P<m>[GI])(?P=r)\)={_TRIAL_STR},{_TRIAL_STR},"
         rf'IF\(TRIM\((?P=m)(?P=r)\)<>""'
         rf",{_TRIAL_STR},"
-        rf'IF\((?P<t>[FH])(?P=r)="",IF\({_TRIAL_USABLE_SUM}>0,{_TRIAL_STR},{_TRIAL_STR}\),'
-        rf"IF\(OR\(NOT\(ISNUMBER\((?P=t)(?P=r)\)\),(?P=t)(?P=r)<1,"
-        rf"INT\(ROUND\((?P=t)(?P=r)\*86400,0\)/86400\)<>B(?P=r)-1\),{_TRIAL_STR},"
-        rf"IF\(INT\(ROUND\((?P=t)(?P=r)\*86400,0\)/60\)>=\(B(?P=r)-1\)\*1440\+ROUND\({_TRIAL_SHEET}!\$B\$6\*1440,0\),{_TRIAL_STR},"
+        rf'IF\((?P<t>[FH])(?P=r)="",IF\(COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},"<>"\)>0,{_TRIAL_STR},{_TRIAL_STR}\),'
+        rf"IF\(NOT\(ISNUMBER\((?P=t)(?P=r)\)\),{_TRIAL_STR},"
+        rf"IF\((?P=t)(?P=r)<1,{_TRIAL_STR},"
+        rf"IF\(INT\(INT\((?P=t)(?P=r)\*1440\+0\.000001\)/1440\)<>B(?P=r)-1,{_TRIAL_STR},"
         rf"IF\(NOT\(ISNUMBER\(E(?P=r)\)\),{_TRIAL_STR},"
-        rf"IF\({_TRIAL_USABLE_SUM}>=1,{_TRIAL_STR},"
-        rf"IF\(COUNTIF\({_TRIAL_HOUR_RANGE},B(?P=r)\)>0,{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)\)$"
+        rf"IF\({_TRIAL_USABLE_SUM}>=1,"
+        rf"IF\(INT\((?P=t)(?P=r)\*1440\+0\.000001\)>=\(B(?P=r)-1\)\*1440\+INT\({_TRIAL_SHEET}!\$B\$6\*1440\+0\.000001\),{_TRIAL_STR},{_TRIAL_STR}\),"
+        rf'IF\(COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},"<>"\)>0,{_TRIAL_STR},'
+        rf'IF\(COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},"<>"\)\+COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},"<>"\)>0,{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)\)\)\)$'
     ),
     # Days: blinding check and day eligibility status.
     re.compile(
         rf"^IF\(OR\(NOT\(AND\(ISNUMBER\(B(?P<r>\d+)\),ISNUMBER\({_TRIAL_SHEET}!\$B\$6\),"
         rf"{_TRIAL_SHEET}!\$B\$6>0,{_TRIAL_SHEET}!\$B\$6<1\)\),"
         rf'AND\(K(?P=r)={_TRIAL_STR},L(?P=r)={_TRIAL_STR},F(?P=r)="",J(?P=r)=""\)\),{_TRIAL_STR},'
-        rf'IF\(OR\(F(?P=r)="",NOT\(ISNUMBER\(F(?P=r)\)\),F(?P=r)<1,J(?P=r)="",NOT\(ISNUMBER\(J(?P=r)\)\),J(?P=r)<1\),{_TRIAL_STR},'
-        rf"IF\(INT\(ROUND\(F(?P=r)\*86400,0\)/60\)<INT\(ROUND\(J(?P=r)\*86400,0\)/60\),{_TRIAL_STR},{_TRIAL_STR}\)\)\)$"
+        rf'IF\(OR\(F(?P=r)="",J(?P=r)="",NOT\(ISNUMBER\(F(?P=r)\)\),NOT\(ISNUMBER\(J(?P=r)\)\)\),{_TRIAL_STR},'
+        rf"IF\(OR\(F(?P=r)<1,J(?P=r)<1\),{_TRIAL_STR},"
+        rf"IF\(INT\(F(?P=r)\*1440\+0\.000001\)<INT\(J(?P=r)\*1440\+0\.000001\),{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)$"
     ),
     re.compile(
         rf"^IF\(OR\(NOT\(AND\(ISNUMBER\(B(?P<r>\d+)\),ISNUMBER\({_TRIAL_SHEET}!\$B\$6\),"
@@ -134,18 +146,23 @@ ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     # Days: paired/excluded/missing counts, daily totals, MAE, % of production, worst-day rank.
     re.compile(
-        rf'^IF\(N(?P<r>\d+)={_TRIAL_STR},COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
+        rf'^IF\(OR\(N(?P<r>\d+)={_TRIAL_STR},N(?P=r)={_TRIAL_STR}\),COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
     ),
     re.compile(
         rf'^IF\(AND\(ISNUMBER\(B(?P<r>\d+)\),N(?P=r)<>{_TRIAL_STR}\),COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
     ),
     re.compile(
-        rf'^IF\(AND\(N(?P<r>\d+)={_TRIAL_STR},ISNUMBER\(E(?P=r)\)\),MAX\(0,E(?P=r)-P(?P=r)-\({_TRIAL_VALID_SUM}\)\),"—"\)$'
+        rf'^IF\(AND\(OR\(N(?P<r>\d+)={_TRIAL_STR},N(?P=r)={_TRIAL_STR}\),ISNUMBER\(E(?P=r)\)\),MAX\(0,E(?P=r)-P(?P=r)-\({_TRIAL_VALID_SUM}\)\),"—"\)$'
     ),
     re.compile(
         rf'^IF\(AND\(ISNUMBER\(O(?P<r>\d+)\),O(?P=r)>0\),SUMIFS\({_TRIAL_HOUR_RANGE},{_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
     ),
-    re.compile(r'^IF\(AND\(ISNUMBER\(O(?P<r>\d+)\),O(?P=r)>0\),[UV](?P=r)/O(?P=r),"—"\)$'),
+    re.compile(
+        rf'^IF\(AND\(ISNUMBER\(O(?P<r>\d+)\),O(?P=r)>0\),ROUND\(SUMIFS\({_TRIAL_HOUR_RANGE},{_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),6\),"—"\)$'
+    ),
+    re.compile(
+        r'^IF\(AND\(ISNUMBER\(O(?P<r>\d+)\),O(?P=r)>0\),ROUND\([UV](?P=r)/O(?P=r),10\),"—"\)$'
+    ),
     re.compile(r'^IF\(AND\(ISNUMBER\(T(?P<r>\d+)\),T(?P=r)>0\),100\*[UV](?P=r)/T(?P=r),"—"\)$'),
     re.compile(
         r"^IF\(ISNUMBER\((?P<c>[WX])(?P<r>\d+)\),"
@@ -154,24 +171,26 @@ ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     # Hours: slot key, input check, scoring status, hourly absolute errors.
     re.compile(
-        r"^IF\(AND\(ISNUMBER\(A(?P<r>\d+)\),A(?P=r)>=1,ABS\(A(?P=r)-ROUND\(A(?P=r),0\)\)<0\.0001,"
-        r"ISNUMBER\(B(?P=r)\),B(?P=r)>=0,B(?P=r)<1,ABS\(B(?P=r)\*24-ROUND\(B(?P=r)\*24,0\)\)<0\.001\),"
-        r'ROUND\(A(?P=r),0\)\*24\+ROUND\(B(?P=r)\*24,0\),"—"\)$'
+        r"^IF\(AND\(ISNUMBER\(A(?P<r>\d+)\),ISNUMBER\(B(?P=r)\)\),"
+        r"IF\(AND\(A(?P=r)>=1,ABS\(A(?P=r)-ROUND\(A(?P=r),0\)\)<0\.0001,B(?P=r)>=0,"
+        r"ABS\(B(?P=r)\*24-ROUND\(B(?P=r)\*24,0\)\)<0\.001,"
+        r"OR\(B(?P=r)<1,INT\(ROUND\(B(?P=r)\*24,0\)/24\)=ROUND\(A(?P=r),0\)\)\),"
+        r'ROUND\(A(?P=r),0\)\*24\+MOD\(ROUND\(B(?P=r)\*24,0\),24\),"—"\),"—"\)$'
     ),
     re.compile(
         r'^IF\(COUNTA\(A(?P<r>\d+):F(?P=r)\)=0,"—",'
         rf"IF\(NOT\(ISNUMBER\(G(?P=r)\)\),{_TRIAL_STR},"
         rf"IF\(NOT\(ISNUMBER\(MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\),{_TRIAL_STR},"
         rf"IF\(COUNTIF\(\$G\$2:\$G\$721,G(?P=r)\)>1,{_TRIAL_STR},"
-        rf"IF\(OR\(NOT\(ISNUMBER\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\)\),"
-        rf"ROUND\(B(?P=r)\*24,0\)<ROUND\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\*24,0\),"
-        rf"ROUND\(B(?P=r)\*24,0\)>ROUND\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\*24,0\)\),{_TRIAL_STR},"
+        rf"IF\(NOT\(ISNUMBER\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\)\),{_TRIAL_STR},"
+        rf"IF\(OR\(MOD\(G(?P=r),24\)<MOD\(ROUND\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\*24,0\),24\),"
+        rf"MOD\(G(?P=r),24\)>MOD\(ROUND\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\*24,0\),24\)\),{_TRIAL_STR},"
         rf'IF\(TRIM\(F(?P=r)\)<>""'
         rf",{_TRIAL_STR},"
         rf'IF\(OR\(AND\(C(?P=r)<>"",OR\(NOT\(ISNUMBER\(C(?P=r)\)\),C(?P=r)<0\)\),'
         rf'AND\(D(?P=r)<>"",OR\(NOT\(ISNUMBER\(D(?P=r)\)\),D(?P=r)<0\)\),'
         rf'AND\(E(?P=r)<>"",OR\(NOT\(ISNUMBER\(E(?P=r)\)\),E(?P=r)<0\)\)\),{_TRIAL_STR},'
-        rf"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\),ISNUMBER\(E(?P=r)\)\),{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)$"
+        rf"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\),ISNUMBER\(E(?P=r)\)\),{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)\)$"
     ),
     re.compile(
         r'^IF\(H(?P<r>\d+)="—","—",'
@@ -179,7 +198,10 @@ ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
         rf"IF\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)={_TRIAL_STR},"
         rf"{_TRIAL_STR},{_TRIAL_STR}\),H(?P=r)\)\)$"
     ),
-    re.compile(rf'^IF\(I(?P<r>\d+)={_TRIAL_STR},ABS\([CD](?P=r)-E(?P=r)\),"—"\)$'),
+    re.compile(
+        r"^IF\(I(?P<r>\d+)="
+        rf"{_TRIAL_STR},ABS\(ROUND\([CD](?P=r)\*1000000,0\)-ROUND\(E(?P=r)\*1000000,0\)\)/1000000,\"—\"\)$"
+    ),
 )
 
 

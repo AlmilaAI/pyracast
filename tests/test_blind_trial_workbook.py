@@ -485,3 +485,242 @@ def test_edge_cases_and_boundary_guards_in_libreoffice(tmp_path: Path) -> None:
     assert nrs["B20"].value == MISSING_DISPLAY
     assert nrs["C20"].value == MISSING_DISPLAY
     assert nrs["B32"].value == 1
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_review_regressions_in_libreoffice(language: Language, tmp_path: Path) -> None:
+    # Finding 7: No hardcoded market clocks (12:30 / 15:30) anywhere in workbook XML.
+    with ZipFile(BytesIO(blind_trial_workbook(language))) as archive:
+        combined = "\n".join(
+            archive.read(name).decode("utf-8", errors="ignore")
+            for name in archive.namelist()
+            if name.endswith(".xml")
+        )
+    assert "12:30" not in combined
+    assert "15:30" not in combined
+
+    s_name, d_name, h_name = _SHEET_NAMES[language]
+    wb = load_workbook(_sample_path(language))
+    s_ws = cast(Worksheet, wb[s_name])
+    d_ws = cast(Worksheet, wb[d_name])
+    h_ws = cast(Worksheet, wb[h_name])
+    start = date(2026, 10, 27)
+    s_ws["B5"] = start
+    s_ws["B6"] = time(12, 30)
+
+    h_row = 2
+
+    def put_hour(
+        day: date,
+        hour_val: time | datetime | str,
+        buyer: float | str | None = None,
+        pyracast: float | str | None = None,
+        meter: float | str | None = None,
+    ) -> None:
+        nonlocal h_row
+        h_ws[f"A{h_row}"] = day
+        h_ws[f"B{h_row}"] = hour_val
+        if buyer is not None:
+            h_ws[f"C{h_row}"] = buyer
+        if pyracast is not None:
+            h_ws[f"D{h_row}"] = pyracast
+        if meter is not None:
+            h_ws[f"E{h_row}"] = meter
+        h_row += 1
+
+    # Day 1 (Finding 1 + Finding 5 + Finding 6): hour pasted from real mail workbook
+    # (datetime on delivery date), freeze 12:29:59.700, buyer error 1.001 - 1.0 = 0.001 MWh.
+    d1 = start
+    d_ws["C2"], d_ws["D2"] = datetime.combine(d1, time(8, 0)), datetime.combine(d1, time(8, 0))
+    d_ws["F2"] = datetime.combine(d1 - timedelta(days=1), time(12, 29, 59, 700_000))
+    d_ws["H2"] = datetime.combine(d1 - timedelta(days=1), time(9, 0))
+    d_ws["J2"] = datetime.combine(d1 - timedelta(days=1), time(12, 30, 0))
+    put_hour(d1, datetime.combine(d1, time(8, 0)), 1.001, 1.0, 1.0)
+
+    # Day 2 (Finding 5): mathematically equal 0.001 MWh error (4.001 - 4.0); Day 1 must rank #1!
+    d2 = start + timedelta(days=1)
+    d_ws["C3"], d_ws["D3"] = time(8, 0), time(8, 0)
+    d_ws["F3"] = datetime.combine(d2 - timedelta(days=1), time(11, 0))
+    d_ws["H3"] = datetime.combine(d2 - timedelta(days=1), time(9, 0))
+    d_ws["J3"] = datetime.combine(d2 - timedelta(days=1), time(11, 1))
+    put_hour(d2, time(8, 0), 4.001, 4.0, 4.0)
+
+    # Day 3 (Finding 2): text ISO timestamp in receipt must NOT poison Summary with #VALUE!.
+    d3 = start + timedelta(days=2)
+    d_ws["C4"], d_ws["D4"] = time(8, 0), time(8, 0)
+    d_ws["F4"] = datetime.combine(d3 - timedelta(days=1), time(11, 0))
+    d_ws["H4"] = "2026-10-28T09:44:00+03:00"
+    d_ws["J4"] = datetime.combine(d3 - timedelta(days=1), time(11, 5))
+    put_hour(d3, time(8, 0), 2.0, 2.0, 2.0)
+
+    # Day 4 (Finding 3a): single expected hour pasted twice -> Invalid input, NOT confirmed Missing.
+    d4 = start + timedelta(days=3)
+    d_ws["C5"], d_ws["D5"] = time(8, 0), time(8, 0)
+    d_ws["F5"] = datetime.combine(d4 - timedelta(days=1), time(11, 0))
+    d_ws["H5"] = datetime.combine(d4 - timedelta(days=1), time(9, 0))
+    d_ws["J5"] = datetime.combine(d4 - timedelta(days=1), time(11, 5))
+    put_hour(d4, time(8, 0), 2.0, 2.0, 2.0)
+    put_hour(d4, time(8, 0), 2.0, 2.0, 2.0)
+
+    # Day 5 (Finding 3b): only date & hour entered (all 3 energies blank) -> Pending, NOT Missing.
+    d5 = start + timedelta(days=4)
+    d_ws["C6"], d_ws["D6"] = time(8, 0), time(8, 0)
+    d_ws["F6"] = datetime.combine(d5 - timedelta(days=1), time(11, 0))
+    d_ws["H6"] = datetime.combine(d5 - timedelta(days=1), time(9, 0))
+    d_ws["J6"] = datetime.combine(d5 - timedelta(days=1), time(11, 5))
+    put_hour(d5, time(8, 0))
+
+    # Day 6 (Finding 3c): mail at cutoff (12:30) with no usable Pyracast figures -> Missing.
+    d6 = start + timedelta(days=5)
+    d_ws["C7"], d_ws["D7"] = time(8, 0), time(8, 0)
+    d_ws["F7"] = datetime.combine(d6 - timedelta(days=1), time(11, 0))
+    d_ws["H7"] = datetime.combine(d6 - timedelta(days=1), time(12, 30))
+    d_ws["J7"] = datetime.combine(d6 - timedelta(days=1), time(12, 35))
+    put_hour(d6, time(8, 0), 2.0, None, 2.0)
+
+    # Day 7 (Finding 4): both forecasts on time & blind, single expected hour missing meter ->
+    # No scored hours, yet Days!S8=1 and Summary!B42=1 (missing meter visible in coverage!).
+    d7 = start + timedelta(days=6)
+    d_ws["C8"], d_ws["D8"] = time(8, 0), time(8, 0)
+    d_ws["F8"] = datetime.combine(d7 - timedelta(days=1), time(11, 0))
+    d_ws["H8"] = datetime.combine(d7 - timedelta(days=1), time(9, 0))
+    d_ws["J8"] = datetime.combine(d7 - timedelta(days=1), time(11, 5))
+    put_hour(d7, time(8, 0), 2.0, 2.0, None)
+
+    # Day 8 (Finding 6): freeze 11:00:00 vs view 11:00:59.800 (same minute!) -> Not blind.
+    d8 = start + timedelta(days=7)
+    d_ws["C9"], d_ws["D9"] = time(8, 0), time(8, 0)
+    d_ws["F9"] = datetime.combine(d8 - timedelta(days=1), time(11, 0, 0))
+    d_ws["H9"] = datetime.combine(d8 - timedelta(days=1), time(9, 0, 0))
+    d_ws["J9"] = datetime.combine(d8 - timedelta(days=1), time(11, 0, 59, 800_000))
+    put_hour(d8, time(8, 0), 2.0, 2.0, 2.0)
+
+    # Day 9 (Finding 1 negative): timestamp on WRONG delivery date (D+1 08:00) must be rejected.
+    d9 = start + timedelta(days=8)
+    d_ws["C10"], d_ws["D10"] = time(8, 0), time(8, 0)
+    d_ws["F10"] = datetime.combine(d9 - timedelta(days=1), time(11, 0))
+    d_ws["H10"] = datetime.combine(d9 - timedelta(days=1), time(9, 0))
+    d_ws["J10"] = datetime.combine(d9 - timedelta(days=1), time(11, 5))
+    put_hour(d9, datetime.combine(d9 + timedelta(days=1), time(8, 0)), 2.0, 2.0, 2.0)
+
+    # Day 10 (Finding 2 extra): text in Hours!B and Days!C must NOT produce #VALUE!.
+    d10 = start + timedelta(days=9)
+    d_ws["C11"], d_ws["D11"] = "08:00", time(8, 0)
+    d_ws["F11"] = datetime.combine(d10 - timedelta(days=1), time(11, 0))
+    d_ws["H11"] = datetime.combine(d10 - timedelta(days=1), time(9, 0))
+    d_ws["J11"] = datetime.combine(d10 - timedelta(days=1), time(11, 5))
+    put_hour(d10, "08:00", 2.0, 2.0, 2.0)
+
+    # Day 11 & Day 12 (Finding 5 cross-denominator): 0.3 MWh over 3h vs 0.1 MWh over 1h
+    # (both exact 0.1 MWh/h; Day 11 MUST rank #1 ahead of Day 12 #2!).
+    d11 = start + timedelta(days=10)
+    d_ws["C12"], d_ws["D12"] = time(8, 0), time(10, 0)
+    d_ws["F12"] = datetime.combine(d11 - timedelta(days=1), time(11, 0))
+    d_ws["H12"] = datetime.combine(d11 - timedelta(days=1), time(9, 0))
+    d_ws["J12"] = datetime.combine(d11 - timedelta(days=1), time(11, 5))
+    for hh in (8, 9, 10):
+        put_hour(d11, time(hh, 0), 2.1, 2.0, 2.0)
+
+    d12 = start + timedelta(days=11)
+    d_ws["C13"], d_ws["D13"] = time(8, 0), time(8, 0)
+    d_ws["F13"] = datetime.combine(d12 - timedelta(days=1), time(11, 0))
+    d_ws["H13"] = datetime.combine(d12 - timedelta(days=1), time(9, 0))
+    d_ws["J13"] = datetime.combine(d12 - timedelta(days=1), time(11, 5))
+    put_hour(d12, time(8, 0), 2.1, 2.0, 2.0)
+
+    reg_path = tmp_path / f"review_regressions_{language}.xlsx"
+    wb.save(reg_path)
+    reg_out = _recalc_in_libreoffice(reg_path, tmp_path)
+    res_wb = load_workbook(reg_out, data_only=True)
+    rs = cast(Worksheet, res_wb[s_name])
+    rd = cast(Worksheet, res_wb[d_name])
+
+    # No Excel error tokens anywhere in Summary or Days!
+    for sheet in (rs, rd):
+        for row in sheet.iter_rows(values_only=True):
+            for val in row:
+                assert not (isinstance(val, str) and val.startswith("#")), f"Error cell: {val!r}"
+
+    tokens = (
+        {
+            "on_time": "On time",
+            "missing": "Missing",
+            "invalid": "Invalid",
+            "pending": "Pending",
+            "blind": "Blind",
+            "not_blind": "Not blind",
+            "day_invalid": "Invalid record",
+            "day_missing": "Missing forecast",
+            "day_blinding": "Blinding failed",
+            "day_no_pairs": "No scored hours",
+        }
+        if language == "en"
+        else {
+            "on_time": "Zamanında",
+            "missing": "Eksik",
+            "invalid": "Geçersiz",
+            "pending": "Bekliyor",
+            "blind": "Kör",
+            "not_blind": "Kör değil",
+            "day_invalid": "Geçersiz kayıt",
+            "day_missing": "Eksik tahmin",
+            "day_blinding": "Körlük sağlanmadı",
+            "day_no_pairs": "Puanlanan saat yok",
+        }
+    )
+
+    # Days 1, 2, 11, 12 score cleanly (6 paired hours total, meter = 1+4+6+2 = 13 MWh,
+    # Buyer |err| = 0.001 + 0.001 + 0.3 + 0.1 = 0.402 MWh, Pyracast |err| = 0).
+    assert rs["B15"].value == 4
+    assert rs["B16"].value == 6
+    assert float(cast(Any, rs["B17"].value)) == pytest.approx(13.0, abs=1e-9)
+    assert float(cast(Any, rs["B18"].value)) == pytest.approx(0.402, abs=1e-9)
+    assert float(cast(Any, rs["C18"].value)) == pytest.approx(0.0, abs=1e-9)
+
+    # Finding 5: Day 11 (0.3/3=0.1) #1, Day 12 (0.1/1=0.1) #2, Day 1 (0.001) #3, Day 2 (0.001) #4!
+    assert rd["AA12"].value == 1
+    assert rd["AA13"].value == 2
+    assert rd["AA2"].value == 3
+    assert rd["AA3"].value == 4
+    assert cast(datetime, rs["B48"].value).date() == d11
+    assert cast(datetime, rs["B49"].value).date() == d12
+    assert cast(datetime, rs["B50"].value).date() == d1
+
+    # Finding 2: Day 3 text receipt -> Invalid (not #VALUE!), healthy days unaffected.
+    assert rd["L4"].value == tokens["invalid"]
+    assert rd["N4"].value == tokens["day_invalid"]
+
+    # Finding 3a: Day 4 duplicate single hour -> Invalid on both sides, 0 confirmed missing!
+    assert rd["K5"].value == tokens["invalid"]
+    assert rd["L5"].value == tokens["invalid"]
+    assert rd["N5"].value == tokens["day_invalid"]
+
+    # Finding 3b: Day 5 date+hour skeleton only -> Pending, NOT confirmed missing!
+    assert rd["K6"].value == tokens["pending"]
+    assert rd["L6"].value == tokens["pending"]
+    assert rd["N6"].value == tokens["pending"]
+
+    # Finding 3c: Day 6 cutoff-time mail with no usable Pyracast forecast -> Missing, NOT Late!
+    assert rd["K7"].value == tokens["on_time"]
+    assert rd["L7"].value == tokens["missing"]
+    assert rd["N7"].value == tokens["day_missing"]
+    assert rs["C24"].value == 0  # 0 late Pyracast days
+    assert rs["C25"].value == 1  # exactly 1 confirmed missing Pyracast day (Day 6 only!)
+    assert rs["B25"].value == 0  # 0 confirmed missing Buyer days
+
+    # Finding 4: Day 7 full-day missing meter -> No scored hours, visible in Days!S8 & Summary!B42!
+    assert rd["N8"].value == tokens["day_no_pairs"]
+    assert rd["O8"].value == 0
+    assert rd["S8"].value == 1
+    assert rs["B37"].value == 7  # Expected daylight hours on eligible days (Days 1,2,7,11,12)
+    assert rs["B42"].value == 1  # Missing meter hours on eligible days
+
+    # Finding 6: Day 1 12:29:59.700 freeze was On time; Day 8 11:00:59.800 view was Not blind!
+    assert rd["K2"].value == tokens["on_time"]
+    assert rd["M2"].value == tokens["blind"]
+    assert rd["M9"].value == tokens["not_blind"]
+    assert rd["N9"].value == tokens["day_blinding"]
+
+    # Finding 1 negative & Finding 2 extra: Day 9 wrong-date timestamp & Day 10 text -> Invalid.
+    assert rd["N10"].value == tokens["day_invalid"]
+    assert rd["N11"].value == tokens["day_invalid"]

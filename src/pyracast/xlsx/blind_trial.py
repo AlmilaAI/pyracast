@@ -237,11 +237,13 @@ _COPY: dict[Language, _Copy] = {
         date_prompt_title="Full date",
         date_prompt="Enter a full calendar date (dd mmm yyyy).",
         clock_prompt_title="Clock time (UTC+3)",
-        clock_prompt="Enter one D-1 clock time in Türkiye time (e.g. 12:30 or 15:30).",
+        clock_prompt="Enter your chosen ordinary D-1 gate clock (HH:MM, Türkiye time).",
         moment_prompt_title="Full timestamp (UTC+3)",
         moment_prompt="Enter full date and time (dd mmm yyyy hh:mm). Time-only pastes fail.",
         hour_prompt_title="Hour start (HH:00)",
-        hour_prompt="Enter whole hour start in Türkiye time (e.g. 08:00 for 08:00-09:00).",
+        hour_prompt=(
+            "Enter whole hour start in Türkiye time (08:00 or matching delivery-date timestamp)."
+        ),
         energy_prompt_title="Energy (MWh)",
         energy_prompt="Nonnegative MWh. Leave missing values blank; divide kWh by 1,000.",
         sec_setup="1. Trial setup (enter once before Day 1)",
@@ -310,17 +312,17 @@ _COPY: dict[Language, _Copy] = {
         col_count="Count",
         cov_expected_all="Expected daylight hours (all Days)",
         cov_expected_all_note="Sum of declared daylight hours across Days.",
-        cov_expected_scored="Expected daylight hours (scored days)",
-        cov_expected_scored_note="Declared daylight hours on scored days.",
+        cov_expected_scored="Expected daylight hours (eligible days)",
+        cov_expected_scored_note="Declared daylight hours on eligible blind on-time days.",
         cov_paired="Paired scored hours",
         cov_paired_note="Common daylight hours scored for both sides.",
-        cov_excluded="Excluded daylight hours (scored days)",
+        cov_excluded="Excluded daylight hours (eligible days)",
         cov_excluded_note="Daylight hours excluded by logged operational reason.",
-        cov_missing_buyer="Missing buyer forecast hours (scored days)",
+        cov_missing_buyer="Missing buyer forecast hours (eligible days)",
         cov_missing_buyer_note="Blank, invalid, duplicate, or unentered daylight hours.",
-        cov_missing_pyracast="Missing Pyracast forecast hours (scored days)",
+        cov_missing_pyracast="Missing Pyracast forecast hours (eligible days)",
         cov_missing_pyracast_note="Includes attachment-omitted zero boundary hours & gaps.",
-        cov_missing_meter="Missing meter hours (scored days)",
+        cov_missing_meter="Missing meter hours (eligible days)",
         cov_missing_meter_note="Blank, invalid, duplicate, or unentered meter hours.",
         cov_duplicates="Duplicate hour rows (Hours sheet)",
         cov_duplicates_note="Both copies are flagged and excluded from both scores.",
@@ -428,11 +430,13 @@ _COPY: dict[Language, _Copy] = {
         date_prompt_title="Tam tarih",
         date_prompt="Tam takvim tarihi girin (dd mmm yyyy).",
         clock_prompt_title="Kesim saati (UTC+3)",
-        clock_prompt="Türkiye saatiyle tek D-1 kapı saati girin (ör. 12:30 veya 15:30).",
+        clock_prompt="Seçtiğiniz olağan D-1 kapı saatini girin (SS:DD, Türkiye saati).",
         moment_prompt_title="Tam tarih ve saat (UTC+3)",
         moment_prompt="Tarih ve saati birlikte girin (dd mmm yyyy hh:mm). Yalnız saat geçersizdir.",
         hour_prompt_title="Saat başlangıcı (HH:00)",
-        hour_prompt="Türkiye saatiyle tam saat başlangıcı girin (08:00-09:00 için 08:00).",
+        hour_prompt=(
+            "Türkiye saatiyle tam saat başlangıcı girin (08:00 veya teslim günlü saat damgası)."
+        ),
         energy_prompt_title="Enerji (MWh)",
         energy_prompt="Negatif olmayan MWh girin. Eksik saati boş bırakın; kWh'yi 1.000'e bölün.",
         sec_setup="1. Deneme kurulumu (1. günden önce bir kez girin)",
@@ -511,17 +515,19 @@ _COPY: dict[Language, _Copy] = {
         col_count="Sayı",
         cov_expected_all="Beklenen gün ışığı saati (tüm Günler)",
         cov_expected_all_note="Günler sayfasında bildirilen gün ışığı saatlerinin toplamı.",
-        cov_expected_scored="Beklenen gün ışığı saati (puanlanan günler)",
-        cov_expected_scored_note="Puanlanan günlerde bildirilen gün ışığı saatleri.",
+        cov_expected_scored="Beklenen gün ışığı saati (uygun günler)",
+        cov_expected_scored_note=(
+            "Zamanında ve kör teslim edilen uygun günlerdeki gün ışığı saatleri."
+        ),
         cov_paired="Eşleşen puanlı saat",
         cov_paired_note="İki taraf için de puanlanan ortak gün ışığı saatleri.",
-        cov_excluded="Dışlanan gün ışığı saati (puanlanan günler)",
+        cov_excluded="Dışlanan gün ışığı saati (uygun günler)",
         cov_excluded_note="Kaydedilmiş işletme nedeniyle dışlanan gün ışığı saatleri.",
-        cov_missing_buyer="Eksik alıcı tahmin saati (puanlanan günler)",
+        cov_missing_buyer="Eksik alıcı tahmin saati (uygun günler)",
         cov_missing_buyer_note="Boş, geçersiz, yinelenen veya hiç girilmemiş gün ışığı saatleri.",
-        cov_missing_pyracast="Eksik Pyracast tahmin saati (puanlanan günler)",
+        cov_missing_pyracast="Eksik Pyracast tahmin saati (uygun günler)",
         cov_missing_pyracast_note="Ekte sıfıra yuvarlanıp düşen sınır saatleri ve boşluklar dahil.",
-        cov_missing_meter="Eksik sayaç saati (puanlanan günler)",
+        cov_missing_meter="Eksik sayaç saati (uygun günler)",
         cov_missing_meter_note="Boş, geçersiz, yinelenen veya hiç girilmemiş sayaç saatleri.",
         cov_duplicates="Yinelenen saat satırı (Saatler)",
         cov_duplicates_note="Yinelenen satırların tümü işaretlenir ve iki puandan da çıkarılır.",
@@ -843,8 +849,8 @@ def _write_summary_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         (
             17,
             copy.acc_abs_err,
-            f'=IF(B16>0,SUM({d}!$U${DAYS_FIRST_ROW}:$U${DAYS_LAST_ROW}),"{MISSING_DISPLAY}")',
-            f'=IF(C16>0,SUM({d}!$V${DAYS_FIRST_ROW}:$V${DAYS_LAST_ROW}),"{MISSING_DISPLAY}")',
+            f'=IF(B16>0,ROUND(SUM({d}!$U${DAYS_FIRST_ROW}:$U${DAYS_LAST_ROW}),6),"{MISSING_DISPLAY}")',
+            f'=IF(C16>0,ROUND(SUM({d}!$V${DAYS_FIRST_ROW}:$V${DAYS_LAST_ROW}),6),"{MISSING_DISPLAY}")',
             fmts.calc_mwh,
             MISSING_DISPLAY,
             copy.acc_abs_err_note,
@@ -934,6 +940,14 @@ def _write_summary_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
     for col in (3, 4, 5):
         ws.write_blank(34, col, None, fmts.section_bar)
 
+    def eligible_sum(col_letter: str) -> str:
+        col_rng = f"{d}!${col_letter}${DAYS_FIRST_ROW}:${col_letter}${DAYS_LAST_ROW}"
+        status_rng = f"{d}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW}"
+        return (
+            f'=SUMIFS({col_rng},{status_rng},"{copy.scored}")'
+            f'+SUMIFS({col_rng},{status_rng},"{copy.day_no_pairs}")'
+        )
+
     coverage_rows: tuple[tuple[int, str, str, str], ...] = (
         (
             35,
@@ -941,37 +955,12 @@ def _write_summary_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             f"=SUM({d}!$E${DAYS_FIRST_ROW}:$E${DAYS_LAST_ROW})",
             copy.cov_expected_all_note,
         ),
-        (
-            36,
-            copy.cov_expected_scored,
-            f'=SUMIFS({d}!$E${DAYS_FIRST_ROW}:$E${DAYS_LAST_ROW},{d}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW},"{copy.scored}")',
-            copy.cov_expected_scored_note,
-        ),
+        (36, copy.cov_expected_scored, eligible_sum("E"), copy.cov_expected_scored_note),
         (37, copy.cov_paired, "=B16", copy.cov_paired_note),
-        (
-            38,
-            copy.cov_excluded,
-            f'=SUMIFS({d}!$P${DAYS_FIRST_ROW}:$P${DAYS_LAST_ROW},{d}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW},"{copy.scored}")',
-            copy.cov_excluded_note,
-        ),
-        (
-            39,
-            copy.cov_missing_buyer,
-            f'=SUMIFS({d}!$Q${DAYS_FIRST_ROW}:$Q${DAYS_LAST_ROW},{d}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW},"{copy.scored}")',
-            copy.cov_missing_buyer_note,
-        ),
-        (
-            40,
-            copy.cov_missing_pyracast,
-            f'=SUMIFS({d}!$R${DAYS_FIRST_ROW}:$R${DAYS_LAST_ROW},{d}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW},"{copy.scored}")',
-            copy.cov_missing_pyracast_note,
-        ),
-        (
-            41,
-            copy.cov_missing_meter,
-            f'=SUMIFS({d}!$S${DAYS_FIRST_ROW}:$S${DAYS_LAST_ROW},{d}!$N${DAYS_FIRST_ROW}:$N${DAYS_LAST_ROW},"{copy.scored}")',
-            copy.cov_missing_meter_note,
-        ),
+        (38, copy.cov_excluded, eligible_sum("P"), copy.cov_excluded_note),
+        (39, copy.cov_missing_buyer, eligible_sum("Q"), copy.cov_missing_buyer_note),
+        (40, copy.cov_missing_pyracast, eligible_sum("R"), copy.cov_missing_pyracast_note),
+        (41, copy.cov_missing_meter, eligible_sum("S"), copy.cov_missing_meter_note),
         (
             42,
             copy.cov_duplicates,
@@ -1115,26 +1104,37 @@ def _delivery_formula(
     ts_col: str,
     miss_col: str,
     val_col: str,
+    other_col: str,
     copy: _Copy,
 ) -> str:
     setup_ok = f"AND(ISNUMBER(B{row_num}),ISNUMBER({s_ref}!$B$6),{s_ref}!$B$6>0,{s_ref}!$B$6<1)"
+    a_rng = f"{h_ref}!$A${HOURS_FIRST_ROW}:$A${HOURS_LAST_ROW}"
+    v_rng = f"{h_ref}!${val_col}${HOURS_FIRST_ROW}:${val_col}${HOURS_LAST_ROW}"
+    o_rng = f"{h_ref}!${other_col}${HOURS_FIRST_ROW}:${other_col}${HOURS_LAST_ROW}"
+    m_rng = f"{h_ref}!$E${HOURS_FIRST_ROW}:$E${HOURS_LAST_ROW}"
     usable = _usable_side_hours_expr(h_ref, row_num, val_col, copy)
-    any_rows = f"COUNTIF({h_ref}!$A${HOURS_FIRST_ROW}:$A${HOURS_LAST_ROW},B{row_num})"
+    side_entered = f'COUNTIFS({a_rng},B{row_num},{v_rng},"<>")'
+    other_entered = (
+        f'COUNTIFS({a_rng},B{row_num},{o_rng},"<>")+COUNTIFS({a_rng},B{row_num},{m_rng},"<>")'
+    )
     ts = f"{ts_col}{row_num}"
     miss = f"{miss_col}{row_num}"
-    bad_ts = f"OR(NOT(ISNUMBER({ts})),{ts}<1,INT(ROUND({ts}*86400,0)/86400)<>B{row_num}-1)"
-    cutoff_min = f"(B{row_num}-1)*1440+ROUND({s_ref}!$B$6*1440,0)"
-    is_late = f"INT(ROUND({ts}*86400,0)/60)>={cutoff_min}"
+    # Floor to whole minute with 0.06 ms epsilon so float drift stays on exact minute
+    # boundaries while sub-second timestamps like 12:29:59.700 never round up to 12:30.
+    ts_min = f"INT({ts}*1440+0.000001)"
+    cutoff_min = f"(B{row_num}-1)*1440+INT({s_ref}!$B$6*1440+0.000001)"
     return (
         f'=IF(NOT({setup_ok}),"{copy.pending}",'
         f'IF(TRIM({miss})="{copy.yes}","{copy.missing}",'
         f'IF(TRIM({miss})<>"","{copy.invalid}",'
-        f'IF({ts}="",IF({usable}>0,"{copy.invalid}","{copy.pending}"),'
-        f'IF({bad_ts},"{copy.invalid}",'
-        f'IF({is_late},"{copy.late}",'
+        f'IF({ts}="",IF({side_entered}>0,"{copy.invalid}","{copy.pending}"),'
+        f'IF(NOT(ISNUMBER({ts})),"{copy.invalid}",'
+        f'IF({ts}<1,"{copy.invalid}",'
+        f'IF(INT({ts_min}/1440)<>B{row_num}-1,"{copy.invalid}",'
         f'IF(NOT(ISNUMBER(E{row_num})),"{copy.invalid}",'
-        f'IF({usable}>=1,"{copy.on_time}",'
-        f'IF({any_rows}>0,"{copy.missing}","{copy.pending}")))))))))'
+        f'IF({usable}>=1,IF({ts_min}>={cutoff_min},"{copy.late}","{copy.on_time}"),'
+        f'IF({side_entered}>0,"{copy.invalid}",'
+        f'IF({other_entered}>0,"{copy.missing}","{copy.pending}")))))))))))'
     )
 
 
@@ -1164,9 +1164,9 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             r,
             1,
             (
-                f"=IF(AND(ISNUMBER({s_ref}!$B$5),{s_ref}!$B$5>=1,"
-                f"ABS({s_ref}!$B$5-ROUND({s_ref}!$B$5,0))<0.0001),"
-                f'ROUND({s_ref}!$B$5,0)+A{n}-1,"{MISSING_DISPLAY}")'
+                f"=IF(ISNUMBER({s_ref}!$B$5),"
+                f"IF(AND({s_ref}!$B$5>=1,ABS({s_ref}!$B$5-ROUND({s_ref}!$B$5,0))<0.0001),"
+                f'ROUND({s_ref}!$B$5,0)+A{n}-1,"{MISSING_DISPLAY}"),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_date,
             MISSING_DISPLAY,
@@ -1178,10 +1178,13 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             4,
             (
                 f'=IF(AND(C{n}="",D{n}=""),"{MISSING_DISPLAY}",'
-                f"IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n}),C{n}>=0,C{n}<1,D{n}>=0,D{n}<1,"
+                f"IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n})),"
+                f"IF(AND(C{n}>=0,D{n}>=0,"
                 f"ABS(C{n}*24-ROUND(C{n}*24,0))<0.001,ABS(D{n}*24-ROUND(D{n}*24,0))<0.001,"
-                f"ROUND(D{n}*24,0)>=ROUND(C{n}*24,0)),"
-                f'ROUND((D{n}-C{n})*24,0)+1,"{copy.invalid}"))'
+                f"OR(C{n}<1,AND(ISNUMBER(B{n}),INT(ROUND(C{n}*24,0)/24)=B{n})),"
+                f"OR(D{n}<1,AND(ISNUMBER(B{n}),INT(ROUND(D{n}*24,0)/24)=B{n})),"
+                f"MOD(ROUND(D{n}*24,0),24)>=MOD(ROUND(C{n}*24,0),24)),"
+                f'MOD(ROUND(D{n}*24,0),24)-MOD(ROUND(C{n}*24,0),24)+1,"{copy.invalid}"),"{copy.invalid}"))'
             ),
             fmts.calc_int,
             MISSING_DISPLAY,
@@ -1201,6 +1204,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
                 ts_col="F",
                 miss_col="G",
                 val_col="C",
+                other_col="D",
                 copy=copy,
             ),
             fmts.calc_text,
@@ -1216,6 +1220,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
                 ts_col="H",
                 miss_col="I",
                 val_col="D",
+                other_col="C",
                 copy=copy,
             ),
             fmts.calc_text,
@@ -1227,10 +1232,10 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             (
                 f'=IF(OR(NOT({setup_ok}),AND(K{n}="{copy.pending}",L{n}="{copy.pending}",F{n}="",J{n}="")),'
                 f'"{copy.pending}",'
-                f'IF(OR(F{n}="",NOT(ISNUMBER(F{n})),F{n}<1,J{n}="",NOT(ISNUMBER(J{n})),J{n}<1),'
-                f'"{copy.unverified}",'
-                f"IF(INT(ROUND(F{n}*86400,0)/60)<INT(ROUND(J{n}*86400,0)/60),"
-                f'"{copy.blind}","{copy.not_blind}")))'
+                f'IF(OR(F{n}="",J{n}="",NOT(ISNUMBER(F{n})),NOT(ISNUMBER(J{n}))),"{copy.unverified}",'
+                f'IF(OR(F{n}<1,J{n}<1),"{copy.unverified}",'
+                f"IF(INT(F{n}*1440+0.000001)<INT(J{n}*1440+0.000001),"
+                f'"{copy.blind}","{copy.not_blind}"))))'
             ),
             fmts.calc_text,
             copy.pending,
@@ -1255,7 +1260,10 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         ws.write_formula(
             r,
             14,
-            f'=IF(N{n}="{copy.scored}",COUNTIFS({a_rng},B{n},{i_rng},"{copy.scored}"),"{MISSING_DISPLAY}")',
+            (
+                f'=IF(OR(N{n}="{copy.scored}",N{n}="{copy.day_no_pairs}"),'
+                f'COUNTIFS({a_rng},B{n},{i_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
+            ),
             fmts.calc_int,
             MISSING_DISPLAY,
         )
@@ -1275,7 +1283,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
                 r,
                 col_idx,
                 (
-                    f'=IF(AND(N{n}="{copy.scored}",ISNUMBER(E{n})),'
+                    f'=IF(AND(OR(N{n}="{copy.scored}",N{n}="{copy.day_no_pairs}"),ISNUMBER(E{n})),'
                     f'MAX(0,E{n}-P{n}-({valid_expr})),"{MISSING_DISPLAY}")'
                 ),
                 fmts.calc_int,
@@ -1296,7 +1304,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             20,
             (
                 f"=IF(AND(ISNUMBER(O{n}),O{n}>0),"
-                f'SUMIFS({h_ref}!$J${HOURS_FIRST_ROW}:$J${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
+                f'ROUND(SUMIFS({h_ref}!$J${HOURS_FIRST_ROW}:$J${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),6),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
@@ -1306,7 +1314,7 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             21,
             (
                 f"=IF(AND(ISNUMBER(O{n}),O{n}>0),"
-                f'SUMIFS({h_ref}!$K${HOURS_FIRST_ROW}:$K${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),"{MISSING_DISPLAY}")'
+                f'ROUND(SUMIFS({h_ref}!$K${HOURS_FIRST_ROW}:$K${HOURS_LAST_ROW},{a_rng},B{n},{i_rng},"{copy.scored}"),6),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
@@ -1314,14 +1322,14 @@ def _write_days_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         ws.write_formula(
             r,
             22,
-            f'=IF(AND(ISNUMBER(O{n}),O{n}>0),U{n}/O{n},"{MISSING_DISPLAY}")',
+            f'=IF(AND(ISNUMBER(O{n}),O{n}>0),ROUND(U{n}/O{n},10),"{MISSING_DISPLAY}")',
             fmts.calc_mwh,
             MISSING_DISPLAY,
         )
         ws.write_formula(
             r,
             23,
-            f'=IF(AND(ISNUMBER(O{n}),O{n}>0),V{n}/O{n},"{MISSING_DISPLAY}")',
+            f'=IF(AND(ISNUMBER(O{n}),O{n}>0),ROUND(V{n}/O{n},10),"{MISSING_DISPLAY}")',
             fmts.calc_mwh,
             MISSING_DISPLAY,
         )
@@ -1457,17 +1465,18 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
             r,
             6,
             (
-                f"=IF(AND(ISNUMBER(A{n}),A{n}>=1,ABS(A{n}-ROUND(A{n},0))<0.0001,"
-                f"ISNUMBER(B{n}),B{n}>=0,B{n}<1,ABS(B{n}*24-ROUND(B{n}*24,0))<0.001),"
-                f'ROUND(A{n},0)*24+ROUND(B{n}*24,0),"{MISSING_DISPLAY}")'
+                f"=IF(AND(ISNUMBER(A{n}),ISNUMBER(B{n})),"
+                f"IF(AND(A{n}>=1,ABS(A{n}-ROUND(A{n},0))<0.0001,B{n}>=0,"
+                f"ABS(B{n}*24-ROUND(B{n}*24,0))<0.001,"
+                f"OR(B{n}<1,INT(ROUND(B{n}*24,0)/24)=ROUND(A{n},0))),"
+                f'ROUND(A{n},0)*24+MOD(ROUND(B{n}*24,0),24),"{MISSING_DISPLAY}"),"{MISSING_DISPLAY}")'
             ),
             fmts.calc_int,
             MISSING_DISPLAY,
         )
         out_of_daylight = (
-            f"OR(NOT(ISNUMBER(INDEX({e_rng},{day_match}))),"
-            f"ROUND(B{n}*24,0)<ROUND(INDEX({c_rng},{day_match})*24,0),"
-            f"ROUND(B{n}*24,0)>ROUND(INDEX({d_rng},{day_match})*24,0))"
+            f"OR(MOD(G{n},24)<MOD(ROUND(INDEX({c_rng},{day_match})*24,0),24),"
+            f"MOD(G{n},24)>MOD(ROUND(INDEX({d_rng},{day_match})*24,0),24))"
         )
         bad_energy = (
             f'OR(AND(C{n}<>"",OR(NOT(ISNUMBER(C{n})),C{n}<0)),'
@@ -1482,10 +1491,11 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
                 f'IF(NOT(ISNUMBER(G{n})),"{copy.bad_date_hour}",'
                 f'IF(NOT(ISNUMBER({day_match})),"{copy.outside_trial}",'
                 f'IF(COUNTIF({g_rng},G{n})>1,"{copy.duplicate}",'
+                f'IF(NOT(ISNUMBER(INDEX({e_rng},{day_match}))),"{copy.outside_daylight}",'
                 f'IF({out_of_daylight},"{copy.outside_daylight}",'
                 f'IF(TRIM(F{n})<>"","{copy.excluded}",'
                 f'IF({bad_energy},"{copy.invalid_val}",'
-                f'IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n}),ISNUMBER(E{n})),"{copy.ready}","{copy.incomplete}"))))))))'
+                f'IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n}),ISNUMBER(E{n})),"{copy.ready}","{copy.incomplete}")))))))))'
             ),
             fmts.calc_text,
             MISSING_DISPLAY,
@@ -1504,14 +1514,20 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _TrialFormats) -> None:
         ws.write_formula(
             r,
             9,
-            f'=IF(I{n}="{copy.scored}",ABS(C{n}-E{n}),"{MISSING_DISPLAY}")',
+            (
+                f'=IF(I{n}="{copy.scored}",'
+                f'ABS(ROUND(C{n}*1000000,0)-ROUND(E{n}*1000000,0))/1000000,"{MISSING_DISPLAY}")'
+            ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
         )
         ws.write_formula(
             r,
             10,
-            f'=IF(I{n}="{copy.scored}",ABS(D{n}-E{n}),"{MISSING_DISPLAY}")',
+            (
+                f'=IF(I{n}="{copy.scored}",'
+                f'ABS(ROUND(D{n}*1000000,0)-ROUND(E{n}*1000000,0))/1000000,"{MISSING_DISPLAY}")'
+            ),
             fmts.calc_mwh,
             MISSING_DISPLAY,
         )
