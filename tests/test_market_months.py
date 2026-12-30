@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.epias import TIMEZONE
 from pyracast.market_rules import months
 from pyracast.market_rules.error_cost_reads import read_market_prices
-from pyracast.market_rules.months import reconcile_months
+from pyracast.market_rules.months import MonthRefresh, reconcile_months
 from pyracast.metering.market_price_models import MarketPrice, MarketPriceFeed, SystemDirection
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -25,21 +25,21 @@ NOW = datetime(2026, 12, 1, 8, tzinfo=TIMEZONE)
 def test_refresh_preserves_unchanged_prices_and_rechecks_after_five_minutes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(months, "_next_refresh", None)
+    refresh = MonthRefresh()
     monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", "")
-    months.refresh_months(NOW)
+    refresh.run(NOW)
     reconcile_months(NOW)
     monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
-    months.refresh_months(NOW)
+    refresh.run(NOW)
     file = tmp_path / "month-2025-02.json"
     check = file.with_suffix(".check")
     stamp = file.stat().st_ino
     checked = check.read_bytes()
     with CaptureQueriesContext(connection) as queries:
-        months.refresh_months(NOW + timedelta(seconds=299))
+        refresh.run(NOW + timedelta(seconds=299))
     assert len(queries) == 0
     assert check.read_bytes() == checked
-    months.refresh_months(NOW + timedelta(minutes=5))
+    refresh.run(NOW + timedelta(minutes=5))
     assert check.read_bytes() != checked
     assert file.stat().st_ino == stamp
 
@@ -182,7 +182,7 @@ def test_one_failed_query_does_not_poison_other_months(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
-    monkeypatch.setattr(months, "_next_refresh", None)
+    refresh = MonthRefresh()
 
     def interrupted(start: datetime, stop: datetime) -> object:
         if start == START:
@@ -193,9 +193,9 @@ def test_one_failed_query_does_not_poison_other_months(
     with monkeypatch.context() as patch:
         patch.setattr(months, "read_market_prices", interrupted)
         with pytest.raises(ExceptionGroup) as failure:
-            months.refresh_months(NOW)
+            refresh.run(NOW)
     assert len(failure.value.exceptions) == 1
     assert (tmp_path / "month-2026-12.json").exists()
     assert not (tmp_path / "month-2026-11.json").exists()
-    months.refresh_months(NOW + timedelta(minutes=1))
+    refresh.run(NOW + timedelta(minutes=1))
     assert (tmp_path / "month-2026-11.json").exists()

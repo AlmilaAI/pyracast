@@ -53,7 +53,7 @@ function split(line: string, sep: string, row: number) {
     if (!line.trim() && !line.includes(sep)) return [];
     const cells: string[] = [];
     let position = 0;
-    while (position <= line.length) {
+    for (;;) {
         if (cells.length === 4) throw new InputError("width", row, 5);
         let value = "";
         if (line[position] === '"') {
@@ -79,9 +79,10 @@ function split(line: string, sep: string, row: number) {
             position = end;
         }
         cells.push(value.trim());
+        // Before the end a separator stands here, and it opens one more cell, be it empty.
+        if (position === line.length) return cells;
         position++;
     }
-    return cells;
 }
 
 function withoutLastBreaks(text: string) {

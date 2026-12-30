@@ -23,16 +23,22 @@ from pyracast.metering.market_price_models import (
 )
 from pyracast.settlement_calendar import next_month_first, settlement_calendar
 
-_next_refresh: datetime | None = None
+INTERVAL = timedelta(minutes=5)
+RETRY = timedelta(minutes=1)
 
 
-def refresh_months(now: datetime) -> None:
-    global _next_refresh
-    if destination() is None or (_next_refresh and now < _next_refresh):
-        return
-    _next_refresh = now + timedelta(minutes=1)
-    reconcile_months(now)
-    _next_refresh = now + timedelta(minutes=5)
+class MonthRefresh:
+    """Starts due, so a new process brings every month file up to date at once."""
+
+    def __init__(self) -> None:
+        self._due_at: datetime | None = None
+
+    def run(self, now: datetime) -> None:
+        if destination() is None or (self._due_at and now < self._due_at):
+            return
+        self._due_at = now + RETRY
+        reconcile_months(now)
+        self._due_at = now + INTERVAL
 
 
 def _signatures(last: date) -> dict[date, dict[str, object]]:
@@ -96,11 +102,9 @@ def _previous(file: Path) -> tuple[str, str] | None:
     try:
         record = json.loads(file.with_suffix(".check").read_bytes())
         digest = hashlib.sha256(file.read_bytes()).hexdigest()
-        if record["digest"] == digest:
-            return record["signature"], digest
+        return (record["signature"], digest) if record["digest"] == digest else None
     except OSError, ValueError, TypeError, KeyError:
-        pass
-    return None
+        return None
 
 
 def _prepare(
