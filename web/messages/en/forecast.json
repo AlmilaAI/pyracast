@@ -201,7 +201,6 @@
         "excel_preparing": "Preparing Excel…",
         "excel_started": "Excel download started.",
         "excel_failed": "Excel download failed. Try again.",
-        "forecast": "Forecast",
         "closer": "{side} is closer by {gap} MWh.",
         "closer_average": "{side} is closer by {gap} MWh per hour.",
         "equal_errors": "Equal errors",

@@ -49,7 +49,7 @@ from pyracast.plants.plan_source import (
 )
 from pyracast.plants.production import NativeProductionDay, native_production_days, plant_today
 from pyracast.plants.regime import RegimeRow, plant_regime
-from pyracast.plants.standing_forecast import GATES, Gate, MarketChoice
+from pyracast.plants.standing_forecast import GATES, MARKET_CHOICES, Gate, MarketChoice
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,9 +298,8 @@ def market_choices(
         start = local_day_bounds(day, plans.plant.region.timezone)[0]
         return live[day].standing(GATES[choice](day)(start))
 
-    if any(standing("sale", day) is not standing("plan", day) for day in live):
-        return ("sale", "plan", "intraday")
-    return ("plan", "intraday")
+    apart = any(standing("sale", day) is not standing("plan", day) for day in live)
+    return tuple(choice for choice in MARKET_CHOICES if apart or choice != "sale")
 
 
 def past_days(

@@ -12,11 +12,11 @@ See `src/pyracast/plants/`.
    forecasts provisional everywhere.
 2. **Past** — the clock chooses the round, never its result. `standing_forecast.py` holds
    the gates: `plan` (D−1 15:30, the default), `sale` (D−1 12:30) and `intraday` (one hour
-   before each hour). The last live round visible strictly before the gate stands, with
-   outages and dated capacity as recorded now. A day without a live round holds its
+   before each hour). The last live round visible strictly before it stands, with
+   outages and dated capacity as recorded now. Without one a day holds its
    [estimate](retrospective-values.md), never in `intraday`.
-   [Sales reports](forecast-issuance.md) share the gate. Comparison offers `sale` and
-   `intraday` on filed days where they differ, `intraday` beside the KGÜP forecast.
+   [Sales reports](forecast-issuance.md) share the gate. Comparison offers the others on
+   filed days where they differ, `intraday` beside the KGÜP forecast.
 3. **Outages** — apply full stops and replay compatible losses on the latest coherent
    committed refresh. Withhold uncertain intervals. Zero export limits zero daylight
    quarters. `src/pyracast/method_forecasts/other_figure.py` offers at most one alternative.

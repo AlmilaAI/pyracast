@@ -201,7 +201,6 @@
         "excel_preparing": "Excel dosyası hazırlanıyor…",
         "excel_started": "Excel dosyası indirilmeye başladı.",
         "excel_failed": "Excel dosyası indirilemedi. Tekrar deneyin.",
-        "forecast": "Tahmin",
         "closer": "{side} {gap} MWh daha yakın.",
         "closer_average": "{side} saat başına {gap} MWh daha yakın.",
         "equal_errors": "Hatalar eşit",
