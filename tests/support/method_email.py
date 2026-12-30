@@ -103,6 +103,7 @@ def issue(
     status: str = "issued",
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
     daylight_hours: tuple[int, int] = (9, 11),
+    zone: str = "Europe/Istanbul",
     continuous_daylight: bool = False,
     polar_night: bool = False,
     cutoff_at: datetime | None = None,
@@ -112,7 +113,7 @@ def issue(
     diagnostics: dict[str, object] | None = None,
     inputs: dict[str, object] | None = None,
 ) -> MethodIssue:
-    start, end = local_day_bounds(day, "Europe/Istanbul")
+    start, end = local_day_bounds(day, zone)
     rises, sets = daylight_hours
     daylight_start = start if continuous_daylight else start + rises * HOUR
     daylight_end = end if continuous_daylight else start + sets * HOUR
@@ -175,7 +176,7 @@ def issue(
             "site": {
                 "latitude": float(facts.latitude),
                 "longitude": float(facts.longitude),
-                "timezone": "Europe/Istanbul",
+                "timezone": zone,
             },
             "as_of": (slot + delay).isoformat(),
             "weather_ids": [],

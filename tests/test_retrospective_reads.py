@@ -29,6 +29,8 @@ ENVELOPE = {
     "workspace_name",
     "region_id",
     "plant_name",
+    "reference",
+    "plan_deadlines",
     "forecast_basis",
     "assumed_state",
     "provisional_record_days",
@@ -171,6 +173,9 @@ def test_past_estimates_and_issued_forecasts_have_separate_states(
     for (plant, offset), body in zip(requests, admin, strict=True):
         value = body["retrospective"]
         assert set(body) == ENVELOPE
+        if offset < 0:
+            assert body["reference"] is None
+            assert body["plan_deadlines"] is None
         assert body["tenant_id"] == plant.system.tenant.pk
         assert body["workspace_name"] == plant.system.tenant.name
         assert body["region_id"] == plant.plant.region_id

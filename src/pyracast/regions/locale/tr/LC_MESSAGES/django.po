@@ -3538,9 +3538,6 @@ msgstr "Piyasa birimi"
 msgid "Market units verified. Collection will start automatically."
 msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
 
-msgid "Market-clock forecast delta"
-msgstr "Piyasa saati tahmin farkı"
-
 msgid "Matched in EPİAŞ (awaiting customer)"
 msgstr "EPİAŞ'ta eşleşti (müşteri onayı bekleniyor)"
 

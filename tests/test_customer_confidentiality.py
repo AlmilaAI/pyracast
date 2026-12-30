@@ -277,21 +277,13 @@ CUSTOMER_FIELDS = {
     "aggregated",
     "all_day_reaches",
     "misses_open_hours",
-    "cause",
-    "closes_at",
     "delta_mwh",
-    "gates",
-    "gop",
-    "kgup",
-    "last_plan_update",
-    "latest_mwh",
-    "morning",
-    "morning_mwh",
-    "open",
-    "outage_adjusted",
-    "plan_update_closes_at",
-    "plan_update_open",
-    "standard_schedule",
+    "at",
+    "plan",
+    "plan_deadlines",
+    "reference",
+    "revision_minutes",
+    "sale",
     "all_provisional",
     "applied_observation_id",
     "applied_revision_id",
@@ -987,7 +979,6 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         route == FORECAST_EXPORT_ROUTE
         or route.endswith("/filed-plan/")
         or route.endswith("/forecast/")
-        or route.endswith("/forecast/market-clock/")
         or route.endswith("/forecast/return-hours/")
     ):
         for offset in (-1, 1):
@@ -1171,7 +1162,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 37
+    assert len(routes) == 36
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
